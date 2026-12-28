@@ -10,6 +10,9 @@ import { isAutomatic } from "../terminal/domain/automatic.js";
 import { staysOpen } from "../terminal/domain/held.js";
 import { TerminalError } from "../terminal/domain/session.js";
 
+// Where a container reaches this computer depends on the engine, which these tests do without.
+vi.mock("../docker.js",async original => ({...await original<object>(),isDockerDesktop:() => false}));
+
 const quiet = (more: Partial<Reading> = {}): Reading => ({data:"",cursor:0,gap:false,owner:true,lease:1,sequence:0,exited:false,...more});
 /** A session whose readings the test gives one by one. */
 function setup(more: Partial<HeldSession> = {}) {

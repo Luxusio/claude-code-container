@@ -24,7 +24,7 @@ function ownerFixture() {
         readSecret: () => secret,
         withAuthLock: (_file, operation) => { authLocked = true; try { return operation(); } finally { authLocked = false; } },
         removeAbandonedAuthArtifacts: () => undefined,
-        quarantineAuth: () => { quarantinePresent = true; return { path: "invalid", dev: 1, ino: 2, uid: 3, nlink: 1, kind: "file" }; },
+        quarantineAuth: () => { quarantinePresent = true; return { path: "invalid", dev: 1n, ino: 2n, uid: 3n, nlink: 1n, kind: "file" }; },
         newSecret: () => "a".repeat(64),
         publishSecret: (_file, record) => { secret = record.secret; return undefined; },
         removeQuarantine: () => { quarantinePresent = false; return undefined; },

@@ -81,7 +81,8 @@ import { createAndroidPreviewPortAllocation, createLifecyclePreview } from "./de
 import { hyperVPreviewConflicts } from "./device-lab/domain/broker-observation-command-plan.js";
 import { desktopGuestCommand, desktopRemoteReadCommand, desktopRemoteReadOutputLimit, observeDesktopExecution, observeDesktopDirect, observeDesktopDirectFailure, desktopReceiptPresentation } from "./device-lab/broker/hyper-v/desktop-native.js";
 import { spawn, spawnSync } from "child_process";
-import { closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
+import type { BigIntStats } from "fs";
+import { closeSync, constants as fsConstants, existsSync, fchmodSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { createServer as createTcpServer, isIP } from "net";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
@@ -90,6 +91,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 import { createBrokerStartup, createHostBrokerLogFile } from "./device-lab/broker/launch/index.js";
 import { isDeepStrictEqual } from "util";
 import { Worker } from "worker_threads";
+import { sameFile, sameOpenedFile, statOfOpened, statOfPath } from "@ccc/device-lab/providers/adapters/state/file-identity.mjs";
 import { androidAvdHome, androidAvdNameOfAnotherOwner, listOwnedAndroidAvdArtifactsAsync, ownedAndroidAvdName, removeOwnedAndroidAvdArtifactsAsync } from "@ccc/device-lab/providers/state/android-avd-storage.mjs";
 import { readAndroidAvdIdentityAsync } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
 import { forgetCreationsOf, forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
@@ -696,6 +698,7 @@ type NormalizedBrokerOptions = {
     trustedCliPaths: string[];
     portProcessResolver: BrokerPortProcessResolver;
     strictAppiumPortOwnership: boolean;
+    /** Only while the devices of an ended session are being stopped. */
     cleanupObservation?: { changed: boolean; auxiliary?: AuxiliaryOutcome; execution?: ProviderCommandResult };
     cleanupDeadlineAt?: number;
 };
@@ -1320,14 +1323,14 @@ function removeAbandonedDeviceBrokerAuthArtifacts(file: string): void {
 function quarantineInvalidDeviceBrokerAuthFile(file: string): BrokerAuthQuarantine | null {
     const quarantined = `${file}.${process.pid}.${randomBytes(8).toString("hex")}.invalid`;
     if (!inspectDeviceBrokerAuthDirectory()) throw new Error("device-broker-auth-quarantine-invalid");
-    let before: {dev: number; ino: number; uid: number};
-    try { before = lstatSync(file); }
+    let before: BigIntStats;
+    try { before = statOfPath(file); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
-    if (typeof process.getuid === "function" && before.uid !== process.getuid()) throw new Error("device-broker-auth-quarantine-invalid");
+    if (typeof process.getuid === "function" && before.uid !== BigInt(process.getuid())) throw new Error("device-broker-auth-quarantine-invalid");
     try { renameSync(file, quarantined); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
-    const moved = lstatSync(quarantined);
-    if (before.dev !== moved.dev || before.ino !== moved.ino || before.uid !== moved.uid) throw new Error("device-broker-auth-quarantine-changed");
+    const moved = statOfPath(quarantined);
+    if (!sameFile(before, moved) || before.uid !== moved.uid) throw new Error("device-broker-auth-quarantine-changed");
     return {path: quarantined, dev: moved.dev, ino: moved.ino, uid: moved.uid, nlink: moved.nlink,
         kind: moved.isFile() ? "file" : moved.isSymbolicLink() ? "symlink" : "other"};
 }
@@ -1336,11 +1339,11 @@ function removeDeviceBrokerAuthQuarantine(quarantine: BrokerAuthQuarantine): und
     const directory = join(brokerRoot(), "broker", "auth");
     if (!inspectDeviceBrokerAuthDirectory() || dirname(quarantine.path) !== directory
         || !/^[a-f0-9]{16}\.json\.[0-9]+\.[a-f0-9]{16}\.invalid$/.test(basename(quarantine.path))) throw new Error("device-broker-auth-quarantine-invalid");
-    const current = lstatSync(quarantine.path);
+    const current = statOfPath(quarantine.path);
     const kind = current.isFile() ? "file" : current.isSymbolicLink() ? "symlink" : "other";
-    if (quarantine.kind === "other" || current.dev !== quarantine.dev || current.ino !== quarantine.ino
+    if (quarantine.kind === "other" || !sameFile(current, quarantine)
         || current.uid !== quarantine.uid || current.nlink !== quarantine.nlink || kind !== quarantine.kind
-        || (typeof process.getuid === "function" && current.uid !== process.getuid())) throw new Error("device-broker-auth-quarantine-changed");
+        || (typeof process.getuid === "function" && current.uid !== BigInt(process.getuid()))) throw new Error("device-broker-auth-quarantine-changed");
     unlinkSync(quarantine.path);
     return undefined;
 }
@@ -4993,7 +4996,8 @@ async function androidAvdProcessState(avdName: string, normalized: NormalizedBro
             mode: "exec",
             provider: "process-inventory",
             executable: "/bin/ps",
-            args: ["-eo", "args="],
+            // Without -ww a Mac cuts each line at 79 characters.
+            args: ["-ww", "-eo", "args="],
         };
     const result = await runBudgetedProviderCommand(normalized, command, {
         timeoutMs,
@@ -5014,19 +5018,29 @@ async function androidAvdProcessState(avdName: string, normalized: NormalizedBro
     return { ok: true, active: lines.length > 0, serials: ports.map(port => `emulator-${port}`) };
 }
 
-/** Ends the emulator itself and what it started, not another program that has the name on its command line. */
-async function endAndroidAvdProcesses(avdName: string, normalized: NormalizedBrokerOptions, options: { timeoutMs: number; outputLimit: number }): Promise<ProviderCommandResult> {
-    if (!/^[A-Za-z0-9._-]+$/.test(avdName)) return { mode: "exec", provider: "process-inventory", status: null, error: "android-avd-identity-unavailable" };
-    const pattern = androidAvdProcessPattern(avdName);
+/** Whether a command line of `ps` starts an emulator. Its path may have spaces, and other programs may lie in a folder of that name. */
+function startsAndroidEmulator(commandLine: string): boolean {
+    const program = commandLine.split(/\s(?=[-@]\w)/, 1)[0]!;
+    // " /" begins an argument: the program is another one, which was given the path of an emulator.
+    return !/\s\//.test(program) && /^(?:\/.*\/)?(?:emulator|qemu-system-)[^\s/]*$/.test(program);
+}
+
+/** Ends the emulator of the AVD at this serial, not another program that has the name on its command line, nor another emulator with an AVD of that name. */
+async function endAndroidAvdProcesses(avdName: string, serial: string, normalized: NormalizedBrokerOptions, options: { timeoutMs: number; outputLimit: number }): Promise<ProviderCommandResult> {
+    const port = /^emulator-(\d+)$/.exec(serial)?.[1];
+    if (!port || !/^[A-Za-z0-9._-]+$/.test(avdName)) return { mode: "exec", provider: "process-inventory", status: null, error: "android-avd-identity-unavailable" };
+    const pattern = androidAvdProcessPattern(avdName), atPort = `\\s-ports?(?:\\s+|=)["']?${port}(?!\\d)`;
     if (normalized.platform === "win32") {
         return runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command",
-            windowsSystemModulesOnly + `; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' -and $_.CommandLine -cmatch '${pattern.replaceAll("'", "''")}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`] }, options);
+            windowsSystemModulesOnly + `; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' -and $_.CommandLine -cmatch '${pattern.replaceAll("'", "''")}' -and $_.CommandLine -cmatch '${atPort.replaceAll("'", "''")}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`] }, options);
     }
-    const listed = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "/bin/ps", args: ["-eo", "pid=,args="] }, { ...options, outputLimit: 8 * 1024 * 1024 });
+    const listed = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "/bin/ps", args: ["-ww", "-eo", "pid=,args="] }, { ...options, outputLimit: 8 * 1024 * 1024 });
     if (!commandSucceeded(listed) || listed.timedOut || listed.outputLimitExceeded) return { ...listed, stdout: "", error: listed.error || "android-emulator-process-inventory-unavailable" };
-    const matcher = new RegExp(pattern);
-    const pids = String(listed.stdout || "").split("\n").filter(line => matcher.test(line))
-        .flatMap(line => /^\s*(\d+)\s+(?:\S*\/)?(?:emulator|qemu-system-)\S*\s/.exec(line)?.[1] ?? []);
+    const ofAvd = new RegExp(pattern), ofPort = new RegExp(atPort);
+    const pids = String(listed.stdout || "").split("\n").flatMap(line => {
+        const [, pid, commandLine] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+        return pid && commandLine && ofAvd.test(commandLine) && ofPort.test(commandLine) && startsAndroidEmulator(commandLine) ? [pid] : [];
+    });
     if (!pids.length) return { mode: "exec", provider: "process-inventory", status: null, error: "android-emulator-process-not-found" };
     return runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "/bin/kill", args: ["-KILL", ...pids] }, options);
 }
@@ -5727,13 +5741,10 @@ function createExclusiveBrokerLauncher(directory: string, prefix: string, extens
                 offset += count;
             }
             try { fchmodSync(descriptor, 0o600); } catch { /* best effort on non-POSIX filesystems */ }
-            const opened = fstatSync(descriptor);
-            const current = lstatSync(path);
+            const opened = statOfOpened(descriptor);
+            const current = statOfPath(path);
             ensureBrokerLauncherDirectory(directory);
-            if (!opened.isFile() || !current.isFile() || current.isSymbolicLink() || opened.nlink !== 1 || current.nlink !== 1
-                || opened.size !== bytes.length || current.size !== bytes.length
-                || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-                || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) {
+            if (!sameOpenedFile(opened, current, bytes.length)) {
                 throw new Error("windows-provider-launcher-file-invalid");
             }
             closeSync(descriptor);
@@ -8148,8 +8159,8 @@ export function runBrokerBackendChild(
         let identityPending = true;
         let pendingClose: { status: number | null; signal: NodeJS.Signals | null } | undefined;
         let cleanupRequested = false;
-        let stdout = Buffer.alloc(0);
-        let stderr = Buffer.alloc(0);
+        const stdout: Buffer[] = [];
+        const stderr: Buffer[] = [];
         let outputBytes = 0;
         let settled = false;
         let timedOut = false;
@@ -8204,8 +8215,8 @@ export function runBrokerBackendChild(
             resolveResult({
                 status,
                 signal,
-                stdout: stdout.toString("utf8"),
-                stderr: stderr.toString("utf8"),
+                stdout: Buffer.concat(stdout).toString("utf8"),
+                stderr: Buffer.concat(stderr).toString("utf8"),
                 error: childError,
                 timedOut,
                 cleanup,
@@ -8217,10 +8228,7 @@ export function runBrokerBackendChild(
             if (commandExpired) return;
             const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
             const remaining = Math.max(0, options.outputLimit - Math.min(outputBytes, options.outputLimit));
-            if (remaining > 0) {
-                if (target === "stdout") stdout = Buffer.concat([stdout, value.subarray(0, remaining)]);
-                else stderr = Buffer.concat([stderr, value.subarray(0, remaining)]);
-            }
+            if (remaining > 0) (target === "stdout" ? stdout : stderr).push(value.subarray(0, remaining));
             outputBytes += value.length;
             if (!childError && outputBytes > options.outputLimit) {
                 childError = new Error("device-lab backend output exceeded limit");
@@ -8482,8 +8490,8 @@ const cleanupGraceMs = Math.min(10000, Math.max(1, Number(payload.cleanupGraceMs
 const startedAt = performance.now();
 let commandDeadlineAt = startedAt + Math.max(1, Number(payload.timeoutMs) || 1);
 let completionDeadlineAt = commandDeadlineAt + 15000 + cleanupGraceMs;
-let stdout = Buffer.alloc(0);
-let stderr = Buffer.alloc(0);
+const stdout = [];
+const stderr = [];
 let outputBytes = 0;
 let commandError;
 let nativeFailure;
@@ -8521,14 +8529,14 @@ function recordFailure(failure) {
     Atomics.store(admission, 4, encoded.length);
 }
 
-function append(current, chunk) {
-    if (settled) return current;
+function append(chunks, chunk) {
+    if (settled) return;
     if (!commandRemainingMs() || cancelled()) expire();
-    if (commandExpired) return current;
+    if (commandExpired) return;
     const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     const remaining = Math.max(0, outputLimit - outputBytes);
     outputBytes += value.length;
-    if (remaining > 0) current = Buffer.concat([current, value.subarray(0, remaining)]);
+    if (remaining > 0) chunks.push(value.subarray(0, remaining));
     if (outputBytes > outputLimit) {
         outputLimitExceeded = true;
         if (!commandError) {
@@ -8536,7 +8544,6 @@ function append(current, chunk) {
             recordFailure({ error: commandError, outputLimitExceeded: true });
         }
     }
-    return current;
 }
 
 function processIdentity(pid, remainingMs) {
@@ -8765,8 +8772,8 @@ function publish(status, signal) {
     let encoded = Buffer.from(JSON.stringify({
         status,
         signal,
-        stdout: stdout.toString("utf8"),
-        stderr: stderr.toString("utf8"),
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8"),
         ...(commandError ? { error: commandError } : {}),
         timedOut,
         outputLimitExceeded,
@@ -8854,11 +8861,11 @@ if (admit()) {
             Atomics.store(control, 2, Number.isInteger(child.pid) ? child.pid : 0);
             identityPending = true;
             child.stdout.on("data", (chunk) => {
-                stdout = append(stdout, chunk);
+                append(stdout, chunk);
                 if (outputBytes > outputLimit) terminateForFailure();
             });
             child.stderr.on("data", (chunk) => {
-                stderr = append(stderr, chunk);
+                append(stderr, chunk);
                 if (outputBytes > outputLimit) terminateForFailure();
             });
             child.once("error", (error) => {
@@ -9739,13 +9746,13 @@ function cancelBrokerWindowsMinimizeWatchdog(ownerId: string, deviceId: string) 
 }
 
 function cleanupLifecycleAuxiliaryRuntime(ownerId: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions, expected: unknown) {
-    const outcome = brokerOwnerCleanupApplication(normalized).auxiliary(ownerId, parsed, expected);
+    const outcome = brokerOwnerCleanupApplication(normalized).auxiliary(ownerId, { ...parsed, unasked: normalized.cleanupObservation !== undefined }, expected);
     if (normalized.cleanupObservation) normalized.cleanupObservation.auxiliary = outcome;
     return outcome;
 }
 
 async function cleanupLifecycleAuxiliaryRuntimeAsync(ownerId: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions, expected: unknown) {
-    const outcome = await brokerOwnerCleanupApplication(normalized).auxiliaryAsync(ownerId, parsed, expected, {
+    const outcome = await brokerOwnerCleanupApplication(normalized).auxiliaryAsync(ownerId, { ...parsed, unasked: normalized.cleanupObservation !== undefined }, expected, {
         terminateAppium: (runtime, stillCurrent) => cleanupAppiumTerminationAsync(runtime, normalized, stillCurrent),
         signalRecording: (runtime, stillCurrent) => cleanupRecordingTerminationAsync(runtime, normalized, stillCurrent),
     });
@@ -9922,7 +9929,7 @@ function brokerAndroidLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
         launchOutput: () => {
             try { return outputFile ? readFileSync(outputFile, "utf8").trim().slice(-1500) : ""; } catch { return ""; }
         },
-        endAvdProcesses: async (name, options) => nativeLifecycleObservation(await endAndroidAvdProcesses(name, normalized, options)),
+        endAvdProcesses: async (name, serial, options) => nativeLifecycleObservation(await endAndroidAvdProcesses(name, serial, normalized, options)),
         observeStopInventory: async (effect, serial, options) => {
             const receipt = await runBudgetedProviderCommand(normalized, effect.command, options);
             const lines = String(receipt.stdout || "").split(/\r?\n/).map(line => line.trim());

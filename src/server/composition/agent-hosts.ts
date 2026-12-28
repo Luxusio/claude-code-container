@@ -38,6 +38,7 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
     const links = agentLinks({name:id => projects.list(true).find(p => p.id === id)?.name ?? "",inbox,report});
     const ports = agentPorts(owner);
     let closing = false, renewing = false;
+    const cutOff = (root: string) => { console.error("Agents that already run in " + root + " cannot exchange messages: their port is in use. They keep running."); };
 
     /** An earlier version did not store where its agents run. What they may start depends on it. */
     async function completePlaces(project: string, saved: SavedCoordinator) {
@@ -82,7 +83,7 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
         // The earlier server may have ended before it knew whether they opened. The owner tells it below.
         for (const s of agents.registry.saved()) if (s.phase === "open" && s.request) agents.registry.doubt(s.id);
         // Running agents know the port of the earlier server. Keep it, or say that they lost messaging.
-        address = await ports.listen(agents,known,() => { console.error("Agents that already run in " + root + " cannot exchange messages: their port is in use. They keep running."); });
+        address = await ports.listen(agents,known,() => { cutOff(root); });
         const watch = (session: string) => {
             void sessionEnd(owner,project,session,() => agents.registry.confirm(session)).then(end => {
                 if (end && !closing) agents.close(session,end.known ? "closed" : "unknown");
@@ -158,6 +159,7 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
             if (!renewing) {
                 renewing = true;
                 void ports.renew(Array.from(hosts.values(),h => ({...h,moved() {
+                    cutOff(h.root);
                     h.coordinator.save();
                     withdrawCoordinator(h.root,h.coordinator.admin);
                     void publishAgain(h).catch(report);
@@ -168,6 +170,7 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
         /** A successor can take over every port and file. */
         close() {
             closing = true;
+            ports.close();
             for (const {root,coordinator} of hosts.values()) {
                 withdrawCoordinator(root,coordinator.admin);
                 coordinator.detach();

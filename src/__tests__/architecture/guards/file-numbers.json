@@ -1,0 +1,26 @@
+{
+  "packages/device-lab/providers/adapters/vm-key.mjs": {
+    "ino": 1
+  },
+  "packages/device-lab/providers/state/broker-owner-secret.mjs": {
+    "ino": 3
+  },
+  "packages/device-lab/src/device-lab-file-identity.ts": {
+    "ino": 2
+  },
+  "packages/device-lab/src/device-lab-safe-cleanup.ts": {
+    "ino": 1
+  },
+  "packages/device-lab/src/device-lab/application/hyper-v-image-preparation.ts": {
+    "ino": 2
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/elevated-network-session.ts": {
+    "ino": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/image-store.ts": {
+    "ino": 14
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/vm-create-preflight.ts": {
+    "ino": 4
+  }
+}

@@ -1,3 +1,4 @@
+import { CccError } from "../../failure/domain/index.js";
 import type { ToolDefinition } from "../domain/tool-registry.js";
 import type { ToolPreferencePorts } from "../ports/tool-preferences.js";
 
@@ -33,7 +34,7 @@ export function createToolPreferences(ports: ToolPreferencePorts): ToolPreferenc
             if (override) {
                 const tool = ports.findTool(override);
                 if (tool) return tool;
-                throw new Error(`CCC_TOOL names an unknown tool: ${override}. Available: ${ports.toolNames().join(", ")}`);
+                throw new CccError("input", `CCC_TOOL names an unknown tool: ${override}. Available: ${ports.toolNames().join(", ")}`);
             }
 
             const savedPref = getDefaultToolPreference();

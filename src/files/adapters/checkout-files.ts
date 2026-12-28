@@ -97,7 +97,7 @@ const changed = (now: string) => new ServerError("changed","Another program chan
 /** Creates a file that must not exist, for example one that was deleted while the user edited it. Its folder may have gone with it. */
 function create(root: string, path: string, wanted: Buffer, mode?: number) {
     partsOf(path);
-    try { inFolder(() => { createBelow(root,path,wanted,{flush:true,mode}); }); }
+    try { inFolder(() => { createBelow(root,path,wanted,{flush:true,mode,exact:mode !== undefined}); }); }
     catch (error) {
         if (!isOneOf(error,["EEXIST"])) throw error;
         const now = digest(open(root,path).bytes);
@@ -125,7 +125,7 @@ function replace(root: string, path: string, wanted: Buffer, expected: string) {
         // Writing through a second name could reach a file of another project.
         writing(() => accessSync(join(held.at,name),constants.W_OK),() => new ServerError("file-readonly","This file is write-protected. Nothing was saved."));
         if (before.names > 1) throw new ServerError("file-shared","This file has other names (hard links). Nothing was saved.");
-        inFolder(() => { exchangeIn(held,name,wanted,before.mode,() => {
+        inFolder(() => { exchangeIn(held,name,wanted,before,() => {
             const latest = digest(read(held,name).bytes);
             if (latest !== expected) throw changed(latest);
         }); });

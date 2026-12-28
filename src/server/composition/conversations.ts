@@ -3,6 +3,7 @@ import { runtimeFacts } from "../../agent/domain/index.js";
 import { isProvider } from "../../agent/domain/session.js";
 import type { OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import type { Hold } from "../../terminal/application/hold.js";
+import type { RestoredSessions } from "../adapters/closed.js";
 import { ServerError } from "../adapters/errors.js";
 import type { AccountService } from "../presentation/services.js";
 import type { StartSession } from "./sessions.js";
@@ -12,6 +13,7 @@ type Listed = OwnerReplies["start"];
 interface Ports {
     /** Read when a session starts, because features are created later. */
     accounts?(): AccountService | undefined;
+    restored?: Pick<RestoredSessions,"continued">;
 }
 /** `id` is empty if the CLI names no conversation and opens its last one. `about`: what the title of the earlier session said. */
 export interface Resumed { id: string; about?: string }
@@ -22,7 +24,7 @@ export const forks = (runtime: string) => isProvider(runtime) && runtimeFacts[ru
 const mayRun = ({state}: Pick<Listed,"state">) => state === "running" || state === "unknown";
 
 /** Which conversation a session had, and whether a new one can open it now. */
-export function conversations({accounts}: Ports) {
+export function conversations({accounts,restored}: Ports) {
     /** Conversations that starts have taken and no list shows yet. */
     const opening = new Set<{request: string; conversation: string}>();
     const of = (sessions: {id: string}[]) => accounts?.()?.conversationsOf?.(sessions.map(s => s.id)) ?? new Map<string,string>();
@@ -44,6 +46,8 @@ export function conversations({accounts}: Ports) {
     function keepFrom(id: string, all: Listed[], known: Map<string,string>, request: string, hold: Hold) {
         if (isOpening(id,request) || all.some(s => mayRun(s) && known.get(s.id) === id)) throw new ServerError("conversation-open","This conversation is still open in a running session.");
         reserve(hold,request,id);
+        const lost = all.filter(s => s.state === "lost" && known.get(s.id) === id);
+        hold.take({opened:() => { restored?.continued(lost,Date.now()); }});
     }
     /** The last one can be that of any session that shares its files. Profiles without settings of their own share those of the home folder. */
     function takeLast(earlier: Listed, all: Listed[], request: string, hold: Hold) {

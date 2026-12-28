@@ -66,7 +66,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
         const {claims,...rest} = container;
         return {container:rest,sessions:affected(claims,sessions),...(files ? {files:lost ?? null} : {})};
     }
-    /** Folders that were disconnected, moved or deleted. No panel shows them, but their containers may still run. */
+    /** Folders that were disconnected, moved or deleted, or whose project is archived. No panel shows them, but their containers may still run. */
     function abandoned(): Place[] {
         const roots = ports.roots();
         return ports.operations.read().flatMap(({project,checkout,profile,root,identity,container}) =>
@@ -114,10 +114,11 @@ export function createEnvironments(ports: EnvironmentPorts) {
             const at = ports.place(project,checkout,choice.profile,true);
             if (environment !== "docker") return {...choice,ready:true as const};
             if (active(latest(at.container))) return not("busy");
-            const {state,reason,socket} = await observe(at);
+            const {state,empty,reason,socket} = await observe(at);
             // Every start and every preparation refuses such a container.
             if (socket && !ports.socketAllowed(at)) return not("replace-needed");
-            if (state === "running") return {...choice,ready:true as const};
+            // Preparing an empty one attaches its folders, as after a start.
+            if (state === "running") return empty ? not("stopped") : {...choice,ready:true as const};
             return {...not(state),...(state === "unavailable" && reason ? {code:reason} : {})};
         },
         /** `standard` and `project` are what the user chose, without a profile that nobody picked. `effective` is what follows from both. */
@@ -171,8 +172,8 @@ export function createEnvironments(ports: EnvironmentPorts) {
                 const {state,kept} = now.container, operation = latest(at.container);
                 const staysRunning = state === "running" && (kept || !now.sessions.length);
                 if (staysRunning || mayRun(seen?.container)) found.push({name:at.container,path:at.root,profile:at.profile,...now,operation:shown(operation)});
-                // Stopped, or it ends with its last session. Not asked about again.
-                else if (!active(operation) && ["none","stopped","running"].includes(state)) ports.operations.update(all => {
+                // Stopped, or it ends with its last session. Not asked about again, unless the project can come back.
+                else if (!active(operation) && !ports.roots(true).includes(at.root) && ["none","stopped","running"].includes(state)) ports.operations.update(all => {
                     const i = all.findIndex(o => o.id === operation?.id);
                     if (i >= 0) all.splice(i,1);
                 });

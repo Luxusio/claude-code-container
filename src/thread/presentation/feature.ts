@@ -12,9 +12,10 @@ import { family, homeId, homeOfFolder } from "../../project/domain/index.js";
 import { keptFile } from "../../talk/adapters/attachments.js";
 import { keptTalks } from "../../talk/adapters/kept.js";
 import { createHandover } from "../../talk/presentation/attach.js";
+import { localTime } from "../adapters/local-time.js";
 import { threadStore, type ThreadStore } from "../adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../application/index.js";
-import { fitsCommand, localTime, mainTitle, together } from "../domain/index.js";
+import { fitsCommand, mainTitle, together } from "../domain/index.js";
 import { registerThreadTools } from "./tools.js";
 
 /** What can change how the work of a thread goes. */
@@ -133,6 +134,7 @@ export const createThreadFeature: FeatureFactory = context => {
     async function inThread(project: string, id: string, words: string, requestId: string) {
         const found = await threads.thread(project,id);
         if (!found.app && found.tool === "antigravity") {
+            if (found.runs && !found.asked) throw new ServerError("in-terminal","이 대화는 터미널에서 열려 있습니다. 그 터미널에서 이어가거나 먼저 종료하세요.");
             if (found.runs) throw new ServerError("still-asked","Antigravity가 아직 앞의 말에 답하고 있습니다. 답이 온 뒤 다시 보내세요.");
             const at = placeOf(project,found.from);
             return {session:await asked(project,found.from,await handover(project,at,words),requestId),project:at.project};

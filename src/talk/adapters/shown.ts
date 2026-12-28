@@ -4,7 +4,7 @@ import { z } from "zod";
 import { readFileNow, UnsafeFile } from "@ccc/safe-files";
 import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
-import { realPath } from "../../real-path.js";
+import { isElsewhere, realPath } from "../../real-path.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import { getProjectId } from "../../utils.js";
 import { mayShow, nothingShown, shownLimits, type ShownState } from "../domain/shown.js";
@@ -55,9 +55,9 @@ export async function readShown({folders,container}: Ground, file: string, tempo
     };
     for (const {root:folder,below = "."} of folders) {
         const root = real(folder), there = container && posix.join("/project",getProjectId(folder)), own = there && file.startsWith(there + "/") ? join(root ?? folder,file.slice(there.length + 1)) : resolve(root ?? folder,below,file);
-        const path = root && real(own);
+        const path = root && !isElsewhere(own,root) ? real(own) : undefined;
         // The folder of the session itself may lie below one with sign-in data. Only what leads on from there tells.
-        if (path && inside(root,path)) {
+        if (root && path && inside(root,path)) {
             if (!mayShow(inside(root,own) ? relative(root,own) : basename(own))) throw refused;
             return taken(root,path);
         }
@@ -70,7 +70,7 @@ export async function readShown({folders,container}: Ground, file: string, tempo
             return {name:posix.basename(found.path),bytes:found.bytes};
         }
     } else {
-        const root = real(temporary), path = isAbsolute(file) ? real(file) : undefined;
+        const root = real(temporary), path = isAbsolute(file) && !isElsewhere(file,temporary) ? real(file) : undefined;
         if (root && path && inside(root,path)) return taken(root,path);
     }
     throw new NotShown("There is no such file in the folder of this session or among its temporary files");

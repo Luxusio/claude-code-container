@@ -43,8 +43,8 @@ sandbox(async t => {
     await panel.getByRole("tab",{name:"브랜치"}).click();
     const copyRow = name => panel.locator(".git-refs .git-row",{hasText:"app--" + name});
     const menu = async (row, item) => {
-        await row.hover();
-        await row.getByRole("button",{name:"메뉴"}).click();
+        // The button of the row is only there below the pointer, and a notice that comes or goes above moves the rows.
+        await row.click({button:"right"});
         await page.getByRole("menuitem",{name:item,exact:true}).click();
     };
     const branch = name => panel.locator(".git-refs .git-row").filter({hasText:name}).first();
