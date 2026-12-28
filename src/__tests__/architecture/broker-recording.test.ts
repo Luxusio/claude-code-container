@@ -465,8 +465,8 @@ describe("a broker recording that went wrong", () => {
         const { ports, device } = stoppedFixture();
         let pulls = 0;
         ports.publish = (_owner, _state, _id, _expected, replacement) => { device.recording = replacement; return { found: true, matched: true, currentRecording: replacement, device }; };
-        ports.pullAndroidRecording = () => pulls++ === 0 ? { ok: true, refusal: null, receipt: {} } : failedPull;
-        ports.recordedFile = () => state === "present" ? { state, bytes: 10 } : { state };
+        ports.pullAndroidRecording = async () => pulls++ === 0 ? { ok: true, refusal: null, receipt: {} } : failedPull;
+        ports.recordedFile = async () => state === "present" ? { state, bytes: 10 } : { state };
         ports.artifactWhole = () => false; ports.pause = async () => undefined;
         const stopped = await createBrokerRecordingApplication(ports).stop(owner, request("device_record_video_stop"));
         assert(stopped.kind === "stopped" || stopped.kind === "stopped-with-copy-failure");
