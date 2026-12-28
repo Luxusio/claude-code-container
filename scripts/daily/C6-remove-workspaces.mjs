@@ -173,8 +173,12 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
     await t.also("a file that another program holds open: all or nothing, and it works after that has ended",async () => {
         const path = await make("열림"), other = await holding(path);
         if (t.windows) {
-            const refused = await ccc(terminal,mark("열림") + " rm");
-            assert.notEqual(refused.code,0);
+            for (const words of ["rm","rm -f"]) {
+                const refused = await ccc(terminal,mark("열림") + " " + words);
+                assert.notEqual(refused.code,0);
+                assert.match(refused.text,/Another program/);
+                assert.doesNotMatch(refused.text,/not committed/,"nobody changed anything");
+            }
             for (const file of ["읽어보기.md","메뉴/김밥.md"]) assert.equal(existsSync(join(path,file)),true,file + " is gone");
             assert.equal(t.git(path,"branch","--show-current"),"열림");
             other.close();
@@ -185,9 +189,10 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
     });
     await t.also("a terminal that only stands in the workspace",async () => {
         const path = await make("서 있음".replace(" ","-")), other = t.terminal(join(path,"메뉴"));
-        await other.run("cd .");
+        await other.run("git --version");
         const said = await ccc(terminal,mark("서-있음") + " rm");
         if (t.windows && said.code) {
+            assert.match(said.text,/Another program/);
             assert.equal(existsSync(join(path,"메뉴","김밥.md")),true);
             other.close();
             await removes("서-있음");
@@ -201,8 +206,8 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
         const askTo = async () => { await menu(label,"제거"); await until(() => remove.isEnabled(),"the button to remove"); await remove.click(); };
         const other = await holding(path);
         if (t.windows) {
-            await askTo();
-            await until(async () => /열려|닫|사용/.test(await sheet.innerText()),"the page says why");
+            await menu(label,"제거");
+            await until(async () => /다른 프로그램이/.test(await sheet.innerText()),"the page says why");
             await t.picture(page,"1-open-file");
             console.log("page: " + await sheet.innerText());
             assert.equal(existsSync(join(path,"읽어보기.md")),true);

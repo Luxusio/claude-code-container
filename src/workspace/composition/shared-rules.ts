@@ -36,9 +36,11 @@ async function refusals(path: string, except: string[]): Promise<string[]> {
     if (links.kind !== "worktree") return [];
     const {facts,rest} = await heldWork(nativeGit,path,links,{except});
     const found = workObjections(facts).map(objection => {
-        const names = {"submodule-work":facts.submoduleWork,"used-elsewhere":facts.users,"not-readable":facts.unreadable,nested:facts.nested,dirty:rest.hidden}[objection.code] ?? [];
+        const names = {"files-open":facts.open,"submodule-work":facts.submoduleWork,"used-elsewhere":facts.users,"not-readable":facts.unreadable,nested:facts.nested,dirty:rest.hidden}[objection.code] ?? [];
         const own = objection.code === "dirty" || objection.code === "submodule-work";
         // Git keeps a locked worktree even then.
+        // The folder cannot be moved or deleted either as long as the program runs.
+        if (objection.code === "files-open") return objection.message + list(names) + " Close that program, then try again.";
         return objection.message + list(names) + (objection.code === "locked" ? "" : own ? " Commit them first, or use -f to delete them." : anyway);
     });
     if (rest.lost.length) found.push("It holds commits that exist nowhere else" + list(rest.lost) + ". Push them, or use -f to delete them.");

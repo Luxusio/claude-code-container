@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, statSync, truncateSync, writeFileSync } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, open, rename } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { realPath } from "../../project/adapters/folders.js";
 import { RepositoryError, type GitLink } from "../../repository/domain/index.js";
@@ -16,6 +16,15 @@ export async function fileState(cwd: string, path: string) {
         const s = await lstat(join(cwd,path),{bigint:true});
         return [s.mode,s.size,s.mtimeNs,s.ctimeNs,s.ino].join(".");
     } catch { return "missing"; }
+}
+const program = /\.(exe|dll|node|com|scr|ocx)$/i;
+/** Whether Windows keeps this file from being replaced, because another program has it open or runs it. Git would go on without
+ *  it, some commands even without an error, and what stays would look like an edit of the user. */
+export async function isHeld(path: string) {
+    const refused = (error: NodeJS.ErrnoException) => error.code === "EBUSY";
+    // To its own name: this asks for the same right as deleting and changes nothing, not even a date.
+    if (await rename(path,path).then(() => false,refused)) return true;
+    return program.test(path) && await open(path,"r+").then(async file => { await file.close(); return false; },refused);
 }
 /** A session can put a pipe or a device where Git keeps a small file. Opening one normally would stop the whole server. */
 export function text(path: string, limit = 65536) {
