@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { SessionWork } from "../../board/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { StartSession } from "../../server/composition/sessions.js";
+import { asWords, commandWords, isCommand } from "../../agent/domain/command.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
@@ -55,7 +56,7 @@ export const createThreadFeature: FeatureFactory = context => {
             const open = (s: ListedSession) => services.delegation?.asks(of(s))?.pending(s.id) === true;
             return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),...(open(s) ? {asks:true} : {}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
         },
-        begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,client}))).session,
+        begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,text:asWords(request.text),client}))).session,
         resume:(project,from,requestId) => again(project,from,requestId),
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
         hand:(project,from,text) => handover(project,from ? placeOf(project,from) : {project,...usual(project)},text),
@@ -125,6 +126,8 @@ export const createThreadFeature: FeatureFactory = context => {
         if (!fitsCommand(text)) await enter(project,id,text,requestId);
         return id;
     }
+    /** Before anything is opened for it. */
+    function noCommand(tool: string, words: string) { if (tool === "claude" && isCommand(words)) throw new ServerError("is-command",commandWords); }
     /** The user writes in a thread. One that is not open goes on in its conversation. */
     async function inThread(project: string, id: string, words: string, requestId: string) {
         const found = await threads.thread(project,id);
@@ -134,6 +137,7 @@ export const createThreadFeature: FeatureFactory = context => {
             return {session:await asked(project,found.from,await handover(project,at,words),requestId),project:at.project};
         }
         if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
+        noCommand(found.tool,words);
         const at = placeOf(project,found.from), text = await handover(project,at,words);
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
         const session = await again(project,found.from,requestId,given(text));
@@ -151,7 +155,7 @@ export const createThreadFeature: FeatureFactory = context => {
             catch (error) {
                 if (!(error instanceof AgentError)) throw error;
                 throw new ServerError(error.code,error.code === "no-channel" ? "이 대화가 지금 말을 받지 못합니다. 터미널 화면에서 무엇을 기다리는지 확인하세요."
-                    : error.code === "inbox-full" ? "기다리는 메시지가 너무 많습니다. 답이 온 뒤 다시 보내세요." : error.message);
+                    : error.code === "is-command" ? commandWords : error.code === "inbox-full" ? "기다리는 메시지가 너무 많습니다. 답이 온 뒤 다시 보내세요." : error.message);
             }
             await pause(300);
         }
@@ -180,6 +184,7 @@ export const createThreadFeature: FeatureFactory = context => {
                 return {session:session.id,project:made.project};
             }
             if (thread !== undefined) return inThread(project,thread,text,requestId);
+            noCommand(tool,text);
             const earlier = await threads.earlier(project);
             if (earlier?.session && earlier.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
             const session = await begin(project,tool,text,requestId,earlier,here);

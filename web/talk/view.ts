@@ -8,6 +8,7 @@ import { createDrafts, joinTexts } from "../app/drafts";
 import { explain } from "../app/errors";
 import { runtimes, sessionState } from "../app/labels";
 import type { Session } from "../app/store";
+import { RequestError } from "../app/contract";
 import { page } from "../app/page";
 import { markdown } from "../assistant/markdown";
 import { button, iconButton, setButton } from "../ui/atoms/button";
@@ -201,7 +202,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
             setTimeout(() => { own.sent = true; draw(); },open ? 60_000 : 1500);
-        } catch (error) { own.failed = "보내지 못했습니다. " + (explain(error)?.text ?? ""); }
+        } catch (error) { own.failed = "보내지 못했습니다. " + (explain(error)?.text ?? ""); if (error instanceof RequestError && error.code === "is-command") own.isCommand = true; }
         draw();
     }
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
@@ -319,7 +320,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const own of pending(mine.own.values(),now)) put("own:" + own.id,own.state + canSay + begins + waits + (own.failed ?? ""),() => {
             const drop = button("지우기",async () => { if (await takeBack(own,target())) draw(); },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target()),{kind:"quiet"});
-            const note = own.state === "failed" ? [own.failed!,again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
+            const note = own.state === "failed" ? [own.failed!,own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
+                : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다.",again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? ["보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
