@@ -68,6 +68,9 @@
   "src/device-lab-cleanup.ts": {
     "child_process": 1
   },
+  "src/device-lab-container-locks.ts": {
+    "child_process": 1
+  },
   "src/doctor.ts": {
     "child_process": 1
   },
