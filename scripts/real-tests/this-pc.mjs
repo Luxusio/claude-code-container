@@ -4,7 +4,7 @@
 // `installer` and `app` need desktop/out: node desktop/build/build.mjs win32-x64 --built --test-installer
 // Everything has a home, a project and a container of its own and is removed at the end. The CCC, the containers and the images of the user stay as
 // they are, which is checked. Not separate: the volumes with the tools of all containers, and with `ai` the logins of the user. Those are used where
-// they are and never read or copied. `ai` costs one short answer of each tool and leaves that conversation, archived where the tool can do that.
+// they are and never read or copied. `ai` needs CCC_TRUSTED_FOLDER (CCC_AI_TOOLS=codex for one tool), costs one short answer of each tool and leaves that conversation, archived where the tool can do that.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -21,16 +21,20 @@ const docker = (...args) => execFileSync("docker",args,{encoding:"utf8",windowsH
 const theirs = () => ({containers:docker("ps","-a","--no-trunc","--format","{{.ID}} {{.Names}}").split("\n").sort(),image:docker("images","--no-trunc","--format","{{.Repository}}:{{.Tag}} {{.ID}}").split("\n").filter(i => i.startsWith("ccc:")).sort()});
 const real = homedir(), results = [];
 
-async function inHome(run, more = {}) {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(),"ccc-pc-"))), project = join(home,"가게 shop");
+async function inHome(run, more = {}, place = tmpdir()) {
+    const home = realpathSync.native(mkdtempSync(join(place,"ccc-pc-"))), project = join(home,"가게 shop");
     for (const folder of [project,join(home,"AppData","Roaming"),join(home,"AppData","Local")]) mkdirSync(folder,{recursive:true});
     writeFileSync(join(project,"note.txt"),"from the computer");
-    execFileSync("git",["init","-q",project],{windowsHide:true});
+    // A repository of its own would be a folder that nobody has trusted yet.
+    if (place === tmpdir()) execFileSync("git",["init","-q",project],{windowsHide:true});
     // An agent that runs this check must not pass its own identity on.
     const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|ANTHROPIC|AI_AGENT|CCC_|CODEX_)/i.test(name)));
     const env = {...own,HOME:home,USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local"),CCC_DEVICE_BROKER_AUTO_START:"0",...more};
     try { return await run({home,project,env}); }
-    finally { rmSync(home,{recursive:true,force:true,maxRetries:20,retryDelay:300}); }
+    finally {
+        // A program that is still ending keeps its folder. What went wrong before is more important.
+        try { rmSync(home,{recursive:true,force:true,maxRetries:20,retryDelay:300}); } catch (error) { console.log("  left behind: " + home + " (" + error.code + ")"); }
+    }
 }
 const script = file => () => {
     const {status} = spawnSync(process.execPath,[join(import.meta.dirname,"../../desktop/test",file)],{stdio:"inherit",windowsHide:true});
@@ -63,7 +67,10 @@ async function container() {
     assert.deepEqual(theirs(),before,"the containers and the image of the user are as before");
 }
 
+/** The tools ask whether a new folder is trusted, and nobody answers that for the user here. A folder below one that they have trusted is not asked about. */
+const trusted = process.env.CCC_TRUSTED_FOLDER;
 async function talk() {
+    assert(trusted,"`ai` needs CCC_TRUSTED_FOLDER: a folder that the user has already told both tools to trust");
     await inHome(async ({project,env}) => {
         const child = spawn(process.execPath,[cli,"agent","serve"],{cwd:project,env,stdio:["ignore","pipe","pipe"],windowsHide:true});
         let text = "";
@@ -80,20 +87,28 @@ async function talk() {
         };
         const own = (await api("projectList")).projects[0].id;
         try {
-            for (const runtime of ["claude","codex"]) {
+            for (const runtime of (process.env.CCC_AI_TOOLS ?? "claude,codex").split(",")) {
                 const client = randomUUID(), {id} = await api("sessionStart",{project:own,environment:"local",runtime,client,cols:100,rows:30,requestId:randomUUID()});
                 const read = () => api("talkRead",{project:own,session:id,wait:0});
+                const screen = async () => String((await api("sessionRead",{project:own,id,client,after:0,wait:0}).catch(() => ({}))).data ?? "").replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g," ");
+                let skipped = false;
                 try {
-                    // An own empty folder is asked about by Claude too, and only a person answers that.
-                    await until(runtime + " listens. It may ask something on its terminal first",async () => (await read()).listens,60);
+                    await until(runtime + " listens. It may ask something on its terminal first",async () => {
+                        // Codex offers a newer version of itself. Escape leaves it as it is.
+                        if (!skipped && /1\. Update now/.test(await screen())) {
+                            skipped = true;
+                            await api("sessionClaim",{project:own,id,client});
+                            await api("sessionInput",{project:own,id,client,data:"\x1b"});
+                        }
+                        return (await read()).listens;
+                    },60);
                     await api("talkSay",{project:own,session:id,requestId:randomUUID(),text:"Reply with the single word PEAR. Use no tools."});
                     const entries = await until("the answer of " + runtime,async () => { const t = await read(); return !t.busy && t.entries?.some(e => e.kind === "answer") && t.entries; });
                     assert.equal(entries.filter(e => e.kind === "user").length,1,"the message stands there once");
                     assert.match(entries.findLast(e => e.kind === "answer").text,/PEAR/i);
                     console.log("  " + runtime + " answered");
                 } catch (error) {
-                    const {data} = await api("sessionRead",{project:own,id,client,after:0,wait:0}).catch(() => ({}));
-                    throw new Error(error.message + "\n" + String(data ?? "").replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g," ").slice(-600),{cause:error});
+                    throw new Error(error.message + "\n" + (await screen()).slice(-600),{cause:error});
                 } finally {
                     await api("sessionClaim",{project:own,id,client}).catch(() => undefined);
                     await api("sessionStop",{project:own,id,client}).catch(() => undefined);
@@ -107,7 +122,7 @@ async function talk() {
             const owner = (() => { try { return JSON.parse(readFileSync(join(env.HOME,".ccc/server/pty/owner.json"),"utf8")).identity.pid; } catch { return undefined; } })();
             for (const pid of [child.pid,owner]) if (pid) try { process.kill(pid); } catch { /* ended */ }
         }
-    },{CLAUDE_CONFIG_DIR:join(real,".claude"),CODEX_HOME:join(real,".codex")});
+        },{CLAUDE_CONFIG_DIR:join(real,".claude"),CODEX_HOME:join(real,".codex")},trusted);
 }
 
 const run = {installer:script("installer.mjs"),app:script("windows.mjs"),docker:container,ai:talk};

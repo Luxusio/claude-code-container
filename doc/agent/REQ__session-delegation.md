@@ -262,8 +262,9 @@ settings turns this off.
 
 Codex runs a hook only with its trusted hash. The documents do not describe it.
 CCC follows `codex-rs/hooks/src/engine/discovery.rs` of 2026-12-22: SHA-256 of
-the event label and the normalized handler as JSON with sorted keys. Neither the
-hash nor any of these hooks was checked with a real CLI. Claude Code versions
+the event label and the normalized handler as JSON with sorted keys. Codex
+0.169.0 lists all eight hooks as trusted (`hooks/list` of `codex app-server`,
+2026-12-28). None of them ran in a real Codex yet. Claude Code versions
 that do not know an event skip it; very old ones ignored all settings then.
 
 `agent-activity.test.ts` runs the real hook commands against a coordinator, and
