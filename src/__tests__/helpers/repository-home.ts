@@ -1,7 +1,7 @@
-import { realProgram } from "./programs.js";
+import { realProgram, scriptOf, standIn } from "./programs.js";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, vi } from "vitest";
@@ -16,6 +16,8 @@ export const git = (cwd: string, ...args: string[]) => execFileSync(real,["-c","
 export const at = (...parts: string[]) => join(home,...parts);
 export const id = () => randomUUID();
 export const calls = () => existsSync(at("calls")) ? readFileSync(at("calls"),"utf8").split("\n") : [];
+/** The script that stands before the real Git here. */
+export const gitScript = () => scriptOf(at("bin"),"git");
 export const clones = () => calls().filter(l => l.includes(" clone ")).length;
 
 /** A temporary home with real Git for every test of the file. */
@@ -27,8 +29,7 @@ export function useRepositoryHome() {
         writeFileSync(at(".gitconfig"),"[user]\n name = T\n email = t@example.invalid\n[init]\n defaultBranch = main\n[commit]\n gpgSign = false\n");
         // The real Git behind a log. A file named after a command makes that command slow.
         mkdirSync(at("bin"));
-        writeFileSync(at("bin/git"),`#!/bin/sh\necho " $* " >> "${home}/calls"\nfor a in "$@"; do if [ -f "${home}/slow-$a" ]; then echo $$ > "${home}/reached"; sleep 1.5; fi; done\nexec "${real}" "$@"\n`);
-        chmodSync(at("bin/git"),0o755);
+        standIn(at("bin"),"git",`echo " $* " >> ${quoted(at("calls"))}\nfor a in "$@"; do if [ -f ${quoted(at("slow-"))}"$a" ]; then echo $$ > ${quoted(at("reached"))}; sleep 1.5; fi; done\nexec ${quoted(real)} "$@"`);
         vi.stubEnv("PATH",at("bin") + delimiter + process.env.PATH);
     });
     afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });

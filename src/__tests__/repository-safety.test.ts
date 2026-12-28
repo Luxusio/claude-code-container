@@ -13,7 +13,7 @@ import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { fileSymlinkIfAllowed, fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import { client } from "./helpers/repository-client.js";
-import { address, at, clones, git, home, id, other, quoted, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
+import { address, at, clones, git, gitScript, home, id, other, quoted, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 import { gone } from "./helpers/terminal-owner.js";
 import { ServerError } from "../server/adapters/errors.js";
 
@@ -352,7 +352,7 @@ describe("what Git passes on to a new worktree", () => {
         const work = sparse(), {projects,repositories} = client(), p = projects.open(work).project.id;
         const request = {requestId:id(),project:p,repositories:[{repository:repositories.list(p)[0].id,mode:"fork" as const,branch:"job"}]};
         // The first settings that are read again after `worktree add`.
-        writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec /,`case " $* " in *" --unset-all "*) : > "${home}/reached"; sleep 1.5;; esac\nexec `));
+        writeFileSync(gitScript(),readFileSync(gitScript(),"utf8").replace(/exec /,`case " $* " in *" --unset-all "*) : > "${home}/reached"; sleep 1.5;; esac\nexec `));
         const {child,answer} = other(["prepare",request]);
         await until(() => existsSync(at("reached")));
         child.kill("SIGKILL");await answer;
@@ -422,7 +422,7 @@ describe("cleaning a copy", () => {
             expect(seen).toMatchObject({branchEnd:"kept",objections:[]});
             if (cut) {
                 // The server ends right after the folder is gone.
-                writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec .*\n$/,`"${realGit}" "$@"; code=$?\ncase " $* " in *" worktree remove "*) exit 1;; esac\nexit $code\n`));
+                writeFileSync(gitScript(),readFileSync(gitScript(),"utf8").replace(/exec .*\n$/,`"${realGit}" "$@"; code=$?\ncase " $* " in *" worktree remove "*) exit 1;; esac\nexit $code\n`));
                 await refusal(remove(repositories,p,copy));
             }
             await remove(repositories,p,copy);
@@ -547,7 +547,7 @@ describe("settings and files that a session in a container can write", () => {
     it("keeps the links of a new copy right with a Git that writes the place of the settings into them", async () => {
         const work = repository("work"), {projects,repositories} = client(), p = projects.open(work).project.id;
         // Git before 2.48 did this.
-        writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec .*\n$/,`case " $* " in *" worktree add "*) "${"$"}{REAL}" "$@" && echo "gitdir: $GIT_COMMON_DIR/worktrees/work--job" > "${work}--job/.git"; exit;; esac\nexec "${"$"}{REAL}" "$@"\n`).replace("#!/bin/sh","#!/bin/sh\nREAL=" + realGit));
+        writeFileSync(gitScript(),readFileSync(gitScript(),"utf8").replace(/exec .*\n$/,`case " $* " in *" worktree add "*) "${"$"}{REAL}" "$@" && echo "gitdir: $GIT_COMMON_DIR/worktrees/work--job" > "${work}--job/.git"; exit;; esac\nexec "${"$"}{REAL}" "$@"\n`).replace("#!/bin/sh","#!/bin/sh\nREAL=" + realGit));
         const {checkouts:[copy]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
         expect(readFileSync(join(copy.path,".git"),"utf8")).toBe("gitdir: " + join(work,".git/worktrees/work--job") + "\n");
         expect((await repositories.overview(p)).folders[1]).toMatchObject({branch:"job",changes:0});

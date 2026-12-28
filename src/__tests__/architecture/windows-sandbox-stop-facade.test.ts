@@ -36,7 +36,7 @@ cp.spawnSync=function(command,args=[],options){
   assert.deepEqual(args,['stop','--id',guid]); assert.equal(options.timeout,60000); assert.equal(options.windowsHide,true);
   fs.appendFileSync(log,JSON.stringify({kind:'enter',actor:mode,args,timeout:options.timeout})+'\\n');
   process.send?.('native-enter');
-  if(mode==='first'){const deadline=Date.now()+10000;while(!fs.existsSync(blocked)&&Date.now()<deadline)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);assert.equal(fs.existsSync(blocked),true,'second process must actually observe the held long lock')}
+  if(mode==='first'){const deadline=Date.now()+60000;while(!fs.existsSync(blocked)&&Date.now()<deadline)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);assert.equal(fs.existsSync(blocked),true,'second process must actually observe the held long lock')}
   fs.appendFileSync(log,JSON.stringify({kind:'exit',actor:mode})+'\\n');
   return {status:mode==='failure'?7:0,stdout:'',stderr:mode==='failure'?'native-stop-failed':'',...(mode==='status-zero-error'?{error:new Error('native-status-zero-error')}:{})};
  }

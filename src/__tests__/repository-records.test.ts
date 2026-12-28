@@ -5,6 +5,7 @@ import { nativePlaces } from "../repository/adapters/places.js";
 import { objections } from "../repository/domain/removal.js";
 import { outsideUsers, runningContainers } from "../repository/adapters/users.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
+import { standIn, systemFolders } from "./helpers/programs.js";
 import { client } from "./helpers/repository-client.js";
 import { at, git, id, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 
@@ -121,8 +122,8 @@ it.skipIf(process.platform === "win32").each([
 
 it("does not name sessions that nobody saw when the container engine does not answer", async () => {
     const find = async (): Promise<never> => { throw new Error("The look timed out."); };
-    writeFileSync(at("bin","docker"),"#!/bin/sh\necho 'context deadline exceeded' >&2; exit 1\n",{mode:0o755});
-    vi.stubEnv("PATH",at("bin") + ":/bin:/usr/bin");
+    standIn(at("bin"),"docker","echo 'context deadline exceeded' >&2; exit 1");
+    vi.stubEnv("PATH",at("bin") + systemFolders);
     expect(await outsideUsers(at("work"),find)).toBe("unknown");
     const nothing = {locked:false,changes:0,unpushed:0,submoduleWork:[],users:[],unreadable:[],nested:[],unfinished:false,replaced:false,remains:false,broken:false,lastFolder:false};
     expect(objections({...nothing,sessions:0,containersUnknown:true}).map(({code}) => code)).toEqual(["environment-unknown"]);

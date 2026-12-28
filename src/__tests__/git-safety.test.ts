@@ -152,7 +152,7 @@ it("knows its commit when one hook changes the message and another one amends", 
 });
 
 it("accepts a commit that a hook changes once more, and a HEAD that was moved without a record", async () => {
-    save("a","1\n"); hook("post-commit","if mkdir " + box.home + "/amended 2>/dev/null; then git commit -q --amend -m 'by hook' --no-verify; fi\n");
+    save("a","1\n"); hook("post-commit","if mkdir " + JSON.stringify(join(box.home,"amended").replaceAll("\\","/")) + " 2>/dev/null; then git commit -q --amend -m 'by hook' --no-verify; fi\n");
     box.put("a","2\n"); await f.stage(await f.rows("a"));
     expect((await f.go({kind:"commit",message:"x"})).head).toBe(box.git("rev-parse","HEAD")); expect(box.git("log","-1","--format=%s")).toBe("by hook");
     box.git("branch","other","HEAD^"); box.git("symbolic-ref","HEAD","refs/heads/other"); box.put("a","3\n"); await f.stage(await f.rows("a","unstaged"));
