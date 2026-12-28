@@ -21,7 +21,7 @@ export type SourceWaitOutcome =
  | {kind:'deadline-during'};
 export interface BrokerToolPresentation { routedBy?:string; payload?:boolean }
 export interface BrokerLifecyclePresentation { routedBy:string;implicit:boolean;deleted?:string;avdDeleted?:boolean;simulatorDeleted?:boolean }
-export type BackendInference = {ok: true; backend: string; error?: undefined; matches?: string[]}|{ok:false; backend?: undefined; error: string; matches?: string[]};
+export type BackendInference = {ok: true; backend: string; error?: undefined; matches?: string[]}|{ok:false; backend?: undefined; error: string; stateKey?: string; matches?: string[]};
 export type PhysicalInference<Result> = {ok:true; backend:string; inventory:BrokerInventoryObservation|null; response?:undefined; handled?:undefined}|{ok:false; backend?:undefined; inventory?:undefined; response:Result; handled:true};
 export interface DeviceRequest {publicName:string; operation:string; arguments:DeviceArguments; detail:boolean}
 export interface DeviceRequestOptions { detail?: boolean; toolName?: string; toolAllowed?: (name: string) => boolean }
