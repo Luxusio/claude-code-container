@@ -306,7 +306,7 @@ it.each(["is looked at","asks","sends"])("ends a push on request while it %s", a
     try {
         const there = join(box.home,"there"); save("a","1\n"); box.git("clone","-q","--bare",box.root,there); box.git("remote","add","origin",`git://127.0.0.1:${(server.address() as AddressInfo).port}/there`); save("a","2\n");
         const request = {kind:"push",remote:"origin",target:"main"} as const, seen = quiet ? {} : (await f.preview(request)).ids, before = held.length, id = randomUUID();
-        const pushing = (when === "is looked at" ? f.api("gitPreview",{request,requestId:id}) : f.run(request,seen,id)).catch((e: unknown) => e);
+        const pushing = (when === "is looked at" ? f.api("gitPreview",{request,requestId:id}) : f.run(request,seen,id)).then(() => ({code:"done"}),(e: {code: string}) => e);
         if (!quiet) { await expect.poll(() => held.length).toBe(before + 1); quiet = true; }
         await expect.poll(() => held.length,{timeout:20000}).toBe(before + (when === "sends" ? 2 : 1));
         expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:true});

@@ -376,6 +376,7 @@ it("starts none of its programs for the repositories, which leave them out witho
     set(join(common,"config"),[...silent(),...named(),...connecting(http.url)].filter(([key]) => !key.startsWith("filter.")));
     hooks(join(common,"hooks"),"own-");
     ran();
+    expect((await go("repositoryAddress",{project,repository:added.value.repository,url:http.url + "/server.git"})).code).toBe("done");
     const forked = await go("repositoryFork",{project,requestId:requestId(),repository:added.value.repository,base:"side",branch:"task"});
     expect(forked.code).toBe("done");
     const {checkout,path} = forked.value, {folders} = (await go("repositoryList",{project})).value, {copy} = folders.find((x: {checkout: string}) => x.checkout === checkout);
@@ -435,6 +436,8 @@ it("starts none of its programs for any single use of Git by repositories, integ
             clone:() => nativeGit.clone(server,join(box.home,"--clone of it")),
             origin:() => nativeGit.origin(common),
             refresh:() => nativeGit.refresh(common,server),
+            serves:async () => expect(await nativeGit.serves(common,server)).toBe(true),
+            setOrigin:() => nativeGit.setOrigin(common,server),
             candidates:() => nativeGit.candidates(common,"side"),
             ancestor:() => nativeGit.ancestor(common,main,"main"),
             worktrees:() => nativeGit.worktrees(common),
