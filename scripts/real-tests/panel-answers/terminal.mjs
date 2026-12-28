@@ -1,0 +1,73 @@
+import { strict as assert } from "node:assert";
+
+const shell = (id,more = {}) => ({id,project:"p",source:"ccc",title:"터미널 " + id,state:"running",mode:"pty",parent:"s",refs:{runtime:"shell",environment:"local",cwdRef:"c"},...more});
+const output = (data = "",more = {}) => ({data,cursor:data.length,gap:false,sizes:[],end:data.length,owner:true,lease:1,sequence:0,exited:false,state:"running",cols:80,rows:24,...more});
+/** The panel with the extra terminals of a session. */
+async function begin(t, ...shells) {
+    await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/w",state:"ready"}]}],sessions:shells});
+    await t.on("sessionResize",{answer:{}});
+    await t.on("sessionInput",{answer:{}});
+    await t.panel("terminal",{project:"p",checkout:"c",session:"s"});
+}
+const field = t => t.page.locator(".term-screen:not([hidden]) .xterm-helper-textarea");
+const typesIn = t => t.page.evaluate(() => !!document.activeElement.closest(".term-screen:not([hidden])"));
+
+export const parts = {
+    async "a syllable that is being composed has the colors of the terminal"(t) {
+        await t.on("sessionRead",{answer:output()});
+        await t.on("sessionResize",{answer:{}});
+        await t.terminal("s");
+        await t.page.locator(".term-screen").evaluate(e => e.parentElement.classList.add("term"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await field(t).focus();
+        await (await t.page.context().newCDPSession(t.page)).send("Input.imeSetComposition",{text:"밥",selectionStart:1,selectionEnd:1});
+        for (const theme of ["light","dark"]) {
+            await t.page.evaluate(next => { document.documentElement.dataset.theme = next; },theme);
+            const [own,wanted] = await t.page.locator(".composition-view.active").evaluate(e => {
+                const probe = document.body.appendChild(document.createElement("i"));
+                probe.style.cssText = "color:var(--terminal-text);background:var(--terminal)";
+                const colors = [e,probe].map(x => [getComputedStyle(x).color,getComputedStyle(x).backgroundColor]);
+                probe.remove();
+                return colors;
+            });
+            assert.deepEqual(own,wanted,theme);
+        }
+    },
+    async "a terminal that cannot be read says that its program may go on, and takes the keyboard back from the button that has done its work"(t) {
+        await t.on("sessionRead",{failure:{code:"offline",kind:"outside",text:""}});
+        await begin(t,shell("a"));
+        await t.page.getByText(/프로그램은 아직 실행 중일 수 있습니다/).waitFor();
+        await t.on("sessionRead",{held:true});
+        await t.page.getByRole("button",{name:"다시 연결"}).focus();
+        await t.answer((await t.open("sessionRead")).number,output("$ "));
+        await t.page.getByRole("button",{name:"다시 연결"}).waitFor({state:"detached"});
+        assert.ok(await typesIn(t));
+    },
+    async "the keyboard goes on to the terminal that takes the place of the one that ended"(t) {
+        await t.on("sessionRead",{answer:output("$ ")});
+        await begin(t,shell("a"),shell("b"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await field(t).focus();
+        await t.state({sessions:[shell("a")]});
+        await t.changed();
+        await t.page.locator(".tabs button").filter({hasText:"터미널 b"}).waitFor({state:"detached"});
+        assert.ok(await typesIn(t));
+        // Nobody typed there, so nothing is taken from the button.
+        await t.page.getByRole("button",{name:"새 터미널"}).focus();
+        await t.state({sessions:[shell("c")]});
+        await t.changed();
+        await t.page.locator(".tabs button").filter({hasText:"터미널 c"}).waitFor();
+        assert.ok(!await typesIn(t));
+    },
+    async "a file that a terminal cannot take has a way that every session offers, also a shell without a conversation"(t) {
+        await t.on("sessionRead",{answer:output("$ ")});
+        await begin(t,shell("a"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await t.page.locator(".term-screen").evaluate(e => {
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(new File(["a"],"a.txt",{type:"text/plain"}));
+            e.dispatchEvent(new DragEvent("drop",{dataTransfer,bubbles:true,cancelable:true}));
+        });
+        await t.page.getByText(/다른 파일은 파일의 경로를 입력하세요\./).waitFor();
+    },
+};

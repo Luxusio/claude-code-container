@@ -94,7 +94,12 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         if (s.note) lines.push([s.note]);
         // Built anew only for other content, so the focus and a button that is busy stay.
         const now = JSON.stringify(lines);
-        if (now !== told) note.replaceChildren(...lines.map(([content,next]) => notice(content,{next},{strip:true})));
+        if (now !== told) {
+            const pressed = note.contains(document.activeElement);
+            note.replaceChildren(...lines.map(([content,next]) => notice(content,{next},{strip:true})));
+            // The button that the user pressed is gone with what it was about, and the terminal is what it was for.
+            if (pressed) view.focus();
+        }
         told = now;
         note.hidden = !lines.length;
         if (s.state !== "running" && s.state !== "connecting") explain(undefined);
@@ -104,13 +109,15 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
     return {
         nodes:[stage,note],
         show(next: Session | undefined, focus = false) {
+            // The terminal that the user types in has ended and left its place to another one.
+            const typed = held() && view!.root.contains(document.activeElement);
             if (next?.id !== session?.id) detach();
             session = next;
             // A hidden surface holds nothing. It takes the view when it is shown.
             if (next && visible) attach(next);
             if (next && held()) view!.known(next.state);
             draw();
-            if (focus && visible) view?.focus();
+            if ((focus || typed) && visible) view?.focus();
         },
         /** Whether the user is in the middle of a line in this session. */
         typing:(id: string) => session?.id === id && held() && view!.typing(),

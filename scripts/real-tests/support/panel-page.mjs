@@ -15,6 +15,7 @@ import { mountPluginView } from "./web/plugins/view";
 import { connectFolder, createSession } from "./web/sessions/create";
 import { contextMenu } from "./web/ui/context";
 import { panels } from "./web/app/panels";
+import { workspacePanels } from "./web/app/workspace";
 import { openTerminal } from "./web/terminal/terminal";
 import { createTalk } from "./web/talk/view";
 import { createStore } from "./web/app/store";
@@ -44,25 +45,29 @@ const fail = (error,more = {}) => { const shown = explain(error); if (shown) fai
 const app = {request:send,say,failed:fail,confirm:async question => { said.push("? " + question.title); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
     open:(panel,scope) => opened.push([panel,scope]),onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
     change:createChange({send,allow:async () => false,failed:fail,say,projectName:id => id,tell:content => said.push(content.text)})};
-const connection = {reachable:async () => true,online:() => true,onChange(listener) { connected.add(listener); return () => connected.delete(listener); },
+const connection = {start() {},reachable:async () => true,online:() => true,onChange(listener) { connected.add(listener); return () => connected.delete(listener); },
     file:(project,name,blob,signal) => send("file",{project,name},signal)};
 let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};
+const heard = new Set();
 let shownHome = {elsewhere:[]};
 const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
     session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => "read",
-    load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on:() => () => undefined,options:() => state.options};
-const shared = {app,connection,terminal:{client:"c"},newSession() {},open:panel => opened.push([panel]),failed:fail};
+    load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on(listener) { heard.add(listener); return () => heard.delete(listener); },options:() => state.options};
+const terminal = {request:send,image:async () => ({path:""}),client:"c",ended() {}};
+const shared = {app,connection,terminal,newSession() {},open:panel => opened.push([panel]),failed:fail};
 setPage({...shared,store});
 let host, talk, real, dock;
 const root = document.getElementById("panel");
 globalThis.t = {calls,said,failures,opened,agrees:true,
     state(next) { state = {...state,...next}; },
+    /** The panels hear that the state is another one. */
+    changed() { for (const listener of [...heard]) listener(); },
     /** What it answers from now on. A text that begins with "=>" is a function of the question. */
     on(action,rule) { rules.set(action,typeof rule.answer === "string" && rule.answer.startsWith("=>") ? {answer:new Function("asked","return " + rule.answer.slice(2))} : rule); },
     answer(number,value) { const call = calls.find(c => c.number === number); call.open = false; call.done(value); },
     fail(number,how) { const call = calls.find(c => c.number === number); call.open = false; call.failed(how); },
     tell(type,event = {}) { for (const {types,handle} of [...listeners]) if (types.some(t => t === type || t.endsWith("*") && type.startsWith(t.slice(0,-1)))) handle([{sequence:1,at:Date.now(),type,...event}],false); },
-    async panel(id,scope) { host = createHost(panels.find(p => p.id === id),root,app,scope); host.setVisible(true); await host.ready; },
+    async panel(id,scope) { host = createHost([...panels,...workspacePanels].find(p => p.id === id),root,app,scope); host.setVisible(true); await host.ready; },
     /** The menu of the page above the panel asks for this. */
     edit:() => homes().edit(),
     /** What the plus button beside its name offers. */
@@ -83,7 +88,7 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     pluginView(plugin,scope) { host = mountPluginView(root,app,{plugin,view:"v",title:"화면"},scope); host.setVisible(true); },
     /** One terminal on its own. */
     terminal(session) {
-        const one = openTerminal({project:"p",id:session},{request:send,image:async () => ({path:""}),client:"c",ended() {}},true);
+        const one = openTerminal({project:"p",id:session},terminal,true);
         one.root.style.flex = "1";
         root.append(one.root);
         one.root.hidden = false;
@@ -128,7 +133,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","changed","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */
