@@ -1,4 +1,4 @@
-import { createIntents } from "../app/change";
+import { createIntents, startedText } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { createReading } from "../app/reading";
 import type { Tell } from "./order";
@@ -25,8 +25,9 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         // The rule itself asks for the project.
         if (r.needsProject) return app.open("automation",{automation:r.id});
         if (!await app.confirm({title:"직접 시작",text:"‘" + r.name + "’ 자동화를 실제로 실행합니다.",action:"실행"})) return;
+        const again = starts(r.id).open();
         try {
-            await app.change({about:"자동화 ‘" + r.name + "’",done:() => "시작했습니다.",
+            await app.change({about:"자동화 ‘" + r.name + "’",done:() => startedText(again),
                 run:send => starts(r.id).run("",requestId => send("automationStart",{rule:r.id,requestId}))});
         } catch (error) { app.failed(error,{check:() => app.open("automation",{automation:r.id})}); }
     }
@@ -34,7 +35,8 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         const made = toggle("",{checked:r.enabled,async onchange(on) {
             try {
                 await app.change({about:"자동화 ‘" + r.name + "’",done:() => on ? "켰습니다." : "껐습니다.",run:send => found.during(() => send("automationEnable",{rule:r.id,enabled:on}))});
-            } catch (error) { app.failed(error,{check:found.refresh}); void found.refresh(); }
+                return true;
+            } catch (error) { app.failed(error,{check:found.refresh}); return false; }
         }});
         made.querySelector("input")!.ariaLabel = r.name + " 켜기";
         return made;
@@ -44,7 +46,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const found = reading.reader({of:() => homes.key(),place:problem,events:["automation.run","automation.rules","project.*"],every:60000,
         async read(_all,signal) {
             const [{rules},{projects}] = await Promise.all([app.request<{rules: RuleSummary[]}>("automationList",{},signal),
-                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+                app.request("projectList",{archived:true},signal)]);
             return {rules:activeRules(rules).filter(r => homes.shows(r.project)),names:projects.map(p => [p.id,p.name] as const)};
         },
         draw(now) {

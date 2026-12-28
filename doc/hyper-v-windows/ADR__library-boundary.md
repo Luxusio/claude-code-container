@@ -1638,8 +1638,8 @@ Linux and Windows boot-failure containment use the same typed stop transaction.
 The adapter reads the stored VM GUID with exact owner-scoped name and Notes before
 and after mutation; native PowerShell repeats the name and Notes check on the
 selected GUID immediately before changing power state. Normal stop requests guest
-shutdown, while force stop turns the VM off. Running reboot invokes Restart-VM
-once; an Off VM starts only when `startIfStopped` is requested. Start admission
+shutdown, while force stop turns the VM off. Running reboot shuts the
+guest down and starts it again, or invokes Restart-VM once with `force`; an Off VM starts only when `startIfStopped` is requested. Start admission
 uses current free host memory with the existing reserve and CPU limits. All calls
 share the broker deadline and return fixed, redacted error codes. Legacy power
 builders remain only for dry-run command projection. The Linux integration and

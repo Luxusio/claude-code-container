@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import type { Definition } from "../../web/automation/model.js";
 import { setTask, whenText } from "../../web/automation/simple.js";
 import { blank } from "../../web/automation/work.js";
+import { basis, basisOf } from "../../web/automation/values.js";
 import { examples, readWish } from "../../web/automation/wish.js";
 
 const zone = "Asia/Seoul", projects = [{id:"1",name:"shop"},{id:"2",name:"shop-api"}];
@@ -21,9 +22,20 @@ it.each([
     ["주말 밤 12시에 백업을 확인해 줘",timed({time:"00:00",days:[0,6]}),"백업을 확인해 줘"],
     ["30분마다 서버 상태를 봐 줘",timed({every:30}),"서버 상태를 봐 줘"],
     ["2시간마다 로그를 봐 줘",timed({every:120}),"로그를 봐 줘"],
+    ["1시간 30분마다 로그를 봐 줘",timed({every:90}),"로그를 봐 줘"],
+    ["한 시간 반마다 로그를 봐 줘",timed({every:90}),"로그를 봐 줘"],
+    ["매주 월,수,금 9시에 점검해 줘",timed({time:"09:00",days:[1,3,5]}),"점검해 줘"],
+    ["매주 월수금 9시에 점검해 줘",timed({time:"09:00",days:[1,3,5]}),"점검해 줘"],
+    ["월·수요일마다 점검해 줘",timed({time:"09:00",days:[1,3]}),"점검해 줘"],
+    ["매주 금~일 9시에 점검해 줘",timed({time:"09:00",days:[0,5,6]}),"점검해 줘"],
+    ["매주 월요일부터 금요일까지 9시에 점검해 줘",timed({time:"09:00",days:[1,2,3,4,5]}),"점검해 줘"],
+    ["매일 밤 1시에 점검해 줘",timed({time:"01:00",days:all}),"점검해 줘"],
+    ["매일 밤 11시에 점검해 줘",timed({time:"23:00",days:all}),"점검해 줘"],
+    ["매일 9시에 지난 24시간 로그를 요약해 줘",timed({time:"09:00",days:all}),"지난 24시간 로그를 요약해 줘"],
     ["아침마다 메일을 정리해 줘",timed({time:"09:00",days:all}),"메일을 정리해 줘"],
 ])("reads when it starts: %s",(text,trigger,task) => {
     expect(read(text)).toMatchObject({trigger,task});
+    expect(read(text)).not.toHaveProperty("partly");
 });
 it.each(["매달 1일 아침에 정산해 줘","내일 9시에 테스트를 돌려 줘","월요일에 회의록을 정리해 줘","이슈를 정리해 줘","코드를 정리해 줘"])("does not make up a start: %s",text => {
     expect(read(text)).toMatchObject({task:text});
@@ -32,8 +44,21 @@ it.each(["매달 1일 아침에 정산해 줘","내일 9시에 테스트를 돌�
 it("an issue inside of the task is no start",() => {
     expect(read("매일 아침 내 Jira 이슈를 정리해 줘")).toMatchObject({trigger:{type:"schedule"},task:"내 Jira 이슈를 정리해 줘"});
 });
+it.each(["매일 9시와 18시에 점검해 줘","격주로 월요일마다 점검해 줘","매주 월 9시에 점검해 줘","9시부터 18시까지 30분마다 점검해 줘"])("says that it has not read every time: %s",text => {
+    expect(read(text)).toMatchObject({trigger:{type:"schedule"},partly:true});
+});
+it("takes an ordinary word for no project and no tool",() => {
+    const of = (text: string) => readWish(text,[{id:"a",name:"api"},{id:"t",name:"테스트"}],zone);
+    expect(of("rapid 배포와 src/api를 확인해 줘")).not.toHaveProperty("mentions");
+    expect(of("매일 9시에 테스트까지 돌려 줘")).toMatchObject({mentions:"t"});
+    expect(of("매일 9시에 테스트까지 돌려 줘")).not.toHaveProperty("project");
+    const wish = of("매일 codex 업데이트와 CLAUDE.md를 확인해 줘");
+    expect(wish.task).toBe("codex 업데이트와 CLAUDE.md를 확인해 줘");
+    expect(wish).not.toHaveProperty("tool");
+});
 it("takes the project and the tool that the sentence names, and a short name for the list",() => {
-    expect(read("매일 shop-api 변경을 Codex로 요약해 줘")).toMatchObject({project:"2",tool:"codex",task:"shop-api 변경을 요약해 줘",name:"shop-api 변경 요약"});
+    expect(read("매일 shop-api 변경을 Codex로 요약해 줘")).toMatchObject({mentions:"2",tool:"codex",task:"shop-api 변경을 요약해 줘",name:"shop-api 변경 요약"});
+    expect(read("매일 shop 프로젝트를 점검해 줘")).toMatchObject({project:"1"});
     expect(read("새 이슈가 생기면 개발을 시작해 줘").name).toBe("새 이슈 개발 시작");
     expect(read("코드를 정리해 줘")).not.toHaveProperty("project");
     expect(read("가".repeat(90)).name).toHaveLength(40);
@@ -68,4 +93,12 @@ it("says the start in words",() => {
 it("shows how the start of a plugin is set",() => {
     const triggers = [{id:"slack/message",title:"Slack 채널에 새 글이 올라오면",output:{},settings:[{key:"channel",title:"채널 ID",type:"text"},{key:"without",title:"있으면 시작하지 않을 말",type:"text"}]}];
     expect(whenText({...blank(),trigger:{type:"slack/message",settings:{channel:"C0123456"}}},id => triggers.find(t => t.id === id)!.title,{triggers})).toEqual(["Slack 채널에 새 글이 올라오면","채널 ID: C0123456"]);
+});
+it("a list to compare with is written with commas, and stays a list",() => {
+    expect(basis(["bug","feature"])).toBe("bug, feature");
+    expect(basisOf("one-of","bug, feature, ")).toEqual(["bug","feature"]);
+    expect(basisOf("equals","bug, feature")).toBe("bug, feature");
+    expect(basisOf("one-of","{{a}}, b")).toBe("{{a}}, b");
+    const odd = ["a,b","c"];
+    expect(basisOf("one-of",basis(odd))).toEqual(odd);
 });

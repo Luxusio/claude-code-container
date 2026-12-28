@@ -128,7 +128,7 @@ describe.skipIf(process.platform === "win32")("iOS physical runtime cleanup fenc
             processOwner: "device-lab-mcp",
             startedBy: "direct-provider",
             serverPid: child.pid,
-            processIdentity: { ...processIdentity, startToken: `${processIdentity?.startToken}-stale` },
+            processIdentity: { ...processIdentity, commandHash: "0".repeat(64) },
             serverUrl: "http://127.0.0.1:9",
             sessionId: "stale-session",
         };
@@ -163,7 +163,7 @@ describe.skipIf(process.platform === "win32")("iOS physical runtime cleanup fenc
         const appium = original.appium as Record<string, any>;
         const forgedAppium = {
             ...appium,
-            processIdentity: { ...appium.processIdentity, startToken: `${appium.processIdentity.startToken}-stale` },
+            processIdentity: { ...appium.processIdentity, commandHash: "0".repeat(64) },
         };
         const recording = {
             active: true,

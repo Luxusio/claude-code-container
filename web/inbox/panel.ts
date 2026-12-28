@@ -1,4 +1,5 @@
 import "./panel.css";
+import type { Notice } from "../app/answers";
 import { createIntents } from "../app/change";
 import type { App, Panel, PanelModule, Send } from "../app/contract";
 import { createTexts } from "../app/drafts";
@@ -13,11 +14,6 @@ import { h, type Child } from "../ui/element";
 import { empty } from "../ui/molecules/empty";
 import { noticeHead, noticeKinds, noticeProgress, noticeTone, type NoticeKind, type NoticeState } from "./parts/notice";
 
-interface Notice {
-    id: string; kind: NoticeKind; state: NoticeState; project?: string; session?: string; title: string; text?: string;
-    choices?: {id: string; label: string}[]; reply?: boolean; feature: string; checkout?: string; at: number; revision: number; read: boolean;
-    answerable: boolean; attention: boolean;
-}
 const everyProject = {value:"",label:"모든 프로젝트"}, missing = "답변을 먼저 입력하세요.";
 
 /** A part of another page that has its own heading: only what waits for the user. */
@@ -53,8 +49,8 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     root.replaceChildren(brief ? h("div",{class:"inbox-brief"},problem,list) : h("div",{class:"inbox"},h("div",{class:"inbox-bar"},show,project,count,all),problem,list));
     const reading = createReading(app), found = reading.reader({of:() => brief?.key() ?? "all",place:problem,events:["inbox.changed"],
         async read(_all,signal) {
-            const [{notices},{projects}] = await Promise.all([app.request<{notices: Notice[]}>("inboxList",{},signal),
-                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+            const [{notices},{projects}] = await Promise.all([app.request("inboxList",{},signal),
+                app.request("projectList",{archived:true},signal)]);
             return {notices,projects};
         },
         draw(now) {

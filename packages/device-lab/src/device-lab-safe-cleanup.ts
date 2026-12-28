@@ -1,6 +1,6 @@
 import { readDeviceLabFileIdentity } from './device-lab-file-identity.js';
 import { randomBytes } from "crypto";
-import { chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, unlinkSync, type BigIntStats } from "fs";
+import { chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type BigIntStats } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join } from "path";
 import { withSharedMutationLock } from "./device-lab-shared-state.js";
@@ -23,6 +23,25 @@ type QuarantineCleanupOperations = {
     beforeDeleteEntry?: (entry: string) => void;
     beforeDeleteRoot?: (root: string) => void;
 };
+
+const LEFTOVER = /^\.ccc-cleanup-[0-9a-f]{32}$/;
+/** Lies beside what was found in the place of the directory that should go. Nobody removes that. */
+const KEPT = "not-ours";
+
+/** Another program holds a file. A virus scanner lets go of it soon. */
+function held(error: unknown): boolean {
+    return ["EBUSY", "EPERM", "EACCES", "ENOTEMPTY"].includes(String((error as NodeJS.ErrnoException | null)?.code));
+}
+
+function patiently(operation: () => void): void {
+    for (let left = process.platform === "win32" ? 10 : 0; ; left--) {
+        try { return operation(); }
+        catch (error) {
+            if (left <= 0 || !held(error)) throw error;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+        }
+    }
+}
 
 function safeCleanupMutationLockFile(): string {
     const identity = typeof process.getuid === "function" ? String(process.getuid()) : "user";
@@ -89,7 +108,7 @@ function removeBoundDirectory(
             beforeRemoveEntry?.(child);
             assertBound();
             const stagedChild = join(anchored, `.ccc-entry-${randomBytes(16).toString("hex")}`);
-            renameSync(child, stagedChild);
+            patiently(() => renameSync(child, stagedChild));
             assertBound();
             const stagedStats = childStats.isFile() || childStats.isDirectory() ? cleanupFileIdentity(stagedChild, "quarantined-cleanup-target", childStats) : lstatSync(stagedChild, { bigint: true });
             if (!sameEntryIdentity(childStats, stagedStats)) {
@@ -99,7 +118,7 @@ function removeBoundDirectory(
             assertBound();
             const deleteStats = stagedStats.isFile() || stagedStats.isDirectory() ? cleanupFileIdentity(stagedChild, "quarantined-cleanup-target", stagedStats) : lstatSync(stagedChild, { bigint: true });
             if (!sameEntryIdentity(stagedStats, deleteStats)) throw new Error("quarantined-cleanup-target-invalid");
-            if (childStats.isSymbolicLink() || !childStats.isDirectory()) unlinkSync(stagedChild);
+            if (childStats.isSymbolicLink() || !childStats.isDirectory()) patiently(() => unlinkSync(stagedChild));
             else removeBoundDirectory(stagedChild, deleteStats, undefined, undefined, beforeDeleteEntry, beforeDeleteRoot);
         }
         assertBound();
@@ -107,7 +126,7 @@ function removeBoundDirectory(
         if (descriptor !== null) closeSync(descriptor);
     }
     const emptyPath = join(dirname(path), `.ccc-empty-${randomBytes(16).toString("hex")}`);
-    renameSync(path, emptyPath);
+    patiently(() => renameSync(path, emptyPath));
     const emptyStats = cleanupFileIdentity(emptyPath, "quarantined-cleanup-target", expected);
     if (!sameDirectoryIdentity(expected, emptyStats)) throw new Error("quarantined-cleanup-target-invalid");
     beforeDeleteRoot?.(emptyPath);
@@ -128,7 +147,7 @@ function quarantineAndRemoveDirectoryUnlocked(
     if (!original.isDirectory() || original.isSymbolicLink()) throw new Error("quarantined-cleanup-target-invalid");
     mkdirSync(quarantineParent, { mode: 0o700 });
     try {
-        (operations.rename ?? renameSync)(target, quarantineRoot);
+        patiently(() => (operations.rename ?? renameSync)(target, quarantineRoot));
         validate(quarantineParent);
         validate(quarantineRoot);
         const quarantined = cleanupFileIdentity(quarantineRoot, "quarantined-cleanup-target", original);
@@ -147,12 +166,33 @@ function quarantineAndRemoveDirectoryUnlocked(
         rmdirSync(quarantineParent);
         return { quarantineRoot };
     } catch (error) {
+        if (held(error) && existsSync(quarantineRoot) && !existsSync(target)) {
+            // Back under its name, where the next cleanup finds the rest.
+            try { renameSync(quarantineRoot, target); } catch { /* found as a leftover */ }
+        } else if (existsSync(quarantineRoot)) {
+            try { writeFileSync(join(quarantineParent, KEPT), ""); } catch { /* preserve the primary failure */ }
+        }
         if (!existsSync(quarantineRoot)) {
             try { rmdirSync(quarantineParent); } catch { /* preserve the primary failure */ }
         }
         const cleanupError = (error instanceof Error ? error : new Error(String(error))) as QuarantinedCleanupError;
         cleanupError.quarantineRoot = quarantineRoot;
         throw cleanupError;
+    }
+}
+
+/** What a cleanup left that was ended in the middle. The lock is held, so none of them is still at work. */
+function removeLeftovers(folder: string, validate: (path: string) => void): void {
+    let names: string[];
+    try { names = readdirSync(folder).filter(name => LEFTOVER.test(name)); } catch { return; }
+    for (const name of names) {
+        const leftover = join(folder, name);
+        try {
+            validate(leftover);
+            if (existsSync(join(leftover, KEPT))) continue;
+            const identity = cleanupFileIdentity(leftover, "quarantined-cleanup-target");
+            if (identity.isDirectory() && !identity.isSymbolicLink()) removeBoundDirectory(leftover, identity);
+        } catch { /* tried again at the next cleanup */ }
     }
 }
 
@@ -163,7 +203,10 @@ export function quarantineAndRemoveDirectory(
 ): { quarantineRoot: string } {
     return withSharedMutationLock(
         safeCleanupMutationLockFile(),
-        () => quarantineAndRemoveDirectoryUnlocked(target, validate, operations),
+        () => {
+            removeLeftovers(dirname(target), validate);
+            return quarantineAndRemoveDirectoryUnlocked(target, validate, operations);
+        },
         { waitMs: 5 * 60 * 1000, staleMs: 10 * 60 * 1000 },
     );
 }

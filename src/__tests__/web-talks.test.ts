@@ -15,6 +15,7 @@ const numbered = (n: number) => Array.from({length:n},(_,i) => talk("t" + i,"일
 vi.mock("../../web/ui/organisms/toast.js",() => ({toast:() => () => undefined}));
 let answer: unknown, sent: [string,Record<string,unknown>][], selected: object[], failed: unknown[], app: App;
 const newSession = vi.fn();
+let heard: (events: never[], gap: boolean) => void;
 beforeEach(() => {
     standInPage();
     newSession.mockClear();
@@ -25,8 +26,8 @@ beforeEach(() => {
         if (action === "projectOpen" || action === "checkoutConnect") return {id:"p",name:"b",checkouts:[{id:"c",path:params.path,state:"ready"}]};
         return {id:"s",project:"p"};
     };
-    app = {request:send,failed:(e: unknown) => failed.push(e),select:(s: object) => selected.push(s),change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App;
-    setPage({store:{load:async () => undefined,loadSessions:async () => undefined,add() {},sessions:() => []},connection:{request:send,reachable:async () => true},terminal:{client:"me"}} as never);
+    app = {request:send,onEvents:(_types: string[], handle: typeof heard) => { heard = handle; return () => undefined; },failed:(e: unknown) => failed.push(e),select:(s: object) => selected.push(s),change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:false})} as unknown as App;
+    setPage({store:{load:async () => undefined,loadSessions:async () => undefined,add() {},put() {},sessions:() => []},connection:{request:send,reachable:async () => true},terminal:{client:"me"}} as never);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 async function shown() {
@@ -216,4 +217,15 @@ it("has a menu for every line, with what can be done there", async () => {
     plain[0].run(); plain[1].run();
     expect([open.mock.calls.length,archive.mock.calls.length]).toEqual([1,1]);
     expect(folderMenu(app,"/w/a",{open,create}).map(i => i.label)).toEqual(["새 스레드","프로젝트로 열기","폴더 경로 복사"]);
+});
+
+it("reads again when the server is back", async () => {
+    answer = new Error("offline");
+    const {keys,projects} = await shown();
+    answer = {folders:[folder("/w/b",talk("t","일"))],unplaced:0,incomplete:false};
+    heard([],false);
+    await Promise.resolve();
+    expect(keys(projects())).toEqual([]);
+    heard([],true);
+    await vi.waitFor(() => { expect(keys(projects())).toEqual(["f:/w/b"]); });
 });

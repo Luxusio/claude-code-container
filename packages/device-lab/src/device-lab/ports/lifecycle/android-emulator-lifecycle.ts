@@ -4,8 +4,9 @@ export type BrokerAndroidLivePorts =
     | { ok: true; ports: Set<number> }
     | { ok: false; reason: BrokerAndroidFailureReason; error: string; detail: string };
 export type BrokerAndroidLiveAvds =
-    | { ok: true; names: Set<string> }
-    | { ok: false; reason: BrokerAndroidFailureReason; detail: string };
+    /** The serial under which each AVD answers. A failed look names those that did answer. */
+    | { ok: true; names: ReadonlyMap<string, string> }
+    | { ok: false; reason: BrokerAndroidFailureReason; detail: string; names?: ReadonlyMap<string, string> };
 export type BrokerAndroidAvdProcesses =
     | { ok: true; active: boolean }
     | { ok: false; reason: BrokerAndroidFailureReason; error: string; detail: string };
@@ -29,6 +30,8 @@ export interface BrokerAndroidEmulatorLifecyclePorts<Effect, Receipt> {
     readonly metadataObservation: (purpose: "create" | "delete-artifacts" | "delete-metadata", options: {timeoutMs: number; outputLimit: number}) => BrokerAndroidProviderResult<Receipt> | PromiseLike<BrokerAndroidProviderResult<Receipt>>;
     readonly prepareStopInventory: () => {kind: "ready"; effect: Effect} | {kind: "unavailable"};
     readonly prepareBootProbe: (serial: string | null) => {kind: "ready"; effect: Effect} | {kind: "unavailable"; observation: BrokerAndroidProviderResult<Receipt>};
+    /** Turns off the emulator at a serial that was just seen to answer with the AVD's name. */
+    readonly prepareStopAt: (serial: string) => Effect;
     readonly now: () => number;
     readonly sleep: (milliseconds: number) => undefined | PromiseLike<void>;
     readonly timestamp: () => string;

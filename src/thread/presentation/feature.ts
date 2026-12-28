@@ -52,7 +52,8 @@ export const createThreadFeature: FeatureFactory = context => {
                 const ids = all.filter(s => of(s) === id).map(s => s.id);
                 for (const [i,work] of (await services.tasks?.work(id,ids).catch((error: unknown): SessionWork[] => { report(error); return []; }) ?? []).entries()) found.set(ids[i],work);
             }));
-            return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
+            const open = (s: ListedSession) => services.delegation?.asks(of(s))?.pending(s.id) === true;
+            return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),...(open(s) ? {asks:true} : {}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
         },
         begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,client}))).session,
         resume:(project,from,requestId) => again(project,from,requestId),

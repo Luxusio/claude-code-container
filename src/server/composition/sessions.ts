@@ -44,6 +44,8 @@ export interface StartSession {
     resumeOf?: string;
     /** Continues a conversation that a CLI kept here, by its ID. No session of CCC has to know it. */
     conversation?: string;
+    /** Opens a copy of `conversation`, so it may be open elsewhere. */
+    copy?: boolean;
     /** Opens a copy of the conversation of this session, which goes on unchanged, with the account it had. */
     forkOf?: string;
     /** Opens the CLI with the login of the profile itself, so the user can sign in there. */
@@ -152,14 +154,14 @@ export function createSessions(ports: SessionPorts) {
 
     /** Refuses choices that do not fit together. */
     async function check(request: StartSession, project: string, others: number) {
-        const {runtime,environment,parent,resumeOf,forkOf,signIn,conversation} = request;
+        const {runtime,environment,parent,resumeOf,forkOf,signIn,conversation,copy} = request;
         const special = [resumeOf,forkOf,signIn,conversation].filter(Boolean).length;
         // Work of a feature may go on in the conversation of its earlier work, and any earlier one with the next words of the user.
         const says = request.prompt === undefined || resumeOf !== undefined && request.prompt.reports === true || !forkOf && !signIn && request.prompt.mode === "terminal"
             // Antigravity takes words from outside only as a run of its own, which ends with the answer.
             || runtime === "antigravity" && conversation !== undefined && request.prompt.mode === "job";
         const possible = special === 1 && says && (isProvider(runtime) ? !forkOf || forks(runtime) : isTool(runtime) && !!conversation);
-        if (special && !possible)
+        if (special && !possible || copy && !(conversation && forks(runtime)))
             throw new ServerError("unsupported","This runtime cannot be opened this way.");
         if (isTool(runtime) && !conversation) throw new ServerError("unsupported","This runtime opens only with a conversation from before.");
         if (signIn && (environment !== "docker" || request.account))
@@ -207,19 +209,21 @@ export function createSessions(ports: SessionPorts) {
         const resumed = request.conversation !== undefined ? await openPast(start,runtime,request.conversation)
             : earlier === undefined ? undefined : talks.take(request,checkout.id,profile,await terminals(project.id),hold);
         if (earlier && environment === "local") ports.accounts?.()?.checkComputer?.(earlier,runtime);
-        if (resumed?.id) await ports.past?.wake(placeOfTalk(runtime,environment,profile),resumed.id);
+        if (resumed?.id && !request.copy) await ports.past?.wake(placeOfTalk(runtime,environment,profile),resumed.id);
         const {id,key} = register(start,host,runtime);
         nameAgent(start,id,resumed);
         if (resumeOf) hold.take({opened:() => host.coordinator.said.carry(resumeOf,id)});
-        const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn},hold);
+        const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn,copy:request.copy},hold);
         return openIn(start,id,command,labelOf(runtime),resumed?.about);
     }
     /** A conversation that its CLI kept. The page names it, and the files tell whether it belongs here. */
-    async function openPast({request:{environment,requestId},project,checkout,folder,profile,hold}: Start, runtime: TalkRuntime, id: string): Promise<Resumed> {
+    async function openPast({request:{environment,requestId,copy},project,checkout,folder,profile,hold}: Start, runtime: TalkRuntime, id: string): Promise<Resumed> {
         const found = folder !== undefined || environment !== "local" && environment !== "docker" ? undefined
             : await ports.past?.find(project.id,{runtime,environment,profile,checkout:checkout.id},id);
         if (!found) throw new ServerError("conversation-gone","The CLI no longer keeps this conversation for this folder.");
         if (found.app) throw new ServerError("unsupported","Only the app of this conversation opens it.");
+        // Nobody writes to the original then.
+        if (copy) return {id,about:found.title};
         // Its CLI says so itself. Two of them would write to one file.
         if (found.open) throw new ServerError("conversation-open","This conversation is open in another program.");
         talks.keep(id,await terminals(project.id),requestId,hold);

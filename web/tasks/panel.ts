@@ -1,10 +1,9 @@
 import "./panel.css";
 import { createIntent } from "../app/change";
 import type { App, Panel, PanelModule } from "../app/contract";
-import { failure } from "../app/failure";
 import { createReading } from "../app/reading";
 import { button, field, form, h, input, row, select, textarea, timeText } from "../ui";
-import { lines } from "./actions";
+import { stepsField } from "./actions";
 import { mountItem } from "./item";
 import { progress, states, whyText, type TaskRow } from "./words";
 
@@ -19,7 +18,7 @@ function mountList(root: HTMLElement, app: App): Panel {
     root.replaceChildren(h("div",{class:"tasks"},h("header",{},h("h2",{},"작업"),add),problem,list));
     const found = reading.reader({of:() => "all",place:problem,events:["task.changed","session.*","agent.*","message.changed","inbox.changed","project.*"],every:30000,
         async read(_all,signal) {
-            const [{tasks},{projects}] = await Promise.all([app.request<{tasks: TaskRow[]}>("taskList",{},signal),app.request<{projects: Named[]}>("projectList",{},signal)]);
+            const [{tasks},{projects}] = await Promise.all([app.request("taskList",{},signal),app.request("projectList",{},signal)]);
             return {tasks,projects:projects.map(({id,name}) => ({id,name}))};
         },
         draw});
@@ -27,11 +26,11 @@ function mountList(root: HTMLElement, app: App): Panel {
     async function create() {
         const projects = found.value()?.projects ?? [], adding = createIntent();
         if (!projects.length) return app.say("먼저 프로젝트를 추가하세요.");
-        const title = input({max:200}), steps = textarea({rows:4}), project = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
+        const title = input({max:200}), steps = stepsField(textarea({rows:4}),"한 줄에 하나씩 적습니다. 비워 두어도 됩니다."), project = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
         title.required = true;
-        await form({title:"작업 추가",action:"추가",failed:error => failure(app,error),
-            body:[field("제목",title).root,field("프로젝트",project).root,field("단계",steps,{hint:"한 줄에 하나씩 적습니다. 비워 두어도 됩니다."}).root],async submit() {
-                const task = {project:project.value,title:title.value,steps:lines(steps.value).map(title => ({title}))};
+        await form({title:"작업 추가",action:"추가",failed:error => steps.failed(app,error),
+            body:[field("제목",title).root,field("프로젝트",project).root,steps.root],async submit() {
+                const task = {project:project.value,title:title.value,steps:steps.read().map(title => ({title}))};
                 await app.change({about:"작업 ‘" + title.value + "’",done:() => "추가했습니다.",
                     run:send => found.during(() => adding.run(task,requestId => send("taskAdd",{...task,requestId})))});
             }});

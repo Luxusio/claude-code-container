@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { devicesCliAsync, setupHyperVHost, spawnableWindowsExecutablePath } from "../device-lab-admin.js";
+import { devicesCliAsync, setupHyperVHost } from "../device-lab-admin.js";
+import { spawnableWindowsExecutablePath } from "@ccc/device-lab/windows-system-powershell.js";
 import { hyperVSetupCommand } from "@ccc/device-lab/host-control/hyper-v/index.js";
 import {
     HYPER_V_IMAGE_CATALOG,
@@ -417,16 +418,9 @@ describe("Hyper-V host setup CLI", () => {
                 stateRoot: join(root, "setup"),
                 commandRunner: readyRunner({ qemuImgAvailable: true, qemuImgTrusted: true, qemuImgSignatureStatus: "Valid", linuxImageMissing: [] }),
             });
-            const result = await diagnose();
+            // The next create removes what an interrupted one left.
+            expect((await diagnose()).text).toContain("linuxBaseImage: acquisition-required");
 
-            expect(result.text).toContain("linuxBaseImage: conflict");
-            expect(result.text).toContain("action: resolve hyper-v-base-image-artifact-owner-unknown in the ubuntu-lts base image cache");
-            // Those artifacts can belong to an acquisition that is still running.
-            expect(result.text).toContain("a Hyper-V Linux VM create that is still acquiring the image also leaves these artifacts, so first let any such create finish and rerun this diagnostic");
-            expect(result.text).not.toContain("SDK Manager");
-            expect(result.text).not.toContain("advisory:");
-
-            rmSync(join(profileRoot, "base.partial.vhdx"));
             writeFileSync(join(profileRoot, "base.vhdx"), cachedImage);
             const unmanaged = await diagnose();
             expect(unmanaged.text).toContain("action: resolve hyper-v-base-image-unmanaged-existing in the ubuntu-lts base image cache");
@@ -444,7 +438,7 @@ describe("Hyper-V host setup CLI", () => {
                 ? Buffer.from(input, "base64").toString("utf8")
                 : Buffer.from(args.at(-1) || "", "base64").toString("utf16le");
             // The elevated setup script must no longer carry a network program of its own.
-            expect(outer).toContain("$NetworkProgramEncoded = ''");
+            expect(outer).not.toContain("NetworkProgram");
             return {
                 command: "powershell.exe",
                 status: 0,

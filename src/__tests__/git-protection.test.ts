@@ -465,5 +465,6 @@ it("limits what it shows, starts no program for it and follows no link", async (
     const {refs} = await f.status(); box.git("remote","add","origin","/nowhere"); expect((await f.status()).refs).not.toBe(refs);
     box.put("note","local"); const [row] = await f.rows("note"); writeFileSync(join(box.home,"private"),"SECRET\n"); rmSync(join(box.root,"note"));
     if (fileSymlinkIfAllowed(join(box.home,"private"),join(box.root,"note"))) expect((await diff(row.id)).lines.join("\n")).not.toContain("SECRET");
-    mkdirSync(join(box.root,"nested")); expect(await code(import("../git/adapters/repository.js").then(m => m.openRepository(join(box.root,"nested"))))).toBe("not-a-repository");
+    mkdirSync(join(box.root,"nested")); const {openRepository} = await import("../git/adapters/repository.js");
+    await expect(openRepository(join(box.root,"nested"))).rejects.toMatchObject({code:"not-a-repository",details:{inside:box.root}});
 });

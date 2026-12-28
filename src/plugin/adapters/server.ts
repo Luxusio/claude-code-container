@@ -40,6 +40,8 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},pre
     /** Resources whose changes somebody wants to hear about. */
     const followed = new Set<string>();
     const failures: number[] = [];
+    /** Why it did not start the last time, in the words of the program or the system. */
+    let cause = "";
     let current: Promise<Client> | undefined, isEnded = false, open = 0, quiet: (() => void) | undefined;
 
     const off = () => new PluginError("plugin-stopped","플러그인이 꺼졌거나 다른 버전으로 바뀌었습니다. 다시 시도하세요.");
@@ -55,7 +57,7 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},pre
     }
     async function start(): Promise<Client> {
         const recent = failures.filter(at => Date.now() - at < within);
-        if (recent.length >= attempts) throw new PluginError("crashed","플러그인 서버가 10분 동안 " + attempts + "번 종료되어 다시 시작하지 않습니다.");
+        if (recent.length >= attempts) throw new PluginError("crashed","플러그인 서버가 10분 동안 " + attempts + "번 시작하지 못했거나 종료되어 다시 시작하지 않습니다." + (cause ? " 마지막 원인: " + cause.replace(/[.\\s]+$/,"") + "." : "") + " 원인을 고친 뒤 설정의 플러그인에서 껐다가 켜면 바로 다시 시작합니다.");
         await prepare?.();
         if (isEnded) throw off();
         await mkdir(data,{recursive:true,mode:0o700});
@@ -65,7 +67,8 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},pre
         catch (error) {
             failures.push(Date.now());
             await client.close().catch(report);
-            const failure = new PluginError("activation-failed","플러그인 서버를 시작하지 못했습니다: " + (error instanceof Error ? error.message : String(error)));
+            cause = error instanceof Error ? error.message : String(error);
+            const failure = new PluginError("activation-failed","플러그인 서버를 시작하지 못했습니다: " + cause);
             failed(failure);
             throw failure;
         }
@@ -99,6 +102,7 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},pre
                 client.onclose = () => {
                     if (!isEnded) {
                         failures.push(Date.now());
+                        cause = "";
                         failed(new PluginError("crashed","플러그인 서버가 종료되었습니다. 다음에 쓸 때 다시 시작합니다."));
                     }
                     forget();

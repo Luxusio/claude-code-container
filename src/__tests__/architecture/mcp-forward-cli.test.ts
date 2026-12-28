@@ -29,7 +29,7 @@ vi.mock("../../docker.js", async original => ({
     startProjectContainer: f.start, isContainerRunning: f.probeRunning,
     prepareProjectContainerStartup: () => ({ start: f.start, initialize: () => {} }),
     restoreCodexConfigHostOwnership: f.restore, prepareCodexConfigForContainer: f.prepare,
-    syncClipboardShims: () => f.events.push("clipboard"), ensureContainerManagerSocketAccess: vi.fn(),
+    syncClipboardShims: () => f.events.push("clipboard"), ensureContainerManagerSocketAccess: vi.fn(), installDockerNote: vi.fn(),
 }));
 vi.mock("../../container-runtime.js", async original => ({ ...await original<typeof import("../../container-runtime.js")>(),
     // Runtime facts are explicit here; emitted integration owns native scope lifetime.

@@ -74,7 +74,7 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
         return answer({session:id,state:"started",...await repeated(project,"work:" + request_id,same_as)});
     });
     server.registerTool("message_session",{
-        description:"Write to a session that runs, for example to add to its task. `waits` in the answer: it gets the message only when the user writes there the next time.",
+        description:"Write to a session that runs, for example to add to its task. `begins` in the answer: it starts to work on it by itself. `unknown`: it may start at once or only when the user writes there, so promise neither.",
         inputSchema:{project:z.uuid(),session:z.uuid(),text:line(limits.text - howToReport.length),same_as:sameAs,message_id:z.uuid().describe("A new UUID for each message. Repeat it only if the answer was lost.")},
     },async ({project,session,text,message_id,same_as = []}) => {
         projectOf(project);
@@ -84,7 +84,7 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
         const work = await assistant.standing({project,session});
         registry.instruct(session,text + howToReport,message_id);
         assistant.noted(work,"asked",text,"work:" + message_id);
-        return answer({state:"sent",...(assistant.wakes(session) ? {} : {waits:true}),...await repeated(project,"work:" + message_id,same_as)});
+        return answer({state:"sent",begins:assistant.wakes(session) ? true : "unknown",...await repeated(project,"work:" + message_id,same_as)});
     });
     if (services.automations) server.registerTool("offer_automation",{
         description:"Offer the user to make an automation of work that they keep asking for. Only with the ID that CCC gave you in `repeated`. They see it with buttons below your answer, and if they accept, that is your next prompt. "

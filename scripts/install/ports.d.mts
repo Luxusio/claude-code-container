@@ -6,6 +6,7 @@ export type UnixLauncherAlias = { path: string; kind: "known-npm" | "shadowing";
 export type InstallerEvent =
     | { kind: "building" | "runtime-unavailable" | "image-built" | "path-present" | "path-added" | "path-removed" | "image-ready" | "image-partial-success" | "not-installed" }
     | { kind: "cli-installed"; command?: string }
+    | { kind: "unix-launcher-alias-restored" | "unix-launcher-alias-removed"; path: string }
     | { kind: "unix-launcher-alias-updated" | "unix-launcher-shadowed"; path: string; target: string }
     | { kind: "runtime-selected"; runtime: InstallerRuntime }
     | { kind: "image-current"; hash: string }
@@ -34,7 +35,13 @@ export interface InstallerPorts {
     basePath(path: string): string;
     realPath(path: string): string;
     pathKind(path: string): "missing" | "directory" | "file" | "symlink" | "other";
-    createExclusiveDirectory(path: string): undefined;
+    /** Runs the operation as the only installer. Throws at once while another one runs, and takes over from one that ended. */
+    withDestinationLock(file: string, operation: () => undefined): undefined;
+    /** Whether an empty folder was made so long ago that whoever made it must have ended. */
+    isLeftoverDirectory(path: string): boolean;
+    listDirectory(path: string): readonly string[];
+    /** Whether this user may put files there. A folder that does not exist yet counts as the first one above that does. */
+    canWrite(directory: string): boolean;
     createTemporaryDirectory(prefix: string): string;
     removeEmptyDirectory(path: string): undefined;
     renamePath(source: string, destination: string): undefined;
@@ -50,6 +57,8 @@ export interface InstallerPorts {
     unixWrapperContent(targetDir: string): string;
     writeUnixLauncher(path: string, targetDir: string): undefined;
     observeUnixLauncherAliases(targetBin: string): readonly UnixLauncherAlias[];
+    /** Gives the npm links back that were turned to the installed launcher. `target` is null where npm has no CCC any more and the link was removed. */
+    restoreUnixLauncherAliases(targetBin: string): readonly { path: string; target: string | null }[];
     publishUnixLauncherAlias(alias: UnixLauncherAlias, targetBin: string): undefined;
     writeWindowsLauncher(path: string): undefined;
     readUserPath(): string;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { scanVersionFiles } from "../../scanner.js";
 const trees: string[] = [];
@@ -10,7 +11,6 @@ function tree() {
     return root;
 }
 afterEach(() => {
-    vi.doUnmock("fs");
     vi.resetModules();
     for (const root of trees.splice(0))
         rmSync(root, {
@@ -131,67 +131,38 @@ describe("native version scanner compatibility", () => {
             }
         }
     });
-    it.each([
-        "list",
-        "stat",
-        "read",
-        "source",
-        "child"
-    ])("contains only the named native %s fault while delegating actual reads", async (boundary) => {
-        const root = tree();
-        const sub = join(root, "sub");
-        mkdirSync(sub);
-        writeFileSync(join(root, ".nvmrc"), "22");
-        writeFileSync(join(sub, "go.mod"), "go 1.23");
-        writeFileSync(join(root, "rust-toolchain"), "stable");
+    it("leaves out only what another program swapped between listing and reading", async ({ skip }) => {
+        if (process.platform === "win32") {
+            skip();
+            return;
+        }
+        const root = tree(), outside = tree();
+        for (const name of ["sub", "swapped"]) mkdirSync(join(root, name));
+        writeFileSync(join(root, "swapped", "go.mod"), "go 1.23");
+        writeFileSync(join(outside, "go.mod"), "outside");
+        writeFileSync(join(root, "sub", "go.mod"), "go 1.23");
+        for (const name of [".nvmrc", ".node-version", ".ruby-version", "rust-toolchain"]) writeFileSync(join(root, name), "stable");
         vi.resetModules();
-        vi.doMock("fs", async original => ({ ...await original<object>(),
-            readdirSync: (path: string, options: {
-                withFileTypes: true;
-            }) => {
-                if (boundary === "list" && path === sub)
-                    throw Error("named list fault");
-                return readdirSync(path, options);
-            },
-            statSync: (path: string) => {
-                if (boundary === "stat" && path === join(root, ".nvmrc"))
-                    throw Error("named stat fault");
-                return statSync(path);
-            },
-            readFileSync: (path: string, encoding: "utf-8") => {
-                if (boundary === "read" && path === join(root, ".nvmrc"))
-                    throw Error("named read fault");
-                return readFileSync(path, encoding);
+        const real = await vi.importActual<typeof import("@ccc/safe-files")>("@ccc/safe-files");
+        let swapped = false;
+        vi.doMock("@ccc/safe-files", () => ({...real, listIn: (held: Parameters<typeof real.listIn>[0]) => {
+            const found = real.listIn(held);
+            if (!swapped) {
+                swapped = true;
+                for (const name of [".nvmrc", ".node-version", ".ruby-version", "swapped"]) rmSync(join(root, name), { recursive: true });
+                symlinkSync(join(outside, "go.mod"), join(root, ".nvmrc"));
+                symlinkSync(outside, join(root, "swapped"));
+                execFileSync("mkfifo", [join(root, ".node-version")]);
+                writeFileSync(join(root, ".ruby-version"), "x".repeat(102401));
             }
-        }));
-        vi.doMock("path", async original => ({ ...await original<object>(),
-            join: (dir: string, name: string) => {
-                if (boundary === "child" && name === "sub")
-                    throw Error("named child fault");
-                return join(dir, name);
-            },
-            relative: (base: string, file: string) => {
-                if (boundary === "source" && file === join(root, ".nvmrc"))
-                    throw Error("named source fault");
-                return relative(base, file);
-            }
-        }));
+            return found;
+        }}));
         try {
             const scanner = await import("../../scanner.js");
-            const result = scanner.scanVersionFiles(root);
-            expect(result.get("rust-toolchain")).toBe("stable");
-            expect(result.has(".nvmrc")).toBe(![
-                "stat",
-                "read",
-                "source"
-            ].includes(boundary));
-            expect(result.has(join("sub", "go.mod"))).toBe(![
-                "list",
-                "child"
-            ].includes(boundary));
+            expect(scanner.scanVersionFiles(root)).toEqual(new Map([["rust-toolchain", "stable"], [join("sub", "go.mod"), "go 1.23"]]));
         }
         finally {
-            vi.doUnmock("path");
+            vi.doUnmock("@ccc/safe-files");
         }
     });
     it("proves permission faults only under an actually nonprivileged UID", ({ skip }) => {

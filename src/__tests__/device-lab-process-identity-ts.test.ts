@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as windowsSystem from "@ccc/device-lab/windows-system-powershell.js";
+import { relateStartTokens } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { readProcessIdentity, readProcessIdentityAsync } from "@ccc/device-lab/providers/state/process-identity.mjs";
 import {
     deviceRuntimeProcessIdentityMatches,
@@ -46,7 +47,7 @@ function mockIdentityProbes(platform: "win32" | "darwin", afterProbe?: () => voi
     return vi.spyOn(childProcess, "spawnSync").mockImplementation(((_file: string, args: string[]) => {
         const output = platform === "win32"
             ? JSON.stringify({ startToken: windowsStartToken, commandLine: "owned-runtime --private-argument" })
-            : args.at(-1) === "lstart=" ? psStartToken : "owned-runtime --private-argument";
+            : args.at(-1) === "lstart=" ? psStartToken : `${psStartToken} owned-runtime --private-argument\n`;
         afterProbe?.();
         return successfulProbe(output);
     }) as typeof childProcess.spawnSync);
@@ -92,7 +93,7 @@ describe("broker device runtime process identity", () => {
             // A caller stores what it saw. The next program in the same place is still this child.
             const next = { ...current, commandHash: "f".repeat(64) };
             expect(inspectDeviceRuntimeProcessIdentity(current, child.pid, { readIdentity: () => next }).status).toBe("match");
-            expect(inspectDeviceRuntimeProcessIdentity({ ...recorded, startToken: "another start" }, child.pid).status).toBe("mismatch");
+            expect(inspectDeviceRuntimeProcessIdentity({ ...recorded, startToken: `${recorded.startToken}0` }, child.pid).status).toBe("mismatch");
             expect(inspectDeviceRuntimeProcessIdentity({ ...recorded, commandHash: "0".repeat(64) }, child.pid).status).toBe("mismatch");
             child.kill("SIGKILL");
             await exited;
@@ -140,7 +141,8 @@ describe("broker device runtime process identity", () => {
         // At the same moment it may be the recorded one, which an administrator started.
         expect(inspectDeviceRuntimeProcessIdentity({ ...record, startToken: listed.startToken.slice(0, -2) + "7Z" }, service).status).toBe("unavailable");
         expect(await readStableProcessStartAsync(process.pid)).toBe(readStableProcessStart(process.pid));
-        expect(await readStableProcessStartAsync(service)).toBe(listed.startToken);
+        // An administrator reads one digit more.
+        expect(relateStartTokens(listed.startToken, await readStableProcessStartAsync(service))).toBe("same");
     });
 
     it.runIf(process.platform === "win32")("hashes the raw Unicode Windows command line identically through both public identity bindings", async () => {
@@ -254,7 +256,7 @@ describe("native process identity remaining allowance", () => {
             if (String(args[0]) === `/proc/${process.pid}/stat`) remaining = 0;
             return output;
         }) as typeof nativeRead);
-        const expected = mismatch ? { ...actual, startToken: "previous-process-birth" } : actual;
+        const expected = mismatch ? { ...actual, startToken: `${actual.startToken}0`, stable: undefined } : actual;
         const probeLiveness = vi.fn(() => "alive" as const);
         expect(inspectDeviceRuntimeProcessIdentity(expected, process.pid, { remainingMs: () => remaining, probeLiveness }))
             .toEqual(mismatch ? { status: "mismatch", current: actual, liveness: "alive" } : { status: "unavailable", current: null, liveness: "unknown" });
@@ -272,32 +274,32 @@ describe("native process identity remaining allowance", () => {
     ] as const)("classifies completed late default identity on $platform (mismatch=$mismatch)", ({ platform, mismatch }) => {
         let remaining = 37.9, observations = 0, expire = false;
         const spawn = mockIdentityProbes(platform, () => {
-            if (expire && ++observations === (platform === "win32" ? 1 : 2)) remaining = 0;
+            if (expire && ++observations === 1) remaining = 0;
         });
         const actual = readDeviceRuntimeProcessIdentity(321, { platform })!;
         expect(actual).toBeTruthy();
         spawn.mockClear();
         expire = true;
-        const expected = mismatch ? { ...actual, startToken: "previous-process-birth" } : actual;
+        const expected = mismatch ? { ...actual, startToken: `${actual.startToken}0`, stable: undefined } : actual;
         const probeLiveness = vi.fn(() => "alive" as const);
 
         expect(inspectDeviceRuntimeProcessIdentity(expected, 321, { platform, remainingMs: () => remaining, probeLiveness }))
             .toEqual(mismatch ? { status: "mismatch", current: actual, liveness: "alive" } : { status: "unavailable", current: null, liveness: "unknown" });
-        expect(probeTimeouts(spawn)).toEqual(platform === "win32" ? [37] : [37, 37]);
+        expect(probeTimeouts(spawn)).toEqual([37]);
         expect(probeLiveness).not.toHaveBeenCalled();
 
         remaining = 37.9; observations = 0; spawn.mockClear();
         expect(readDeviceRuntimeProcessIdentity(321, { platform, remainingMs: () => remaining })).toBeNull();
-        expect(probeTimeouts(spawn)).toEqual(platform === "win32" ? [37] : [37, 37]);
+        expect(probeTimeouts(spawn)).toEqual([37]);
     });
 
-    it("does not dispatch a second default identity probe after the first consumes the allowance", () => {
+    it("does not take an identity that arrived after the allowance", () => {
         let remaining = 37.9;
         const spawn = mockIdentityProbes("darwin", () => { remaining = 0; });
         const probeLiveness = vi.fn(() => "alive" as const);
         expect(inspectDeviceRuntimeProcessIdentity({ pid: 321, startToken: "saved", commandHash: "saved" }, 321,
             { platform: "darwin", remainingMs: () => remaining, probeLiveness }))
-            .toEqual({ status: "unavailable", current: null, liveness: "unknown" });
+            .toMatchObject({ status: "unavailable", current: { pid: 321 } });
         expect(probeTimeouts(spawn)).toEqual([37]);
         expect(probeLiveness).not.toHaveBeenCalled();
     });
@@ -307,14 +309,14 @@ describe("native process identity remaining allowance", () => {
         if (platform === "win32") spawn.mockReturnValueOnce(successfulProbe(windowsStartToken));
 
         expect(readDeviceRuntimeProcessStartToken(321, { platform })).toBe(
-            platform === "win32" ? `windows:${windowsStartToken}` : `ps:${psStartToken}`,
+            platform === "win32" ? `windows:${windowsStartToken}` : `utc:${psStartToken}`,
         );
         expect(readDeviceRuntimeProcessIdentity(321, { platform })).toEqual(expect.objectContaining({
             pid: 321,
-            startToken: platform === "win32" ? `windows:${windowsStartToken}` : `ps:${psStartToken}`,
+            startToken: platform === "win32" ? `windows:${windowsStartToken}` : `utc:${psStartToken}`,
             commandHash: expect.stringMatching(/^[a-f0-9]{64}$/),
         }));
-        expect(probeTimeouts(spawn)).toEqual(platform === "win32" ? [5000, 5000] : [5000, 5000, 5000]);
+        expect(probeTimeouts(spawn)).toEqual(platform === "win32" ? [20_000, 20_000] : [5000, 5000]);
     });
 
     it.each(["win32", "darwin"] as const)("floors a positive fractional probe allowance on %s", (platform) => {
@@ -324,14 +326,14 @@ describe("native process identity remaining allowance", () => {
 
         expect(readDeviceRuntimeProcessStartToken(321, options)).toBeTruthy();
         expect(readDeviceRuntimeProcessIdentity(321, options)).toEqual(expect.objectContaining({ pid: 321 }));
-        expect(probeTimeouts(spawn)).toEqual(platform === "win32" ? [37, 37] : [37, 37, 37]);
+        expect(probeTimeouts(spawn)).toEqual([37, 37]);
     });
 
     it.each(["win32", "darwin"] as const)("retains native probe caps for a larger supplied allowance on %s", (platform) => {
         const spawn = mockIdentityProbes(platform);
 
         expect(readDeviceRuntimeProcessIdentity(321, { platform, remainingMs: () => 60_000 })).toBeTruthy();
-        expect(probeTimeouts(spawn)).toEqual(platform === "win32" ? [5000] : [5000, 5000]);
+        expect(probeTimeouts(spawn)).toEqual([platform === "win32" ? 20_000 : 5000]);
     });
 
     it.runIf(process.platform === "win32").each([
@@ -367,13 +369,14 @@ describe("native process identity remaining allowance", () => {
         expect(probeTimeouts(spawn)).toEqual([120, 42]);
     });
 
-    it("shares one allowance between the Darwin command and start-token probes", () => {
+    it("asks macOS once, in a wording that no caller changes", () => {
         let remaining = 120.9;
         const spawn = mockIdentityProbes("darwin", () => { remaining = 42.8; });
 
         expect(readDeviceRuntimeProcessIdentity(321, { platform: "darwin", remainingMs: () => remaining }))
-            .toEqual(expect.objectContaining({ pid: 321, startToken: `ps:${psStartToken}` }));
-        expect(probeTimeouts(spawn)).toEqual([120, 42]);
+            .toEqual(expect.objectContaining({ pid: 321, startToken: `utc:${psStartToken}` }));
+        expect(probeTimeouts(spawn)).toEqual([120]);
+        expect((spawn.mock.calls[0][2] as childProcess.SpawnSyncOptions).env).toEqual({ LC_ALL: "C", TZ: "UTC" });
     });
 
     it.each([0, -1, 0.9, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
@@ -418,15 +421,6 @@ describe("native process identity remaining allowance", () => {
         expect(readDeviceRuntimeProcessIdentity(321, options)).toBeNull();
         expect(spawn).toHaveBeenCalledTimes(1);
         expect(probeTimeouts(spawn)).toEqual([50]);
-    });
-
-    it("rejects a Darwin identity whose second successful probe exhausts the allowance", () => {
-        let remaining = 80.9;
-        let observations = 0;
-        const spawn = mockIdentityProbes("darwin", () => { remaining = ++observations === 1 ? 25.7 : 0; });
-
-        expect(readDeviceRuntimeProcessIdentity(321, { platform: "darwin", remainingMs: () => remaining })).toBeNull();
-        expect(probeTimeouts(spawn)).toEqual([80, 25]);
     });
 
     it("refuses authority from an injected identity read that finishes after expiry", () => {
@@ -565,7 +559,7 @@ describe("asynchronous broker process identity", () => {
         expect(actual).not.toHaveProperty("commandLine");
     });
 
-    it("charges sequential Darwin commands to the same parent allowance", async () => {
+    it("asks macOS once within the parent allowance", async () => {
         const { requests } = mockDeferredIdentityCommands();
         let remaining = 80.9;
         let settled = false;
@@ -576,25 +570,19 @@ describe("asynchronous broker process identity", () => {
         expect(requests).toHaveLength(1);
         expect(requests[0].options.timeout).toBe(80);
         expect(settled).toBe(false);
-        remaining = 25.7;
-        requests[0].complete(null, requests[0].args.at(-1) === "lstart=" ? psStartToken : "owned-runtime", "");
-        await nextEventLoopTurn();
-        expect(requests).toHaveLength(2);
-        expect(requests[1].options.timeout).toBe(25);
-        expect(settled).toBe(false);
-        requests[1].complete(null, requests[1].args.at(-1) === "lstart=" ? psStartToken : "owned-runtime", "");
+        requests[0].complete(null, `${psStartToken} owned-runtime`, "");
 
-        expect(await pending).toEqual(expect.objectContaining({ pid: 321, startToken: `ps:${psStartToken}` }));
+        expect(await pending).toEqual(expect.objectContaining({ pid: 321, startToken: `utc:${psStartToken}` }));
     });
 
-    it("does not dispatch another Darwin command after a deferred probe spends the allowance", async () => {
+    it("does not take a macOS answer that arrived after the allowance", async () => {
         const { requests } = mockDeferredIdentityCommands();
         let remaining = 80;
         const pending = readDeviceRuntimeProcessIdentityAsync(321, { platform: "darwin", remainingMs: () => remaining });
         await nextEventLoopTurn();
         expect(requests).toHaveLength(1);
         remaining = 0;
-        requests[0].complete(null, requests[0].args.at(-1) === "lstart=" ? psStartToken : "owned-runtime", "");
+        requests[0].complete(null, `${psStartToken} owned-runtime`, "");
 
         expect(await pending).toBeNull();
         expect(requests).toHaveLength(1);

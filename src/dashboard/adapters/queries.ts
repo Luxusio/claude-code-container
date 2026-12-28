@@ -74,18 +74,18 @@ export function dashboardQueries(context: FeatureContext) {
             const repositories = services.repositories?.list(p.id) ?? [];
             return p.checkouts.map(c => ({project:p.id,projectName:p.name,checkout:c.id,state:c.state,name:repositories.find(r => r.checkouts.includes(c.id))?.name ?? basename(c.path),folder:basename(c.path)}));
         });
-        // In the order of the projects, whichever Git answers first.
-        const found: (object | undefined)[] = [];
+        const found = new Map<number,object>();
         let failed = 0, checked = 0;
         const queue = targets.entries();
         await Promise.all(Array.from({length:together},async () => {
             for (const [i,{state,...t}] of queue) {
                 if (state !== "ready") { failed++; continue; }
-                try { const s = await summary(t.project,t.checkout); checked++; if (s.dirty || s.operation) found[i] = {...t,branch:s.branch,head:s.head,operation:s.operation}; }
+                try { const s = await summary(t.project,t.checkout); checked++; if (s.dirty || s.operation) found.set(i,{...t,branch:s.branch,head:s.head,operation:s.operation}); }
                 catch (error) { if ((error as {code?: string}).code !== "not-a-repository") failed++; }
             }
         }));
-        const rows = found.filter(r => r !== undefined);
+        // In the order of the projects, not in that of the answers of Git.
+        const rows = [...found].sort(([a],[b]) => a - b).map(([,row]) => row);
         return {rows:rows.slice(0,limit),total:rows.length,checked,failed};
     }
     return async ({query,project,limit}: QueryRequest): Promise<object> => {

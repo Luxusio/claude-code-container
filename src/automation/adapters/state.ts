@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { z } from "zod";
 import { jsonStore } from "../../server/adapters/json-store.js";
+import type { Before } from "../domain/first-look.js";
 import type { Json } from "../domain/json.js";
 import type { Definition, Origin, Rule } from "../domain/rule.js";
 import { comparisons, type Test } from "../domain/template.js";
@@ -38,11 +39,17 @@ export const origin: z.ZodType<Origin> = z.strictObject({plugin:z.string().min(1
 const rule: z.ZodType<Rule> = z.strictObject({
     id:z.uuid(),name,project:z.uuid().optional(),enabled:z.boolean(),revision:z.int(),draft:definition.optional(),active:z.int().optional(),
     versions:z.array(z.strictObject({version:z.int(),at:z.number(),definition})),reviewed:z.array(z.string()),since:z.number(),on:z.number().optional(),
-    by:z.strictObject({session:z.uuid(),words:z.string().max(1000),at:z.number(),before:z.strictObject({active:z.int().optional(),enabled:z.boolean(),name}).optional()}).optional(),
+    by:z.strictObject({session:z.uuid(),words:z.string().max(1000),at:z.number(),before:z.strictObject({active:z.int().optional(),enabled:z.boolean(),name,draft:definition.optional()}).optional(),wrote:z.literal(true).optional()}).optional(),
     stopped:z.string().max(1000).optional(),origin:origin.optional(),deleted:z.boolean().optional(),
 });
+/** Version 1 did not say whether a draft came from the agent. One that nobody can tell is the user's, so it is kept. */
+const fromFirst = (content: unknown) => !Array.isArray(content) ? content : (content as Rule[]).map(r => {
+    const before = r.by?.before;
+    if (!before) return r;
+    return {...r,by:{...r.by,...(before.active !== r.active ? {wrote:true} : r.draft ? {before:{...before,draft:r.draft}} : {})}};
+});
 export function ruleStore() {
-    const store = jsonStore<Rule[]>({file:"automation/rules.json",version:1,schema:z.array(rule),initial:() => []});
+    const store = jsonStore<Rule[]>({file:"automation/rules.json",version:2,schema:z.array(rule),initial:() => [],migrate:fromFirst});
     let known: {stamp: string; rules: Rule[]} | undefined;
     return {
         /** Read for every event, so an unchanged file is not parsed again. Do not change what it returns. */
@@ -56,6 +63,9 @@ export function ruleStore() {
         update:store.update,
     };
 }
+const ids = z.array(z.string());
+/** What was there before CCC began to watch, by rule. */
+export const beforeStore = () => jsonStore<Record<string,Before>>({file:"automation/before.json",version:1,schema:z.record(z.uuid(),z.strictObject({asked:ids,declined:ids,agreed:ids})),initial:() => ({})});
 /** `chain`: rules that led to it. `parent`: the session that started it. */
 export interface OpenSession { project: string; id: string; runtime: string; chain?: string[]; parent?: string; checkouts?: string[] }
 /** Sessions that were open, to notice the ones that end while no server runs. */

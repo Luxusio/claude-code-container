@@ -337,6 +337,14 @@ it("changed working copies come in the order of the project, with their number, 
     expect((await changed()).rows.map((r: {checkout: string}) => r.checkout)).toEqual(["b","c"]);
 });
 
+it("counts every repository with changes, and lists them in the order of the project whichever answers first", async () => {
+    const checkouts = [1,2,3,4].map(n => ({id:"c" + n,path:"/w/r" + n,state:"ready"}));
+    const summary = async (_project: string, checkout: string) => { await new Promise(done => setTimeout(done,20 - 5 * Number(checkout[1]))); return {dirty:checkout !== "c2",branch:"main",head:"1"}; };
+    const {call} = feature({git:{summary}} as unknown as Services,{projects:{list:() => [{id:"p",name:"p",checkouts}]}});
+    const {rows,...rest} = await call("dashboardQuery",{query:"changedRepositories",limit:2});
+    expect([rows.map((r: {checkout: string}) => r.checkout),rest]).toEqual([["c1","c3"],{total:3,checked:4,failed:0}]);
+});
+
 it("settings of an unreadable file come with the problem", async () => {
     const {call} = feature(), damaged = '{"defaultTool":"cod';
     expect(await call("settingsRead")).not.toHaveProperty("problem");

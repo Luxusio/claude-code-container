@@ -42,6 +42,8 @@ export class Compare {
                 iconButton("close","파일 비교 닫기",() => this.close())),this.note),
             h("div",{class:"git-body"},this.view.body,this.conflicts.root));
     }
+    /** Only all of Git has the switch for this and says that it is on. */
+    private get exact() { return this.whitespace || !this.git.full; }
     get isOpen() { return this.shown !== undefined; }
     showsRow(id: string) { return this.shown?.kind === "row" && this.shown.row.id === id; }
     showsCommit() { return this.shown?.kind === "commit"; }
@@ -127,7 +129,7 @@ export class Compare {
         this.view.show();
     }
     private async loadRow(shown: {row: Row}, current: Choice, news: string) {
-        const {folder} = this.git, data = await folder.read<DiffResult>("gitDiff",{id:shown.row.id,whitespace:this.whitespace});
+        const {folder} = this.git, data = await folder.read<DiffResult>("gitDiff",{id:shown.row.id,whitespace:this.exact});
         if (!current()) return;
         const {row} = shown, staged = row.layer === "staged", name = JSON.stringify([folder.checkout,row.layer,row.path]);
         // The list may still be older than what the user sees here now.
@@ -148,7 +150,7 @@ export class Compare {
     }
     private async loadFile({from,to,file}: CommitFile, current: Choice) {
         const data = await this.git.folder.read<DiffResult>("gitCommitDiff",{...(from ? {from} : {}),to,path:file.path,
-            ...(file.from ? {earlier:file.from} : {}),whitespace:this.whitespace});
+            ...(file.from ? {earlier:file.from} : {}),whitespace:this.exact});
         if (!current()) return;
         this.note.textContent = joined(this.git.detail.title,...this.about(data));
         this.draw(JSON.stringify([from,to,file.path]),data,this.remarks(this.git.detail.name,file.path));

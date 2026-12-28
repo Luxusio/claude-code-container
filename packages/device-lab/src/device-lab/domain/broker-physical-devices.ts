@@ -147,14 +147,20 @@ export function appleTrustFacts(action: string, udid: string | null, hostDevice:
         trustState: visible ? unavailable ? "visible-unavailable" : "visible-to-xctrace" : "not-visible",
     };
 }
-export function detachedPhysicalDeviceCanReattach(existing: Record<string, unknown>, deviceId: string, hardwareId: string, hardwareField: "serial" | "udid") {
+/** The same device on the same phone. That an attached one is no longer held is shown by the lease, which the
+ *  caller takes before it writes: a lease that is held is not given out again. */
+export function physicalDeviceCanReattach(existing: Record<string, unknown>, deviceId: string, hardwareId: string, hardwareField: "serial" | "udid") {
     return existing.id === deviceId
         && existing[hardwareField] === hardwareId
-        && existing.status === "detached";
+        && (existing.status === "detached" || existing.status === "attached");
+}
+/** What still runs for, or waits on, a phone that is attached again. */
+export function reattachedRuntime(existing: Record<string, unknown> | undefined) {
+    return { ...(existing?.status === "attached" && existing.appium ? { appium: existing.appium } : {}), ...(existing?.recording ? { recording: existing.recording } : {}) };
 }
 export function physicalOwnerConflict(devices: unknown[], device: PhysicalRecord, hardwareField: 'serial' | 'udid') {
     const conflicts = devices.filter((candidate): candidate is PhysicalRecord => cleanupRecord(candidate) && (candidate.id === device.id || candidate[hardwareField] === device[hardwareField]));
     return {
-        conflicts, allowed: conflicts.length === 0 || conflicts.length === 1 && detachedPhysicalDeviceCanReattach(conflicts[0], String(device.id), String(device[hardwareField]), hardwareField)
+        conflicts, allowed: conflicts.length === 0 || conflicts.length === 1 && physicalDeviceCanReattach(conflicts[0], String(device.id), String(device[hardwareField]), hardwareField)
     };
 }

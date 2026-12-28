@@ -1,27 +1,24 @@
 import "./panel.css";
 import { profilePicker, setProfiles } from "../accounts/parts/profile";
 import { questions } from "../accounts/parts/question";
+import type { Answers } from "../app/answers";
+import type { Project } from "../app/store";
 import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope, type ServerEvent } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading, type Reader } from "../app/reading";
-import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, type Option, type Tone } from "../ui";
+import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, toggle, type Option, type Tone } from "../ui";
 import { containerActions, containerStates, containerStatus, type ContainerWork } from "./parts/container";
 import { confirmEnd, named, type Consent, type Container, type Ending, type Review } from "./end";
 import { repairable, repairLabel, repairs } from "./repair";
 import { explainCode } from "./words";
 
 /** What the user chose. Without `profile` nobody picked one. */
-interface Choice { environment: string; profile?: string }
-interface List {
-    environments: {id: string; title: string; source: string; prepares: boolean}[]; profiles: string[];
-    standard: Choice; project: Choice | null; effective: Required<Choice>;
-}
+type List = Answers["environmentList"];
 interface Operation extends ContainerWork { id: string; state: "running" | "done" | "failed" | "unconfirmed"; code?: string; message?: string }
-interface State extends Review { operation: Operation | null; mise: string | null; newSocket: boolean }
+interface State extends Review { operation: Operation | null; mise: string | null; /** What a new container gets. */ newSocket: boolean; /** The server was started with it, for all folders. */ socketAlways: boolean; /** Folders of the computer that the user opened for it. */ folders?: {path: string; readonly?: true}[] }
 /** A container whose folder is no longer connected or gone. */
 interface Left extends Review { name: string; path: string; profile: string; operation: Operation | null }
-interface Project { id: string; name: string; loose?: true; checkouts: {id: string; path: string; state: string}[] }
 
 const places: Record<string,string> = {docker:"Docker 컨테이너",local:"이 컴퓨터"};
 
@@ -106,8 +103,31 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     pickProfile.dataset.key = "profile";
     /** What the chosen place means, in one sentence. The rest is for whoever asks. */
     const meaning = placeMeaning(), ownMeaning = placeMeaning();
+    /** A container is made with this access or without it. Whoever turns it on is told first what it means. */
+    const docker = toggle("컨테이너에서 Docker 사용",{onchange:allowSocket}), access = h("div",{class:"env-access"},docker,
+        h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
+    const opened = h("div",{class:"env-opened"});
+    function openedFolder({path,readonly}: {path: string; readonly?: true}) {
+        const at = target(), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+        return h("div",{class:"env-left"},h("span",{},path),!!readonly && h("span",{class:"ui-quiet"},"읽기만"),button("거두기",async () => {
+            await app.change({about:name + " 폴더 거두기",of:at,done:() => "폴더를 거뒀습니다. 이미 그 폴더의 파일을 열어 둔 프로그램은 끝날 때까지 쓸 수 있습니다.",run:request => request("environmentFolderClose",{...at,path})});
+            await load();
+        },{data:{key:"folder-" + path}}));
+    }
+    async function allowSocket(allowed: boolean) {
+        const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
+            run:request => request("environmentSocket",{...at,allowed})});
+        if (!allowed) { await send(); return load(); }
+        const agreed = await form({signal:nextQuestion(project),title:"컨테이너에서 Docker를 쓰게 할까요?",action:"켜기",danger:true,
+            body:[h("p",{},"컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker 전체를 제어할 수 있습니다. 그러면 프로젝트 밖의 파일도 허락 없이 읽고 고칠 수 있습니다."),
+                h("p",{},"믿을 수 있는 프로젝트에서 docker 명령이 꼭 필요할 때만 켜세요."),
+                h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],
+            failed(error) { const about = explain(error); return about && notice(about); },submit:send});
+        if (!agreed) docker.querySelector("input")!.checked = false;
+        await load();
+    }
     const more = details("자세히",[h("div",{class:"env-body"},calm,notes)]);
-    const box = h("div",{class:"env-body env-container"},h("div",{class:"env-row env-state"},h("strong",{},"컨테이너"),status.root),profileField,problem,facts,actions,more);
+    const box = h("div",{class:"env-body env-container"},h("div",{class:"env-row env-state"},h("strong",{},"컨테이너"),status.root),profileField,problem,facts,access,opened,actions,more);
     const view = h("div",{class:"environments"},
         section("새 세션을 실행할 곳",[h("div",{class:"env-body"},choices.all.root,meaning.root,engine)]),
         section("프로젝트별 설정",[h("div",{class:"env-body"},pickers,choices.own.root,ownMeaning.root,wrong,nothing,box)],
@@ -158,7 +178,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }};
     }
     const only = (list: List, profile = "default") => list.profiles.length < 2 && list.profiles.includes(profile);
-    const renew = new Map<HTMLElement,string>();
+    const preparing = createIntent(), renew = new Map<HTMLElement,string>();
     /** Fills an element only if what it shows changed. An open list would close otherwise. */
     function update(element: HTMLElement, about: unknown, fill: () => void) {
         const next = JSON.stringify(about);
@@ -196,6 +216,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(engine,[engineCode,project],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
             {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,run:() => repair(project!)}} : {})})] : []));
         const {id,state:step} = state?.operation ?? {};
+        if (id && step !== "running") preparing.ended(id);
         update(problem,[!!lists.value(),projects.length,id,step,now?.state,now?.reason],() => problem.replaceChildren(...problems()));
         update(nothing,!!lists.value() && !projects.length,() => nothing.replaceChildren(...lists.value() && !projects.length ? [h("p",{class:"ui-quiet"},"먼저 프로젝트를 추가하세요.")] : []));
         box.hidden = !projects.length || !step && (trouble || here === "local" && now?.state === "none" && profile === undefined);
@@ -204,7 +225,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             update(list,own,() => list.replaceChildren(...own.map(([text,tone]) => h("li",{},dot(tone),h("span",{},text)))));
         more.hidden = !state || trouble;
         update(notes,[state?.mise,folders.length > 1,!!state],() => notes.replaceChildren(...state ? further(state,folders.length > 1) : []));
-        prepare.hidden = !(now?.state === "none" || now?.state === "stopped" && !now.outdated);
+        prepare.hidden = !(now?.state === "none" || now?.state === "stopped" && !now.outdated && !differs(state!));
+        access.hidden = !state;
+        const openedNow = state?.folders ?? [];
+        update(opened,[openedNow,target()],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
+        const choice = docker.querySelector("input")!;
+        if (state && choice.getAttribute("aria-busy") !== "true") { choice.checked = state.newSocket; choice.disabled = state.socketAlways; }
         keep.hidden = !(now?.state === "running" && !now.kept);
         stop.hidden = now?.state !== "running";
         replace.hidden = !now?.id;
@@ -221,7 +247,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function problems(): HTMLElement[] {
         const found: HTMLElement[] = [], state = states.value(), operation = state?.operation, now = state?.container;
         // The state of the container says that it has to be replaced, and the button stands there.
-        const told = operation?.code === "replace-needed" && (now?.outdated || now?.socket);
+        const told = operation?.code === "replace-needed" && (now?.outdated || state && differs(state));
         if (operation && !told && (operation.state === "failed" || operation.state === "unconfirmed")) {
             const about = explainCode(operation.code ?? "prepare-failed"), again = operation.code === "replace-needed" && now?.id;
             const ended = about.kind === "unsure" ? about : {...about,title:"지난 " + containerActions[operation.action] + " 작업을 끝내지 못했습니다"};
@@ -234,17 +260,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             text:"같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다."}));
         return found;
     }
-    function told({container:now,sessions,newSocket}: State): [text: string, tone: Tone, calm?: true][] {
-        const found: [string,Tone,true?][] = [];
+    /** The container was made with the other choice about Docker. */
+    const differs = ({container:{id,socket},newSocket}: State) => id !== undefined && socket !== undefined && socket !== newSocket;
+    function told(state: State): [text: string, tone: Tone, calm?: true][] {
+        const {container:now,sessions,newSocket,socketAlways} = state, found: [string,Tone,true?][] = [];
         const after = now.kept === undefined ? "세션이 모두 끝난 뒤에도 계속 실행될지 확인하지 못했습니다."
             : now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.";
         if (now.state === "running") found.push(["실행 중인 세션 " + sessions.length + "개",sessions.length ? "good" : "off"],[after,"off"]);
         if (now.outdated) found.push([now.state === "running" ? "더 새로운 이미지가 있습니다. 지금 세션은 계속 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다."
             : "이미지가 오래됐습니다. 시작하려면 교체하세요.","wait"]);
-        if (now.socket) found.push(["Docker 소켓이 연결돼 있습니다. 안에서 이 컴퓨터의 Docker 전체를 제어할 수 있습니다."
-            + (newSocket ? "" : " 새 세션을 시작하려면 교체하세요."),"wait"]);
-        else if (now.id) found.push(["Docker 소켓은 연결돼 있지 않습니다.","off",true]);
-        if (newSocket) found.push(["CCC 서버가 CCC_DOCKER_SOCKET=1로 시작됐습니다. 새 컨테이너에는 Docker 소켓이 연결됩니다.","wait"]);
+        if (now.socket) found.push(["지금 컨테이너는 이 컴퓨터의 Docker 전체를 제어할 수 있습니다."
+            + (newSocket ? "" : " 끄려면 교체하세요. 그 전에는 새 세션을 시작하지 않습니다."),"wait"]);
+        else if (differs(state)) found.push(["지금 컨테이너에서는 아직 Docker를 쓸 수 없습니다. 교체하면 쓸 수 있습니다.","wait"]);
+        if (socketAlways) found.push(["CCC 서버가 CCC_DOCKER_SOCKET=1로 시작돼 모든 폴더에서 Docker 사용이 켜져 있습니다. 여기서는 끌 수 없습니다.","wait"]);
         return found;
     }
     function further({mise}: State, several: boolean): HTMLElement[] {
@@ -287,9 +315,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         events:["environment.chosen","project.changed"],about:own,
         async read(wanted,signal) {
             // The folder of a session without a project is listed only if the user came from there.
-            const projects = (await app.request<{projects: Project[]}>("projectList",{},signal)).projects.filter(p => !p.loose || p.id === wanted);
+            const projects = (await app.request("projectList",{},signal)).projects.filter(p => !p.loose || p.id === wanted);
             const chosen = projects.find(p => p.id === wanted) ?? projects[0];
-            return {projects,project:chosen?.id,list:await app.request<List>("environmentList",chosen ? {project:chosen.id} : {},signal)};
+            return {projects,project:chosen?.id,list:await app.request("environmentList",chosen ? {project:chosen.id} : {},signal)};
         },
         draw(now) {
             if (now) {
@@ -350,7 +378,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // Not awaited: the button that opened the question is not busy while the user reads.
         void askEnd(signal,purpose,named(place,at.profile),shown,send,look,states,at);
     }
-    const preparing = createIntent();
     async function start() {
         const at = target(), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);
         const shown = () => JSON.stringify(target()) === JSON.stringify(at), about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";

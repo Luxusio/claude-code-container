@@ -239,7 +239,7 @@ describe("iOS authenticated broker lifecycle", () => {
             });
         }, 30000,
     );
-    it("keeps a native shutdown failure distinct and performs no post-shutdown inventory", async () => {
+    it("keeps a native shutdown failure distinct after looking at the simulator once", async () => {
         await withHttp(async c => {
             const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`, udid: "created-udid", status: "running" };
             c.write([original]); let shutdownCalled = false, inventoryAfterShutdown = 0;
@@ -251,7 +251,46 @@ describe("iOS authenticated broker lifecycle", () => {
             const failed = await c.invoke({ command: "device_stop", deviceId: original.id });
             expect(failed).toMatchObject({ status: 502, payload: { error: "provider-command-failed", result: { execution: { command: { status: 7 } } } } });
             expect((failed.payload.result as Record<string, unknown>)).not.toHaveProperty("shutdown");
-            expect(inventoryAfterShutdown).toBe(0); expect(c.records()).toEqual([original]);
+            expect(inventoryAfterShutdown).toBe(1); expect(c.records()).toEqual([original]);
+        });
+    });
+    it.each([
+        { command: "device_stop", state: "Shutdown", before: "running", after: "stopped" },
+        { command: "device_start", state: "Booted", before: "stopped", after: "running" },
+    ])("accepts a failed $command of a simulator that is $state already", async ({ command, state, before, after }) => {
+        await withHttp(async c => {
+            const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`, udid: "created-udid", status: before };
+            c.write([original]);
+            c.setNative(value => value.args?.[1] === "list"
+                ? { ...value, status: 0, stdout: JSON.stringify({ devices: { runtime: [{ name: original.simulatorName, udid: original.udid, state }] } }), stderr: "" }
+                : { ...value, status: 149, stdout: "", stderr: `Unable to change device in current state: ${state}` });
+            expect(await c.invoke({ command, deviceId: original.id })).toMatchObject({ status: 200 });
+            expect(c.records()).toMatchObject([{ status: after }]);
+        });
+    });
+    it("stops and deletes the record of a simulator that was removed outside CCC", async () => {
+        await withHttp(async c => {
+            const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`, udid: "gone-udid", status: "running" };
+            c.write([original]);
+            c.setNative(value => ({ ...value, status: 0, stdout: "{}", stderr: "" }));
+            expect((await c.invoke({ command: "device_delete", deviceId: original.id, force: true, deleteSimulator: true })).status).not.toBe(200);
+            c.setNative(value => ({ ...value, status: 0, stdout: JSON.stringify({ devices: { runtime: [] } }), stderr: "" }));
+            expect((await c.invoke({ command: "device_start", deviceId: original.id })).status).not.toBe(200);
+            expect(await c.invoke({ command: "device_stop", deviceId: original.id })).toMatchObject({ status: 200 });
+            expect(c.records()).toMatchObject([{ status: "stopped" }]);
+            expect(await c.invoke({ command: "device_delete", deviceId: original.id, deleteSimulator: true })).toMatchObject({ status: 200 });
+            expect(c.records()).toEqual([]);
+            expect(c.calls.filter(call => call.command.args?.[1] !== "list" && call.command.provider === "xcrun")).toEqual([]);
+        });
+    });
+    it("reports the state the simulator has now", async () => {
+        await withHttp(async c => {
+            const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`, udid: "created-udid", status: "running" };
+            c.write([original]);
+            c.setNative(value => ({ ...value, status: 0, stderr: "", stdout: value.args?.includes("-j")
+                ? JSON.stringify({ devices: { runtime: [{ name: original.simulatorName, udid: original.udid, state: "Shutdown" }] } })
+                : `== Devices ==\n-- iOS 26.0 --\n    ${original.simulatorName} (created-udid) (Shutdown) \n` }));
+            expect(await c.invoke({ command: "device_status", deviceId: original.id })).toMatchObject({ status: 200, payload: { result: { device: { status: "stopped" } } } });
         });
     });
     it.each(["Shutdown", "Booted"])("rejects late native %s while retaining the original exit 0 and unmodified record", async state => {

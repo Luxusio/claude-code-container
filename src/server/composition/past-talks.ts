@@ -1,5 +1,5 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, relative } from "node:path";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
 import { openConversations } from "../../agent/adapters/past-open.js";
 import { pastConversations, type PastConversation } from "../../agent/adapters/past.js";
@@ -39,6 +39,13 @@ type Shared = keyof typeof sharedFolders;
 const isShared = (runtime: TalkRuntime): runtime is Shared => Object.hasOwn(sharedFolders,runtime);
 /** The apps of Claude and Codex make a new folder for every conversation that begins without a project. Those hold nothing that the user chose. */
 const isScratch = (path: string) => /[\\/]scratch-workspaces(?:[\\/][0-9a-f-]{36}){2}[\\/][^\\/]+$/i.test(path) || /[\\/]Documents[\\/]Codex[\\/]\d{4}-\d\d-\d\d[\\/][^\\/]+$/i.test(path);
+const isWithin = (outer: string, path: string) => { const inner = relative(outer,path); return !inner.startsWith("..") && !isAbsolute(inner); };
+/** Tests and agents leave conversations in folders that the system throws away. Nobody has a project there, unless they connect it themselves.
+ *  With the whole home folder in that place, as in the tests of CCC, it tells nothing. */
+function isThrownAway(path: string) {
+    const temporary = [tmpdir(),...(process.platform === "win32" ? [] : ["/tmp"])].flatMap(folder => { try { return [realPath(folder)]; } catch { return []; } });
+    return temporary.some(folder => isWithin(folder,path) && !isWithin(folder,realHome()));
+}
 /** Where a folder belongs that is not the main folder of a project itself. Only Git tells. */
 function belongs(path: string): Pick<TalkFolder,"origin" | "tree" | "branch" | "inner"> {
     const own = treeOf(path), outer = own || isScratch(path) ? undefined : around(path);
@@ -71,7 +78,9 @@ interface Ports {
 
 /** Conversations from before, whether CCC opened them or not. Their files are only read. What is kept is which ones the user archived here. */
 export function pastTalks({projects,profiles,report,container,archive = archiveInTool}: Ports) {
-    const files = pastConversations(), open = openConversations(), archived = archivedTalks();
+    /** How many files were there and not opened, for example a link in a folder that containers share. */
+    let leftOut = 0;
+    const files = pastConversations(() => { leftOut++; }), open = openConversations(), archived = archivedTalks();
     /** Those that are archived or brought back right now. The next wish about one waits, so that the last one counts. */
     const changing = new Map<string,Promise<unknown>>();
     /** Counts the looks and the wishes. A look that began before the last wish about a conversation says nothing about it. */
@@ -103,13 +112,14 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         if (isShared(runtime)) return (await shared(runtime)).filter(({talk}) => talk.environment === environment && talk.profile === profile);
         const name = profile === "default" ? undefined : profile;
         const folder = environment === "local" ? ownFolders()[runtime] : runtime === "claude" ? profileClaudeDir(name) : profileCodexDir(name);
-        const look = ++clock, [found,opened] = await Promise.all([files[runtime](folder),open[runtime](folder)]);
+        const look = ++clock, [found,opened] = await Promise.all([files[runtime](folder,environment === "docker"),open[runtime](folder)]);
         return kept(look,found,() => ({runtime,environment,profile}),opened);
     }
     /** `incomplete`: some files could not be read. */
     async function everywhere() {
         const looks = talkRuntimes.flatMap(runtime => isShared(runtime) ? [() => shared(runtime)] : [{runtime,environment:"local" as const,profile:"default"},
             ...profiles().map(profile => ({runtime,environment:"docker" as const,profile}))].map(place => () => at(place)));
+        const before = leftOut;
         let incomplete = false;
         const all = await Promise.all(looks.map(look => look().catch((error): Kept[] => {
             report?.(error);
@@ -118,7 +128,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         })));
         // A copy that nobody went on with says the same as its original, which is in the list.
         const found = all.flat(), originals = new Set(found.map(k => k.talk.runtime === "claude" ? k.talk.id : undefined));
-        return {kept:found.filter(k => k.copyOf === undefined || !originals.has(k.copyOf)),incomplete};
+        return {kept:found.filter(k => k.copyOf === undefined || !originals.has(k.copyOf)),incomplete:incomplete || leftOut !== before};
     }
     /** Real paths of the folders on this computer in which conversations began. Those that are gone have none. */
     async function realPaths(kept: Kept[]) {
@@ -223,7 +233,8 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
                 else if (state === "ready") folders.push({path,project,checkout,...(loose ? {loose} : placeOf(path)),talks:[]});
             }
             for (const [cwd,path] of real) {
-                const folder = path === undefined ? undefined : add(path);
+                const isKnown = path !== undefined && folders.some(f => sameSpelling(f.path,path));
+                const folder = path === undefined || !isKnown && isThrownAway(path) ? undefined : add(path);
                 if (folder) at.set(cwd,folder);
             }
             // A container names a folder only by a hash of its path. Git knows more folders than those of conversations on this computer.

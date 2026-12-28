@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DISTRIBUTION_IMAGE_BUILD_TIMEOUT_MS = 20 * 60 * 1000;
@@ -57,9 +58,7 @@ export function buildDistributionImage(args) {
     return 1;
 }
 
-const invokedPath = process.argv[1] ? resolve(process.argv[1]) : null;
-if (invokedPath && (process.platform === "win32"
-    ? invokedPath.toLowerCase() === modulePath.toLowerCase()
-    : invokedPath === modulePath)) {
+// A linked installation starts this through a link, and Node.js reports the real place.
+if (process.argv[1] && realpathSync.native(process.argv[1]) === realpathSync.native(modulePath)) {
     process.exitCode = buildDistributionImage(process.argv.slice(2));
 }

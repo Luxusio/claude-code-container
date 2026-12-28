@@ -3,6 +3,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AutomationTrigger } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { pastEvents } from "../automation/adapters/past-events.js";
 import { sessionStore } from "../automation/adapters/state.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
@@ -10,7 +11,7 @@ import { mismatches, refusal, triggerValues, type Declared, type Definition } fr
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
-import type { NewNotice } from "../server/presentation/services.js";
+import type { InboxAnswer, NewNotice } from "../server/presentation/services.js";
 import type { TerminalErrorCode } from "../terminal/domain/session.js";
 import { untouchedServer } from "./helpers/server-control.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -19,7 +20,7 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 const report = vi.fn(), servers: ReturnType<typeof createAutomations>[] = [];
 const watch = vi.fn<AutomationTrigger["watch"]>();
 let home: string, clock: number, project: string, context: FeatureContext, notices: Map<string,NewNotice>, saved: Record<string,unknown>;
-let list: () => Promise<{sessions: object[]}>, change: () => void, withdraw: () => void, declared: Declared[];
+let list: () => Promise<{sessions: object[]}>, change: () => void, withdraw: () => void, declared: Declared[], reply: (answer: InboxAnswer) => unknown;
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
@@ -44,7 +45,7 @@ beforeEach(() => {
     context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:() => list()} as never,
         services:{contributions:plugins,inbox:{raise(n) { notices.set(n.key,n); return n.key; },
-            close(key) { notices.delete(key); },onAnswer() { /* nobody answers */ }}}};
+            close(key) { notices.delete(key); },onAnswer(_f,handle) { reply = answer => handle(answer,() => undefined); }}}};
 });
 afterEach(async () => {
     for (const s of servers.splice(0)) {
@@ -190,6 +191,7 @@ it("takes webhooks up to the size that it promises, and says when an event is to
     expect(texts()).toEqual([expect.stringContaining("256KB")]);
     notices.clear();
     enable(s,draft("fake/issues"));
+    watch.mock.calls[0][3]!();
     watch.mock.calls[0][1]({id:"1",data:{text:"x".repeat(262144)}});
     await vi.waitFor(() => expect(texts()).toEqual([expect.stringContaining("256KB")]));
 
@@ -282,4 +284,167 @@ it("names a wrong field as the form does", () => {
         "저장소 2 > x: 필요한 형식은 글, 지금 값은 정수입니다.",
         "저장소 2 > y: 이 단계가 받지 않는 값입니다.",
     ]);
+});
+
+const fake = () => enable(servers.at(-1)!,draft("fake/issues",{query:"x"}));
+/** The service as the trigger sees it: every new watch offers all of `there` again. */
+function service(there: string[]) {
+    const seen: {emit(id: string): void}[] = [];
+    watch.mockImplementation((_settings,emit,_signal,told) => {
+        seen.push({emit:id => emit({id,data:{}})});
+        for (const id of there) emit({id,data:{}});
+        told!();
+    });
+    return {later:(id: string) => { there.push(id); seen.at(-1)!.emit(id); }};
+}
+const many = (n: number, name = "old") => Array.from({length:n},(_,i) => name + i), question = () => [...notices.values()].filter(n => n.kind === "question");
+/** Everything that the trigger reported is taken. */
+const taken = async (s: Server) => { for (let i = 0; i < 150; i++) await new Promise(setImmediate); await s.engine.idle(); };
+
+it("starts what was there before up to the limit, and stops a rule only for what comes after", async () => {
+    const s = create(), issues = service(many(30));
+    await s.open();
+    const rule = fake();
+    await taken(s);
+    expect([runsOf(s,rule).length,texts()]).toEqual([30,[]]);
+    for (const id of many(40,"new")) issues.later(id);
+    await vi.waitFor(() => expect(s.rules.read(rule).stopped).toBeDefined());
+    await taken(s);
+    expect(runsOf(s,rule)).toHaveLength(60);
+    expect(texts()).toEqual([expect.stringContaining("30번 시작해 멈췄습니다")]);
+    // Turned on again by the user, it asks for nothing any more.
+    s.rules.enable(rule,true); s.publishRules();
+    expect(texts()).toEqual([]);
+    await taken(s);
+});
+
+it.each(["all","new"])("asks once before it starts more than that, also through a restart: %s", async choice => {
+    const first = create(), issues = service(many(40));
+    await first.open();
+    const rule = fake();
+    await taken(first);
+    expect([runsOf(first,rule).length,first.rules.read(rule).enabled]).toEqual([0,true]);
+    expect(question()).toMatchObject([{text:expect.stringContaining("40개도 시작할까요?"),choices:[{id:"all"},{id:"new"}]}]);
+    const [asked] = question();
+    issues.later("fresh1");
+    await taken(first);
+    first.stop();
+    const s = create();
+    await s.open();
+    await taken(s);
+    issues.later("fresh2");
+    await taken(s);
+    expect(question()).toEqual([asked]);
+    expect(runsOf(s,rule).map(r => r.event.id).sort()).toEqual(["fake/issues:fresh1","fake/issues:fresh2"]);
+    expect(reply({notice:"n",id:asked.source.id,choice})).toBeUndefined();
+    await taken(s);
+    expect(runsOf(s,rule)).toHaveLength(choice === "all" ? 42 : 2);
+    expect(() => reply({notice:"n",id:asked.source.id,choice})).toThrow(expect.objectContaining({code:"gone"}));
+    s.stop();
+    notices.clear();
+    // The answer counts for later as well.
+    const last = create();
+    await last.open();
+    await taken(last);
+    expect([runsOf(last,rule).length,question()]).toEqual([choice === "all" ? 42 : 2,[]]);
+});
+
+it("tells the lists which issue is new to them, and that the user wanted the others", async () => {
+    context.services.contributions!.registerBuiltin("work","1",{steps:[{id:"issue.start",title:"시작",effect:"write",input:{type:"object"},output:{type:"object"},execute:async () => ({output:{}})}]});
+    const s = create(), there = many(31), told: [string,boolean | undefined,number | undefined][] = [];
+    context.services.board = {automatic:async (_rule,issue,event,start) => { told.push([issue.key,event.there,event.since]); start(); }};
+    const issue = (id: string) => ({id,data:{connection:"c",issue:{key:"AB-" + id}}});
+    let emit!: Parameters<AutomationTrigger["watch"]>[1];
+    watch.mockImplementation((_settings,own,_signal,tell) => { emit = own; for (const id of there) own(issue(id)); tell!(); });
+    await s.open();
+    const rule = enable(s,{...draft("fake/issues",{query:"x"}),steps:[{id:"start",type:"issue.start",input:{}}]});
+    await taken(s);
+    expect(told).toEqual([]);
+    reply({notice:"n",id:question()[0].source.id,choice:"all"});
+    emit(issue("new"));
+    await taken(s);
+    expect(told.filter(([,old]) => old)).toEqual([]);
+    // Both count from now on, also where the user had started an issue before.
+    expect(told.every(([,,since]) => since === clock)).toBe(true);
+    expect(told.map(([key]) => key).sort()).toEqual([...there,"new"].map(id => "AB-" + id).sort());
+    expect(runsOf(s,rule)).toHaveLength(32);
+});
+
+it("remembers what was there before also where the conditions do not hold", async () => {
+    const s = create();
+    service(many(40));
+    await s.open();
+    const rule = enable(s,{...draft("fake/issues",{query:"x"}),when:[{value:"{{key}}",is:"exists"}]});
+    await taken(s);
+    expect([question(),runsOf(s,rule),pastEvents.read(rule).length]).toEqual([[],[],40]);
+});
+
+it("takes the question back when the rule is turned off, and asks again when it is on", async () => {
+    const s = create();
+    service(many(40));
+    await s.open();
+    const rule = fake();
+    await taken(s);
+    s.rules.enable(rule,false); s.publishRules();
+    expect(question()).toEqual([]);
+    s.rules.enable(rule,true); s.publishRules();
+    await taken(s);
+    expect([question().length,runsOf(s,rule).length]).toEqual([1,0]);
+    s.remove(rule);
+    expect(question()).toEqual([]);
+});
+
+it("goes on with the other events when one cannot be stored, and tries that one again", async () => {
+    const s = create();
+    let emit!: Parameters<AutomationTrigger["watch"]>[1], tell!: Parameters<AutomationTrigger["watch"]>[3];
+    watch.mockImplementation((...args) => { [,emit,,tell] = args; });
+    await s.open();
+    const rule = fake(), real = s.engine.create, make = vi.spyOn(s.engine,"create");
+    make.mockImplementation((id,run) => { if (run.event.id.endsWith(":a")) throw new Error("disk full"); return real(id,run); });
+    tell!();
+    emit({id:"a",data:{}}); emit({id:"b",data:{}});
+    await vi.waitFor(() => expect(runsOf(s,rule).map(r => r.event.id)).toEqual(["fake/issues:b"]));
+    s.round(); s.round();
+    await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:"disk full"})));
+    report.mockReset();
+    make.mockRestore();
+    await vi.waitFor(() => { s.round(); expect(runsOf(s,rule).map(r => r.event.id).sort()).toEqual(["fake/issues:a","fake/issues:b"]); });
+    await s.engine.idle();
+});
+
+it("notices the ended sessions of a project although those of another cannot be read", async () => {
+    mkdirSync(join(home,"other"));
+    const other = context.projects.open(join(home,"other")).project.id, ids = [randomUUID(),randomUUID()], first = create();
+    context.sessions = {list:async () => ({sessions:[]})} as never;
+    await first.open();
+    const rule = enable(first,draft("event",{event:"session.ended"}));
+    for (const [i,p] of [project,other].entries()) context.events.publish({type:"session.started",project:p,session:ids[i],data:{runtime:"shell",checkouts:[]}});
+    first.stop();
+    let broken = true;
+    context.sessions = {list:async (p: string) => { if (p === project && broken) throw new Error("no list"); return {sessions:[]}; }} as never;
+    const s = create();
+    await s.open();
+    await vi.waitFor(() => expect(runsOf(s,rule).map(r => r.event.id)).toEqual(["session.ended:" + ids[1]]));
+    expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:"no list"}));
+    report.mockReset();
+    broken = false;
+    clock += 60 * 60000;
+    await vi.waitFor(() => { s.round(); expect(runsOf(s,rule)).toHaveLength(2); });
+    await s.engine.idle();
+});
+
+it("tells about each new loss, and takes the notices of a removed rule away", async () => {
+    const s = create();
+    await s.open();
+    const rule = enable(s,draft("webhook")), {secret} = s.webhook.renew(rule);
+    const lose = async () => {
+        await s.webhook.receive({path:rule,headers:{authorization:"Bearer " + secret,"x-ccc-delivery":randomUUID()},body:Buffer.from(JSON.stringify("x".repeat(262144)))});
+        return texts()[0];
+    };
+    const first = await lose();
+    clock += 60 * 60000;
+    // The Inbox shows a notice again only if it says something new.
+    expect(await lose()).not.toBe(first);
+    s.remove(rule);
+    expect(texts()).toEqual([]);
 });

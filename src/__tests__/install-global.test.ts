@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { windowsEntryContent } from "../../scripts/install.js";
+import { killedAtEveryStep } from "./helpers/killed.js";
 
 const fixtures: string[] = [];
 afterEach(() => { for (const dir of fixtures.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -35,7 +37,8 @@ function fixture(packaged = false, directoryName?: string) {
     for (const name of ["application.mjs", "domain.mjs", "ports.d.mts"]) {
         writeFileSync(join(root, "scripts/install", name), readFileSync(resolve("scripts/install", name)));
     }
-    writeFileSync(join(root, "packages/device-lab/providers/state/windows-system-powershell.mjs"), 'export const canonicalWindowsPowerShellPath = () => null; export const hiddenWindowsPowerShellArgs = args => args;');
+    for (const folder of ["state", "application", "domain", "adapters"]) cpSync(resolve("packages/device-lab/providers", folder), join(root, "packages/device-lab/providers", folder), { recursive: true });
+    writeFileSync(join(root, "packages/device-lab/providers/state/windows-system-powershell.mjs"), 'export const canonicalWindowsPowerShellPath = () => null; export const canonicalWindowsSystemExecutablePath = () => null; export const hiddenWindowsPowerShellArgs = args => args;');
     for (const file of ["Dockerfile", "Containerfile", "package-lock.json", "tsconfig.json"]) writeFileSync(join(root, file), "{}");
     writeFileSync(join(root, "Dockerfile.distribution"), readFileSync(resolve("Dockerfile.distribution"), "utf8"));
     writeFileSync(join(root, "scripts/build-distribution-image.mjs"), readFileSync(resolve("scripts/build-distribution-image.mjs"), "utf8"));
@@ -75,7 +78,7 @@ function publicationPreload(f: ReturnType<typeof fixture>) {
         const capture=${JSON.stringify(capture)},ready=${JSON.stringify(ready)},release=${JSON.stringify(release)};
         const native={cp:fs.cpSync,write:fs.writeFileSync,chmod:fs.chmodSync,rename:fs.renameSync,rm:fs.rmSync,mkdtemp:fs.mkdtempSync};
         const mode=process.env.FIXTURE_PUBLICATION_FAULT;let backup,preparedLauncher,held=false;
-        const inside=path=>typeof path==='string'&&(resolve(path)===owned||resolve(path).startsWith(owned+sep));
+        const inside=path=>typeof path==='string'&&!path.includes('.install-lock.json')&&(resolve(path)===owned||resolve(path).startsWith(owned+sep));
         function record(event){fs.appendFileSync(capture,JSON.stringify(event)+'\\n');}
         function fail(point){record({kind:'fault',point});throw Error('fixture '+point+' denied');}
         fs.mkdtempSync=(prefix,...args)=>{if(inside(prefix))record({kind:'stage',path:String(prefix)});return native.mkdtemp(prefix,...args);};
@@ -88,7 +91,7 @@ function publicationPreload(f: ReturnType<typeof fixture>) {
         };
         fs.writeFileSync=(path,data,...args)=>{
             if(inside(path)&&basename(String(path))==='package.json'&&mode==='package')fail('package');
-            if(inside(path)&&String(data).startsWith('#!/bin/sh\\nexec ')){
+            if(inside(path)&&String(data).startsWith('#!/bin/sh\\nnode=')){
                 preparedLauncher=resolve(path);if(mode==='launcher-write')fail('launcher-write');
             }
             return native.write(path,data,...args);
@@ -193,6 +196,36 @@ describe.skipIf(process.platform === "win32")("qualified Unix npm launcher shado
         expect(installed.stdout).toContain(`Updated CCC npm launcher: ${f.alias}`);
         expect(preserved.map(path => privateEntry(path))).toEqual(before);
         expect(readdirSync(f.nodeBin).sort()).toEqual(["ccc", "node"]);
+    });
+
+    it.each([true, false])("gives npm its link back when it is removed (npm still has CCC: %s)", still => {
+        const f = npmShadowFixture(), original = readlinkSync(f.alias);
+        expect(f.run(["--skip-image"], {PATH: f.path}).status).toBe(0);
+        if (!still) rmSync(f.packageRoot, {recursive: true});
+        // What an installer that was ended in between leaves there.
+        mkdirSync(`${f.alias}.ccc-install-lock`); symlinkSync(join(f.installDir, "ccc"), join(`${f.alias}.ccc-install-lock`, "ccc"));
+
+        const removed = f.run(["--uninstall"], {PATH: f.path});
+
+        expect(removed.status, removed.stderr).toBe(0);
+        expect(readdirSync(f.installDir)).toEqual([]);
+        if (still) {
+            expect(readlinkSync(f.alias)).toBe(original);
+            expect(f.runBare().stdout).toBe("old npm code 1.1.90\n");
+            expect(readdirSync(f.nodeBin).sort()).toEqual(["ccc", "node"]);
+        } else expect(readdirSync(f.nodeBin)).not.toContain("ccc");
+    });
+
+    it("keeps a link to the installed ccc that the user made", () => {
+        const f = npmShadowFixture();
+        expect(f.run(["--skip-image"], {PATH: f.path}).status).toBe(0);
+        const own = join(f.root, "own-bin", "ccc"), target = join(f.installDir, "ccc");
+        mkdirSync(join(f.root, "own-bin")); symlinkSync(target, own);
+
+        expect(f.run(["--uninstall"], {PATH: `${dirname(own)}:${f.path}`}).status).toBe(0);
+
+        expect(readlinkSync(own)).toBe(target);
+        expect(readdirSync(f.installDir)).toEqual([]);
     });
 
     it.each(["regular wrapper", "foreign symlink", "dangling symlink"] as const)("preserves an unqualified first-PATH %s", kind => {
@@ -351,14 +384,80 @@ describe.skipIf(process.platform === "win32")("failure-preserving native Unix pu
             expect(rejected.stdout).not.toContain("CLI installed.");
             expect(rejected.stdout).not.toContain("Removed:");
             f.expectOld();
-            expect(existsSync(`${f.payload}.install-lock`)).toBe(true);
+            expect(existsSync(`${f.payload}.install-lock.json`)).toBe(true);
         } finally {
             writeFileSync(fault.release, "release");
             expect(await exited, stderr).toBe(0);
         }
         expect(stdout).toContain("CLI installed.");
-        expect(existsSync(`${f.payload}.install-lock`)).toBe(false);
+        expect(existsSync(`${f.payload}.install-lock.json`)).toBe(false);
         expect(readdirSync(f.installDir).sort()).toEqual(["ccc", "ccc-dist"]);
+    });
+
+    it.each([["--skip-image"], ["--uninstall"]])("clears the empty guard that an earlier version left behind, but only after a while (%s)", operation => {
+        const f = previousRunnableInstall(), guard = `${f.payload}.install-lock`;
+        mkdirSync(guard);
+        expect(f.run([operation]).stderr).toContain(guard);
+        f.expectOld();
+        const old = new Date(Date.now() - 31 * 60 * 1000);
+        utimesSync(guard, old, old);
+        const result = f.run([operation]);
+        expect(result.status, result.stderr).toBe(0);
+        expect(readdirSync(f.installDir).sort()).toEqual(operation === "--uninstall" ? [] : ["ccc", "ccc-dist"]);
+    });
+
+    it("installs again after it was ended at any point, and never loses the version before", async () => {
+        const f = fixture(), module = pathToFileURL(join(f.root, "scripts/install.js"));
+        const { materializeUnixInstallPayload: install } = await import(module.href) as { materializeUnixInstallPayload(source: string, target: string): void };
+        let number = 0;
+        await killedAtEveryStep(() => {
+            const folder = join(f.root, `place-${++number}`), target = join(folder, "ccc-dist");
+            mkdirSync(target, { recursive: true });
+            writeFileSync(join(target, "previous"), "previous version");
+            return { folder, target };
+        }, ({ target }) => ({ module, operation: "materializeUnixInstallPayload", args: [f.root, target], cwd: f.root }), ({ folder, target }) => {
+            const kept = [target, ...readdirSync(folder).filter(name => name.includes(".install-stage-")).map(name => join(folder, name, "previous-payload"))];
+            expect(kept.some(path => existsSync(join(path, "previous")) || existsSync(join(path, "dist/index.js")))).toBe(true);
+            // The record of the owner may be cut in half. Such a lock is taken over a moment later.
+            const earlier = new Date(Date.now() - 5000);
+            for (const name of readdirSync(folder)) if (name.includes(".install-lock")) utimesSync(join(folder, name), earlier, earlier);
+            install(f.root, target);
+            expect(readdirSync(folder)).toEqual(["ccc-dist"]);
+            expect(readFileSync(join(target, "dist/index.js"), "utf8")).toContain("fixture CLI");
+        });
+    }, 240_000);
+
+    it("starts with the Node.js of PATH after the one that installed it was removed", () => {
+        const f = fixture();
+        expect(f.run(["--skip-image"]).status).toBe(0);
+        // The fixture installs with the Node.js at `privateNode`.
+        rmSync(f.privateNode);
+        const launcher = join(f.installDir, "ccc");
+        const found = spawnSync(launcher, [], { encoding: "utf8", env: { PATH: dirname(process.execPath) } });
+        expect(found.stdout, found.stderr).toContain("fixture CLI");
+        const missing = spawnSync(launcher, [], { encoding: "utf8", env: { PATH: "" } });
+        expect(missing.status).toBe(127);
+        expect(missing.stderr).toContain("Install Node.js 24.15 or later");
+    });
+
+    it("ignores what stands on PATH but cannot hold a command", () => {
+        const f = fixture(), file = join(f.root, "a-file"), loop = join(f.root, "loop");
+        writeFileSync(file, "");
+        symlinkSync(loop, loop);
+        const result = f.run(["--skip-image"], { PATH: `${file}:${loop}:${join(f.root, "commands")}` });
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain("CLI installed.");
+    });
+
+    it("labels the image by its content, not by the place of the folder", () => {
+        const f = fixture(), copy = fixture(), log = join(copy.root, "copied-calls");
+        // The same installer, which has the private folder of the first one written into it.
+        cpSync(join(f.root, "scripts/install.js"), join(copy.root, "scripts/install.js"));
+        expect(f.run([]).status).toBe(0);
+        expect(copy.run([], { FIXTURE_LOG: log }).status).toBe(0);
+        const labels = [f.calls(), readFileSync(log, "utf8")].map(calls => /content\.hash=([a-f0-9]{12})/.exec(calls)?.[1]);
+        expect(labels[0]).toBeDefined();
+        expect(labels[1]).toBe(labels[0]);
     });
 
     it("refuses an existing guard without reclaiming or changing it", () => {
@@ -411,7 +510,7 @@ describe.skipIf(process.platform === "win32")("failure-preserving native Unix pu
         const f = fixture(), script = pathToFileURL(join(f.root, "scripts/install.js")).href;
         const boundary = join(f.root, "refuse-foreign-writes.mjs");
         writeFileSync(boundary, `import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';import {resolve,sep} from 'node:path';
-            const root=${JSON.stringify(f.root)};const check=path=>{const target=resolve(String(path));if(target!==root&&!target.startsWith(root+sep))throw Error('fixture refused foreign filesystem mutation');};
+            const root=${JSON.stringify(f.root)};const check=path=>{if(typeof path==='number')return;const target=resolve(String(path));if(target!==root&&!target.startsWith(root+sep))throw Error('fixture refused foreign filesystem mutation');};
             for(const name of ['mkdirSync','mkdtempSync','rmdirSync','rmSync','unlinkSync','writeFileSync','chmodSync']){
                 const native=fs[name];fs[name]=(path,...args)=>{check(path);return native(path,...args);};
             }
@@ -591,27 +690,17 @@ describe.skipIf(process.platform === "win32")("source global installer", () => {
         }
     });
 
-    it("fails without falling back to PATH when the installed Node executable is removed", () => {
+    it("names the removed Node.js and what to do if PATH only has an unsuitable one", () => {
         const f = fixture();
-        const pinnedNode = join(f.root, "selected-node");
-        symlinkSync(process.execPath, pinnedNode);
-        const preload = join(f.root, "installer-node.mjs");
-        writeFileSync(preload, `Object.defineProperty(process, "execPath", { value: ${JSON.stringify(pinnedNode)} });`);
-        const installed = f.run(["--skip-image"], {}, ["--import", pathToFileURL(preload).href]);
-        expect(installed.status, installed.stderr).toBe(0);
-        rmSync(pinnedNode);
-        const trap = join(f.root, "path-node-called");
-        writeFileSync(join(f.root, "commands/node"), '#!/bin/sh\nprintf called > "$FIXTURE_NODE_TRAP"\nexit 97\n');
+        expect(f.run(["--skip-image"]).status).toBe(0);
+        rmSync(f.privateNode);
+        writeFileSync(join(f.root, "commands/node"), '#!/bin/sh\n[ "$1" = -e ] && exit 1\necho started\n');
         chmodSync(join(f.root, "commands/node"), 0o755);
-        const cli = spawnSync(join(f.installDir, "ccc"), [], {
-            encoding: "utf8", env: { ...process.env, PATH: join(f.root, "commands"), FIXTURE_NODE_TRAP: trap },
-        });
-        expect(cli.error).toBeUndefined();
-        expect(cli.status).toBe(process.platform === "darwin" ? 126 : 127);
-        expect(cli.stderr).toContain(pinnedNode);
+        const cli = spawnSync(join(f.installDir, "ccc"), [], { encoding: "utf8", env: { ...process.env, PATH: join(f.root, "commands") } });
+        expect(cli.status).toBe(127);
+        expect(cli.stderr).toContain(f.privateNode);
+        expect(cli.stderr).toContain("Install Node.js 24.15 or later");
         expect(cli.stdout).toBe("");
-        expect(existsSync(trap)).toBe(false);
-        expect(existsSync(join(f.installDir, "ccc-dist/dist/index.js"))).toBe(true);
     });
 
     it.each(["16.20.2", "22.24.0", "24.14.9", "25.9.0"].flatMap(version => ["--skip-image", "--postinstall"].map(operation => ({ version, operation }))))("refuses Node $version before build or publication for $operation", ({ version, operation }) => {
@@ -783,7 +872,7 @@ function sudoSourceBuildFixture(options: {
     `;
     // Real private files, modes, links and inode metadata pass through unchanged.
     // Only ownership and lchown are simulated; this does not certify macOS sudo.
-    const filesystemModule = `export {constants,existsSync,mkdirSync,mkdtempSync,realpathSync,readlinkSync,symlinkSync,rmdirSync,renameSync,unlinkSync,writeFileSync,chmodSync,cpSync,rmSync,readFileSync,readdirSync,openSync,fstatSync,closeSync} from 'node:fs';
+    const filesystemModule = `export {accessSync,constants,existsSync,mkdirSync,mkdtempSync,realpathSync,readlinkSync,symlinkSync,rmdirSync,renameSync,unlinkSync,writeFileSync,chmodSync,cpSync,rmSync,readFileSync,readdirSync,openSync,fstatSync,closeSync} from 'node:fs';
         import * as fs from 'node:fs';
         import {resolve} from 'node:path';
         const statePath=process.env.FIXTURE_OWNERSHIP;
@@ -1211,7 +1300,7 @@ describe.skipIf(process.platform === "win32")("bounded sudo generated-output rec
 function nativeWindowsInstallerFixture(pathFailure: "read" | "write" | null = null, imageMode: string | null = null) {
     const f = fixture(), capture = join(f.root, "native-installer-calls.jsonl");
     const powershell = join(f.root, "trusted-powershell.exe");
-    writeFileSync(join(f.root, "packages/device-lab/providers/state/windows-system-powershell.mjs"), `export const canonicalWindowsPowerShellPath = () => ${JSON.stringify(powershell)}; export const hiddenWindowsPowerShellArgs = args => args;`);
+    writeFileSync(join(f.root, "packages/device-lab/providers/state/windows-system-powershell.mjs"), `export const canonicalWindowsPowerShellPath = () => ${JSON.stringify(powershell)}; export const canonicalWindowsSystemExecutablePath = () => null; export const hiddenWindowsPowerShellArgs = args => args;`);
     const childModule = `import {appendFileSync} from 'node:fs';
         function record(command,args,options){
             const {env,...captured}=options;
@@ -1252,12 +1341,27 @@ function nativeWindowsInstallerFixture(pathFailure: "read" | "write" | null = nu
     return { ...f, result, calls, powershell, installDirectory };
 }
 
+const windowsCommand = `@echo off\r\nnode "%~dp0ccc.mjs" %*\r\n`;
+
 describe("native Windows installer materialization and presentation", () => {
+    it("starts a program whose path no code page holds", () => {
+        const root = mkdtempSync(join(tmpdir(), "ccc-launcher-"));
+        try {
+            const folder = join(root, "내 폴더 100%PATH% #1"), entry = join(folder, "index.mjs"), launcher = join(root, "ccc.mjs");
+            mkdirSync(folder);
+            writeFileSync(entry, 'import { realpathSync } from "node:fs"; import { fileURLToPath } from "node:url"; console.log(JSON.stringify([realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)), ...process.argv.slice(2)]));');
+            writeFileSync(launcher, windowsEntryContent(entry));
+            expect(readFileSync(launcher, "utf8")).toMatch(/^[\x0a\x20-\x7e]*$/);
+            const result = spawnSync(process.execPath, [launcher, "a b", "한글"], { encoding: "utf8" });
+            expect(result.stdout, result.stderr).toBe(JSON.stringify([true, "a b", "한글"]) + "\n");
+        } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
     it("writes exact Windows launcher bytes and persists only the owned User PATH value", () => {
         const f = nativeWindowsInstallerFixture();
         expect(f.result.status, f.result.stderr).toBe(0);
         const launcher = join(f.installDirectory, "ccc.cmd");
-        expect(readFileSync(launcher, "utf8")).toBe(`@echo off\r\nnode "${join(f.root, "dist", "index.js")}" %*\r\n`);
+        expect(readFileSync(launcher, "utf8")).toBe(windowsCommand);
         expect(f.calls[0]).toEqual({ command: "npm run build", args: [], options: { cwd: f.root, stdio: "inherit" } });
         expect(f.calls).toHaveLength(3);
         expect(f.calls[1]).toEqual({
@@ -1278,7 +1382,7 @@ describe("native Windows installer materialization and presentation", () => {
     it.each(["read", "write"] as const)("keeps a usable launcher and the native PowerShell remedy after a %s failure", failure => {
         const f = nativeWindowsInstallerFixture(failure);
         expect(f.result.status, f.result.stderr).toBe(0);
-        expect(readFileSync(join(f.installDirectory, "ccc.cmd"), "utf8")).toBe(`@echo off\r\nnode "${join(f.root, "dist", "index.js")}" %*\r\n`);
+        expect(readFileSync(join(f.installDirectory, "ccc.cmd"), "utf8")).toBe(windowsCommand);
         expect(f.calls).toHaveLength(failure === "read" ? 2 : 3);
         expect(f.result.stdout).toContain(`PATH update skipped (${failure === "read" ? "READ_ERROR" : "WRITE_ERROR"}): User PATH ${failure} denied`);
         expect(f.result.stdout).toContain("Add it manually in PowerShell:");
@@ -1307,7 +1411,7 @@ describe("native Windows installer materialization and presentation", () => {
     it("reports a settled zero-exit native image as ready after materializing the CLI", () => {
         const f = nativeWindowsInstallerFixture(null, "success");
         expect(f.result.status, f.result.stderr).toBe(0);
-        expect(readFileSync(join(f.installDirectory, "ccc.cmd"), "utf8")).toBe(`@echo off\r\nnode "${join(f.root, "dist", "index.js")}" %*\r\n`);
+        expect(readFileSync(join(f.installDirectory, "ccc.cmd"), "utf8")).toBe(windowsCommand);
         expect(f.result.stderr).not.toContain("Failed to build image");
         expect(f.result.stdout).toContain("Container image built.");
         expect(f.result.stdout).toContain("Container image ready.");

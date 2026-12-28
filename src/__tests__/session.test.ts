@@ -762,7 +762,7 @@ describe("session.ts", () => {
             const script = String(mockSpawnSync.mock.calls[0]?.[1]?.at(-1));
             expect(script).toContain("}\ncatch [System.ArgumentException]");
             expect(script).not.toContain("}; catch");
-            expect(mockSpawnSync.mock.calls[0]?.[2]).toMatchObject({ timeout: 5000 });
+            expect(mockSpawnSync.mock.calls[0]?.[2]).toMatchObject({ timeout: 20_000 });
             expect(mockWriteFileSync).toHaveBeenCalledOnce();
         });
 

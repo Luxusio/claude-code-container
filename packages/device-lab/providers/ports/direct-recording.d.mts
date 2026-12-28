@@ -1,4 +1,5 @@
 import type { RecordingRecord, RecordingArguments, RecordingOutcome, RecordingCommand, RecordingCopyOutcome, RecordingIdentity, RecordingSignal, RecordingGuestObservation, RecordingPath, RecordingStage, RecordingStageResult, RecordingFileResult, RecordingHelperResult, RecordingRefusal, AdbRecordingAdmission, SimulatorRecordingAdmission, MacosRecordingAdmission, AdbRecordingTarget, SimulatorRecordingTarget, MacosRecordingTarget } from '../domain/direct-recording.mjs';
+import type { RecordedFile } from '../domain/recorded-file.mjs';
 export interface RecordingCommonPorts {
     findDevice(id:string):RecordingRecord|null|undefined;
     updateDevice(id:unknown, update:(device:RecordingRecord)=>RecordingRecord):RecordingRecord|null;
@@ -22,12 +23,15 @@ export interface RecordingProcessPorts {
     signal(recording:RecordingRecord,remainingMs?:()=>number):RecordingSignal;
     waitExit(pid:unknown,timeoutMs:number):Promise<boolean>;
     createStage(device:RecordingRecord,path:string,persistent:boolean):RecordingStageResult;
+    /** What the recorder left in its own local file. */
+    stagedFile(path:string):RecordedFile;
     commitStage(stage:RecordingStage):RecordingFileResult;
     disposeStage(stage:RecordingStage):undefined;
 }
 export interface RecordingRemoteEffects {
     fallbackStop(target:AdbRecordingTarget|MacosRecordingTarget,remotePath:string,timeoutMs?:number):unknown;
     copyRecording(target:AdbRecordingTarget|MacosRecordingTarget,remotePath:string,stagedPath:string,timeoutMs?:number):RecordingCopyOutcome;
+    recordedFile(target:AdbRecordingTarget|MacosRecordingTarget,remotePath:string,timeoutMs?:number):RecordedFile;
     removeRecording(target:AdbRecordingTarget|MacosRecordingTarget,remotePath:string,timeoutMs?:number):unknown;
 }
 export interface RecordingSettlementBudget {
@@ -50,6 +54,9 @@ export interface SimulatorRecordingPorts extends RecordingCommonPorts, Recording
 }
 export interface MacosRecordingPorts extends RecordingCommonPorts, RecordingProcessPorts, RecordingRemoteEffects {
     kind:'macos-vm';
+    budget(timeoutMs:number,intervalMs:number):RecordingSettlementBudget;
+    /** Whether the guest still writes this very file. */
+    observeGuest(target:MacosRecordingTarget,remotePath:string,timeoutMs?:number):RecordingGuestObservation;
     target(device:RecordingRecord,operation:string):MacosRecordingAdmission|RecordingRefusal;
     prepareWorkspace(device:RecordingRecord):undefined;
 }

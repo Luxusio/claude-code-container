@@ -17,8 +17,11 @@ export function createBrokerPhysicalLeasesApplication<Timer>(ports: BrokerPhysic
         stopHeartbeat(ownerId, backend, hardwareId, deviceId);
         const intervalMs = physicalLeaseHeartbeatIntervalMs(ttlMs);
         const {handle: timer} = ports.schedule(() => {
-            const result = heartbeatPhysicalBrokerLease(ownerId, {backend, hardwareId, deviceId, ttlMs, claimId: options.claimId, claimNonce: options.claimNonce});
-            if (result.kind !== 'renewed') stopHeartbeat(ownerId, backend, hardwareId, deviceId);
+            // A busy lock or a full disk is no reason to end the broker: the next beat tries again.
+            try {
+                const result = heartbeatPhysicalBrokerLease(ownerId, {backend, hardwareId, deviceId, ttlMs, claimId: options.claimId, claimNonce: options.claimNonce});
+                if (result.kind !== 'renewed') stopHeartbeat(ownerId, backend, hardwareId, deviceId);
+            } catch { /* tried again at the next beat */ }
             return undefined;
         }, intervalMs);
         ports.unref(timer);
@@ -107,10 +110,7 @@ function heartbeatPhysicalBrokerLease(ownerId: string, params: unknown, waitBudg
         if (parsed.claimNonce && existing.claimNonce !== parsed.claimNonce) {
             return {kind:'conflict', error: "physical-lease-operation-mismatch", lease: existing};
         }
-        if (leaseExpired(existing)) {
-            const pruned = pruneExpired(file);
-            return {kind:'expired', error: "physical-lease-expired", pruned, lease: existing};
-        }
+        // The computer slept or the broker started again, and nobody took the phone since: it is still ours.
         const refreshed = withLeaseExpiry(existing, parsed.ttlMs);
         ports.write(file, refreshed);
         return {kind:'renewed',lease:refreshed};

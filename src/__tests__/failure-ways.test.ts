@@ -52,7 +52,10 @@ it("names the missing command and offers to install it", () => {
     expect(shown("agy").next).toEqual(installNext("antigravity"));
     expect(shown("other")).toMatchObject({text:expect.stringContaining("other 명령을 찾지 못했습니다")});
     expect([shown("other").next,shown().next]).toEqual([undefined,undefined]);
-    for (const tool of Object.keys(installs)) expect(commandOf(tool)).toMatch(/^(curl -fsSL|powershell) .*https:\/\//);
+    for (const tool of Object.keys(installs)) {
+        expect(commandOf(tool,"win32")).toMatch(/^powershell .*https:\/\//);
+        for (const platform of ["linux","darwin"]) expect(commandOf(tool,platform)).toMatch(/^curl -fsSL https:\/\//);
+    }
 });
 it("offers to try again only where that can help", () => {
     const useless = (code: string) => explain(new RequestError(code,"",undefined,{kind:"outside"}))?.useless;

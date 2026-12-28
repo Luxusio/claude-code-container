@@ -99,6 +99,12 @@ export function brokerAndroidSerial(device: unknown): string | null {
     return brokerAndroidField(device, "serial") || (brokerAndroidNumber(device, "port") ? `emulator-${brokerAndroidNumber(device, "port")}` : null);
 }
 
+/** The fields of a record that name the emulator at this serial. */
+export function brokerAndroidAddress(device: Record<string, unknown>, serial: string): Record<string, unknown> {
+    const port = Number(serial.slice("emulator-".length));
+    return { ...(Number.isInteger(port) ? { port } : {}), ...("serial" in device ? { serial } : {}) };
+}
+
 export function brokerAndroidCommandSucceeded(result: BrokerAndroidProviderResult<unknown>): boolean {
     return result.ok === true;
 }

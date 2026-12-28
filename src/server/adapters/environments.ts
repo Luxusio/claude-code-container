@@ -1,18 +1,13 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { nativeArguments } from "../../agent/adapters/native.js";
-import type { Provider } from "../../agent/domain/session.js";
 import { worker } from "../../environment/adapters/worker.js";
 import { locksDir } from "../../home-layout.js";
 import { noted } from "../../failure/adapters/incidents.js";
 import { withContainerLifecycleLockAsync } from "../../session.js";
 import { createSessionClaimsStore } from "../../session/adapters/session-claims-store.js";
 import { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } from "../../session/domain/session-claims.js";
-import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { getProjectId } from "../../utils.js";
 import { readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
-import { program } from "./program.js";
 
 const claims = createSessionClaimsStore({directory:locksDir,platform:() => process.platform});
 
@@ -37,12 +32,3 @@ export async function protectShell(root: string, profile: string | undefined, pi
     if (claim) worker().shell(root,profile ?? "default",pid,claim.started,error => noted("A container may keep running after its shell",error));
 }
 
-const agents: Provider[] = ["claude","codex","antigravity"];
-/** Agents whose program a start on this computer would not find now. */
-export function missingAgents() {
-    const env = terminalEnvironment(homedir());
-    return agents.filter(provider => {
-        const [name] = nativeArguments(provider,"");
-        try { program(name,env); return false; } catch { return true; }
-    });
-}

@@ -301,7 +301,8 @@ describe("device-lab host broker Appium session authority", () => {
                 } });
                 if (mode === "late-identity") expect(body.execution).toMatchObject({ timedOut: true, processIdentity: saved });
                 else expect(body.execution.error).toContain("process identity");
-                expect(observed).toEqual(["cmdline", "stat"]);
+                // Without an identity it asks once more whether the child still lives.
+                expect(observed).toEqual(["cmdline", "stat", ...mode === "missing-identity" ? ["stat"] : []]);
                 expect(nativeCommand).not.toHaveBeenCalled();
                 expect(child.kill).not.toHaveBeenCalled();
                 expect(signal.mock.calls.every(([, delivered]) => delivered === 0)).toBe(true);
@@ -3181,6 +3182,22 @@ describe("device-lab host broker Appium session authority", () => {
             await fakeAppium.close();
             cleanupOwner(ownerId);
         }
+    });
+
+    it("takes a session that ended by itself as deleted", async () => {
+        const cwd = "/project/broker-appium-session-gone-test", ownerId = deviceLabOwnerId(cwd), simulatorName = `ccc-${ownerId}-ios-owned`;
+        const fakeAppium = await createFakeAppiumServer("SESSION-GONE", { deleteStatus: 404 });
+        const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, providerPaths: { xcrun: "/fake/xcrun" }, commandRunner: iosSimulatorInventoryRunner(simulatorName, "SIM-UDID-2") });
+        const endpoint = ownerRpcEndpoint(await listen(server), ownerId);
+        const root = writeBrokerDevices(ownerId, "ios", [{ id: "ios-owned", status: "booted", backend: "ios-simulator", simulatorName, udid: "SIM-UDID-2", appium: {
+            authority: "host-broker", processOwner: "host-broker", startedBy: "broker.appium.start", serverUrl: `http://127.0.0.1:${fakeAppium.port}`, sessionId: "SESSION-GONE",
+        } }]);
+        try {
+            const deleted = await fetch(endpoint, { method: "POST", headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.appium.session.delete", params: { backend: "ios-simulator", deviceId: "ios-owned" } }) });
+            expect(deleted.status, await deleted.clone().text()).toBe(200);
+            expect(JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices[0].appium).not.toHaveProperty("sessionId");
+        } finally { await close(server); await fakeAppium.close(); cleanupOwner(ownerId); }
     });
 
     it("preserves WebDriver session metadata and does not create a replacement when force delete fails", async () => {

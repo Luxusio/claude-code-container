@@ -1,4 +1,5 @@
 import { windowsSandboxStopGuidValid } from "../../domain/lifecycle/windows-sandbox-stop.mjs";
+import { sandboxMachineState } from "../../domain/lifecycle/machine-state.mjs";
 /** @typedef {import('../../domain/lifecycle/windows-sandbox-stop.mjs').WindowsSandboxLifecycleDevice} Device */
 /** @typedef {import('../../domain/lifecycle/windows-sandbox-stop.mjs').WindowsSandboxLifecycle} Lifecycle */
 /** @typedef {import('../../domain/lifecycle/windows-sandbox-stop.mjs').WindowsSandboxTransition} Transition */
@@ -189,12 +190,17 @@ function createStopPolicy(ports) {
         return { ok: true, device: updated, watchdogCleanup };
     }
 
+    /** The ID is recorded before a launch, so a start that ended without one has launched nothing.
+     * @param {Device} device */
+    function withoutRuntime(device) { return device.status === "starting" && !windowsSandboxStopGuidValid(device.sandboxId); }
+
     /** @param {string} deviceId @returns {WindowsSandboxStopOutcome<NativeResult>} */
     function stop(deviceId) {
-        const device = ports.findDevice(deviceId);
-        if (!device) return { kind: "unhandled" };
+        const recorded = ports.findDevice(deviceId);
+        if (!recorded) return { kind: "unhandled" };
+        const device = withoutRuntime(recorded) ? { ...recorded, status: "stopped" } : recorded;
 
-        let claim = claimLifecycle(deviceId, device, "stop");
+        let claim = claimLifecycle(deviceId, recorded, "stop");
         if (!claim.transition.matched) return { kind: "conflict", operation: "stop-claim", transition: claim.transition };
         const singleton = bindLifecycleSingleton(deviceId, claim, device);
         if (!singleton.ok) {
@@ -224,6 +230,8 @@ function createStopPolicy(ports) {
             ...(Object.prototype.hasOwnProperty.call(stopped.device, "helperSessionLaunch")
                 ? { helperSessionLaunch: stopped.device.helperSessionLaunch }
                 : {}),
+            recording: null,
+            minimizeWatchdogLaunch: null,
             lifecycle: null,
             singletonClaimId: null,
             status: "stopped",
@@ -235,7 +243,7 @@ function createStopPolicy(ports) {
         return { kind: "completed", device: updated };
     }
 
-    return { stop, claimLifecycle, currentLifecycleDevice, abortLifecycle, bindLifecycleSingleton, cleanupWatchdogs, stopDevice };
+    return { stop, withoutRuntime, claimLifecycle, currentLifecycleDevice, abortLifecycle, bindLifecycleSingleton, cleanupWatchdogs, stopDevice };
 }
 
 /** @template {object} Binding @template {object} NativeResult
@@ -350,24 +358,41 @@ export function createWindowsSandboxLifecycle(ports) {
         const { deviceId } = args;
         const device = ports.findDevice(deviceId);
         if (!device) return {kind:"unhandled"};
-        if (device.status !== "stopped") {
-            return {kind:"refused",error:`Refusing to start ${deviceId} while status is ${device.status}`};
-        }
+        const refusal = {kind:/** @type {const} */ ("refused"),error:`Refusing to start ${deviceId} while status is ${device.status}`};
+        const recordedStopped = device.status === "stopped" || policy.withoutRuntime(device);
+        if (!recordedStopped && !windowsSandboxStopGuidValid(device.sandboxId)) return refusal;
+        const singleton = ports.readSingleton();
+        const leftover = singleton && ports.sameSingletonOwner(singleton, device, singleton.sandboxId) ? singleton : null;
 
         const discovery = ports.discoverRuntime();
         if (!discovery.available) {
             return {kind:"refused",error:`Windows Sandbox backend missing prerequisites: ${discovery.missing.join(", ")}`};
         }
 
+        // The window was closed, or the command that started or stopped it was ended.
+        if (!recordedStopped || leftover) {
+            const listed = listRuntimeIds(discovery.binding);
+            const gone = [recordedStopped ? null : device.sandboxId, leftover?.sandboxId]
+                .every(id => !id || sandboxMachineState(listed.ok ? listed.ids : null, id) === "absent");
+            if (!gone && !recordedStopped) return refusal;
+            if (gone && leftover) ports.releaseSingleton({ ...device, sandboxId: leftover.sandboxId }, leftover.claimId);
+        }
+
         const lifecycleClaim = policy.claimLifecycle(deviceId, device, "start");
         if (!lifecycleClaim.transition.matched) return {kind:"conflict",operation:"start-claim",transition:lifecycleClaim.transition};
 
-        const helper = ports.helperMetadata(device);
-        const configPath = ports.writeConfig(device);
-        const config = ports.readConfig(configPath);
-        ports.resetHelperMarkers(helper);
         const claimedSandboxId = runtimeSandboxId(device);
-        const lock = ports.claimSingleton(device, claimedSandboxId, lifecycleClaim.lifecycle.runtimeId);
+        const prepare = () => {
+            const helper = ports.helperMetadata(device);
+            const configPath = ports.writeConfig(device);
+            const config = ports.readConfig(configPath);
+            ports.resetHelperMarkers(helper);
+            return {helper,configPath,config,lock:ports.claimSingleton(device, claimedSandboxId, lifecycleClaim.lifecycle.runtimeId)};
+        };
+        /** @type {ReturnType<typeof prepare>} */ let prepared;
+        try { prepared = prepare(); }
+        catch (error) { policy.abortLifecycle(deviceId, lifecycleClaim.lifecycle, device); throw error; }
+        const {helper,configPath,config,lock} = prepared;
         if (!lock.ok) {
             policy.abortLifecycle(deviceId, lifecycleClaim.lifecycle, device);
             return {kind:"refused",error:lock.error};
@@ -506,12 +531,13 @@ export function createWindowsSandboxLifecycle(ports) {
     function deleteDevice(args) {
         const { deviceId, force = false } = args;
         const devices = ports.readDevices();
-        const device = devices.find((item) => item.id === deviceId);
-        if (!device) return {kind:"unhandled"};
+        const recorded = devices.find((item) => item.id === deviceId);
+        if (!recorded) return {kind:"unhandled"};
+        const device = policy.withoutRuntime(recorded) ? { ...recorded, status: "stopped" } : recorded;
         if (!force && device.status !== "stopped") {
             return {kind:"refused",error:`Refusing to delete ${deviceId} while status is ${device.status}`};
         }
-        let claim = policy.claimLifecycle(deviceId, device, "delete");
+        let claim = policy.claimLifecycle(deviceId, recorded, "delete");
         if (!claim.transition.matched) return {kind:"conflict",operation:"delete-claim",transition:claim.transition};
         const singleton = policy.bindLifecycleSingleton(deviceId, claim, device);
         if (!singleton.ok) {

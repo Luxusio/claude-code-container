@@ -24,7 +24,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     root.replaceChildren(h("header",{},h("h2",{},"내 할 일"),count,add),problem,list);
     const found = reading.reader({of:() => homes.key(),place:problem,events:["task.changed","project.*"],every:60000,
         async read(_all,signal) {
-            const [{tasks},{projects}] = await Promise.all([app.request<{tasks: TaskRow[]}>("taskList",{},signal),app.request<{projects: Named[]}>("projectList",{},signal)]);
+            const [{tasks},{projects}] = await Promise.all([app.request("taskList",{},signal),app.request("projectList",{},signal)]);
             // What an agent noted belongs to its own work.
             return {tasks:tasks.filter(t => t.shown.state === "todo" && !t.session && homes.shows(t.project)).sort((a,b) => b.changed - a.changed),
                 projects:projects.map(({id,name,loose}): Named => ({id,name,...(loose ? {loose} : {})}))};

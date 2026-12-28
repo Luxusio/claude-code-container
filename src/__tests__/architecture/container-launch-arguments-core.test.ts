@@ -7,7 +7,7 @@ function fixture() {
     const facts = { ownerDirectory: "/native/owner" };
     const ports: ContainerLaunchArgumentPorts<object> = {
         observeHostFacts: () => facts, identityLabels: () => [["duplicate", "first"], ["duplicate", "second"]],
-        readCliVersion: () => "version", readProjectMountIdentityLabel: () => "project.identity",
+        readCliVersion: () => "version", readFoldersLabel: () => "folders", readProjectMountIdentityLabel: () => "project.identity",
         readDeviceLabMountIdentityLabel: () => "device.identity", readCodexPackagesVolumeName: () => "packages",
         readCodexPackagesContainerDir: () => "/packages", readBrokerAuthContainerFile: () => "/auth",
     };
@@ -34,6 +34,14 @@ describe("semantic launch plan", () => {
         expect(plan.operations).toContainEqual({ kind: "execution", workdir: "/guest", pidsLimit: "300" });
         expect(plan.operations).not.toContainEqual({ kind: "socket" });
         expect(plan.operations).toContainEqual({ kind: "ssh-command" });
+    });
+    it("makes a container without the project and says so", () => {
+        const f = fixture(); f.options.foldersLater = true; f.options.extraMounts = [{ hostPath: "/host/worktrees", containerPath: "/repo/worktrees", readonly: true }];
+        const ops = f.app.buildPlan(f.options).operations;
+        expect(ops.filter(op => op.kind === "bind" && ["/guest", "/repo/worktrees"].includes(op.destination))).toEqual([]);
+        expect(ops).toContainEqual(expect.objectContaining({ kind: "tmpfs", destination: "/project" }));
+        expect(ops).toContainEqual({ kind: "execution", workdir: "/project", pidsLimit: "300" });
+        expect(JSON.stringify(ops)).toContain("folders");
     });
     it("joins the isolated network when one is given", () => {
         const f = fixture(); f.options.isolatedNetwork = "ccc-isolated";

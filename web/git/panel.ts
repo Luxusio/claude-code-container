@@ -31,6 +31,8 @@ import "./icons";
 /** Why a folder of the project cannot be read, as short as the list needs it. The message says more once it is chosen. */
 const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음"};
 
+/** The repository further up that has this folder. */
+const insideOf = ({details}: RequestError) => (details as {inside?: string} | undefined)?.inside;
 /** How a change went, with what the user has to know besides. Nothing if the panel shows it anyway. */
 function resultOf({altered,indexKept,state,note = ""}: Outcome, said?: Said): Said & {kind: "info" | "state"} | undefined {
     if (altered) return {kind:"state",text:"커밋했지만 확인한 내용과 다릅니다. 훅이 바꾼 파일: " + altered.map(f => f.path).slice(0,20).join(", ")
@@ -116,7 +118,9 @@ class GitPanel implements Panel, Git {
             same:() => this.look(false),
             readable:() => this.message.done("state"),
             failed:error => {
-                if (error instanceof RequestError && error.code === "not-a-repository") this.message.say("이 폴더는 아직 변경을 기록하지 않습니다. 시작하면 무엇이 바뀌었는지 여기서 보고, 저장하고, 되돌릴 수 있습니다.",
+                if (error instanceof RequestError && error.code === "not-a-repository" && insideOf(error)) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${insideOf(error)} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,
+                    {kind:"state",about:"state",next:{label:"이 폴더만 따로 기록",run:() => this.apart()}});
+                else if (error instanceof RequestError && error.code === "not-a-repository") this.message.say("이 폴더는 아직 변경을 기록하지 않습니다. 시작하면 무엇이 바뀌었는지 여기서 보고, 저장하고, 되돌릴 수 있습니다.",
                     {kind:"state",about:"state",next:this.start});
                 else this.message.fail(error,{about:"state",again:() => this.folder.poll()});
                 this.history.stall();
@@ -197,12 +201,17 @@ class GitPanel implements Panel, Git {
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
     failed(error: unknown) { this.message.fail(error); }
     private readonly start = {label:"변경 기록 시작",run:() => this.begin()};
-    /** Git keeps the changes of this folder from now on. */
-    private async begin() {
+    /** A repository inside of another one hides the outer one from every command in this folder, also from those of the agents. */
+    private async apart() {
+        const here = this.choices.now("folder");
+        if (await this.app.confirm({title:"이 폴더만 따로 기록할까요?",text:"새 저장소를 만들면 이 폴더에서 실행하는 Git 명령은 위 저장소의 기록과 브랜치를 보지 못합니다. AI가 실행하는 명령도 같습니다.",action:"따로 기록"}) && here()) await this.begin(true);
+    }
+    /** Git keeps the changes of this folder from now on. `inside`: although a repository further up does already. */
+    private async begin(inside = false) {
         const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
         const shown = () => folder.scope.project === project && folder.checkout === checkout;
         try {
-            await app.change({about:"Git 시작",of:{project},shown,done:() => "이제 Git이 변경을 기록합니다.",run:send => send("gitInit",{project,checkout})});
+            await app.change({about:"Git 시작",of:{project},shown,done:() => "이제 Git이 변경을 기록합니다.",run:send => send("gitInit",{project,checkout,...(inside ? {inside} : {})})});
             if (!shown()) return;
             this.message.clear();
             await folder.loadRepositories();
@@ -210,7 +219,7 @@ class GitPanel implements Panel, Git {
             if (!shown()) return;
             // Nobody knows whether Git has begun. The next look says it, and offers it again if not.
             if (maybeDone(error)) { this.message.done("state"); this.message.fail(error); }
-            else this.message.fail(error,{next:this.start});
+            else this.message.fail(error,{next:inside ? {label:"다시 시도",run:() => this.begin(true)} : this.start});
         }
     }
     attempt: Git["attempt"] = async (about,work,{again,choice = this.choices.now("folder"),repeat} = {}) => {
@@ -291,7 +300,7 @@ class GitPanel implements Panel, Git {
             const here = this.choices.now("folder"), known = (preview: Preview) => !!folder.status && isAgreed(folder.status.common,preview);
             const open = await folder.hold(() => runDirectly(host,all,known));
             // Another folder is shown by now, so nobody waits for the question any more.
-            if (!open || !here()) return;
+            if (!open || !here()) return void await options.ended?.();
             all.shown = open.shown;
         }
         this.sheet = openSheet(host,all);

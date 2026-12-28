@@ -1,11 +1,13 @@
 import { spawn } from 'child_process';
-import { mkdirSync } from 'fs';
+import { lstatSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { randomUUID } from 'crypto';
-import { readProcessIdentity, rememberOwnChild, sameProcessStart, processHasEnded, inspectProcessIdentity, signalOwnedRuntimeProcess } from '../state/process-identity.mjs';
+import { readProcessIdentity, rememberOwnChild, sameProcessStart, processHasEnded, signalOwnedRuntimeProcess } from '../state/process-identity.mjs';
+import { inspectRecordedRuntime, processIsAlive, waitForProcessExit } from './recorded-runtime.mjs';
 import { createLocalOutputStage, restoreLocalOutputStage, populateLocalOutputStage, commitLocalOutputStage } from '../transfer-file.mjs';
 import { createDirectRecordingApplication } from '../application/direct-recording.mjs';
 import { recordingIdentityAvailable } from '../domain/direct-recording.mjs';
+import { recordedFileAnswer, recordedFileQuestion } from '../domain/recorded-file.mjs';
 import { createWaitBudget } from '../wait-budget.mjs';
 /** @typedef {import('../ports/direct-recording.mjs').DirectRecordingNative} Native
  * @typedef {import('../ports/direct-recording.mjs').RecordingNativeProcess} ProcessNative */
@@ -33,24 +35,17 @@ function remoteEffects(runCommand) {
                 : { executable: target.scp, args: [...target.scpPrefix, `${target.target}:${remote}`, stagedPath], env: target.env, timeoutMs });
             return { ok: copied.status === 0, detail: copied.stderr || copied.stdout || `exit ${copied.status}`, output: { stdout: copied.stdout, stderr: copied.stderr, ...(target.kind === 'adb' ? { status: copied.status } : {}) } };
         },
+        recordedFile: (target, remote, timeoutMs) => {
+            const question = recordedFileQuestion(remote);
+            const result = runCommand(target.kind === 'adb'
+                ? { executable: target.executable, args: [...target.prefix, 'shell', question], timeoutMs }
+                : { executable: target.executable, args: [...target.prefix, target.target, question], env: target.env, timeoutMs });
+            return result.error || result.signal ? { state: 'unknown' } : recordedFileAnswer(result);
+        },
         removeRecording: (target, remote, timeoutMs) => runCommand(target.kind === 'adb'
             ? { executable: target.executable, args: [...target.prefix, 'shell', 'rm', '-f', remote], timeoutMs }
             : { executable: target.executable, args: [...target.prefix, target.target, `rm -f ${shellQuote(remote)}`], env: target.env, timeoutMs }),
     };
-}
-/** @param {unknown} pid */
-function alive(pid) {
-    if (typeof pid !== 'number' || !pid) return false;
-    try { process.kill(pid, 0); return true; } catch { return false; }
-}
-/** @param {unknown} pid @param {number} timeoutMs */
-async function waitExit(pid, timeoutMs) {
-    const deadline = Date.now() + Math.max(0, timeoutMs);
-    while (Date.now() <= deadline) {
-        if (!alive(pid)) return true;
-        await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    return !alive(pid);
 }
 /** @param {import('../ports/direct-recording.mjs').RecordingNativeCommon} native
  * @returns {import('../ports/direct-recording.mjs').RecordingCommonPorts} */
@@ -95,14 +90,14 @@ function processBindings(native) {
             };
         },
         observe: (identity, pid, remainingMs) => {
-            const { status, current } = inspectProcessIdentity(identity, pid, { remainingMs });
+            const { status, current } = inspectRecordedRuntime(identity, pid, { remainingMs });
             if (status !== 'mismatch' || !current || !sameProcessStart(identity, current)) return { status };
             // The launcher that was stored may still run, now as its final program. That is no proof of an end.
             return { status: processHasEnded(current.pid, remainingMs) ? 'exited' : 'unavailable' };
         },
-        alive,
+        alive: processIsAlive,
         signal: (recording, remainingMs) => { const result = signalOwnedRuntimeProcess(recording, 'SIGINT', { remainingMs }); return { signaled: result.signaled, ...(result.exited !== undefined ? { exited: result.exited } : {}), ...(result.reason ? { reason: result.reason } : {}) }; },
-        waitExit,
+        waitExit: waitForProcessExit,
         createStage: (device, path, persistent) => {
             const result = createLocalOutputStage(path, { label: 'recording-local-path', ...(persistent ? { stageParent: native.recordingDirectory(device), stagePrefix: '.recording-stage-' } : {}) });
             return result.ok ? { ok: true, stage: result } : { ok: false, message: result.message };
@@ -114,6 +109,10 @@ function processBindings(native) {
         populateStage: (source, stage) => {
             const result = populateLocalOutputStage(source, stage, { label: 'recording-local-path-stage' });
             return result.ok ? { ok: true } : { ok: false, message: result.message };
+        },
+        stagedFile: path => {
+            try { return { state: 'present', bytes: lstatSync(path).size }; }
+            catch (error) { return error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT' ? { state: 'missing' } : { state: 'unknown' }; }
         },
         commitStage: stage => {
             const result = commitLocalOutputStage(stage, { label: 'recording-local-path', minBytes: 1 });
@@ -149,6 +148,14 @@ export function createDirectRecording(native) {
         const ports = { ...base, ...processPorts, kind: native.kind,
             target: (device, operation) => native.resolveTarget(device, operation),
             ...remoteEffects(command => native.runCommand(command)),
+            budget: (timeoutMs, intervalMs) => createWaitBudget(timeoutMs, intervalMs),
+            observeGuest: (target, remote, timeoutMs) => {
+                // The brackets keep the question from finding itself.
+                const asked = native.runCommand({ executable: target.executable, args: [...target.prefix, target.target,
+                    `pgrep -f ${shellQuote(`[s]creencapture.*${remote.replace(/[.[\]{}()*+?^$|\\]/g, '\\$&')}`)} >/dev/null; echo "recorder $?"`], env: target.env, timeoutMs });
+                const said = asked.status === 0 && !asked.error && !asked.signal ? asked.stdout.trim() : '';
+                return { status: said === 'recorder 1' ? 'absent' : said === 'recorder 0' ? 'running' : 'unavailable' };
+            },
             prepareWorkspace: device => native.ensureWorkspace(device),
         };
         return createDirectRecordingApplication(ports);

@@ -23,6 +23,7 @@ export function createQemuImageImportApplication(ports) {
         const timestamp = ports.timestamp();
         const image = qemuImportedImage(imageId, name, ports.ownerId, ports.providerName, format, imagePath, source.path, copy, sourceStat, timestamp);
         ports.publishImage(image);
+        if (copy) ports.removeUnused(imageDir, imagePath);
         return { ok: true, ownerId: ports.ownerId, image };
     }
     return { importImage };

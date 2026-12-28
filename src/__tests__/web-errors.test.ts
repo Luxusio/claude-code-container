@@ -110,7 +110,7 @@ it("explains a damaged file in Korean also if its path is Korean, and names the 
 });
 
 it("does not send the user to another project if the folder belongs to this one", () => {
-    const shown = explain(failure("folder-connected",{kind:"input",action:"checkoutRelink",original:"This folder is already connected to this project."}));
+    const shown = explain(failure("folder-connected",{kind:"input",action:"checkoutConnect",original:"This folder is already connected to this project."}));
     expect(shown).toMatchObject({kind:"input",text:"이미 이 프로젝트에 연결된 폴더입니다. 다른 폴더를 고르세요."});
 });
 

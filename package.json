@@ -73,7 +73,7 @@
     "test:durability:device-lab:real": "node scripts/durability/run.mjs real",
     "test:durability:device-lab:real:self": "node --test scripts/durability/*.self-test.mjs",
     "test:watch": "node scripts/run-vitest.mjs",
-    "lint": "eslint src/ web/ \"packages/*/src/**/*.ts\"",
+    "lint": "eslint src/ web/ \"packages/*/src/**/*.ts\" \"packages/device-lab/providers/**/*.mjs\" device-lab-mcp/server.mjs device-lab-mcp/src/ device-lab-mcp/scripts/ scripts/install.js scripts/install/ desktop/src/",
     "install:global": "node scripts/install.js",
     "uninstall:global": "node scripts/install.js --uninstall",
     "prepublishOnly": "npm run build",

@@ -7,7 +7,7 @@ import type { WaitingReview } from "../../server/presentation/services.js";
 import { assignments, createMergeCreation, createRoom, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
-import { addedKinds, addedService, declared, placeValues, readSettings, withValues, type AddedKind } from "../adapters/contributed.js";
+import { addedKinds, addedService, commonSecrets, declared, placeValues, readSettings, withValues, type AddedKind } from "../adapters/contributed.js";
 import { plain, serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { trustText } from "../../automation/domain/index.js";
@@ -23,6 +23,8 @@ export interface ConnectionView extends Pick<Connection,"id" | "kind" | "name" |
     token: boolean;
     /** Names of the stored secrets of a plugin. */
     saved?: string[];
+    /** Names of those that are stored for the whole plugin and used here. */
+    common?: string[];
     /** It has issues. */
     tracks: boolean;
 }
@@ -110,8 +112,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     function shownConnection(c: Connection): ConnectionView {
         const {id,kind,name,baseUrl,place,email,settings} = c;
         if (!isPlugin(kind)) return {id,kind,name,baseUrl,...(email === undefined ? {} : {email}),token:secrets.has(c),tracks:true};
+        const own = added(c);
         return {id,kind,name,baseUrl,...(place === undefined ? {} : {place}),settings,
-            token:added(c) !== undefined,saved:Object.keys(ownSecrets(c)),tracks:tracks(c)};
+            token:own !== undefined,saved:Object.keys(ownSecrets(c)),common:own ? commonSecrets(c,own,services.contributions?.settings(own.plugin) ?? {}) : [],tracks:tracks(c)};
     }
 
     async function repositories(project: string): Promise<{fork: boolean; repositories: {id: string; name: string; checkouts: string[]}[]}> {

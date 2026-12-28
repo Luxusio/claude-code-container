@@ -287,6 +287,16 @@ describe("broker physical devices", () => {
         expect(app.attach("owner", { backend: "android-device", deviceId: "phone", serial: "usb" })).toMatchObject({ error: "owner-device-already-attached" });
     });
 
+    it("attaches a phone again after its lease was lost, and keeps what runs for it", () => {
+        const ports = physicalPorts(), appium = { active: true, pid: 7 };
+        ports.read = () => [{ id: "phone", serial: "usb", status: "attached", appium }];
+        const app = createBrokerPhysicalDevicesApplication(ports);
+        expect(app.attach("owner", { backend: "android-device", deviceId: "phone", serial: "usb" })).toMatchObject({ kind: "attached", device: { appium } });
+        ports.claimLease = () => ({ kind: "conflict", error: "physical-lease-operation-conflict", lease: { claimId: "claim" } });
+        ports.claimDevice = () => { throw new Error("unexpected second attachment"); };
+        expect(app.attach("owner", { backend: "android-device", deviceId: "phone", serial: "usb" })).toMatchObject({ error: "owner-device-already-attached" });
+    });
+
     it("refuses a foreign detach lease without auxiliary cleanup or definition removal", () => {
         const ports = physicalPorts(); ports.read = () => [{ id: "phone", serial: "usb", status: "attached" }];
         ports.withDetachLease = (_owner, _parsed, _record, operation) => operation({ handle: "foreign", attempted: true, admission: { kind: "refused", failure: { kind: "conflict", error: "claim-mismatch" } }, canRestore: false });
@@ -747,6 +757,18 @@ describe("asynchronous owner auxiliary cleanup", () => {
         expect(recorder).toHaveBeenCalledTimes(phase === "recording" ? 1 : 0);
         expect(watchdog).not.toHaveBeenCalled(); expect(publish).not.toHaveBeenCalled();
         expect(current).toBe(successor);
+    });
+
+    it.each([false, true])("goes on with force while the record of an uncopied video stays (recording active=%s)", active => {
+        const ports = cleanupPorts(), recording = { pid: 22, provider: "adb-screenrecord", authority: "host-broker", processOwner: "host-broker",
+            startedBy: "broker.device.recording.start", remotePath: "/sdcard/keep.mp4", active, ...(active ? {} : { stoppedAt: "before", artifactCopyPending: true }) };
+        const initial = { id: "emu", recording };
+        ports.read = () => [initial];
+        expect(createBrokerOwnerCleanupApplication(ports).auxiliary("owner", target, initial)).toMatchObject({ result: { ok: false, recording: { cleared: false, signal: { remedy: expect.stringContaining("force") } } } });
+        expect(createBrokerOwnerCleanupApplication(ports).auxiliary("owner", { ...target, force: true }, initial)).toMatchObject({
+            device: { recording: { active: false, remotePath: "/sdcard/keep.mp4", stoppedAt: active ? "now" : "before", artifactCopyPending: true } },
+            result: { ok: true, recording: { cleared: false, signal: { kept: true } } },
+        });
     });
 
     it.each([false, true])("preserves recoverable Android recording metadata while committing Appium cleanup (recording active=%s)", async active => {

@@ -12,9 +12,14 @@ usable: the restore provider command starts the VM after `Restore-VMSnapshot`
 (if not already Running), and the broker then polls guest SSH readiness
 (`hyperVLinuxSshReadyCommand` → `ccc-hyper-v-linux-ready`) up to a bounded
 deadline before returning success. The device is recorded `status: "running"`,
-`runtimeState: "Running"`, `bootReady: true`. On readiness timeout it returns
-`hyper-v-linux-guest-provider-failed`; on missing guest metadata,
-`hyper-v-linux-guest-metadata-invalid`.
+`runtimeState: "Running"`, `bootReady: true`. On missing guest metadata it returns
+`hyper-v-linux-guest-metadata-invalid` before it changes the VM.
+
+When the guest does not answer in time, the restore itself is done: the device is
+recorded as running with `bootReady: false`, no pending operation remains, and the
+error `hyper-v-linux-guest-provider-failed` says what to do next. A checkpoint taken
+before the first start has no guest to wait for; its VM stays off until
+`device_start`.
 
 ## Why
 A production checkpoint saves no guest memory, so `Restore-VMSnapshot` leaves the
@@ -28,7 +33,7 @@ restore-then-use contract.
 ## Invariant / consistency
 - If the restore returned a running (Standard) checkpoint, `Start-VM` is skipped.
 - The readiness poll reuses the exact SSH-ready command the create/start flow uses.
-- Non-masking: a readiness timeout surfaces a real error.
+- Non-masking: a readiness timeout surfaces a real error with a next step.
 - Related: [[hyper-v-linux-checkpoint-verify-and-fallback]] (checkpoint create),
   [[hyper-v-status-base-disk-of-chain]] (post-checkpoint disk identity).
 

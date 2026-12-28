@@ -3,6 +3,7 @@ import "../ui/tokens/work-tokens.css";
 import "./applet.css";
 import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel } from "../app/contract";
+import { createDrafts } from "../app/drafts";
 import { createReading } from "../app/reading";
 import { runText, type RunState } from "../automation/parts/run";
 import { markdown } from "../assistant/markdown";
@@ -18,16 +19,19 @@ interface Full extends Run { event: {data?: {app?: {values?: Record<string,strin
 /** What the place around the app does for it. */
 export interface Around { covers(sessions: string[]): void; open(): void; edit(): void; remove(): void; tell?: Tell }
 const past = 20;
+/** What was given and not started yet, by app. A widget is made anew when its app or the page changes. */
+const drafts = createDrafts<Record<string,string> | undefined>({fresh:() => undefined,written:Boolean,join:mine => mine});
 
 /** An app where it stands: its inputs and one button, then how it goes, then the result in the same place. Opened, it also lists what it did before. */
 export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers,open,edit,remove,tell}: Around): Panel {
     const {rule} = applet, reading = createReading(app), problem = h("div");
-    const fields = inputsOf(applet.inputs,applet.values), label = applet.action || "실행";
+    const same = (values: Record<string,string>) => applet.inputs.every(({name}) => values[name] === (applet.values?.[name] ?? ""));
+    const fields = inputsOf(applet.inputs,{...applet.values,...drafts.known(applet.id)},values => { if (same(values)) drafts.forget(applet.id); else drafts.set(applet.id,values); }), label = applet.action || "실행";
     /** The run on show. Without a choice the newest one. `fresh`: the user turned back to the inputs. */
     let chosen: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false;
     const starting = createIntent();
-    const start = button(label,undefined,{kind:"main",submit:true}), last = bare({class:"applet-last",onclick:() => { fresh = false; draw(); }});
-    const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
+    const start = button(label,undefined,{kind:"main",submit:true,blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",onclick() { chosen = undefined; fresh = false; void found.refresh(); draw(); }});
+    const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},...(applet.enabled ? [] : [notice({kind:"state",title:"꺼져 있는 앱입니다",text:"이 앱의 자동화가 꺼져 있어 실행할 수 없습니다."},{next:{label:"다시 켜기",run:() => turnOn()}})]),fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
     const now = h("div",{class:"applet-now"}), asks = h("div",{class:"applet-asks"}), answer = h("div",{class:"applet-result talk-answer",attrs:{tabindex:"0",role:"region","aria-label":applet.name + " 결과"}}), state = h("div",{class:"applet-state",attrs:{role:"status"}});
     const foot = h("div",{class:"applet-foot"}), list = h("div",{class:"applet-past"});
     now.append(state,asks,answer,foot);
@@ -42,13 +46,14 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         if (at) app.select({project:at.project,session:at.session});
     }
     async function run() {
-        if (sending || !fields.ready()) return;
+        if (sending || !applet.enabled || !fields.ready()) return;
         const values = {...fields.values};
         sending = true;
         draw();
         try {
             const {value} = await app.change({about:applet.name,shown:() => root.checkVisibility(),done:() => "시작했습니다. 끝나면 홈의 위젯에 결과가 나옵니다.",
                 run:send => starting.run(values,requestId => send<{run: string}>("appletRun",{id:applet.id,requestId,values}))});
+            if (JSON.stringify(fields.values) === JSON.stringify(values)) drafts.forget(applet.id);
             chosen = value.run;
             fresh = false;
             await found.refresh();
@@ -56,6 +61,11 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
             // They have just said no, so that is no failure.
             if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error,{check:found.refresh});
         } finally { sending = false; draw(); }
+    }
+    async function turnOn() {
+        // The page makes the widget anew when it hears of it.
+        try { await app.change({about:applet.name,done:() => "켰습니다.",run:send => send("automationEnable",{rule,enabled:true})}); }
+        catch (error) { app.failed(error); }
     }
     async function cancel(id: string) {
         try { await app.change({about:applet.name,done:() => "중지했습니다.",run:send => found.during(() => send("automationCancel",{run:id}))}); }
@@ -106,7 +116,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
             draw();
         }});
     const panel = reading.panel({});
-    return {ready:panel.ready!,setScope:panel.setScope,dirty:() => notices.dirty?.() ?? false,
+    return {ready:panel.ready!,setScope:panel.setScope,dirty:() => drafts.known(applet.id) !== undefined || !!notices.dirty?.(),
         setVisible(next) { panel.setVisible(next); notices.setVisible(next); },
         dispose() { panel.dispose(); notices.dispose(); covers([]); root.replaceChildren(); }};
 }

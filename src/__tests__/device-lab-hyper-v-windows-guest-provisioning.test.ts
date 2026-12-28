@@ -3,8 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { provisionDeviceLabHyperVWindowsGuest } from "@ccc/device-lab/device-lab/broker/hyper-v/windows-guest-provisioning.js";
 import type { DeviceLabHyperVCommandResult, DeviceLabHyperVCommandRunner } from "@ccc/device-lab/device-lab/broker/hyper-v/lifecycle-adapter.js";
 import type { HyperVWindowsExecutionRequest } from "@ccc/hyper-v/index.js";
-import { hyperVGuestProvisionCommand, hyperVGuestProvisionMediaCommand, hyperVVmName,
-    type HyperVProviderCommand } from "@ccc/device-lab/host-control/hyper-v/index.js";
+import {
+    hyperVGuestProvisionMediaCommand,
+    hyperVVmName,
+    type HyperVProviderCommand,
+} from "@ccc/device-lab/host-control/hyper-v/index.js";
 
 const id = "12345678-1234-1234-1234-123456789abc";
 const vmName = "owned-vm";
@@ -54,18 +57,12 @@ describe("Device Lab typed Windows guest provisioning", () => {
             guestUsername, guestPassword: "Ccc!7test-password-with-sufficient-length",
             networkAddress: "192.168.100.50", networkGateway: "192.168.100.1", networkPrefixLength: 24 };
         const media = hyperVGuestProvisionMediaCommand(input);
-        const legacy = hyperVGuestProvisionCommand(input);
         const scriptOf = (command: HyperVProviderCommand) => {
             const outer = Buffer.from(command.args.at(-1) || "", "base64").toString("utf16le");
             return outer.includes("$E=[Console]::In.ReadToEnd().Trim()") && command.input
                 ? Buffer.from(command.input, "base64").toString("utf8") : outer;
         };
         const mediaScript = scriptOf(media);
-        const legacyScript = scriptOf(legacy);
-        expect(mediaScript.match(/\$CccCommandInputBase64 = '([A-Za-z0-9+/=]+)'/)?.[1])
-            .toBe(legacyScript.match(/\$CccCommandInputBase64 = '([A-Za-z0-9+/=]+)'/)?.[1]);
-        expect(mediaScript.match(/\$FirstLogonScriptBase64 = '([A-Za-z0-9+/=]+)'/)?.[1])
-            .toBe(legacyScript.match(/\$FirstLogonScriptBase64 = '([A-Za-z0-9+/=]+)'/)?.[1]);
         expect(mediaScript).toContain("'Autounattend.xml' = $UnattendBytes; 'unattend.xml' = $UnattendBytes; 'ccc-first-logon.ps1' = $FirstLogonBytes");
         expect(mediaScript).toContain("Write-CccIso $IsoFiles $ProvisioningMedia 'CCC_UNATTEND' $MediaSourceRoot");
         expect(mediaScript).toContain("Export-Clixml -LiteralPath $CredentialPath -Force");

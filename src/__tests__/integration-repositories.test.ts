@@ -153,7 +153,7 @@ it("offers the branches behind an ambiguous base and proposes a target that exis
     expect(await w.start("AB-1")).toMatchObject({state:"waiting",reason:"mapping",text:expect.stringContaining("nosuch")});
     await w.map(base("develop"));
     const waiting = await w.start("AB-1");
-    expect(waiting).toMatchObject({state:"waiting",reason:"mapping",bases:{base:"develop",choices:["refs/heads/develop","origin/develop"]}});
+    expect(waiting).toMatchObject({state:"waiting",reason:"mapping",bases:{base:"develop",choices:["refs/heads/develop","origin/develop"],repository:w.id("app")}});
     await w.map(base("origin/develop"));
     expect(await w.start("AB-1")).toMatchObject({state:"started",checkouts:[{branch:"feature/AB-1",base:"develop"}]});
     expect(git("app--feature-AB-1","log","-1","--format=%s")).toBe("newer");

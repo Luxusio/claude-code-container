@@ -530,6 +530,59 @@ describe("Hyper-V inward power observations", () => {
         expect(outcome.device).not.toHaveProperty("execution");
     });
 
+    describe("a reboot that failed", () => {
+        it.each([["device_reboot", true, true], ["device_reboot", false, false], ["device_start", false, false]] as const)(
+            "does not hold up the forced one while the guest still shuts down (%s, force %s)", async (command, force, superseded) => {
+                const f = powerFixture();
+                const reconcileOperation = vi.fn<PowerPorts["reconcileOperation"]>(async () => ({
+                    ok: false, reason: "conflict", journalDisposition: "retain", error: "hyper-v-operation-still-transitioning" }));
+                Object.assign(f.ports, { reconcileOperation });
+                await f.application.invoke("owner", {}, { ...f.request, command, force }, 100000, 130000);
+                expect(reconcileOperation).toHaveBeenCalledExactlyOnceWith("owner", "windows-vm", f.device.id, 100000, true, superseded);
+            });
+
+        const fail = async (backend: "windows-vm" | "linux-vm", code: string, force = false) => {
+            const f = powerFixture();
+            f.device.status = "running";
+            f.device.runtimeState = "Running";
+            const power = vi.fn<PowerPorts["power"]>(async (_connection, _target, operation) => operation === "stop"
+                ? { ...f.result, observation: { ...f.observation, state: "Off" } }
+                : { ok: false, observation: null, execution: { ...f.execution, ok: false, failureCode: code } });
+            Object.assign(f.ports, {
+                power,
+                // The answer file is still there, so a machine that was started must not stay on.
+                mediaRetained: () => true,
+                marker: () => "notes",
+                bootDiagnostic: async () => { throw new Error("not answering"); },
+                errorInfo: () => null,
+                boundedErrorCode: (_error: unknown, fallback: string) => fallback,
+                readinessFailure: (failedBackend: string, failureCode: string) => ({ backend: failedBackend, ok: false, ready: false,
+                    execution: f.execution, failureCode, failureDetail: { evidence: null } }),
+            });
+            const outcome = await f.application.execute("owner", { ...f.request, backend, stateKey: backend, command: "device_reboot", waitForBoot: true, force }, {}, 100000, 130000);
+            return { outcome, operations: power.mock.calls.map((call) => call[2]) };
+        };
+
+        it.each((["windows-vm", "linux-vm"] as const).flatMap(backend => [
+            [backend, "hyper-v-reboot-shutdown-failed", /with force/] as const,
+            [backend, "hyper-v-reboot-start-not-attempted", /Start the device/] as const,
+            [backend, "hyper-v-lifecycle-timeout", null] as const,
+            [backend, "hyper-v-lifecycle-vm-lookup-command-failed", null] as const,
+        ]))("never turns a %s off that it did not start (%s)", async (backend, code, remedy) => {
+            const { outcome, operations } = await fail(backend, code);
+            expect(operations).toEqual(["reboot"]);
+            expect(outcome).toMatchObject({ kind: "operation-failed", error: "provider-command-failed", detail: code });
+            if (remedy) expect(outcome).toMatchObject({ remedy: expect.stringMatching(remedy) });
+            else expect(outcome).not.toHaveProperty("remedy");
+        });
+
+        it.each((["windows-vm", "linux-vm"] as const).flatMap(backend =>
+            ["hyper-v-reboot-start-failed", "hyper-v-reboot-command-failed", "hyper-v-reboot-unconfirmed"].map(code => [backend, code] as const)))(
+            "still contains a %s that may have been started and is not set up (%s)", async (backend, code) => {
+                expect((await fail(backend, code, true)).operations).toEqual(["reboot", "stop"]);
+            });
+    });
+
     it("refuses semantic failure even when native status and stdout look successful", async () => {
         const f = powerFixture();
         f.ports.power.mockResolvedValue({ ...f.result, ok: false, execution: { ...f.execution, receipt: { nativeEvidence: "successful-looking", status: 0, stdout: JSON.stringify(f.observation) } } });

@@ -17,7 +17,7 @@ import { turnOn, writeKit } from "./plugin-kit.cjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
 const pictures = process.argv[2], home = realpathSync(mkdtempSync("/tmp/ccc-gp-"));
-const env = {HOME:home,PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"};
+const env = {HOME:home,CCC_PROGRAM_FOLDERS:"given",PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"};
 writeFileSync(env.GIT_CONFIG_GLOBAL,"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n");
 const folder = name => { mkdirSync(join(home,name),{recursive:true}); return join(home,name); };
 const gitIn = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:1 << 28}).trimEnd();
@@ -209,7 +209,7 @@ const steps = {
         gitIn(home)("clone","-q",bare,other); const mate = gitIn(other); mate("commit","-q","--allow-empty","-m","동료 커밋"); mate("push","-q"); put("a.txt","2\n"); git("commit","-qam","내 커밋"); await page.locator(".git-bar").getByText("↑1 ↓0").waitFor();
         await text("Pull").click(); await sheet().getByText("공통 조상").waitFor(); await pickFrom(sheet().locator(".ui-select"),"rebase"); await sheet().getByText("다시 적용할 커밋 1").waitFor(); await sheet().getByRole("button",{name:"적용"}).click(); await sheet().waitFor({state:"detached"});
         await page.locator(".git-bar").getByText("↑1 ↓0").waitFor(); await text("Push").click(); await page.getByText("커밋 1개를 origin/main에 보냈습니다.").waitFor(); assert.equal(await sheet().count(),0,"nothing to ask"); assert.equal(gitIn(bare)("log","--format=%s","main"),"내 커밋\n동료 커밋\n첫 커밋");
-        git("commit","-q","--amend","-m","고친 커밋"); await page.locator(".git-bar").getByText("↑1 ↓1").waitFor(); await text("Push").click(); await sheet().getByText("사라지는 커밋 1").waitFor(); assert(await sheet().getByRole("button",{name:"Push",exact:true}).isDisabled()); await shot("push-rewrite");
+        git("commit","-q","--amend","-m","고친 커밋"); await page.locator(".git-bar").getByText("↑1 ↓1").waitFor(); await text("Push").click(); const both = page.getByRole("dialog",{name:"원격에 새 커밋이 있습니다"}); await pickFrom(both.locator(".ui-select"),"replace"); await both.getByRole("button",{name:"계속"}).click(); await sheet().getByText("사라지는 커밋 1").waitFor(); assert(await sheet().getByRole("button",{name:"Push",exact:true}).isDisabled()); await shot("push-rewrite");
         await sheet().getByText(/이력을 다시 씁니다/).click(); await sheet().getByRole("button",{name:"Push",exact:true}).click(); await sheet().waitFor({state:"detached"}); assert.equal(gitIn(bare)("log","-1","--format=%s","main"),"고친 커밋");
         console.log("  pushed, pulled with rebase, rewrote the remote only after an extra confirmation");
 
@@ -297,7 +297,7 @@ const steps = {
         // Closing a commit while the history is read again does not select it once more.
         await graph.locator(".git-row",{hasText:"둘째"}).click(); await page.locator(".git-detail").waitFor();
         await page.route("**/api",async route => { if (route.request().postDataJSON().action === "gitGraph") await delay(1500); await route.continue(); });
-        const asked = page.waitForRequest(r => r.url().endsWith("/api") && r.postDataJSON().action === "gitGraph"); git("tag","neu"); await asked; await page.getByLabel("커밋 상세 닫기").click(); await graph.locator('.ref.rest[title~="neu"]').waitFor(); await page.unroute("**/api");
+        const asked = page.waitForRequest(r => r.url().endsWith("/api") && r.postDataJSON().action === "gitGraph"); git("tag","neu"); await asked; await page.getByLabel("커밋 상세 닫기").click(); await graph.locator('.ref.rest[data-tip~="neu"]').waitFor(); await page.unroute("**/api");
         assert.match(await graph.locator("[aria-selected=true]").textContent(),/작업 중인 변경/);
         await end("SIGTERM");
     },

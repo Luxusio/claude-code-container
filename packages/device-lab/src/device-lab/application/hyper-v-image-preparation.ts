@@ -5,6 +5,29 @@ import type { HyperVAutomaticArtifactIdentity, HyperVImagePreparationPorts, Hype
 const HYPER_V_IMAGE_MANIFEST_LIMIT_BYTES = 16 * 1024;
 const HYPER_V_IMAGE_LOCK_STALE_MS = 2 * 60 * 60 * 1000;
 
+/** What the user imported is there but does not pass its checks. */
+class ImportedImageDamaged extends Error {}
+
+function imageFolder(profile: HyperVImageProfile, ownerId?: string): string {
+    return `~/.ccc/device-broker-private/${ownerId ? `owners/${ownerId}/` : ""}images/hyper-v/${profile}`;
+}
+
+function importedImageDamaged(error: ImportedImageDamaged, profile: HyperVImageProfile, ownerId: string): Extract<HyperVImageResolution, { kind: "refused" }> {
+    return {
+        kind: "refused", reason: "profile-conflict", error: "hyper-v-base-image-profile-conflict", detail: error.message,
+        remedy: `the image that was imported for ${profile} is damaged or was changed; move ${imageFolder(profile, ownerId)} away, then import it again with --source-image`,
+    };
+}
+
+function conflictRemedy(detail: string, imported: boolean, profile: HyperVImageProfile, ownerId: string): string {
+    if (detail.includes("hyper-v-base-image-artifact-owner-unknown")) {
+        return `files of an earlier image preparation in ${imageFolder(profile)} are still in use; let it finish or restart the computer, then try again`;
+    }
+    return imported
+        ? `another image is already imported for ${profile}; to replace it, move ${imageFolder(profile, ownerId)} away and import again (existing machines keep their own disk)`
+        : `CCC did not make the image in ${imageFolder(profile)}, or it was changed; move this folder away, then try again`;
+}
+
 export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts) {
     async function prepareImportedHyperVImage(
         profile: HyperVImageProfile,
@@ -15,10 +38,17 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
     ): Promise<{ observation: HyperVBaseImageObservation; prepared: boolean }> {
         const imagePath = ports.joinPath(ownerProfileRoot, "base.vhdx");
         const manifestPath = ports.joinPath(ownerProfileRoot, "manifest.json");
+        // First what an interrupted import published without its manifest.
+        try { ports.settleAcquisition(ownerProfileRoot); } catch { /* still in use; it is compared with the new source below */ }
         const manifestWasPresent = ports.manifestPresent(manifestPath);
+        for (const abandoned of ports.abandonedImports(ownerProfileRoot)) {
+            // It may still be mounted. What cannot be removed now stays for the next import.
+            try { await effects.dismount(abandoned, 30_000); } catch { /* usually not mounted */ }
+            try { await ports.unlinkFile(abandoned); } catch { /* still in use */ }
+        }
         const stagedSource = await ports.stageFile(ports.resolvePath(ports.cwd), sourceImage, ownerProfileRoot, "hyper-v-base-image-source", deadlineAt);
         let removeStagedSource = true;
-        let partial: string | null = null;
+        let recorded = false;
         let publishedIdentity: { dev: number; ino: number } | null = null;
         let manifestTemporaryPath: string | null = null;
         let publishedManifestIdentity: { dev: number; ino: number } | null = null;
@@ -46,8 +76,7 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
             const sourceVhd = await effects.getVhd(stagedSource, () => ports.remainingTimeout(deadlineAt, ports.limits.prepareTimeoutMs));
             const virtualSizeBytes = inspectHyperVCreateVhd({ kind: "base", path: stagedSource }, sourceVhd);
             if (sourceVhd.vhdType !== "Dynamic" && sourceVhd.vhdType !== "Fixed") throw new Error("hyper-v-base-image-type-unsupported");
-            if (sourceVhd.fileSizeBytes !== source.size
-                || (sourceVhd.vhdType === "Dynamic" && source.size > virtualSizeBytes)) throw new Error("hyper-v-base-image-size-mismatch");
+            if (sourceVhd.fileSizeBytes !== source.size) throw new Error("hyper-v-base-image-size-mismatch");
             const beforeMount = await storage(false);
             if (beforeMount.attached) {
                 removeStagedSource = false;
@@ -87,21 +116,14 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                 if (inspectHyperVCreateVhd({ kind: "base", path: imagePath }, existingVhd) !== virtualSizeBytes
                     || existingVhd.fileSizeBytes !== source.size || existingVhd.vhdType !== sourceVhd.vhdType) throw new Error("hyper-v-base-image-profile-conflict");
             } else {
-                partial = await ports.stageFile(ownerProfileRoot, stagedSource, ownerProfileRoot, "hyper-v-base-image-copy", deadlineAt);
-                const copied = ports.inspectFile(ownerProfileRoot, partial, "hyper-v-base-image-copy");
-                if (copied.size !== source.size
-                    || await ports.hashFile(ownerProfileRoot, partial, "hyper-v-base-image-copy", deadlineAt) !== sourceSha256) {
-                    throw new Error("hyper-v-base-image-hash-mismatch");
-                }
-                const copiedVhd = await effects.getVhd(partial, () => ports.remainingTimeout(deadlineAt, ports.limits.prepareTimeoutMs));
-                if (inspectHyperVCreateVhd({ kind: "base", path: partial }, copiedVhd) !== virtualSizeBytes
-                    || copiedVhd.fileSizeBytes !== source.size || copiedVhd.vhdType !== sourceVhd.vhdType) throw new Error("hyper-v-base-image-size-mismatch");
-                ports.assertDeadline(deadlineAt);
-                const partialStat = await ports.fileIdentity(partial);
-                await ports.linkFile(partial, imagePath);
-                publishedIdentity = { dev: partialStat.dev, ino: partialStat.ino };
-                await ports.unlinkFile(partial);
-                partial = null;
+                // The staged copy is already private; it becomes the base image and is checked again under its final name.
+                const stagedStat = await ports.fileIdentity(stagedSource);
+                ports.beginAcquisition(ownerProfileRoot);
+                recorded = true;
+                await ports.linkFile(stagedSource, imagePath);
+                publishedIdentity = { dev: stagedStat.dev, ino: stagedStat.ino };
+                await ports.unlinkFile(stagedSource);
+                removeStagedSource = false;
                 const final = ports.inspectFile(ownerProfileRoot, imagePath, "hyper-v-base-image");
                 if (final.size !== source.size
                     || await ports.hashFile(ownerProfileRoot, imagePath, "hyper-v-base-image", deadlineAt) !== sourceSha256) {
@@ -154,8 +176,8 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
             throw error;
         } finally {
             if (manifestTemporaryPath) { try { await ports.unlinkFile(manifestTemporaryPath); } catch { /* best effort */ } }
-            if (partial) { try { await ports.unlinkFile(partial); } catch { /* best effort */ } }
             if (removeStagedSource) { try { await ports.unlinkFile(stagedSource); } catch { /* best effort */ } }
+            if (recorded) { try { ports.settleAcquisition(ownerProfileRoot); } catch { /* the next import settles it */ } }
         }
     }
 
@@ -168,8 +190,6 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
         const imageRoot = ports.imageRoot(ports.privateRoot);
         const imagePath = ports.joinPath(globalProfileRoot, "base.vhdx");
         const partialPath = ports.joinPath(globalProfileRoot, "base.partial.vhdx");
-        const workPath = ports.joinPath(globalProfileRoot, ".acquire-work");
-        const ownedArtifacts = new Map<string, HyperVAutomaticArtifactIdentity>();
         const options = {
             profile, imageRoot,
             expectedGeneration: 2 as const,
@@ -196,10 +216,6 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                 || ports.resolvePath(prepared.partialPath) !== ports.resolvePath(partialPath)) {
                 throw new Error("hyper-v-base-image-acquire-invalid-result");
             }
-            for (const path of [partialPath, workPath]) {
-                const identity = ports.artifactIdentity(path);
-                if (identity) ownedArtifacts.set(path, identity);
-            }
             let expectedSourceVhdSha256: string | undefined;
             let expectedSourceFileId: string | undefined;
             let expectedQemuSha256: string | undefined;
@@ -224,8 +240,6 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                 }
                 ports.assertFileIdentity(sourcePath, sourceIdentity, "hyper-v-base-image-source");
                 await effects.convertVhd(sourcePath, partialPath, ports.remainingTimeout(acquireDeadlineAt, ports.limits.acquireTimeoutMs), () => ports.remainingTimeout(acquireDeadlineAt, ports.limits.acquireTimeoutMs));
-                const convertedIdentity = ports.artifactIdentity(partialPath);
-                if (convertedIdentity) ownedArtifacts.set(partialPath, convertedIdentity);
                 if (await ports.hashFile(globalProfileRoot, sourcePath, "hyper-v-base-image-source", acquireDeadlineAt) !== sourceHashBefore) {
                     throw new Error("hyper-v-base-image-source-mutated");
                 }
@@ -284,22 +298,21 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
             }
             const finalVhd = await inspectVhd(imagePath, "VHDX", expectedVhdType);
             if (finalVhd.virtualSizeBytes !== observation.virtualSizeBytes) throw new Error("hyper-v-base-image-final-inspection-failed");
-            ports.cleanupOwnedArtifacts(globalProfileRoot, ownedArtifacts);
             return observation;
         } catch (error) {
-            // The finalizer has released its handle before a later typed read or broker check.
-            // A path stat or matching hash cannot prove who created base.vhdx if it was replaced.
-            // Keep any unmanifested base for guarded recovery and clean only known work paths.
-            try { ports.cleanupOwnedArtifacts(globalProfileRoot, ownedArtifacts); }
-            catch { /* preserve the original failure and leave uncertain artifacts in place */ }
-            for (const [path, label] of [
-                [partialPath, "partial-uncertain"], [workPath, "work-uncertain"],
-            ] as const) {
-                try { ports.quarantineUncertainArtifact(globalProfileRoot, path, label); }
-                catch { /* an unsafe or changed path remains for explicit guarded recovery */ }
-            }
             if (ports.deadlineExpired(acquireDeadlineAt)) throw ports.deadlineError();
             throw error;
+        }
+    }
+
+    /** The image that this owner imported, or null when nothing was imported. A damaged one is never replaced by another image. */
+    async function readImported(profile: HyperVImageProfile, ownerProfileRoot: string, deadlineAt: number): Promise<HyperVImageManifest | null> {
+        if (!ports.manifestPresent(ports.joinPath(ownerProfileRoot, "manifest.json"))) return null;
+        try {
+            return await ports.readManifest(ports.privateRoot, profile, ownerProfileRoot, true, deadlineAt);
+        } catch (error) {
+            if (ports.isDeadlineError(error)) throw error;
+            throw new ImportedImageDamaged(ports.boundedErrorCode(error, "hyper-v-base-image-manifest-invalid"));
         }
     }
 
@@ -352,12 +365,8 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                 };
             }
             try {
-                let manifest: HyperVImageManifest;
-                try {
-                    manifest = await ports.readManifest(ports.privateRoot, profile, ownerProfileRoot, true, deadlineAt);
-                } catch {
-                    manifest = await ports.readManifest(ports.privateRoot, profile, globalProfileRoot, false, deadlineAt);
-                }
+                const manifest = await readImported(profile, ownerProfileRoot, deadlineAt)
+                    ?? await ports.readManifest(ports.privateRoot, profile, globalProfileRoot, false, deadlineAt);
                 return {
                     kind: "resolved",
                     params: { ...input, profile, image: manifest.imagePath, baseImageSha256: manifest.sha256, baseImageGeneration: manifest.generation, diskMaxBytes: manifest.virtualSizeBytes },
@@ -365,6 +374,7 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                     prepared: false,
                 };
             } catch (error) {
+                if (error instanceof ImportedImageDamaged) return importedImageDamaged(error, profile, ownerId);
                 return {
                     kind: "refused",
                     reason: "not-prepared",
@@ -382,25 +392,26 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                 ports.assertDeadline(deadlineAt);
                 if (!sourceImage) {
                     const acquireDeadlineAt = Math.min(deadlineAt, ports.now() + ports.limits.acquireTimeoutMs);
-                    if (profile === "ubuntu-lts") await ports.recoverPriorImage(globalProfileRoot, acquireDeadlineAt);
+                    // First what an interrupted acquisition left, so that a prior pair finds its names free.
+                    let unsettled: unknown = null;
+                    try { ports.settleAcquisition(globalProfileRoot); } catch (error) { unsettled = error; }
+                    if (profile === "ubuntu-lts" && !unsettled) await ports.recoverPriorImage(globalProfileRoot, acquireDeadlineAt);
                     let retiredPrior: {
                         prior: { manifestBytes: Buffer; imageSha256: string; imageSize: number };
                         identities: { manifest: HyperVAutomaticArtifactIdentity; image: HyperVAutomaticArtifactIdentity };
                     } | null = null;
                     let pendingPrior: { manifestBytes: Buffer; imageSha256: string; imageSize: number } | null = null;
-                    let cachedManifest: HyperVImageManifest | null = null;
-                    try {
-                        cachedManifest = await ports.readManifest(ports.privateRoot, profile, ownerProfileRoot, true, deadlineAt);
-                    } catch (cacheError) {
-                        if (ports.isDeadlineError(cacheError)) throw cacheError;
+                    let cachedManifest = await readImported(profile, ownerProfileRoot, deadlineAt);
+                    if (!cachedManifest) {
                         try {
                             cachedManifest = await ports.readManifest(ports.privateRoot, profile, globalProfileRoot, false, deadlineAt);
                         } catch (globalCacheError) {
                             if (ports.isDeadlineError(globalCacheError)) throw globalCacheError;
                             if (profile === "windows-11") {
-                                throw new Error(`hyper-v-base-image-profile-not-automatic:${cacheError instanceof Error ? cacheError.message : String(cacheError)}`);
+                                throw new Error("hyper-v-base-image-profile-not-automatic:hyper-v-base-image-manifest-missing");
                             }
                             ports.assertSafePath(globalProfileRoot, "hyper-v-base-image-cleanup");
+                            if (unsettled) throw new Error("hyper-v-base-image-artifact-owner-unknown", { cause: unsettled });
                             if (ports.exists(ports.joinPath(globalProfileRoot, "manifest.json"))) {
                                 const prior = await ports.knownPriorImage(profile, globalProfileRoot, acquireDeadlineAt);
                                 if (!prior) {
@@ -431,15 +442,12 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                     const effects = ports.capturePreparation();
                     if (!effects) throw new Error("missing-provider-command:powershell");
                     const imagePath = ports.joinPath(globalProfileRoot, "base.vhdx");
-                    if (ports.artifactIdentity(ports.joinPath(globalProfileRoot, "base.partial.vhdx"))
-                        || ports.artifactIdentity(ports.joinPath(globalProfileRoot, ".acquire-work"))) {
-                        throw new Error("hyper-v-base-image-artifact-owner-unknown");
-                    }
                     try {
                         if (pendingPrior) {
                             const identities = await ports.retirePriorImage(globalProfileRoot, pendingPrior, acquireDeadlineAt);
                             retiredPrior = { prior: pendingPrior, identities };
                         }
+                        ports.beginAcquisition(globalProfileRoot);
                         const observation = await acquireAutomaticHyperVImage(
                             automaticProfile, globalProfileRoot, effects, acquireDeadlineAt,
                         );
@@ -458,6 +466,7 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                         const manifest = hyperVImageManifest(profile, imagePath, observation, true, ports.catalog[automaticProfile], ports.preparedAt());
                         ports.assertDeadline(acquireDeadlineAt);
                         ports.publishManifest(ports.joinPath(globalProfileRoot, "manifest.json"), manifest);
+                        try { ports.settleAcquisition(globalProfileRoot); } catch { /* the image is committed; the next create removes the rest */ }
                         if (retiredPrior) {
                             try {
                                 await ports.discardPriorImage(globalProfileRoot, retiredPrior.prior, retiredPrior.identities, acquireDeadlineAt);
@@ -470,10 +479,10 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                             prepared: !observation.reused,
                         };
                     } catch (error) {
-                        if (retiredPrior) {
-                            try { await ports.recoverPriorImage(globalProfileRoot, acquireDeadlineAt); }
-                            catch { /* preserve an uncertain new base and the recoverable prior pair */ }
-                        }
+                        try {
+                            ports.settleAcquisition(globalProfileRoot);
+                            if (retiredPrior) await ports.recoverPriorImage(globalProfileRoot, acquireDeadlineAt);
+                        } catch { /* the record and the prior pair stay; the next create settles them */ }
                         throw error;
                     }
                 }
@@ -495,6 +504,7 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
             });
         } catch (error) {
             if (ports.isDeadlineError(error)) throw error;
+            if (error instanceof ImportedImageDamaged) return importedImageDamaged(error, profile, ownerId);
             const detail = error instanceof Error ? error.message : String(error);
             const publicDetail = ports.boundedErrorDetail(error, "hyper-v-base-image-prepare-failed");
             const licenseMissing = detail.includes("hyper-v-windows-evaluation-license-not-accepted");
@@ -517,7 +527,7 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                     ? "review the Microsoft Windows Server evaluation terms, then run ccc devices setup hyper-v --confirm --accept-windows-evaluation-license"
                     : notPrepared
                         ? "provide --source-image with a generalized Windows 11 VHDX, or use the automatic windows-server profile"
-                        : undefined,
+                        : profileConflict ? conflictRemedy(detail, Boolean(sourceImage), profile, ownerId) : undefined,
             };
         }
     }

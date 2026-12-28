@@ -1,11 +1,12 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { browseFolders } from "../project/adapters/browse.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { shortFolder } from "./helpers/short-folder.js";
 
 let home: string;
-beforeEach(() => { home = realpathSync(mkdtempSync("/tmp/ccc-b-")); vi.stubEnv("HOME",home); });
+beforeEach(() => { home = shortFolder("ccc-b-"); vi.stubEnv("HOME",home); });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
 it("lists the folders of the home folder, and what is a repository or connected", async () => {

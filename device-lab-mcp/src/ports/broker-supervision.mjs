@@ -26,7 +26,12 @@
  * @property {(runtime: Runtime|null, verification: Verification, status?: Status) => Runtime|null} persistVerifiedBrokerRuntime
  * @property {(result: import('../domain/broker-supervision.mjs').BrokerSetupSuccess, health: Health, owner: OwnerResolution) => import('../domain/broker-supervision.mjs').BrokerSetupSuccess} withSetupEvidence
  * @property {(pid: number|null|undefined) => boolean} pidAlive
- * @property {(runtime: Runtime, timeoutMs: number, options: {statusBroker?: Status|null}) => Promise<Termination>} terminateVerifiedBrokerRuntime
+ * @property {(runtime: Runtime) => boolean} brokerEnded whether the recorded process is known to have ended
+ * @property {() => boolean} brokerBelongsToHost whether only the computer outside of this container can start the broker
+ * @property {(endpoint?: import('../domain/broker-supervision.mjs').BrokerEndpointFile) => boolean} usedByOthers
+ * @property {() => undefined} joinUsers
+ * @property {() => boolean} callsRunning whether this server still waits for an answer of a broker
+ * @property {(runtime: Runtime, timeoutMs: number, options: {statusBroker?: Status|null, silent?: boolean}) => Promise<Termination>} terminateVerifiedBrokerRuntime
  * @property {(expected: Runtime|null) => boolean} removeBrokerRuntime
  * @property {(options: {host: string, port: number|string, timeoutMs: number}) => Promise<Health>} waitForBrokerHealth
  * @property {(host: string, port: number, timeoutMs: number) => Promise<OwnerResolution>} waitForBrokerOwnerResolve

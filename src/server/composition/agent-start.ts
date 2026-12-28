@@ -19,7 +19,8 @@ import type { Hold } from "../../terminal/application/hold.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { ServerError } from "../adapters/errors.js";
-import { program } from "../adapters/program.js";
+import { startOf } from "../../tool/adapters/local.js";
+import type { Program } from "../../tool/domain/index.js";
 import type { AccountAssignment, AccountService, PluginService } from "../presentation/services.js";
 import { referencesOf, type Folders } from "./session-place.js";
 
@@ -73,7 +74,7 @@ export async function toolCommand({entry,container}: Pick<AgentStartPorts,"entry
     {environment,profile,root,cwd}: {environment: string; profile: string; root: string; cwd: string}): Promise<Command> {
     const env = terminalEnvironment(cwd), words = resuming[runtime](id);
     if (environment === "local") {
-        const {file,args} = program(runtime,env);
+        const {file,args} = await startOf(runtime,cwd);
         return {file,args:[...args,...words],cwd,mode:"pty",env};
     }
     checkAgentFolder(root,cwd);
@@ -130,10 +131,12 @@ interface AgentCommand {
     entry: string;
     account?: AccountAssignment;
     container?: string;
+    /** What starts the CLI on this computer. */
+    program?: Program;
 }
 /** Turns the choice of environment and runtime into one command. The account was decided before. */
 export function agentCommand(request: AgentCommand): Command {
-    const {environment,provider,cwd,profile,port,key,task,resume,fork = false,folders = [],plugins = [],skills = [],main,readable,entry,account,container} = request;
+    const {environment,provider,cwd,profile,port,key,task,resume,fork = false,folders = [],plugins = [],skills = [],main,readable,entry,account,container,program} = request;
     if (main !== undefined && (environment !== "local" || provider !== "claude")) throw new ServerError("unsupported","The main agent runs as Claude on this computer.");
     const prompt = request.prompt && {...request.prompt,text:firstInput(provider,request.prompt)};
     const conversation = resume === undefined ? [] : resumeArguments(provider,resume,fork);
@@ -146,8 +149,9 @@ export function agentCommand(request: AgentCommand): Command {
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
         const hooks = localHooks();
-        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks});
-        const {file,args:before} = program(name,env), direct = {file,args:[...before,...args]};
+        if (!program) throw new Error("The program was not looked for.");
+        const [,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks});
+        const {file,args:before} = program, direct = {file,args:[...before,...args]};
         return fitting({...(provider === "codex" && mode === "pty" ? linkedCodex(before[0] ?? file,args) : direct),cwd,mode,env:{...env,...hooks.env,...agentIdentity(key,url)}},false);
     }
     const command = containerAgent(entry,provider,port,key,profile,task,prompt,{plugins,skills,readable,conversation});
@@ -194,6 +198,8 @@ interface AgentIdentity {
     /** The conversation to continue, and the session that had it. */
     resume?: string;
     resumeOf?: string;
+    /** Opens a copy of the conversation in `resume`. */
+    copy?: boolean;
     signIn?: boolean;
 }
 interface PreparedAgent {
@@ -216,25 +222,26 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     }
     // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
     const prepared = docker && joins ? await agentContainer(cwd,profile,ports.container) : undefined;
+    const program = docker ? undefined : await startOf(provider,cwd);
     // An agent works without its plugins, for example if nobody can read which ones are on. The plugin page tells why.
     let plugins: string[] = [];
     try { if (main === undefined && provider !== "antigravity") plugins = ports.plugins?.()?.names(work.project) ?? []; }
     catch (error) { noted("Plugins are left out of a session",error); }
     const refs = referencesOf(work,{...work,runtime:provider});
 
-    async function begin({session,key,port,task,resume,resumeOf = forkOf,signIn}: AgentIdentity, hold: Hold): Promise<Command> {
+    async function begin({session,key,port,task,resume,resumeOf = forkOf,copy = forkOf !== undefined,signIn}: AgentIdentity, hold: Hold): Promise<Command> {
         const accounts = ports.accounts?.();
         const account = docker ? await accounts?.assign({session,profile,runtime:provider,account:work.account,resumeOf,signIn}) : undefined;
         if (account) hold.take({never:() => account.failed()});
         // Until its CLI reports, the new session shows the conversation it was opened with. A copy is another conversation.
-        if (resume && !forkOf) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
+        if (resume && !copy) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
         const skills = provider === "antigravity" || main !== undefined ? [] : await ports.plugins?.()?.skills(work.project,session,{provider,environment:docker ? "docker" : "local",profile}) ?? [];
         if (skills.length) hold.take({never:() => ports.plugins?.()?.release(session)});
-        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,
+        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:copy,
             folders:others.map(o => o.cwd),plugins,main,
             ...(provider === "claude" && main === undefined ? {readable:docker ? attachedInContainer : attachmentFolder(work.project)} : {}),
             skills:provider === "claude" ? [...skills,claudeLink(docker ? profile : undefined)] : skills,
-            entry:ports.entry,account,container:prepared});
+            entry:ports.entry,account,container:prepared,program});
     }
     return {refs,begin};
 }

@@ -30,12 +30,13 @@ export function editApplet(app: App, given: AppletDraft, {title,action,open = fa
     },{kind:"quiet",icon:"plus"});
     function drawInputs() {
         list.replaceChildren(...draft.inputs.map((i,at) => {
-            const choices = input({label:i.name + " 고를 값",placeholder:"쉼표로 나눠 적기",value:(i.choices ?? []).join(", "),oninput(value) { i.choices = value.split(",").map(v => v.trim()).filter(Boolean); redraw(); }});
+            const choices = input({label:i.name + " 고를 값",placeholder:"쉼표로 나눠 적기",value:(i.choices ?? []).join(", "),oninput() { take(); redraw(); }});
+            const take = () => { i.choices = choices.value.split(",").map(v => v.trim()).filter(Boolean); };
             choices.hidden = i.kind !== "choice";
             return h("div",{class:"applet-edit"},input({label:"입력칸 이름",value:i.name,max:60,oninput(value) { i.name = value.trim(); redraw(); }}),
                 select(Object.entries(kinds).map(([value,label]) => ({value,label})),{value:i.kind,label:i.name + " 종류",onchange(value) {
                     i.kind = value as AppletInput["kind"];
-                    if (i.kind !== "choice") delete i.choices;
+                    if (i.kind === "choice") take(); else delete i.choices;
                     choices.hidden = i.kind !== "choice";
                     redraw();
                 }}),iconButton("close",i.name + " 빼기",() => { draft.inputs.splice(at,1); drawInputs(); }),choices,

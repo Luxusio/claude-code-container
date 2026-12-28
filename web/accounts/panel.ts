@@ -1,4 +1,5 @@
 import "./panel.css";
+import type { Account, Answers, Profile, RealAccount } from "../app/answers";
 import { createIntent, createStep } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
@@ -16,18 +17,7 @@ import { questions } from "./parts/question";
 import type { Remaining } from "./parts/usage";
 import { effectOf, names, place, type Fact, type Runtime } from "./words";
 
-interface Account {
-    id: string; runtime: Runtime; alias: string; places: string[]; blocked?: Blocked;
-}
-interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[] }
-interface Login {
-    runtime: Runtime; source: string; stable: boolean; email?: string; account?: string; connected: boolean;
-}
-/** One account at its provider, with every place that holds a login of it. */
-interface Real {
-    key: string; runtime: Runtime; email?: string; account?: string; places: string[]; identified: boolean; usage?: Remaining;
-}
-interface List { real: Real[]; accounts: Account[]; logins: Login[]; profiles: Profile[] }
+type List = Answers["accountList"];
 interface Preview { stamp: string; effects: Fact[] }
 type Change = {kind: string} & Record<string,unknown>;
 
@@ -51,7 +41,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         events:["account.changed","session.ended"],
         async read(_all,signal) {
             const settings = app.request<{usage?: {warningPercent?: number}}>("settingsRead",{},signal).catch(() => undefined);
-            const data = await app.request<List>("accountList",{},signal);
+            const data = await app.request("accountList",{},signal);
             return {data,warning:(await settings)?.usage?.warningPercent ?? usualLimit};
         },
         draw:() => draw()});
@@ -147,7 +137,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     /** Where a CLI can be opened for a sign-in. Any folder that is there will do, so nobody has to have a project. */
     async function anywhere() {
-        const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean; loose?: boolean; checkouts: {state: string}[]}[]}>("projectList");
+        const {projects} = await app.request("projectList");
         const open = projects.filter(p => !p.archived && !p.loose && p.checkouts[0]?.state === "ready");
         return open.find(p => p.id === scope.project) ?? open[0];
     }
@@ -164,7 +154,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         };
     }
     /** Whether new sessions of the user run on this computer. Then a new login belongs there too, and needs no Docker. */
-    const isHere = async (project?: {id: string}) => (await app.request<{effective: {environment: string}}>("environmentList",project ? {project:project.id} : {})).effective.environment === "local";
+    const isHere = async (project?: {id: string}) => (await app.request("environmentList",project ? {project:project.id} : {})).effective.environment === "local";
     const steps = (runtime: Runtime, here: boolean) => here ? names[runtime] + "를 이 컴퓨터에서 엽니다. 거기서 로그인하면 이 컴퓨터에서 실행하는 세션이 그 계정을 씁니다."
         + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요.")) : names[runtime] + "의 로그인 화면을 Docker 컨테이너에서 엽니다. 거기서 로그인하면 이 목록에 나타납니다."
         + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요."));
@@ -223,10 +213,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     const elsewhere = (runtime: Runtime) => "이 컴퓨터에서 " + names[runtime] + "를 열어 다시 로그인하세요.";
     /** What the user calls an account: the name given here, otherwise its address. */
-    const called = (real: Pick<Real,"email">, account?: Account) => account?.alias ?? real.email;
+    const called = (real: Pick<RealAccount,"email">, account?: Account) => account?.alias ?? real.email;
 
     /** One account. Says something about its login only if that does not work. */
-    function realRow(data: List, real: Real, warning: number, alone: boolean) {
+    function realRow(data: List, real: RealAccount, warning: number, alone: boolean) {
         const {runtime,places,usage:left} = real, account = data.accounts.find(a => a.id === real.account);
         const problem = account?.blocked && accountProblem(account.blocked);
         const profile = (account?.places ?? places).find(source => source !== "mac"), helps = !!problem?.signIn;
