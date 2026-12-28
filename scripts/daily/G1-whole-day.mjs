@@ -130,12 +130,16 @@ async function day(t) {
         if (here) { await dialog.getByLabel("실행 위치").click(); await page.locator("button[role=option]").filter({hasText:"이 컴퓨터"}).click(); }
         await dialog.getByLabel("작업 사본").click(); await page.locator("button[role=option]").filter({hasText:"새-메뉴"}).click(); await shot("new-session");
         await dialog.locator("button[type=submit]").click(); await dialog.waitFor({state:"detached",timeout:60000}); 
-        // The copy is a new folder for Claude, so it asks once more.
-        if (here) { await shot("copy-asks"); await talk.getByRole("button",{name:"터미널에서 답하기"}).click(); }
-        // Here it knows the repository, and asks once whether it may decide alone from now on. Both have the wanted answer second.
-        await t.sees(page,here ? /auto mode as my default|Yes, I trust/ : "Yes, I trust",undefined,30000); await shot("copy-trust");
-        await page.keyboard.press("ArrowDown"); await delay(300); await page.keyboard.press("Enter");
-        if (here) { await delay(1500); await shot("copy-answered"); await page.getByRole("button",{name:"대화로 보기"}).click(); }
+        // The copy is a new folder for Claude, so it asks once more. On this computer it may know the repository: then it asks nothing,
+        // or once whether it may decide alone from now on. Both questions have the wanted answer second.
+        const question = talk.getByRole("button",{name:"터미널에서 답하기"});
+        if (here) { await question.or(words).first().waitFor({timeout:30000}); await delay(3000); await shot("copy-asks"); }
+        if (!here || await question.isVisible()) {
+            if (here) await question.click();
+            await t.sees(page,here ? /auto mode as my default|Yes, I trust/ : "Yes, I trust",undefined,30000); await shot("copy-trust");
+            await page.keyboard.press("ArrowDown"); await delay(300); await page.keyboard.press("Enter");
+            if (here) { await delay(1500); await shot("copy-answered"); await page.getByRole("button",{name:"대화로 보기"}).click(); }
+        }
         await words.waitFor({timeout:30000}); await shot("copy-ready");
         await type(words,"메뉴 파일을 만들어 줘"); await page.keyboard.press("Enter"); await allow(talk,"copy-allowed");
         await until(() => existsSync(join(copy,"메뉴.md")),"the file in the copy"); await talkLog.getByText("메뉴.md를 만들었습니다.").waitFor(); await git.file("메뉴.md").waitFor({timeout:3000}); await shot("copy-done");
