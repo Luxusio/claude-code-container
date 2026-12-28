@@ -1,6 +1,6 @@
 import {
     runtimePreference, imageLabels, fingerprintFiles, fingerprintDirectories, unixPayloadCopies,
-    PATH_LIMIT, selectedRuntimeOverride, normalizePathEntry, splitUserPath, isPackagedInstall,
+    PATH_LIMIT, earlierWindowsFiles, unusedWindowsReleases, selectedRuntimeOverride, normalizePathEntry, splitUserPath, isPackagedInstall,
     errorCode,
 } from "./domain.mjs";
 /** @typedef {{status:"ready"}|{status:"failed"}|{status:"skipped",reason:string}} ImageOutcome */
@@ -30,8 +30,8 @@ export function createInstallerApplication(ports) {
             return null;
         }
     }
-    /** @returns {ImageOutcome} */
-    function buildImage() {
+    /** @param {boolean} [again] @returns {ImageOutcome} */
+    function buildImage(again = false) {
         const runtime = detectRuntime();
         if (!runtime) {
             ports.present({ kind: "runtime-unavailable" });
@@ -44,6 +44,11 @@ export function createInstallerApplication(ports) {
         if (currentHash === imageHash) {
             ports.present({ kind: "image-current", hash: currentHash });
             return { status: "ready" };
+        }
+        // New containers would silently get another system, and the build takes many minutes.
+        if (!again && ports.imageExists(runtime)) {
+            ports.present({ kind: "image-kept" });
+            return { status: "skipped", reason: "the image that is there stays" };
         }
         ports.present({ kind: "image-rebuilding", runtime, previousHash: imageHash, hash: currentHash });
         try {
@@ -217,6 +222,15 @@ export function createInstallerApplication(ports) {
         }
     }
 
+    /** @param {string} sourceRoot @param {string} payload */
+    function fillPayload(sourceRoot, payload) {
+        ports.ensureDirectory(payload);
+        for (const entry of unixPayloadCopies) {
+            ports.copy(ports.joinPath(sourceRoot, entry.path), ports.joinPath(payload, entry.path), entry.recursive);
+        }
+        ports.writeUnixPackage(sourceRoot, payload);
+    }
+
     /** @param {string} sourceRoot @param {string} targetDir @param {string} [targetBin] @param {() => void} [afterPublication] */
     function replaceUnixPayload(sourceRoot, targetDir, targetBin, afterPublication) {
         const resolvedSourceRoot = ports.resolvePath(sourceRoot);
@@ -238,11 +252,7 @@ export function createInstallerApplication(ports) {
             /** @type {unknown} */
             let failure;
             try {
-                ports.ensureDirectory(payload);
-                for (const entry of unixPayloadCopies) {
-                    ports.copy(ports.joinPath(resolvedSourceRoot, entry.path), ports.joinPath(payload, entry.path), entry.recursive);
-                }
-                ports.writeUnixPackage(resolvedSourceRoot, payload);
+                fillPayload(resolvedSourceRoot, payload);
                 // The umask of the installing user, or a private checkout, must not keep other users from running it.
                 ports.makeReadable(payload);
                 if (targetBin !== undefined) ports.writeUnixLauncher(launcher, resolvedTargetDir);
@@ -303,13 +313,63 @@ export function createInstallerApplication(ports) {
         return ports.unixWrapperContent(targetDir);
     }
 
+    /** Every version lies complete in a folder of its own, so a later build or installation changes nothing under a running program.
+     *  @param {string} installDir @param {string} cmdPath */
+    function installWindowsRelease(installDir, cmdPath) {
+        const source = ports.resolvePath(ports.sourceRoot()), releases = ports.joinPath(installDir, "releases");
+        assertSeparatePayloadSource(source, releases);
+        ports.ensureDirectory(releases);
+        withWindowsLock(installDir, () => {
+            const stage = ports.createTemporaryDirectory(ports.joinPath(releases, "stage-"));
+            let name;
+            try {
+                fillPayload(source, stage);
+                name = ports.windowsReleaseName(source);
+                ports.publishDirectory(stage, ports.joinPath(releases, name));
+            } catch (cause) {
+                ports.removeDirectory(stage, true);
+                throw cause;
+            }
+            ports.writeWindowsLauncher(cmdPath, ports.joinPath(releases, name, "dist", "index.js"));
+            tidyWindowsReleases(installDir, name);
+        });
+    }
+
+    /** @param {string} installDir @param {() => void} operation */
+    function withWindowsLock(installDir, operation) {
+        ports.withDestinationLock(ports.joinPath(installDir, "install-lock.json"), () => { operation(); return undefined; });
+    }
+
+    /** Removes what nobody uses any more. What is in use stays until a later installation. Returns whether anything stays besides `current`.
+     *  @param {string} installDir @param {string | null} current */
+    function tidyWindowsReleases(installDir, current) {
+        const releases = ports.joinPath(installDir, "releases");
+        if (!ports.exists(releases)) return false;
+        const users = ports.windowsUsers(), all = ports.listDirectory(releases), names = all.filter(name => name.startsWith("release-"));
+        const unused = users ? unusedWindowsReleases(names, current, users) : [];
+        for (const name of [...unused, ...all.filter(name => name.startsWith("stage-"))]) {
+            const path = ports.joinPath(releases, name), stage = ports.joinPath(releases, `stage-of-${name}`);
+            try {
+                // A folder with a program that runs does not move, and then all of it stays.
+                if (!name.startsWith("stage-")) ports.renamePath(path, stage);
+                ports.removeDirectory(name.startsWith("stage-") ? path : stage, true);
+            } catch { /* The next installation tries again. */ }
+        }
+        if (users && !users.some(user => user.command.includes(earlierWindowsFiles[0]))) {
+            for (const name of earlierWindowsFiles) {
+                const path = ports.joinPath(installDir, name);
+                try { if (ports.exists(path)) ports.removeFile(path); } catch { /* The same. */ }
+            }
+        }
+        return ports.listDirectory(releases).some(name => name !== current);
+    }
+
     function linkBinary() {
         const installDir = ports.installDirectory();
 
         if (ports.platform() === "windows") {
-            ports.ensureDirectory(installDir);
             const cmdPath = ports.joinPath(installDir, "ccc.cmd");
-            ports.writeWindowsLauncher(cmdPath);
+            installWindowsRelease(installDir, cmdPath);
             ports.present({ kind: "installed", path: cmdPath });
 
             tryAddInstallDirToUserPath(installDir);
@@ -346,8 +406,8 @@ export function createInstallerApplication(ports) {
         return shadowed ? targetBin : undefined;
     }
 
-    /** @param {{skipImage?:boolean}} [options] */
-    function install({ skipImage = false } = {}) {
+    /** @param {{skipImage?:boolean, image?:boolean}} [options] `image`: also makes a new one in place of one that is there. */
+    function install({ skipImage = false, image: again = false } = {}) {
         if (ports.platform() === "unix" && !ports.canWrite(ports.installDirectory())) {
             // Said before the builds, which take many minutes.
             ports.present({ kind: "permission-denied", operation: "install" });
@@ -355,7 +415,7 @@ export function createInstallerApplication(ports) {
         }
         build();
         /** @type {ImageOutcome} */
-        const image = skipImage ? { status: "skipped", reason: "--skip-image" } : buildImage();
+        const image = skipImage ? { status: "skipped", reason: "--skip-image" } : buildImage(again);
         const command = linkBinary();
         ports.present({ kind: "cli-installed", ...(command ? { command } : {}) });
         if (image.status === "ready") {
@@ -390,6 +450,11 @@ export function createInstallerApplication(ports) {
             } else {
                 ports.present({ kind: "not-installed" });
             }
+            if (ports.exists(ports.joinPath(installDir, "releases"))) withWindowsLock(installDir, () => {
+                const releases = ports.joinPath(installDir, "releases");
+                if (tidyWindowsReleases(installDir, null)) ports.present({ kind: "releases-in-use", path: releases });
+                else ports.removeEmptyDirectory(releases);
+            });
             tryRemoveInstallDirFromUserPath(installDir);
             return;
         }

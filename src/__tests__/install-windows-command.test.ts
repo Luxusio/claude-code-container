@@ -1,0 +1,165 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { unusedWindowsReleases, windowsCommand, windowsReleaseName } from "../../scripts/install/domain.mjs";
+import { windowsEntryContent } from "../../scripts/install.js";
+import { currentEntry } from "../system/adapters/installation.js";
+
+const windows = process.platform === "win32";
+let base: string, source: string, folder: string;
+/** The answer about running programs. Without it the real PowerShell is asked. */
+let users: { command: string; started: number }[] | "unknown" | undefined;
+const releases = () => existsSync(join(folder, "releases")) ? readdirSync(join(folder, "releases")).sort() : [];
+const current = () => fileURLToPath(JSON.parse(/^const entry = (".*");$/m.exec(readFileSync(join(folder, "ccc.mjs"), "utf8"))![1]) as string);
+
+/** The real installer in a small CCC. Only the build, PATH and the container engine are stand-ins. */
+function install(version: string, ...args: string[]) {
+    if (!args.includes("--uninstall")) {
+        mkdirSync(join(source, "dist"), { recursive: true });
+        writeFileSync(join(source, "package.json"), JSON.stringify({ type: "module", version }));
+        writeFileSync(join(source, "dist/part.js"), `export const version = ${JSON.stringify(version)};`);
+        // One that waits loads its other half only later, as CCC does.
+        writeFileSync(join(source, "dist/index.js"), `if (process.argv[2] === "wait") { console.log("waiting"); await new Promise(done => process.stdin.once("data", done)); }\nconsole.log((await import("./part.js")).version, ...process.argv.slice(2));\nprocess.exit(0);\n`);
+    }
+    const answer = users === "unknown" ? "nothing" : users && Buffer.from(JSON.stringify(users)).toString("base64");
+    const child = `import * as real from "node:child_process";
+        export const execSync = () => undefined;
+        export const execFileSync = (file, args, options) => {
+            const script = args.at(-1);
+            if (script.includes(".GetValue(")) return Buffer.from("C:\\\\Tools").toString("base64");
+            if (script.includes("SetValue(")) return "";
+            return ${answer === undefined ? "real.execFileSync(file, args, options)" : JSON.stringify(answer)};
+        };
+        export const spawnSync = (file, args) => {
+            if (args[0] === "build") console.log("BUILD");
+            return { status:0, stdout:args[0] === "inspect" ? "another\\n" : "" };
+        };`;
+    const loader = join(base, "loader.mjs"), system = join(base, "system.mjs");
+    writeFileSync(system, 'if (process.platform !== "win32") Object.defineProperty(process, "platform", { value:"win32" });');
+    writeFileSync(loader, `import { registerHooks } from "node:module";
+        registerHooks({ resolve:(name, context, next) => name === "child_process" && context.parentURL?.endsWith("/scripts/install.js")
+            ? { url:${JSON.stringify("data:text/javascript;base64," + Buffer.from(child).toString("base64"))}, shortCircuit:true } : next(name, context) });`);
+    const result = spawnSync(process.execPath, ["--import", pathToFileURL(system).href, "--import", pathToFileURL(loader).href, join(source, "scripts/install.js"), ...args],
+        { encoding: "utf8", timeout: 120_000, env: { ...process.env, LOCALAPPDATA: join(base, "Local"), CCC_RUNTIME: "docker", GITHUB_TOKEN: "" } });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    return result.stdout;
+}
+const ccc = (...args: string[]) => spawnSync(process.execPath, [join(folder, "ccc.mjs"), ...args], { encoding: "utf8" }).stdout.trim();
+
+beforeEach(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "ccc 명령 100% ")));
+    source = join(base, "source");
+    folder = join(base, "Local", "Programs", "ccc");
+    users = [];
+    mkdirSync(join(source, "scripts"), { recursive: true });
+    cpSync(resolve("scripts/install.js"), join(source, "scripts/install.js"));
+    cpSync(resolve("scripts/install"), join(source, "scripts/install"), { recursive: true });
+    cpSync(resolve("packages/device-lab/providers"), join(source, "packages/device-lab/providers"), { recursive: true });
+    if (!windows) writeFileSync(join(source, "packages/device-lab/providers/state/windows-system-powershell.mjs"), `export * from ${JSON.stringify(pathToFileURL(resolve("packages/device-lab/providers/state/windows-system-powershell.mjs")).href)}; export const canonicalWindowsPowerShellPath = () => "powershell"; export const hiddenWindowsPowerShellArgs = args => args;`);
+    for (const file of ["Dockerfile", "Containerfile", "Dockerfile.distribution", "package-lock.json", "tsconfig.json"]) writeFileSync(join(source, file), "{}");
+    for (const place of ["src", "device-lab-mcp", "scripts/clipboard-shims"]) mkdirSync(join(source, place), { recursive: true });
+    for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste"]) writeFileSync(join(source, "scripts/clipboard-shims", name), "");
+});
+afterEach(() => { rmSync(base, { recursive: true, force: true, maxRetries: 10 }); });
+
+describe("the ccc command on Windows", () => {
+    it("runs from a complete folder of its own, whatever happens to the source", () => {
+        expect(install("1.0.0", "--skip-image")).toContain("CLI installed.");
+        expect(releases()).toEqual([expect.stringMatching(/^release-1\.0\.0-\d{14}$/)]);
+        expect(current()).toBe(join(folder, "releases", releases()[0], "dist", "index.js"));
+        expect(readFileSync(join(folder, "ccc.cmd"), "utf8")).toBe(windowsCommand);
+        rmSync(join(source, "dist"), { recursive: true });
+        expect(ccc("a b")).toBe("1.0.0 a b");
+        expect(readdirSync(folder).filter(name => name.endsWith(".part"))).toEqual([]);
+    });
+
+    it("removes the version before only if nobody uses it", () => {
+        install("1.0.0", "--skip-image");
+        const [first] = releases();
+        users = [{ command: 'node "C:\\x\\ccc.mjs" claude', started: Date.now() }];
+        install("1.1.0", "--skip-image");
+        expect(ccc()).toBe("1.1.0");
+        expect(releases()).toHaveLength(2);
+        users = "unknown";
+        install("1.2.0", "--skip-image");
+        expect(releases()).toHaveLength(3);
+        users = [{ command: `node C:\\x\\releases\\${first}\\dist\\terminal\\owner-process.js`, started: 0 }];
+        install("1.3.0", "--skip-image");
+        expect(releases()).toEqual([first, expect.stringContaining("1.3.0")]);
+        users = [];
+        expect(install("", "--uninstall")).toContain("Removed:");
+        expect(readdirSync(folder)).toEqual([]);
+    });
+
+    it("clears the earlier form of the command once it has ended", () => {
+        mkdirSync(join(folder, "releases", "release-abc"), { recursive: true });
+        for (const name of ["launcher.cjs", "current.json", "ccc.cmd"]) writeFileSync(join(folder, name), "earlier");
+        users = [{ command: 'node "C:\\x\\launcher.cjs"', started: 0 }];
+        install("1.0.0", "--skip-image");
+        expect(ccc()).toBe("1.0.0");
+        expect(releases()).toContain("release-abc");
+        expect(existsSync(join(folder, "launcher.cjs"))).toBe(true);
+        users = [];
+        install("1.1.0", "--skip-image");
+        expect(releases()).toEqual([expect.stringContaining("1.1.0")]);
+        expect(readdirSync(folder).sort()).toEqual(["ccc.cmd", "ccc.mjs", "releases"]);
+    });
+
+    it("makes a new container image in place of another one only if asked", () => {
+        const said = install("1.0.0");
+        expect(said).not.toContain("BUILD");
+        expect(said).toContain("npm run install:global -- --image");
+        expect(install("1.0.0", "--image")).toContain("BUILD");
+    });
+
+    it.runIf(windows)("keeps a running program whole while two newer versions are installed", async () => {
+        users = undefined;
+        install("1.0.0", "--skip-image");
+        const [first] = releases(), command = join(folder, "ccc.cmd");
+        const run = () => {
+            const child = spawn(`"${command}" wait`, { shell: true, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+            let out = "";
+            child.stdout!.on("data", data => { out += String(data); });
+            const ended = new Promise<string>(done => { child.once("exit", () => done(out)); });
+            return { child, ended, waits: async () => { while (!out.includes("waiting")) await delay(50); } };
+        };
+        const old = run();
+        await old.waits();
+        install("1.1.0", "--skip-image");
+        install("1.2.0", "--skip-image");
+        expect(releases()).toContain(first);
+        expect(ccc()).toBe("1.2.0");
+        old.child.stdin!.end("\n");
+        expect((await old.ended).split(/\r?\n/)).toEqual(["waiting", "1.0.0 wait", ""]);
+        install("1.3.0", "--skip-image");
+        expect(releases()).toEqual([expect.stringContaining("1.3.0")]);
+    }, 240_000);
+});
+
+describe("the current version", () => {
+    it("tells by the time which release a program got that names only the command", () => {
+        const [a, b, c] = [1_000_000, 2_000_000, 3_000_000].map((time, i) => windowsReleaseName("1." + i, time));
+        const left = (...started: number[]) => unusedWindowsReleases([a, b, c], c, started.map(time => ({ command: "node ccc.mjs", started: time })));
+        expect(left()).toEqual([a, b]);
+        expect(left(1_500_000)).toEqual([b]);
+        // It may have been started between the name of a release and the change to it.
+        expect(left(2_000_500)).toEqual([]);
+        expect(left(2_500_000)).toEqual([a]);
+        expect(left(3_500_000)).toEqual([a, b]);
+    });
+
+    it("is what a running server offers and starts next", () => {
+        const [old, next] = ["release-1", "release-2"].map(name => join(folder, "releases", name, "dist", "index.js"));
+        for (const file of [old, next]) { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, ""); }
+        expect(currentEntry(old)).toBe(old);
+        writeFileSync(join(folder, "ccc.mjs"), windowsEntryContent(next));
+        expect(currentEntry(old)).toBe(next);
+        rmSync(next);
+        expect(currentEntry(old)).toBe(old);
+        expect(currentEntry(join(base, "dist", "index.js"))).toBe(join(base, "dist", "index.js"));
+    });
+});
