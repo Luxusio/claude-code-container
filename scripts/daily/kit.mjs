@@ -9,6 +9,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
+import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
 
@@ -19,7 +21,8 @@ if (!tools || !prefix || !out) throw new Error("Start the tasks with scripts/dai
 const { chromium } = createRequire(join(tools,"package.json"))("playwright-core");
 
 export { delay, windows };
-export const alive = pid => { try { process.kill(pid,0); return true; } catch (error) { return error.code === "EPERM"; } };
+/** 0 would ask about the own group of processes. */
+export const alive = pid => !!pid && probeDeviceRuntimeProcessLiveness(pid) !== "exited";
 export async function until(check, what, timeout = 30000) {
     for (const end = Date.now() + timeout; ; await delay(50)) {
         const value = await check();
@@ -41,7 +44,7 @@ export function kill(pid) {
 /** Command lines of this computer that name one of the folders. */
 function running(...folders) {
     const lines = windows
-        ? execFileSync("powershell.exe",["-NoProfile","-Command","[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],{encoding:"utf8",windowsHide:true,maxBuffer:32 * 1024 * 1024})
+        ? execFileSync("powershell.exe",["-NoProfile","-Command",windowsSystemModulesOnly + "; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],{encoding:"utf8",windowsHide:true,maxBuffer:32 * 1024 * 1024})
         : execFileSync("ps",["-axwwo","pid=,args="],{encoding:"utf8",maxBuffer:32 * 1024 * 1024});
     return lines.split(/\r?\n/).map(l => /^\s*(\d+) (.*)$/.exec(l)).filter(m => m && Number(m[1]) !== process.pid && folders.some(f => m[2].includes(f))).map(m => ({pid:Number(m[1]),command:m[2]}));
 }
@@ -50,7 +53,7 @@ function running(...folders) {
  * Runs one task of the list. `run` gets the day `t` and does the steps with `t.step`. The first step that fails ends the task,
  * unless it is started with `t.also`. `t.skip` says what this computer cannot do.
  * @param {string} id  number in the list, for example "B2"
- * @param {{home?: string}} options  `home`: name of the home folder
+ * @param {{home?: string, claude?: Function}} options  `home`: name of the home folder. `claude`: what the model behind Claude Code answers, see fixtures/claude-model.mjs
  */
 export async function task(id, title, run, options = {}) {
     const began = Date.now(), steps = [], notes = [], shots = join(out,"pictures");
@@ -58,7 +61,7 @@ export async function task(id, title, run, options = {}) {
     // A Unix socket path is limited to about 100 bytes. Windows users have a Korean name and a space in it often enough.
     const base = realpathSync.native(mkdtempSync(join(windows ? tmpdir() : "/tmp","ccc-d-"))), home = join(base,options.home ?? (windows ? "홍 길동" : "u"));
     mkdirSync(home,{recursive:true});
-    const models = {claude:await claude.model(),codex:await codex.model()};
+    const models = {claude:await claude.model(options.claude),codex:await codex.model()};
     const env = clean(home);
     Object.assign(env,claude.environment(models.claude.port));
     mkdirSync(join(home,".codex"));
@@ -142,7 +145,10 @@ export async function task(id, title, run, options = {}) {
             const terminal = t.terminal(cwd,{cols:220,...more});
             terminal.enter("ccc agent serve");
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
-            return {terminal,url,async stop() { terminal.interrupt(); await until(() => !alive(t.server()?.identity?.pid ?? t.server()?.pid ?? 0),"the server ends"); terminal.close(); }};
+            return {terminal,url,async stop() {
+                // The file is gone before the program is, and what still belongs to it would end with its window.
+                const pid = t.server()?.identity?.pid ?? t.server()?.pid, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
+                if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(terminal.screen())) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),

@@ -1,5 +1,6 @@
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { readdir, stat } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { z } from "zod";
 import { readFile } from "@ccc/safe-files";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
@@ -20,8 +21,22 @@ async function filesIn(folder: string, ending: string) {
     catch { return []; } // that CLI keeps none
 }
 
+/** The locked files among these. Linux lists its locks by the number of the file, and macOS tells which files a program has open, which Codex does only for the lock. */
+async function lockedFiles(paths: string[], platform: NodeJS.Platform) {
+    if (!paths.length) return [];
+    try {
+        if (platform === "linux") {
+            const held = new Set((await readFile("/proc/locks",16 * longest)).toString("utf8").split("\n").flatMap(l => /FLOCK\s+\S+\s+WRITE\s+\S+\s+\w+:\w+:(\d+)\s/.exec(l)?.[1] ?? []));
+            return (await Promise.all(paths.map(async path => held.has(String((await stat(path).catch(() => undefined))?.ino)) ? [path] : []))).flat();
+        }
+        // It ends with a failure if only one of them is not open.
+        const told = await new Promise<string>(done => { execFile("/usr/sbin/lsof",["-Fn","--",...paths],{timeout:3000,maxBuffer:longest},(_error,out) => { done(out); }); });
+        const open = new Set(told.split("\n").filter(l => l.startsWith("n")).map(l => basename(l)));
+        return paths.filter(path => open.has(basename(path)));
+    } catch { return []; } // nobody can tell
+}
 /** Which conversations their own CLI has open right now, outside of CCC too. Only what the CLI itself records counts, and only where that can be
- *  checked: on Windows. Elsewhere nothing is said, which does not mean that nobody has it open. */
+ *  checked: for Claude on Windows. Elsewhere nothing is said, which does not mean that nobody has it open. */
 export function openConversations(platform: NodeJS.Platform = process.platform) {
     /** Asking the system when a process began takes a moment, and the answer never changes. */
     const starts = new Map<string,Promise<string | null>>();
@@ -37,7 +52,8 @@ export function openConversations(platform: NodeJS.Platform = process.platform) 
             return windowsTicks(start)?.slice(0,-1) === procStart.slice(0,-1) ? sessionId : undefined;
         } catch { return undefined; } // it has just ended, or another version writes something else
     }
-    /** Codex keeps the file of a conversation locked while it can write to it. Windows refuses to read a locked file. */
+    /** Codex keeps the file of a conversation locked while it can write to it. Its server in the background goes on with that for a while after
+     *  the user has closed the conversation. Windows refuses to read a locked file. */
     async function codexRuns(folder: string, name: string) {
         try { await readFile(join(folder,name),longest); return undefined; }
         catch (error) { return (error as NodeJS.ErrnoException).code === "EBUSY" ? name.slice(0,-".lock".length) : undefined; }
@@ -50,9 +66,9 @@ export function openConversations(platform: NodeJS.Platform = process.platform) 
             return checked((await filesIn(at,".json")).map(name => claudeRuns(join(at,name))));
         },
         async codex(folder: string) {
-            if (platform !== "win32") return new Set<string>();
-            const at = join(folder,"thread-writer-locks");
-            return checked((await filesIn(at,".lock")).map(name => codexRuns(at,name)));
+            const at = join(folder,"thread-writer-locks"), names = await filesIn(at,".lock");
+            if (platform !== "win32") return new Set((await lockedFiles(names.map(name => join(at,name)),platform)).map(path => basename(path,".lock")));
+            return checked(names.map(name => codexRuns(at,name)));
         },
     };
 }
