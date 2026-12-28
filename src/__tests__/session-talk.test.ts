@@ -173,6 +173,8 @@ it("shows steps in a row as one line, and what was sent until the conversation h
     const all = parts([step("1","Read"),step("2","Read"),step("3","Bash"),{id:"4",at:2,kind:"answer",text:"x"},step("5","Edit")]);
     expect(all.map(p => p.kind)).toEqual(["steps","answer","steps"]);
     expect(all[0].kind === "steps" && summary(all[0].steps)).toBe("파일 읽기 2 · 명령 실행");
+    // Claude has a tool of its own for the shell of Windows.
+    expect(summary([step("1","Bash"),step("2","PowerShell")] as never)).toBe("명령 실행 2");
     const own = [{id:"a",text:"a",at:1,sent:true},{id:"b",text:"b",at:2,sent:true},{id:"c",text:"c",at:3,sent:false}];
     expect(pending(own,{entries:[],entered:["a"],said:[{id:"d",text:"d",at:4,reach:"waiting"}]}).map(o => o.id + o.state)).toEqual(["bunsure","csending","dwaiting"]);
 });
