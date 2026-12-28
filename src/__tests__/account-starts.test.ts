@@ -141,7 +141,7 @@ it("continues exactly the reported conversation, with the account it had, and re
 });
 
 it("lists an agent as unknown until its start is confirmed, and as ended or not at all afterwards", async () => {
-    const {registry} = agents, place = {checkout:context.projects.list()[0].checkouts[0].id};
+    const {registry} = agents, checkout = context.projects.list()[0].checkouts[0].id, place = {checkout,checkouts:[checkout]};
     const state = async (id: string) => (await sessions.list(project)).sessions.find(s => s.id === id)?.state;
     const terminal = registry.open("claude",undefined,"local",undefined,place), own = registry.open("claude");
     expect([await state(terminal),await state(own)]).toEqual(["running","running"]);

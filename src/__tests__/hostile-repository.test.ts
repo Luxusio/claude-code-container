@@ -15,10 +15,15 @@ import * as repositoryGit from "../repository/adapters/git.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { nativeOperations } from "../server/composition/operations.js";
+import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";
 import { gitServer } from "./helpers/git-http.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 import * as worktrees from "../worktree.js";
+
+// The thread that asks Docker is built code. This computer has none for these tests.
+vi.mock("../server/adapters/containers.js",async original => ({...await original<typeof import("../server/adapters/containers.js")>(),
+    containerEngine:async () => { throw new ServerError("engine-missing","Docker is not installed."); }}));
 
 const {nativeGit} = repositoryGit;
 

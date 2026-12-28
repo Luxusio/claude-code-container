@@ -135,11 +135,12 @@ export type SessionClaimRuntimeEquality = (from: SessionClaimObservation, to: Se
 
 const sameRuntimeDigest: SessionClaimRuntimeEquality = (from, to) => from.runtime.digest === to.runtime.digest;
 
+/** `preparing`: whether the other session has not yet the right to stop the container, because its command does not run yet. */
 export function canTransferSessionClaimObligation(from: SessionClaimObservation, to: SessionClaimObservation,
-    sameRuntime: SessionClaimRuntimeEquality = sameRuntimeDigest): boolean {
+    sameRuntime: SessionClaimRuntimeEquality = sameRuntimeDigest, preparing = false): boolean {
     const source = currentSessionClaimAuthority(from);
     const target = to.lastAcknowledged;
     return from.claim.path !== to.claim.path && source !== null && to.registration === "ready" && to.pending === null
-        && target?.generation === to.generation && target.cleanupEnabled && target.containerId === source.containerId
+        && target?.generation === to.generation && target.cleanupEnabled !== preparing && target.containerId === source.containerId
         && sameRuntime(from, to) && from.binding.prefix === to.binding.prefix;
 }

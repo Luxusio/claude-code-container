@@ -65,6 +65,11 @@ function fixtureWrite(path: string, content: string): void {
 function isClaimPath(path: unknown): path is string {
     return typeof path === "string" && (path.endsWith(".lock") || path.includes(".lock."));
 }
+// Its own test writes real files. Here the record goes to the same place in one step.
+vi.mock("../session/adapters/whole-file.js", async () => {
+    const { writeFileSync } = await import("fs");
+    return { createWholeFile: (path: string, content: string) => writeFileSync(path, content, { mode: 0o600, flag: "wx" }) };
+});
 vi.mock("fs", async (importOriginal) => {
     const actual = (await importOriginal()) as Record<string, unknown>;
     return {

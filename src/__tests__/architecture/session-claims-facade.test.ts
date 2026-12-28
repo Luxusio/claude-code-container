@@ -13,6 +13,11 @@ const effects = vi.hoisted(() => ({
     directory: "", stat: vi.fn(), random: vi.fn(), token: vi.fn(), observe: vi.fn(), classify: vi.fn(),
     lock: vi.fn(), cleanup: vi.fn(), spawn: vi.fn(),
 }));
+// Its own test writes real files. Here the record goes to the same place in one step.
+vi.mock("../../session/adapters/whole-file.js", async () => {
+    const { writeFileSync } = await import("fs");
+    return { createWholeFile: (path: string, content: string) => writeFileSync(path, content, { mode: 0o600, flag: "wx" }) };
+});
 vi.mock("fs", async original => ({ ...await original<typeof import("node:fs")>(),
     lstatSync: (...args: unknown[]) => effects.stat(...args),
 }));

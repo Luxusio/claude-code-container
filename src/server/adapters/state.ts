@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unl
 import { join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
-import { inspectDeviceRuntimeProcessIdentity, ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
+import { inspectDeviceRuntimeProcessIdentity, ownProcessRecord, probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 import { endpoint } from "../../agent/adapters/endpoint.js";
 import { parseCoordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
 import { endLife, showLife, showsLife } from "../../terminal/adapters/state.js";
@@ -130,8 +130,7 @@ export const saveCoordinator = (project: string, value: SavedCoordinator) => wri
 type Published = ReturnType<typeof endpoint>;
 /** A coordinator of an earlier version may still serve this folder. PIDs alone cannot tell. */
 async function inUse(owner: Published) {
-    try { process.kill(owner.pid,0); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; }
+    if (probeDeviceRuntimeProcessLiveness(owner.pid) === "exited") return false;
     try {
         const response = await askLocal(owner.port,"/list",owner.admin,{},AbortSignal.timeout(2500));
         response.body.destroy();

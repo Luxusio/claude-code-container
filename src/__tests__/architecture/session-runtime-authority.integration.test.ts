@@ -472,7 +472,8 @@ process.on('message', async message => {
         owner.child.kill("SIGTERM");
         await eventually(() => owner.child.exitCode !== null || owner.child.signalCode !== null, "signal cleanup exit");
         expect(owner.child.signalCode, owner.output).toBeNull();
-        expect(owner.child.exitCode, owner.output).toBe(0);
+        // As every shell reports SIGTERM.
+        expect(owner.child.exitCode, owner.output).toBe(143);
         await eventually(() => token(Number(ready.guardian)) === undefined, "signal guardian release");
         expect(existsSync(String(ready.lock))).toBe(false);
         expectOnlyAStopped(1);

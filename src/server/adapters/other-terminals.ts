@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readdirSync } from "node:fs";
-import { readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { internal, readClaim } from "../../environment/adapters/container.js";
 import { locksDir } from "../../home-layout.js";
 import { sessionLockLiveness } from "../../session-lock-liveness.js";
@@ -13,10 +13,7 @@ import { getProjectId } from "../../utils.js";
 /** A `ccc` command that runs in a folder. `tool` is missing if its claim does not name one. */
 export interface RunningCommand { session: string; pid: number; profile: string; tool?: string }
 
-const exists = (pid: number) => {
-    try { process.kill(pid,0); return true; }
-    catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
-};
+const exists = (pid: number) => probeDeviceRuntimeProcessLiveness(pid) !== "exited";
 /** `ps` in the zone and language of this server, which older claims on macOS were written in. */
 const psStart = (pid: number) => new Promise<string | null>(done => {
     execFile("/bin/ps",["-p",String(pid),"-o","lstart="],{timeout:5000,killSignal:"SIGKILL"},(error,out) => done(error || !out.trim() ? null : "ps:" + out.trim()));
