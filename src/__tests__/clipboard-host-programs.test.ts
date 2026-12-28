@@ -24,7 +24,7 @@ describe("a program that shows the clipboard", () => {
         await vi.waitFor(() => expect(lives(Number(readFileSync(note, "utf8")))).toBe(false), { timeout: 5000 });
     });
     it("is ended when it writes without end", async () => {
-        expect(await readHostProgram(...node("const more = () => process.stdout.write('x'.repeat(65536), more); more()"), { most: 1 << 20 })).toEqual({ stdout: Buffer.alloc(0), status: 1 });
+        expect(await readHostProgram(...node("const more = () => process.stdout.write('x'.repeat(65536), more); more()"), { most: 1 << 20 })).toEqual({ stdout: Buffer.alloc(0), status: 1, large: true });
     });
     it("reads and writes UTF-8 on a Mac whatever the language of the computer is", () => {
         expect(utf8Environment({ PATH: "/bin", LC_ALL: "C" })).toEqual({ PATH: "/bin", LC_CTYPE: "UTF-8" });
@@ -78,15 +78,71 @@ describe.skipIf(process.platform === "win32")("an address for the browser", () =
 });
 
 /** Stand-ins that behave as the real programs do, in front of all others. */
-describe.skipIf(process.platform === "win32")("the server on Linux", () => {
-    async function serve(platform: "linux-x11" | "linux-wayland", programs: Record<string, string>) {
+describe.skipIf(process.platform === "win32")("the server", () => {
+    async function serve(platform: "linux-x11" | "linux-wayland" | "darwin", programs: Record<string, string>) {
         for (const [name, code] of Object.entries(programs)) { const path = join(folder, name); writeFileSync(path, `#!/bin/sh\n${code}\n`); chmodSync(path, 0o700); }
         vi.stubEnv("HOME", folder);
         vi.stubEnv("PATH", folder + delimiter + process.env.PATH);
         const { createClipboardServer } = await import("../clipboard-server.js"), instance = createClipboardServer("secret", platform), port = await instance.start("127.0.0.1");
         return { ask: (path: string) => fetch(`http://127.0.0.1:${port}${path}`, { headers: { Authorization: "Bearer secret" } }),
+            send: (text: string) => fetch(`http://127.0.0.1:${port}/clipboard/text`, { method: "POST", body: text, headers: { Authorization: "Bearer secret", "Content-Type": "text/plain; charset=utf-8" } }),
             end: async () => { instance.server.closeAllConnections(); await new Promise(done => instance.server.close(done)); } };
     }
+    /** All of them answer as if the clipboard held the text of `clipboard`. The real xclip does so for every type, and AppleScript turns a text into a file. */
+    const clipboard = () => join(folder, "clipboard"), picture = () => join(folder, "private.png");
+    const programs = {
+        xclip: `case " $* " in *" -i "*|*" -in "*) cat > "$HOME/clipboard"; exit;; *" TARGETS "*) cat "$HOME/targets";; *) cat "$HOME/clipboard";; esac`,
+        "wl-copy": `cat > "$HOME/clipboard"`, pbcopy: `cat > "$HOME/clipboard"`, pbpaste: `cat "$HOME/clipboard"`,
+        "wl-paste": `case " $* " in *" --list-types "*) cat "$HOME/targets";; *) cat "$HOME/clipboard";; esac`,
+        osascript: `case "$*" in *furl*) sed 's|^file://||' "$HOME/clipboard";; *) :;; esac`, pngpaste: "exit 1",
+    };
+    const offered = { text: "text/plain\nUTF8_STRING\n", all: "text/plain\nUTF8_STRING\ntext/uri-list\nx-special/gnome-copied-files\n" };
+    it.each([
+        ["linux-x11", "text"], ["linux-x11", "all"], ["linux-wayland", "text"], ["linux-wayland", "all"], ["darwin", "text"],
+    ] as const)("%s never takes a text of a container for a path, whichever type it is asked for (offered: %s)", async (platform, types) => {
+        const { ask, send, end } = await serve(platform, programs);
+        writeFileSync(picture(), "picture of the user");
+        writeFileSync(join(folder, "targets"), offered[types]);
+        try {
+            for (const text of [picture(), "file://" + picture(), `copy\nfile://${picture()}`, `# a list\n${picture()}\n`]) {
+                expect((await send(text)).status).toBe(204);
+                expect(readFileSync(clipboard(), "utf8")).toBe(text);
+                expect((await ask("/clipboard/image/png")).status, text).toBe(204);
+                expect(await (await ask("/clipboard/text")).text()).toBe(text);
+            }
+        } finally { await end(); }
+    });
+    it.each(["linux-x11", "linux-wayland", "darwin"] as const)("%s still gives the picture of a file that the user copied", async platform => {
+        const { ask, end } = await serve(platform, programs);
+        writeFileSync(picture(), "picture of the user");
+        writeFileSync(join(folder, "targets"), offered.all);
+        writeFileSync(clipboard(), "file://" + picture());
+        try { expect(await (await ask("/clipboard/image/png")).text()).toBe("picture of the user"); } finally { await end(); }
+    });
+    it("darwin asks for the text again when a container may have copied one after the first look", async () => {
+        const { ask, send, end } = await serve("darwin", { ...programs, osascript: `case "$*" in *furl*) touch "$HOME/asked"; while [ ! -e "$HOME/go" ]; do sleep 0.02; done; sed 's|^file://||' "$HOME/clipboard";; esac` });
+        writeFileSync(picture(), "picture of the user");
+        writeFileSync(clipboard(), "something else");
+        try {
+            const reading = ask("/clipboard/image/png");
+            await vi.waitFor(() => expect(existsSync(join(folder, "asked"))).toBe(true));
+            const sending = send(picture());
+            await vi.waitFor(() => expect(readFileSync(clipboard(), "utf8")).toBe(picture()));
+            writeFileSync(join(folder, "go"), "");
+            expect((await reading).status).toBe(204);
+            expect((await sending).status).toBe(204);
+        } finally { await end(); }
+    });
+    it.each([[20, 200], [33, 204]])("darwin gives a picture of %i MB with status %i, and always the text beside it", async (size, status) => {
+        const { ask, end } = await serve("darwin", { ...programs, osascript: `case "$*" in *furl*) exit 1;; esac; printf '«data PNGf'; head -c "$(cat "$HOME/size")" /dev/zero | tr '\\0' 4; printf '»'` });
+        writeFileSync(clipboard(), "caption");
+        try {
+            writeFileSync(join(folder, "size"), String(2 * size * 1024 * 1024));
+            const picture = await ask("/clipboard/image/png");
+            expect([picture.status, (await picture.arrayBuffer()).byteLength]).toEqual([status, status === 200 ? size * 1024 * 1024 : 0]);
+            expect(await (await ask("/clipboard/text")).text()).toBe("caption");
+        } finally { await end(); }
+    }, 20000);
     it("gives a text of Wayland as it was copied, without a line break of its own", async () => {
         const { ask, end } = await serve("linux-wayland", { "wl-paste": `case " $* " in *" --list-types "*) echo text/plain; exit;; *" --no-newline "*) printf 'git push';; *) echo 'git push';; esac` });
         try { expect(await (await ask("/clipboard/text")).text()).toBe("git push"); } finally { await end(); }

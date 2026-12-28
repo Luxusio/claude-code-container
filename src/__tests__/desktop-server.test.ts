@@ -50,6 +50,16 @@ describe.skipIf(process.platform === "win32")("on this computer",() => {
         const server = userServer({programs:async () => ({node:process.execPath,server:program}),release:"1.0.0",mayReplace:async () => false,kept() { /* not here */ },log:join(home,"log"),note:join(home,"note")});
         return {server,pid:() => vi.waitFor(() => Number(readFileSync(pids,"utf8")) || expect.fail("not yet"),{timeout:10000})};
     }
+    it("does not take the number of another program for the server that is starting",async () => {
+        const {server,pid} = await app(false), found = server.find(async () => ({...process.env}) as Record<string,string>).catch((error: Error) => error), started = await pid(), file = join(state(),"server.json");
+        // The number of the crashed server belongs to something else by now.
+        writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file,"utf8")) as object,identity:{pid:process.pid}}));
+        server.look();
+        server.giveUp();
+        await found;
+        expect(alive(started)).toBe(false);
+        expect(() => readFileSync(join(home,"note"))).toThrow();
+    });
     it("ends a server that is still starting, although the file of a crashed one is there",async () => {
         const {server,pid} = await app(false), found = server.find(async () => ({...process.env}) as Record<string,string>).catch((error: Error) => error), started = await pid();
         expect(server.look()).toEqual({gone:false});

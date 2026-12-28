@@ -556,7 +556,7 @@ describe("macOS native image fallback reaches the Codex reader", () => {
             const path = join(root, "한글 image.png");
             writeFileSync(path, png);
             state = { sequence: 1, image: null, text: source === "text-path" ? path : null };
-            native.ask.mockImplementation(command => ({ status: command === "osascript" && source === "file-url" ? 0 : 1,
+            native.ask.mockImplementation(command => ({ status: command === "pbpaste" || command === "osascript" && source === "file-url" ? 0 : 1,
                 stdout: command === "osascript" && source === "file-url" ? Buffer.from(path) : Buffer.alloc(0) }));
             await start("darwin");
             const { readClipboardImagePng } = await import("../codex-clipboard-image.js");
