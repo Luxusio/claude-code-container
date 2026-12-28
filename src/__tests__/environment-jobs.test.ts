@@ -17,7 +17,7 @@ vi.mock("../container/composition/container-exec.js",async original => ({...awai
 vi.mock("../container/application/container-exec.js",async original => ({...await original<object>(),
     createContainerExec:(ports: ContainerExecPorts<string>) => ({async exec(path: string) {
         ports.prepareContainer().start(path,() => undefined,{profile:"work",
-            replacementGuard(recreate) { recreate(); return true; },onReady() {},onStarted() {}});
+            assertReplacementApproved() {},replacementGuard(recreate) { recreate(); return true; },onReady() {},onStarted() {}});
         return 0;
     }})}));
 

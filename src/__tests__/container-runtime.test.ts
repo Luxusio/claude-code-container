@@ -463,7 +463,7 @@ describe("container-runtime", () => {
             spawnSyncMock
                 .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
                 .mockReturnValueOnce(result(0, "Docker Desktop\n"))
-                .mockReturnValue(result(1));
+                .mockReturnValue(result(0, "[]"));
             expect(getRuntimeInfo().dockerDesktop).toBe(false);
             expect(metadataMock).toHaveBeenCalledWith(expect.stringMatching(/docker(?:\.exe)?$/i), ["--config", "/fixture/docker-config", "context", "inspect", "--format", "{{json .}}", "--", "selected-remote"], expect.objectContaining({ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL", maxBuffer: 512 * 1024 }));
         });
@@ -480,7 +480,7 @@ describe("container-runtime", () => {
             spawnSyncMock
                 .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
                 .mockReturnValueOnce(result(0, "Docker Desktop\n"))
-                .mockReturnValue(result(1, ""));
+                .mockReturnValue(result(0, "[]"));
 
             const info = getRuntimeInfo();
             expect(info.remote).toBe(true);
@@ -488,31 +488,26 @@ describe("container-runtime", () => {
             expect(info.dockerDesktop).toBe(true);
         });
 
-        it("detects native Windows Docker Desktop from its exact local Linux-engine npipe when docker info is unavailable", () => {
+        it("guesses nothing from the address of an engine that does not answer", () => {
             pinWindowsCaptureEnvironment();
             process.env.CCC_RUNTIME = "docker";
             fixtureDockerHost = "npipe:////./pipe/dockerDesktopLinuxEngine";
             spawnSyncMock
                 .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
-                .mockReturnValueOnce(result(1, ""))
                 .mockReturnValue(result(1, ""));
 
-            const info = getRuntimeInfo();
-            expect(info.remote).toBe(true);
-            expect(info.flavor).toBe("docker-desktop");
-            expect(info.dockerDesktop).toBe(true);
+            expect(() => getRuntimeInfo()).toThrow("Open Docker Desktop and wait until it says that the engine is running, then try again.");
         });
 
-        it("does not infer Docker Desktop from a generic local Windows npipe", () => {
+        it("says what to do when the engine refuses the user", () => {
             pinWindowsCaptureEnvironment();
             process.env.CCC_RUNTIME = "docker";
             fixtureDockerHost = "npipe:////./pipe/docker_engine";
             spawnSyncMock
                 .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
-                .mockReturnValueOnce(result(1, ""))
-                .mockReturnValue(result(1, ""));
+                .mockReturnValue({ ...result(1, ""), stderr: "permission denied while trying to connect to the docker API" });
 
-            expect(getRuntimeInfo().dockerDesktop).toBe(false);
+            expect(() => getRuntimeInfo()).toThrow(/Your user may not use Docker\. .*docker-users/);
         });
 
         it("does not let the Desktop npipe override a successful non-Desktop daemon identity", () => {
@@ -522,7 +517,7 @@ describe("container-runtime", () => {
             spawnSyncMock
                 .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
                 .mockReturnValueOnce(result(0, "Windows Server 2025\n"))
-                .mockReturnValue(result(1, ""));
+                .mockReturnValue(result(0, "[]"));
 
             expect(getRuntimeInfo().dockerDesktop).toBe(false);
             expect(metadataMock).toHaveBeenCalledTimes(1);
@@ -538,7 +533,7 @@ describe("container-runtime", () => {
             spawnSyncMock
                 .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
                 .mockReturnValueOnce(result(0, "Docker Desktop\n"));
-            spawnSyncMock.mockReturnValue(result(1, ""));
+            spawnSyncMock.mockReturnValue(result(0, "[]"));
 
             const info = getRuntimeInfo();
             expect(info.dockerDesktop).toBe(false);
@@ -552,7 +547,7 @@ describe("container-runtime", () => {
             spawnSyncMock
                 .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
                 .mockReturnValueOnce(result(0, "Ubuntu 24.04 LTS\n"))   // not Docker Desktop
-                .mockReturnValue(result(1, ""));
+                .mockReturnValue(result(0, "[]"));
 
             const info = getRuntimeInfo();
             expect(info.remote).toBe(true);
@@ -568,7 +563,7 @@ describe("container-runtime", () => {
             spawnSyncMock
                 .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
                 .mockReturnValueOnce(result(0, "Ubuntu 24.04 LTS\n"))
-                .mockReturnValue(result(1, ""));
+                .mockReturnValue(result(0, "[]"));
 
             const info = getRuntimeInfo();
             expect(info.remote).toBe(false);
@@ -661,7 +656,7 @@ describe("container-runtime", () => {
             expect(info.socketPath).toBe(join("/run/user/1001", "podman", "podman.sock"));
         });
 
-        it("falls back to effective uid for older podman rootless detection", () => {
+        it("falls back to effective uid for an older podman that does not know the field", () => {
             vi.spyOn(process, "platform", "get").mockReturnValue("linux");
             process.env.CCC_RUNTIME = "podman";
             delete process.env.XDG_RUNTIME_DIR;
@@ -670,7 +665,7 @@ describe("container-runtime", () => {
             try {
                 spawnSyncMock
                     .mockReturnValueOnce(result(0, "podman version 4.9.3\n"))
-                    .mockReturnValueOnce(result(1, ""));
+                    .mockReturnValueOnce(result(0, "<no value>\n"));
                 const info = getRuntimeInfo();
                 expect(info.rootless).toBe(true);
                 expect(info.flavor).toBe("podman-rootless");

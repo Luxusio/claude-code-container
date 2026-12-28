@@ -1,5 +1,6 @@
 import type { ToolDefinition } from "../../tooling/domain/index.js";
 import type { RuntimeBindGuard } from "../../runtime/ports/index.js";
+import { ContainerReplacementDeclinedError, ContainerReplacementUnapprovedError, replacementDeclined } from "../domain/container-replacement.js";
 import type { ContainerExecOptions, ContainerExecPorts, ContainerExecReadinessPorts, ContainerExecReplacementPorts, ContainerExecReplacementReason } from "../ports/container-exec.js";
 
 export async function ensureContainerExecSetupAvailable(containerId: string, restart: () => Promise<string> | string, ports: Pick<ContainerExecReadinessPorts, "running" | "restarted">): Promise<string> {
@@ -24,11 +25,12 @@ export async function ensureContainerExecTools(containerId: string, setupTool: T
 
 export function containerExecReplacementBlockReason(containerName: string, prefix: string, currentLockFile: string, expectedId: string, ports: ContainerExecReplacementPorts): ContainerExecReplacementReason | null {
     const currentLockName = ports.lockName(currentLockFile);
-    const claims = ports.claims(prefix, currentLockFile);
+    const status = ports.status(containerName);
+    // A session that only waits, or has not yet run its command, still needs the container that it saw running.
+    const claims = (status.running ? ports.claims : ports.holdingClaims)(prefix, currentLockFile);
     if (claims.filter(claim => claim === currentLockName).length !== 1) return { reason: "ownership-unverified" };
     const others = claims.filter(claim => claim !== currentLockName);
     if (others.length > 0) return { reason: "other-claims", claims: others };
-    const status = ports.status(containerName);
     if (!status.exists || !status.containerId) return { reason: "identity-absent" };
     if (status.containerId !== expectedId) return { reason: "identity-changed" };
     return null;
@@ -145,7 +147,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     sessionContainerPrefix,
                     sessionLockFile,
                     containerStatus.containerId ?? "",
-                    { claims: ports.sessionClaims, status: ports.containerStatus, lockName: ports.lockName },
+                    { claims: ports.sessionClaims, holdingClaims: ports.holdingClaims, status: ports.containerStatus, lockName: ports.lockName },
                 );
                 if (blockedReason) {
                     if (ports.debugEnabled()) ports.report({ kind: "replacement-blocked", evidence: blockedReason });
@@ -154,6 +156,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 recreate();
                 return true;
             };
+            let approvedReplacement: string | undefined;
             const invocationStartedContainers = new Set<string>();
             // Once this invocation has observed a ready or positively started
             // target, later readiness retries must retain that exact identity.
@@ -177,6 +180,9 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                             clipboardPortFile: selectedPortFile,
                             profile,
                             replacementGuard: recreate => recreateInsideLifecycleLock(recreate, bindGuard),
+                            assertReplacementApproved: replacement => {
+                                if (replacement.containerId !== approvedReplacement) throw new ContainerReplacementUnapprovedError(replacement);
+                            },
                             onReady: (containerId, handoff) => {
                                 requiresLiveVerification = false;
                                 readyContainerId = containerId;
@@ -217,7 +223,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             // a simultaneous joiner cannot exec while the creator is still installing
             // commands or configuring the container.
             ports.report({ kind: "progress", phase: "setup" });
-            let containerName = await ports.setupLock(sessionContainerPrefix, async () => {
+            const prepare = () => ports.setupLock(sessionContainerPrefix, async () => {
                 startup = ports.prepareContainer();
                 let readyContainerName = await startContainer();
                 await ports.confirmOwnership();
@@ -303,9 +309,19 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                         ports.report({ kind: "ownership-unconfirmed" });
                     } catch { /* A diagnostic must not replace the setup failure. */ }
                 }
-                if (ports.isRestartRequired(error)) throw error;
+                if (ports.isRestartRequired(error) || error instanceof ContainerReplacementUnapprovedError) throw error;
                 throw ports.setupFailure(error);
             });
+            let containerName: string | undefined;
+            while (containerName === undefined) {
+                try { containerName = await prepare(); } catch (error) {
+                    if (!(error instanceof ContainerReplacementUnapprovedError)) throw error;
+                    // No lock is held here: other terminals go on while the user thinks.
+                    const answer = options.interactive === false ? undefined : await ports.askReplacement(error.replacement);
+                    if (!answer) throw new ContainerReplacementDeclinedError(replacementDeclined(error.replacement, answer === false, ports.runtime()));
+                    approvedReplacement = error.replacement.containerId;
+                }
+            }
 
             const clipboard = ports.clipboardConnection(clipboardSelection);
             const resolvedCmd = await attachContainerExecClipboardImage(

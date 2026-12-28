@@ -1,7 +1,6 @@
 import {
     deriveRuntimeFlavor,
     dockerCapabilityEndpointIsLocal,
-    isWindowsDesktopEndpoint,
     type RuntimeInfo,
 } from "../domain/runtime-capabilities.js";
 import type { RuntimeName } from "../domain/container-runtime.js";
@@ -10,13 +9,7 @@ import type { RuntimeCapabilitiesPorts } from "../ports/runtime-capabilities.js"
 export function createRuntimeCapabilitiesCollector(ports: RuntimeCapabilitiesPorts): () => RuntimeInfo {
     function desktop(runtime: RuntimeName): boolean {
         if (runtime !== "docker") return false;
-        const operatingSystem = ports.observeDockerOperatingSystem();
-        const operatingSystemIsDesktop = operatingSystem === "desktop";
-        if (operatingSystem === "other") return false;
-        if (!operatingSystemIsDesktop && ports.readPlatform() !== "win32") return false;
-        const endpoint = ports.readSelectedDockerEndpoint();
-        if (!dockerCapabilityEndpointIsLocal(endpoint)) return false;
-        return isWindowsDesktopEndpoint(ports.readPlatform(), endpoint) || operatingSystemIsDesktop;
+        return ports.observeDockerOperatingSystem() === "desktop" && dockerCapabilityEndpointIsLocal(ports.readSelectedDockerEndpoint());
     }
 
     function remote(runtime: RuntimeName, dockerDesktop: boolean): boolean {

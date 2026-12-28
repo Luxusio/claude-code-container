@@ -21,6 +21,7 @@ import { runWorktreeLifecycleOperation } from "./workspace/composition/worktree-
 import * as workspaceCliRemoval from "./workspace/application/cli-removal.js";
 import * as workspaceRemovalPresentation from "./workspace/presentation/workspace-removal-presentation.js";
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
+import { workspaceMark } from "./workspace/adapters/workspace-command.js";
 import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join, relative, resolve } from "path";
@@ -285,7 +286,7 @@ function handleWorktreeList(cwd: string, profile?: string): void {
 
     if (workspaces.length === 0) {
         console.log("No workspaces found.");
-        console.log(`\nCreate one with: ccc @<branch>`);
+        console.log(`\nCreate one with: ccc ${workspaceMark("<branch>")}`);
         return;
     }
 
@@ -662,6 +663,23 @@ export function workspaceRemovalFailureNote(error: unknown, force: boolean): str
     return workspaceRemovalPresentation.workspaceRemovalFailureNote(error, force);
 }
 
+const helpLines = (lines: [string, string][], width: number, mark = "") =>
+    lines.map(([command, text]) => `    ${`ccc ${command}`.padEnd(width - 1)} ${mark}${text}`).join("\n");
+const workspaceHelp = (): string => helpLines([
+    [workspaceMark("<branch>"), "Create worktree workspace + run default tool"],
+    [`${workspaceMark("<branch>")} --continue`, "Pass flags to worktree session"],
+    [workspaceMark(""), "List all workspaces"],
+    [`${workspaceMark("<branch>")} rm`, "Remove workspace (container + worktrees)"],
+    [`${workspaceMark("<branch>")} rm -f`, "Force remove dirty worktrees"],
+    ["--workspace <branch>", "The same as @<branch>, for shells that take the @ for themselves, like PowerShell"],
+], 28);
+const workspaceExamples = (): string => helpLines([
+    [workspaceMark("feature"), "Create workspace + run default tool"],
+    [workspaceMark("feature/login"), "Branch with / (dir name uses -)"],
+    [workspaceMark(""), "List workspaces"],
+    [`${workspaceMark("feature")} rm`, "Remove workspace"],
+], 24, "# ");
+
 function showHelp(): void {
     console.log(`
 ccc - Claude Code Container
@@ -691,15 +709,11 @@ PROFILES (separate Claude and Codex logins; "default" is used without CCC_PROFIL
     ccc profile rm <name>       Remove profile with its sign-ins and conversations (--yes: do not ask)
 
 WORKTREES (multi-repo workspace):
-    ccc @<branch>           Create worktree workspace + run default tool
-    ccc @<branch> --continue  Pass flags to worktree session
-    ccc @                   List all workspaces
-    ccc @<branch> rm        Remove workspace (container + worktrees)
-    ccc @<branch> rm -f     Force remove dirty worktrees
+${workspaceHelp()}
 
 CONTAINER MANAGEMENT:
     ccc stop                Stop current project's container
-    ccc rm                  Remove current project's container
+    ccc rm                  Remove current project's container${process.platform === "win32" ? " (--yes: do not ask)" : ""}
     ccc status              Show all containers status
     ccc docker-access [on|off]
                             Show or choose whether containers of this folder can use Docker of this computer
@@ -763,10 +777,7 @@ EXAMPLES:
     CCC_PROFILE=work ccc    # Run with 'work' profile
     ccc --env API_KEY=xxx   # Run with custom env var
     ccc --default gemini    # Set Gemini as default tool
-    ccc @feature            # Create workspace + run default tool
-    ccc @feature/login      # Branch with / (dir name uses -)
-    ccc @                   # List workspaces
-    ccc @feature rm         # Remove workspace
+${workspaceExamples()}
 `);
 }
 
@@ -809,6 +820,9 @@ export function parseArgs(args: string[]): {
             filteredArgs.push(args[i], args[++i]);
         } else if (args[i].startsWith("@")) {
             worktreeArg = args[i];
+        } else if (/^--workspace(=|$)/.test(args[i])) {
+            const branch = args[i].startsWith("--workspace=") ? args[i].slice(12) : args[i + 1]?.startsWith("-") ? undefined : args[++i];
+            worktreeArg = `@${branch?.replace(/^@/, "") ?? ""}`;
         } else if (known && filteredArgs.at(-1) === "labs" && args[i] === "run") {
             // What the user runs in a lab is a program as well.
             const program = args.slice(i);
@@ -842,12 +856,28 @@ export function informationalCommand(args: string[]): "help" | "version" | null 
     return null;
 }
 
+/** In PowerShell a `ccc @feature rm` without quotes arrives as `ccc rm`. Nothing tells the two apart, so the user does. */
+async function meansThisFolder(folder: string, command: string, effect: string, unchanged: string): Promise<boolean> {
+    if (process.platform !== "win32") return true;
+    const other = `For the workspace of a branch instead: ccc ${workspaceMark("<branch>")} ${command} (PowerShell needs the quotes)`;
+    if (!process.stdin.isTTY) {
+        console.error(`${unchanged} \`ccc ${command}\` means ${folder}. If you want that, run: ccc ${command} --yes\n${other}`);
+        return false;
+    }
+    console.log(`${effect}\n${other}`);
+    const answer = await prompt("Proceed? [y/N] ", true);
+    if (answer === "y" || answer === "yes") return true;
+    console.log(unchanged);
+    return false;
+}
+
 const FORCE = ["-f", "--force"];
 const YES = ["--yes", "-y"];
 /** What a command that deletes or stops something does not know. Nothing happens then: `ccc rm feature` without the `@` means something else. */
 export function unknownArgument([command, ...rest]: string[]): string | undefined {
     const [sub, , ...further] = rest;
-    if (command === "rm" || command === "stop") return rest.find(arg => !FORCE.includes(arg));
+    if (command === "rm") return rest.find(arg => !FORCE.includes(arg) && !YES.includes(arg));
+    if (command === "stop") return rest.find(arg => !FORCE.includes(arg));
     if (command === "clean") return rest.find(arg => !["--volumes", "--all", "--dry-run", "--yes", "-y"].includes(arg));
     if (command === "update") return sub !== undefined && !getToolByName(sub) ? sub : rest[1];
     if (command === "profile" && sub === "add") return further[0];
@@ -997,7 +1027,7 @@ export async function main(): Promise<void> {
     const unknown = unknownArgument(cmdArgs);
     if (unknown !== undefined) {
         console.error(`Error: ccc ${command} does not know "${terminalSafeLiteral(unknown)}". Nothing was changed. To see the usage: ccc --help`
-            + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc @${terminalSafeLiteral(unknown)} rm` : ""));
+            + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc ${workspaceMark(terminalSafeLiteral(unknown))} rm` : ""));
         process.exit(1);
     }
     let cwd = process.cwd();
@@ -1022,7 +1052,7 @@ export async function main(): Promise<void> {
             }
 
             if (NEEDS_WORKSPACE.includes(command) && !workspaceExists(cwd, parsed.branch)) {
-                console.error(`Error: There is no workspace @${terminalSafeLiteral(parsed.branch)}. Nothing was created. To see the workspaces: ccc @`);
+                console.error(`Error: There is no workspace @${terminalSafeLiteral(parsed.branch)}. Nothing was created. To see the workspaces: ccc ${workspaceMark("")}`);
                 process.exit(1);
             }
 
@@ -1064,6 +1094,8 @@ export async function main(): Promise<void> {
             break;
 
         case "rm":
+            if (!cmdArgs.some(arg => YES.includes(arg)) && !worktreeArg
+                && !await meansThisFolder(cwd, "rm", `This removes the container of ${cwd}. The project itself stays.`, "Nothing was removed.")) process.exit(1);
             if (worktreeWorkspace) {
                 runWorktreeLifecycleOperation(cwd, () => {
                     removeProjectContainer(cwd, profile, { force: cmdArgs.includes("--force") || cmdArgs.includes("-f") });
@@ -1082,7 +1114,9 @@ export async function main(): Promise<void> {
             break;
 
         case "docker-access":
-            process.exit(dockerAccess(cwd, cmdArgs.slice(1)));
+            if (cmdArgs[1] === "on" && !cmdArgs.some(arg => YES.includes(arg)) && !worktreeArg
+                && !await meansThisFolder(cwd, "docker-access on", `This lets containers of ${cwd} control Docker of this computer.`, "Nothing was changed.")) process.exit(1);
+            process.exit(dockerAccess(cwd, cmdArgs.slice(1).filter(arg => !YES.includes(arg))));
             break;
 
         case "doctor": {

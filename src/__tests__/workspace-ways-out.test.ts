@@ -1,3 +1,4 @@
+import { workspaceMark } from "../workspace/adapters/workspace-command.js";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -318,7 +319,7 @@ it.skipIf(process.platform === "win32")("keeps who may enter a copied folder", a
 it("deletes the workspace of another branch only by the name of that branch", async () => {
     const folder = repository("work"), {path} = await open(folder,"feature-a");
     expect(getWorkspacePath(folder,"feature/a")).toBe(path);
-    expect(await refusal(remove(folder,"feature/a",true))).toContain("ccc @feature-a rm -f");
+    expect(await refusal(remove(folder,"feature/a",true))).toContain(`ccc ${workspaceMark("feature-a")} rm -f`);
     expect(existsSync(path)).toBe(true);
     expect((await remove(folder,"feature-a",true)).errors).toEqual([]);
 });
@@ -410,7 +411,7 @@ describe("commits in other repositories of a workspace", () => {
             git(at(),"clone","-q",origin,own); git(own,"fetch","-q","--tags"); git(own,"checkout","-q","v1");
             expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
             git(own,"checkout","-q","main");
-            expect(await kept(folder,own,commit(own))).toContain("push them");
+            expect(await kept(folder,own,commit(own,name))).toContain("push them");
             git(own,"push","-q","origin","HEAD:refs/heads/" + name.replace("/","-"));
             expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
             git(own,"checkout","-q","--detach");

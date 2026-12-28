@@ -19,12 +19,14 @@ function decodeDockerRootlessOptions(raw: string): boolean {
 export function createNativeRuntimeCapabilitiesObservations(
     readSelectedDockerEndpoint: () => string | null,
     runner?: BoundNativeRuntimeRunner,
+    /** The remedy, if what the engine or its program said gives away more than that it does not run. */
+    advice: (said: string) => string | undefined = () => undefined,
 ): RuntimeCapabilitiesObservationPorts {
     const native = (runtime: RuntimeName, args: string[], options: SpawnSyncOptionsWithStringEncoding) =>
         runner ? runner.spawnSync(args, options) : spawnSync(runtime, args, options);
     /** What an engine is decides how containers are made and whether an old one still fits. One that is slow is asked for long, and
-     *  one that stays silent is nothing that CCC could guess. */
-    const info = (runtime: RuntimeName, format: string) => {
+     *  without its answer there is nothing that CCC could guess. */
+    const info = (runtime: RuntimeName, format: string): string => {
         const result = native(runtime, ["info", "--format", format], {
             encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, killSignal: "SIGKILL",
         });
@@ -32,7 +34,17 @@ export function createNativeRuntimeCapabilitiesObservations(
             throw new ContainerEngineUnavailableError(`${runtime} did not answer within 30 seconds, so nothing was started or changed. `
                 + `Check it with: ${runtime} info. If that hangs, too, restart ${runtime === "docker" ? "Docker" : "Podman"}.`);
         }
-        return result;
+        const answer = result.status === 0 && !result.error ? (result.stdout ?? "").trim() : "";
+        if (!answer) {
+            const said = (result.error?.message ?? result.stderr ?? "").trim().split(/\r?\n/)[0].slice(0, 300);
+            const remedy = advice(`${result.error?.message ?? ""}\n${result.stderr ?? ""}`)?.replace(/\.$/, "");
+            const start = remedy ? `${remedy}. Then` : (runtime === "docker"
+                ? process.platform === "linux" ? "Start Docker (sudo systemctl start docker, or open Docker Desktop)" : "Open Docker Desktop and wait until it says that the engine is running"
+                : process.platform === "linux" ? "Start Podman (systemctl --user start podman.socket)" : "Start its machine with: podman machine start") + ", then";
+            throw new ContainerEngineUnavailableError(`${runtime} does not answer${said ? ` (${said})` : ""}, so nothing was started or changed. `
+                + `${start} try again. To see its own answer: ${runtime} info.`);
+        }
+        return answer;
     };
     return {
         readPlatform: () => process.platform,
@@ -44,26 +56,15 @@ export function createNativeRuntimeCapabilitiesObservations(
             const match = (result.stdout ?? "").toString().match(/\b(\d+\.\d+(?:\.\d+)?)/);
             return match ? match[1] : null;
         },
-        observeDockerOperatingSystem: () => {
-            const result = info("docker", "{{.OperatingSystem}}");
-            const operatingSystem = result.status === 0 ? (result.stdout ?? "").trim().toLowerCase() : "";
-            if (!operatingSystem) return "unavailable";
-            return operatingSystem.includes("docker desktop") ? "desktop" : "other";
-        },
+        observeDockerOperatingSystem: () => info("docker", "{{.OperatingSystem}}").toLowerCase().includes("docker desktop") ? "desktop" : "other",
         readSelectedDockerEndpoint,
         observePodmanRemote: () => {
             if (runner) return runner.invocation.transport.kind === "podman-remote";
-            const result = info("podman", "{{.Host.Remote}}");
-            return result.status === 0 && (result.stdout ?? "").trim().toLowerCase() === "true";
+            return info("podman", "{{.Host.Remote}}").toLowerCase() === "true";
         },
-        observeDockerSecurityOptions: () => {
-            const result = info("docker", "{{json .SecurityOptions}}");
-            return result.status === 0 && decodeDockerRootlessOptions((result.stdout ?? "").trim());
-        },
+        observeDockerSecurityOptions: () => decodeDockerRootlessOptions(info("docker", "{{json .SecurityOptions}}")),
         observePodmanRootless: () => {
-            const result = info("podman", "{{.Host.Security.Rootless}}");
-            if (result.status !== 0) return null;
-            const rootless = (result.stdout ?? "").trim().toLowerCase();
+            const rootless = info("podman", "{{.Host.Security.Rootless}}").toLowerCase();
             return rootless === "true" ? true : rootless === "false" ? false : null;
         },
         readWslDistributionName: () => process.env.WSL_DISTRO_NAME,

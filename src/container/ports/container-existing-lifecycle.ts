@@ -1,3 +1,5 @@
+import type { ContainerReplacement } from "../domain/container-replacement.js";
+
 export interface ExistingContainerIdentity {
     containerId: string;
     running: boolean;
@@ -15,6 +17,8 @@ export interface ContainerExistingLifecycleRequest {
     initiallyRunningContainerId?: string;
     /** Runs the replacement only while no other session owns the container, and answers whether it ran. */
     replacementGuard: (recreate: () => void) => boolean;
+    /** Called right before the first change of a replacement. Throws unless the user agreed to it. */
+    assertReplacementApproved?: (replacement: ContainerReplacement) => void;
     onRecreate?: () => void;
 }
 

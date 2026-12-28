@@ -1,3 +1,4 @@
+import { workspaceMark } from "../workspace/adapters/workspace-command.js";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { gitFixturePath, isolateGitFixture, overwriteGitFixtureFile } from "./helpers/git-fixture.js";
 import { directorySymlink } from "./helpers/file-symlink-fixture.js";
@@ -2683,7 +2684,7 @@ describe("assertWorkspaceBranch", () => {
             // The remedy. `git submodule update --init` was measured to leave a workspace ccc
             // cannot open at all, so it must not come back, and `ccc @<branch>` is the only
             // invocation that repairs.
-            expect(notice, "the remedy must be the one that works").toContain("ccc @<branch>");
+            expect(notice, "the remedy must be the one that works").toContain(`ccc ${workspaceMark("<branch>")}`);
             expect(notice, "and must not be the one measured to make things worse")
                 .not.toContain("submodule update --init");
             expect(notice.split("Tracked submodule").length - 1, "once, not once per scan").toBe(1);
@@ -9889,7 +9890,7 @@ describe("a worktree registered on the other side of the container boundary", ()
         // decision and was false about the run: `ccc rm -f` prints this line and then deletes
         // those files. Same defect as the sibling NOTE's "will not delete it".
         expect(notice, "including what -f then does to them")
-            .toContain("`ccc @<branch> rm -f` deletes along with the workspace");
+            .toContain(`\`ccc ${workspaceMark("<branch>")} rm -f\` deletes along with the workspace`);
         // And the caveat, asserted rather than left to a line count. The only thing holding
         // it in place was the escaping test's assertion on how many lines this NOTE has, so
         // a reword to the OPPOSITE meaning — "and there is nothing you can do about that" —
@@ -10300,7 +10301,7 @@ describe("the remedy for an ownership refusal, run end to end", () => {
     function followTheRemedy(note: string, workspacePath: string, source: string, branch: string) {
         expect(note).toContain("delete the workspace directory yourself");
         rmSync(workspacePath, { recursive: true, force: true });
-        expect(note).toContain("run `ccc @<branch>` in the source folder");
+        expect(note).toContain(`run \`ccc ${workspaceMark("<branch>")}\` in the source folder`);
         try { return createWorkspace(source, branch); } catch (error) {
             const commands = (error as Error).message.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("git -"));
             expect(commands, (error as Error).message).not.toEqual([]);
@@ -11334,8 +11335,8 @@ describe("the skip NOTE, in both layouts", () => {
 
         const notice = noticeFor(workspacePath, src);
 
-        expect(notice, "here `ccc @<branch>` does repair it").toContain("`ccc @<branch>`");
-        expect(notice, "and -f does delete it").toContain("`ccc @<branch> rm -f` deletes");
+        expect(notice, "here `ccc @<branch>` does repair it").toContain(`\`ccc ${workspaceMark("<branch>")}\``);
+        expect(notice, "and -f does delete it").toContain(`\`ccc ${workspaceMark("<branch>")} rm -f\` deletes`);
     });
 
     it("does not offer it in the multi-repo layout, where it crashes", () => {
@@ -11356,10 +11357,10 @@ describe("the skip NOTE, in both layouts", () => {
         expect(notice, "but it must not promise a repair by a command that raises")
             .not.toContain("the only one that repairs");
         expect(notice, "nor promise a deletion that is refused")
-            .not.toContain("`ccc @<branch> rm -f` deletes");
+            .not.toContain(`\`ccc ${workspaceMark("<branch>")} rm -f\` deletes`);
         // What it gives instead is the ownership refusal's remedy, which was run end to end
         // in this layout and terminates.
-        expect(notice.replace(/\s+/g, " "), "and it gives the one that works").toContain("then run `ccc @<branch>` in the source folder");
+        expect(notice.replace(/\s+/g, " "), "and it gives the one that works").toContain(`then run \`ccc ${workspaceMark("<branch>")}\` in the source folder`);
         expect(notice, "and not one that forgets other working trees").not.toContain("worktree prune");
     });
 });

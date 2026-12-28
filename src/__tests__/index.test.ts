@@ -3,6 +3,7 @@ import { canonicalProjectPath, projectPathsEquivalent, projectIdentityPath, hash
 import { getContainerName } from '../docker.js'
 import { MISE_VOLUME_NAME, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, EXCLUDE_ENV_KEYS } from '../utils.js'
 import { runWorktreeLifecycleOperation } from '../workspace/composition/worktree-lifecycle.js'
+import { workspaceMark } from '../workspace/adapters/workspace-command.js'
 import { main, parseArgs, workspaceRemovalFailureNote, informationalCommand, unknownArgument, buildToolInvocation, withWorkspaceRemovalLifecycleLock, removeWorkspaceContainerByIdentity, removeManagedWorkspaceContainerByIdentity, removeWorkspaceContainers, listWorkspaceContainerNames, prepareWorkspaceContainerRemovalPlan, removePreparedWorkspaceContainers, workspaceRemovalCompleted, workspaceRemovalAdvice, removeWorkspaceThenContainers, strandedBranchNotice } from '../index.js'
 import { getDefaultTool, getToolByName } from '../tool-registry.js'
 import { attachContainerExecClipboardImage, resolveContainerExecTools } from '../container/application/container-exec.js'
@@ -686,9 +687,22 @@ describe('parseArgs', () => {
   it.each([
     [['rm', '@feature', '-f'], ['rm', '-f'], 2],
     [['--env', 'A=B', '@feature', 'claude', '@file'], ['--env', 'A=B', 'claude', '@file'], 2],
+    [['--workspace', 'feature', 'rm', '-f'], ['rm', '-f'], 2],
+    [['--workspace=feature', 'claude'], ['claude'], 0],
+    [['rm', '--workspace', '@feature'], ['rm'], 1],
   ])('finds the workspace of a command of ccc: %j', (args, filteredArgs, own) => {
     expect(parseArgs(args)).toEqual({ worktreeArg: '@feature', filteredArgs, own })
   })
+})
+
+it('takes --workspace of ccc only before another program, and without a branch as the list', () => {
+  expect(parseArgs(['npm', 'install', '--workspace', 'web']).worktreeArg).toBeUndefined()
+  expect(parseArgs(['--workspace'])).toEqual({ worktreeArg: '@', filteredArgs: [], own: 0 })
+})
+
+it('quotes the mark of a workspace where PowerShell would drop it', () => {
+  expect(workspaceMark('feature', 'win32')).toBe('"@feature"')
+  expect(workspaceMark('feature', 'linux')).toBe('@feature')
 })
 
 describe('informationalCommand', () => {
@@ -724,7 +738,7 @@ describe('informationalCommand', () => {
     expect(unknownArgument(['profile', 'rm', 'work', 'home'])).toBe('home')
     expect(unknownArgument(['update', 'codexx'])).toBe('codexx')
     expect(unknownArgument(['update', 'codex', 'gemini'])).toBe('gemini')
-    for (const known of [['update'], ['update', 'codex'], ['rm', '-f'], ['stop', '--force'], ['clean', '--volumes', '--all', '--dry-run', '--yes'], ['profile', 'rm', 'work'], ['npm', 'x']]) expect(unknownArgument(known)).toBeUndefined()
+    for (const known of [['update'], ['update', 'codex'], ['rm', '-f'], ['rm', '--yes'], ['stop', '--force'], ['clean', '--volumes', '--all', '--dry-run', '--yes'], ['profile', 'rm', 'work'], ['npm', 'x']]) expect(unknownArgument(known)).toBeUndefined()
   })
 })
 
