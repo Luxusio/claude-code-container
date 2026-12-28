@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PW ?? "playwright-core");
 const { execFileSync } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 
@@ -11,7 +12,14 @@ const { sandbox } = require("./web-support.cjs");
 let context;
 sandbox(async t => { try {
     t.program("claude","setInterval(() => {},1000);");
-    const server = await t.serve(t.folder("one")), two = (await server.api("projectOpen",{path:t.folder("two")})).id;
+    const folder = t.folder("one"), git = (...args) => execFileSync("git",["-c","user.name=a","-c","user.email=a@example.org",...args],{cwd:folder});
+    git("init","-q");
+    writeFileSync(join(folder,"a.txt"),"첫 줄\n");
+    git("add",".");
+    git("commit","-qm","처음");
+    writeFileSync(join(folder,"a.txt"),"첫 줄\n둘째 줄\n");
+    const server = await t.serve(folder), two = (await server.api("projectOpen",{path:t.folder("two")})).id;
+    await server.allowGit();
     const one = (await server.api("projectList")).projects.find(p => p.name === "one").id, profile = join(t.home,"browser");
     const open = () => chromium.launchPersistentContext(profile,{executablePath:process.env.BIN,headless:true,viewport:{width:1300,height:850}});
     const field = page => page.locator(".thread-main .talk-write textarea");
@@ -21,6 +29,7 @@ sandbox(async t => { try {
         return page;
     };
     const value = page => field(page).inputValue(), go = async (page, project) => { await page.evaluate(id => { location.hash = "#p/" + id; },project); await t.delay(400); };
+    const shows = (page, text) => t.until(async () => await value(page) === text,"the words: " + text);
     /** Ends every process of the browser at once, like a crash. */
     const crash = async context => {
         execFileSync("pkill",["-KILL","-f","--","--user-data-dir=" + profile]);
@@ -43,14 +52,20 @@ sandbox(async t => { try {
 
     context = await open();
     page = await at(context,one);
-    assert.equal(await value(page),"아직 보내지 않은 말\n\n두 번째 창의 말");
+    // Each window gets what was written where it is now, whichever was opened first.
+    const beside = await at(context,two);
+    await shows(page,"아직 보내지 않은 말\n\n두 번째 창의 말");
+    await shows(beside,"다른 프로젝트의 말");
+    await beside.close();
+    await t.delay(300);
+    await page.reload();
     await go(page,two);
-    assert.equal(await value(page),"다른 프로젝트의 말");
+    await shows(page,"다른 프로젝트의 말");
     console.log("PASS what was typed is there after a crash, in its place, also from two pages");
 
     const raw = await page.evaluate(async () => {
-        const db = await new Promise(done => { const asked = indexedDB.open("ccc-written"); asked.onsuccess = () => done(asked.result); });
-        const rows = await new Promise(done => { const asked = db.transaction("tabs").objectStore("tabs").getAll(); asked.onsuccess = () => done(asked.result); });
+        const db = await new Promise(done => { const asked = indexedDB.open("ccc-words"); asked.onsuccess = () => done(asked.result); });
+        const rows = await new Promise(done => { const asked = db.transaction("words").objectStore("words").getAll(); asked.onsuccess = () => done(asked.result); });
         db.close();
         return rows.map(r => Object.keys(r).sort().join() + new TextDecoder().decode(r.sealed)).join();
     });
@@ -60,7 +75,7 @@ sandbox(async t => { try {
     page.on("dialog",d => { asked++; void d.accept(); });
     await page.reload();
     await field(page).waitFor();
-    assert.equal(await value(page),"다른 프로젝트의 말");
+    await shows(page,"다른 프로젝트의 말");
     assert.equal(asked,0);
     console.log("PASS it is sealed, and a reload keeps it without a question");
 
@@ -75,6 +90,7 @@ sandbox(async t => { try {
     await crash(context);
     context = await open();
     page = await at(context,one);
+    await page.getByRole("button",{name:"다시 보내기"}).waitFor();
     assert.equal(await value(page),"","it is a message, not a draft again");
     await server.api("environmentChoose",{choice:{environment:"local",profile:"default"}});
     // The same message is still tried by the server for some seconds, and then can be sent once more.
@@ -88,11 +104,42 @@ sandbox(async t => { try {
     await crash(context);
     context = await open();
     page = await at(context,one);
+    await t.delay(1000);
     assert.equal(await value(page),"","it was sent");
     await go(page,two);
+    await t.delay(500);
     assert.equal(await value(page),"","it was deleted");
     assert.equal(await page.getByRole("button",{name:"다시 보내기"}).count(),0);
     console.log("PASS a message that was on its way can be sent again, and what was sent or deleted does not come back");
+
+    // The same for what is written in Git: the message of a commit, and a remark on a line that is not even finished.
+    const work = async () => {
+        await page.locator('[data-tool="git"]').click();
+        const git = page.locator('[data-panel="git"]');
+        await git.getByRole("tab",{name:"변경"}).click();
+        await git.locator(".git-commit textarea").waitFor();
+        return {message:git.locator(".git-commit textarea"),remark:git.locator(".git-remark textarea"),git};
+    };
+    await go(page,one);
+    await t.delay(500);
+    let now = await work();
+    await now.message.fill("배송비 규칙 고침");
+    await now.git.getByRole("tab",{name:"기록"}).click();
+    await now.git.locator(".git-graph .git-row",{hasText:"처음"}).first().click();
+    await now.git.locator(".git-chosen .git-row",{hasText:"a.txt"}).first().click();
+    await now.git.locator(".git-code .cell",{hasText:"첫 줄"}).first().locator(".gutter").click();
+    await now.remark.fill("이 줄은 빼 주세요");
+    await t.delay(700);
+    await crash(context);
+    context = await open();
+    page = await at(context,one);
+    now = await work();
+    await t.until(async () => await now.message.inputValue() === "배송비 규칙 고침","the message of the commit");
+    await t.until(async () => await now.remark.isVisible() && await now.remark.inputValue() === "이 줄은 빼 주세요","the remark");
+    await now.git.getByRole("button",{name:"의견 추가"}).click();
+    await now.git.locator(".git-remark-text").getByText("이 줄은 빼 주세요").waitFor();
+    await page.locator('[data-tool="git"]').click();
+    console.log("PASS the message of a commit and a remark on a line come back too");
 
     // The tip of a project does not come back over the conversation while the pointer rests after a click.
     const tip = page.locator(".ui-tip:popover-open"), row = page.locator(".tree .project button").filter({hasText:"one"}).first();

@@ -33,7 +33,7 @@ export interface Brief {
 export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel {
     let notices: Notice[] = [], projects = new Map<string,string>();
     /** Written but not sent. Kept while the list is redrawn. */
-    const drafts = createTexts(), answers = createIntents(), sending = new Set<string>();
+    const drafts = createTexts("inbox",(_,id) => { cards.delete(id); draw(); }), answers = createIntents("inbox"), sending = new Set<string>();
     const written = (n: Notice) => drafts.known(n.id) !== undefined;
     const cards = new Map<string,{key: string; element: HTMLElement}>();
     let touched = false;

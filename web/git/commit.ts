@@ -1,5 +1,5 @@
 import type { CommitDetail, Status } from "../../src/git/domain/model";
-import { createDrafts, joinTexts } from "../app/drafts";
+import { createTexts } from "../app/drafts";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import { isPartial, isWork } from "./facts";
 import type { Git } from "./git";
@@ -13,7 +13,9 @@ const saved = "저장을 취소했습니다. 바뀐 파일과 적은 내용은 �
 /** The message, and the commit of what is staged. */
 export class CommitBox {
     /** Messages that are not committed yet, by place. */
-    private readonly drafts = createDrafts<string>({fresh:() => "",written:text => !!text.trim(),join:(early,kept) => joinTexts(kept,early)});
+    private readonly drafts = createTexts("commit",(_,to) => { if (to === this.place) this.message.value = this.drafts.known(to) ?? ""; },
+        // The last message is no text of the user, and later nobody would know that it was to be corrected.
+        text => !!text.trim() && text !== this.filled);
     /** The folder that the message is for, or the project as long as nobody knows which of its folders is shown. */
     private place = "";
     /** A commit whose answer was lost. */
@@ -41,6 +43,7 @@ export class CommitBox {
         });
     }
 
+    end() { this.drafts.end(); }
     get written() { return this.drafts.written(); }
     /** The message belongs to the folder that is shown. */
     private follow() {
@@ -106,6 +109,7 @@ export class CommitBox {
             if (!current()) return;
             this.message.value = messageOf(last);
             this.filled = this.message.value;
+            this.drafts.save();
             this.draw();
         },{choice});
     }

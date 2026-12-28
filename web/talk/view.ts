@@ -74,7 +74,9 @@ export interface Opening {
     ways?: readonly {label: string; title?: string; run(): unknown}[];
     /** Beside the button that sends. */
     tools?: HTMLElement;
-    say(id: string, text: string): Promise<unknown>;
+    /** Which one a new session would use now. */
+    tool?: string;
+    say(id: string, text: string, tool?: string): Promise<unknown>;
 }
 
 /** The conversation of one session, as its CLI keeps it, and the place to go on with it. */
@@ -100,7 +102,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (from === to) { drawFiles(); draw(); }
         }});
     const cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
-    const drafts = createDrafts<Pin[]>({fresh:() => [],written:pins => pins.some(p => p.text.trim()),join:(a,b) => [...a,...b]});
+    const drafts = createDrafts<Pin[]>({fresh:() => [],written:pins => pins.some(p => p.text.trim()),
+        // The viewer writes into the list that it was given.
+        join(a,b) { b.unshift(...a); return b; },
+        kept:{name:"pins",out(pins) { const some = pins.filter(p => p.text.trim()).map(p => ({...p})); return some.length ? some : undefined; },in:value => value as Pin[]}});
     let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
@@ -227,15 +232,15 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         await say(crypto.randomUUID(),withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string, {mine,of,open}: Target) {
-        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {})};
+    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine.own.get(id)?.tool ?? open?.tool) {
+        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,tool} : {})};
         mine.own.set(id,own);
         rooms.save();
         draw(room() === mine);
         let failure: ReturnType<typeof explain>;
         try {
             await app.change({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine,done:() => undefined,async run(send) {
-                try { return await (open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})); }
+                try { return await (open ? open.say(id,text,tool) : send("talkSay",{...of,requestId:id,text})); }
                 // Read here, because a failure that the page has told elsewhere has no words any more.
                 catch (error) { failure = explain(error); throw error; }
             }});
@@ -267,7 +272,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
     async function repeat(own: ReturnType<typeof pending>[number], to: Target) {
         if (own.state === "failed") return say(own.id,own.text,to);
-        if (await takeBack(own,to)) await say(crypto.randomUUID(),own.text,to);
+        if (await takeBack(own,to)) await say(crypto.randomUUID(),own.text,to,own.tool);
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
@@ -293,13 +298,15 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Pictures that stand together, each a button that opens it. */
     function inRow(all: Seen[], from?: string) {
         return all.map(({path,pins},at) => {
+            // What an earlier page wrote about it is there then before the picture is opened.
+            drafts.known(keyOf(path));
             const place = bare({class:"talk-picture",tip:nameOf(path) + "\n크게 보고 코멘트 남기기",ariaLabel:nameOf(path) + " 크게 보기" + (pins.length ? ", 코멘트 " + pins.length + "개" : ""),disabled:true,onclick:() => void open()},nameOf(path));
             async function open() {
                 const urls = await Promise.all(all.map(p => urlOf(p.path))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
                 openPictures(app,there.map(p => {
                     const key = keyOf(p.path), draft = drafts.of(key);
                     return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft};
-                }),there.findIndex(p => p.path === path),receiver(from));
+                }),there.findIndex(p => p.path === path),receiver(from),drafts.save);
             }
             sizes?.observe(place);
             void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:""}),...pins.map((p,i) => pinMark(p,i + 1))); } });

@@ -6,26 +6,31 @@ import type { Choice } from "./choices";
 import { ConflictView, type Resolution } from "./conflict";
 import type { Git } from "./git";
 
+interface Edit { path: string; seen: string; text: string }
+const longest = 200_000;
+
 /** Solving conflicts, and what the user typed for it. An unfinished edit waits here while another file or folder is shown. */
 export class Conflicts {
-    private readonly edits = createDrafts<{path: string; seen: string; text: string} | undefined>({fresh:() => undefined,written:Boolean,join:mine => mine});
+    private readonly edits = createDrafts<Edit | undefined>({fresh:() => undefined,written:Boolean,join:(_,later) => later,
+        // A long one would be written anew with every letter.
+        kept:{name:"conflict",out:edit => edit && edit.text.length <= longest ? edit : undefined,in:value => value as Edit,unkept:edit => !!edit && edit.text.length > longest}});
     readonly root = h("div",{class:"git-conflict",hidden:true});
-    private readonly view = new ConflictView(this.root,(conflict,how) => this.resolve(conflict,how));
+    private readonly view = new ConflictView(this.root,(conflict,how) => this.resolve(conflict,how),() => this.put(this.view));
     constructor(private readonly git: Git) {}
 
-    get dirty() { return this.view.dirty || this.edits.written(); }
+    get dirty() { return this.edits.written(); }
     /** The shown file has an edit that is not saved. */
     get editing() { return this.view.dirty; }
     private key(id: string) { return this.git.folder.checkout + id; }
     /** Called before something else is shown, or the same file again. */
-    put(next?: Row) {
+    put(next?: {id?: string}) {
         const {id} = this.view;
-        if (id !== undefined && this.view.dirty) this.edits.set(this.key(id),this.view.edit);
+        if (id !== undefined) if (this.view.dirty) this.edits.set(this.key(id),this.view.edit); else this.edits.forget(this.key(id));
         if (id !== next?.id) this.clear();
     }
     /** Edits of files without a conflict cannot be saved any more, so the user gets them back. */
     keep(rows: Row[]) {
-        const place = this.key(""), present = new Set(rows.map(r => this.key(r.id))), left: {path: string; text: string}[] = [];
+        const place = this.key(""), present = new Set([...rows,...(this.view.id === undefined ? [] : [{id:this.view.id}])].map(r => this.key(r.id))), left: {path: string; text: string}[] = [];
         this.edits.keep((key,edit) => {
             const stays = !key.startsWith(place) || present.has(key);
             if (!stays && edit) left.push(edit);
@@ -41,9 +46,9 @@ export class Conflicts {
         if (!current()) return undefined;
         // The user can go on typing while the same file is read again.
         this.put(row);
+        // As soon as the file is shown, nothing in it is changed yet.
+        const kept = this.edits.known(this.key(data.id));
         this.view.show(data);
-        const key = this.key(data.id), kept = this.edits.known(key);
-        this.edits.forget(key);
         if (kept?.seen === data.seen) this.view.edit = kept;
         else if (kept) this.git.message.say("이 파일이 그 사이 바뀌어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요.",
             {kind:"state",output:kept.text});

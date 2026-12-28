@@ -104,6 +104,7 @@ class GitPanel implements Panel, Git {
             draw:() => {
                 this.drawBar();
                 this.commit.draw();
+                this.review.arrive();
             },
             status:(before,own) => this.follow(before,own),
             references:() => {
@@ -386,6 +387,7 @@ class GitPanel implements Panel, Git {
         this.operation.draw();
         this.changes.draw();
         this.commit.draw();
+        this.review.arrive();
     }
     private drawBar() {
         const {folder} = this, {status} = folder, current = folder.repositories.find(r => r.checkout === folder.checkout);
@@ -436,6 +438,8 @@ class GitPanel implements Panel, Git {
         this.sheet?.close();
         this.stopEvents();
         this.root.removeEventListener("pointerenter",this.enter);
+        this.commit.end();
+        this.review.end();
         for (const part of [this.branches,this.changes,this.detail,this.history,this.compare]) part.dispose();
         this.root.classList.remove("git-panel2");
         this.root.replaceChildren();
