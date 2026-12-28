@@ -203,7 +203,7 @@ await task("C2","받기와 올리기",async t => {
         await press("Push");
         await says("보여 주는 폴더",sheet);
         await agree("Push");
-        await says("커밋 1개를 origin/main에 보냈습니다.");
+        await says("origin/main에 보냈습니다.");
         assert.deepEqual([readFileSync(join(shown,"메뉴.md"),"utf8"),t.git(shown,"status","--porcelain")],["# 메뉴\n\n빙수\n",""]);
         git("remote","set-url","origin",remote);
     });
