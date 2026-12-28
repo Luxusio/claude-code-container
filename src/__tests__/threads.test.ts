@@ -410,6 +410,17 @@ it("sends nothing to a thread that is being closed", async () => {
     await expect(t.message(project,"main","talk1","더","m1")).rejects.toMatchObject({code:"conflict"}); expect(instructed).not.toHaveBeenCalled();
 });
 
+it("asks nothing for a thread that is being closed, and asks again when the user takes that back", async () => {
+    const t = start(); const a = session("a",{activity:{state:"waiting",since:now}}); a.closed = now; expect(await shown(t)).toEqual([["a","resting"]]);
+    delete a.closed; expect(await shown(t)).toEqual([["a","waiting"]]);
+});
+
+it("knows by which name the main conversation started a thread that the user renamed", async () => {
+    const t = withMain(); const {thread} = await t.start(project,"main",{title:"장바구니",task:"고쳐",tool:"claude",requestId:randomUUID()}), own = sessions.find(s => s.id === thread)!, named = async () => (await t.read(project)).threads.map(({title,startedAs}) => [title,startedAs]);
+    own.title = "장바구니 · Claude"; expect(await named()).toEqual([["장바구니",undefined]]);
+    own.title = "새 이름 · Claude"; expect(await named()).toEqual([["새 이름","장바구니"]]);
+});
+
 it("does not take the report on earlier work for one on new work", async () => {
     const t = withMain(); await work1(t); done("new1"); await news(t); expect(told).toHaveBeenCalledTimes(1);
     await t.message(project,"main","talk1","이것도 해 줘","m1"); expect(await shown(t)).toEqual([["talk1","working"]]);

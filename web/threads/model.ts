@@ -58,8 +58,9 @@ export function madeBy(steps: readonly (TalkEntry & {kind: "step"})[], threads: 
         if (state === "failed" || !about) return [];
         if (ownTool(tool) === "thread_start") {
             // Its answer has the ID, but the conversation only keeps what was asked. Of several with one name the one that began next is meant.
-            const same = threads.filter(t => t.byMain && t.title === about);
-            return [{thread:same.sort((a,b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0],title:about,how:"started"}];
+            const same = threads.filter(t => t.byMain && (t.startedAs ?? t.title) === about);
+            const thread = same.sort((a,b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0] as ShownThread | undefined;
+            return [{thread,title:thread?.title || about,how:"started"}];
         }
         if (ownTool(tool) !== "thread_message") return [];
         const thread = threads.find(t => t.id === about || t.session === about);

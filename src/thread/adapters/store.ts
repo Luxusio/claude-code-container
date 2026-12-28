@@ -9,7 +9,7 @@ const state = z.object({
     filled:z.number().optional(),
     stopped:z.literal(true).optional(),
     most:z.int().min(together.least).max(together.most),
-    notes:z.array(z.object({key,byMain:z.literal(true).optional(),request:key.optional(),
+    notes:z.array(z.object({key,byMain:z.literal(true).optional(),title:z.string().max(1000).optional(),request:key.optional(),
         work:z.object({session:key,at:z.number(),order:key.optional(),before:z.string().max(2000).optional(),told:meaning.optional(),
             news:z.object({id:key,to:key,meaning}).optional(),moved:z.number().optional(),rested:z.literal(true).optional(),old:z.literal(true).optional()}).optional(),
         done:z.object({is:z.boolean(),at:z.number()}).optional()})),

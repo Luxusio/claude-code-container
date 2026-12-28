@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createChange } from "../../web/app/change.js";
 import { RequestError, type App, type Change } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
-import { groups, isAsked, lineOf, talksHere, wordOf, type ShownThread } from "../../web/threads/model.js";
+import { groups, isAsked, lineOf, madeBy, talksHere, wordOf, type ShownThread } from "../../web/threads/model.js";
 import { createProjectTalk } from "../../web/threads/view.js";
 import { senderOf } from "../../web/talk/wrapped.js";
 import { standInPage, StandInElement } from "./helpers/page-elements.js";
@@ -18,6 +18,11 @@ it("says the same about a thread that is open elsewhere in its head and in the l
 it("does not list a session that runs among the conversations that have ended", () => {
     const of = (state: ShownThread["state"], runs: boolean) => groups([thread({state,runs})])[0].state;
     expect([of("resting",true),of("resting",false),of("working",true),of("waiting",true),of("done",true)]).toEqual(["running","resting","working","waiting","done"]);
+});
+it("leads from the main conversation to a thread that has another name by now", () => {
+    const step = {kind:"step" as const,id:"1",at:1,tool:"mcp__ccc_agent__thread_start",about:"장바구니",state:"done" as const};
+    expect(madeBy([step],[thread({title:"새 이름",byMain:true,startedAs:"장바구니"})])).toMatchObject([{thread:{id:"t"},title:"새 이름"}]);
+    expect(madeBy([step],[thread({title:"장바구니",byMain:true,startedAs:"다른 일"})])[0].thread).toBeUndefined();
 });
 it("takes words for Antigravity only while no terminal has its conversation", () => {
     const of = (more: Partial<ShownThread>) => { const t = thread({tool:"antigravity",...more}); return [isAsked(t),talksHere(t)]; };
