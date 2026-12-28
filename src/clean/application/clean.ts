@@ -1,4 +1,4 @@
-import { MANAGED_CONTAINER_NAME_PATTERN, isManagedVolumeName } from "../../container/domain/managed-names.js";
+import { MANAGED_CONTAINER_NAME_PATTERN, isManagedVolumeName } from "../../container/domain/index.js";
 import type { CleanFailure, CleanInventoryResult, CleanOptions, CleanOutcome, ContainerInfo, ImageInfo } from "../domain/clean.js";
 import type { CleanPorts, CleanRuntimePorts } from "../ports/clean.js";
 
