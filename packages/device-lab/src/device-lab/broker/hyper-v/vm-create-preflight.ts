@@ -1,12 +1,11 @@
 import { readDeviceLabFileIdentityAsync } from '../../../device-lab-file-identity.js';
 import { createHash } from "crypto";
 import { constants as fsConstants, promises as fsPromises } from "fs";
-import { dirname, resolve } from "path";
 import { cpus, totalmem } from "os";
 
 import { assertDeviceLabPathWithinRoot } from "../../../device-lab-state-file.js";
 import { assertHyperVOperationDeadline } from "./deadline.js";
-import { assertNoSymlinkPathComponents } from "./image-store.js";
+import { assertHyperVDiskCapacity, assertNoSymlinkPathComponents } from "./image-store.js";
 
 /**
  * The non-Hyper-V half of VM creation, moved out of the generated PowerShell.
@@ -26,8 +25,6 @@ import { assertNoSymlinkPathComponents } from "./image-store.js";
 // 10% of physical memory, and never less than 2 GB, out of the guest's reach.
 const MEMORY_RESERVE_FLOOR_MB = 2048;
 const MEMORY_RESERVE_FRACTION = 0.10;
-// The copy needs room for the disk plus headroom the host itself needs to stay usable.
-const DISK_RESERVE_BYTES = 10 * 1024 * 1024 * 1024;
 const COPY_CHUNK_BYTES = 1024 * 1024;
 
 export type HyperVHostCapacityRequest = {
@@ -75,42 +72,6 @@ export function assertHyperVHostCapacity(request: HyperVHostCapacityRequest): vo
         logicalProcessors: cpus().length,
     });
     if (refusal !== null) throw new Error(refusal);
-}
-
-/**
- * Checks the bytes this copy will allocate, not the dynamic VHDX virtual capacity.
- * Retains headroom for the host and subsequent guest writes.
- *
- * `statfs` is not identical to `Get-PSDrive`: on NTFS the latter reports the quota-aware free
- * space for the calling user where `statfs` reports the volume's. On a host with per-user
- * quotas this is the more permissive of the two, so the copy can still fail on space after
- * passing here -- which the copy handles, because a short write is an error rather than a
- * truncation.
- */
-export async function assertHyperVDiskCapacity(diskPath: string, copyBytes: number): Promise<void> {
-    if (!Number.isSafeInteger(copyBytes) || copyBytes <= 0) {
-        throw new Error("hyper-v-host-disk-capacity-invalid");
-    }
-    // Neither the disk nor its directory necessarily exists: this decides whether to create
-    // them, and it has to answer before anything is made. The PowerShell asked `Get-PSDrive`
-    // about the path's drive for the same reason. Walking up to the nearest existing ancestor
-    // reaches the same volume, which is the only thing the answer depends on.
-    let probe = resolve(diskPath);
-    while (true) {
-        const parent = dirname(probe);
-        if (parent === probe) break;
-        probe = parent;
-        try {
-            await fsPromises.stat(probe);
-            break;
-        } catch { /* keep walking toward the volume root */ }
-    }
-    const stats = await fsPromises.statfs(probe);
-    const freeBytes = stats.bavail * stats.bsize;
-    if (!Number.isSafeInteger(freeBytes) || freeBytes < 0) {
-        throw new Error("hyper-v-host-disk-capacity-invalid");
-    }
-    if (copyBytes > freeBytes - DISK_RESERVE_BYTES) throw new Error("hyper-v-host-disk-capacity-exceeded");
 }
 
 export type HyperVDiskCloneRequest = {
