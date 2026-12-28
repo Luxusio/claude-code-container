@@ -102,11 +102,22 @@ try {
     }
 }
 
+/** A backend gets a relative path of the project as a whole one of this computer. */
+const onHost = (cwd: string, args: Record<string, unknown>) => Object.fromEntries(Object.entries(args).map(([name, value]) =>
+    [name, ["localPath", "path"].includes(name) && typeof value === "string" ? resolve(cwd, value) : value]));
+const stagedRecording = expect.stringMatching(/pull-\w+[\\/]recording\.mp4$/);
+
 function createDeviceBrokerServer(options: FixtureBrokerOptions) {
     const networkRunner = options.commandRunner && withTypedHyperVNetworkOperations(options.commandRunner, {
         stateFile: join(process.env.HOME!, ".ccc", "device-broker-private", "network", "hyper-v.json"),
     });
     const preludeRunner = options.commandRunner && ((command: Parameters<NonNullable<typeof options.commandRunner>>[0], runnerOptions: Parameters<NonNullable<typeof options.commandRunner>>[1]) => {
+        // adb leaves a file behind whenever a copy succeeds.
+        if (command.provider === "adb" && command.args?.includes("pull")) {
+            const result = networkRunner!(command, runnerOptions), target = command.args.at(-1)!;
+            if (result.status === 0 && !existsSync(target)) writeFileSync(target, "whole video");
+            return result;
+        }
         if (command.provider !== "hyper-v") return networkRunner!(command, runnerOptions);
         const script = providerScript(command);
         const value = (name: string) => script.match(new RegExp(`\\$${name} = '((?:''|[^'])*)'`))?.[1]?.replaceAll("''", "'") || "";
@@ -5376,10 +5387,24 @@ describe("device-lab host broker lifecycle commands", () => {
                 params: expect.objectContaining({ localPath: hostAppPath }),
             }), expect.objectContaining({ stateKey: "windows", backend: "windows-sandbox" }), expect.any(Object));
 
+            const relativeUpload = await fetch(endpoint, {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                    method: "broker.device.tool.invoke",
+                    params: { tool: "device_upload", backend: "windows-sandbox", deviceId: "win-readonly", localPath: "dist/App.exe", remotePath: "C:\\ccc\\uploads\\App.exe" },
+                }),
+            });
+            expect(relativeUpload.status).toBe(200);
+            expect(deviceToolRunner).toHaveBeenLastCalledWith(ownerId, expect.objectContaining({ localPath: hostAppPath }), expect.anything(), expect.any(Object));
+
             const callsBeforeRejectedPaths = deviceToolRunner.mock.calls.length;
             for (const params of [
                 { tool: "device_upload", localPath: "/etc/hosts", remotePath: "C:\\ccc\\uploads\\hosts" },
                 { tool: "device_screenshot", path: "C:\\outside\\capture.png" },
+                { tool: "device_download", localPath: "../../.profile", remotePath: "C:\\ccc\\out" },
+                { tool: "device_upload", localPath: "dist/../../other", remotePath: "C:\\ccc\\uploads\\other" },
+                { tool: "device_screenshot", path: "../capture.png" },
             ]) {
                 const rejected = await fetch(endpoint, {
                     method: "POST",
@@ -6972,7 +6997,7 @@ fs.copyFileSync(upload ? stage : ${JSON.stringify(guestFile)}, upload ? ${JSON.s
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toEqual({
                     handler: "windows",
                     tool,
-                    args: { backend: "windows-sandbox", deviceId: "win-child", ...extra },
+                    args: { backend: "windows-sandbox", deviceId: "win-child", ...onHost(fakeRoot, extra) },
                     legacyEnv: { module: null, handler: null, tool: null, args: null },
                 });
             }
@@ -7052,7 +7077,7 @@ fs.copyFileSync(upload ? stage : ${JSON.stringify(guestFile)}, upload ? ${JSON.s
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toEqual({
                     handler: "macos",
                     tool,
-                    args: { backend: "macos-vm", deviceId: "macos-child", ...extra },
+                    args: { backend: "macos-vm", deviceId: "macos-child", ...onHost(fakeRoot, extra) },
                     legacyEnv: { module: null, handler: null, tool: null, args: null },
                 });
             }
@@ -7509,7 +7534,7 @@ if (process.argv[2] === '-s' && process.argv[4] === 'shell' && process.argv[5] =
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toEqual({
                     handler,
                     tool,
-                    args: { backend, deviceId, ...expectedExtra },
+                    args: { backend, deviceId, ...onHost(fakeRoot, expectedExtra) },
                     legacyEnv: { module: null, handler: null, tool: null, args: null },
                 });
             };
@@ -7954,7 +7979,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toEqual({
                     handler,
                     tool,
-                    args: { backend, deviceId, ...extra },
+                    args: { backend, deviceId, ...onHost(fakeRoot, extra) },
                     legacyEnv: { module: null, handler: null, tool: null, args: null },
                 });
             };
@@ -8237,7 +8262,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             expect(commands).toEqual([
                 expect.objectContaining({ args: ["-s", "emulator-5580", "shell", "screenrecord", "--time-limit", "12", "/sdcard/owned.mp4"] }),
                 expect.objectContaining({ args: ["-s", "emulator-5580", "shell", "pkill", "-2", "screenrecord"] }),
-                expect.objectContaining({ args: ["-s", "emulator-5580", "pull", "/sdcard/owned.mp4", hostRecordingPath] }),
+                expect.objectContaining({ args: ["-s", "emulator-5580", "pull", "/sdcard/owned.mp4", stagedRecording] }),
                 expect.objectContaining({ args: ["-s", "emulator-5580", "shell", "rm", "-f", "/sdcard/owned.mp4"] }),
             ]);
             expect(stopBody.result.executions).toEqual(commands.slice(1).map(command => ({
@@ -8252,6 +8277,52 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         }
     });
 
+    it("writes no recording through a link that leads out of the project", async () => {
+        const cwd = join(process.env.HOME!, "broker-recording-link-test"), outside = join(process.env.HOME!, "outside-recording-link");
+        mkdirSync(join(cwd, "videos"), { recursive: true });
+        mkdirSync(outside);
+        symlinkSync(outside, join(cwd, "link"), "junction");
+        const ownerId = deviceLabOwnerId(cwd), linked = join(cwd, "link", ".profile"), early = join(cwd, "videos", "early.mp4");
+        const commandRunner = vi.fn(command => {
+            // The folder becomes a link while adb copies.
+            if (command.args?.includes("pull") && command.args.includes("/sdcard/early.mp4")) {
+                rmSync(join(cwd, "videos"), { recursive: true });
+                symlinkSync(outside, join(cwd, "videos"), "junction");
+            }
+            return { ...command, status: 0, stdout: "", stderr: "" };
+        });
+        const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, providerPaths: { adb: "/fake/adb" }, commandRunner });
+        const baseUrl = await listen(server);
+        const invoke = async (params: object) => {
+            const response = await fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.device.tool.invoke", params: { backend: "android-emulator", deviceId: "pixel-link", ...params } }) });
+            return { status: response.status, body: await response.json() };
+        };
+        const device = (recording?: object) => writeBrokerDevices(ownerId, "android", [{ id: "pixel-link", status: "running", backend: "android-emulator", port: 5580, ...(recording ? { recording } : {}) }]);
+        const pending = (localPath: string, remotePath: string) => ({ active: false, artifactCopyPending: true, stoppedAt: "2026-10-13T00:00:00.000Z", provider: "adb-screenrecord",
+            authority: "host-broker", processOwner: "host-broker", startedBy: "broker.device.recording.start", runtimeId: "link-runtime", pid: 24680,
+            processIdentity: { pid: 24680, startToken: "fixture:stopped", commandHash: "a".repeat(64) }, remotePath, localPath });
+        try {
+            device();
+            expect(await invoke({ tool: "device_record_video_start", localPath: linked }))
+                .toMatchObject({ status: 400, body: { error: "recording-local-path-symlink-rejected" } });
+            expect(commandRunner).not.toHaveBeenCalled();
+            device(pending(linked, "/sdcard/late.mp4"));
+            expect((await invoke({ tool: "device_record_video_stop" })).status).toBe(400);
+            expect(commandRunner).not.toHaveBeenCalled();
+            device(pending(early, "/sdcard/early.mp4"));
+            expect(await invoke({ tool: "device_record_video_stop" })).toMatchObject({ status: 502, body: { error: "recording-artifact-copy-failed" } });
+            expect(readdirSync(outside)).toEqual([]);
+            // It is still on the device, so another place can take it.
+            expect((await invoke({ tool: "device_record_video_stop", localPath: "saved.mp4" })).status).toBe(200);
+            expect(readFileSync(join(cwd, "saved.mp4"), "utf8")).toBe("whole video");
+        } finally {
+            await close(server);
+            cleanupOwner(ownerId);
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
     it("retains pending media through repeated failed artifact copies and then completes recovery", async () => {
         const cwd = "/project/broker-recording-copy-failure-test";
         const ownerId = deviceLabOwnerId(cwd);
@@ -8259,7 +8330,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         let copies = 0;
         const commandRunner = vi.fn((command) => {
             const failed = command.args?.includes("pull") && ++copies < 3;
-            if (command.args?.includes("pull") && !failed) writeFileSync(localPath, "recovered video");
+            if (command.args?.includes("pull") && !failed) writeFileSync(command.args.at(-1), "recovered video");
             return { ...command, status: failed ? 17 : 0, stdout: "", stderr: failed ? "artifact transfer denied" : "" };
         });
         const server = createDeviceBrokerServer({
@@ -8292,7 +8363,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                         stopped: true, recording: { active: false, artifactCopyPending: true, runtimeId: "copy-failure-runtime", localPath },
                         device: { id: "pixel-copy-failed", recording: { active: false, artifactCopyPending: true } },
                         executions: expect.arrayContaining([expect.objectContaining({
-                            args: ["-s", "emulator-5580", "pull", "/sdcard/partial.mp4", localPath],
+                            args: ["-s", "emulator-5580", "pull", "/sdcard/partial.mp4", stagedRecording],
                             status: 17, stderr: "artifact transfer denied",
                         })]),
                     },
@@ -8478,7 +8549,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         const leaseBytes = JSON.stringify(lease);
         writeFileSync(leaseFile, leaseBytes);
         const commandRunner = vi.fn((command) => {
-            if (command.args?.includes("pull")) writeFileSync(recording.localPath, "verified copied video");
+            if (command.args?.includes("pull")) writeFileSync(command.args.at(-1), "verified copied video");
             return { ...command, status: 0, stdout: "", stderr: "" };
         });
         let server: ReturnType<typeof createDeviceBrokerServer> | undefined;
@@ -9076,7 +9147,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
         }]);
         const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
         const commandRunner = vi.fn((command) => {
-            if (command.args?.includes("pull")) writeFileSync(localPath, "previous generation video");
+            if (command.args?.includes("pull")) writeFileSync(command.args.at(-1), "previous generation video");
             return { ...command, status: 0, stdout: "", stderr: "" };
         });
         const server = createDeviceBrokerServer({
@@ -9289,9 +9360,9 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
 
     // This real-runner fixture requires POSIX shell traps and process-group signals.
     it.skipIf(process.platform === "win32")("finalizes Android recording when the owned host recorder exits but remote pkill is denied", async () => {
-        const ownerId = deviceLabOwnerId("/project/broker-recording-pkill-denied-test");
+        const ownerId = deviceLabOwnerId(process.env.HOME!);
         const fakeAdb = join(process.env.HOME || tmpdir(), "fake-adb-pkill-denied");
-        const localPath = join(process.env.HOME || tmpdir(), "recording.mp4");
+        const localPath = join(process.env.HOME!, "recording.mp4");
         writeFileSync(fakeAdb, [
             "#!/bin/sh",
             "if [ \"$4\" = \"pkill\" ]; then echo 'Operation not permitted' >&2; exit 1; fi",
@@ -9326,7 +9397,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
             },
         }]);
         const server = createDeviceBrokerServer({
-            cwd: "/project/broker-recording-pkill-denied-test",
+            cwd: process.env.HOME!,
             host: "127.0.0.1",
             port: 0,
             providerPaths: { adb: fakeAdb },
