@@ -793,6 +793,8 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
             `appium-http GET /session/${externalReuse.previousSessionId}/timeouts`,
             "appium-http POST /session",
             "appium-http GET /session/IOS-SESSION-2/source",
+            "appium-http POST /session/IOS-SESSION-2/execute/sync",
+            "appium-http GET /session/IOS-SESSION-2/screenshot",
         ]);
         expect(externalReuse.log).not.toContain("appium server --port");
         expect(externalReuse.log).not.toContain("appium-server-sigint");
