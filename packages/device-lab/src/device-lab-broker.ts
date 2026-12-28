@@ -943,8 +943,16 @@ function readBrokerWindowsSandboxLock(): Record<string, unknown> | null {
     return readWindowsSandboxLockStateFile(brokerWindowsSandboxLockPath());
 }
 
-function staleBrokerWindowsSandboxLock(lock: Record<string, unknown> | null): boolean {
-    return Boolean(lock?.bootId && !sameBootIdentity(lock.bootId, currentBootId()));
+/** Longer than a sandbox can take from its claim until Windows lists it. */
+const WINDOWS_SANDBOX_START_MS = 5 * 60_000;
+
+/** The sandbox of a claim ended with a restart of Windows, or when somebody closed its window. */
+function staleBrokerWindowsSandboxLock(lock: Record<string, unknown> | null, running?: readonly string[]): boolean {
+    if (!lock) return false;
+    if (lock.bootId && !sameBootIdentity(lock.bootId, currentBootId())) return true;
+    const sandboxId = field(lock, "sandboxId"), age = Date.now() - Date.parse(String(lock.updatedAt));
+    return running !== undefined && isGuid(sandboxId) && age > WINDOWS_SANDBOX_START_MS
+        && !running.some(id => id.toLowerCase() === sandboxId.toLowerCase());
 }
 
 function sameBrokerWindowsSandboxLockOwner(lock: Record<string, unknown> | null, ownerId: string, device: unknown, sandboxId?: string): boolean {
@@ -971,14 +979,15 @@ function brokerWindowsSandboxIdForStop(ownerId: string, device: unknown): string
         : null;
 }
 
-function claimBrokerWindowsSandboxLock(ownerId: string, device: unknown, sandboxId?: string): { ok: true } | { ok: false; error: string; lock: Record<string, unknown> | null } {
+export function claimBrokerWindowsSandboxLock(ownerId: string, device: unknown, sandboxId?: string, running?: readonly string[]): { ok: true } | { ok: false; error: string; lock: Record<string, unknown> | null } {
     return withSharedMutationLock(brokerWindowsSandboxMutationLockPath(), () => {
         const lockPath = brokerWindowsSandboxLockPath();
         const existing = readBrokerWindowsSandboxLock();
-        if (staleBrokerWindowsSandboxLock(existing)) {
+        const stale = staleBrokerWindowsSandboxLock(existing, running);
+        if (stale) {
             try { unlinkSync(lockPath); } catch { /* retry handles persistent failure */ }
         }
-        const current = staleBrokerWindowsSandboxLock(existing) ? null : existing;
+        const current = stale ? null : existing;
         const sameOwner = sameBrokerWindowsSandboxLockOwner(current, ownerId, device, sandboxId);
         const lock = {
             provider: "windows-sandbox",
@@ -10038,7 +10047,7 @@ function brokerWindowsLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
         },
         isCanonicalConfig: (ownerId, deviceId, path) => resolve(path) === resolve(brokerWindowsConfigPath(ownerId, deviceId)),
         writeConfig: (ownerId, deviceId, device) => { writeBrokerWindowsConfig(ownerId, deviceId, device, normalized); return undefined; },
-        claimSingleton: (ownerId, device, id) => claimBrokerWindowsSandboxLock(ownerId, device, id),
+        claimSingleton: (ownerId, device, id, running) => claimBrokerWindowsSandboxLock(ownerId, device, id, running),
         releaseSingleton: (ownerId, device, id) => { releaseBrokerWindowsSandboxLock(ownerId, device, id, () => assertCleanupDeadline(normalized)); return undefined; },
         updateSingletonRuntimeId: (ownerId, device, claimed, runtime) => { updateBrokerWindowsSandboxLockRuntimeId(ownerId, device, claimed, runtime); return undefined; },
         helperPaths: (ownerId, deviceId) => brokerWindowsHelperPaths(ownerId, deviceId),
