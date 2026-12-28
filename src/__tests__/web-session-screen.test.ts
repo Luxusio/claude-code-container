@@ -231,17 +231,29 @@ it("tells the user about every input that was dropped because another window too
     expect(send).not.toHaveBeenCalled();
 });
 
-it("sends an Enter by itself after keys that waited together", async () => {
-    // Codex takes keys that arrive at once for a paste, and an Enter among them for a new line.
-    const sent: string[] = [], settle = vi.fn(async (ms?: number) => { sent.push("wait " + (ms ?? "")); });
+it("sends an Enter by itself, and not right behind keys that waited together", async () => {
+    // Codex takes keys that arrive at once for a paste, and an Enter among or shortly after them for a new line.
+    const sent: string[] = [], waits: (number | undefined)[] = [];
     let release = () => {};
-    const input = createInput({send:async data => { sent.push(data); return {}; },image:() => new Promise<string>(done => { release = () => done("[picture]"); }),settle,problem:vi.fn(),ask:vi.fn()});
+    const input = createInput({send:async data => { sent.push(data); return {}; },image:() => new Promise<string>(done => { release = () => done("[picture]"); }),
+        settle:async ms => { waits.push(ms); },problem:vi.fn(),ask:vi.fn()});
     input.accept(input.mark(),1,0);
-    input.push(new Blob([],{type:"image/png"}));
-    for (const key of ["봐"," ","줘","\r","y","\r"]) input.push(key);
-    release();
+    const picture = async (...keys: string[]) => {
+        input.push(new Blob([],{type:"image/png"}));
+        for (const key of keys) input.push(key);
+        release();
+        await idle();
+    };
+    const near = expect.toSatisfy((ms: number) => ms > 100 && ms <= 200) as number;
+    await picture("봐"," ","줘","\r","y","\r");
+    expect(sent.splice(0)).toEqual(["[picture]","봐 줘","\r","y","\r"]);
+    expect(waits.splice(0)).toEqual([undefined,near]);
+    // The Enter is pressed when the words have just gone.
+    await picture("봐"," ","줘");
+    input.push("\r");
     await idle();
-    expect(sent).toEqual(["[picture]","wait ","봐 줘","wait 200","\r","y","\r"]);
+    expect(sent.splice(0)).toEqual(["[picture]","봐 줘","\r"]);
+    expect(waits).toEqual([undefined,near]);
 });
 
 it("tells keys of the user from what the terminal sends by itself", () => {
