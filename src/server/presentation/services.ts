@@ -289,8 +289,8 @@ export interface InboxService {
 /** src/automation */
 export interface AutomationService {
     /** The tools with which an agent sets up automations for the user. `asked`: whether the user began the present turn of its session.
-     *  With `project` it can only look at and change those of that project. */
-    tools?(server: McpServer, caller: {session: string; main: boolean; project?: string; asked(): boolean}): void;
+     *  With `project` it can only look at and change those of that project. `confined`: it works in a container and may not leave it. */
+    tools?(server: McpServer, caller: {session: string; main: boolean; project?: string; asked(): boolean; confined(): boolean}): void;
     /** Feed an outside event. The same event ID starts at most one run per rule. */
     receive(event: {id: string; type: string; project?: string; data: unknown}): Promise<{runs: string[]}>;
     /** Start one rule by hand. The same request ID returns the same run. */
