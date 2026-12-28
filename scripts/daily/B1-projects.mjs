@@ -26,7 +26,7 @@ await task("B1","프로젝트 열기",async t => {
     });
     await t.step("a shell works in it",async () => {
         await shell(name,project);
-        assert.ok((await t.screen(page)).replaceAll("\n","").includes(name),await t.screen(page));
+        await until(async () => (await t.screen(page)).replaceAll("\n","").includes(name),"the name of the folder on the screen",5000);
         await t.picture(page,"shell");
     });
     await t.step("its changes are seen",async () => {
