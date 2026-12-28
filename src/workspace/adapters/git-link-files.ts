@@ -3,7 +3,7 @@ import { closeSync, fstatSync, openSync, readFileSync, renameSync, rmSync, write
 import { basename, dirname, join, posix, win32 } from "node:path";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, capturePathIdentity,
-    type DirectoryIdentity, type FileIdentity, hasSpellings, observedRealpath,
+    type DirectoryIdentity, type FileIdentity, hasSpellings, observedRealpath, spellingOfGit,
 } from "./file-identity.js";
 import { assertStableGitLinkSnapshot, isValidWorktree, stableGitLinkSnapshot } from "./git-links.js";
 
@@ -53,7 +53,7 @@ export function portableWorktreeBackpointer(
     }
     // Git for Windows writes forward slashes in its administrative path files.
     // Preserve that spelling when relocating the temporary registration.
-    return platform === "win32" ? gitFilePath.replace(/\\/g, "/") : gitFilePath;
+    return platform === "win32" ? gitFilePath.replace(/\\/g, "/") : spellingOfGit(gitFilePath, platform);
 }
 
 export function normalizeWorktreeGitLink(

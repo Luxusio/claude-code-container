@@ -8399,6 +8399,12 @@ describe("getWorktreeGitMounts", () => {
             .toThrow("absolute path");
     });
 
+    it("writes backpointers on a Mac as Git writes them, with the syllables put together", () => {
+        const apart = "/work/가게".normalize("NFD");
+        expect(portableWorktreeBackpointer(apart, "darwin")).toBe("/work/가게".normalize("NFC"));
+        expect(portableWorktreeBackpointer(apart, "linux")).toBe(apart);
+    });
+
     it("normalizes worktree metadata for host and container portability", () => {
         const repoPath = join(tmpDir, "portable-source");
         initRepo(repoPath);

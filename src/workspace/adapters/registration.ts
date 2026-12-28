@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, captureDirectoryIdentity, captureFileIdentity, type DirectoryIdentity,
-    type FileIdentity, observedRealpath, pathExistsStrict, sameObservedPath,
+    type FileIdentity, observedRealpath, pathExistsStrict, sameObservedPath, spellingOfGit,
 } from "./file-identity.js";
 import {
     captureWorktreeMetadata, normalizeWorktreeMetadataFile, portableWorktreeBackpointer, portableWorktreeGitDirectory,
@@ -182,7 +182,7 @@ export function removeRegisteredWorktree(
             throw new Error(`Worktree registration ownership changed before deletion: ${worktreePath}`);
         }
         assertTargetGeneration();
-        const args = ["worktree", "remove", quarantine.path];
+        const args = ["worktree", "remove", spellingOfGit(quarantine.path)];
         if (force) args.push("--force");
         quarantine.note.change({ state: "deleting" });
         const removed = hostGit(
