@@ -8,8 +8,8 @@ import { join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
-/** An app server that asks these things as soon as somebody follows its conversation. It speaks as much of a WebSocket as that takes. */
-const codex = (asks: object[], says: object[] = []) => `
+/** An app server that asks these things as soon as somebody follows its conversation. `late`: what it says after a turn was asked for, before its answer. It speaks as much of a WebSocket as that takes. */
+const codex = (asks: object[], says: object[] = [], late: object[] = []) => `
 const {createHash} = require("node:crypto");
 if (process.argv[2] !== "app-server") setInterval(() => {},1000);
 else require("node:http").createServer().on("upgrade",(req,socket) => {
@@ -28,6 +28,7 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
             if (!isText) continue;
             const {id,method,params} = JSON.parse(body.toString());
             if (method === "turn/start") require("node:fs").appendFileSync("turns",params.threadId + "\\n");
+            if (method === "turn/start") ${JSON.stringify(late)}.forEach(one => say(one));
             if (id !== undefined && method) say({id,result:method === "thread/read" ? {thread:{id:params.threadId}} : method === "thread/resume" && params.threadId !== "t" ? {thread:{status:{type:"idle"},turns:[]}} : method === "turn/start" ? {turn:{id:"x"}} : answers[method] ?? {}});
             if (method === "thread/resume" && params.threadId === "t") { ${JSON.stringify(asks)}.forEach((ask,i) => say({id:"ask" + i,...ask})); ${JSON.stringify(says)}.forEach(one => say(one)); }
         }
@@ -101,3 +102,26 @@ it("gives a message to the conversation that the user opened last in the termina
     // The user goes on in the first one again.
     expect(await arrivesIn([status("t","idle"),status("other","idle"),status("t","active"),status("t","idle")])).toEqual({turns:"t",told:["other","t"]});
 },90000);
+
+it("still counts as busy when the end of the turn before is told late", async () => {
+    const root = temporaryHome(), program = join(root,"codex.cjs"), asked: boolean[] = []; let isGiven = false;
+    // As Codex 0.180 does: "idle" first, and a moment later that the turn is completed.
+    writeFileSync(program,codex([],[status("t","idle")],[{method:"turn/completed",params:{threadId:"t",turn:{id:"before"}}},status("t","idle")]));
+    const server = createServer((req,res) => {
+        let body = "";
+        req.on("data",(part: Buffer) => { body += part.toString(); }).on("end",() => {
+            if (req.url !== "/link/next") return void res.end("{}");
+            const {busy} = JSON.parse(body) as {busy: boolean};
+            if (isGiven) asked.push(busy);
+            else if (!busy) { isGiven = true; return void res.end(JSON.stringify({op:"prompt",ids:["m"],text:"일"})); }
+            setTimeout(() => { res.end(JSON.stringify({op:"none"})); },100);
+        });
+    }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:"ignore",env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
+    try {
+        await vi.waitFor(() => { expect(asked.length).toBeGreaterThan(2); },{timeout:20000});
+        // Asked as idle, it would get the next message while the turn runs.
+        expect(asked).not.toContain(false);
+    } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+},30000);

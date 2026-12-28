@@ -96,6 +96,8 @@ const ask = async (path,data,signal = AbortSignal.timeout(30_000)) => {
 let thread, turn, busy = false, wake = () => undefined;
 /** How often Codex said that a turn began or ended. An answer that was on its way meanwhile may be older than that. */
 let turns = 0;
+/** CCC begins a turn, and Codex has not answered yet. What Codex says has ended by then is the turn before: it reports that end twice, some moments apart. */
+let starting = false;
 
 async function connect(address, linked) {
     const socket = new WebSocket(address,{headers:{Authorization:"Bearer " + token}}), waiting = new Map(), open = new Map();
@@ -138,14 +140,14 @@ async function connect(address, linked) {
             const before = states.get(threadId) ?? "notLoaded";
             states.set(threadId,status.type);
             if (threadId !== target && status.type !== "notLoaded" && (before === "notLoaded" || before !== "active" && status.type === "active")) turnTo(threadId);
-            if (threadId !== thread) return;
+            if (threadId !== thread || starting && status.type !== "active") return;
             turns++;
             busy = status.type === "active";
             if (!busy) turn = undefined;
             wake();
         },
         "turn/started":({threadId,turn:t}) => { if (threadId === thread) { turns++; busy = true; turn = t.id; } },
-        "turn/completed":({threadId}) => { if (threadId === thread) { turns++; busy = false; turn = undefined; wake(); } },
+        "turn/completed":({threadId,turn:t}) => { if (threadId === thread && !starting && (turn === undefined || turn === t.id)) { turns++; busy = false; turn = undefined; wake(); } },
         "serverRequest/resolved":({requestId}) => { open.get(requestId)?.abort(); },
     };
     /** These say nothing about what the user allows: which step asks, how a screen may draw it, and what else could be answered. */
@@ -220,10 +222,11 @@ async function connect(address, linked) {
             if (order.op === "stop" && turn) await call("turn/interrupt",{threadId:thread,turnId:turn}).catch(() => undefined);
             if (order.op !== "prompt") continue;
             await following;
-            busy = true;
+            busy = starting = true;
             const {ids} = order;
             let unsure = false;
             const entered = await call("turn/start",{threadId:thread,input:[{type:"text",text:order.text,text_elements:[]}]}).then(({turn:t}) => { turn = t.id; return true; },error => { unsure = error.message === "closed"; return false; });
+            starting = false;
             if (!entered) busy = false;
             await ask(entered ? "/link/entered" : "/link/refused",{ids,...(!entered && unsure ? {unsure} : {})}).catch(() => undefined);
         } catch { await pause(500); }
