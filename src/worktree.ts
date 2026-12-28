@@ -21,6 +21,7 @@ import type { WorktreeAdditionPorts } from "./workspace/ports/worktree-addition.
 
 export type { RemoveResult } from "./workspace/domain/removal-result.js";
 export type { WorktreeResult, WorktreeRepoResult } from "./workspace/domain/creation-result.js";
+import { noteCreation, noteMove, quarantinePrefix, type Move, type Note } from "./workspace/adapters/moves.js";
 import { createHash, randomBytes } from "crypto";
 import { devNull, tmpdir } from "os";
 import {
@@ -40,7 +41,6 @@ import {
     symlinkSync,
     lstatSync,
     readlinkSync,
-    linkSync,
     openSync,
     renameSync,
     realpathSync,
@@ -188,16 +188,21 @@ function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
     }
 }
 
-/** Leaves no part of a folder behind when something in it cannot be copied, as nobody could tell later who made that part. */
+/** Gives the copy its name when it is whole, as nobody could tell later who made a part of one. */
 function copyEntry(src: string, dest: string): void {
-    if (!lstatSync(src).isDirectory()) return copyDirRecursive(src, dest);
-    mkdirSync(dest);
-    const identity = capturePathIdentity(dest);
+    const unfinished = join(dirname(dest), unfinishedCopy + basename(dest));
+    if (pathExistsStrict(dest)) throw new Error(`Something is already in this place: ${dest}`);
     try {
-        copyDirRecursive(src, dest);
+        copyDirRecursive(src, unfinished);
+        renameSync(unfinished, dest);
     } catch (error) {
-        try { removePathByQuarantine(dest, identity); } catch { /* The caller sees that it is still there. */ }
+        try { rmSync(unfinished, { recursive: true, force: true }); } catch { /* The caller sees that the workspace is not empty. */ }
         throw error;
+    }
+}
+export function removeUnfinishedCopies(workspacePath: string): void {
+    for (const name of readdirSync(workspacePath)) {
+        if (name.startsWith(unfinishedCopy)) rmSync(join(workspacePath, name), { recursive: true, force: true });
     }
 }
 
@@ -222,7 +227,14 @@ type PreservedContentMerge = {
     // Collected rather than thrown on, because a caller told about one conflict fixes it,
     // re-runs, and is told about the next one: the whole set is what lets them decide once.
     readonly conflicts: string[];
+    // Files are copied here first, so that a killed repair leaves no half of one in the worktree.
+    readonly staging: string;
 };
+
+/** The name of a copy that is not finished. */
+const unfinishedCopy = ".ccc-copying-";
+export const createPreservedContentMerge = (worktreeRoot: string, quarantine: string): PreservedContentMerge =>
+    ({ worktreeRoot, skippedIgnoredDependencyTrees: [], conflicts: [], staging: join(quarantine, unfinishedCopy + "file") });
 
 // A repair that could not merge the preserved content back over the new worktree. The
 // workspace is unchanged when this is raised -- the caller rolls the whole attempt back --
@@ -370,7 +382,10 @@ function mergePreservingContent(src: string, dest: string, merge: PreservedConte
         return;
     }
     if (!pathExistsStrict(dest)) {
-        copyFileSync(src, dest);
+        try {
+            copyFileSync(src, merge.staging);
+            renameSync(merge.staging, dest);
+        } finally { rmSync(merge.staging, { force: true }); }
         return;
     }
     const destination = lstatSync(dest);
@@ -596,11 +611,14 @@ function normalizeWorktreeMetadataFile(
         dirname(metadataFile),
         `.${basename(metadataFile)}.ccc-${randomBytes(16).toString("hex")}.tmp`,
     );
-    const backup = join(
-        dirname(metadataFile),
-        `.${basename(metadataFile)}.ccc-${randomBytes(16).toString("hex")}.backup`,
-    );
     let temporaryIdentity: FileIdentity | null = null;
+    const assertUnchanged = (): void => {
+        assertDirectoryIdentity(dirname(metadataFile), parentIdentity);
+        assertPathIdentity(metadataFile, metadataIdentity);
+        if (!readFileSync(metadataFile).equals(validatedBytes ?? existingContent)) {
+            throw new Error("worktree metadata has other content than before");
+        }
+    };
     try {
         const descriptor = openSync(temporary, "wx", 0o600);
         try {
@@ -611,81 +629,21 @@ function normalizeWorktreeMetadataFile(
             closeSync(descriptor);
         }
         assertFileIdentity(temporary, temporaryIdentity);
-        assertDirectoryIdentity(dirname(metadataFile), parentIdentity);
-        assertPathIdentity(metadataFile, metadataIdentity);
-        renameSync(metadataFile, backup);
-        assertQuarantinedIdentity(backup, metadataIdentity, "entry");
-        if (validatedBytes && !readFileSync(backup).equals(validatedBytes)) {
-            throw new Error("validated worktree metadata changed before quarantine");
-        }
-        assertDirectoryIdentity(dirname(metadataFile), parentIdentity);
-        linkSync(temporary, metadataFile);
-        assertFileIdentity(metadataFile, temporaryIdentity);
-        rmSync(temporary, { force: true });
+        assertUnchanged();
+        // In one step, so that the file is there at every moment, also on a drive without hard links.
+        renameSync(temporary, metadataFile);
         assertDirectoryIdentity(dirname(metadataFile), parentIdentity);
         assertFileIdentity(metadataFile, temporaryIdentity);
         if (!readFileSync(metadataFile).equals(expectedBytes)) {
             throw new Error("normalized worktree metadata changed after installation");
         }
-        assertQuarantinedIdentity(backup, metadataIdentity, "entry");
-        if (validatedBytes && !readFileSync(backup).equals(validatedBytes)) {
-            throw new Error("validated worktree metadata changed after quarantine");
-        }
-        rmSync(backup);
         return {
             identity: { realpath: metadataIdentity.realpath, ...temporaryIdentity },
             content: expectedBytes,
         };
     } catch (error) {
         rmSync(temporary, { force: true });
-        let preservedBackup = false;
-        try {
-            if (pathExistsStrict(backup)) {
-                assertQuarantinedIdentity(backup, metadataIdentity, "entry");
-                if (!pathExistsStrict(metadataFile)) {
-                    linkSync(backup, metadataFile);
-                }
-                if (temporaryIdentity) {
-                    try {
-                        assertFileIdentity(metadataFile, temporaryIdentity);
-                        if (readFileSync(metadataFile).equals(expectedBytes)
-                            && (!validatedBytes || readFileSync(backup).equals(validatedBytes))) {
-                            rmSync(backup);
-                            return {
-                                identity: { realpath: metadataIdentity.realpath, ...temporaryIdentity },
-                                content: expectedBytes,
-                            };
-                        }
-                    } catch {
-                        // The installed path is not the file CCC staged.
-                    }
-                }
-                const restoredIdentity = capturePathIdentity(metadataFile);
-                if (restoredIdentity.dev === metadataIdentity.dev
-                    && restoredIdentity.ino === metadataIdentity.ino) {
-                    rmSync(backup);
-                } else {
-                    preservedBackup = true;
-                }
-            } else if (temporaryIdentity) {
-                assertFileIdentity(metadataFile, temporaryIdentity);
-                if (readFileSync(metadataFile).equals(expectedBytes)) {
-                    return {
-                        identity: { realpath: metadataIdentity.realpath, ...temporaryIdentity },
-                        content: expectedBytes,
-                    };
-                }
-            }
-        } catch {
-            // Preserve the normalization race as the primary diagnostic.
-            preservedBackup = pathExistsStrict(backup);
-        }
-        const preservation = preservedBackup
-            ? `; original preserved at ${backup}`
-            : "";
-        throw new Error(`Worktree metadata changed during normalization: ${metadataFile}${preservation}`, {
-            cause: error,
-        });
+        throw new Error(`Worktree metadata changed during normalization: ${metadataFile}`, { cause: error });
     }
 }
 
@@ -717,26 +675,34 @@ type QuarantineLocation = {
     directory: string;
     directoryIdentity: DirectoryIdentity;
     path: string;
+    /** Lets the next command finish or undo this move if this one is killed. */
+    note: Note;
 };
 
 function createPrivateQuarantine(
     originalPath: string,
     quarantineBase: string,
+    details: Pick<Move, "checkout" | "foreign" | "links"> = {},
 ): QuarantineLocation {
     // The base is the workspace sibling directory, outside the project mount.
     const baseIdentity = captureDirectoryIdentity(quarantineBase);
-    const directory = mkdtempSync(join(quarantineBase, ".ccc-worktree-quarantine-"));
+    const directory = join(quarantineBase, quarantinePrefix + randomBytes(9).toString("hex"));
+    const path = join(directory, basename(originalPath));
+    const moved = lstatSync(originalPath, { bigint: true });
+    const note = noteMove({
+        original: resolve(originalPath), directory: resolve(directory), path: resolve(path),
+        dev: moved.dev.toString(), ino: moved.ino.toString(), ...details,
+    });
+    let made = false;
     try {
+        mkdirSync(directory, { mode: 0o700 });
+        made = true;
         chmodSync(directory, 0o700);
         assertDirectoryIdentity(quarantineBase, baseIdentity);
-        const directoryIdentity = captureDirectoryIdentity(directory);
-        return {
-            directory,
-            directoryIdentity,
-            path: join(directory, basename(originalPath)),
-        };
+        return { directory, directoryIdentity: captureDirectoryIdentity(directory), path, note };
     } catch (error) {
-        rmdirSync(directory);
+        if (made) rmdirSync(directory);
+        note.forget();
         throw error;
     }
 }
@@ -751,6 +717,7 @@ function removePrivateQuarantine(location: QuarantineLocation): void {
     if (pathExistsStrict(location.directory)) {
         throw new Error(`Private worktree quarantine was not removed: ${location.directory}`);
     }
+    location.note.forget();
 }
 
 function rollbackQuarantinedPath(
@@ -778,6 +745,21 @@ function rollbackQuarantinedPath(
     }
     removePrivateQuarantine(location);
     return true;
+}
+
+/** The worktree is gone, but some of its files could not be deleted. The next command for this workspace tries again. */
+export class UndeletableRestError extends Error {
+    constructor(readonly path: string, original: string, cause: unknown) {
+        super(`${terminalSafe(original)} is removed, but some of its files could not be deleted: ${(cause as Error).message}\n`
+            + `They are in ${terminalSafe(path)}\n`
+            + "Close programs that use them, or delete that folder with administrator rights. ccc also tries again the next time you use this workspace.");
+        this.name = "UndeletableRestError";
+    }
+}
+
+export function deleteRest(path: string, original: string): void {
+    try { rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    catch (error) { throw new UndeletableRestError(path, original, error); }
 }
 
 function removeRegisteredWorktree(
@@ -884,7 +866,15 @@ function removeRegisteredWorktree(
     assertSource();
     assertDirectoryIdentity(worktreePath, expectedIdentity);
     assertDirectoryIdentity(dirname(worktreePath), parentIdentity);
-    quarantine = createPrivateQuarantine(worktreePath, quarantineBase);
+    quarantine = createPrivateQuarantine(worktreePath, quarantineBase, {
+        links: {
+            repository: sourceIdentity.commonDirectory.realpath,
+            registration: managementDirectory,
+            gitFile: originalGitFile.content.toString("utf-8"),
+            gitdir: originalGitdir.content.toString("utf-8"),
+            force,
+        },
+    });
     try {
         assertTargetGeneration();
         assertDirectoryIdentity(worktreePath, expectedIdentity);
@@ -932,6 +922,7 @@ function removeRegisteredWorktree(
         assertTargetGeneration();
         const args = ["worktree", "remove", quarantine.path];
         if (force) args.push("--force");
+        quarantine.note.change({ state: "deleting" });
         const removed = spawnSync(
             "git",
             args,
@@ -943,7 +934,10 @@ function removeRegisteredWorktree(
             },
         );
         assertSource();
-        if (removed.error || removed.status !== 0) {
+        if (!pathExistsStrict(managementDirectory) && pathExistsStrict(quarantine.path)) {
+            // Git forgets a worktree even if it could not delete all of it. There is nothing left to go back to.
+            deleteRest(quarantine.path, worktreePath);
+        } else if (removed.error || removed.status !== 0) {
             throw new Error((removed.stderr ?? "").trim() || "git worktree remove failed");
         }
         if (pathExistsStrict(quarantine.path)) {
@@ -954,6 +948,7 @@ function removeRegisteredWorktree(
         }
         removePrivateQuarantine(quarantine);
     } catch (error) {
+        if (error instanceof UndeletableRestError) throw error;
         try {
             if (pathExistsStrict(quarantine.path)) {
                 assertTargetGeneration();
@@ -1029,6 +1024,7 @@ function removeDirectoryByQuarantine(
         if (emptyOnly) {
             rmdirSync(quarantine.path);
         } else {
+            quarantine.note.change({ state: "deleting" });
             rmSync(quarantine.path, { recursive: true, force: true });
         }
         if (pathExistsStrict(quarantine.path)) {
@@ -1072,6 +1068,7 @@ function removePathByQuarantine(
         renameSync(path, quarantine.path);
         assertDirectoryIdentity(quarantine.directory, quarantine.directoryIdentity);
         assertQuarantinedIdentity(quarantine.path, expectedIdentity, "entry");
+        quarantine.note.change({ state: "deleting" });
         rmSync(quarantine.path, { recursive: true, force: true });
         if (pathExistsStrict(quarantine.path)) {
             throw new Error(`Quarantined workspace entry was not removed: ${quarantine.path}`);
@@ -2586,10 +2583,14 @@ const rootWorkspaceRepair = createRootWorkspaceRepair<WorkspaceRepairNativeAutho
         );
         return { ...rootWorkspaceGitObservation(result, diagnostic), oid: (result.stdout ?? "").trim() };
     },
-    temporaryRegistrationPath: (workspacePath, workspaceIdentity, workspaceDigest) => join(
-        dirname(process.platform === "win32" ? workspaceIdentity.realpath : workspacePath),
-        `.ccc-register-${workspaceDigest}-${randomBytes(16).toString("hex")}`,
-    ),
+    temporaryRegistrationPath: (workspacePath, workspaceIdentity, workspaceDigest) => {
+        const temporary = join(
+            dirname(process.platform === "win32" ? workspaceIdentity.realpath : workspacePath),
+            `.ccc-register-${workspaceDigest}-${randomBytes(16).toString("hex")}`,
+        );
+        notedWorkspaces.get(resolve(workspacePath))?.change({ temporary: resolve(temporary) });
+        return temporary;
+    },
     registerTemporaryWorktree: (sourceIdentity, sourceEnvironment, temporaryPath, expectedBranch) => rootWorkspaceGitObservation(spawnSync(
             "git",
             ["worktree", "add", "--no-checkout", temporaryPath, expectedBranch],
@@ -2719,7 +2720,7 @@ export function repairWorkspaceRootOwnership(
         preflightFence?: () => void;
     } = {},
 ): boolean {
-    return handleWorkspaceRootOwnership(
+    return noted("repair", sourcePath, workspacePath, expectedBranch, () => handleWorkspaceRootOwnership(
         workspacePath,
         sourcePath,
         expectedBranch,
@@ -2727,7 +2728,7 @@ export function repairWorkspaceRootOwnership(
         options.reportFailure,
         undefined,
         options.preflightFence,
-    );
+    ));
 }
 
 /**
@@ -3411,7 +3412,7 @@ export function relayNestedRemovalError(
     })}`;
 }
 
-function warnDisplacedWorktreeRegistration(recordedPath: string, quarantine: string): void {
+export function warnDisplacedWorktreeRegistration(recordedPath: string, quarantine: string): void {
     process.stderr.write(
         `[ccc] NOTE: A worktree registration recorded at ${terminalSafe(recordedPath)}\n`
         + "      held this branch, and that path cannot be reached from here. It was moved\n"
@@ -4210,45 +4211,7 @@ function replaceBranchTrackingConfig(
     const commonDirIdentity = captureDirectoryIdentity(commonDir);
     const configPath = join(commonDir, "config");
     const configIdentity = capturePathIdentity(configPath);
-    const lockPath = `${configPath}.lock`;
-    let lockCreated = false;
-    try {
-        assertDirectoryIdentity(commonDir, commonDirIdentity);
-        const lockFd = openSync(lockPath, "wx", 0o600);
-        lockCreated = true;
-        closeSync(lockFd);
-        if (!sameBranchTrackingConfig(
-            readBranchTrackingConfig(repositoryPath, branch, configPath),
-            expected,
-        )) {
-            throw new Error(
-                `Branch '${branch}' tracking configuration changed; preserving it.`,
-            );
-        }
-        copyFileSync(configPath, lockPath);
-        for (const suffix of ["remote", "merge", "rebase"] as const) {
-            const key = `branch.${branch}.${suffix}`;
-            const unset = spawnSync(
-                "git",
-                ["config", "--file", lockPath, "--unset-all", key],
-                { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-            );
-            if (unset.error || (unset.status !== 0 && unset.status !== 5)) {
-                throw new Error(`Failed to clear branch tracking configuration for '${branch}'.`);
-            }
-            for (const value of replacement[suffix]) {
-                const restored = spawnSync(
-                    "git",
-                    ["config", "--file", lockPath, "--add", key, value],
-                    { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-                );
-                if (restored.error || restored.status !== 0) {
-                    throw new Error(
-                        `Failed to restore branch tracking configuration for '${branch}'.`,
-                    );
-                }
-            }
-        }
+    const assertExpected = (): void => {
         assertDirectoryIdentity(commonDir, commonDirIdentity);
         if (!sameBranchTrackingConfig(
             readBranchTrackingConfig(repositoryPath, branch, configPath),
@@ -4258,12 +4221,26 @@ function replaceBranchTrackingConfig(
                 `Branch '${branch}' tracking configuration changed; preserving it.`,
             );
         }
-        beforeCommit();
-        assertPathIdentity(configPath, configIdentity);
-        renameSync(lockPath, configPath);
-        lockCreated = false;
-    } finally {
-        if (lockCreated) unlinkSync(lockPath);
+    };
+    assertExpected();
+    assertPathIdentity(configPath, configIdentity);
+    beforeCommit();
+    // Git takes its own lock for each change. One that this process held would stay for ever if it were killed.
+    const change = (allowed: readonly number[], ...args: string[]): void => {
+        const changed = spawnSync("git", ["config", "--file", configPath, ...args], {
+            cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+        });
+        if (changed.error || !allowed.includes(changed.status ?? -1)) {
+            throw new Error(`Failed to change the tracking configuration of branch '${branch}': ${
+                gitFailureReason(changed.stderr ?? "") ?? changed.error?.message ?? "git gave no reason"}`);
+        }
+    };
+    for (const suffix of ["remote", "merge", "rebase"] as const) {
+        const key = `branch.${branch}.${suffix}`, values = replacement[suffix];
+        if (values.length === expected[suffix].length && values.every((value, index) => value === expected[suffix][index])) continue;
+        // 5: there is none.
+        change([0, 5], "--unset-all", key);
+        for (const value of values) change([0], "--add", key, value);
     }
 }
 
@@ -4924,6 +4901,8 @@ function quarantineMissingWorktreeRegistration(
     worktreePath: string,
     fence: MissingWorktreeRegistrationFence,
     requireMissingDestination = false,
+    /** The working tree whose repair needs its place. */
+    checkout = worktreePath,
 ): QuarantinedMissingWorktreeRegistration {
     const recordedPath = dirname(managementGitdirBackpointer(
         join(fence.managementIdentity.realpath, "gitdir"),
@@ -4956,6 +4935,7 @@ function quarantineMissingWorktreeRegistration(
     const location = createPrivateQuarantine(
         fence.managementIdentity.realpath,
         dirname(dirname(fence.managementIdentity.realpath)),
+        { checkout: resolve(checkout), ...(sameObservedPath(checkout, worktreePath) ? {} : { foreign: true }) },
     );
     let renamed = false;
     try {
@@ -5198,6 +5178,7 @@ function commitQuarantinedMissingWorktreeRegistration(
         registration.fence.managementIdentity,
         "directory",
     );
+    registration.location.note.change({ state: "deleting" });
     removeCapturedDirectoryTree(registration.location.path, registration.tree);
     if (pathExistsStrict(registration.location.path)) {
         throw new Error("Failed to remove quarantined stale worktree registration.");
@@ -5622,33 +5603,12 @@ function prepareWorktreeCreation(
             },
         };
     }
-    destinationGuard?.();
-    const branchArgs = ["branch", "--no-track", branch, sourceOid];
-    const created = spawnSync(
-        "git",
-        branchArgs,
-        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-    );
-    const current = spawnSync(
-        "git",
-        ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
-        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-    );
-    if (created.error || created.status !== 0
-        || current.error || current.status !== 0
-        || (current.stdout ?? "").trim() !== sourceOid) {
+    const undoReservation = (): void => {
         destinationGuard?.();
         assertDirectoryIdentity(worktreePath, destinationIdentity);
-        removeDirectoryByQuarantine(
-            worktreePath,
-            destinationIdentity,
-            quarantineBase,
-            true,
-        );
-        throw new Error(
-            `Branch '${branch}' changed while reserving worktree creation; preserving any existing ref.`,
-        );
-    }
+        removeDirectoryByQuarantine(worktreePath, destinationIdentity, quarantineBase, true);
+    };
+    // The settings go first. A branch without them would pass for one that follows nothing.
     let configAfter = configBefore;
     if (action === "worktree-remote") {
         const autoRebase = spawnSync(
@@ -5667,34 +5627,33 @@ function prepareWorktreeCreation(
                 : [],
         };
         try {
-            replaceBranchTrackingConfig(
-                repositoryPath,
-                branch,
-                configBefore,
-                configAfter,
-            );
+            replaceBranchTrackingConfig(repositoryPath, branch, configBefore, configAfter);
         } catch (error) {
-            destinationGuard?.();
-            assertDirectoryIdentity(worktreePath, destinationIdentity);
-            removeDirectoryByQuarantine(
-                worktreePath,
-                destinationIdentity,
-                quarantineBase,
-                true,
-            );
-            const removed = spawnSync(
-                "git",
-                ["update-ref", "-d", `refs/heads/${branch}`, sourceOid],
-                { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-            );
-            if (removed.error || removed.status !== 0) {
-                throw new Error(
-                    `${(error as Error).message}; failed to roll back newly created branch '${branch}'.`,
-                    { cause: error },
-                );
-            }
+            undoReservation();
             throw error;
         }
+    }
+    destinationGuard?.();
+    const branchArgs = ["branch", "--no-track", branch, sourceOid];
+    const created = spawnSync(
+        "git",
+        branchArgs,
+        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
+    );
+    const current = spawnSync(
+        "git",
+        ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
+        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
+    );
+    if (created.error || created.status !== 0
+        || current.error || current.status !== 0
+        || (current.stdout ?? "").trim() !== sourceOid) {
+        const reason = gitFailureReason(created.stderr ?? "");
+        const problem = `Branch '${branch}' changed while reserving worktree creation; preserving any existing ref.${reason ? ` git said: ${reason}` : ""}`;
+        undoReservation();
+        try { replaceBranchTrackingConfig(repositoryPath, branch, configAfter, configBefore); }
+        catch (error) { throw new Error(`${problem} ${(error as Error).message}`, { cause: error }); }
+        throw new Error(problem);
     }
     return {
         destinationIdentity,
@@ -6024,7 +5983,57 @@ const workspaceCreationDispatch = createWorkspaceCreationDispatch({
  * @throws {Error} If git worktree creation fails (after rollback)
  */
 export function createWorkspace(sourcePath: string, branch: string): WorktreeResult {
-    return workspaceCreationDispatch.createWorkspace(sourcePath, branch);
+    return noted("make", sourcePath, getWorkspacePath(resolve(sourcePath), branch), branch,
+        () => workspaceCreationDispatch.createWorkspace(sourcePath, branch));
+}
+
+const notedWorkspaces = new Map<string, ReturnType<typeof noteCreation>>();
+/** Writes down that a workspace is being made, repaired or removed, so that the next command completes it if this one is killed. */
+function noted<T>(purpose: "make" | "repair" | "remove", sourcePath: string, workspacePath: string, branch: string, work: () => T): T {
+    const workspace = resolve(workspacePath);
+    // A part of something that is noted already, a folder that somebody else made, or nothing to do.
+    if (notedWorkspaces.has(workspace) || (purpose === "make") === pathExistsStrict(workspace)) return work();
+    const note = noteCreation({ purpose, workspace, source: resolve(sourcePath), branch });
+    notedWorkspaces.set(workspace, note);
+    try {
+        const result = work();
+        note.forget();
+        return result;
+    } catch (error) {
+        // What could not be undone is completed by the next command.
+        if (purpose === "remove" || purpose === "make" && !pathExistsStrict(workspace)) note.forget();
+        throw error;
+    } finally { notedWorkspaces.delete(workspace); }
+}
+
+/** Finishes a working tree that Git has registered but not filled. */
+export function checkOutBranch(worktreePath: string): void {
+    const run = (...args: string[]) => spawnSync("git", args, { cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
+    const branch = run("symbolic-ref", "--short", "HEAD");
+    const done = branch.status === 0 ? run("checkout", "--force", branch.stdout.trim()) : branch;
+    if (done.error || done.status !== 0) {
+        throw new Error(`Git could not finish the files of ${terminalSafe(worktreePath)}: ${gitFailureReason(done.stderr ?? "") ?? done.error?.message ?? "it gave no reason"}`);
+    }
+}
+export function committedContent(worktreePath: string, name: string): Buffer | null {
+    const found = spawnSync("git", ["cat-file", "blob", `HEAD:${name}`], { cwd: worktreePath, stdio: ["ignore", "pipe", "pipe"] });
+    return found.status === 0 ? found.stdout : null;
+}
+/** Brings the files of a working tree that was set aside into the new one. `merged` runs before anything is deleted. */
+export function mergeWorktreeBackup(worktreePath: string, backup: string, merge: PreservedContentMerge, merged: () => void): void {
+    for (const name of readdirSync(backup)) {
+        if (name !== ".git") mergePreservingContent(join(backup, name), join(worktreePath, name), merge);
+    }
+    if (merge.conflicts.length > 0) throw new WorktreeContentConflictError(worktreePath, merge.conflicts);
+    if (merge.skippedIgnoredDependencyTrees.length > 0) noticeSkippedDependencyTrees(worktreePath, merge);
+    merged();
+    unlinkCapturedIgnoredDependencyLinks(merge.skippedIgnoredDependencyTrees);
+}
+
+/** Adds what is missing in a workspace whose creation or removal was killed. */
+export function completeWorkspace(sourcePath: string, workspacePath: string, branch: string): void {
+    if (hasGitMetadata(sourcePath)) repairWorkspace(sourcePath, workspacePath, branch);
+    else createMultiRepoWorkspace({ repositoryPath: sourcePath, destinationPath: workspacePath, branch, resume: true });
 }
 
 
@@ -6118,7 +6127,7 @@ const nestedWorkspaceRepair = createNestedWorkspaceRepair<WorkspaceRepairNativeA
  * Returns the list of repos that were repaired.
  */
 export function repairWorkspace(sourcePath: string, wsPath: string, branch: string): WorktreeRepoResult[] {
-    return nestedWorkspaceRepair.repairWorkspace(sourcePath, wsPath, branch);
+    return noted("repair", sourcePath, wsPath, branch, () => nestedWorkspaceRepair.repairWorkspace(sourcePath, wsPath, branch));
 }
 
 // === Docker Mount Helpers ===
@@ -7132,14 +7141,22 @@ export function fixBrokenWorktree(
         removeMergedBackup?: (path: string) => void;
     } = {},
 ): WorktreeRepoResult | null {
-    return withSanitizedGitRepositoryEnvironment(() => fixBrokenWorktreeSanitized(
+    return noted("repair", sourcePath, wsPath, branch, () => withSanitizedGitRepositoryEnvironment(() => fixBrokenWorktreeSanitized(
         sourcePath,
         wsPath,
         repoName,
         branch,
         confirmed,
         cleanupOperations,
-    ));
+    )));
+}
+
+function noticeSkippedDependencyTrees(destPath: string, merge: PreservedContentMerge): void {
+    process.stderr.write(
+        `[ccc] NOTE: Recreated ${terminalSafe(destPath)} without ignored generated dependency trees that may contain platform-specific links.\n`
+        + `      Skipped: ${merge.skippedIgnoredDependencyTrees.map((tree) => terminalSafe(tree.destinationPath)).join(", ")}\n`
+        + "      Run the repository's package-manager install command in the repaired worktree.\n",
+    );
 }
 
 const brokenWorkspaceRepair = createBrokenWorkspaceRepair<WorkspaceRepairNativeAuthority>({
@@ -7186,17 +7203,13 @@ const brokenWorkspaceRepair = createBrokenWorkspaceRepair<WorkspaceRepairNativeA
     mergePreservingContent: (...args) => mergePreservingContent(...args),
     readDirectoryEntries: path => readdirSync(path),
     renameBrokenCheckout: (source, destination) => renameSync(source, destination),
-    createPreservedContentMerge: worktreeRoot => ({ worktreeRoot, skippedIgnoredDependencyTrees: [], conflicts: [] }),
+    startDeleting: quarantine => quarantine.note.change({ state: "deleting" }),
+    keepRegistration: registration => registration.location.note.forget(),
+    createPreservedContentMerge: (worktreeRoot, quarantine) => createPreservedContentMerge(worktreeRoot, quarantine.directory),
     createContentConflictError: (path, merge) => new WorktreeContentConflictError(path, merge.conflicts),
     defaultRemoveMergedBackup: () => (path: string) => rmSync(path, { recursive: true, force: true }),
     unlinkMergeDependencyLinks: merge => unlinkCapturedIgnoredDependencyLinks(merge.skippedIgnoredDependencyTrees),
-    noticeSkippedDependencyTrees: (destPath, preservedContentMerge) => {
-        process.stderr.write(
-            `[ccc] NOTE: Recreated ${terminalSafe(destPath)} without ignored generated dependency trees that may contain platform-specific links.\n`
-            + `      Skipped: ${preservedContentMerge.skippedIgnoredDependencyTrees.map((tree) => terminalSafe(tree.destinationPath)).join(", ")}\n`
-            + "      Run the repository's package-manager install command in the repaired worktree.\n",
-        );
-    },
+    noticeSkippedDependencyTrees,
 });
 
 function fixBrokenWorktreeSanitized(
@@ -7246,7 +7259,8 @@ const workspaceRemovalDispatch = createWorkspaceRemovalDispatch<DirectoryIdentit
  *   - Remaining files are deleted
  */
 export function removeWorkspace(sourcePath: string, branch: string, opts?: { force?: boolean }): RemoveResult {
-    const outcome = workspaceRemovalDispatch.removeWorkspace(sourcePath, branch, opts);
+    const outcome = noted("remove", sourcePath, getWorkspacePath(resolve(sourcePath), branch), branch,
+        () => workspaceRemovalDispatch.removeWorkspace(sourcePath, branch, opts));
     switch (outcome.kind) {
         case "missing":
             throw new Error(`Workspace not found: ${outcome.destinationPath}`);

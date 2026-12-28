@@ -194,10 +194,9 @@ export function createWorkspaceRemoval(ports: WorkspaceCliRemovalPorts) {
         let removalResult: RemoveResult | null = null;
         try {
             const completed = withWorkspaceRemovalLifecycleLock(wsProjectId, force, () => {
-                assertRemovableWorkspace(wsPath, branch, resolvedSource, ports.selectOwnershipAssertion());
-                ports.selectRuntimeReadiness()();
-                ports.publish({ kind: "started", branch });
-                const containerRemovalPlan = prepareWorkspaceContainerRemovalPlan(
+                const state = ports.workspaceState(wsPath);
+                const assertRemovable = () => assertRemovableWorkspace(wsPath, branch, resolvedSource, ports.selectOwnershipAssertion());
+                const planContainers = () => prepareWorkspaceContainerRemovalPlan(
                     wsPath,
                     (path) => listWorkspaceContainerNames(
                         path, ports.selectContainerRuntime(), ports.selectContainerName(),
@@ -205,7 +204,27 @@ export function createWorkspaceRemoval(ports: WorkspaceCliRemovalPorts) {
                     (name, path) => ports.selectManagedIdentity()(name, path),
                     (name) => ports.selectExists()(name),
                 );
-                const result = ports.selectRemoveWorkspace()(resolvedSource, branch, { force });
+                let containerRemovalPlan: WorkspaceContainerRemoval[];
+                if (state === "present") {
+                    assertRemovable();
+                    ports.selectRuntimeReadiness()();
+                    ports.publish({ kind: "started", branch });
+                    containerRemovalPlan = planContainers();
+                } else {
+                    // The folder goes first, so a removal that was stopped can leave only its containers.
+                    try {
+                        ports.selectRuntimeReadiness()();
+                        containerRemovalPlan = planContainers();
+                    } catch (error) {
+                        if (state === "missing") assertRemovable();
+                        throw error;
+                    }
+                    if (state === "missing" && containerRemovalPlan.length === 0) assertRemovable();
+                    ports.publish({ kind: "started", branch });
+                }
+                const result = state === "present"
+                    ? ports.selectRemoveWorkspace()(resolvedSource, branch, { force })
+                    : { removed: [], errors: [] };
                 removalResult = result;
                 const removed = [...result.removed];
                 const errors = [...result.errors];

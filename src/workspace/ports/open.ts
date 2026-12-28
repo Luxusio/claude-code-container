@@ -5,6 +5,8 @@ export interface WorkspaceOpenPorts {
     projectId(path: string): string;
     family<T>(projectId: string, attempt: () => Promise<T>): Promise<T>;
     validateBranch(branch: string): undefined;
+    /** Finishes or undoes what a killed command left. */
+    settle(path: string, cwd: string): Promise<void>;
     exists(cwd: string, branch: string): boolean;
     hasGitMetadata(cwd: string): boolean;
     repairRoot(path: string, cwd: string, branch: string): undefined;

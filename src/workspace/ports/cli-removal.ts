@@ -26,6 +26,8 @@ export type WorkspaceCliOwnershipAssertion = (
 export interface WorkspaceCliRemovalPorts {
     resolveSource(sourcePath: string): string;
     selectWorkspacePath(): (cwd: string, branch: string) => string;
+    /** `finished`: an earlier removal was stopped, and what it left of the folder is gone by now. */
+    workspaceState(workspacePath: string): "present" | "finished" | "missing";
     selectProjectId(): (workspacePath: string) => string;
     selectFamilyLock(): WorkspaceCliFamilyLock;
     selectClaims(): (projectId: string) => string[];

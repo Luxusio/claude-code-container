@@ -38,6 +38,7 @@ import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters
 import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
 import { formatContainerStartupError } from "./container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage } from "./codex-clipboard-image.js";
+import { interrupted } from "./workspace/adapters/moves.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
 import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerConfirmedStopped, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer, getContainerStatus } from "./docker.js";
 import { ensureTools } from "./container-setup.js";
@@ -508,7 +509,16 @@ const workspaceOpenPresentation = createWorkspaceOpenPresentation({
 /** The page changes branches and working copies of the same repositories. */
 const withSourceLocks = async <T>(cwd: string, work: () => Promise<T>) =>
     (await import("./workspace/composition/shared-rules.js")).withSourceLocks(cwd, work);
+/** Finishes or undoes what a killed command left of a workspace, before anything looks at it. */
+async function settleWorkspace(workspacePath: string, sourcePath?: string, removing = false): Promise<boolean> {
+    const workspace = resolve(workspacePath), source = sourcePath === undefined ? undefined : resolve(sourcePath);
+    if (interrupted([workspace, ...source === undefined ? [] : [source]], dirname(workspace)).length === 0) return false;
+    const { settleInterrupted } = await import("./workspace/composition/recovery.js");
+    await settleInterrupted(workspace, message => { console.error(`[ccc] ${message}`); }, source, removing);
+    return true;
+}
 const workspaceOpen = createWorkspaceOpen({
+    settle: async (path, cwd) => { await settleWorkspace(path, cwd); },
     path: (cwd, branch) => getWorkspacePath(cwd, branch),
     projectId: path => getProjectId(path),
     family: (projectId, attempt) => withProjectFamilyLifecycleLockAsync(projectId, attempt),
@@ -674,9 +684,11 @@ async function handleWorktreeRemove(cwd: string, branch: string, force: boolean)
         invokeWorkspaceCliRemoval(receiver.error, receiver, [message]);
         return undefined;
     };
+    let settled = false;
     const removeWith = (remove: typeof removeWorkspace) => workspaceCliRemoval.createWorkspaceRemoval({
         resolveSource: sourcePath => resolve(sourcePath),
         selectWorkspacePath: () => getWorkspacePath,
+        workspaceState: path => existsSync(path) ? "present" : settled ? "finished" : "missing",
         selectProjectId: () => getProjectId,
         // Held around all of this, because the look at the work before it takes a while.
         selectFamilyLock: () => (_projectId, operation) => operation(),
@@ -704,9 +716,11 @@ async function handleWorktreeRemove(cwd: string, branch: string, force: boolean)
     try {
         const { withSharedRemoval } = await import("./workspace/composition/shared-rules.js");
         const workspacePath = getWorkspacePath(resolve(cwd), branch);
-        outcome = await withProjectFamilyLifecycleLockAsync(getProjectId(workspacePath), () =>
-            withSharedRemoval(cwd, workspacePath, force, refusals => removeWith((source, name, options) =>
-                refusals.length > 0 ? { removed: [], errors: refusals } : removeWorkspace(source, name, options))));
+        outcome = await withProjectFamilyLifecycleLockAsync(getProjectId(workspacePath), async () => {
+            settled = await settleWorkspace(workspacePath, cwd, true);
+            return withSharedRemoval(cwd, workspacePath, force, refusals => removeWith((source, name, options) =>
+                refusals.length > 0 ? { removed: [], errors: refusals } : removeWorkspace(source, name, options)));
+        });
     } catch (failure) {
         outcome = { kind: "failed", error: failure, result: null };
     }
@@ -1081,6 +1095,7 @@ export async function main(): Promise<void> {
         const parsed = parseWorktreeArg(worktreeArg);
         if (parsed) {
             if (parsed.branch === null) {
+                await settleWorkspace(cwd);
                 handleWorktreeList(cwd);
                 return;
             }
@@ -1101,6 +1116,8 @@ export async function main(): Promise<void> {
             worktreeWorkspace = true;
             // command stays as cmdArgs[0] (parseArgs already separated @branch)
         }
+    } else if (interrupted([cwd], dirname(cwd)).length > 0) {
+        await withProjectFamilyLifecycleLockAsync(getProjectId(cwd), () => settleWorkspace(cwd));
     }
     worktreeWorkspace ||= isWorktreeWorkspace(cwd);
 

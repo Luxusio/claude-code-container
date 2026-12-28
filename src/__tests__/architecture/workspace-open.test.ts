@@ -20,7 +20,7 @@ function fixture() {
             state.locked = true;
             try { return await attempt(); } finally { state.locked = false; }
         },
-        validateBranch: () => { held(); return undefined; }, exists: () => true, hasGitMetadata: () => true,
+        validateBranch: () => { held(); return undefined; }, settle: async () => { held(); }, exists: () => true, hasGitMetadata: () => true,
         repairRoot: () => { held(); return undefined; }, assertOwner: () => { held(); return undefined; },
         missingRegistration: () => false, registrationPreflight: () => null,
         recoverRegistration: () => { throw new Error("unexpected-registration-recovery"); },

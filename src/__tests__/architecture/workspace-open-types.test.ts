@@ -64,7 +64,7 @@ describe("workspace opening typed consumer", () => {
             path: () => "/source--invalid", projectId: () => "source-family",
             family: async (_projectId, attempt) => { locked = true; try { return await attempt(); } finally { locked = false; } },
             validateBranch: () => { expect(locked).toBe(true); throw original; },
-            exists: unexpected, hasGitMetadata: unexpected, repairRoot: unexpected, assertOwner: unexpected,
+            settle: unexpected, exists: unexpected, hasGitMetadata: unexpected, repairRoot: unexpected, assertOwner: unexpected,
             missingRegistration: () => false, registrationPreflight: unexpected, recoverRegistration: unexpected,
             recoveryError: unexpected, inspectWorkspace: unexpected, assertWorkspace: unexpected, repairNested: unexpected,
             broken: unexpected, repairContent: unexpected, submoduleRepos: unexpected, initSubmodules: unexpected,

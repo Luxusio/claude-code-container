@@ -6,6 +6,7 @@ export function createWorkspaceOpen(ports: WorkspaceOpenPorts) {
         try { ports.validateBranch(branch); }
         catch (error) { return { kind: "refused", reason: "invalid-branch", error }; }
         const path = ports.path(cwd, branch);
+        await ports.settle(path, cwd);
         if (ports.exists(cwd, branch)) {
             if (ports.hasGitMetadata(cwd)) {
                 ports.repairRoot(path, cwd, branch);
