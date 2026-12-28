@@ -11,4 +11,4 @@ const notice: z.ZodType<Notice> = z.object({
     answer:z.object({request:text,choice:text.optional(),text:text.optional()}).optional(),
 });
 /** Private to the OS user. Oldest first. */
-export const noticeStore = () => jsonStore<Notice[]>({file:"inbox/notices.json",version:1,initial:() => [],schema:z.array(notice)});
+export const noticeStore = () => jsonStore<Notice[]>({file:"inbox/notices.json",version:2,initial:() => [],schema:z.array(notice),migrate:content => content});

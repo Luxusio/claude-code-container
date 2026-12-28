@@ -64,7 +64,10 @@ export const parts = {
         await main.locator(".ui-select").click();
         await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Codex"}).click();
         await say();
-        await here.waitFor();
+        await t.on("threadSay",{held:true});
+        await here.click();
+        await main.getByText("대화를 시작하는 중입니다").waitFor();
+        assert.equal(await main.getByText("아직 보내지 않았습니다").count(),0,"nothing is left to choose");
     },
     async "a preparation that has ended is not asked for again with its old id"(t) {
         await begin(t,read([]));

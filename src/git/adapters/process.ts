@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rm, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
 import { hasCopiesAway, insteadOfGit } from "../../process/adapters/git-places.js";
 import { endTree } from "../../process-tree.js";
@@ -92,7 +93,7 @@ export const commands = {
 
     "status":{kind:"question",options:[outside]}, "diff":{kind:"question",options:[...plain,outside]}, "diff-index":{kind:"question",options:[...plain,outside]},
     "diff-tree":{kind:"question",options:plain}, "log":{kind:"question",options:[...plain,unsigned]}, "rev-list":{kind:"question"}, "ls-files":{kind:"question"},
-    "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "write-tree":{kind:"question"},
+    "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "cat-file --filters":{kind:"question"}, "write-tree":{kind:"question"},
     "ls-remote":{kind:"question"},
 
     "config --replace-all":{kind:"note"}, "config --global":{kind:"note"}, "config --unset-all":{kind:"note"}, "config --rename-section":{kind:"note"}, "config --remove-section":{kind:"note"}, "branch --set-upstream-to":{kind:"note"},
@@ -283,8 +284,8 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
             done();
             const said = answer?.read(0), printed = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
             release();
-            // Of a progress line only its last state is worth reading.
-            ok({code,timedOut,cancelled,output:redact(printed).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
+            // Many tools of a hook write colors into a file as well, on Windows most of them. Of a progress line only its last state is worth reading.
+            ok({code,timedOut,cancelled,output:redact(stripVTControlCharacters(printed)).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
         });
     });
 }

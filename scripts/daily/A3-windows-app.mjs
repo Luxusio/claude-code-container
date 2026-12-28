@@ -23,7 +23,7 @@ await task("A3","Windows 앱 설치",async t => {
     /** The X of the window. */
     const close = () => { const r = hands("close","CCC"); assert.equal(r.status,0,r.stdout + r.stderr); };
     /** The console of the test machine lies in front of what a program opens. */
-    const front = (window = "CCC") => { const r = hands("front",window); assert.equal(r.status,0,r.stdout + r.stderr); };
+    const front = async (window = "CCC") => { const began = Date.now(); await until(() => hands("front",window).status === 0,"a window of " + window,60000).catch(error => { look("no-window"); console.log(t.running().map(p => p.pid + " " + p.command).join("\n")); throw error; }); console.log(`   ${window} in front after ${Date.now() - began} ms`); };
     /** As a double click: the program belongs to nobody and shows its window. */
     const start = (file, ...args) => { const child = spawn(file,args,{env:t.env,cwd:t.home,detached:true,stdio:"ignore"}); child.unref(); started.push(child.pid); return child; };
     const opened = () => until(() => t.server() && alive(t.server().identity.pid),"the server",60000);
@@ -90,7 +90,7 @@ await task("A3","Windows 앱 설치",async t => {
             const {page,leave} = await app();
             // CCC opens where the user was, and the window takes the input because the one before is gone.
             await page.locator(".xterm-screen").first().waitFor();
-            front();
+            await front();
             await until(() => page.locator('[data-action="claim"]').isVisible().then(shown => !shown),"the window takes the input by itself",10000);
             await page.locator(".xterm-screen").first().click();
             await page.keyboard.type("echo %KEPT%-" + word);
@@ -103,7 +103,7 @@ await task("A3","Windows 앱 설치",async t => {
             // The Start menu starts the shortcut.
             execFileSync("powershell.exe",["-NoProfile","-Command",`Start-Process -FilePath '${link.replaceAll("'","''")}'`],{env:t.env,windowsHide:true});
             await delay(4000);
-            front();
+            await front();
             await delay(5000);
             assert.match(look("start-menu"),/\{CCC\}/);
             close();
@@ -115,7 +115,7 @@ await task("A3","Windows 앱 설치",async t => {
             writeFileSync(join(root,"app","earlier.txt"),"a file of the version before");
             start(setup);
             await delay(4000);
-            front("^CCC (?:Setup|설치)");
+            await front("^CCC (?:Setup|설치)");
             install();
             await delay(4000);
             look("update-question");
@@ -136,7 +136,7 @@ await task("A3","Windows 앱 설치",async t => {
         await t.step("the removal asks about the session, removes the app and leaves the data of the user",async () => {
             start(join(root,"app","uninstall.exe"));
             await delay(4000);
-            front("^CCC (?:Uninstall|제거)");
+            await front("^CCC (?:Uninstall|제거)");
             look("removal");
             press("CCC","제거|Uninstall",30);
             await delay(4000);

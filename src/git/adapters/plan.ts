@@ -4,9 +4,10 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { WorkingCopies } from "../../repository/application/working-copies.js";
 import type { FileChange, Operation, Outcome, Preview, Request, Worktree } from "../domain/model.js";
 import { names } from "./files.js";
+import { commandsOf, type Later } from "./hooks.js";
 import type { Args } from "./process.js";
-import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
-import { commandsId, temporaryPlace, trust, type Setting } from "./settings.js";
+import { operation, shownHooks, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
+import { commandsId, notAllowed, temporaryPlace, trust, type Setting } from "./settings.js";
 import { maybe, read, text, write, type Trusted, type WriteOptions, type Written } from "./run.js";
 
 /** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`.
@@ -37,6 +38,17 @@ export const refusal = (ids: Preview["ids"], facts: Preview["facts"], {blocked}:
 /** What is only in the way until the user has allowed these commands or links of the repository `common`. */
 export const asking = (common: string, settings: Setting[], commands: string[], message: string, facts: Preview["facts"] = {}): Plan =>
     ({preview:{ids:{},facts,warnings:[],blocked:{code:"untrusted",message},untrusted:{id:commandsId(settings),commands}},allow:() => trust(common,settings)});
+/**
+ * A plan for a change that writes hooks or files next to them, and then has Git start some of them. The user reads their content before it begins,
+ * and `run` gets the repository that knows them. `ahead`: what is there after each part of the change (hooks-ahead.ts).
+ */
+export function withHooks(repo: Trusted<Repository>, ahead: (Later | undefined)[], found: Plan, run: (repo: Trusted<Repository>) => Promise<Outcome>): Plan {
+    const later = ahead.filter(next => next !== undefined);
+    if (found.preview.blocked || !later.length) return found;
+    const all = new Map(later.flatMap(({hooks}) => commandsOf(hooks)).map(command => [command[0] + "\0" + command[2],command])), asks = notAllowed(repo.commonDir,[...all.values()]);
+    if (asks.length) return asking(repo.commonDir,asks,shownHooks(asks),"가져올 커밋이 이 저장소의 훅을 바꿉니다. 훅은 이 컴퓨터에서 실행되니 바뀔 내용을 먼저 확인하고 허용하세요. 그 전에는 시작하지 않습니다.",found.preview.facts);
+    return {preview:found.preview,run:() => run({...repo,hooks:{...repo.hooks,later}})};
+}
 /** The same reason, found only when the plan was carried out. */
 export const late = ({blocked}: {blocked: NonNullable<Preview["blocked"]>}) => new ServerError(blocked.code,blocked.message);
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});

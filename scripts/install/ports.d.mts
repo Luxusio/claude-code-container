@@ -10,13 +10,15 @@ export type InstallerEvent =
     | { kind: "unix-launcher-alias-updated" | "unix-launcher-shadowed"; path: string; target: string }
     | { kind: "runtime-selected"; runtime: InstallerRuntime }
     | { kind: "image-current"; hash: string }
+    | { kind: "image-kept" }
+    | { kind: "releases-in-use"; path: string }
     | { kind: "image-rebuilding"; runtime: InstallerRuntime; previousHash: string | null; hash: string }
     | { kind: "image-build-failed"; runtime: InstallerRuntime; cause: unknown }
     | { kind: "path-directory-missing"; installDir: string }
     | { kind: "path-read-failed" | "path-write-failed"; installDir: string; cause: unknown }
     | { kind: "path-too-long"; installDir: string; length: number; limit: number }
     | { kind: "installed" | "removed"; path: string }
-    | { kind: "permission-denied"; operation: "install" | "uninstall" }
+    | { kind: "permission-denied"; operation: "install" | "uninstall"; directory: string; skipImage?: boolean }
     | { kind: "image-skipped"; reason: string };
 export interface InstallerPorts {
     platform(): "windows" | "unix";
@@ -28,6 +30,7 @@ export interface InstallerPorts {
     contentHash(files: readonly string[], directories: readonly string[]): string;
     runtimeAvailable(runtime: InstallerRuntime): boolean;
     imageLabel(runtime: InstallerRuntime, label: "content.hash" | "dockerfile.hash"): string | null;
+    imageExists(runtime: InstallerRuntime): boolean;
     buildContainer(runtime: InstallerRuntime, hash: string, includeGithubSecret: boolean): InstallerBuildResult;
     resolvePath(path: string): string;
     joinPath(...parts: string[]): string;
@@ -60,7 +63,15 @@ export interface InstallerPorts {
     /** Gives the npm links back that were turned to the installed launcher. `target` is null where npm has no CCC any more and the link was removed. */
     restoreUnixLauncherAliases(targetBin: string): readonly { path: string; target: string | null }[];
     publishUnixLauncherAlias(alias: UnixLauncherAlias, targetBin: string): undefined;
-    writeWindowsLauncher(path: string): undefined;
+    /** Puts a folder in its place. On Windows a virus scanner may hold one of its files for a moment. */
+    publishDirectory(source: string, destination: string): undefined;
+    windowsReleaseName(sourceRoot: string, names: readonly string[]): string;
+    /** The release that the command starts now. */
+    currentWindowsRelease(installDirectory: string): string | null;
+    /** The one step that changes the version: from now on the command starts this program. Running ones keep theirs. */
+    writeWindowsLauncher(path: string, entry: string): undefined;
+    /** Programs that the command started, or whose command line names a release. `null` if that cannot be told. */
+    windowsUsers(): readonly { command: string; started: number }[] | null;
     readUserPath(): string;
     writeUserPath(value: string): undefined;
     present(event: InstallerEvent): undefined;

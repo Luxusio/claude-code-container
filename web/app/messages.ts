@@ -126,7 +126,7 @@ Object.assign(common,{
     "file-outside":"이 폴더 안의 파일을 선택하세요.",
     "file-refused":"여기서 열 수 없는 파일입니다. 폴더를 열어 다른 프로그램으로 여세요.",
     "file-large":"2 MB 이하의 텍스트 파일만 편집할 수 있습니다. 더 큰 파일은 다른 편집기에서 여세요.",
-    "file-binary":"UTF-8 텍스트 파일만 편집할 수 있습니다. 이 파일은 다른 프로그램에서 여세요.",
+    "file-binary":"글자만 있는 파일(UTF-8)만 여기서 편집할 수 있습니다. 문서, 표, 사진은 그 파일을 만든 프로그램에서 여세요.",
     "image-type":"이 형식의 이미지는 붙여넣을 수 없습니다. PNG, JPEG, GIF, WebP로 바꿔 붙여넣으세요.",
     "image-large":"이미지가 너무 큽니다. 20 MB 이하로 줄여 붙여넣으세요.",
     "request-large":"요청이 너무 큽니다. 한 번에 20 MB까지 보낼 수 있으니 나눠서 보내세요.",
@@ -138,7 +138,7 @@ Object.assign(common,{
     "attachment-undelivered":"파일을 컨테이너로 복사하지 못했습니다. 컨테이너가 꺼져 있으면 세션을 다시 시작한 뒤 파일을 다시 보내세요.",
     "image-undelivered":"이미지를 컨테이너로 복사하지 못했습니다. 컨테이너가 꺼져 있으면 세션을 다시 시작한 뒤 이미지를 다시 붙여넣으세요.",
 });
-titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-","계정을 사용할 수 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],
+titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-","계정을 사용할 수 없습니다"],["git-missing","Git이 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],
     ["remote-","원격 저장소에 연결하지 못했습니다"],
     ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","서버를 확인하지 못했습니다"],["push-","Push하지 못했습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크에 저장하지 못했습니다"],["runtime-missing","필요한 도구가 없습니다"],["state-unreadable","저장한 상태를 읽지 못했습니다"],["not-responding","CCC 서버가 응답하지 않습니다"],
     ["terminals-exhausted","터미널을 더 열 수 없습니다"],["archive-refused","보관하지 못했습니다"],["folder-not-shown","폴더를 열지 못했습니다"],["attachment-","파일을 전달하지 못했습니다"],["image-undelivered","이미지를 전달하지 못했습니다"],

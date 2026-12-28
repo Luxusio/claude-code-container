@@ -215,7 +215,7 @@ export class Folder {
         if (own && !this.working.has(checkout)) this.own.delete(checkout);
         if (!here() || !this.visible) return;
         clearTimeout(this.timer);
-        this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 15)));
+        this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 8)));
     }
     /** The state of now, also while the panel is hidden and reads nothing for itself. */
     now() { return this.app.request<Status>("gitStatus",{project:this.scope.project,checkout:this.checkout}); }
@@ -232,12 +232,12 @@ export class Folder {
             truncated:isPartial(next),operation:next.operation?.kind});
         return this.host.status(before,this.own.has(this.checkout));
     }
-    /** Changed files by what happened to them, each file once. */
+    /** Changed files by what happened to them, each file once. `more`: there are others that the list leaves out. */
     get kinds() {
         const signs = new Map<string,"edited" | "added" | "removed">();
         for (const {path,code} of this.status?.changes ?? []) signs.set(path,code === "D" ? "removed" : code === "A" || code === "?" ? "added" : signs.get(path) ?? "edited");
         const all = [...signs.values()], count = (sign: string) => all.filter(s => s === sign).length;
-        return {edited:count("edited"),added:count("added"),removed:count("removed")};
+        return {edited:count("edited"),added:count("added"),removed:count("removed"),more:!!this.status && isPartial(this.status)};
     }
     /** Number of changed files. A file can be staged and changed again. */
     get changes() { return new Set(this.status?.changes.map(r => r.path)).size; }

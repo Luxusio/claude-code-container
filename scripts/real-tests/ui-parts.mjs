@@ -100,6 +100,13 @@ try {
     await part("dialog").getByRole("button",{name:"확인"}).click();
     assert.equal(await dialog.count(),1,"a double click opens it and leaves it open");
     await page.keyboard.press("Escape"); await closed();
+    // The first half of this double click closes the question, the second one would press what stands behind it.
+    await part("dialog").getByRole("button",{name:"확인"}).click(); await dialog.waitFor(); await settle();
+    await page.evaluate(() => { window.behind = []; for (const name of ["mousedown","click","dblclick"]) document.body.addEventListener(name,e => { if (!e.target.closest("dialog")) window.behind.push(name); }); });
+    await dialog.getByRole("button",{name:"취소"}).dblclick(); await closed();
+    assert.deepEqual(await page.evaluate(() => window.behind),[],"nothing behind a closed dialog gets the rest of a double click");
+    await opener.click(); await dialog.waitFor(); await page.keyboard.press("Escape"); await closed();
+    assert.deepEqual(await page.evaluate(() => window.behind),["mousedown","click"],"the next press counts");
     pass("a click beside a dialog closes it, and nothing typed is lost");
 
     // Long names, paths and commands stay inside, whatever the width of the window.
@@ -223,6 +230,11 @@ try {
     assert.equal(await shownTip.count(),0,"words that stand there are not repeated");
     await part("tip").locator(".gallery-narrow").hover(); await shownTip.waitFor(); await page.mouse.move(0,0); await shownTip.waitFor({state:"hidden"});
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[title]")].map(e => e.outerHTML.slice(0,80))),[],"no box of the browser");
+    await part("menu").getByRole("button").first().click(); await page.locator(".ui-menu:popover-open").waitFor();
+    // As for a line that was drawn anew under the pointer.
+    await part("tip").getByRole("button").dispatchEvent("pointerover",{pointerType:"mouse",bubbles:true}); await page.waitForTimeout(700);
+    assert.deepEqual([await shownTip.isVisible(),await page.locator(".ui-menu:popover-open").count()],[false,1],"no tip lies over an open menu");
+    await page.keyboard.press("Escape");
     pass("a tip adds what is not in sight, and nothing else");
 
     await part("tabs").getByRole("tab",{name:"변경"}).focus(); await page.keyboard.press("ArrowRight");

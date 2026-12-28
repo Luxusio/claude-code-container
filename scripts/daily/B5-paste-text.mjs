@@ -51,7 +51,7 @@ await task("B5","글 붙여넣기",async t => {
     for (const tool of ["claude","codex"]) await t.step(tool + " in an ordinary terminal takes the texts",async () => {
         const own = t.terminal(project,{cols:140});
         own.enter(tool);
-        await own.sees(tool === "claude" ? "❯" : "›",40000);
+        await own.sees(tool === "claude" ? /❯|^\s*> /m : "›",40000);
         await delay(2000);
         // Claude offers its auto mode first.
         if (own.screen().includes("esc to decline")) { own.type("\x1b"); await delay(1000); }
@@ -136,7 +136,7 @@ await task("B5","글 붙여넣기",async t => {
         });
     }
 
-    await t.step("shell: a session is ready",async () => { await t.session(page,"가게 shop","shell"); await screen.click(); await delay(1500); });
+    await t.step("shell: a session is ready",async () => { await t.session(page,"가게 shop","shell"); await delay(1500); await screen.click(); });
     const line = async text => { await page.keyboard.type(text); await page.keyboard.press("Enter"); };
     for (const [name,value] of Object.entries({...samples,...long})) await t.also(`shell, program: ${name}`,async () => {
         const to = join(t.home,"got.txt");
@@ -152,7 +152,9 @@ await task("B5","글 붙여넣기",async t => {
         await until(async () => !(await t.screen(page)).includes("taken"),"an empty screen");
         same(bytes,"\x1b[200~" + plain(value.text).replaceAll("\n","\r") + "\x1b[201~");
     });
-    await t.also("shell: a pasted command waits for Enter",async () => {
+    // cmd.exe knows no pasted text: it runs every whole line, in every terminal of Windows.
+    if (t.windows) t.skip("shell: a pasted command waits for Enter","cmd.exe runs each whole line that is pasted");
+    else await t.also("shell: a pasted command waits for Enter",async () => {
         const ran = join(project,"ran.txt");
         await paste({text:"echo 하나 > ran.txt\r\n"},terminalKey);
         await delay(1000);
@@ -195,6 +197,8 @@ await task("B5","글 붙여넣기",async t => {
             assert.equal(t.git(project,"rev-parse","HEAD"),before,"it was committed by itself");
             await panel.getByRole("button",{name:"변경 저장",exact:true}).click();
             await until(() => t.git(project,"rev-parse","HEAD") !== before,"the commit: " + name,10000);
+            // Until the panel knows of it, the box still belongs to this commit and goes away with it.
+            await panel.getByText("작업 중인 변경 없음").waitFor({timeout:10000});
             // Git itself makes one empty line of several, and CCC takes away the space around it.
             same(t.git(project,"log","-1","--format=%B"),plain(value.text).trim().replace(/\n{3,}/g,"\n\n"),name);
         }

@@ -46,7 +46,8 @@ beforeEach(() => {
 afterEach(() => {
     for (const feature of features.splice(0)) void feature.stop?.();
     vi.unstubAllEnvs();
-    rmSync(home,{recursive:true,force:true});
+    // A feature that was stopped can still write its last file.
+    rmSync(home,{recursive:true,force:true,maxRetries:10,retryDelay:100});
 });
 const container = (value: object) => writeFileSync(join(home,"container.json"),JSON.stringify(value));
 const git = (cwd: string, ...args: string[]) => execFileSync("git",args,{cwd,timeout:commandLimit,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();

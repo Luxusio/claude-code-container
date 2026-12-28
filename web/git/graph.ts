@@ -55,8 +55,8 @@ export interface GraphHost {
     menu(row: GraphRow, at: HTMLElement): void;
     /** The names beside a commit, `most` of them. */
     labels(refs: GraphRow["refs"], most: number): Node[];
-    /** Changed files of the folder. */
-    changes(): {edited: number; added: number; removed: number};
+    /** Changed files of the folder. `more`: at least so many. */
+    changes(): {edited: number; added: number; removed: number; more: boolean};
     /** The uncommitted changes are shown beside the history. */
     working(): boolean;
     attempt: Git["attempt"];
@@ -282,12 +282,12 @@ export class GraphView {
         const width = Math.min(Math.max(1,this.lanes) * wide + 7,Math.max(60,this.body.clientWidth * 0.3)), data = this.get(i - 1);
         const space = h("span",{class:"lanes"});
         space.style.width = width + "px";
-        const {edited,added,removed} = this.host.changes(), changes = edited + added + removed;
+        const {edited,added,removed,more:isMore} = this.host.changes(), changes = edited + added + removed;
         if (i === 0) {
             if (changes) space.append(work(this.list.height,width,this.work !== undefined));
-            const count = (sign: string, name: string, n: number) => n > 0 && h("span",{class:"git-sign",data:{sign},tip:`${name} ${n}개`},icon(sign),String(n));
+            const atLeast = isMore ? "+" : "", count = (sign: string, name: string, n: number) => n > 0 && h("span",{class:"git-sign",data:{sign},tip:`${name} ${n}${atLeast}개`},icon(sign),n + atLeast);
             return h("div",{class:"changes",attrs:{role:"option","aria-selected":String(!this.selected && this.host.working())},onclick:() => this.choose(0)},h("span",{class:"labels"}),
-                space,h("span",{class:"subject"},changes ? `작업 중인 변경 ${changes}개` : "작업 중인 변경 없음"),
+                space,h("span",{class:"subject"},changes ? `작업 중인 변경 ${changes}${atLeast}개` : "작업 중인 변경 없음"),
                 count("edit","수정한 파일",edited),count("plus","새 파일",added),count("minus","삭제한 파일",removed));
         }
         if (!data) return h("div",{attrs:{role:"option","aria-selected":"false"}},skeleton("rows",1));

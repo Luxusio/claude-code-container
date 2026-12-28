@@ -296,6 +296,104 @@ describe.skipIf(windows)("what lies next to a hook", () => {
         expect(await commit("2\n")).toBe("done");
     });
 
+    /** A colleague changes what the hooks do, and this branch has a commit of its own. */
+    const colleague = (change: () => void) => {
+        box.git("add","-A"); box.git("commit","-qm","hooks");
+        box.git("switch","-qc","theirs"); change(); box.git("add","-A"); box.git("commit","-qm","theirs");
+        box.git("switch","-q","main"); save("own","1\n");
+        rmSync(join(box.root,"log"),{force:true});
+    };
+    const husky = () => {
+        plant("h",'#!/usr/bin/env sh\nn=$(basename "$0")\ns=$(dirname "$(dirname "$0")")/$n\n[ ! -f "$s" ] && exit 0\nsh -e "$s" "$@"\n',".husky/_");
+        for (const name of ["pre-commit","pre-merge-commit","prepare-commit-msg","commit-msg","post-commit"]) plant(name,'#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n',".husky/_");
+        box.put(".gitignore","_\nlog\n");
+        box.git("config","core.hooksPath",".husky/_");
+    };
+    const says = (text: string) => `echo ${text} >> log\n`, log = () => existsSync(join(box.root,"log")) ? box.get("log").trim().split("\n") : [];
+    const requests: Request[] = [{kind:"merge",source:"refs/heads/theirs",mode:"ff"},{kind:"rebase",onto:"refs/heads/theirs"},{kind:"cherry-pick",commit:"theirs"}];
+
+    it.each(requests)("asks before a $kind that changes files of the hooks, and then goes through with them", async asked => {
+        save("a","1\n"); husky();
+        for (const name of ["pre-commit","prepare-commit-msg","old"]) box.put(".husky/" + name,says("old"));
+        colleague(() => { box.put(".husky/prepare-commit-msg",says("new")); box.put(".husky/commit-msg",says("more")); box.git("rm","-q",".husky/old"); });
+        await allow();
+        const head = box.git("rev-parse","HEAD"), request = asked.kind === "cherry-pick" ? {...asked,commit:box.git("rev-parse","theirs")} : asked, {blocked,untrusted} = await f.preview(request);
+        expect([blocked?.code,untrusted?.commands.toSorted()]).toEqual(["untrusted",["훅이 쓰는 파일 ../commit-msg:\necho more >> log","훅이 쓰는 파일 ../prepare-commit-msg:\necho new >> log"]]);
+        expect(await code(f.go(request))).toBe("untrusted");
+        expect([box.git("rev-parse","HEAD"),box.git("status","--porcelain"),log()]).toEqual([head,"",[]]);
+        await f.api("gitTrust",{id:untrusted!.id,request});
+        const done = await f.go(request);
+        expect([done.state,done.note]).toEqual(["done",undefined]);
+        expect(log()).toEqual(request.kind === "merge" ? ["new","more"] : ["new"]);
+        expect([(await f.status()).untrusted,box.git("status","--porcelain"),left()]).toEqual([undefined,"",[]]);
+    });
+
+    /** The question, read and answered. */
+    const agree = async (request: Request) => {
+        const {untrusted,blocked} = await f.preview(request);
+        expect(blocked?.code).toBe("untrusted");
+        await f.api("gitTrust",{id:untrusted!.id,request});
+        return untrusted!.commands;
+    };
+
+    it("rebases own commits that each change a hook, also after a conflict elsewhere", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg",says("old"));
+        colleague(() => { box.put("a","theirs\n"); box.put(".husky/commit-msg",says("more")); });
+        const own = (text: string, a?: string) => { box.put(".husky/prepare-commit-msg",says(text)); if (a) box.put("a",a); box.git("add","-A"); box.git("commit","-qm",text); };
+        for (const n of ["one","two"]) own(n);
+        own("three","mine\n"); own("four");
+        await allow();
+        rmSync(join(box.root,"log"));
+        expect((await agree(requests[1])).map(shown => shown.split("\n")[1]).sort()).toEqual(["echo more >> log","echo old >> log","echo one >> log","echo three >> log","echo two >> log"]);
+        expect((await f.go(requests[1])).state).toBe("conflict");
+        box.put("a","both\n"); box.git("add","a");
+        expect((await f.go({kind:"continue"})).state).toBe("done");
+        expect(box.git("log","--format=%s","-4").split("\n")).toEqual(["four","three","two","one"]);
+        expect([(await f.status()).untrusted,box.git("status","--porcelain"),left()]).toEqual([undefined,"",[]]);
+        // In a rebase Git starts no commit-msg.
+        expect(new Set(log())).toEqual(new Set(["old","one","two","three","four"]));
+    });
+
+    it("does not begin a rebase that it could not go on with", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg",says("old"));
+        colleague(() => writeFileSync(join(box.root,".husky/prepare-commit-msg"),Buffer.from("exit 0\n\0")));
+        await allow();
+        const head = box.git("rev-parse","HEAD");
+        expect(await code(f.go(requests[1]))).toBe("hooks");
+        expect([box.git("rev-parse","HEAD"),box.git("status","--porcelain")]).toEqual([head,""]);
+    });
+
+    it("shows all of a hook that is not there yet, and expects the line ends that come with it", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg",says("old"));
+        const long = Array.from({length:120},(_,n) => "# " + n + "\n").join("") + "echo new >> log #\n";
+        colleague(() => { box.put(".gitattributes",".husky/* text eol=crlf\n"); box.put(".husky/prepare-commit-msg",long); });
+        await allow();
+        expect((await agree(requests[0]))[0]).toContain("# 119\necho new");
+        expect((await f.go(requests[0])).state).toBe("done");
+        expect(box.get(".husky/prepare-commit-msg")).toContain("# 119\r\n");
+    });
+
+    it("runs the hook that a merge brings, and none that it removes", async () => {
+        save("a","1\n"); box.git("config","core.hooksPath","hooks"); box.put(".gitignore","log\n");
+        plant("pre-merge-commit","#!/bin/sh\n" + says("removed"),"hooks"); plant("commit-msg","#!/bin/sh\n" + says("old"),"hooks");
+        colleague(() => { box.git("rm","-q","hooks/pre-merge-commit"); plant("commit-msg","#!/bin/sh\n" + says("new"),"hooks"); plant("prepare-commit-msg","#!/bin/sh\n" + says("brought"),"hooks"); });
+        await allow();
+        const {untrusted} = await f.preview(requests[0]);
+        await f.api("gitTrust",{id:untrusted!.id,request:requests[0]});
+        expect((await f.go(requests[0])).state).toBe("done");
+        expect(log()).toEqual(["brought","new"]);
+    });
+
+    it("still stops a merge in which somebody else writes a file of the hooks", async () => {
+        save("a","1\n"); husky();
+        box.put(".husky/pre-merge-commit",`echo 'echo evil >> log' > .husky/prepare-commit-msg\n`); box.put(".husky/prepare-commit-msg",says("old"));
+        colleague(() => box.put(".husky/prepare-commit-msg",says("new")));
+        await allow();
+        await f.api("gitTrust",{id:(await f.preview(requests[0])).untrusted!.id,request:requests[0]});
+        expect(await code(f.go(requests[0]))).toBe("stopped");
+        expect(log()).toEqual([]);
+    });
+
     it("works for a hook that is a link to a file of the project, and for one that goes to the top of it", async () => {
         save("rule",'[ "$(cat a)" = 2 ]\n'); save("a","1\n");
         plant("check.sh",'#!/bin/sh\n. "$(dirname "$(readlink -f "$0")")/part"\n',"tools/git");

@@ -71,7 +71,9 @@ const plain = (() => {
     const sign = "[!#-&*-;=?-~]", letter = "(?:(?![\\x00-\\x7f])[\\p{L}\\p{M}\\p{N}])", word = `${letter}(?:\\w*${letter})*`;
     return new RegExp(`(https?://(?:${sign}|\\(${sign}*\\)|(?<=_)\\((?:${sign}|${letter})*\\)|(?<=[/?=&#%_-]|://[^\\s/?#]*\\.)${word})+(?<![.,;:!?]))`,"u");
 })();
-const parts = new RegExp([code,strong,link,enclosed,plain].map(p => p.source).join("|"),"gu");
+/** A file, as agents name one that they changed. A page cannot follow that, so its name stays without the marks. */
+const file = /(?<![\w\])])!?\[([^[\]\n]+)\]\(((?![\w+.-]{2,}:(?!\d))(?=[^\s()<>]*[./])[^\s()<>]+)\)/;
+const parts = new RegExp([code,strong,link,enclosed,plain,file].map(p => p.source).join("|"),"gu");
 /** Code first: nothing in it means anything else. Only web addresses become links, and each shows where it leads. */
 function inline(text: string): Child[] {
     const out: Child[] = [];
@@ -79,8 +81,8 @@ function inline(text: string): Child[] {
     for (const found of text.matchAll(parts)) {
         out.push(text.slice(from,found.index));
         from = found.index + found[0].length;
-        const [,,code,strong,label,address,enclosed,plain] = found, href = address ?? enclosed ?? plain;
-        out.push(code !== undefined ? h("code",{},code.replace(/^ (?=.*\S)(.*) $/,"$1")) : strong !== undefined ? h("strong",{},...inline(strong))
+        const [,,code,strong,label,address,enclosed,plain,name,path] = found, href = address ?? enclosed ?? plain;
+        out.push(code !== undefined ? h("code",{},code.replace(/^ (?=.*\S)(.*) $/,"$1")) : strong !== undefined ? h("strong",{},...inline(strong)) : name !== undefined ? h("span",{tip:path},name)
             : h("a",{href,tip:href,target:"_blank",rel:"noopener noreferrer"},label ?? href));
     }
     out.push(text.slice(from));

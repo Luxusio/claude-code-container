@@ -27,8 +27,9 @@ export function createContainerRuntimeSelector(
         if (ports.isRuntimeAvailable("podman")) return "podman";
         if (ports.isRuntimeAvailable("docker")) return "docker";
 
-        throw new ContainerEngineUnavailableError(
-            "No container runtime found. Install podman or docker and ensure the CLI is on PATH.",
-        );
+        const broken = ports.describeBroken?.();
+        throw new ContainerEngineUnavailableError("No container runtime found" + (broken
+            ? ` that runs. ${broken.runtime} is installed but failed (${broken.said}). Check it with: ${broken.runtime} --version. If that fails as well, install it again.`
+            : ". Install podman or docker and ensure the CLI is on PATH."));
     };
 }

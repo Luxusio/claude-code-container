@@ -6361,6 +6361,145 @@
     "type": "object"
    },
    "type": "array"
+  },
+  "2": {
+   "items": {
+    "properties": {
+     "about": {
+      "properties": {
+       "automation": {
+        "type": "string"
+       },
+       "run": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "answer": {
+      "properties": {
+       "choice": {
+        "type": "string"
+       },
+       "request": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "request"
+      ],
+      "type": "object"
+     },
+     "at": {
+      "type": "number"
+     },
+     "choices": {
+      "items": {
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "label"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "id": {
+      "type": "string"
+     },
+     "key": {
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "question",
+       "approval",
+       "conflict",
+       "limit",
+       "completed",
+       "failed",
+       "unknown"
+      ],
+      "type": "string"
+     },
+     "origin": {
+      "type": "string"
+     },
+     "project": {
+      "type": "string"
+     },
+     "read": {
+      "type": "boolean"
+     },
+     "reply": {
+      "type": "boolean"
+     },
+     "revision": {
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991,
+      "type": "integer"
+     },
+     "session": {
+      "type": "string"
+     },
+     "source": {
+      "properties": {
+       "feature": {
+        "type": "string"
+       },
+       "id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "feature",
+       "id"
+      ],
+      "type": "object"
+     },
+     "state": {
+      "enum": [
+       "open",
+       "answered",
+       "delivering",
+       "delivered",
+       "unconfirmed",
+       "undelivered",
+       "closed"
+      ],
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "key",
+     "kind",
+     "title",
+     "source",
+     "at",
+     "revision",
+     "read",
+     "state"
+    ],
+    "type": "object"
+   },
+   "type": "array"
   }
  },
  "inbox/sessions.json": {
