@@ -1,6 +1,6 @@
 import type { Browser, Note, Planned, Step } from "../domain/index.js";
 
-export interface View { address: string; title: string; /** Every place with its ref. */ text: string; picture?: Buffer; /** The page waits for this answer and shows nothing else. */ dialog?: string; /** Of the open tabs, this one first. */ tabs?: string[] }
+export interface View { address: string; title: string; /** Every place with its ref. */ text: string; picture?: Buffer; /** JPEG if nothing is said. */ pictureType?: string; /** The page waits for this answer and shows nothing else. */ dialog?: string; /** Of the open tabs, this one first. */ tabs?: string[] }
 /** Steps that belong to the page as it is now. */
 export interface Plan { steps: Planned[]; /** Nothing of the user is where they happen, so nobody is asked. */ isFree?: boolean; pictures: Buffer[]; /** Of every picture. */ size: {width: number; height: number}; address: string;
     /** Carries them out. Stops at the first one whose place is not what it was. */
@@ -16,6 +16,8 @@ export interface Running {
     /** Throws `Unfit` with words for the agent if a step has no place on the page. */
     plan(steps: Step[]): Promise<Plan>;
     log(): string[] | Promise<string[]>;
+    /** Of a copy of a file of the project. Only where apps can be installed. */
+    install?(path: string): Promise<{app: string; started: boolean}>;
     close(): Promise<void>;
 }
 /** One sort of device with the user's accounts: how its places are called, and what the agent reads about it. */
@@ -37,10 +39,12 @@ export interface Kind {
 /** The agent can do something about it. */
 export class Unfit extends Error {}
 /** The device shows a place that the user has not agreed to. Only its name may be told. */
-export class Elsewhere extends Unfit { constructor(readonly place: string, readonly tabs?: string[]) { super("The page is now at " + place + ", which the user has not agreed to. Nothing of it is shown."); } }
+export class Elsewhere extends Unfit { constructor(readonly place: string, readonly tabs?: string[]) { super("It is now at " + place + ", which the user has not agreed to. Nothing of it is shown."); } }
 
+/** Something of the user that can be lent. */
+export type Lendable = Pick<Browser,"id" | "name" | "agreed"> & {address?: string};
 export interface LoanPorts {
-    browsers(): Browser[];
+    browsers(): Lendable[];
     agree(browser: string, project: string, address: string): void;
     /** Whether a window has its folder open, such as the one in which the user signs in. */
     inUse(browser: string): Promise<boolean>;

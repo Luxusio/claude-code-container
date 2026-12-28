@@ -149,7 +149,7 @@ it("opens only pages of the web", async () => {
     for (const address of ["file:///etc/passwd","javascript:alert(1)","chrome://settings","https://shop.example@bad.example/","data:text/html,x"]) expect(await loans.borrow(holder("s1"),{...wish,address},never)).toMatchObject({state:"refused"});
     expect(cards).toEqual([]);
     expect([siteOf(complete("shop.example/a")),siteOf(complete("localhost:3000"))]).toEqual(["https://shop.example","http://localhost:3000"]);
-    expect(nameFor("https://a.example/x",["a.example"])).toBe("a.example 2");
+    expect(nameFor("a.example",["a.example"])).toBe("a.example 2");
 });
 it("knows which steps change nothing and which make no sense", () => {
     expect(isLooking([{do:"scroll",text:"up"}])).toBe(true);

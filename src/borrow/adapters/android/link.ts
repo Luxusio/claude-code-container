@@ -1,13 +1,14 @@
 import { webcrypto } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { Adb, AdbDaemonTransport, AdbPacket, AdbPacketSerializeStream, type AdbCredentialStore, type AdbDaemonConnection, type AdbSocket } from "@yume-chan/adb";
 import { MaybeConsumable, PushReadableStream, StructDeserializeStream, type ReadableStream } from "@yume-chan/stream-extra";
+import { ServerError } from "../../../server/adapters/errors.js";
 import { Unfit } from "../../ports/index.js";
 
 /** What CCC does with one Android. It speaks to the device itself and needs no adb server: such a server is open to every program
@@ -33,8 +34,10 @@ function within<T>(work: Promise<T>, limit: number, late?: () => void): Promise<
     work.catch(() => undefined);
     return Promise.race([work,new Promise<never>((_done,failed) => { timer = setTimeout(() => { late?.(); failed(new Unfit("Android did not answer in " + limit / 1000 + " seconds.")); },limit); })]).finally(() => { clearTimeout(timer); });
 }
+/** How the packets get to one Android. */
+export type Way = () => Promise<{connection: AdbDaemonConnection; close(): void}>;
 /** An emulator listens on a port of this computer. */
-async function byPort(port: number): Promise<{connection: AdbDaemonConnection; close(): void}> {
+export const byPort = (port: number): Way => async () => {
     const socket = connect(port,"127.0.0.1");
     // It ends with the connection. What was asked last gets the reason there.
     socket.on("error",() => undefined);
@@ -47,36 +50,44 @@ async function byPort(port: number): Promise<{connection: AdbDaemonConnection; c
     });
     const packets = new AdbPacketSerializeStream();
     void packets.readable.pipeTo(new MaybeConsumable.WritableStream<Uint8Array>({
-        write:data => new Promise<void>((done,failed) => { socket.write(data,error => { if (error) failed(error); else done(); }); }),
+        // A write that fails has ended the socket, and with it the connection. Nobody would hear of an error here.
+        write:data => new Promise<void>(done => { if (socket.destroyed) done(); else socket.write(data,() => { done(); }); }),
         close() { socket.end(); },
     })).catch(() => { socket.destroy(); });
     return {connection:{readable:readable.pipeThrough(new StructDeserializeStream(AdbPacket)),writable:packets.writable},close() { socket.destroy(); }};
-}
-/** An emulator with the shop of Google lets in only who has the key that it found in this place. Others ask for none. */
-const keys: AdbCredentialStore = {
+};
+/** The key with which this computer signs in to an Android. `keep`: a new one is written there. */
+export const keyAt = (file: string, keep = false): AdbCredentialStore => ({
     async generateKey() {
         const {privateKey} = await webcrypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-1"},true,["sign","verify"]);
-        return {buffer:new Uint8Array(await webcrypto.subtle.exportKey("pkcs8",privateKey)),name:"ccc"};
+        const buffer = new Uint8Array(await webcrypto.subtle.exportKey("pkcs8",privateKey));
+        if (keep) {
+            await mkdir(dirname(file),{recursive:true,mode:0o700});
+            await writeFile(file,"-----BEGIN PRIVATE KEY-----\n" + Buffer.from(buffer).toString("base64") + "\n-----END PRIVATE KEY-----\n",{mode:0o600});
+        }
+        return {buffer,name:"ccc"};
     },
     async *iterateKeys() {
-        const pem = await readFile(join(homedir(),".android","adbkey"),"utf8").catch(() => "");
+        const pem = await readFile(file,"utf8").catch(() => "");
         if (pem.includes("BEGIN PRIVATE KEY")) yield {buffer:new Uint8Array(Buffer.from(pem.replace(/-----[^-]+-----|\s/g,""),"base64")),name:"ccc"};
     },
-};
-/** Connects at once, and again when Android closed the connection. */
-export async function linkTo(port: number, limit = 10_000): Promise<Link> {
+});
+/** An emulator with the shop of Google lets in only who has the key that it found in this place. Others ask for none. */
+const emulatorKey = keyAt(join(homedir(),".android","adbkey"));
+/** Connects at once, and again when Android closed the connection, unless `gone` wants to hear of that. `limit`: for the sign-in, which a person may have to allow. */
+export async function linkTo(way: Way, {limit = 10_000,keys:credentialStore = emulatorKey,gone}: {limit?: number; keys?: AdbCredentialStore; gone?: () => void} = {}): Promise<Link> {
     let live: Promise<{adb: Adb; close(): void}> | undefined, over = false;
     const start = async () => {
-        const {connection,close} = await byPort(port);
+        const {connection,close} = await way();
         try {
-            const adb = new Adb(await within(AdbDaemonTransport.authenticate({serial:"port " + port,connection,credentialStore:keys}),limit,close));
-            void adb.disconnected.catch(() => undefined).then(() => { live = undefined; close(); });
+            const adb = new Adb(await within(AdbDaemonTransport.authenticate({serial:"ccc",connection,credentialStore}),limit,close));
+            void adb.disconnected.catch(() => undefined).then(() => { live = undefined; close(); if (!over) gone?.(); });
             return {adb,close};
         } catch (error) { close(); throw error; }
     };
     const current = async () => {
         if (over) throw new Unfit("This Android is gone.");
-        live ??= start().catch((error: unknown) => { live = undefined; throw error instanceof Unfit ? error : new Unfit("Android does not answer."); });
+        live ??= start().catch((error: unknown) => { live = undefined; throw error instanceof Unfit || error instanceof ServerError ? error : new Unfit("Android does not answer."); });
         return (await live).adb;
     };
     await current();

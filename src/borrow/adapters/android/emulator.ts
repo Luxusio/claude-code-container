@@ -7,7 +7,7 @@ import { featureDirectory } from "../../../feature-directory.js";
 import { ServerError } from "../../../server/adapters/errors.js";
 import { Unfit } from "../../ports/index.js";
 import { ask } from "./console.js";
-import { linkTo, type Link } from "./link.js";
+import { byPort, linkTo, type Link } from "./link.js";
 import type { Sdk } from "./sdk.js";
 
 const name = "ccc-clean", firstBootMs = 8 * 60_000, bootMs = 3 * 60_000;
@@ -69,7 +69,7 @@ async function run(sdk: Sdk, args: string[], limit: number, gone: () => void): P
     const isBooted = async () => {
         if (over) return false;
         try {
-            link ??= await linkTo(port + 1,30_000);
+            link ??= await linkTo(byPort(port + 1),{limit:30_000});
             return (await link.shell("getprop sys.boot_completed",30_000)).trim() === "1";
         } catch { return false; }
     };

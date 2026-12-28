@@ -1,4 +1,4 @@
-import type { Planned } from "../../../src/borrow/domain/index.js";
+import { testPlace, type Planned } from "../../../src/borrow/domain/index.js";
 import { bare } from "../../ui/atoms/bare";
 import { button } from "../../ui/atoms/button";
 import { marked } from "../../ui/atoms/marked";
@@ -17,7 +17,7 @@ function wordsOf({do:action,name,text = ""}: Planned): {line: string; typed?: st
         case "choose": return {line:quoted(name) + "에서 " + quoted(text) + " 고르기"};
         case "key": return {line:(name ? quoted(name) + "에서 " : "") + (keys[text] ?? text + " 키") + " 누르기"};
         case "scroll": return {line:text === "up" ? "위로 넘기기" : "아래로 넘기기"};
-        case "back": return {line:"이전 페이지로 가기"};
+        case "back": return {line:"뒤로 가기"};
         case "answer": return {line:"사이트가 묻는 " + quoted(name) + "에 " + (text === "yes" ? "‘확인’" : "‘취소’") + " 누르기"};
     }
 }
@@ -25,15 +25,24 @@ const hostOf = (address = "") => URL.canParse(address) ? new URL(address).host :
 /** Whose words these are, because an agent can write anything. */
 const said = (reason: string) => h("p",{},h("span",{class:"ui-quiet"},"AI의 설명: "),reason);
 /** Nothing holds such an agent back, so the user has to know that before they agree. */
-const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"이 AI는 컨테이너 밖에서 실행 중이라, CCC를 거치지 않고 이 브라우저를 쓰는 길까지는 막지 못합니다. 완전히 막으려면 컨테이너에서 실행하세요.");
+const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"이 AI는 컨테이너 밖에서 실행 중이라, CCC를 거치지 않고 이 " + (about.device === "phone" ? "휴대폰을" : "브라우저를") + " 쓰는 길까지는 막지 못합니다. 완전히 막으려면 컨테이너에서 실행하세요.");
 const card = (ask: Ask, ...parts: Child[]) => h("div",{class:"ui-group talk-ask borrow-card",data:{ask:ask.id}},...parts);
 
-/** An agent asks for a signed-in browser, or for a further site in it. */
+const answers = (decide: Acts["decide"], once: string, always: string) => h("div",{class:"ui-row"},button(once,() => decide(true),{kind:"main"}),button(always,() => decide(true,{keep:"project"})),button("거절",() => decide(false)));
+/** An agent asks for the phone: to try its own app there, or to see one of the user's. */
+function phoneCard(ask: Ask, decide: Acts["decide"]) {
+    const {browser,address,reason} = ask.about, isTest = address === testPlace;
+    return card(ask,h("div",{class:"talk-why"},h("strong",{},isTest ? "내 휴대폰에 AI가 만든 앱을 설치해도 될까요?" : "내 휴대폰의 이 앱을 AI에게 보여 줄까요?"),said(reason)),
+        h("div",{class:"talk-why ui-quiet"},!isTest && h("code",{},address),h("p",{},"‘" + browser + "’에서 " + (isTest ? "AI는 자기가 설치한 앱만 보고, 그 앱 안에서는 묻지 않고 누릅니다." : "AI가 내 계정으로 이 앱을 봅니다. 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다.") + " 알림과 다른 앱은 보이지 않습니다."),local(ask.about)),
+        answers(decide,isTest ? "이번만 허락" : "이번만 보여주기",isTest ? "이 프로젝트에는 항상 허락" : "이 프로젝트에는 항상 보여주기"));
+}
+/** An agent asks for something of the user: their phone, a signed-in browser, or a further site in it. */
 export function lendCard(ask: Ask, {decide}: Acts) {
+    if (ask.about.device === "phone") return phoneCard(ask,decide);
     const {browser,address,reason,more} = ask.about, host = hostOf(address);
     return card(ask,h("div",{class:"talk-why"},h("strong",{},more === "page" ? "AI가 이 페이지를 열어도 될까요?" : more ? host + "도 열게 할까요?" : "로그인해 둔 브라우저를 AI에게 빌려줄까요?"),said(reason)),
         h("div",{class:"talk-why ui-quiet"},h("code",{},address),h("p",{},(browser === host ? "" : "‘" + browser + "’ 브라우저에서 ") + (more === "page" ? "내 계정으로 열립니다." : "AI가 내 계정으로 이 사이트를 봅니다. 다른 페이지를 열거나 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다.")),local(ask.about)),
-        h("div",{class:"ui-row"},button(more === "page" ? "이번만 열기" : "이번만 빌려주기",() => decide(true),{kind:"main"}),button(more === "page" ? "이 주소는 항상 열기" : "이 프로젝트에는 항상 빌려주기",() => decide(true,{keep:"project"})),button("거절",() => decide(false))));
+        answers(decide,more === "page" ? "이번만 열기" : "이번만 빌려주기",more === "page" ? "이 주소는 항상 열기" : "이 프로젝트에는 항상 빌려주기"));
 }
 /** How wide the seen part of a picture is for its height. */
 const wide = 2.2;

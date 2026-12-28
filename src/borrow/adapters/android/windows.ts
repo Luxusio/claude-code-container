@@ -1,0 +1,40 @@
+import { Elsewhere, Unfit, type May } from "../../ports/index.js";
+
+export interface Box { left: number; top: number; right: number; bottom: number }
+/** One that is on the screen now. */
+export interface Window extends Box { id: string; app: string; kind: string }
+
+/** What `dumpsys window windows` says of the first screen, the topmost window first. Undefined if it cannot be read for sure: an app may write what it wants into the title of its window. */
+export function readWindows(said: string): {all: Window[]; front?: Window} | undefined {
+    const all: Window[] = [], ids = new Set<string>();
+    for (const [,id,rest] of said.matchAll(/^ {0,4}Window #\d+ Window\{(\w+) [^\n]*\n([^]*?)(?=^ {0,4}Window #\d+ |^ {0,2}m\w+=|(?![^]))/gm)) {
+        if (ids.has(id)) return undefined;
+        ids.add(id);
+        const one = (words: RegExp) => { const found = [...new Set([...rest.matchAll(words)].map(m => m[1]))]; return found.length === 1 ? found[0] : undefined; };
+        const isSeen = one(/^\s*isVisible=(true|false)\s*$/gm), app = one(/^\s*mOwnerUid=\d+ [^\n]*?\bpackage=([\w.]+)/gm), kind = one(/^\s*mAttrs=\{[^\n]*? ty=(\w+)/gm);
+        const box = one(/\bframe=(\[-?\d+,-?\d+\]\[-?\d+,-?\d+\])/g)?.match(/-?\d+/g)?.map(Number);
+        if (isSeen === "false") continue;
+        if (!isSeen || !app || !kind || !box) return undefined;
+        const [left,over,right,bottom] = box;
+        // A keyboard has the whole screen, and says where it really is.
+        const keyboard = kind === "INPUT_METHOD" ? [over + Number(one(/^\s*mGivenContentInsets=\[-?\d+,(-?\d+)\]/gm)),...[...rest.matchAll(/SkRegion\(([(),\d]+)\)/g)].flatMap(([,all]) => [...all.matchAll(/\((\d+),(\d+),/g)].map(m => Number(m[2])))] : [];
+        const top = keyboard.length > 1 && keyboard.every(y => y >= over && y <= bottom) ? Math.min(...keyboard) : over;
+        if (right > left && bottom > top) all.push({id,app,kind,left,top,right,bottom});
+    }
+    const front = [...new Set([...said.matchAll(/^\s*mCurrentFocus=(?:Window\{(\w+) |null)/gm)].map(m => m[1]))];
+    if (!all.length || front.length !== 1) return undefined;
+    return {all,front:all.find(w => w.id === front[0])};
+}
+const meet = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+const system = "com.android.systemui";
+/** Which app the agent may see now, and what lies over it. Throws if the user has not agreed to what is there. */
+export function lookOf({all,front}: NonNullable<ReturnType<typeof readWindows>>, may: May): {app: string; seen: Window[]; over: Window[]} {
+    if (!front || front.app === system) throw new Unfit("The phone is locked, or its notifications are open. Ask the user to unlock it.");
+    if (!may(front.app)) throw new Elsewhere(front.app);
+    // Through an app that is not opaque the ones behind it can be seen.
+    for (const [i,own] of all.entries()) if (may(own.app)) {
+        const behind = all.slice(i + 1).find(w => !may(w.app) && meet(own,w));
+        if (behind) throw new Elsewhere(behind.app);
+    }
+    return {app:front.app,seen:all.filter(w => may(w.app)),over:all.filter(w => !may(w.app))};
+}

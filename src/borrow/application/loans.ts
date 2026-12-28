@@ -46,7 +46,7 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
                 : state === "refused" ? "The user agreed, but it did not work. Look at the page with borrowed_see." : "The user agreed, and it is done. Look at the page with borrowed_see.",id);
         };
         loan.card = id;
-        const canAsk = ports.ask(loan,id,tool,{browser:loan.name,...about,...(loan.local ? {local:"yes"} : {})},(allow,keep) => {
+        const canAsk = ports.ask(loan,id,tool,{device:kind.name,browser:loan.name,...about,...(loan.local ? {local:"yes"} : {})},(allow,keep) => {
             loan.card = undefined;
             loan.pictures = [];
             void (async () => allow ? yes(keep) : no())().catch((error: unknown) => refused(words(error))).then(answer => { deliver(answer,allow); }).catch(ports.report);
@@ -128,6 +128,22 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
         if (answer.state === "refused" && !loan.running) await end(loan);
         return answer;
     }
+    async function install(session: string, path: string): Promise<Answer> {
+        const loan = of(session);
+        if (!loan) return nothing;
+        const {running} = loan;
+        if (!running || loan.card) return asked;
+        if (!running.install) return refused("Apps can only be installed on Android.");
+        try {
+            return await inTurn(loan,async () => {
+                const {app,started} = await running.install!(path);
+                return {...started ? await look(loan,"started") : {state:"installed"},installed:app};
+            });
+        } catch (error) {
+            if (!(error instanceof Unfit) && !loan.over) ports.report(error);
+            return refused(words(error));
+        }
+    }
     async function see(session: string, tab?: number): Promise<Answer> {
         const loan = of(session);
         if (!loan) return nothing;
@@ -161,7 +177,7 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
         }
     }
     return {
-        borrow,see,act,has:(session: string) => of(session) !== undefined,
+        borrow,see,act,install,has:(session: string) => of(session) !== undefined,
         async log(session: string): Promise<Answer> { const loan = of(session); return loan ? {state:"open",log:await loan.running?.log() ?? []} : nothing; },
         async giveBack(session: string): Promise<Answer> {
             const loan = of(session);

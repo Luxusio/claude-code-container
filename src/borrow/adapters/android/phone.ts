@@ -6,9 +6,17 @@ import { readScreen, type Place } from "./screen.js";
 import { type } from "./typing.js";
 
 const lookMs = 15_000, typedMs = 5000, installMs = 180_000, shellMs = 60_000, mostSaid = 30_000;
-const keys: Record<string,number> = {enter:66,escape:111,back:4,home:3,tab:61,delete:112,backspace:67,search:84,recents:187,up:19,down:20,left:21,right:22,space:62,volumeup:24,volumedown:25};
-const cut = (text: string) => text.length > mostSaid ? "(the beginning is cut)\n" + text.slice(-mostSaid) : text;
+export const keys: Record<string,number> = {enter:66,escape:111,back:4,home:3,tab:61,delete:112,backspace:67,search:84,recents:187,up:19,down:20,left:21,right:22,space:62,volumeup:24,volumedown:25};
+export const cut = (text: string) => text.length > mostSaid ? "(the beginning is cut)\n" + text.slice(-mostSaid) : text;
 
+/** Opens an app as its icon does. False if it has none. */
+export async function launch(link: Link, app: string) {
+    const start = (await link.shell("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER " + quoted(app),undefined,true)).trim().split("\n").at(-1)!;
+    if (!start.includes("/")) return false;
+    const began = await link.shell("am start -W -n " + quoted(start),lookMs,true);
+    if (/^Error/m.test(began)) throw new Unfit("The app did not start: " + cut(began.trim()));
+    return true;
+}
 /** Leads one Android. */
 export function leadAndroid(link: Link, close: () => Promise<void>): Device {
     let places = new Map<string,Place>(), app: string | undefined, since = "";
@@ -84,11 +92,7 @@ export function leadAndroid(link: Link, close: () => Promise<void>): Device {
             // Every install gets a new folder, also that of an app that was there.
             app = [...await installed()].find(([name,path]) => before.get(name) !== path)?.[0];
             if (!app) throw new Unfit("Android said that it installed the app, but there is no new one.");
-            const start = (await shell("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER " + quoted(app))).trim().split("\n").at(-1)!;
-            if (!start.includes("/")) return {app,started:false};
-            const began = await shell("am start -W -n " + quoted(start),lookMs);
-            if (/^Error/m.test(began)) throw new Unfit("The app did not start: " + cut(began.trim()));
-            return {app,started:true};
+            return {app,started:await launch(link,app)};
         },
         async log() {
             const from = since ? "-T " + quoted(since) : "-t 500", uid = app && /userId=(\d+)/.exec(await shell("dumpsys package " + quoted(app)))?.[1];

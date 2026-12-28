@@ -4,12 +4,13 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { chrome, type Chrome } from "../adapters/chrome.js";
 import { android, type Android } from "../adapters/android/index.js";
-import { browserStore, noteStore } from "../adapters/store.js";
+import { phones as cable, type Phones } from "../adapters/android/usb.js";
+import { browserStore, noteStore, phoneStore } from "../adapters/store.js";
 import { createClean } from "../application/clean.js";
-import { browserKind } from "../application/kinds.js";
+import { browserKind, phoneKind } from "../application/kinds.js";
 import { createLoans } from "../application/loans.js";
-import { complete, nameFor, siteOf, type Browser, type Note } from "../domain/index.js";
-import { Unfit, type Holder } from "../ports/index.js";
+import { complete, nameFor, siteOf, type Browser, type Note, type Phone } from "../domain/index.js";
+import { Unfit, type Holder, type LoanPorts } from "../ports/index.js";
 import { withCopy } from "../adapters/files.js";
 import { registerBorrowTools } from "./tools.js";
 
@@ -29,12 +30,17 @@ const helps: Record<string,string> = {
 };
 
 /** Devices for agents: browsers in which the user has signed in, and new Androids. See doc/borrow. */
-export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, phones: Android = android): FeatureFactory => ({projects,sessions,services,events,report}) => {
-    const store = browserStore(), notes = noteStore();
+export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, phones: Android = android, held: Phones = cable): FeatureFactory => ({projects,sessions,services,events,report}) => {
+    const store = browserStore(), handy = phoneStore(), notes = noteStore();
     const changed = (project?: string) => { events.publish({type:"borrow.changed",...(project === undefined ? {} : {project})}); };
     const find = (id: string) => {
         const found = store.read().find(b => b.id === id);
         if (!found) throw new ServerError("not-found","This browser is not in the list any more.");
+        return found;
+    };
+    const findPhone = (id: string) => {
+        const found = handy.read().find(p => p.id === id);
+        if (!found) throw new ServerError("not-found","This phone is not in the list any more.");
         return found;
     };
     const change = (id: string, edit: (browser: Browser) => void) => { store.update(all => { const own = all.find(b => b.id === id); if (own) edit(own); }); changed(); };
@@ -45,10 +51,9 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
         const timer = setTimeout(done,patience);
         signal.addEventListener("abort",() => { clearTimeout(timer); done(); },{once:true});
     });
-    const loans = createLoans({
-        browsers:() => store.read(),
-        agree:(id,project,address) => { change(id,b => { if (!b.agreed.some(a => a.project === project && a.address === address)) b.agreed.push({project,address}); }); },
-        inUse:id => device.inUse(id),start:(id,may,gone) => device.start(id,may,gone),
+    const changePhone = (id: string, edit: (phone: Phone) => void) => { handy.update(all => { const own = all.find(p => p.id === id); if (own) edit(own); }); changed(); };
+    const agreeing = (project: string, address: string) => ({agreed}: Pick<Browser,"agreed">) => { if (!agreed.some(a => a.project === project && a.address === address)) agreed.push({project,address}); };
+    const common: Omit<LoanPorts,"browsers" | "agree" | "inUse" | "start"> = {
         ask({project,session},id,tool,about,decided) {
             const open = asks(project);
             open?.ask(session,{id,tool,about},({allow,answers}) => { decided(allow,answers?.keep === "project"); });
@@ -59,7 +64,15 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
         note:remember,forget,
         changed,id:randomUUID,report,
         patience:wait,
-    },browserKind);
+    };
+    const loans = createLoans({...common,browsers:() => store.read(),agree:(id,project,address) => { change(id,agreeing(project,address)); },
+        inUse:id => device.inUse(id),start:(id,may,gone) => device.start(id,may,gone)},browserKind);
+    const phoneLoans = createLoans({...common,browsers:() => handy.read().map(({id,name,agreed}) => ({id,name,agreed})),agree:(id,project,address) => { changePhone(id,agreeing(project,address)); },
+        inUse:() => Promise.resolve(false),
+        start(id,may,gone) {
+            const {serial} = findPhone(id);
+            return held.start(serial,may,{all:() => findPhone(id).own,add(own) { changePhone(id,p => { p.own = [...p.own.filter(o => o.app !== own.app),own]; }); }},gone);
+        }},phoneKind);
     const clean = createClean({
         start:gone => phones.start(gone),
         explain(error) {
@@ -72,7 +85,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
     });
     services.borrow = {tools(server,project,session) {
         const own = async () => (await sessions.list(project)).sessions.find(s => s.id === session);
-        registerBorrowTools(server,{loans,clean,async holder(): Promise<Holder | undefined> {
+        registerBorrowTools(server,{loans,phones:phoneLoans,clean,async holder(): Promise<Holder | undefined> {
             const found = await own();
             return found?.source === "ccc" ? {project,session,local:found.refs.environment !== "docker"} : undefined;
         },async file(path,use) {
@@ -86,16 +99,16 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
         await device.signIn(id,address,() => { changed(); });
         changed();
     };
-    const leave = events.subscribe(({type,session}) => { if (type === "session.ended" && session) { void loans.sessionEnded(session).catch(report); void clean.giveBack(session).catch(report); } });
+    const leave = events.subscribe(({type,session}) => { if (type === "session.ended" && session) { void loans.sessionEnded(session).catch(report); void phoneLoans.sessionEnded(session).catch(report); void clean.giveBack(session).catch(report); } });
     return {
         actions:{
             borrowList:reading(z.strictObject({}),async () => ({browsers:await Promise.all(store.read().map(async b => {
                 const holder = loans.holder(b.id);
                 return {...b,...(holder ? {holder} : await device.inUse(b.id) ? {signingIn:true as const} : {})};
-            })),android:{...phones.state(),running:clean.list()}})),
+            })),phones:handy.read().map(({serial:_serial,...p}) => { const holder = phoneLoans.holder(p.id); return {...p,...(holder ? {holder} : {})}; }),android:{...phones.state(),running:clean.list()}})),
             /** Opens a window at once. What stays without a sign-in does no harm. */
             borrowAdd:action(z.strictObject({address}),async ({address}) => {
-                const made = store.update(all => { const made: Browser = {id:randomUUID(),name:nameFor(address,all.map(b => b.name)),address,at:Date.now(),agreed:[]}; all.push(made); return made; });
+                const made = store.update(all => { const made: Browser = {id:randomUUID(),name:nameFor(new URL(address).host,all.map(b => b.name)),address,at:Date.now(),agreed:[]}; all.push(made); return made; });
                 try { await signIn(made); }
                 catch (error) { store.update(all => { all.splice(all.findIndex(b => b.id === made.id),1); }); throw error; }
                 return {id:made.id};
@@ -103,6 +116,24 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
             borrowSignIn:action(z.strictObject({browser}),async ({browser}) => { await signIn(find(browser)); return {}; }),
             borrowFinish:action(z.strictObject({browser}),async ({browser}) => { await device.finish(find(browser).id); changed(); return {}; }),
             borrowTakeBack:action(z.strictObject({browser}),async ({browser}) => { await loans.takeBack(browser); changed(); return {}; }),
+            /** Takes the phone that is connected and not in the list yet. It asks its user first. */
+            borrowAddPhone:action(z.strictObject({}),async () => {
+                const known = new Set(handy.read().map(p => p.serial)), there = await held.serials(), serial = there.find(s => !known.has(s));
+                if (!serial) throw new ServerError(there.length ? "phone-known" : "phone-missing","No new phone is connected.");
+                const {name} = await held.meet(serial);
+                const made = handy.update(all => { const made: Phone = {id:randomUUID(),name:nameFor(name,all.map(p => p.name)),serial,at:Date.now(),agreed:[],own:[]}; all.push(made); return made; });
+                changed();
+                return {id:made.id};
+            }),
+            borrowTakeBackPhone:action(z.strictObject({phone:z.uuid()}),async ({phone}) => { await phoneLoans.takeBack(phone); changed(); return {}; }),
+            borrowForgetPhone:action(z.strictObject({phone:z.uuid(),project:z.uuid()}),({phone,project}) => { changePhone(phone,p => { p.agreed = p.agreed.filter(a => a.project !== project); }); return {}; }),
+            borrowRemovePhone:action(z.strictObject({phone:z.uuid()}),async ({phone}) => {
+                const {id} = findPhone(phone);
+                await phoneLoans.takeBack(id);
+                handy.update(all => { all.splice(all.findIndex(p => p.id === id),1); });
+                changed();
+                return {};
+            }),
             borrowTurnOff:action(z.strictObject({session:z.uuid()}),async ({session}) => { await clean.takeBack(session); return {}; }),
             /** The next time this project is asked about again. */
             borrowForget:action(z.strictObject({browser,project:z.uuid()}),({browser,project}) => { change(browser,b => { b.agreed = b.agreed.filter(a => a.project !== project); }); return {}; }),
@@ -117,7 +148,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
             }),
             /** What a card shows. Gone with the card. */
             borrowPicture:reading(z.strictObject({session:z.uuid(),card:z.uuid(),index:z.int().min(0).max(50)}),({session,card,index}) => {
-                const picture = loans.picture(session,card,index);
+                const picture = loans.picture(session,card,index) ?? phoneLoans.picture(session,card,index);
                 return picture ? {data:picture.toString("base64")} : {};
             }),
         },
@@ -129,10 +160,10 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
             notes.update(all => { all.splice(0); });
             for (const {project,session,browser} of before) try {
                 const own = (await sessions.list(project)).sessions.find(s => s.id === session);
-                if (own?.source === "ccc" && own.state === "running") services.delegation?.registry(project)?.tell(session,browser === "android" ? "CCC was restarted, so your Android is gone. Start a new one with device_borrow if you still need it." : "CCC was restarted, so you do not have the user's browser any more. Ask for it again if you still need it.",randomUUID());
+                if (own?.source === "ccc" && own.state === "running") services.delegation?.registry(project)?.tell(session,browser === "android" ? "CCC was restarted, so your Android is gone. Start a new one with device_borrow if you still need it." : "CCC was restarted, so you do not have the user's device any more. Ask for it again if you still need it.",randomUUID());
             } catch (error) { report(error); }
         },
-        async stop() { leave(); await Promise.all([loans.stop(),clean.stop()]); },
+        async stop() { leave(); await Promise.all([loans.stop(),phoneLoans.stop(),clean.stop()]); },
     };
 };
 export const createBorrowFeature: FeatureFactory = borrowFeature();

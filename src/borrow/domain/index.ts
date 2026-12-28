@@ -1,6 +1,8 @@
 /** A Chrome of its own in which the user has signed in. CCC keeps its folder on the computer. */
 export interface Browser { id: string; name: string; /** Where its sign-in window opens. */ address: string; at: number;
     /** Which projects open what in it without a question. */ agreed: {project: string; address: string}[] }
+/** A phone of the user. `serial`: how it is known again when the cable is in. */
+export interface Phone { id: string; name: string; serial: string; at: number; agreed: Browser["agreed"]; /** Apps that agents put on it. */ own: {app: string; first: string}[] }
 /** What an agent has or asked for. It is written down only to tell the agent after a sudden end that it has nothing any more. */
 export interface Note { session: string; project: string; browser: string }
 
@@ -18,6 +20,9 @@ export function siteOf(address: string): string | undefined {
 }
 /** Users write addresses without https. */
 export const complete = (address: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(address) ? address : (/^(localhost|127\.|\[::1\])/i.test(address) ? "http://" : "https://") + address;
+
+/** What the user agrees to in order to have apps of the agent on their phone. Instead of the name of an app. */
+export const testPlace = "test";
 
 /** Addresses can carry what signs somebody in, so only the names of what they carry are left. */
 export const bare = (address: string) => address.replace(/\/\/[^/?#]*@/,"//").replace(/([?&#;][^=&#?;]*)=[^&#;]*/g,"$1=…");
@@ -38,8 +43,7 @@ export function wrongIn(steps: Step[]): string | undefined {
     }
     return undefined;
 }
-/** A name that no other browser has. */
-export function nameFor(address: string, taken: string[]) {
-    const base = new URL(address).host;
+/** A name that no other device has. */
+export function nameFor(base: string, taken: string[]) {
     for (let i = 1;; i++) { const name = i === 1 ? base : base + " " + i; if (!taken.includes(name)) return name; }
 }

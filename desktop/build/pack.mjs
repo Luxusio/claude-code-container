@@ -16,8 +16,8 @@ const places = program => ({name:"places",setup(b) {
     });
 }});
 
-/** Stays a package beside the programs: it looks for its own files there, and is read only when a session borrows a browser. */
-const external = ["playwright-core"];
+/** Stay packages beside the programs: they look for their own files there, and are read only when a session borrows a browser or a phone. */
+const external = ["playwright-core","usb"];
 
 /** Puts each program of an installation of CCC into one file, at the same place. The other files stay, because some are started or read by their path. */
 export async function pack(folder) {
