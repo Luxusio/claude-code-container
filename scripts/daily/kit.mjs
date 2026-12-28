@@ -235,6 +235,7 @@ function clean(home) {
         Object.assign(env,{HOMEDRIVE:drive,HOMEPATH:home.slice(2),USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
         for (const folder of [env.APPDATA,env.LOCALAPPDATA]) mkdirSync(folder,{recursive:true});
     }
+    if (process.platform === "darwin") env.SHELL = "/bin/zsh"; // The machines of GitHub have an older one.
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김하루\n\temail = day@example.com\n");
     return env;
 }

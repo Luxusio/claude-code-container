@@ -100,6 +100,13 @@ try {
     await part("dialog").getByRole("button",{name:"확인"}).click();
     assert.equal(await dialog.count(),1,"a double click opens it and leaves it open");
     await page.keyboard.press("Escape"); await closed();
+    // The first half of this double click closes the question, the second one would press what stands behind it.
+    await part("dialog").getByRole("button",{name:"확인"}).click(); await dialog.waitFor(); await settle();
+    await page.evaluate(() => { window.behind = []; for (const name of ["mousedown","click","dblclick"]) document.body.addEventListener(name,e => { if (!e.target.closest("dialog")) window.behind.push(name); }); });
+    await dialog.getByRole("button",{name:"취소"}).dblclick(); await closed();
+    assert.deepEqual(await page.evaluate(() => window.behind),[],"nothing behind a closed dialog gets the rest of a double click");
+    await opener.click(); await dialog.waitFor(); await page.keyboard.press("Escape"); await closed();
+    assert.deepEqual(await page.evaluate(() => window.behind),["mousedown","click"],"the next press counts");
     pass("a click beside a dialog closes it, and nothing typed is lost");
 
     // Long names, paths and commands stay inside, whatever the width of the window.

@@ -483,8 +483,9 @@ function present(event) {
         case "removed": console.log(`Removed: ${event.path}`); break;
         case "not-installed": console.log("Not installed."); break;
         case "permission-denied":
-            console.error("Permission denied. Run with sudo:");
-            console.error(`  sudo npm run ${event.operation}:global`); break;
+            console.error(`Permission denied: this user cannot write to ${event.directory}. Run with sudo:`);
+            // sudo has a PATH of its own, which often lacks the npm and Node.js of the user.
+            console.error(`  sudo env "PATH=$PATH" npm run ${event.operation}:global${event.skipImage ? " -- --skip-image" : ""}`); break;
         case "cli-installed": console.log(`\nCLI installed. Run '${event.command || "ccc"} --help' to verify.`); break;
         case "unix-launcher-alias-updated": console.log(`Updated CCC npm launcher: ${event.path} -> ${event.target}`); break;
         case "unix-launcher-alias-restored": console.log(`Restored CCC npm launcher: ${event.path}`); break;

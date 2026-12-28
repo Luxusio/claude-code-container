@@ -51,7 +51,7 @@ await task("B5","글 붙여넣기",async t => {
     for (const tool of ["claude","codex"]) await t.step(tool + " in an ordinary terminal takes the texts",async () => {
         const own = t.terminal(project,{cols:140});
         own.enter(tool);
-        await own.sees(tool === "claude" ? "❯" : "›",40000);
+        await own.sees(tool === "claude" ? /❯|^\s*> /m : "›",40000);
         await delay(2000);
         // Claude offers its auto mode first.
         if (own.screen().includes("esc to decline")) { own.type("\x1b"); await delay(1000); }
@@ -136,7 +136,7 @@ await task("B5","글 붙여넣기",async t => {
         });
     }
 
-    await t.step("shell: a session is ready",async () => { await t.session(page,"가게 shop","shell"); await screen.click(); await delay(1500); });
+    await t.step("shell: a session is ready",async () => { await t.session(page,"가게 shop","shell"); await delay(1500); await screen.click(); });
     const line = async text => { await page.keyboard.type(text); await page.keyboard.press("Enter"); };
     for (const [name,value] of Object.entries({...samples,...long})) await t.also(`shell, program: ${name}`,async () => {
         const to = join(t.home,"got.txt");
