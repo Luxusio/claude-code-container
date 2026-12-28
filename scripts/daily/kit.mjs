@@ -40,7 +40,7 @@ export function kill(pid) {
 
 function chmodAll(path, writable) {
     // The mark "read only" of a folder means nothing on Windows.
-    if (windows) return void execFileSync("icacls",[path,...(can ? ["/remove:d",process.env.USERNAME] : ["/deny",process.env.USERNAME + ":(OI)(CI)(WD,AD,WA,WEA,DC,DE)"]),"/Q"],{stdio:"ignore",windowsHide:true});
+    if (windows) return void execFileSync("icacls",[path,...(writable ? ["/remove:d",process.env.USERNAME] : ["/deny",process.env.USERNAME + ":(OI)(CI)(WD,AD,WA,WEA,DC,DE)"]),"/Q"],{stdio:"ignore",windowsHide:true});
     const isFolder = lstatSync(path).isDirectory();
     if (writable) chmodSync(path,isFolder ? 0o755 : 0o644);
     if (isFolder) for (const name of readdirSync(path)) chmodAll(join(path,name),writable);
