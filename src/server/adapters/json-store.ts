@@ -1,25 +1,12 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { ZodType } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
-import { cccHome } from "../../home-layout.js";
+import { featureDirectory, persistentDirectory } from "../../feature-directory.js";
 import { readPrivateJson } from "../../private-json.js";
 import { ServerError } from "./errors.js";
 
-export const persistentDirectory = () => join(cccHome(),"server");
-/** Private folder of one feature that survives the deletion of run/. */
-export function featureDirectory(name: string) {
-    if (!/^[a-z][a-z-]{0,40}$/.test(name)) throw new Error("Invalid state name.");
-    const directory = join(persistentDirectory(),name);
-    for (const path of [persistentDirectory(),directory]) {
-        mkdirSync(path,{recursive:true,mode:0o700});
-        const stat = lstatSync(path);
-        if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()))
-            throw new ServerError("state-unreadable","Expected a private directory: " + path,{file:path});
-        if (process.platform !== "win32") chmodSync(path,0o700);
-    }
-    return directory;
-}
+export { featureDirectory, persistentDirectory };
 
 /** An earlier CCC refuses a file of a later version, so the last content that it can read is kept beside it. Private like every state file. */
 const backup = (file: string, version: number) => file + ".v" + version;

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { linksWithFile, makeFolder, namesIn, read, removeEmptyFolder, removeLink } from "../adapters/files.js";
 import { throwOnLiveWorkspaceBranchConflict, WorkspaceBranchConflictError } from "../adapters/branch-conflicts.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, captureFileIdentity,
@@ -212,13 +212,13 @@ const rootWorkspaceRepair = createRootWorkspaceRepair<WorkspaceRepairNativeAutho
             );
         return { ...rootWorkspaceGitObservation(result, "branch"), oid: (result.stdout ?? "").trim() };
     },
-    captureIndexContent: path => readFileSync(path),
-    metadataIndexMatches: (path, expected) => readFileSync(path).equals(expected),
-    readDirectoryEntries: path => readdirSync(path),
-    createEmptyDirectory: path => mkdirSync(path),
-    removeTemporaryDirectory: path => rmdirSync(path),
-    unlinkTemporaryLink: path => unlinkSync(path),
-    temporaryGitLinkIsRegular: temporaryPath => lstatSync(join(temporaryPath, ".git")).isFile(),
+    captureIndexContent: read,
+    metadataIndexMatches: (path, expected) => read(path).equals(expected),
+    readDirectoryEntries: namesIn,
+    createEmptyDirectory: makeFolder,
+    removeTemporaryDirectory: removeEmptyFolder,
+    unlinkTemporaryLink: removeLink,
+    temporaryGitLinkIsRegular: linksWithFile,
     makeMissingRegistrationFence: (managementIdentity, gitdir, managementHeadIdentity, expectedOid, expectedRef) => {
         if (!worktreeMetadataMatches(join(managementIdentity.realpath, "gitdir"), gitdir)) {
             throw new Error("created registration changed during rollback");

@@ -12,6 +12,7 @@ import { nativeProjects } from "../project/composition/native.js";
 import { objections } from "../repository/domain/index.js";
 import { nativeWorkingCopies } from "../repository/composition/working-copies.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
+import { localSessionsIn } from "../terminal/adapters/local-sessions.js";
 import { journalFile, ownerDirectory, preparePrivateDirectory, writeJournal } from "../terminal/adapters/state.js";
 import { settleInterrupted } from "../workspace/composition/recovery.js";
 import { withSharedRemoval, withSourceLocks, workInWorkspace } from "../workspace/composition/shared-rules.js";
@@ -45,11 +46,11 @@ const work: [name: string, make: (path: string) => void][] = [
 describe("the work in a workspace",() => {
     it.each(work)("keeps %s, for the same reason as the page",async (_name,make) => {
         const source = repository("source"), path = workspace(source,"work");
-        expect(await workInWorkspace(source,path)).toEqual([]);
+        expect(await workInWorkspace(source,path,localSessionsIn)).toEqual([]);
         make(path);
         const reason = await pageObjection(path);
         expect(reason).toBeTruthy();
-        const found = await workInWorkspace(source,path);
+        const found = await workInWorkspace(source,path,localSessionsIn);
         expect(found).toHaveLength(1);
         expect(found[0]).toContain("workspace: " + reason);
     });
@@ -60,18 +61,18 @@ describe("the work in a workspace",() => {
         git(source,"commit","-qm","add lib");
         git(path,"merge","-q",git(source,"rev-parse","HEAD"));
         git(path,"submodule","update","--init");
-        expect(await workInWorkspace(source,path)).toEqual([]);
+        expect(await workInWorkspace(source,path,localSessionsIn)).toEqual([]);
         writeFileSync(join(lib,"a.txt"),"stashed\n");
         git(lib,"stash");
-        expect((await workInWorkspace(source,path)).join()).toMatch(/exist nowhere else \(.*lib/);
+        expect((await workInWorkspace(source,path,localSessionsIn)).join()).toMatch(/exist nowhere else \(.*lib/);
         git(lib,"stash","drop");
         git(lib,"reflog","expire","--expire=now","--all");
-        expect(await workInWorkspace(source,path)).toEqual([]);
+        expect(await workInWorkspace(source,path,localSessionsIn)).toEqual([]);
         git(lib,"commit","-q","--allow-empty","-m","only here");
         git(path,"commit","-qam","use it");
-        expect((await workInWorkspace(source,path)).join()).toMatch(/exist nowhere else \(.*lib/);
+        expect((await workInWorkspace(source,path,localSessionsIn)).join()).toMatch(/exist nowhere else \(.*lib/);
         git(lib,"push","-q","origin","HEAD:refs/heads/kept");
-        expect(await workInWorkspace(source,path)).toEqual([]);
+        expect(await workInWorkspace(source,path,localSessionsIn)).toEqual([]);
         expect(removeWorkspace(source,"work").errors).toEqual([]);
     });
     it("names ignored files, which Git deletes without a word",async () => {
@@ -79,7 +80,7 @@ describe("the work in a workspace",() => {
         writeFileSync(join(path,".gitignore"),".env\n");
         git(path,"add","."); git(path,"commit","-qm","ignore");
         writeFileSync(join(path,".env"),"mine\n");
-        expect(await workInWorkspace(source,path)).toEqual([expect.stringMatching(/^workspace: It contains ignored files \(.*\.env/)]);
+        expect(await workInWorkspace(source,path,localSessionsIn)).toEqual([expect.stringMatching(/^workspace: It contains ignored files \(.*\.env/)]);
     });
     it("looks at each repository of a workspace once, whether or not a repository is around them",async () => {
         for (const kind of ["around","folder"]) {
@@ -89,9 +90,9 @@ describe("the work in a workspace",() => {
             for (const name of names) repository(join(kind,name));
             const path = workspace(source,"work");
             for (const name of names) expect(readLink(join(path,name)).kind,kind + " " + name).toBe("worktree");
-            expect(await workInWorkspace(source,path),kind).toEqual([]);
+            expect(await workInWorkspace(source,path,localSessionsIn),kind).toEqual([]);
             for (const name of names) appendFileSync(join(path,name,"a.txt"),"mine\n");
-            expect((await workInWorkspace(source,path)).map(text => text.split(":")[0]),kind).toEqual(names);
+            expect((await workInWorkspace(source,path,localSessionsIn)).map(text => text.split(":")[0]),kind).toEqual(names);
         }
     });
 });
@@ -106,23 +107,23 @@ describe("sessions that the page started on this computer",() => {
     it("keep the workspace that they work in",async () => {
         const source = repository("source"), path = workspace(source,"work"), here = [expect.stringMatching(/^workspace: Sessions of CCC still work here \(.*Tidy up.*-f/)];
         mkdirSync(join(path,"below"));
-        for (const cwd of [path,join(path,"below")]) { note(cwd,"Tidy up"); expect(await workInWorkspace(source,path)).toEqual(here); }
-        expect(await withSharedRemoval(source,path,true,refusals => refusals)).toEqual([]);
+        for (const cwd of [path,join(path,"below")]) { note(cwd,"Tidy up"); expect(await workInWorkspace(source,path,localSessionsIn)).toEqual(here); }
+        expect(await withSharedRemoval(source,path,true,localSessionsIn,refusals => refusals)).toEqual([]);
         // Its folder has moved since it began.
         const {path:was,identity} = nativeFolders.canonical(path);
         renameSync(path,at("elsewhere")); renameSync(at("elsewhere"),path);
         note(at("elsewhere"),"Tidy up",{refs:{checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"claude",startFolder:{path:at("elsewhere"),identity}}});
         expect(was).toBe(path);
-        expect(await workInWorkspace(source,path)).toEqual(here);
+        expect(await workInWorkspace(source,path,localSessionsIn)).toEqual(here);
     });
     it("do not matter elsewhere or after their end",async () => {
         const source = repository("source"), path = workspace(source,"work");
         for (const [cwd,more] of [[source,{}],[path + "-2",{}],[path,{state:"exited"}],[path,{started:"another process"}]] as const) {
             note(cwd,"Tidy up",more);
-            expect(await workInWorkspace(source,path),JSON.stringify([cwd,more])).toEqual([]);
+            expect(await workInWorkspace(source,path,localSessionsIn),JSON.stringify([cwd,more])).toEqual([]);
         }
         writeFileSync(journalFile(ownerDirectory()),"{");
-        expect(await workInWorkspace(source,path)).toEqual([expect.stringMatching(/^workspace: CCC cannot tell .*-f/)]);
+        expect(await workInWorkspace(source,path,localSessionsIn)).toEqual([expect.stringMatching(/^workspace: CCC cannot tell .*-f/)]);
     });
 });
 describe.skipIf(process.platform === "win32")("a file that nobody can delete",() => {
@@ -171,14 +172,14 @@ describe("the locks",() => {
         await Promise.all([page,withSourceLocks(source,async () => { order.push("command"); })]);
         expect(order).toEqual(["page","command"]);
 
-        const during = await withSharedRemoval(source,path,false,refusals => ({refusals,folders:foldersBeingRemoved(),result:removeWorkspace(source,"work")}));
+        const during = await withSharedRemoval(source,path,false,localSessionsIn,refusals => ({refusals,folders:foldersBeingRemoved(),result:removeWorkspace(source,"work")}));
         expect(during).toMatchObject({refusals:[],folders:[path],result:{errors:[]}});
         expect(foldersBeingRemoved()).toEqual([]);
         expect(existsSync(path)).toBe(false);
     });
     it("give everything back after a failure",async () => {
         const source = repository("source"), path = workspace(source,"work");
-        await expect(withSharedRemoval(source,path,true,() => { throw new Error("no"); })).rejects.toThrow("no");
+        await expect(withSharedRemoval(source,path,true,localSessionsIn,() => { throw new Error("no"); })).rejects.toThrow("no");
         expect(foldersBeingRemoved()).toEqual([]);
         expect(await withSourceLocks(source,async () => "free")).toBe("free");
     });

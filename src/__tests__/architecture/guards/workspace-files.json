@@ -20,9 +20,20 @@
     "rmSync": 4,
     "unlinkSync": 1
   },
+  "src/workspace/adapters/files.ts": {
+    "renameSync": 1,
+    "rmSync": 1,
+    "rmdirSync": 1,
+    "unlinkSync": 1
+  },
   "src/workspace/adapters/git-link-files.ts": {
     "renameSync": 1,
     "rmSync": 1
+  },
+  "src/workspace/adapters/leftovers.ts": {
+    "renameSync": 3,
+    "rmSync": 7,
+    "rmdirSync": 4
   },
   "src/workspace/adapters/registration.ts": {
     "renameSync": 1
@@ -33,22 +44,6 @@
     "unlinkSync": 1
   },
   "src/workspace/adapters/submodules.ts": {
-    "rmSync": 1
-  },
-  "src/workspace/composition/broken-repair.ts": {
-    "renameSync": 1,
-    "rmSync": 1
-  },
-  "src/workspace/composition/recovery.ts": {
-    "renameSync": 3,
-    "rmSync": 7,
-    "rmdirSync": 4
-  },
-  "src/workspace/composition/root-repair.ts": {
-    "rmdirSync": 1,
-    "unlinkSync": 1
-  },
-  "src/workspace/composition/submodule-setup.ts": {
-    "rmSync": 2
+    "rmSync": 3
   }
 }

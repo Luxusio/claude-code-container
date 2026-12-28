@@ -1,5 +1,6 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { read } from "../adapters/files.js";
+import { discardUnfinishedInitialization } from "../adapters/submodules.js";
 import { hostGit } from "../../git/adapters/host-git.js";
 import { pathExistsStrict } from "../adapters/file-identity.js";
 import { currentBranch, currentRefArguments, hasGitMetadata } from "../adapters/git-queries.js";
@@ -28,19 +29,6 @@ const generatedRepositoryConfiguration = {
     "local-file-transport": ["protocol.file.allow", "always"],
     "local-submodule-marker": ["ccc.localSubmodules", "true"],
 } as const;
-
-/** Takes back a repository around the others that was not finished. The other files and the repositories in the folder stay as they are. */
-export function discardUnfinishedInitialization(root: string, earlierModules?: string): void {
-    const metadata = join(root, ".git"), modules = join(root, ".gitmodules");
-    // With a commit it was finished, and the note about it is late.
-    const finished = !pathExistsStrict(metadata) || hostGit("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
-        cwd: root, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(root) }, stdio: "pipe",
-    }).status === 0;
-    if (finished) return;
-    rmSync(modules, { force: true });
-    if (earlierModules !== undefined) writeFileSync(modules, earlierModules, { flag: "wx" });
-    rmSync(metadata, { recursive: true, force: true, maxRetries: 3 });
-}
 
 function runForInitialization(root: string, ...args: string[]): undefined {
     const result = hostGit("git", args, {
@@ -103,7 +91,7 @@ const workspaceSubmoduleInitialization = createWorkspaceSubmoduleInitialization(
 export function initWithSubmodules(dirPath: string): void {
     const root = resolve(dirPath), modules = join(root, ".gitmodules");
     if (hasGitMetadata(root)) return workspaceSubmoduleInitialization.initialize(root);
-    const earlierModules = pathExistsStrict(modules) ? readFileSync(modules, "utf-8") : undefined;
+    const earlierModules = pathExistsStrict(modules) ? read(modules).toString("utf-8") : undefined;
     const note = noteCreation({ purpose: "initialize", workspace: root, source: root, branch: "", earlierModules });
     try {
         workspaceSubmoduleInitialization.initialize(root);

@@ -1,5 +1,5 @@
-import { mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { makeFolder, makeFolderAround, namesIn } from "../adapters/files.js";
 import { rollbackFailedCreatedBranch } from "../adapters/branch-creation.js";
 import { canBeCopied, copyEntry } from "../adapters/content.js";
 import { assertDirectoryIdentity, captureDirectoryIdentity, capturePathIdentity, pathExistsStrict } from "../adapters/file-identity.js";
@@ -50,8 +50,8 @@ const createMultiRepoWorkspace = createMultiWorkspaceCreation({
     ...workspaceWorktreeAdditionPorts,
     scanSource: (request) => scanDirectory(request.repositoryPath, { strict: true }).filter(canBeCopied),
     destinationPath: (request, name) => join(request.destinationPath, name),
-    ensureWorkspaceParent: (request) => mkdirSync(dirname(request.destinationPath), { recursive: true }),
-    createWorkspaceExclusive: (request) => mkdirSync(request.destinationPath),
+    ensureWorkspaceParent: (request) => makeFolderAround(request.destinationPath),
+    createWorkspaceExclusive: (request) => makeFolder(request.destinationPath),
     captureWorkspaceIdentity: (request) => captureDirectoryIdentity(request.destinationPath),
     requireRegistration: requireWorktreeRegistrationFence,
     pathExists: pathExistsStrict,
@@ -71,7 +71,7 @@ const createMultiRepoWorkspace = createMultiWorkspaceCreation({
         prepared?.expectedBranchOid ?? null,
     ),
     assertWorkspaceIdentity: (request, identity) => assertDirectoryIdentity(request.destinationPath, identity),
-    workspaceEntryCount: (request) => readdirSync(request.destinationPath).length,
+    workspaceEntryCount: (request) => namesIn(request.destinationPath).length,
     quarantineWorkspace: (request, identity) => removeDirectoryByQuarantine(request.destinationPath, identity),
     copyEntry,
     captureCopiedIdentity: capturePathIdentity,

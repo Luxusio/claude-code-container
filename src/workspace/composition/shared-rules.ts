@@ -5,7 +5,6 @@ import { nativeGit } from "../../repository/adapters/git.js";
 import { heldWork } from "../../repository/application/held-work.js";
 import { RepositoryError, workObjections } from "../../repository/domain/index.js";
 import { terminalSafeLiteral, workspaceRepositoryNames } from "../../worktree.js";
-import { localSessionsIn } from "../adapters/local-sessions.js";
 
 // What `ccc @branch` and `ccc @branch rm` share with the panels of the page: the lock of a repository, the notice that a
 // folder is being removed, and the look at the work that would be lost.
@@ -42,11 +41,13 @@ async function refusal(path: string, except: string[]): Promise<string | undefin
     if (rest.ignored.length) return "It contains ignored files" + list(rest.ignored) + ". Copy what you want to keep, then use -f to delete it.";
     return undefined;
 }
+/** Titles of the sessions that work in a folder. */
+type SessionsIn = (folder: string) => string[];
 /** Everything that speaks against removing this workspace without -f. The panels ask the same questions about a working copy. */
-export async function workInWorkspace(sourcePath: string, workspacePath: string): Promise<string[]> {
+export async function workInWorkspace(sourcePath: string, workspacePath: string, sessionsIn: SessionsIn): Promise<string[]> {
     const names = workspaceRepositoryNames(sourcePath), found: string[] = [];
     try {
-        const sessions = localSessionsIn(workspacePath);
+        const sessions = sessionsIn(workspacePath);
         if (sessions.length) found.push("workspace: Sessions of CCC still work here" + list(sessions) + ". End them first, or use -f to delete it.");
     } catch (error) {
         found.push("workspace: CCC cannot tell whether one of its sessions works here: " + (error as Error).message + " Or use -f to delete it.");
@@ -66,6 +67,6 @@ export async function workInWorkspace(sourcePath: string, workspacePath: string)
     return found;
 }
 /** Runs a removal under the locks. `remove` gets what speaks against it, asked again for every removal. */
-export const withSharedRemoval = <T>(sourcePath: string, workspacePath: string, force: boolean, remove: (refusals: string[]) => T): Promise<T> =>
+export const withSharedRemoval = <T>(sourcePath: string, workspacePath: string, force: boolean, sessionsIn: SessionsIn, remove: (refusals: string[]) => T): Promise<T> =>
     withSourceLocks(sourcePath,() => whileRemoving(real(workspacePath) ?? workspacePath,async () =>
-        remove(force ? [] : await workInWorkspace(sourcePath,workspacePath))));
+        remove(force ? [] : await workInWorkspace(sourcePath,workspacePath,sessionsIn))));

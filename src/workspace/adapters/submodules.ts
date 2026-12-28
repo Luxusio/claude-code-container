@@ -513,3 +513,16 @@ export function trackedNestedRepositories(
     assertDirectoryIdentity(root, rootIdentity);
     return repositories.sort((left, right) => left.name.localeCompare(right.name));
 }
+
+/** Takes back a repository around the others that was not finished. The other files and the repositories in the folder stay as they are. */
+export function discardUnfinishedInitialization(root: string, earlierModules?: string): void {
+    const metadata = join(root, ".git"), modules = join(root, ".gitmodules");
+    // With a commit it was finished, and the note about it is late.
+    const finished = !pathExistsStrict(metadata) || hostGit("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
+        cwd: root, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(root) }, stdio: "pipe",
+    }).status === 0;
+    if (finished) return;
+    rmSync(modules, { force: true });
+    if (earlierModules !== undefined) writeFileSync(modules, earlierModules, { flag: "wx" });
+    rmSync(metadata, { recursive: true, force: true, maxRetries: 3 });
+}

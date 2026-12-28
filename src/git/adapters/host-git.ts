@@ -1,10 +1,7 @@
 import { spawnSync as startProgram } from "node:child_process";
 import { existsSync } from "node:fs";
 import { devNull } from "node:os";
-import { join, resolve } from "node:path";
-import { sanitizedGitRepositoryEnvironment } from "../../workspace/adapters/repository-identity.js";
-import { trackedGitlinkPaths } from "../../workspace/adapters/submodules.js";
-import { terminalSafe } from "../../workspace/adapters/terminal-text.js";
+import { isAbsolute, join, resolve } from "node:path";
 import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./process.js";
 import { commandsIn, notAllowed, refusedFilters, type Setting, settingsFrom, viewOf } from "./settings.js";
 
@@ -18,6 +15,23 @@ const PROGRAM_FREE_COMMANDS = new Set([
 ]);
 
 export type GitOptions = { cwd?: string; env?: NodeJS.ProcessEnv };
+
+/** What the caller's own Git repository set for itself does not apply to another one. */
+const SELECTORS = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE",
+];
+const environmentOfNoRepository = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !SELECTORS.includes(name)));
+/** A name out of a repository, so that a terminal shows it instead of obeying it. */
+const shown = (name: string) => JSON.stringify(name).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`);
+function submodulesIn(root: string): string[] {
+    const listed = startProgram("git", [...NEVER_STARTED, "ls-files", "--stage", "-z"], {
+        cwd: root, env: withoutCommandAddresses({ ...process.env }), encoding: "utf-8", maxBuffer: Number.POSITIVE_INFINITY,
+    });
+    if (listed.error || listed.status !== 0) throw listed.error ?? new Error((listed.stderr ?? "").trim() || `Unable to list the files of '${root}'.`);
+    return listed.stdout.split("\0").flatMap((line) => /^160000 [0-9a-f]+ 0\t(.+)$/is.exec(line)?.[1] ?? [])
+        // The index is a file that a container can write.
+        .filter((name) => !isAbsolute(name) && !name.split(/[\\/]/).includes(".."));
+}
 
 /** The settings of a folder and which of them name commands that the user has not allowed for the repository `common`. */
 function observeRepositorySettings(cwd: string | undefined, env: NodeJS.ProcessEnv, common: string, prefix = "") {
@@ -35,17 +49,17 @@ function observeRepositorySettings(cwd: string | undefined, env: NodeJS.ProcessE
 
 /** Git also looks into populated submodules, with the settings that are there. */
 function refusedSubmoduleFilters(root: string, common: string, prefix = ""): string[] {
-    return trackedGitlinkPaths(root, false).flatMap((name) => {
+    return submodulesIn(root).flatMap((name) => {
         const path = join(root, name);
         if (!existsSync(join(path, ".git"))) return [];
         // Git does not enter one whose link leads nowhere, as in a workspace that was moved aside to be removed.
         // Asked from inside: Git for Windows follows a relative link from the wrong folder when the path has a backslash.
         const populated = startProgram("git", [...NEVER_STARTED, "rev-parse", "--resolve-git-dir", ".git"], {
-            cwd: path, env: sanitizedGitRepositoryEnvironment(), encoding: "utf-8",
+            cwd: path, env: environmentOfNoRepository(), encoding: "utf-8",
         });
         if (populated.error) throw populated.error;
         if (populated.status !== 0) return [];
-        const { own, refused } = observeRepositorySettings(path, sanitizedGitRepositoryEnvironment(), common, `${prefix}${name}: `);
+        const { own, refused } = observeRepositorySettings(path, environmentOfNoRepository(), common, `${prefix}${name}: `);
         return [...refusedFilters(own, refused), ...refusedSubmoduleFilters(path, common, `${prefix}${name}/`)];
     });
 }
@@ -95,7 +109,7 @@ export const hostGit = ((command: string, args: string[], options: GitOptions = 
     const filters = refusedFilters(own, refused);
     if (args[0] === "checkout" && filters.length > 0) {
         console.warn(`[ccc] The settings of this repository name filters that you have not allowed. Files were created without them: ${
-            filters.map(terminalSafe).join(", ")}. Allow them in the Git panel of CCC, then create the workspace again.`);
+            filters.map(shown).join(", ")}. Allow them in the Git panel of CCC, then create the workspace again.`);
     }
     const entersSubmodules = ["add", "commit", "status", "submodule"].includes(args[0]) && !args.includes("--ignore-submodules=all");
     const guarded = withoutFilters(env, entersSubmodules ? refusedSubmoduleFilters(cwd, common) : []);

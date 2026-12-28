@@ -1,5 +1,5 @@
-import { mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { makeFolder, namesIn } from "../adapters/files.js";
 import { sameDirectExistingObject } from "../adapters/file-identity.js";
 import { normalizeOwnerVerifiedWorktreeGitLink } from "../adapters/git-link-files.js";
 import { gitLinkKind, managementGitdirBackpointer } from "../adapters/git-links.js";
@@ -25,8 +25,8 @@ const nestedWorkspaceRepair = createNestedWorkspaceRepair<WorkspaceRepairNativeA
     registeredWorktreePath: (...args) => registeredWorktreePath(...args),
     runPreparedWorktreeAdd: addedForRepair,
     normalizeOwnerVerifiedWorktreeGitLink: (...args) => normalizeOwnerVerifiedWorktreeGitLink(...args),
-    readDirectoryEntries: path => readdirSync(path),
-    createEmptyDirectory: path => mkdirSync(path),
+    readDirectoryEntries: namesIn,
+    createEmptyDirectory: makeFolder,
     staleDestinationNameMatches: (recordedGitFile, expectedGitFile, destPath) => process.platform === "win32"
                     ? basename(recordedGitFile).toLowerCase() === basename(expectedGitFile).toLowerCase()
                         && basename(dirname(recordedGitFile)).toLowerCase() === basename(destPath).toLowerCase()

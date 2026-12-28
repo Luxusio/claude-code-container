@@ -39,7 +39,7 @@ export { unreachableRecordedGitPath, isValidWorktree } from "./workspace/adapter
 export { pathContent, unmanagedPathRefusal, relayNestedRemovalError, warnDisplacedWorktreeRegistration } from "./workspace/adapters/repository-notices.js";
 export { gitFailureReason, terminalSafeLiteral, pasteableArgument } from "./workspace/adapters/terminal-text.js";
 export { type StrandedBranchRegistration, strandedBranchRegistrations } from "./workspace/adapters/stale-registration.js";
-export { discardUnfinishedInitialization, initWithSubmodules } from "./workspace/composition/submodule-setup.js";
+export { initWithSubmodules } from "./workspace/composition/submodule-setup.js";
 export { createWorkspace, completeWorkspace } from "./workspace/composition/creation.js";
 export { repairWorkspace } from "./workspace/composition/nested-repair.js";
 export { type WorktreeGitMount, containerGitSourceMountPath, getWorktreeGitMounts } from "./workspace/adapters/container-mounts.js";

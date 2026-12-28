@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { isThere, move, namesIn, removeTree } from "../adapters/files.js";
 import {
     createPreservedContentMerge, mergePreservingContent, noticeSkippedDependencyTrees, unlinkCapturedIgnoredDependencyLinks,
     WorktreeContentConflictError,
@@ -56,10 +56,10 @@ export function detectBrokenWorktrees(
         if (!entry.isGitRepo) continue;
 
         const destPath = join(wsPath, entry.name);
-        if (!existsSync(destPath)) continue;
+        if (!isThere(destPath)) continue;
 
         try {
-            const contents = readdirSync(destPath);
+            const contents = namesIn(destPath);
             if (contents.length === 0) continue; // Empty — handled by repairWorkspace
         } catch {
             continue;
@@ -121,13 +121,13 @@ const brokenWorkspaceRepair = createBrokenWorkspaceRepair<WorkspaceRepairNativeA
     warnDisplacedWorktreeRegistration: (...args) => warnDisplacedWorktreeRegistration(...args),
     warnWorktreeRepairFailure: (...args) => warnWorktreeRepairFailure(...args),
     mergePreservingContent: (...args) => mergePreservingContent(...args),
-    readDirectoryEntries: path => readdirSync(path),
-    renameBrokenCheckout: (source, destination) => renameSync(source, destination),
+    readDirectoryEntries: namesIn,
+    renameBrokenCheckout: move,
     startDeleting: quarantine => quarantine.note.change({ state: "deleting" }),
     keepRegistration: registration => registration.location.note.forget(),
     createPreservedContentMerge: (worktreeRoot, quarantine) => createPreservedContentMerge(worktreeRoot, quarantine.directory),
     createContentConflictError: (path, merge) => new WorktreeContentConflictError(path, merge.conflicts),
-    defaultRemoveMergedBackup: () => (path: string) => rmSync(path, { recursive: true, force: true }),
+    defaultRemoveMergedBackup: () => removeTree,
     unlinkMergeDependencyLinks: merge => unlinkCapturedIgnoredDependencyLinks(merge.skippedIgnoredDependencyTrees),
     noticeSkippedDependencyTrees,
 });

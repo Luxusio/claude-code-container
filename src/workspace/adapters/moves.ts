@@ -4,7 +4,7 @@ import { basename, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { withSharedMutationLockAsync, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
-import { featureDirectory, persistentDirectory } from "../../server/adapters/json-store.js";
+import { featureDirectory, persistentDirectory } from "../../feature-directory.js";
 import { readPrivateJson } from "../../private-json.js";
 
 // What a command of CCC is about to do to the folders of a workspace. It is written down before the first change and deleted

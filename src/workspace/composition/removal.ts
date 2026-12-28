@@ -1,6 +1,6 @@
-import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { isThere, namesIn } from "../adapters/files.js";
 import { isSameContent } from "../adapters/content.js";
 import {
     assertDirectoryIdentity, captureDirectoryIdentity, capturePathIdentity, type DirectoryIdentity, pathExistsStrict,
@@ -34,7 +34,7 @@ const workspaceRemovalDispatch = createWorkspaceRemovalDispatch<DirectoryIdentit
     validateBranch: branch => validateBranchName(branch),
     resolveSource: sourcePath => resolve(sourcePath),
     workspacePath: (sourcePath, branch) => getWorkspacePath(sourcePath, branch),
-    destinationExists: path => existsSync(path),
+    destinationExists: isThere,
     assertRequestedBranch: (destinationPath, branch, sourcePath, force) => assertWorkspaceBranch(
         destinationPath, branch, hostGit, sourcePath,
         { allowTrackedGitlinks: true, allowMissingRepositories: true, allowDetached: force },
@@ -91,7 +91,7 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
         allowRegisteredWorktrees: Boolean(primarySourceRepositoryForWorktree(request.repositoryPath)),
     }),
     destinationPath: (request, name) => join(request.destinationPath, name),
-    pathExists: existsSync,
+    pathExists: isThere,
     captureSourceIdentity: captureNestedRepositoryIdentity,
     captureDestinationFence: (request, destination) => ensureNestedWorktreeParent(
         request.destinationPath, destination, new Map<string, DirectoryIdentity>(), false,
@@ -101,7 +101,7 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
     assertDestinationFence: (request, destination, fence) => assertNestedWorktreeDestinationFence(
         request.destinationPath, destination, fence,
     ),
-    metadataExists: (destination) => existsSync(join(destination, ".git")),
+    metadataExists: (destination) => isThere(join(destination, ".git")),
     metadataKind: (destination) => gitLinkKind(join(destination, ".git")),
     unreachableRecordedPath: unreachableRecordedGitPath,
     isTrackedGitlink: (request, repositories, entry) => isNestedTrackedGitlink(
@@ -215,7 +215,7 @@ const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
 >({
     scanSource: (request) => scanDirectory(request.repositoryPath, { strict: true }),
     destinationPath: (request, name) => join(request.destinationPath, name),
-    pathExists: existsSync,
+    pathExists: isThere,
     assertWorkspaceIdentity: (request, identity) => assertDirectoryIdentity(request.destinationPath, identity),
     worktreeMatches: (source, destination) => isValidWorktree(destination, source),
     unmanagedPathRefusal: (destination) => unmanagedPathRefusal(destination, pathContent(destination)),
@@ -252,7 +252,7 @@ const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
         identity,
         dirname(request.destinationPath),
     ),
-    remainingNames: (request) => readdirSync(request.destinationPath),
+    remainingNames: (request) => namesIn(request.destinationPath),
     quarantineWorkspace: (request, identity) => removeDirectoryByQuarantine(request.destinationPath, identity),
     relayEntryError: relayNestedRemovalError,
 });

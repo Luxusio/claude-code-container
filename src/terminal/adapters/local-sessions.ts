@@ -1,8 +1,9 @@
 import { dirname, resolve } from "node:path";
-import { real } from "../../git/adapters/files.js";
-import { nativeFolders } from "../../project/adapters/folders.js";
-import { survivor } from "../../terminal/adapters/node-pty.js";
-import { ownerDirectory, readJournal } from "../../terminal/adapters/state.js";
+import { nativeFolders, realPath } from "../../project/adapters/folders.js";
+import { survivor } from "./node-pty.js";
+import { ownerDirectory, readJournal } from "./state.js";
+
+const real = (path: string) => { try { return realPath(path); } catch { return resolve(path); } };
 
 /**
  * Titles of the sessions that the page or the app started and that still work in this folder. They run on this computer as well
@@ -10,9 +11,9 @@ import { ownerDirectory, readJournal } from "../../terminal/adapters/state.js";
  * cannot be read.
  */
 export function localSessionsIn(folder: string): string[] {
-    const place = real(folder) ?? resolve(folder), identity = nativeFolders.observe(place);
+    const place = real(folder), identity = nativeFolders.observe(place);
     const isBelow = (path: string) => {
-        for (let at = real(path) ?? resolve(path); ; at = dirname(at)) {
+        for (let at = real(path); ; at = dirname(at)) {
             if (at === place) return true;
             if (at === dirname(at)) return false;
         }

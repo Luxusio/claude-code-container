@@ -717,10 +717,11 @@ async function handleWorktreeRemove(cwd: string, branch: string, force: boolean)
     let outcome: ReturnType<typeof removeWith>;
     try {
         const { withSharedRemoval } = await import("./workspace/composition/shared-rules.js");
+        const { localSessionsIn } = await import("./terminal/adapters/local-sessions.js");
         const workspacePath = getWorkspacePath(resolve(cwd), branch);
         outcome = await withProjectFamilyLifecycleLockAsync(getProjectId(workspacePath), async () => {
             settled = await settleWorkspace(workspacePath, cwd, true);
-            return withSharedRemoval(cwd, workspacePath, force, refusals => removeWith((source, name, options) =>
+            return withSharedRemoval(cwd, workspacePath, force, localSessionsIn, refusals => removeWith((source, name, options) =>
                 refusals.length > 0 ? { removed: [], errors: refusals } : removeWorkspace(source, name, options)));
         });
     } catch (failure) {
