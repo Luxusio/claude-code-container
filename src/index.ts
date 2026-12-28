@@ -821,8 +821,8 @@ export function parseArgs(args: string[]): {
             filteredArgs.push(args[i], args[++i]);
         } else if (args[i].startsWith("@")) {
             worktreeArg = args[i];
-        } else if (args[i] === "--workspace") {
-            const branch = args[i + 1]?.startsWith("-") ? undefined : args[++i];
+        } else if (/^--workspace(=|$)/.test(args[i])) {
+            const branch = args[i].startsWith("--workspace=") ? args[i].slice(12) : args[i + 1]?.startsWith("-") ? undefined : args[++i];
             worktreeArg = `@${branch?.replace(/^@/, "") ?? ""}`;
         } else if (known && filteredArgs.at(-1) === "labs" && args[i] === "run") {
             // What the user runs in a lab is a program as well.
@@ -858,17 +858,17 @@ export function informationalCommand(args: string[]): "help" | "version" | null 
 }
 
 /** In PowerShell a `ccc @feature rm` without quotes arrives as `ccc rm`. Nothing tells the two apart, so the user does. */
-async function meansThisFolder(folder: string): Promise<boolean> {
+async function meansThisFolder(folder: string, command: string, effect: string, unchanged: string): Promise<boolean> {
     if (process.platform !== "win32") return true;
-    const other = `To remove the workspace of a branch instead: ccc ${workspaceMark("<branch>")} rm (PowerShell needs the quotes)`;
+    const other = `For the workspace of a branch instead: ccc ${workspaceMark("<branch>")} ${command} (PowerShell needs the quotes)`;
     if (!process.stdin.isTTY) {
-        console.error(`Nothing was removed. \`ccc rm\` means the container of ${folder}. If you want that, run: ccc rm --yes\n${other}`);
+        console.error(`${unchanged} \`ccc ${command}\` means ${folder}. If you want that, run: ccc ${command} --yes\n${other}`);
         return false;
     }
-    console.log(`This removes the container of ${folder}. The project itself stays.\n${other}`);
+    console.log(`${effect}\n${other}`);
     const answer = await prompt("Proceed? [y/N] ", true);
     if (answer === "y" || answer === "yes") return true;
-    console.log("Nothing was removed.");
+    console.log(unchanged);
     return false;
 }
 
@@ -1096,7 +1096,8 @@ export async function main(): Promise<void> {
             break;
 
         case "rm":
-            if (!cmdArgs.some(arg => YES.includes(arg)) && !await meansThisFolder(cwd)) process.exit(1);
+            if (!cmdArgs.some(arg => YES.includes(arg)) && !worktreeArg
+                && !await meansThisFolder(cwd, "rm", `This removes the container of ${cwd}. The project itself stays.`, "Nothing was removed.")) process.exit(1);
             if (worktreeWorkspace) {
                 runWorktreeLifecycleOperation(cwd, () => {
                     removeProjectContainer(cwd, profile, { force: cmdArgs.includes("--force") || cmdArgs.includes("-f") });
@@ -1115,7 +1116,9 @@ export async function main(): Promise<void> {
             break;
 
         case "docker-access":
-            process.exit(dockerAccess(cwd, cmdArgs.slice(1)));
+            if (cmdArgs[1] === "on" && !cmdArgs.some(arg => YES.includes(arg)) && !worktreeArg
+                && !await meansThisFolder(cwd, "docker-access on", `This lets containers of ${cwd} control Docker of this computer.`, "Nothing was changed.")) process.exit(1);
+            process.exit(dockerAccess(cwd, cmdArgs.slice(1).filter(arg => !YES.includes(arg))));
             break;
 
         case "doctor": {

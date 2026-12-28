@@ -688,6 +688,7 @@ describe('parseArgs', () => {
     [['rm', '@feature', '-f'], ['rm', '-f'], 2],
     [['--env', 'A=B', '@feature', 'claude', '@file'], ['--env', 'A=B', 'claude', '@file'], 2],
     [['--workspace', 'feature', 'rm', '-f'], ['rm', '-f'], 2],
+    [['--workspace=feature', 'claude'], ['claude'], 0],
     [['rm', '--workspace', '@feature'], ['rm'], 1],
   ])('finds the workspace of a command of ccc: %j', (args, filteredArgs, own) => {
     expect(parseArgs(args)).toEqual({ worktreeArg: '@feature', filteredArgs, own })

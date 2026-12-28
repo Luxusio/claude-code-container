@@ -19,6 +19,8 @@ function decodeDockerRootlessOptions(raw: string): boolean {
 export function createNativeRuntimeCapabilitiesObservations(
     readSelectedDockerEndpoint: () => string | null,
     runner?: BoundNativeRuntimeRunner,
+    /** The remedy, if what the engine or its program said gives away more than that it does not run. */
+    advice: (said: string) => string | undefined = () => undefined,
 ): RuntimeCapabilitiesObservationPorts {
     const native = (runtime: RuntimeName, args: string[], options: SpawnSyncOptionsWithStringEncoding) =>
         runner ? runner.spawnSync(args, options) : spawnSync(runtime, args, options);
@@ -35,11 +37,12 @@ export function createNativeRuntimeCapabilitiesObservations(
         const answer = result.status === 0 && !result.error ? (result.stdout ?? "").trim() : "";
         if (!answer) {
             const said = (result.error?.message ?? result.stderr ?? "").trim().split(/\r?\n/)[0].slice(0, 300);
-            const start = runtime === "docker"
+            const remedy = advice(`${result.error?.message ?? ""}\n${result.stderr ?? ""}`)?.replace(/\.$/, "");
+            const start = remedy ? `${remedy}. Then` : (runtime === "docker"
                 ? process.platform === "linux" ? "Start Docker (sudo systemctl start docker, or open Docker Desktop)" : "Open Docker Desktop and wait until it says that the engine is running"
-                : process.platform === "linux" ? "Start Podman (systemctl --user start podman.socket)" : "Start its machine with: podman machine start";
+                : process.platform === "linux" ? "Start Podman (systemctl --user start podman.socket)" : "Start its machine with: podman machine start") + ", then";
             throw new ContainerEngineUnavailableError(`${runtime} does not answer${said ? ` (${said})` : ""}, so nothing was started or changed. `
-                + `${start}, then try again. To see its own answer: ${runtime} info.`);
+                + `${start} try again. To see its own answer: ${runtime} info.`);
         }
         return answer;
     };

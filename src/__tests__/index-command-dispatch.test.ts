@@ -1,3 +1,4 @@
+import { hostSocketAllowed } from "../docker-access.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -306,13 +307,15 @@ describe("normalized main command dispatch", () => {
         fixture.prompt.mockResolvedValue(answer);
         try {
             // PowerShell drops the first word of `ccc @feature rm -f`.
-            for (const args of [["rm"], ["rm", "-f"]]) await expect(run(args)).rejects.toMatchObject({ status: 1 });
+            for (const args of [["rm"], ["rm", "-f"], ["docker-access", "on"]]) await expect(run(args)).rejects.toMatchObject({ status: 1 });
         } finally { process.stdin.isTTY = terminal; }
-        expect(fixture.prompt).toHaveBeenCalledTimes(isTTY ? 2 : 0);
+        expect(fixture.prompt).toHaveBeenCalledTimes(isTTY ? 3 : 0);
         const said = [...vi.mocked(console.error).mock.calls, ...logs.mock.calls].flat().join("\n");
         expect(said).toContain(folder);
         expect(said).toContain('ccc "@<branch>" rm');
         expect(said).toContain("Nothing was removed");
+        expect(said).toContain("Nothing was changed");
+        expect(hostSocketAllowed(folder)).toBe(false);
         expectNoAlternativeEffects();
     });
 

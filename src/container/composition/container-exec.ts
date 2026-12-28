@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { fstatSync } from "node:fs";
+import { fstatSync, type Stats } from "node:fs";
 import { observeContainerSetup } from "../adapters/setup-record.js";
 import { PROGRESS_STDIO } from "../../progress-output.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
@@ -59,9 +59,11 @@ export interface ContainerExecNativeBindings {
 }
 
 /** Input from a pipe or a file, as in `git diff | ccc claude -p "..."`. */
-function inputIsHandedOver(): boolean {
+export function inputIsHandedOver(platform = process.platform, terminal = process.stdin.isTTY, look: () => Pick<Stats, "isFIFO" | "isFile" | "isSocket"> = () => fstatSync(0)): boolean {
+    // On Windows fstat says of a pipe that it is nothing of these. Without a terminal there is something to read, or its end.
+    if (platform === "win32") return !terminal;
     try {
-        const input = fstatSync(0);
+        const input = look();
         return input.isFIFO() || input.isFile() || input.isSocket();
     } catch { return false; }
 }
