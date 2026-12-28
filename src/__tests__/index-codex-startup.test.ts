@@ -14,6 +14,8 @@ const f = vi.hoisted(() => ({
     probeRunning: vi.fn(), spawn: vi.fn(), start: vi.fn(), prepare: vi.fn(), restore: vi.fn(), state: vi.fn(), harness: vi.fn(), claude: vi.fn(), confirm: vi.fn(), command: vi.fn(), clipboard: vi.fn(), socket: vi.fn(),
 }));
 vi.mock("os", async original => ({ ...await original<typeof import("os")>(), homedir: () => f.home }));
+// The input of the test runner is another one on every system.
+vi.mock("fs", async original => { const actual = await original<typeof import("fs")>(); return { ...actual, fstatSync: (descriptor: number, ...rest: never[]) => descriptor === 0 ? { isFIFO: () => true, isFile: () => false, isSocket: () => false } : actual.fstatSync(descriptor, ...rest) }; });
 vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) => f.spawn(...logicalNativeCall(args)) }));
 
 function logicalNativeCall(call: unknown[]): unknown[] {
