@@ -204,7 +204,7 @@ await task("C2","받기와 올리기",async t => {
         await says("보여 주는 폴더",sheet);
         await agree("Push");
         await says("origin/main에 보냈습니다.");
-        assert.deepEqual([readFileSync(join(shown,"메뉴.md"),"utf8"),t.git(shown,"status","--porcelain")],["# 메뉴\n\n빙수\n",""]);
+        assert.deepEqual([readFileSync(join(shown,"메뉴.md"),"utf8").replaceAll("\r\n","\n"),t.git(shown,"status","--porcelain")],["# 메뉴\n\n빙수\n",""]);
         git("remote","set-url","origin",remote);
     });
     await t.step("a folder without a remote says how to connect one, and sees it at once",async () => {
