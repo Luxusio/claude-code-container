@@ -96,7 +96,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         answer.hidden = !answer.childElementCount;
         foot.replaceChildren(h("span",{class:"ui-quiet"},running ? "" : timeText(r.endedAt ?? r.createdAt)),
             ...(sending ? [] : [r.sessions.length ? button(running ? "세션 보기" : "이어서 대화",session,{kind:"quiet"}) : undefined,
-                running ? button("중지",() => cancel(r.id),{kind:"quiet"}) : button("다시",again,{data:{again:""}})]).filter(b => b !== undefined));
+                running ? button("중지",() => cancel(r.id),{kind:"quiet",data:{key:"cancel:" + r.id}}) : button("다시",again,{data:{again:""}})]).filter(b => b !== undefined));
     }
     const going = (title: string, detail = "") => h("div",{class:"applet-going"},(() => { const made = ring(.28,{}); made.classList.add("applet-turning"); return made; })(),h("div",{},h("strong",{},title),detail && h("span",{class:"ui-quiet"},detail)));
     const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && !!chosenRun()?.sessions.some(s => s.session === n.session),key:() => JSON.stringify([chosenRun()?.sessions]),

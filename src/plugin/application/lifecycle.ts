@@ -333,7 +333,11 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             await load(id,revision);
         }),
         /** Where skills, servers and views are offered. */
-        choose:(id: string, projects: Installed["projects"]) => { need(id); change(id,e => { e.projects = projects; }); },
+        choose(id: string, projects: Installed["projects"]) {
+            need(id);
+            change(id,e => { e.projects = projects; });
+            void ports.settle(id).catch(ports.report);
+        },
         /** Something of this version failed outside of its process. */
         failed:(id: string, revision: string, error: unknown) => problem(id,error,revision),
         decline:(id: string, revision: string) => serial(id,async () => {

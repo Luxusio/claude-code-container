@@ -46,6 +46,17 @@ describe("automations inside a plugin",() => {
         const definition = {trigger:{type:"manual",settings:{}},steps:[{id:"a",type:"x",input:{text:"{{blank.a}} und {{blank.b}}"}}]}, blanks = ["a","b"].map(id => ({id,title:id,type:"text"}));
         expect(JSON.stringify(filled({blanks,definition},{a:"{{blank.b}} $&",b:"B"}))).toContain("{{blank.b}} $& und B");
     });
+    it("leaves out the values of settings and inputs whose names contain dots",() => {
+        const dotted: Offers = {triggers:[{id:"a/t",settings:[{key:"slack.channel",title:"채널",type:"text",choicesFrom:"slack/channel"}]}],operations:[]};
+        const rule = {trigger:{type:"a/t",settings:{"slack.channel":"C0ALERTS1"}},steps:[{id:"x",type:"a/s",input:{}}]};
+        const {blanks,definition} = blanked(rule,candidates(rule,dotted));
+        expect(definition.trigger).toEqual({type:"a/t",settings:{"slack.channel":"{{blank." + blanks[0].id + "}}"}});
+    });
+    it("can be described in several lines",() => {
+        const description = "첫 줄\n\n둘째 줄", files = packaged({name:"alert-cause",title:"알림",description,automation:{title:"알림",description,...shared()},needs:[{plugin:"slack"}]});
+        expect(parsePlugin(files,"darwin").description).toBe("첫 줄 둘째 줄");
+        expect(Buffer.from(files.find(f => f.path === "README.md")!.bytes).toString()).toContain(description);
+    });
     it("stops secrets, skills of the author and leftover IDs, and points to personal words",() => {
         const told = (input: object) => findings({title:"t",blanks:[],definition:{trigger:{type:"manual",settings:{}},steps:[{id:"a",type:"session.delegate",title:"일",input}]}});
         expect(told({prompt:"use " + token})).toEqual([{text:expect.stringContaining("블록 ‘일’에 토큰"),stops:true}]);

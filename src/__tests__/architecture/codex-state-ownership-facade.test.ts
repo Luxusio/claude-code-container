@@ -60,7 +60,7 @@ describe("actual Codex retained-state native composition", () => {
         expect(spawnCalls()).toEqual([
             ["private-runtime", ["run", "--rm", "--network", "none", "--user", "root", "--entrypoint", "/bin/sh", "old-normalized", "-c", 'set -eu; printf "%s:%s" "$(id -u ccc)" "$(id -g ccc)"'], options],
             ["private-runtime", ["ps", "-q"], options],
-            ["private-runtime", ["run", "--rm", "--network", "none", "--user", "root", "--mount", `type=bind,src=${root},dst=/state`, "--entrypoint", "python3", "new-normalized", "-c", native.codexStateMigrationScript, "/state", "1001", "1002", "1000", "1000", "8", "9"], options],
+            ["private-runtime", ["run", "--rm", "--network", "none", "--user", "root", "--mount", `type=bind,src=${root},dst=/state`, "--entrypoint", "python3", "new-normalized", "-I", "-c", native.codexStateMigrationScript, "/state", "1001", "1002", "1000", "1000", "8", "9"], options],
         ]);
         expect(mocks.stat.mock.calls).toEqual([...Array(2)].flatMap(() => [root, dirname(root), dirname(dirname(root)), parse(root).root].map(path => [path, { bigint: true }])));
         expect(trace.at(-2)).toEqual(["normalize", "new"]);
@@ -89,7 +89,7 @@ describe("actual Codex retained-state native composition", () => {
     it("keeps retained access support native and reports the same recovery advice", () => {
         mocks.spawn.mockReturnValue({ status: 1, stderr: "denied" });
         expect(() => native.assertCodexStateAccessible("pinned", "chosen")).toThrow(`Codex state ownership check failed: denied\nCCC-managed Codex state (${root}) is inaccessible.`);
-        expect(spawnCalls()[0][1]).toEqual(["exec", "-w", "/home/ccc", "pinned", "python3", "-c", native.codexStateAccessScript]);
+        expect(spawnCalls()[0][1]).toEqual(["exec", "-w", "/home/ccc", "pinned", "python3", "-I", "-c", native.codexStateAccessScript]);
     });
     it.each(["desktop", "podman-keep-id"] as const)("never reads prior getters for irrelevant %s mapping", mapping => {
         const prior = { get Mounts(): never { throw new Error("mounts observed too early"); }, get Image(): never { throw new Error("image observed too early"); } };

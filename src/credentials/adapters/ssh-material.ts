@@ -57,7 +57,8 @@ export function gitSigningKeyRewriteShell(): string {
         "  normalized_signing_key=$(printf '%s' \"$signing_keys\" | tr '\\\\' '/')",
         "  key_name=${normalized_signing_key##*/}",
         "  case \"$key_name\" in",
-        `    ${SSH_KEY_NAMES.join("|")})`,
+        // For a signature Git also takes the public half. The private one lies beside it.
+        `    ${SSH_KEY_NAMES.flatMap(name => [name, `${name}.pub`]).join("|")})`,
         "      expected_signing_key=$host_ssh_root/$key_name",
         "      copied_signing_key=$copied_ssh_root/$key_name",
         "      if [ -f \"$copied_ssh_root/.ccc-copy-complete\" ] && [ ! -L \"$copied_ssh_root/.ccc-copy-complete\" ] && [ \"$normalized_signing_key\" = \"$expected_signing_key\" ] && [ -f \"$copied_signing_key\" ] && [ ! -L \"$copied_signing_key\" ]; then",

@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import type { SourceFile } from "../plugin/domain/index.js";
 import { readYaml } from "../plugin/adapters/yaml.js";
-import { connectionName, parsePlugin, describeSkill, skillCopy } from "../plugin/domain/index.js";
+import { checkRepository } from "../plugin/adapters/git-source.js";
+import { checkApi, connectionName, parsePlugin, describeSkill, skillCopy } from "../plugin/domain/index.js";
 
 const example = fileURLToPath(new URL("../../packages/plugin-sdk/example", import.meta.url));
 const files: SourceFile[] = readdirSync(example,{recursive:true,withFileTypes:true}).filter(e => e.isFile()).map(e => {
@@ -62,6 +63,18 @@ it.each<[string,string,(value: ReturnType<typeof json>) => void]>([
     ["an address without encryption","mcp.json",v => { v.mcpServers.notes = {type:"streamable-http",url:"http://example.com/mcp"}; }],
     ["an unknown transport","mcp.json",v => { v.mcpServers.notes = {type:"sse",url:"https://example.com/mcp"}; }],
 ])("refuses %s", (_what,path,change) => { expect(() => parsePlugin(changed(path,change),"linux")).toThrow(); });
+
+it("tells the user of a plugin for a later CCC to update, whatever else is new in it", () => {
+    const later = (change: object) => changed("plugin.json",v => { Object.assign(v.extensions[ccc],{api:"0.9",...change}); });
+    for (const change of [{},{gestures:[]},{permissions:["everything"]}]) expect(() => parsePlugin(later(change),"linux")).toThrow("API 0.9");
+    expect(() => checkApi(later({}))).toThrow("API 0.9");
+    expect(() => checkApi(files)).not.toThrow();
+    expect(() => checkApi(changed("plugin.json",v => { delete v.extensions; }))).not.toThrow();
+});
+it.each(["https://token@github.com/a/b.git","https://user:pw@github.com/a/b.git"])("refuses the address %s of another plugin, as the installation does", from => {
+    expect(() => parsePlugin(changed("plugin.json",v => { v.extensions[ccc].needs = [{plugin:"slack",from}]; }),"linux")).toThrow("로그인 정보");
+    expect(() => checkRepository(from)).toThrow();
+});
 
 it("gives a CLI the skills alone", () => {
     const plugin = parsePlugin(files,"linux");

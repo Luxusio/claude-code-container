@@ -122,7 +122,7 @@ describe("multi removal facade retains native ownership", () => {
     });
     it("never removes a workspace around which somebody made a repository", () => {
         createWorkspace(source, "mine"); const folder = getWorkspacePath(source, "mine"); git(folder, "init");
-        expect(() => removeWorkspace(source, "mine", { force: true })).toThrow(/is a Git repository of its own/);
+        expect(() => removeWorkspace(source, "mine", { force: true })).toThrow(/a Git repository was made in/);
         expect(existsSync(join(folder, "alpha", "tracked.txt"))).toBe(true);
     });
     it("keeps every repository while one has only ignored files, until force", () => {

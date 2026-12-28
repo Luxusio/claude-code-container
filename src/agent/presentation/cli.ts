@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { setTimeout as pause } from "node:timers/promises";
-import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { askLocal, type LocalAnswer } from "../../local-request.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { coordinatorFile } from "../../server/adapters/state.js";
@@ -36,8 +36,8 @@ export async function agentCli(args: string[], entry: string) {
     }
     let data: ReturnType<typeof endpoint>;
     try { data = endpoint(file); } catch { throw refused("Run ccc agent serve first in the same project."); }
-    try { process.kill(data.pid, 0); }
-    catch { throw refused("Coordinator is no longer available. Start ccc agent serve again."); }
+    // Another process can have the number by now. The request below finds that out.
+    if (probeDeviceRuntimeProcessLiveness(data.pid) === "exited") throw refused("Coordinator is no longer available. Start ccc agent serve again.");
     async function post(path: string, params: object, key = data.admin, stream = false) {
         const response = await askLocal(data.port, "/" + path, key, params, stream ? undefined : AbortSignal.timeout(5000)).catch((error: unknown) => {
             if ((error as {code?: string}).code === "ECONNREFUSED") throw refused("Coordinator is no longer available. Start ccc agent serve again.");
@@ -48,7 +48,10 @@ export async function agentCli(args: string[], entry: string) {
         return response;
     }
     if (action === "open" && (target === "claude" || target === "codex")) {
-        const {id, key, plugins} = await (await post("open", {provider: target,
+        // The page shows it at the folder in which it works, and not at another one of the same project.
+        let checkout: string | undefined;
+        try { checkout = nativeProjects().find(folder)?.checkout.id; } catch { /* Then nobody knows its place. */ }
+        const {id, key, plugins} = await (await post("open", {provider: target, checkout, profile: process.env.CCC_PROFILE || "default",
             process: {pid: process.pid, started: readStableProcessStart(process.pid) ?? undefined}})).json() as {id: string; key: string; plugins?: string[]};
         console.error("CCC session " + id + " (bell signals pending inbox)");
         let news: LocalAnswer["body"] | undefined;

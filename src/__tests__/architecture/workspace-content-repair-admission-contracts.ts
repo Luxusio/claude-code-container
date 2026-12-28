@@ -16,8 +16,6 @@ function contracts(ports: WorkspaceContentRepairAdmissionPorts) {
     createWorkspaceContentRepairAdmission({ ...ports, confirmConflictRepair: undefined });
     // @ts-expect-error Set-aside capability is mandatory.
     createWorkspaceContentRepairAdmission({ ...ports, setAsideConflicts: undefined });
-    // @ts-expect-error Initial repair is synchronous.
-    createWorkspaceContentRepairAdmission({ ...ports, repairConfirmed: async () => null });
     // @ts-expect-error Confirmation settles asynchronously.
     createWorkspaceContentRepairAdmission({ ...ports, confirmConflictRepair: () => true });
     // @ts-expect-error Native adapter normalizes text to boolean.

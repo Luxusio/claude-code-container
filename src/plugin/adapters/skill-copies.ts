@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { createBelow, readTree, removeBelow, renameBelow, UnsafeFile } from "@ccc/safe-files";
+import { createBelow, readIn, readTree, removeBelow, renameBelow, UnsafeFile, within } from "@ccc/safe-files";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import { getClaudeDir, getCodexDir } from "../../utils.js";
 import { skillCopy, type Plugin, type SourceFile } from "../domain/index.js";
@@ -39,19 +39,34 @@ async function isSame(root: string, below: string, files: readonly SourceFile[])
             if (!found.equals(wanted.get(path)!)) throw new Error("Another content: " + path);
             wanted.delete(path);
         });
-        return !wanted.size;
+        if (wanted.size) return false;
+        // An earlier CCC wrote all of them without the right to execute.
+        const {path,bytes} = files[0], slash = (below + "/" + path).lastIndexOf("/");
+        return process.platform === "win32" || within(root,(below + "/" + path).slice(0,slash),held => (readIn(held,(below + "/" + path).slice(slash + 1),bytes.length).mode & 0o100) !== 0);
     } catch { return false; }
 }
+/** One after another for each folder. Two sessions that start together would replace the copy of each other. */
+const placing = new Map<string,Promise<unknown>>();
 /** Puts the skills where the CLI finds them, and returns how to name them to it. */
-export async function placeSkills(place: CliPlace, plugin: Plugin, revision: string, files: readonly SourceFile[]): Promise<string> {
-    const {root,below,argument} = target(place,plugin.name,revision), copy = skillCopy(place.provider,plugin,files);
+export function placeSkills(...copy: Parameters<typeof place>): Promise<string> {
+    const [{provider,environment,profile},{name},revision] = copy, key = JSON.stringify([provider,environment,profile,name,revision]);
+    const placed = (placing.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => place(...copy));
+    placing.set(key,placed);
+    void placed.catch(() => undefined).finally(() => { if (placing.get(key) === placed) placing.delete(key); });
+    return placed;
+}
+async function place(cli: CliPlace, plugin: Plugin, revision: string, files: readonly SourceFile[]): Promise<string> {
+    const {root,below,argument} = target(cli,plugin.name,revision), copy = skillCopy(cli.provider,plugin,files);
     if (await isSame(root,below,copy)) return argument;
     mkdirSync(root,{recursive:true});
     const temporary = below + ".new-" + randomUUID();
     try {
-        for (const {path,bytes} of copy) createBelow(root,temporary + "/" + path,bytes);
+        for (const {path,bytes} of copy) createBelow(root,temporary + "/" + path,bytes,{mode:0o777}); // a skill may tell the agent to run one of them
         removeBelow(root,below);
         renameBelow(root,temporary,below.slice(below.lastIndexOf("/") + 1));
+    } catch (error) {
+        // Another CCC may have put the same copy there meanwhile.
+        if (!await isSame(root,below,copy)) throw error;
     } finally { removeBelow(root,temporary); }
     return argument;
 }

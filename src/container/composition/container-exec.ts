@@ -237,6 +237,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             const environment = intent.routed ? accountEnvironment(intent.environment) : intent.environment;
             const terminal = terminalEnvironment(process.env, process.platform, environment);
             const file = writeOwnedEnvFile(environment);
+            if (file.skipped.length > 0) presentContainerExecReport({ kind: "environment-multiline", keys: [...new Set(file.skipped)] });
             return {
                 runtime: intent.runtime, runner, prefix: ["exec", "-w", intent.workdir, "--env-file", file.path], target: intent.target,
                 command: intent.command.kind === "claude" ? [CLAUDE_BIN_PATH, ...intent.command.arguments] : [...intent.command.arguments],

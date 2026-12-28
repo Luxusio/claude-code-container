@@ -100,7 +100,7 @@ vi.mock("../session.js", async original => ({
 // What it finds is in workspace-shared-rules.test.ts.
 vi.mock("../workspace/composition/shared-rules.js", () => ({
     withSourceLocks: (_source: string, work: () => unknown) => work(),
-    withSharedRemoval: async (_source: string, _workspace: string, force: boolean, remove: (refusals: string[]) => unknown) => {
+    withSharedRemoval: async (_source: string, _workspace: string, force: boolean, _sessions: unknown, remove: (refusals: string[]) => unknown) => {
         expect(fixture.removalLocked).toBe(true);
         return remove(force ? [] : fixture.removalRefusals);
     },

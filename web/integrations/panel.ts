@@ -12,6 +12,9 @@ export interface View { element: HTMLElement; update(state: State): void; dirty?
 export interface Attempt {
     /** Where a failure is shown. Without it, or when it is gone, the page shows it. */
     place?: HTMLElement;
+    /** What the form around `place` is about, for example the draft in it. When the user has turned to another one meanwhile, the page
+     *  shows the failure instead, and nothing is offered that would act on the new one. */
+    about?(): unknown;
     /** Only for reading and for requests that carry their ID. */
     again?(): unknown;
     /** What tells whether it took effect. By default the state is read again. */
@@ -62,8 +65,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
         },
         async act(work,attempt) {
             attempt?.place?.replaceChildren();
+            const about = attempt?.about?.();
             try { return await work(); }
-            catch (error) { failed(error,attempt); }
+            catch (error) { failed(error,attempt?.about?.() === about ? attempt : {}); }
         },
         wrong:(place,text) => place.replaceChildren(notice({kind:"input",text})),
         reload,show,explain(solution,cycle) { show("mapping"); mapping.sample(solution,cycle); },

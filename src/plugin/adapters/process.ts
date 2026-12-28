@@ -50,8 +50,10 @@ export interface ProcessOptions {
  *  Windows names the search path `Path`. Beside another `PATH` only one of the two would count, so it has one name everywhere. */
 export function environment(): Record<string,string> {
     const keep = /^(PATH|HOME|USER|LOGNAME|LANG|LC_\w+|TZ|TMPDIR|TEMP|TMP|USERPROFILE|APPDATA|LOCALAPPDATA|SystemRoot|ComSpec|PATHEXT|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|https?_proxy|no_proxy|all_proxy)$/i;
-    return Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string,string] => keep.test(entry[0]) && entry[1] !== undefined)
-        .map(([key,value]) => [key.toUpperCase() === "PATH" ? "PATH" : key,value]));
+    const kept = Object.entries(process.env).filter((entry): entry is [string,string] => keep.test(entry[0]) && entry[1] !== undefined)
+        .map(([key,value]) => [key.toUpperCase() === "PATH" ? "PATH" : key,value]);
+    // Python would write what it compiled next to the code. The copy would no longer be what the user installed.
+    return {...Object.fromEntries(kept) as Record<string,string>,PYTHONDONTWRITEBYTECODE:"1"};
 }
 
 /** It named the error itself. What it printed before that explains the error. */

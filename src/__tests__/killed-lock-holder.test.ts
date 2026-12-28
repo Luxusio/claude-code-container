@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { spawnSync } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -25,6 +25,7 @@ vi.mock("../container/application/identity-image.js", async original => ({
     prepareIdentityImage: (_base: string, _identity: unknown, ports: { withIdentityLock(key: string, operation: () => string): string }) => ports.withIdentityLock("fixture", () => "ran"),
 }));
 
+import { sessionLockLiveness } from "../session-lock-liveness.js";
 import { withCodexConfigLock } from "../codex-config-lock.js";
 import { ensureIdentityImage, type ContainerIdentity } from "../container-identity.js";
 import { withContainerLifecycleLock, withProjectFamilyLifecycleLock } from "../session/composition/host-session.js";
@@ -54,4 +55,16 @@ it.each<[string, () => string]>([
     expect(use()).toBe("ran");
 
     expect(existsSync(file)).toBe(false);
+});
+
+it.runIf(process.platform === "linux")("counts an ended process as ended while its parent has not asked for its result, whatever the lock holds", async () => {
+    const parent = spawn("/bin/sh", ["-c", "sleep 0 & echo $!; exec sleep 20"], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+        const pid = Number(String(await new Promise(resolve => parent.stdout.once("data", resolve))));
+        const stat = () => readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]!.split(" ");
+        await vi.waitFor(() => expect(stat()[0]).toBe("Z"));
+        expect(process.kill(pid, 0)).toBe(true);
+        expect(sessionLockLiveness(String(pid))).toBe("stale");
+        expect(sessionLockLiveness(JSON.stringify({ version: 2, pid, startToken: `linux:${stat()[19]}` }))).toBe("stale");
+    } finally { parent.kill("SIGKILL"); }
 });

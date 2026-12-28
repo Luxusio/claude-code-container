@@ -671,11 +671,6 @@ describe("container exec semantic workflow", () => {
         await expect(f.exec("/repo", ["claude"])).resolves.toBe(0);
         expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment.filter(([key]) => key === "CCC_DEVICE_BROKER_PORT")).toEqual(expected);
     });
-    it("names the variables with several lines that a command does not get", async () => {
-        const f = fixture({running: true});
-        await expect(f.exec("/repo", ["printf"], {env: {CERTIFICATE: "first\nsecond", PLAIN: "one"}})).resolves.toBe(0);
-        expect(f.ports.report).toHaveBeenCalledWith({kind: "environment-multiline", keys: ["CERTIFICATE"]});
-    });
     it.each(["codex", "claude"])("launches %s without a clipboard after the first clipboard sync was refused, and says so", async tool => {
         const f = fixture({running: true}), failure = new Error("clipboard bridge initial sync was not confirmed");
         f.ports.clipboardConnection = () => ({url: "http://host.docker.internal:4322", token: "current-token",

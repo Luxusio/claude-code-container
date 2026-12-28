@@ -1,9 +1,23 @@
 import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, openTree, projectOf, ProjectError, release, relink } from "../domain/registry.js";
 import type { FolderIdentity, KnownFolder, Project } from "../domain/registry.js";
-import type { Clock, Folders, ProjectStore } from "../ports/store.js";
+import type { Clock, ProjectFolders, ProjectStore } from "../ports/store.js";
 
-export function createProjects(store: ProjectStore, folders: Folders, clock: Clock) {
+export function createProjects(store: ProjectStore, folders: ProjectFolders, clock: Clock) {
     const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(c => ({id:c.id,path:c.path,state:checkoutState(c,folders.observe)}))});
+    /** A project in a new folder. The folder goes again if the project cannot be saved, so another try gets the same name. */
+    function begin(path: string, change: (project: Project) => void = () => {}) {
+        try {
+            const folder = folders.canonical(path);
+            return store.update(registry => {
+                const {project} = open(registry,folder,folders.observe,clock.id,clock.now());
+                change(project);
+                return describe(project);
+            });
+        } catch (error) {
+            folders.discard(path);
+            throw error;
+        }
+    }
     return {
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
         /** The same for the page, which shows another working tree of a repository with the project of that repository. */
@@ -54,19 +68,9 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         untouched: () => store.read().projects.filter(p => p.loose && !p.archived && p.checkouts.length === 1
             && checkoutState(p.checkouts[0],folders.observe) === "ready" && folders.isFresh(p.checkouts[0].path) && folders.empty(p.checkouts[0].path)).map(describe),
         /** A new folder of its own, for a session without a project. */
-        loose() {
-            const folder = folders.canonical(folders.fresh(clock.now()));
-            return store.update(registry => {
-                const {project} = open(registry,folder,folders.observe,clock.id,clock.now());
-                project.loose = true;
-                return describe(project);
-            });
-        },
+        loose:() => begin(folders.fresh(clock.now()),project => { project.loose = true; }),
         /** A project that begins with an empty folder of its own. */
-        create(name: string) {
-            const folder = folders.canonical(folders.named(name));
-            return store.update(registry => describe(open(registry,folder,folders.observe,clock.id,clock.now()).project));
-        },
+        create:(name: string) => begin(folders.named(name)),
         connect(project: string, path: string) {
             const folder = folders.canonical(path);
             return store.update(registry => { connect(registry,project,folder,folders.observe,clock.id); return describe(projectOf(registry,project)); });

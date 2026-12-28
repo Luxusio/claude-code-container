@@ -20,6 +20,9 @@ vi.mock("fs", async (importOriginal) => {
         renameSync: (...args: unknown[]) => mockRenameSync(...args),
     };
 });
+vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
+    ...await original<object>(), withSharedMutationLock: (_path: string, operation: () => unknown) => operation(),
+}));
 
 // Import AFTER mocks
 const { getDefaultToolPreference, setDefaultToolPreference, resolveTool } = await import("../tool-detect.js");

@@ -9,6 +9,7 @@ from pathlib import Path
 `;
 export const CODEX_HARNESS_NATIVE_SOURCE = String.raw`home = Path.home() / ".codex"
 config = home / "config.toml"
+begun = home / ".ccc-harness-installing"
 deadline = time.monotonic() + 120
 
 def run(args, cwd):
@@ -82,6 +83,16 @@ class NativeBootstrapPorts(CodexBootstrapPorts):
 
     def checkout_fetched_revision(self, temp):
         run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], temp)
+
+    def installation_begun(self):
+        return begun.is_file()
+
+    def begin_installation(self):
+        home.mkdir(parents=True, exist_ok=True)
+        begun.touch()
+
+    def finish_installation(self):
+        begun.unlink(missing_ok=True)
 
     def install_codex(self, temp):
         # The installer resolves this path into future hook/MCP registrations.

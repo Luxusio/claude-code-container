@@ -4,7 +4,7 @@ import {createInterface} from "readline";
 import {homedir} from "os";
 import {join} from "path";
 import {normalizeProfile, profileClaudeDir, profileClaudeJsonFile, profileCodexDir} from "./home-layout.js";
-import {writeNativeEnvFile, writeOwnedNativeEnvFile} from "./session/adapters/session-env-file.js";
+import {writeOwnedNativeEnvFile} from "./session/adapters/session-env-file.js";
 import {planForwardedEnvironment, type ForwardedEnvPlan} from "./tooling/application/environment-forwarding.js";
 
 export {DEFAULT_ENV_FORWARD_BYTE_LIMIT, EXCLUDE_ENV_KEYS, isValidEnvKey} from "./tooling/application/environment-forwarding.js";
@@ -76,26 +76,11 @@ export function collectForwardedEnv(
 }
 
 /**
- * Write environment variable entries to a host-side temp file for use with
- * `docker exec --env-file <path>`.
- *
- * Passing many env vars as repeated `-e KEY=VALUE` flags on the docker exec
- * command line can exceed the OS ARG_MAX limit ("Argument list too long").
- * Writing them to a file and passing a single `--env-file` argument avoids
- * that limit regardless of how many variables are forwarded.
- *
- * Entries whose values contain embedded newlines, carriage returns, or null
- * bytes are silently skipped: the Docker env-file format (one KEY=VALUE per
- * line) cannot represent multi-line values.
- *
- * The caller is responsible for deleting the returned path after use.
+ * Write environment variables to a host-side file for `docker exec --env-file <path>`, owned until
+ * explicit disposal or process exit. Many `-e KEY=VALUE` flags can exceed the ARG_MAX limit of the OS.
+ * The format has one KEY=VALUE per line. `skipped` names the variables it cannot hold.
  */
-export function writeEnvFile(entries: Array<[string, string]>): string {
-    return writeNativeEnvFile(entries);
-}
-
-/** Write an environment file owned until explicit disposal or process exit. */
-export function writeOwnedEnvFile(entries: Array<[string, string]>): { path: string; dispose(): void } {
+export function writeOwnedEnvFile(entries: Array<[string, string]>): { path: string; dispose(): void; skipped: string[] } {
     return writeOwnedNativeEnvFile(entries);
 }
 

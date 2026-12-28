@@ -1,6 +1,7 @@
 import { createIntent, createStep } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { failure } from "../app/failure";
+import { looseFolder } from "../app/loose";
 import { createReading } from "../app/reading";
 import { taskActions } from "../tasks/actions";
 import type { TaskRow } from "../tasks/words";
@@ -34,7 +35,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
             if (!now) return list.replaceChildren();
             const names = new Map(now.projects.map(p => [p.id,p.loose ? "프로젝트 없음" : p.name])), more = now.tasks.length - shown;
             list.replaceChildren(...(now.tasks.length ? now.tasks.slice(0,shown).map(t => row({title:t.title,tip:t.title,stacked:true,tone:"off",detail:names.get(t.project) ?? "",data:{todo:t.id},
-                open:() => app.open("tasks",{task:t.id}),actions:[button("맡기기",() => give(t),{data:{give:t.id}})]})) : [h("p",{class:"ui-quiet"},"적어 둔 일이 없습니다.")]),
+                open:() => app.open("tasks",{task:t.id}),actions:[button("맡기기",() => give(t),{data:{give:t.id,key:"give:" + t.id}})]})) : [h("p",{class:"ui-quiet"},"적어 둔 일이 없습니다.")]),
                 ...(more > 0 ? [button(`${more}개 더 보기`,() => app.open("tasks",{}),{kind:"quiet"})] : []));
         }});
     const {give} = taskActions(app,found);
@@ -45,7 +46,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         await form({title:"할 일 추가",action:"추가",failed:error => failure(app,error),body:[field("할 일",title).root,field("프로젝트",place).root],
             async submit() {
                 await app.change({about:"할 일 ‘" + title.value + "’",done:() => "추가했습니다.",run:send => found.during(async () => {
-                    const project = place.value === nowhere ? (await making("",() => send("projectLoose"))).id : place.value;
+                    const project = place.value === nowhere ? (await making("",() => looseFolder(send))).id : place.value;
                     const task = {project,title:title.value};
                     await adding.run(task,requestId => send("taskAdd",{...task,requestId}));
                 })});

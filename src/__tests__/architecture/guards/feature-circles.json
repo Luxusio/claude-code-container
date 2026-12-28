@@ -11,6 +11,7 @@
     "terminal": 1
   },
   "applet": {
+    "agent": 1,
     "server": 1
   },
   "assistant": {
@@ -45,6 +46,7 @@
     "server": 1,
     "system": 1,
     "terminal": 1,
+    "tool": 1,
     "workspace": 1
   },
   "files": {
@@ -76,7 +78,8 @@
     "git": 1,
     "server": 1,
     "system": 1,
-    "terminal": 1
+    "terminal": 1,
+    "workspace": 1
   },
   "project": {
     "git": 1
@@ -110,6 +113,7 @@
     "task": 1,
     "terminal": 1,
     "thread": 1,
+    "tool": 1,
     "web": 1
   },
   "system": {
@@ -138,13 +142,19 @@
     "server": 1,
     "talk": 1
   },
+  "tool": {
+    "agent": 1,
+    "server": 1,
+    "terminal": 1
+  },
   "web": {
     "agent": 1,
     "home": 1,
     "plugin": 1,
     "project": 1,
     "server": 1,
-    "talk": 1
+    "talk": 1,
+    "tool": 1
   },
   "workspace": {
     "credentials": 1,

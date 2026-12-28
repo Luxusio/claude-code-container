@@ -19,7 +19,6 @@ import {
     getClaudeJsonFile,
     getCodexDir,
     getCodexConfigFile,
-    writeEnvFile,
     writeOwnedEnvFile,
 } from '../utils.js';
 import { homedir, tmpdir } from 'os';
@@ -553,20 +552,21 @@ describe('public env-file writers', () => {
         rmSync(root, { recursive: true, force: true });
     });
 
-    it('keeps legacy bytes, entry order, native temp naming and caller-owned deletion', () => {
+    it('keeps bytes, entry order and native temp naming, and names what it cannot hold', () => {
         const baseline = process.listenerCount('exit');
-        const path = writeEnvFile([
+        const owned = writeOwnedEnvFile([
             ['SECOND', 'two=parts'], ['FIRST', ''], ['LF', 'a\nb'],
             ['CR', 'a\rb'], ['NUL', 'a\0b'], ['UNICODE', '봄'],
         ]);
+        const { path } = owned;
         try {
-            expect(typeof path).toBe('string');
+            expect(owned.skipped).toEqual(['LF', 'CR', 'NUL']);
             expect(realpathSync(dirname(path))).toBe(realpathSync(root));
             expect(basename(path)).toMatch(/^ccc-env-[a-f0-9]{12}$/);
             expect(readFileSync(path, 'utf8')).toBe('SECOND=two=parts\nFIRST=\nUNICODE=봄\n');
             if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600);
-            expect(process.listenerCount('exit')).toBe(baseline);
-        } finally { unlinkSync(path); }
+        } finally { owned.dispose(); }
+        expect(process.listenerCount('exit')).toBe(baseline);
         expect(existsSync(path)).toBe(false);
     });
 

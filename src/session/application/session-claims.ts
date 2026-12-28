@@ -2,10 +2,10 @@ import { CleanupResponsibilityIncomplete, encodeSessionClaim, sessionClaimName, 
     sessionLockClaimsForProjectFamily } from "../domain/session-claims.js";
 import { canTransferSessionClaimObligation, currentSessionClaimAuthority, sessionClaimPeerVetoes } from "../domain/session-claim-observation.js";
 import type { SessionClaimRuntimeEquality } from "../domain/session-claim-observation.js";
-import { sessionLockOwner, type SessionLockLiveness, type SessionLockOwner } from "../domain/session-lock.js";
+import { isUnfinishedClaim, sessionLockOwner, type SessionLockLiveness, type SessionLockOwner } from "../domain/session-lock.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/index.js";
 import type { SessionClaimObservationSnapshot } from "../ports/session-claim-observation.js";
-import type { SessionClaimsPorts, SessionClaimResponsibilityPorts, SessionClaimRecoveryScope } from "../ports/session-claims.js";
+import type { SessionClaimsPorts, SessionClaimResponsibilityPorts } from "../ports/session-claims.js";
 import type { SessionCleanupPeerVetoes, SessionCleanupSettlement } from "../ports/session-cleanup.js";
 import type { SessionOwnershipBinding, SessionOwnershipReceipt } from "../ports/session-ownership.js";
 
@@ -90,6 +90,10 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         const native = responsibility();
         const failures: CleanupResponsibilityIncomplete[] = [];
         for (const item of observeClaims(prefix, undefined, false)) {
+            if (item.receipt === null) {
+                try { if (isUnfinishedClaim(ports.readClaim(item.name))) native.retireUnfinishedClaim(item.name); }
+                catch { /* Unreadable records remain protective. */ }
+            }
             if (item.receipt?.path === ownPath || item.parent !== "stale" || !item.owner || !item.receipt) continue;
             try {
                 // A disk record is only a hint. Capture its current main file and
@@ -158,16 +162,18 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
     }
 
     function transferRecipient(own: ObservedClaim, claims: ObservedClaim[], pinnedId: string,
-        runtimeInvocation: NativeRuntimeInvocation): SessionClaimObservationSnapshot | null {
+        runtimeInvocation: NativeRuntimeInvocation): { snapshot: SessionClaimObservationSnapshot; preparing: boolean } | null {
         const source = own.snapshot;
         if (!source || currentSessionClaimAuthority(source.observation)?.containerId !== pinnedId
             || !sameRuntime(source.runtimeInvocation, runtimeInvocation)) return null;
         const sameCapturedRuntime = qualifiedRuntimeEquality(claims.flatMap(peer => peer.snapshot ? [peer.snapshot] : []));
-        const eligible = claims.filter(peer => peer !== own && peer.snapshot
-            && sameRuntime(peer.snapshot.runtimeInvocation, runtimeInvocation)
-            && canTransferSessionClaimObligation(source.observation, peer.snapshot.observation, sameCapturedRuntime));
-        const continuing = eligible.find(peer => peer.parent === "active" || peer.guardian === "active");
-        return continuing?.snapshot ?? null;
+        const others = claims.filter(peer => peer !== own && peer.snapshot && sameRuntime(peer.snapshot.runtimeInvocation, runtimeInvocation));
+        for (const preparing of [false, true]) {
+            const continuing = others.find(peer => canTransferSessionClaimObligation(source.observation, peer.snapshot!.observation, sameCapturedRuntime, preparing)
+                && (peer.parent === "active" || !preparing && peer.guardian === "active"));
+            if (continuing) return { snapshot: continuing.snapshot!, preparing };
+        }
+        return null;
     }
 
     function qualifiedRuntimeEquality(snapshots: readonly SessionClaimObservationSnapshot[]): SessionClaimRuntimeEquality {
@@ -182,24 +188,31 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
 
     function peerVetoesInHeldLifecycleLock(prefix: string, ownPath: string, pinnedId: string | null,
         runtimeInvocation: NativeRuntimeInvocation): SessionCleanupPeerVetoes {
+        return observePeersInHeldLifecycleLock(prefix, ownPath, pinnedId, runtimeInvocation).vetoes;
+    }
+
+    /** `preparing`: the one that goes on cannot stop the container yet. */
+    function observePeersInHeldLifecycleLock(prefix: string, ownPath: string, pinnedId: string | null,
+        runtimeInvocation: NativeRuntimeInvocation): { vetoes: SessionCleanupPeerVetoes; preparing: boolean } {
         const native = responsibility();
         if (pruneStaleClaimsInHeldLifecycleLock(prefix, ownPath).length) {
-            return { sharedDeviceCleanupBlocked: true, exactContainerStopBlocked: true, responsibilityTransferred: false };
+            return { vetoes: { sharedDeviceCleanupBlocked: true, exactContainerStopBlocked: true, responsibilityTransferred: false }, preparing: false };
         }
         const claims = observeClaims(prefix);
         const own = claims.find(item => item.receipt?.path === ownPath);
         if (!own?.snapshot || !native.observationStore.matches(own.snapshot)
             || !sameRuntime(own.snapshot.runtimeInvocation, runtimeInvocation)
             || currentSessionClaimAuthority(own.snapshot.observation)?.containerId !== pinnedId) {
-            return { sharedDeviceCleanupBlocked: true, exactContainerStopBlocked: true, responsibilityTransferred: false };
+            return { vetoes: { sharedDeviceCleanupBlocked: true, exactContainerStopBlocked: true, responsibilityTransferred: false }, preparing: false };
         }
         const peers = claims.filter(item => item.name !== ports.claimName(ownPath));
         const qualifiedPeers = peers.map(peer => peer.snapshot && native.observationStore.matches(peer.snapshot)
             ? peer.snapshot.observation : null);
         const vetoes = sessionClaimPeerVetoes(pinnedId, qualifiedPeers);
         const recipient = own && pinnedId ? transferRecipient(own, claims, pinnedId, runtimeInvocation) : null;
-        return { ...vetoes, responsibilityTransferred: !!recipient && !!own?.snapshot
-            && native.observationStore.matches(own.snapshot) && native.observationStore.matches(recipient) };
+        const responsibilityTransferred = !!recipient && !!own?.snapshot
+            && native.observationStore.matches(own.snapshot) && native.observationStore.matches(recipient.snapshot);
+        return { vetoes: { ...vetoes, responsibilityTransferred }, preparing: !!recipient?.preparing };
     }
 
     function retireSnapshot(snapshot: SessionClaimObservationSnapshot): void {
@@ -216,12 +229,16 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         const snapshot = qualifiedSnapshot(receipt, binding, runtimeInvocation);
         const authority = currentSessionClaimAuthority(snapshot.observation);
         if (authority) {
+            const { prefix } = snapshot.observation.binding;
+            const peers = !settlement.containerStopped && settlement.responsibilityTransferred
+                ? observePeersInHeldLifecycleLock(prefix, receipt.path, authority.containerId, runtimeInvocation) : null;
             if (!settlement.cleanupEnabled || settlement.containerId !== authority.containerId
-                || (!settlement.containerStopped && !(settlement.responsibilityTransferred
-                    && peerVetoesInHeldLifecycleLock(snapshot.observation.binding.prefix, receipt.path,
-                        authority.containerId, runtimeInvocation).responsibilityTransferred))) {
+                || (!settlement.containerStopped && !peers?.vetoes.responsibilityTransferred)) {
                 throw incomplete("The current exact cleanup responsibility has neither completed nor transferred.");
             }
+            const { leftContainer } = responsibility();
+            if (peers?.preparing) leftContainer.write(prefix, { containerId: authority.containerId, runtimeInvocation });
+            else if (settlement.containerStopped && leftContainer.read(prefix)?.containerId === authority.containerId) leftContainer.clear(prefix);
         } else if (!noObligation(snapshot) || settlement.containerStopped || settlement.responsibilityTransferred) {
             throw incomplete("Pending or uncertain cleanup responsibility cannot be retired.");
         }
@@ -267,8 +284,25 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         settleSnapshot(qualifiedSnapshot(receipt, binding, runtimeInvocation));
     }
 
-    function reconcileSessionClaimsInHeldLifecycleLock(prefix: string, ownPath?: string,
-        _scope?: SessionClaimRecoveryScope): { claims: string[]; error?: Error } {
+    /** After a session has ended. Its own duty is settled, but an earlier session may have left the container to it before it could stop it. */
+    function stopLeftContainerInHeldLifecycleLock(prefix: string): void {
+        const { leftContainer } = responsibility(), left = leftContainer.read(prefix);
+        if (!left || getActiveSessionsForContainer(prefix).length) return;
+        leftContainer.stop(left);
+        leftContainer.clear(prefix);
+    }
+
+    function stopLeftContainer(prefix: string): void {
+        if (responsibility().leftContainer.read(prefix)) ports.withLifecycleLock(prefix, () => stopLeftContainerInHeldLifecycleLock(prefix));
+    }
+
+    /** Whether a live session is about to say which container it uses. That takes a moment. */
+    function isPeerPublishing(prefix: string): boolean {
+        return observeClaims(prefix).some(item => item.parent === "active" && !!item.snapshot
+            && (!!item.snapshot.observation.pending || !item.snapshot.observation.lastAcknowledged));
+    }
+
+    function reconcileSessionClaimsInHeldLifecycleLock(prefix: string, ownPath?: string): { claims: string[]; error?: Error } {
         let failures: CleanupResponsibilityIncomplete[];
         try { failures = pruneStaleClaimsInHeldLifecycleLock(prefix, ownPath); }
         catch (error) { failures = [incomplete("Session process state could not be observed; existing records were preserved.", error)]; }
@@ -281,9 +315,8 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
             new AggregateError(failures, "Stale session reset failed.")) } : { claims };
     }
 
-    function recoverPredecessorsInHeldLifecycleLock(prefix: string, ownPath?: string,
-        scope?: SessionClaimRecoveryScope): string[] {
-        const result = reconcileSessionClaimsInHeldLifecycleLock(prefix, ownPath, scope);
+    function recoverPredecessorsInHeldLifecycleLock(prefix: string, ownPath?: string): string[] {
+        const result = reconcileSessionClaimsInHeldLifecycleLock(prefix, ownPath);
         if (result.error) throw result.error;
         return result.claims;
     }
@@ -311,8 +344,8 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         return path;
     }
 
-    function reconcileForeignClaimsInHeldLifecycleLock(prefix: string, ownPath: string, scope?: SessionClaimRecoveryScope): boolean {
-        return recoverPredecessorsInHeldLifecycleLock(prefix, ownPath, scope).some(name => name !== ports.claimName(ownPath));
+    function reconcileForeignClaimsInHeldLifecycleLock(prefix: string, ownPath: string): boolean {
+        return recoverPredecessorsInHeldLifecycleLock(prefix, ownPath).some(name => name !== ports.claimName(ownPath));
     }
 
     function recreateContainerWithoutInterruptingSessions(prefix: string, ownPath: string, recreate: () => void,
@@ -329,9 +362,9 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         getSessionLockClaimsForProjectFamily, getActiveSessionsForContainer,
         observeActiveSessionsForContainer: getActiveSessionsForContainer, getActiveSessionsForProjectFamily,
         hasOtherActiveSessions, hasOtherSessionClaims,
-        hasOtherReconciledSessionClaims: hasOtherSessionClaims,
         reconcileForeignClaimsInHeldLifecycleLock,
         recreateContainerWithoutInterruptingSessions, recoverPredecessorsInHeldLifecycleLock, reconcileSessionClaimsInHeldLifecycleLock,
+        stopLeftContainer, stopLeftContainerInHeldLifecycleLock, isPeerPublishing,
         peerVetoesInHeldLifecycleLock, retireOwnedClaimInHeldLifecycleLock,
         settleCapturedResponsibilityInHeldLifecycleLock };
 }

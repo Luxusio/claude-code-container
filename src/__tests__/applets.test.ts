@@ -35,6 +35,7 @@ it("an app that could not work is refused with its reason", () => {
     expect(problemOf({...app,inputs:[{name:"a",kind:"choice"}]})).toMatch("하나 이상");
     expect(problemOf({...app,inputs:[{name:"a",kind:"text",bare:true},{name:"b",kind:"text"}]})).toBeTruthy();
     expect(problemOf({...app,work:{task:"{{event.data}}"}})).toBeTruthy();
+    expect(problemOf({...app,work:{task:" - 하나\n- 둘"}})).toMatch("시작할 수 없습니다");
 });
 
 it("a run says what it is about, and an app is never taken for an issue", () => {
@@ -46,10 +47,10 @@ it("a run says what it is about, and an app is never taken for an issue", () => 
 
 function list<T>() { const kept: T[] = []; return {read:() => structuredClone(kept),update:<R>(change: (v: T[]) => R) => change(kept)}; }
 function setup() {
-    const rule = vi.fn(async (_id: string, _content: ReturnType<typeof ruleOf>, earlier?: string) => earlier ?? "rule"), start = vi.fn(async () => ({run:"run"})), dropRule = vi.fn(async () => {});
+    const rule = vi.fn(async (_id: string, _content: ReturnType<typeof ruleOf>, earlier?: string) => earlier ?? "rule"), start = vi.fn(async () => ({run:"run"})), dropRule = vi.fn(async () => {}), hasRule = vi.fn(() => true);
     const applets = createApplets({store:list<Applet>(),proposals:list<Proposal>(),now:() => 1,refuse:(code,message) => Object.assign(new Error(message),{code}),
-        place:() => ({environment:"docker",profile:"work"}),rule,dropRule,start});
-    return {applets,rule,start,dropRule};
+        place:() => ({environment:"docker",profile:"work"}),rule,hasRule,dropRule,start});
+    return {applets,rule,hasRule,start,dropRule};
 }
 it("an app is made once, keeps what was given last and forgets inputs that are gone", async () => {
     const {applets,rule,start,dropRule} = setup(), app = draft(), id = randomUUID();
@@ -67,6 +68,33 @@ it("an app is made once, keeps what was given last and forgets inputs that are g
     await applets.remove(id);
     expect(dropRule).toHaveBeenCalledWith("rule");
     await expect(applets.run(id,randomUUID(),{브랜치:"dev"})).rejects.toMatchObject({code:"not-found"});
+});
+it("an app whose automation the user deleted gets a new one, and keeps it", async () => {
+    const {applets,rule,hasRule,start} = setup(), app = draft(), id = randomUUID();
+    await applets.create(id,app);
+    hasRule.mockReturnValueOnce(false);
+    rule.mockResolvedValueOnce("second");
+    await applets.run(id,randomUUID(),{브랜치:"dev"});
+    // Its first name is used up.
+    expect(rule.mock.calls[1][0]).not.toBe(id);
+    expect(start).toHaveBeenLastCalledWith("second",expect.anything(),expect.anything());
+    await applets.save(id,1,app);
+    expect(rule).toHaveBeenLastCalledWith(id,expect.anything(),"second");
+    expect(applets.list()[0].rule).toBe("second");
+});
+it("says before the start which input the agent could not take", async () => {
+    const {applets,start} = setup(), long = {kind:"long" as const}, id = randomUUID();
+    await applets.create(id,{...draft(),work:{task:"가".repeat(16000)},inputs:["하나","둘","셋"].map(name => ({name,...long}))});
+    await expect(applets.run(id,randomUUID(),{하나:"a".repeat(7000),둘:"b".repeat(8000),셋:"c".repeat(7000)})).rejects.toMatchObject({code:"invalid",message:expect.stringMatching(/^둘: /)});
+    const bare = randomUUID();
+    await applets.create(bare,{...draft(),inputs:[{name:"입력",kind:"text",bare:true}]});
+    await expect(applets.run(bare,randomUUID(),{입력:"--all"})).rejects.toMatchObject({code:"invalid",message:expect.stringMatching(/^입력: /)});
+    expect(start).not.toHaveBeenCalled();
+    await applets.run(bare,randomUUID(),{입력:"a --all"});
+    // Behind the instructions it is only text.
+    await applets.create("c",{...draft(),work:{task:"정리"},inputs:[{name:"입력",kind:"text",bare:true}]});
+    await applets.run("c",randomUUID(),{입력:"- 하나"});
+    expect(start).toHaveBeenCalledTimes(2);
 });
 it("the last design of a session counts, and only the newest are kept", () => {
     const {applets} = setup(), app = draft();

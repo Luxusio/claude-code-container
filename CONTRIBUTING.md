@@ -235,12 +235,10 @@ call goes through `runtimeCli()`.
 - `ensureMiseConfig()`: Check for `mise.toml` or `.mise.toml`, offer to create `mise.toml` if both are missing
 - `scanVersionFiles()`: Find version files of the project, which help to detect its tools
 
-### Localhost Proxy (`localhost-proxy.ts`)
+### Localhost Proxy (`scripts/localhost-proxy`, Go)
 
-- `tryConnect()`: Attempt TCP connection with timeout
-- `proxyConnection()`: Try local first, fallback to host.docker.internal
-- `startProxy()` / `stopProxy()`: Proxy server lifecycle
-- `setupLocalhostProxy()` (`localhost-proxy-setup.ts`): Set up iptables + proxy daemon in container
+- `routeProxyConnection()`: Try local first, fallback to host.docker.internal. The image builds it as `/usr/local/bin/ccc-proxy`
+- `setupLocalhostProxy()` (`src/localhost-proxy-setup.ts`): Check that the proxy runs in the container if it is needed
 
 ### Utilities (`utils.ts`)
 

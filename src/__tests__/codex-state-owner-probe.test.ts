@@ -232,3 +232,26 @@ describe.skipIf(!available || process.platform !== "linux")("Codex credential re
         expect(result.status).toBe(0);
     });
 });
+
+it.skipIf(!available || process.platform !== "linux")("grants access although another session removes its temporary files meanwhile", () => {
+    const script = String.raw`
+import os, shutil, sys, tempfile
+state = tempfile.mkdtemp(prefix='ccc-grant-')
+for name in ('kept', 'renamed'):
+    with open(state + '/' + name, 'w') as file: file.write(name)
+sys.argv = ['grant', str(os.getuid() + 1), state, str(os.getgid())]
+real_listdir, real_open = os.listdir, os.open
+os.listdir = lambda fd: ['removed', 'renamed'] + [name for name in real_listdir(fd) if name != 'renamed']
+def opened(name, *args, **options):
+    if name == 'renamed': raise FileNotFoundError(name)
+    return real_open(name, *args, **options)
+os.open = opened
+try:
+` + CREDENTIAL_ACCESS_GRANT.split("\n").map(line => "    " + line).join("\n") + String.raw`
+    assert os.getxattr(state + '/kept', 'system.posix_acl_access')
+finally:
+    shutil.rmtree(state)
+`;
+    const result = spawnSync(python!, ["-I", "-"], { input: script, encoding: "utf8", timeout: 120000 });
+    expect(result.stderr).toBe("");
+});

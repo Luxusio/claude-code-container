@@ -222,6 +222,8 @@ const writers: Record<string,string[]> = {
     "task/adapters/images.ts":["tasks/images/<project>/"],
     "task/adapters/store.ts":["tasks/<project>.json"],
     "server/composition/user-server.ts":[],
+    // Below ~/.ccc/run.
+    "session/adapters/session-claims-store.ts":[],
     "system/composition/server-process.ts":[],
     "terminal/composition/owner-process.ts":[],
     // Other folders than ~/.ccc/server.

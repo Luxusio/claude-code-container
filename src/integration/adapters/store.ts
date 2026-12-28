@@ -53,7 +53,9 @@ const record = z.object({id:z.string(),connection:z.uuid(),service:z.string().op
 const text = z.string().max(500);
 export const roomStore = () => jsonStore<Place[]>({file:"integration/rooms.json",version:1,initial:() => [],crowded:true,
     schema:z.array(z.strictObject({rule:z.uuid(),run:z.string(),made:z.array(z.strictObject({connection:z.uuid(),repository:text,id:text,source:text,target:text}))}))});
-export const recordStore = () => jsonStore<IssueRecord[]>({file:"integration/issues.json",version:1,initial:() => [],schema:z.array(record)});
+export const recordStore = () => jsonStore<IssueRecord[]>({file:"integration/issues.json",version:2,initial:() => [],schema:z.array(record),
+    // Version 1 did not say for which repository a base is asked.
+    migrate:content => content});
 
 /** Tokens stay in their own private file, so nothing that shows the settings can show them.
  *  Each one is stored with the service it was entered for and is never given out for another one. */

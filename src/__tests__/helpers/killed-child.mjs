@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [,, folder] = process.argv;
-const { module, operation, args, after } = JSON.parse(fs.readFileSync(join(folder, "order.json"), "utf8"));
+const { module, operation, args, after, matches } = JSON.parse(fs.readFileSync(join(folder, "order.json"), "utf8"));
 const { appendFileSync, writeFileSync, readdirSync, rmSync, cpSync, lstatSync } = fs;
 let active = false, inside = false, count = 0;
 
@@ -18,8 +18,10 @@ function step(name, detail, before) {
     // Functions of `fs` call each other.
     const outer = inside;
     inside = true;
-    appendFileSync(join(folder, "steps"), JSON.stringify(name + " " + detail) + "\n");
+    const shownStep = name + " " + detail;
+    appendFileSync(join(folder, "steps"), JSON.stringify(shownStep) + "\n");
     inside = outer;
+    if (matches !== undefined && !new RegExp(matches).test(shownStep)) return;
     if (++count !== after) return;
     before?.();
     process.kill(process.pid, "SIGKILL");

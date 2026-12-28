@@ -335,8 +335,6 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 envEntries.push(["BROWSER", "/usr/local/bin/ccc-open-url"]);
             }
             if (options.env) envEntries.push(...Object.entries(options.env));
-            const multiline = envEntries.filter(([, value]) => /[\r\n\0]/.test(value)).map(([key]) => key);
-            if (multiline.length > 0) ports.report({ kind: "environment-multiline", keys: [...new Set(multiline)] });
 
             let preparationStatus: number | null = null;
             let prepared: Prepared | undefined;

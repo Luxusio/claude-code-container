@@ -90,4 +90,57 @@ export const parts = {
         await t.settle();
         assert.deepEqual((await t.calls("repositoryRelink")).map(c => c.params),[{project:"p",path:"/w/moved",checkout:"d"}]);
     },
+    async "a conversation that is on its way out of the archive stays busy when the list is drawn anew, and all of a project keep the focus"(t) {
+        const all = Array.from({length:12},(_,i) => talk("t" + i,100 - i));
+        await begin(t);
+        await t.on("conversationFolders",{answer:{folders:[{path:"/w/shop",project:"p",checkout:"c",talks:all}],unplaced:0,incomplete:false}});
+        await t.on("conversationArchive",{held:true});
+        await t.panel("archive",{});
+        await t.settle();
+        const key = name => t.page.locator(`[data-key="${name}"]`);
+        await key("a:t1").click();
+        await key("o:p").focus();
+        await t.page.keyboard.press("Enter");
+        assert.equal(await t.page.evaluate(() => document.activeElement.dataset.key),"a:t10");
+        assert.equal(await key("a:t1").getAttribute("aria-busy"),"true");
+        assert.equal(await key("a:t2").getAttribute("aria-busy"),null);
+        await t.answer((await t.open("conversationArchive")).number,{inTool:true});
+        await t.settle();
+        assert.equal(await t.page.locator('[aria-busy="true"]').count(),0);
+    },
+    async "a plugin that could not start gets no other attempt from looking at it again, or before it was known"(t) {
+        const plugin = more => ({plugins:[{id:"kit",state:"running",active:"1",...more}]});
+        await t.on("pluginList",{held:true});
+        await t.on("pluginOpen",{failure:{code:"activation-failed",kind:"outside"}});
+        await t.pluginView("kit",{project:"p"});
+        await t.tell("plugin.changed",{data:{plugin:"kit"}});
+        await t.settle();
+        while ((await t.calls("pluginList")).some(c => c.open)) { await t.answer((await t.open("pluginList")).number,plugin({})); await t.settle(); }
+        await t.on("pluginList",{answer:plugin({})});
+        await t.settle();
+        const tries = async () => (await t.calls("pluginOpen")).length;
+        assert.equal(await tries(),1);
+        await t.visible(false);
+        await t.visible(true);
+        await t.settle();
+        assert.equal(await tries(),1);
+        await t.on("pluginList",{answer:plugin({active:"2"})});
+        await t.visible(false);
+        await t.visible(true);
+        await t.settle();
+        assert.equal(await tries(),2,"another version is worth another try");
+    },
+    async "a terminal that is resized while an earlier size is on its way gets the size of the end"(t) {
+        await t.on("sessionRead",{answer:{data:"",cursor:0,gap:false,sizes:[],end:0,owner:true,lease:1,sequence:0,exited:false,state:"running",cols:80,rows:24}});
+        await t.on("sessionResize",{held:true});
+        await t.terminal("s");
+        const first = await t.open("sessionResize");
+        // No other answer of the terminal comes, as with a program that prints nothing.
+        await t.on("sessionRead",{held:true});
+        await t.page.setViewportSize({width:700,height:500});
+        await t.settle();
+        await t.answer(first.number,{});
+        const last = await t.open("sessionResize");
+        assert.ok(last.params.cols < first.params.cols,JSON.stringify([first.params,last.params]));
+    },
 };

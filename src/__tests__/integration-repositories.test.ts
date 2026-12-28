@@ -10,6 +10,7 @@ import { localRegistry } from "../integration/presentation/contributions.js";
 import { createIntegrationFeature } from "../integration/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
+import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
@@ -17,6 +18,10 @@ import type { FeatureContext } from "../server/presentation/feature.js";
 import type { Services } from "../server/presentation/services.js";
 import { commandLimit, startsManyProcesses, waitLimit } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+
+// The thread that asks Docker is built code. This computer has none for these tests.
+vi.mock("../server/adapters/containers.js",async original => ({...await original<typeof import("../server/adapters/containers.js")>(),
+    containerEngine:async () => { throw new ServerError("engine-missing","Docker is not installed."); }}));
 
 startsManyProcesses();
 
@@ -257,6 +262,8 @@ it("reads the folder it was asked for, also when Git variables point elsewhere o
     vi.stubEnv("GIT_DIR",join(home,"two/.git"));
     expect(await describeCheckout(join(home,"one"))).toEqual({remote:"https://h/x/one",branch:"main"});
     vi.stubEnv("GIT_DIR",undefined);
+    git("one","config","url.https://github.com/.insteadOf","https://h/");
+    expect(await describeCheckout(join(home,"one"))).toMatchObject({remote:"https://github.com/x/one"});
     appendFileSync(join(home,"two/.git/config"),"[remote \"origin\"]\n url = https://h/" + "a".repeat(200000) + "\n");
     expect(await describeCheckout(join(home,"two"))).toEqual({branch:"main"});
 });

@@ -1,11 +1,9 @@
 // Checked by the normal strict architecture compiler; never invoked.
-import { PROXY_PORT } from '../../localhost-proxy.js';
 import { setupLocalhostProxy } from '../../localhost-proxy-setup.js';
 import { createLocalhostProxyVerifier } from '../../network/application/localhost-proxy-setup.js';
 import type { LocalhostProxyVerifierPorts } from '../../network/ports/localhost-proxy-setup.js';
 
 function contracts() {
-    const literalPort: 19999 = PROXY_PORT;
     const configured: void = setupLocalhostProxy('owned');
     // @ts-expect-error listener presence remains a synchronous semantic boolean
     const asyncPresence: LocalhostProxyVerifierPorts['proxyListenerPresent'] = async () => true;
@@ -29,6 +27,6 @@ function contracts() {
     // @ts-expect-error verifier remains synchronous
     const asyncVerified: Promise<void> = verifier.setup('owned');
 
-    void [literalPort, configured, asyncPresence, nativeObservation, asyncUnavailable, asyncReachable, stringLatency, wrongReach, verifier, verified, asyncVerified];
+    void [configured, asyncPresence, nativeObservation, asyncUnavailable, asyncReachable, stringLatency, wrongReach, verifier, verified, asyncVerified];
 }
 void contracts;

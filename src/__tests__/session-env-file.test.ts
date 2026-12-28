@@ -23,7 +23,7 @@ vi.mock('crypto', async () => ({
     ...await vi.importActual<typeof import('node:crypto')>('node:crypto'),
     randomBytes: () => Buffer.from('a1b2c3d4e5f6', 'hex'),
 }));
-import { writeEnvFile, writeOwnedEnvFile } from '../utils.js';
+import { writeOwnedEnvFile } from '../utils.js';
 
 describe('native owned env-file authority', () => {
     let root: string;
@@ -76,11 +76,11 @@ describe('native owned env-file authority', () => {
         expect(JSON.stringify(resource)).not.toContain(marker);
     });
 
-    it.each(['legacy', 'owned'])('preserves an existing filename on %s collision', api => {
+    it('preserves an existing filename on a collision', () => {
         const path = join(root, 'ccc-env-a1b2c3d4e5f6');
         native.fs.writeFileSync(path, 'successor');
         let failure: unknown;
-        try { api === 'legacy' ? writeEnvFile([['FIXTURE', marker]]) : create(); }
+        try { create(); }
         catch (error) { failure = error; }
         expect((failure as NodeJS.ErrnoException).code).toBe('EEXIST');
         expect(native.fs.readFileSync(path, 'utf8')).toBe('successor');
