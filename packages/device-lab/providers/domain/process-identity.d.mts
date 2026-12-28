@@ -15,4 +15,5 @@ export function parseFixedPsFacts(output: string | null | undefined, hash: (text
 export function parseWindowsProcessFacts(output: unknown): { startToken: string; commandLine: string | null } | null;
 export function processAnswerMs(platform: string): number;
 export const windowsSystemModulesOnly: string;
+export function readablePsEnvironment(platform: string): Record<string, string>;
 export function livenessOfSignal(code: string | undefined): "alive" | "exited" | "unknown";
