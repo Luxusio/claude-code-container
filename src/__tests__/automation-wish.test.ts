@@ -32,6 +32,17 @@ it.each([
     ["매일 밤 1시에 점검해 줘",timed({time:"01:00",days:all}),"점검해 줘"],
     ["매일 밤 11시에 점검해 줘",timed({time:"23:00",days:all}),"점검해 줘"],
     ["매일 9시에 지난 24시간 로그를 요약해 줘",timed({time:"09:00",days:all}),"지난 24시간 로그를 요약해 줘"],
+    ["매일 PM 3시에 점검해 줘",timed({time:"15:00",days:all}),"점검해 줘"],
+    ["매일 3:30 pm에 점검해 줘",timed({time:"15:30",days:all}),"점검해 줘"],
+    ["매일 12am에 점검해 줘",timed({time:"00:00",days:all}),"점검해 줘"],
+    ["매일 점심 1시에 점검해 줘",timed({time:"13:00",days:all}),"점검해 줘"],
+    ["매일 자정 12시에 점검해 줘",timed({time:"00:00",days:all}),"점검해 줘"],
+    ["매일 오후 9시반에 점검해 줘",timed({time:"21:30",days:all}),"점검해 줘"],
+    ["매일 3 시나리오를 돌려 줘",timed({time:"09:00",days:all}),"3 시나리오를 돌려 줘"],
+    ["매일 8시 반복 테스트를 돌려 줘",timed({time:"08:00",days:all}),"반복 테스트를 돌려 줘"],
+    ["매일 8시 10분간 로그를 봐 줘",timed({time:"08:00",days:all}),"10분간 로그를 봐 줘"],
+    ["매일 9시에 오후 회의를 준비해 줘",timed({time:"09:00",days:all}),"오후 회의를 준비해 줘"],
+    ["매일 9시에 PM 3명에게 보고해 줘",timed({time:"09:00",days:all}),"PM 3명에게 보고해 줘"],
     ["아침마다 메일을 정리해 줘",timed({time:"09:00",days:all}),"메일을 정리해 줘"],
 ])("reads when it starts: %s",(text,trigger,task) => {
     expect(read(text)).toMatchObject({trigger,task});
@@ -47,6 +58,12 @@ it("an issue inside of the task is no start",() => {
 it.each(["매일 9시와 18시에 점검해 줘","격주로 월요일마다 점검해 줘","매주 월 9시에 점검해 줘","9시부터 18시까지 30분마다 점검해 줘",
     "매일 아침과 저녁에 점검해 줘","매일 아침, 저녁에 점검해 줘","매일 저녁 일곱 시에 점검해 줘","평일에 30분마다 점검해 줘","매일 9시에 주말 빼고 점검해 줘","첫째 주 월요일마다 점검해 줘","2주마다 금요일마다 점검해 줘"])("says that it has not read every time: %s",text => {
     expect(read(text)).toMatchObject({trigger:{type:"schedule"},partly:true});
+});
+it.each(["매일 오후에 점검해 줘","매일 오후 점검해 줘","매일 새벽 백업을 확인해 줘","매일 오후에 3시에 점검해 줘","오후에 30분마다 점검해 줘","매일 3시도 점검해 줘",
+    "매일 10시까지 보고서를 써 줘","매일 오후 10시 30분까지 보고서를 써 줘","매일 3pm까지 보고서를 써 줘","매일 10시 전에 보고서를 써 줘","매일 10~12시에 점검해 줘","매일 7, 18시에 점검해 줘"])("takes no end and no part of a day for the time: %s",text => {
+    const {trigger,partly} = read(text);
+    expect(partly).toBe(true);
+    if (!/30분마다|에 3시/.test(text)) expect(trigger!.settings.time).toBe("09:00");
 });
 it.each(["매일 9시에 저녁 메뉴를 추천해 줘","평일 9시에 주말 계획을 세워 줘","30분마다 로그를 한 시스템에 모아 줘","매주 월요일 9시에 지난 2주 변경을 요약해 줘"])("has read all of it: %s",text => {
     expect(read(text)).toMatchObject({trigger:{type:"schedule"}});
