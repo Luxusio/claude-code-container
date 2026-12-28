@@ -130,6 +130,24 @@ export const parts = {
         await t.settle();
         assert.deepEqual((await t.calls("assistantAnswer")).map(c => c.params),[{question:"q",answer:"왼쪽"}]);
     },
+    async "after an answer the focus stays in the conversation, and no question waits any more"(t) {
+        await begin(t);
+        const read = answer => ({agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:1,answers:0},entries:[{id:"q",at:1,kind:"question",text:"어느 쪽으로 할까요?",choices:["왼쪽","오른쪽"],...answer}],more:false,work:{},rules:{}});
+        await t.on("assistantRead",{answer:read({})});
+        await t.scope({});
+        await t.visible(false);
+        await t.visible(true);
+        await t.tell("assistant.changed");
+        await t.page.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        const waits = t.page.getByText("기다리는 질문 1개");
+        await waits.waitFor();
+        await t.on("assistantAnswer",{answer:{}});
+        await t.on("assistantRead",{answer:read({answer:"왼쪽",reach:"read"})});
+        await t.page.getByRole("button",{name:"왼쪽"}).press("Enter");
+        await t.page.getByText("내 결정: 왼쪽").waitFor();
+        assert.deepEqual(await t.page.evaluate(() => document.activeElement.getAttribute("aria-label")),"메인 에이전트와 나눈 대화");
+        assert.equal(await waits.count(),0);
+    },
     async "a main agent that is not installed comes with the button that its words name"(t) {
         await begin(t);
         const entries = [{id:"n",at:2,kind:"system",what:"failed",code:"runtime-missing"}];
