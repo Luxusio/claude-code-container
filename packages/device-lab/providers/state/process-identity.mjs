@@ -425,7 +425,7 @@ async function waitForRuntimeProcessExit(pid, timeoutMs, options = {}) {
 
 export async function terminateOwnedRuntimeProcess(runtime, label, options = {}) {
     const timeoutMs = requestedWaitMs(options.timeoutMs ?? 1000);
-    const remainingMs = captureRemainingMs(terminationAllowance(timeoutMs, 3, 2 * 3 * processAnswerMs(process.platform)), options);
+    const remainingMs = captureRemainingMs(terminationAllowance(timeoutMs, 3, 2 * 3 * processAnswerMs(options.platform || process.platform)), options);
     return terminateRuntimeProcess(runtime, label, timeoutMs, { ...options, remainingMs });
 }
 
