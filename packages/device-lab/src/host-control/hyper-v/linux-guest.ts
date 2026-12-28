@@ -5,8 +5,6 @@ import {
     type HyperVProviderCommand,
     type HyperVLinuxSeedOptions,
     type HyperVLinuxSshOptions,
-    type HyperVBootstrapNetworkCleanupOptions,
-    type HyperVBootstrapNetworkOptions,
     type HyperVLinuxNetworkFinalizeOptions,
 } from "./contracts.js";
 import {
@@ -18,7 +16,6 @@ import {
     jsonScript,
     command,
     isoWriterLines,
-    ownedVmPrelude,
     assertLinuxGuestPath,
     assertLinuxUsername,
     assertIpv4,
@@ -26,8 +23,6 @@ import {
     hyperVGuestDnsServers,
     hyperVGuestHostname,
 } from "./core.js";
-import { hyperVPowerShellFileCommand } from "./powershell-assets.js";
-import { hyperVOwnedVmContractV1 } from "./powershell-contracts.js";
 
 export function hyperVLinuxSeedCommand(options: HyperVLinuxSeedOptions): HyperVProviderCommand {
     assertIdentity(options);
@@ -223,14 +218,6 @@ export function hyperVLinuxGuiReadyCommand(options: HyperVLinuxSshOptions): Hype
     return hyperVLinuxSshExecCommand({ ...options, guestCommand });
 }
 
-export function hyperVBootstrapNetworkCommand(options: HyperVBootstrapNetworkOptions): HyperVProviderCommand {
-    return hyperVPowerShellFileCommand(
-        options.executable,
-        "linux-bootstrap-network",
-        hyperVOwnedVmContractV1(options),
-    );
-}
-
 export function hyperVLinuxNetworkFinalizeCommand(options: HyperVLinuxNetworkFinalizeOptions): HyperVProviderCommand {
     const macAddress = String(options.managedMacAddress || "").toLowerCase();
     if (!/^02(?::[0-9a-f]{2}){5}$/.test(macAddress)) throw new Error("hyper-v-mac-address-invalid");
@@ -260,28 +247,6 @@ export function hyperVLinuxNetworkFinalizeCommand(options: HyperVLinuxNetworkFin
         "nohup sudo sh -c 'sleep 1; netplan apply; systemctl restart ssh' >/tmp/ccc-netplan.log 2>&1 &",
     ].join(" && ");
     return hyperVLinuxSshExecCommand({ ...options, guestCommand });
-}
-
-export function hyperVBootstrapNetworkCleanupCommand(options: HyperVBootstrapNetworkCleanupOptions): HyperVProviderCommand {
-    const managedMacAddress = String(options.managedMacAddress || "").toUpperCase();
-    if (!/^02(?::[0-9A-F]{2}){5}$/.test(managedMacAddress)) throw new Error("hyper-v-mac-address-invalid");
-    const bootstrapMacHex = `06${managedMacAddress.slice(2)}`.replaceAll(":", "");
-    return command(options.executable, jsonScript([
-        ...ownedVmPrelude(options),
-        `$ExpectedBootstrapMac = ${psQuote(bootstrapMacHex)}`,
-        "$BootstrapAdapters = @(Get-VMNetworkAdapter -VM $Vm -ErrorAction Stop | Where-Object { ([string]$_.MacAddress).ToUpperInvariant() -eq $ExpectedBootstrapMac })",
-        "if ($BootstrapAdapters.Count -gt 1) { throw 'hyper-v-bootstrap-network-adapter-ambiguous' }",
-        "$Removed = $false",
-        "if ($BootstrapAdapters.Count -eq 1) {",
-        "  if ([string]$BootstrapAdapters[0].SwitchName -ne 'Default Switch' -or [string]$BootstrapAdapters[0].Name -cne 'CCC Bootstrap DHCP') { throw 'hyper-v-bootstrap-network-adapter-identity-mismatch' }",
-        "  Remove-VMNetworkAdapter -VMNetworkAdapter $BootstrapAdapters[0] -Confirm:$false -ErrorAction Stop",
-        "  $Removed = $true",
-        "}",
-        "$RemainingBootstrapAdapters = @(Get-VMNetworkAdapter -All -ErrorAction Stop | Where-Object { ([string]$_.MacAddress).ToUpperInvariant() -eq $ExpectedBootstrapMac })",
-        "if ($RemainingBootstrapAdapters.Count -ne 0) { throw 'hyper-v-bootstrap-network-containment-failed' }",
-        "$Result = [ordered]@{ ok = $true; removed = $Removed; alreadyMissing = (-not $Removed) }",
-        "$Result | ConvertTo-Json -Compress -Depth 4",
-    ]));
 }
 
 export function hyperVLinuxSshExecCommand(options: HyperVLinuxSshOptions & { guestCommand: string }): HyperVProviderCommand {
@@ -325,12 +290,4 @@ export function hyperVLinuxScpUploadCommand(options: HyperVLinuxSshOptions & { l
     const sshArgs = sshBaseArgs(options);
     const target = sshArgs.pop();
     return { mode: "exec", provider: "hyper-v-scp", executable: options.executable, args: [...sshArgs, localPath, `${target}:${remotePath}`] };
-}
-
-export function hyperVLinuxScpDownloadCommand(options: HyperVLinuxSshOptions & { remotePath: string; localPath: string }): HyperVProviderCommand {
-    const remotePath = assertLinuxGuestPath(options.remotePath);
-    const localPath = assertPlainPath(options.localPath, "linux-download-target");
-    const sshArgs = sshBaseArgs(options);
-    const target = sshArgs.pop();
-    return { mode: "exec", provider: "hyper-v-scp", executable: options.executable, args: [...sshArgs, `${target}:${remotePath}`, localPath] };
 }

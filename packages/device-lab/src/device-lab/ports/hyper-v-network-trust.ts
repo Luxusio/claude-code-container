@@ -67,23 +67,10 @@ export type HyperVHostCleanupRequest = {
 };
 import type {
     HyperVNetworkAllocation,
-    HyperVNetworkEnsureRequest,
-    HyperVNetworkCleanupRequest,
-    HyperVNetworkNativeAttempt,
-    HyperVNetworkNativeObservation,
-    HyperVNetworkAllocationIdentity,
-    HyperVNetworkAllocationsObservation,
-    HyperVNetworkObservation,
-    HyperVNetworkCleanupObservation,
 } from "../domain/hyper-v-network-trust.js";
 export type HyperVFabricEffects = {
     readonly kind: "typed";
     readonly host: HyperVHostNetworkPorts;
-} | {
-    readonly kind: "legacy-compatibility";
-    ensure(options: HyperVNetworkEnsureRequest, attempt: HyperVNetworkNativeAttempt): Promise<HyperVNetworkNativeObservation<HyperVNetworkObservation>>;
-    cleanup(options: HyperVNetworkCleanupRequest, attempt: HyperVNetworkNativeAttempt): Promise<HyperVNetworkNativeObservation<HyperVNetworkCleanupObservation>>;
-    inspectAllocation(allocations: HyperVNetworkAllocationIdentity[], timeoutMs: number): Promise<HyperVNetworkNativeObservation<HyperVNetworkAllocationsObservation>>;
 } | {
     readonly kind: "unavailable";
 };
@@ -101,7 +88,6 @@ export type HyperVNetworkPorts = Omit<HyperVNetworkStatePorts, "kind"> & {
         isReferenced(allocation: HyperVNetworkAllocation): boolean;
     };
     available(): boolean;
-    elevationFailure(previousReceipt: unknown, cause: unknown, operation: "ensure" | "cleanup"): Extract<HyperVNetworkNativeObservation<never>, {kind: "failed"}>;
     now(): number;
     timestamp(): string;
     token(): string;
@@ -123,5 +109,4 @@ export type HyperVNetworkPorts = Omit<HyperVNetworkStatePorts, "kind"> & {
     isNativeError(value: unknown): boolean;
     typedError(error: unknown, fallback: string): string;
     typedDiagnosticReceipt(error: unknown, diagnostic: string): unknown;
-    diagnosticReceipt(receipt: unknown, diagnostic: string | undefined): unknown;
 };

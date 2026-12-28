@@ -6,10 +6,6 @@ import {
     type HyperVNetworkIntent,
     type HyperVNetworkIntentOwnershipEvidence,
     type HyperVNetworkAllocation,
-    type HyperVNetworkNativeObservation,
-    type HyperVNetworkNativeAttempt,
-    type HyperVNetworkEnsureRequest,
-    type HyperVNetworkCleanupRequest,
     type HyperVNetworkAllocationResult,
     type HyperVNetworkObservation,
     type HyperVNetworkCleanupObservation,
@@ -435,19 +431,10 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
     const HYPER_V_NETWORK_PREFIX_LENGTH = ports.prefixLength;
     const HYPER_V_NETWORK_MARKER = ports.marker;
     const HYPER_V_NETWORK_NAT = ports.natName;
-    const HYPER_V_ELEVATED_TERMINATION_GRACE_MS = 10000;
     const HYPER_V_NETWORK_INSPECTION_BATCH_SIZE = 32;
     function assertHyperVOperationDeadline(deadlineAt: number): void {
         if (Number.isFinite(deadlineAt) && ports.now() >= deadlineAt)
             ports.throwDeadline();
-    }
-    function hyperVRemainingTimeout(deadlineAt: number, maximumMs: number): number {
-        if (!Number.isFinite(deadlineAt))
-            return maximumMs;
-        const remaining = Math.floor(deadlineAt - ports.now());
-        if (remaining <= 0)
-            ports.throwDeadline();
-        return Math.max(1, Math.min(maximumMs, remaining));
     }
     async function inspectOwnerHost(effects: HyperVHostNetworkEffects, options: {
         network: HyperVHostNetworkSpec;
@@ -485,9 +472,11 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             throw new Error("hyper-v-network-intent-revision-conflict");
         }
         const observedToken = /^ccc-device-lab:hyper-v-network:([a-f0-9]{24})$/.exec(marker)?.[1];
+        // An intent that has created nothing yet takes over the network that CCC left on this
+        // computer, also when the state file that recorded it is gone.
         const transition = marker === HYPER_V_NETWORK_MARKER && natName === HYPER_V_NETWORK_NAT
             ? { ...persisted, marker, natName, ownershipOrigin: "adopted" as const }
-            : intent.marker === HYPER_V_NETWORK_MARKER
+            : (intent.marker === HYPER_V_NETWORK_MARKER || !persisted.ownershipEvidence)
                 && observedToken
                 && natName === `${HYPER_V_NETWORK_NAT}-${observedToken}`
                 ? { ...persisted, token: observedToken, marker, natName, ownershipOrigin: "adopted" as const }
@@ -733,14 +722,11 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             // A later allocation reconciles stale intent against committed state.
         }
     }
-    function legacyHostFabricCompatibility(runtime: HyperVNetworkPorts) {
-        if (runtime.hostFabric.kind !== "legacy-compatibility") {
+    function requireHostFabric(runtime: HyperVNetworkPorts) {
+        if (runtime.hostFabric.kind !== "typed") {
             throw new Error("hyper-v-network-typed-runtime-missing");
         }
         return runtime.hostFabric;
-    }
-    function typedHostFabric(runtime: HyperVNetworkPorts) {
-        return runtime.hostFabric.kind === "typed" ? runtime.hostFabric : null;
     }
     async function reconcileOrphanedAllocations(
         runtime: HyperVNetworkPorts,
@@ -762,56 +748,26 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         const orphaned = new Set<string>();
         for (let offset = 0; offset < candidates.length; offset += HYPER_V_NETWORK_INSPECTION_BATCH_SIZE) {
             const batch = candidates.slice(offset, offset + HYPER_V_NETWORK_INSPECTION_BATCH_SIZE);
-            const typed = typedHostFabric(runtime);
-            if (typed) {
-                const names = batch.map(({ ownerId, deviceId, incarnationId }) => {
-                    if (!incarnationId)
-                        throw new Error("hyper-v-network-allocation-incarnation-unverifiable");
-                    return ports.vmName(ownerId, deviceId, incarnationId);
-                });
-                const observed = await typed.host.standard.exactVirtualMachines(names);
-                const byName = new Map(observed.map((virtualMachine) => [String(virtualMachine.name), virtualMachine]));
-                for (const candidate of batch) {
-                    assertHyperVOperationDeadline(deadlineAt);
-                    const incarnationId = candidate.incarnationId;
-                    if (!incarnationId)
-                        throw new Error("hyper-v-network-allocation-incarnation-unverifiable");
-                    const vmName = ports.vmName(candidate.ownerId, candidate.deviceId, incarnationId);
-                    const virtualMachine = byName.get(vmName);
-                    if (virtualMachine
-                        && virtualMachine.notes !== `ccc-device-lab:${candidate.ownerId}:${candidate.deviceId}:${incarnationId}`) {
-                        throw new Error("hyper-v-network-allocation-vm-ownership-conflict");
-                    }
-                    if (!virtualMachine)
-                        orphaned.add(`${candidate.ownerId}:${candidate.deviceId}:${incarnationId}`);
-                }
-                continue;
-            }
-            const execution = await legacyHostFabricCompatibility(runtime).inspectAllocation(batch.map(({ownerId, deviceId, incarnationId}) => {
-                if (!incarnationId) throw new Error("hyper-v-network-allocation-incarnation-unverifiable");
-                return {ownerId, deviceId, incarnationId};
-            }), hyperVRemainingTimeout(deadlineAt, 120000));
-            assertHyperVOperationDeadline(deadlineAt);
-            if (execution.kind === "preparation-failed") throw execution.cause;
-            if (execution.kind === "failed") throw new Error(execution.diagnostic);
-            const observation = execution.observation;
-            if (!observation || observation.allocations.length !== batch.length) {
-                throw new Error("hyper-v-network-allocation-inspection-invalid-result");
-            }
-            for (let index = 0; index < batch.length; index += 1) {
-                assertHyperVOperationDeadline(deadlineAt);
-                const candidate = batch[index];
-                const observed = observation.allocations[index];
-                if (!candidate?.incarnationId)
+            const names = batch.map(({ ownerId, deviceId, incarnationId }) => {
+                if (!incarnationId)
                     throw new Error("hyper-v-network-allocation-incarnation-unverifiable");
-                if (observed.ownerId !== candidate.ownerId
-                    || observed.deviceId !== candidate.deviceId
-                    || observed.incarnationId !== candidate.incarnationId
-                    || observed.vmName !== ports.vmName(candidate.ownerId, candidate.deviceId, candidate.incarnationId)) {
-                    throw new Error("hyper-v-network-allocation-inspection-identity-mismatch");
+                return ports.vmName(ownerId, deviceId, incarnationId);
+            });
+            const observed = await requireHostFabric(runtime).host.standard.exactVirtualMachines(names);
+            const byName = new Map(observed.map((virtualMachine) => [String(virtualMachine.name), virtualMachine]));
+            for (const candidate of batch) {
+                assertHyperVOperationDeadline(deadlineAt);
+                const incarnationId = candidate.incarnationId;
+                if (!incarnationId)
+                    throw new Error("hyper-v-network-allocation-incarnation-unverifiable");
+                const vmName = ports.vmName(candidate.ownerId, candidate.deviceId, incarnationId);
+                const virtualMachine = byName.get(vmName);
+                if (virtualMachine
+                    && virtualMachine.notes !== `ccc-device-lab:${candidate.ownerId}:${candidate.deviceId}:${incarnationId}`) {
+                    throw new Error("hyper-v-network-allocation-vm-ownership-conflict");
                 }
-                if (!observed.present)
-                    orphaned.add(`${candidate.ownerId}:${candidate.deviceId}:${candidate.incarnationId}`);
+                if (!virtualMachine)
+                    orphaned.add(`${candidate.ownerId}:${candidate.deviceId}:${incarnationId}`);
             }
         }
         if (orphaned.size === 0)
@@ -822,26 +778,6 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         const reconciled = { ...current, allocations };
         runtime.writeState(reconciled);
         return reconciled;
-    }
-    function elevatedAttempt(deadlineAt: number): HyperVNetworkNativeAttempt {
-        const timeoutMs = hyperVRemainingTimeout(deadlineAt, 180000);
-        return {privilege: "administrator", timeoutMs, terminationGraceMs: HYPER_V_ELEVATED_TERMINATION_GRACE_MS};
-    }
-    async function ensureWithElevation(runtime: HyperVNetworkPorts, request: HyperVNetworkEnsureRequest, deadlineAt: number): Promise<HyperVNetworkNativeObservation<HyperVNetworkObservation>> {
-        const native = legacyHostFabricCompatibility(runtime);
-        const standard = await native.ensure(request, {privilege: "standard", timeoutMs: hyperVRemainingTimeout(deadlineAt, 120000)});
-        if (standard.kind === "preparation-failed") throw standard.cause;
-        if (standard.kind !== "failed" || standard.access !== "administrator-required") return standard;
-        const elevated = await native.ensure(request, elevatedAttempt(deadlineAt));
-        return elevated.kind === "preparation-failed" ? ports.elevationFailure(standard.receipt, elevated.cause, "ensure") : elevated;
-    }
-    async function cleanupWithElevation(runtime: HyperVNetworkPorts, request: HyperVNetworkCleanupRequest, deadlineAt: number): Promise<HyperVNetworkNativeObservation<HyperVNetworkCleanupObservation>> {
-        const native = legacyHostFabricCompatibility(runtime);
-        const standard = await native.cleanup(request, {privilege: "standard", timeoutMs: hyperVRemainingTimeout(deadlineAt, 120000)});
-        if (standard.kind === "preparation-failed") throw standard.cause;
-        if (standard.kind !== "failed" || standard.access !== "administrator-required") return standard;
-        const elevated = await native.cleanup(request, elevatedAttempt(deadlineAt));
-        return elevated.kind === "preparation-failed" ? ports.elevationFailure(standard.receipt, elevated.cause, "cleanup") : elevated;
     }
     function typedHostNetworkSpec(switchName: string, natName: string, subnet: HyperVNetworkSubnet): HyperVHostNetworkSpec {
         return ports.hostSpec(switchName, natName, subnet.prefix, subnet.gateway);
@@ -1075,9 +1011,7 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         intent: HyperVNetworkIntent | null;
         freshIntentOwnershipEligible: boolean;
     }> {
-        const typed = typedHostFabric(runtime);
-        if (!typed)
-            throw new Error("hyper-v-network-typed-runtime-missing");
+        const typed = requireHostFabric(runtime);
         assertHyperVOperationDeadline(deadlineAt);
         const request = await typedEnsureProvenance(runtime, typed.host.standard, current, intent, deadlineAt);
         let checkpointedCurrent = request.current;
@@ -1165,9 +1099,9 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         };
     }
     async function cleanupTypedHyperVHostNetwork(runtime: HyperVNetworkPorts, release: HyperVNetworkRelease, deadlineAt: number) {
-        const typed = typedHostFabric(runtime);
-        if (!typed || !release.switchName || !release.natName) {
-            throw new Error("hyper-v-network-typed-runtime-missing");
+        const typed = requireHostFabric(runtime);
+        if (!release.switchName || !release.natName) {
+            throw new Error("hyper-v-network-identity-unproven");
         }
         const persistedState = runtime.readState();
         if (!persistedState
@@ -1356,67 +1290,41 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             && current.natInstanceId);
         const canReconcileNetworkIdentity = !current
             || (current.allocations.length === 0 && !canRepairPersistedCccIdentity);
-        const networkOptions = {
-            switchName: expectedNetworkIdentity.switchName,
-            natName: expectedNetworkIdentity.natName,
-            marker: expectedNetworkIdentity.marker,
-            prefix: expectedNetworkIdentity.prefix,
-            gateway: expectedNetworkIdentity.gateway,
-            prefixLength: HYPER_V_NETWORK_PREFIX_LENGTH,
-            allowExistingNat: Boolean(current?.natInstanceId) && !canReconcileNetworkIdentity,
-            allowCccOwnedNetworkAdoption: canReconcileNetworkIdentity,
-            allowPersistedCccIdentityRepair: canRepairPersistedCccIdentity,
-            expectedSwitchId: canReconcileNetworkIdentity ? undefined : current?.switchId,
-            expectedNatInstanceId: canReconcileNetworkIdentity ? undefined : current?.natInstanceId,
-        };
-        let observation: HyperVNetworkObservation | null;
+        let observation: HyperVNetworkObservation;
         let typedFreshIntentOwnershipEligible = false;
-        if (typedHostFabric(runtime)) {
-            try {
-                const typedResult = await ensureTypedHyperVHostNetwork(runtime, current, intent, deadlineAt);
-                observation = typedResult.observation;
-                current = typedResult.current;
-                intent = typedResult.intent;
-                typedFreshIntentOwnershipEligible = typedResult.freshIntentOwnershipEligible;
-            }
-            catch (error) {
-                const detail = typedNetworkDiagnosticCode(error, "hyper-v-network-setup-failed");
-                const allocationConflict = typedNetworkAllocationConflict(detail);
-                if (allocationConflict) {
-                    return {
-                        kind: "refused",
-                        reason: "state-conflict",
-                        error: "hyper-v-network-allocation-failed",
-                        detail: allocationConflict,
-                        preserveEvidence: true,
-                    };
-                }
+        try {
+            const typedResult = await ensureTypedHyperVHostNetwork(runtime, current, intent, deadlineAt);
+            observation = typedResult.observation;
+            current = typedResult.current;
+            intent = typedResult.intent;
+            typedFreshIntentOwnershipEligible = typedResult.freshIntentOwnershipEligible;
+        }
+        catch (error) {
+            const detail = typedNetworkDiagnosticCode(error, "hyper-v-network-setup-failed");
+            const allocationConflict = typedNetworkAllocationConflict(detail);
+            if (allocationConflict) {
                 return {
                     kind: "refused",
-                    reason: "provider-failed",
-                    error: "hyper-v-network-setup-failed",
-                    detail,
-                    receipt: typedNetworkExecutionDiagnostic(error, detail),
+                    reason: "state-conflict",
+                    error: "hyper-v-network-allocation-failed",
+                    detail: allocationConflict,
                     preserveEvidence: true,
                 };
             }
+            return {
+                kind: "refused",
+                reason: "provider-failed",
+                error: "hyper-v-network-setup-failed",
+                detail,
+                receipt: typedNetworkExecutionDiagnostic(error, detail),
+                preserveEvidence: true,
+            };
         }
-        else {
-            const execution = await ensureWithElevation(runtime, networkOptions, deadlineAt);
-            assertHyperVOperationDeadline(deadlineAt);
-            if (execution.kind === "preparation-failed") throw execution.cause;
-            if (execution.kind === "failed") {
-                return {kind: "refused", reason: "provider-failed", error: "hyper-v-network-setup-failed", detail: execution.diagnostic,
-                    receipt: ports.diagnosticReceipt(execution.receipt, "hyper-v-network-setup-failed"), preserveEvidence: true};
-            }
-            observation = execution.observation;
-        }
-        const observedMarker = observation?.marker || expectedNetworkIdentity.marker;
-        const observedIdentityIsCccOwned = isHyperVCccNetworkIdentity(observedMarker, observation?.natName);
-        const observedUsesLegacyTokenIdentity = Boolean(observation
-            && observedMarker !== HYPER_V_NETWORK_MARKER
+        const observedMarker = observation.marker || expectedNetworkIdentity.marker;
+        const observedIdentityIsCccOwned = isHyperVCccNetworkIdentity(observedMarker, observation.natName);
+        const observedUsesLegacyTokenIdentity = (observedMarker !== HYPER_V_NETWORK_MARKER
             && isHyperVCccNetworkIdentity(observedMarker, observation.natName));
-        const persistedIdentityTransitionIsAllowed = Boolean(current && observation
+        const persistedIdentityTransitionIsAllowed = Boolean(current
             && ((currentUsesLegacyTokenIdentity
                 && observedMarker === HYPER_V_NETWORK_MARKER
                 && observation.natName === HYPER_V_NETWORK_NAT)
@@ -1425,13 +1333,11 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
                     && observedUsesLegacyTokenIdentity)));
         const observedPersistedIdentityMatches = Boolean(canRepairPersistedCccIdentity
             && current
-            && observation
             && current.switchId.toLowerCase() === observation.switchId.toLowerCase()
             && current.natInstanceId
             && current.natInstanceId === observation.natInstanceId
             && persistedIdentityTransitionIsAllowed);
-        if (!observation
-            || observation.switchName !== expectedNetworkIdentity.switchName
+        if (observation.switchName !== expectedNetworkIdentity.switchName
             || (current
                 ? (!canReconcileNetworkIdentity
                     && (observation.natName !== current.natName || observedMarker !== current.marker)
@@ -1449,9 +1355,7 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             if (current?.natInstanceId && !canReconcileNetworkIdentity && current.natInstanceId !== observation.natInstanceId) {
                 throw new Error("hyper-v-network-nat-identity-conflict");
             }
-            const typedIntentOwnership = typedHostFabric(runtime)
-                ? ownershipEvidenceMatchesObservation(intent, observation, observedMarker)
-                : { managedSwitch: false, managedGateway: false, managedNat: false };
+            const typedIntentOwnership = ownershipEvidenceMatchesObservation(intent, observation, observedMarker);
             const resourceIdentityReconciled = Boolean(current && (current.switchId.toLowerCase() !== observation.switchId.toLowerCase()
                 || current.natInstanceId !== observation.natInstanceId));
             const allocations = current?.allocations || [];
@@ -1501,11 +1405,7 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
                 if (usedMacs.has(macAddress))
                     throw new Error("hyper-v-network-mac-space-exhausted");
             }
-            const legacyFreshIntentOwnsObservedIdentity = !typedHostFabric(runtime) && !current && intent
-                ? intentOwnsDedicatedNat({ ...intent, marker: observedMarker, natName: observation.natName })
-                : false;
-            const typedFreshIntentOwnsObservedIdentity = Boolean(typedHostFabric(runtime)
-                && !current
+            const typedFreshIntentOwnsObservedIdentity = Boolean(!current
                 && intent
                 && typedFreshIntentOwnershipEligible
                 && intentCanClaimFreshOwnership(intent)
@@ -1525,19 +1425,15 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
                 managedSwitch: (!resourceIdentityReconciled && current?.managedSwitch === true)
                     || observation.createdSwitch
                     || typedIntentOwnership.managedSwitch
-                    || typedFreshIntentOwnsObservedIdentity
-                    || legacyFreshIntentOwnsObservedIdentity,
+                    || typedFreshIntentOwnsObservedIdentity,
                 managedGateway: (!resourceIdentityReconciled && current?.managedGateway === true)
                     || observation.createdGateway === true
-                    || (!typedHostFabric(runtime) && observation.createdSwitch)
                     || typedIntentOwnership.managedGateway
-                    || typedFreshIntentOwnsObservedIdentity
-                    || legacyFreshIntentOwnsObservedIdentity,
+                    || typedFreshIntentOwnsObservedIdentity,
                 managedNat: (!resourceIdentityReconciled && current?.managedNat === true)
                     || observation.createdNat
                     || typedIntentOwnership.managedNat
-                    || typedFreshIntentOwnsObservedIdentity
-                    || legacyFreshIntentOwnsObservedIdentity,
+                    || typedFreshIntentOwnsObservedIdentity,
                 allocations: allocationRequest && address && macAddress
                     ? [
                         ...allocations,
@@ -1568,44 +1464,15 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             };
         }
         catch (error) {
-            let cleanupFailure: string | null = null;
-            const typedEvidencePreserved = Boolean(typedHostFabric(runtime)
-                && (observation.createdSwitch || observation.createdGateway === true || observation.createdNat));
-            if (!typedHostFabric(runtime)
-                && (observation.createdSwitch || observation.createdGateway === true || observation.createdNat)) {
-                try {
-                    const cleanupOptions = {
-                        switchName: observation.switchName,
-                        natName: observation.natName,
-                        marker: observedMarker,
-                        prefix: observation.prefix,
-                        gateway: observation.gateway,
-                        prefixLength: HYPER_V_NETWORK_PREFIX_LENGTH,
-                        removeNat: observation.createdNat,
-                        removeSwitch: observation.createdSwitch,
-                        removeGateway: observation.createdGateway === true || observation.createdSwitch,
-                        expectedSwitchId: observation.switchId,
-                        expectedNatInstanceId: observation.createdNat ? observation.natInstanceId : undefined,
-                    };
-                    const cleanupExecution = await cleanupWithElevation(runtime, cleanupOptions, deadlineAt);
-                    if (cleanupExecution.kind === "preparation-failed") throw cleanupExecution.cause;
-                    if (cleanupExecution.kind === "failed") {
-                        cleanupFailure = cleanupExecution.diagnostic || "hyper-v-network-cleanup-failed";
-                    } else if (!cleanupExecution.observation) {
-                        cleanupFailure = "hyper-v-network-cleanup-invalid-result";
-                    }
-                }
-                catch (cleanupError) {
-                    cleanupFailure = ports.boundedError(cleanupError, "hyper-v-network-cleanup-failed");
-                }
-            }
-            const allocationDetail = ports.boundedError(error, "hyper-v-network-allocation-failed");
+            // Resources made by this call stay in place with their recorded owner, so the next
+            // call adopts them.
+            const evidencePreserved = observation.createdSwitch || observation.createdGateway === true || observation.createdNat;
             return {
                 kind: "refused",
-                reason: cleanupFailure ? "cleanup-failed" : "state-conflict",
-                error: cleanupFailure ? "hyper-v-network-allocation-cleanup-failed" : "hyper-v-network-allocation-failed",
-                detail: cleanupFailure || allocationDetail,
-                ...(cleanupFailure || typedEvidencePreserved ? { preserveEvidence: true } : {}),
+                reason: "state-conflict",
+                error: "hyper-v-network-allocation-failed",
+                detail: ports.boundedError(error, "hyper-v-network-allocation-failed"),
+                ...(evidencePreserved ? { preserveEvidence: true } : {}),
             };
         }
     }
@@ -1702,47 +1569,21 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         }
         if (!runtime.available())
             return { ...release, ok: false, error: "missing-provider-command", networkCleanup: null };
-        const cleanupOptions = {
-            switchName: release.switchName,
-            natName: release.natName,
-            marker: release.marker,
-            prefix: ports.subnets[0].prefix,
-            gateway: ports.subnets[0].gateway,
-            prefixLength: HYPER_V_NETWORK_PREFIX_LENGTH,
-            removeNat: release.managedNat === true,
-            removeSwitch: release.managedSwitch === true,
-            removeGateway: release.managedGateway === true,
-            expectedSwitchId: release.switchId,
-            expectedNatInstanceId: release.natInstanceId,
-        };
         let observation;
         let cleanupStateRevision = release.stateRevision;
-        if (typedHostFabric(runtime)) {
-            try {
-                const typedResult = await cleanupTypedHyperVHostNetwork(runtime, release, deadlineAt);
-                observation = typedResult.observation;
-                cleanupStateRevision = typedResult.stateRevision;
-            }
-            catch (error) {
-                const diagnosticCode = typedNetworkDiagnosticCode(error, "hyper-v-network-cleanup-failed");
-                return {
-                    ...release,
-                    ok: false,
-                    error: diagnosticCode,
-                    networkCleanup: typedNetworkExecutionDiagnostic(error, diagnosticCode),
-                };
-            }
+        try {
+            const typedResult = await cleanupTypedHyperVHostNetwork(runtime, release, deadlineAt);
+            observation = typedResult.observation;
+            cleanupStateRevision = typedResult.stateRevision;
         }
-        else {
-            const execution = await cleanupWithElevation(runtime, cleanupOptions, deadlineAt);
-            if (execution.kind === "preparation-failed") throw execution.cause;
-            if (execution.kind === "failed") {
-                return {...release, ok: false, error: execution.diagnostic, networkCleanup: ports.diagnosticReceipt(execution.receipt, execution.diagnostic)};
-            }
-            observation = execution.observation;
-            if (!observation) {
-                return {...release, ok: false, error: "hyper-v-network-cleanup-invalid-result", networkCleanup: ports.diagnosticReceipt(execution.receipt, "hyper-v-network-cleanup-invalid-result")};
-            }
+        catch (error) {
+            const diagnosticCode = typedNetworkDiagnosticCode(error, "hyper-v-network-cleanup-failed");
+            return {
+                ...release,
+                ok: false,
+                error: diagnosticCode,
+                networkCleanup: typedNetworkExecutionDiagnostic(error, diagnosticCode),
+            };
         }
         if (observation.deferred === true) {
             const committed = commitDeferredHyperVNetworkRelease(runtime, ownerId, deviceId, incarnationId, cleanupStateRevision, observation);

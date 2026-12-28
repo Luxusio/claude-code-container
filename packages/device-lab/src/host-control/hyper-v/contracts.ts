@@ -57,7 +57,6 @@ export type HyperVSetupObservation = {
     membershipChanged?: boolean;
     managementAccess?: boolean;
     sessionRefreshRequired?: boolean;
-    network?: HyperVNetworkObservation;
 };
 
 export const HYPER_V_NETWORK_SWITCH = "CCC Device Lab";
@@ -114,30 +113,6 @@ export type HyperVSnapshotObservation = {
     snapshotType?: string;
 };
 
-export type HyperVSnapshotDeleteObservation = HyperVSnapshotObservation & {
-    deleted: true;
-};
-
-export type HyperVSnapshotRepairObservation = {
-    ok: true;
-    checkpointPolicy: "Production" | "ProductionOnly";
-    candidateCount: 0 | 1;
-};
-
-export type HyperVGuestExecObservation = {
-    ok: boolean;
-    status: number;
-    stdout: string;
-    stderr: string;
-};
-
-export type HyperVGuestTransferObservation = {
-    ok: boolean;
-    localPath: string;
-    remotePath: string;
-    bytes: number;
-};
-
 export type HyperVGuestProvisionObservation = {
     ok: boolean;
     vmId: string;
@@ -176,56 +151,6 @@ export type HyperVGuestReadyFailureObservation = {
     mediaDetached: boolean;
 };
 
-export type HyperVGuestBootDiagnosticObservation = {
-    ok: true;
-    vmId: string;
-    vmName: string;
-    state: string;
-    uptimeMs: number;
-    generation: 1 | 2 | null;
-    secureBootEnabled: boolean | null;
-    heartbeatEnabled: boolean | null;
-    heartbeatPrimaryStatus: number | null;
-    heartbeatSecondaryStatus: number | null;
-    integrationServices: Array<{
-        name: string;
-        enabled: boolean;
-        primaryStatus: number | null;
-        secondaryStatus: number | null;
-    }>;
-    hardDiskCount: number;
-    dvdCount: number;
-    hardDiskControllers: string[];
-    bootDeviceTypes: string[];
-    bootEntries: Array<{
-        bootType: string;
-        deviceType: string;
-        controllerType: string;
-        controllerNumber: number | null;
-        controllerLocation: number | null;
-    }>;
-    hardDisks: Array<{
-        controllerType: string;
-        controllerNumber: number | null;
-        controllerLocation: number | null;
-        vhdFormat: string;
-        vhdType: string;
-        sizeBytes: number | null;
-        fileSizeBytes: number | null;
-        minimumSizeBytes: number | null;
-        logicalSectorSize: number | null;
-        physicalSectorSize: number | null;
-    }>;
-    dvdDrives: Array<{
-        controllerType: string;
-        controllerNumber: number | null;
-        controllerLocation: number | null;
-        mediaAttached: boolean;
-    }>;
-    diagnosticComplete: boolean;
-    diagnosticErrors: string[];
-};
-
 export type HyperVBaseImageObservation = {
     ok: boolean;
     profile: "windows-11" | "windows-server" | "ubuntu-lts";
@@ -261,34 +186,6 @@ export type HyperVNetworkCleanupObservation = {
     alreadyMissing: boolean;
     deferred?: boolean;
     reason?: "hyper-v-network-switch-in-use";
-};
-
-export type HyperVNetworkAllocationIdentity = {
-    ownerId: string;
-    deviceId: string;
-    incarnationId: string;
-};
-
-export type HyperVNetworkAllocationObservation = HyperVNetworkAllocationIdentity & {
-    vmName: string;
-    present: boolean;
-    vmId?: string;
-};
-
-export type HyperVNetworkAllocationsObservation = {
-    ok: true;
-    allocations: HyperVNetworkAllocationObservation[];
-};
-
-export type HyperVNetworkAllocationsOptions = {
-    executable: string;
-    allocations: HyperVNetworkAllocationIdentity[];
-};
-
-export type HyperVRecoveryObservation = {
-    ok: boolean;
-    recoveredVm: boolean;
-    removedDisk: boolean;
 };
 
 export type HyperVBootstrapNetworkCleanupObservation = {
@@ -351,27 +248,10 @@ export type HyperVRebootOptions = HyperVCommandOptions & {
     startIfStopped?: boolean;
 };
 
-export type HyperVSnapshotOptions = HyperVCommandOptions & {
-    snapshotName: string;
-    snapshotId?: string | null;
-    force?: boolean;
-    startAfterRestore?: boolean;
-};
-
 export type HyperVGuestOptions = HyperVCommandOptions & {
     deviceRoot: string;
     privateRoot?: string;
     credentialPath: string;
-};
-
-export type HyperVGuestExecOptions = HyperVGuestOptions & {
-    guestCommand: string;
-};
-
-export type HyperVGuestTransferOptions = HyperVGuestOptions & {
-    localPath: string;
-    remotePath: string;
-    maxBytes?: number;
 };
 
 export type HyperVGuestProvisionOptions = HyperVGuestOptions & {
@@ -381,21 +261,6 @@ export type HyperVGuestProvisionOptions = HyperVGuestOptions & {
     networkAddress?: string | null;
     networkGateway?: string | null;
     networkPrefixLength?: number | null;
-};
-
-export type HyperVGuestReadyOptions = HyperVGuestOptions & {
-    timeoutMs: number;
-    expectedNetworkAddress?: string | null;
-    provisioningMediaPath?: string | null;
-};
-
-export type HyperVBaseImageOptions = {
-    executable: string;
-    profile: "windows-11" | "windows-server" | "ubuntu-lts";
-    sourceImagePath: string;
-    sourceRoot: string;
-    imagePath: string;
-    imageRoot: string;
 };
 
 export type HyperVAutomaticBaseImageProfile = "windows-server" | "ubuntu-lts";
@@ -438,39 +303,10 @@ export type HyperVLinuxSshOptions = {
     timeoutMs?: number;
 };
 
-export type HyperVBootstrapNetworkCleanupOptions = HyperVCommandOptions & {
-    managedMacAddress: string;
-};
-export type HyperVBootstrapNetworkOptions = HyperVCommandOptions;
-
 export type HyperVLinuxNetworkFinalizeOptions = HyperVLinuxSshOptions & {
     managedMacAddress: string;
     managedNetworkAddress: string;
     networkGateway: string;
     networkPrefixLength: number;
     dnsServers?: string[];
-};
-
-export type HyperVNetworkOptions = {
-    executable: string;
-    switchName: string;
-    natName: string;
-    prefix: string;
-    gateway: string;
-    prefixLength: number;
-    marker: string;
-    allowExistingNat?: boolean;
-    allowCccOwnedNetworkAdoption?: boolean;
-    allowPersistedCccIdentityRepair?: boolean;
-    expectedSwitchId?: string;
-    expectedNatInstanceId?: string;
-    elevated?: boolean;
-    elevatedDeadlineUnixMs?: number;
-    elevatedMaximumDurationMs?: number;
-};
-
-export type HyperVNetworkCleanupOptions = HyperVNetworkOptions & {
-    removeNat?: boolean;
-    removeSwitch?: boolean;
-    removeGateway?: boolean;
 };

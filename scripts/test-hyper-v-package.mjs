@@ -1,5 +1,5 @@
 import { spawnSync } from "child_process";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, relative } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -199,31 +199,6 @@ try {
             throw new Error("packaged Hyper-V network real-test entrypoint did not use its prebuilt host proof");
         }
     }
-    const resolverUrl = pathToFileURL(join(packageRoot, "dist", "packages", "device-lab", "dist", "host-control", "hyper-v", "powershell-assets.js"));
-    const { hyperVPowerShellAssetPath } = await import(resolverUrl.href);
-
-    // "snapshot-create" left the manifest when the typed library took over checkpoints; the
-    // resolver throws on an unknown operation, so a stale entry here aborts the whole loop.
-    for (const operation of ["linux-bootstrap-network", "guest-boot-diagnostic", "snapshot-repair"]) {
-        const asset = hyperVPowerShellAssetPath(operation);
-        if (!existsSync(asset)) throw new Error(`packaged Hyper-V asset missing: ${operation}`);
-        if (relative(packageRoot, asset).startsWith("..")) throw new Error(`packaged Hyper-V asset escaped package: ${operation}`);
-        if (!readFileSync(asset, "utf8").includes("Read-CccJsonContract")) {
-            throw new Error(`packaged Hyper-V asset contract missing: ${operation}`);
-        }
-    }
-
-    const coreModule = join(packageRoot, "dist", "packages", "device-lab", "powershell", "Ccc.HyperV.Core.psm1");
-    const replacement = `${coreModule}.replacement`;
-    writeFileSync(replacement, `${readFileSync(coreModule, "utf8")}\n# replaced after verification\n`);
-    renameSync(replacement, coreModule);
-    let replacementRejected = false;
-    try {
-        hyperVPowerShellAssetPath("linux-bootstrap-network");
-    } catch (error) {
-        replacementRejected = error instanceof Error && error.message === "hyper-v-powershell-asset-integrity-failed";
-    }
-    if (!replacementRejected) throw new Error("replaced packaged Hyper-V asset was accepted");
     process.stdout.write("PASS packaged Hyper-V PowerShell assets and standalone library entrypoints\n");
 } finally {
     rmSync(temporaryRoot, { recursive: true, force: true });
