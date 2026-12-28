@@ -34,6 +34,9 @@ describe("a line of a conversation file", () => {
     it("of Claude that the user did not write is no message", () => {
         for (const more of [{isMeta:true},{isSidechain:true},{isCompactSummary:true}]) expect(claude("user","x",more)).toEqual([]);
         expect(claude("user","<local-command-caveat>x</local-command-caveat>")).toEqual([]);
+        const filled = (model: string, text: string) => claudeLine({type:"assistant",uuid:"a",timestamp:at,message:{role:"assistant",model,content:[{type:"text",text}]}});
+        expect(filled("<synthetic>","No response requested.")).toEqual([]);
+        expect([filled("<synthetic>","API Error: 500"),filled("claude-opus-5","No response requested.")]).toMatchObject([[{kind:"answer"}],[{kind:"answer"}]]);
         expect(claudeLine({type:"user"})).toEqual([{unknown:true}]);
         expect(claude("assistant",[{type:"hologram"},{type:"text",text:"네"}])).toMatchObject([{unknown:true},{kind:"answer"}]);
         for (const odd of [null,1,"x",{},{type:"new-kind",uuid:"a",timestamp:at}]) expect(claudeLine(odd)).toEqual([]);

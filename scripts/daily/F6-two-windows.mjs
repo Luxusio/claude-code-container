@@ -62,7 +62,7 @@ await task("F6","CCC 창 두 개",async t => {
         await t.picture(b,"yes-second");
         for (const page of [a,b]) await card(page).waitFor({state:"detached",timeout:10000});
         for (const page of [a,b]) assert.equal(await page.getByText("다시 시도하세요").count(),0);
-        await a.locator(".ui-toast").or(b.locator(".ui-toast")).first().waitFor({state:"detached",timeout:9000});
+        for (const page of [a,b]) assert.equal(await page.locator(".ui-toast").count(),0,"nothing lies over the field");
     });
     await t.also("a second ccc agent serve leads to the running CCC",async () => {
         const pid = t.server()?.identity?.pid ?? t.server()?.pid, second = t.terminal(project,{cols:160});

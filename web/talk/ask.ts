@@ -15,7 +15,7 @@ export async function answerAsk(app: Pick<App,"say">, send: Send, params: object
     try { await send("talkAnswer",params); }
     catch (error) {
         if (!(error instanceof RequestError) || error.code !== "answered") throw error;
-        app.say("이 물음은 다른 창이나 터미널에서 먼저 답해 닫혔습니다. 지금 누른 답은 쓰이지 않았습니다.");
+        app.say("다른 곳에서 먼저 답했습니다.");
     }
 }
 /** By question. The card of a question is built anew whenever the user comes back to it. */
