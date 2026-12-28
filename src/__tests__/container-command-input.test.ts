@@ -33,7 +33,8 @@ it.each(["pipe", "file", "socket"] as const)("hands input from a %s over to the 
 });
 
 it.each(["null device", "closed"] as const)("waits for no input from a %s", async input => {
-    expect(await started(input)).toEqual(["exec"]);
+    // Windows cannot tell these from a pipe. The command gets the input there and finds its end at once.
+    expect(await started(input)).toEqual(process.platform === "win32" ? ["exec", "-i"] : ["exec"]);
 });
 
 it("keeps the terminal of a person, and takes no input for a command of CCC itself", async () => {

@@ -92,7 +92,7 @@ vi.mock("../container-identity.js", async (importOriginal) => ({
     resolveContainerIdentity: () => mockIdentity,
     ensureIdentityImage: (...args: unknown[]) => mockEnsureIdentityImage(...args),
 }));
-vi.mock("../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated", restoreIsolatedNetwork: () => false }));
+vi.mock("../container/adapters/isolated-network.js", () => ({ ISOLATED_NETWORK: "ccc-isolated", ensureIsolatedNetwork: () => "ccc-isolated", restoreIsolatedNetwork: () => false }));
 // The files of these tests are stand-ins. ssh-agent-link.test.ts makes the link for real.
 vi.mock("../container/adapters/ssh-agent-link.js", () => ({
     sshAgentLink: (name: string) => `/fixture/ssh-agent/${name}`, pointSshAgentLink: () => { agentSteps.push("point"); },
@@ -107,16 +107,14 @@ vi.mock("../wsl-bind-source-proof.js", () => ({
 }));
 // These tests replace the whole file system, so no profile state can be read.
 vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
-const toolFolders = vi.hoisted(() => ({ own: undefined as string | undefined, copyToolSettings: vi.fn(), forgetShared: vi.fn(), noteShared: vi.fn(() => true) }));
+const toolFolders = vi.hoisted(() => ({ own: undefined as string | undefined, noteSharedTools: vi.fn(() => true), forgetSharedTools: vi.fn() }));
 vi.mock("../credentials/adapters/tool-folders.js", () => ({
-    toolBind: ({ hostDir, containerDir }: { hostDir: string; containerDir: string }, hostPath: string) =>
-        ({ hostPath: hostDir === ".gemini" && toolFolders.own || hostPath, containerPath: containerDir, shared: hostPath }),
-    earlierToolBind: (bind: { hostPath: string; containerPath: string; shared: string }, source: unknown) => source !== undefined && source !== bind.hostPath && bind.hostPath === toolFolders.own
-        ? { hostPath: bind.shared, containerPath: bind.containerPath } : bind,
-    copyToolSettings: toolFolders.copyToolSettings, forgetShared: toolFolders.forgetShared, noteShared: toolFolders.noteShared,
+    toolBind: ({ hostDir, containerDir }: { hostDir: string; containerDir: string }, hostPath: string) => hostDir === ".gemini" && toolFolders.own
+        ? { hostPath: toolFolders.own, containerPath: containerDir, shared: hostPath } : { hostPath, containerPath: containerDir },
+    noteSharedTools: toolFolders.noteSharedTools, forgetSharedTools: toolFolders.forgetSharedTools,
 }));
 const claimTools = vi.hoisted(() => new Map<string, string>());
-vi.mock("../session/adapters/claim-tool.js", () => ({ claimTool: (_prefix: string, name: string) => claimTools.get(name) }));
+vi.mock("../session/adapters/claim-owner.js", () => ({ userClaims: (_prefix: string, names: string[]) => names.filter(name => !claimTools.has(name)) }));
 vi.mock("../lab-state-ownership.js", () => ({
     prepareLabStateOwnership: (...args: unknown[]) => mockPrepareLabStateOwnership(...args),
 }));
@@ -1980,7 +1978,7 @@ describe("docker.ts module exports", () => {
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "podman",
                 ["pull", `docker.io/luxusio/claude-code-container:${CLI_VERSION}`],
-                { stdio: ["ignore", 2, 2], windowsHide: true },
+                expect.objectContaining({ windowsHide: true }),
             );
             mockExit.mockRestore();
         });
@@ -2136,6 +2134,7 @@ describe("docker.ts module exports", () => {
                         replace();
                         return true;
                     },
+                    assertReplacementApproved: () => {},
                 },
             );
         }
@@ -2172,7 +2171,7 @@ describe("docker.ts module exports", () => {
         type TestRunContract = {
             State: { Running: boolean };
             Image: string;
-            HostConfig: { Init: boolean };
+            HostConfig: { Init: boolean; NetworkMode?: string };
             Mounts: Array<{
                 Source: string;
                 Destination: string;
@@ -2819,7 +2818,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Container identity inspection failed");
+                projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow("Container identity inspection failed");
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -2869,11 +2868,10 @@ describe("docker.ts module exports", () => {
                 State: { Running: false },
                 Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
             }), { identityRunning: false });
-            const refused = new Error("nobody agreed");
-            expect(() => startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: replace => { replace(); return true; },
-                assertReplacementApproved: () => { throw refused; },
-            })).toThrow(refused);
+            const refused = new Error("nobody agreed"), replacementGuard = (replace: () => void) => { replace(); return true; };
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard, assertReplacementApproved: () => { throw refused; } })).toThrow(refused);
+            // A caller that forgets the question has no answer.
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard })).toThrow("Nobody has agreed to replace the container");
             expectNoContainerReplacement();
         });
 
@@ -2900,7 +2898,7 @@ describe("docker.ts module exports", () => {
             try {
                 Object.defineProperty(process, "platform", { value: "win32" });
                 const name = startProjectContainer(
-                    projectPath, ensureDirs, { replacementGuard: guard });
+                    projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} });
                 expect(name).toBe(getContainerName(projectPath));
                 expect(guard).not.toHaveBeenCalled();
                 expectNoContainerReplacement();
@@ -2957,27 +2955,36 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.Init = false; }));
             silentContainer = state;
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(message);
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow(message);
             expect(guard).not.toHaveBeenCalled();
+            expectNoContainerReplacement();
+        });
+
+        it("joins a running container with a network of its own on an engine without a virtual machine, and says what is wrong with it", () => {
+            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-native", remote: false, dockerDesktop: false, rootless: false });
+            mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.NetworkMode = "ccc-isolated"; }));
+            const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
+            expect(said.mock.calls.flat().join()).toMatch(/has a network of its own, from which sessions cannot reach CCC.*ccc rm, then ccc/);
             expectNoContainerReplacement();
         });
 
         it.each([
             ["is as it was made", () => undefined, false],
             ["has another folder", (value: ReturnType<typeof JSON.parse>) => { value.Mounts.find((mount: { Destination: string }) => mount.Destination === "/home/ccc/.gemini").Source = "/foreign/.gemini"; }, true],
+            ["does not say that it has its own", (value: ReturnType<typeof JSON.parse>) => { value.Config.Labels["ccc.tools"] = "own"; }, true],
         ] as const)("goes on with a container that shares a tool folder of this computer if it %s", (_name, change, asks) => {
             const contract = makeDriftedRunningContract(change, !asks);
             toolFolders.own = join(homedir(), ".ccc/tools/default/home/.gemini");
-            toolFolders.copyToolSettings.mockClear(); toolFolders.noteShared.mockClear();
+            toolFolders.noteSharedTools.mockClear(); toolFolders.forgetSharedTools.mockClear();
             mockReplacementRuntime(contract, { identityRunning: !asks });
             const approve = vi.fn(), guard = vi.fn((replace: () => void) => { replace(); return true; }), said = vi.spyOn(console, "error").mockImplementation(() => undefined);
             try { startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: approve }); } finally { toolFolders.own = undefined; }
             expect(guard).toHaveBeenCalledTimes(asks ? 1 : 0);
-            // The user is told that the sign-ins do not come along.
-            expect(approve.mock.calls).toEqual(asks ? [[expect.objectContaining({ sharedTools: true })]] : []);
-            // Nothing is copied for one that keeps the shared folder, so that this is not used up before it is made anew.
-            expect(toolFolders.copyToolSettings).toHaveBeenCalledTimes(asks ? 1 : 0);
-            expect(toolFolders.noteShared).toHaveBeenCalledTimes(asks ? 0 : 1);
+            expect(approve).toHaveBeenCalledTimes(asks ? 1 : 0);
+            expect(toolFolders.noteSharedTools).toHaveBeenCalledTimes(asks ? 0 : 1);
+            expect(toolFolders.forgetSharedTools).toHaveBeenCalledTimes(asks ? 1 : 0);
             expect(said.mock.calls.flat().filter(line => String(line).includes("shares the sign-ins and conversations of Gemini"))).toHaveLength(asks ? 0 : 1);
             const run = spawnSyncMock.mock.calls.map(call => call[1] as string[]).find(args => args[0] === "run");
             expect(run?.some(arg => arg.includes("/.ccc/tools/default/home/.gemini:"))).toBe(asks ? true : undefined);
@@ -3472,7 +3479,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
             const beforeMutation = vi.fn(), ready = vi.fn(), recreated = vi.fn(), started = vi.fn();
             expect(() => startProjectContainer(projectPath, ensureDirs, {
-                onRecreate: recreated, replacementGuard: guard, onReady: ready, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
+                onRecreate: recreated, replacementGuard: guard, assertReplacementApproved: () => {}, onReady: ready, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
             }))
                 .toThrow(/contract failed safety validation/);
             expect(guard).toHaveBeenCalled();

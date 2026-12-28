@@ -4,7 +4,7 @@ import { nativeGit } from "../adapters/git.js";
 import { nativePlaces } from "../adapters/places.js";
 import { exclusive, guard, nativeStore } from "../adapters/store.js";
 import { outsideUsers } from "../adapters/users.js";
-import { busySessions, nativeWorkingCopies } from "../composition/working-copies.js";
+import { busySessions, nativeWorkingCopies, watchCopies } from "../composition/working-copies.js";
 import { createRepositories } from "../application/repositories.js";
 import { parseRemote, RepositoryError } from "../domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -39,6 +39,7 @@ const remote = z.object({id:z.string().max(500),name:z.string().max(500),cloneUr
 
 export const createRepositoryFeature: FeatureFactory = context => {
     const repositories = nativeRepositories(context);
+    watchCopies();
     context.services.repositories = {prepare:request => answer(() => repositories.prepare(request)),list:repositories.list};
     /** A plugin that is connected has one entry per connection, `<its ID>:<connection>`. Its own entry does not know their addresses and tokens. */
     const providers = () => (context.services.contributions?.list("repositoryProviders") ?? []).filter((p,_i,all) => !p.plugin.revision || !all.some(other => other.id.startsWith(p.id + ":")));

@@ -16,7 +16,7 @@ const native = vi.hoisted(() => ({
 vi.mock("../../container/adapters/ssh-agent-link.js", () => ({ sshAgentLink: () => "/fixture/ssh-agent", pointSshAgentLink: () => {}, presentSshAgent: () => null, standInForAgent: () => undefined, startedWithAgent: () => true }));
 vi.mock("../../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
 vi.mock("../../folder-access.js", async original => ({ ...await original<typeof import("../../folder-access.js")>(), allowedFolders: () => [] }));
-vi.mock("../../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
+vi.mock("../../container/adapters/isolated-network.js", () => ({ ISOLATED_NETWORK: "ccc-isolated", ensureIsolatedNetwork: () => "ccc-isolated" }));
 vi.mock("child_process", async original => ({
     ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn,
 }));
@@ -388,7 +388,9 @@ describe("public startProjectContainer through real exec readiness", () => {
         const together = asked(false);
         expect(together).toEqual([
             "images", "inspect", "inspect", "image", "run", // the image
-            "ps", "inspect", "inspect", // the container that is there
+            "ps", "inspect", // the container that is there
+            "ps", "ps", // whether one of an earlier version is left, until none is
+            "inspect",
             ...(path === "restart" ? ["run", "start", "inspect", "inspect"] : []),
             "exec sh", "exec sha256sum", "inspect", // who runs in it, and its folders
             "exec sh", "inspect", // SSH keys

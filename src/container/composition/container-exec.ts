@@ -37,7 +37,7 @@ import { buildMcpConfig } from "../../mcp-forward.js";
 import { setupLocalhostProxy } from "../../localhost-proxy-setup.js";
 import { assertCodexStateAccessible } from "../../codex-state-ownership.js";
 import { ensureCodexHarness } from "../../codex-harness.js";
-import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
+import { ContainerRestartRequiredError, formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage, readClipboardImagePng } from "../../codex-clipboard-image.js";
 import { prepareCodexLaunchSemantic, presentCodexLaunchPreparation } from "../../codex-launch.js";
 import { DEVICE_BROKER_DEFAULT_HOST, DEVICE_BROKER_DEFAULT_PORT, ensureHostDeviceBroker } from "@ccc/device-lab/device-lab-broker.js";
@@ -188,6 +188,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             const answer = await prompt(replacementQuestion(replacement), true);
             return answer === "y" || answer === "yes";
         },
+        startCommand: (workspacePath, profile) => formatContainerLifecycleCommandHint({ workspacePath, runtime: runtimeCli(), profile }),
         async prepareDeviceBroker(path, profile) {
             const result = await ensureHostDeviceBroker({ ...deviceBrokerSharing(), cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],
                 bindHost: DEVICE_BROKER_DEFAULT_HOST, probeHost: DEVICE_BROKER_DEFAULT_HOST, startupTimeoutMs: 2500, keepStarting: true });
@@ -339,6 +340,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         assertReadable: (...args) => inRuntime(() => { ports.assertReadable(...args); }),
         worktreeMounts: (...args) => inRuntime(() => ports.worktreeMounts(...args)),
         containerStatus: name => inRuntime(() => ports.containerStatus(name)),
+        startCommand: (path, profile) => inRuntime(() => ports.startCommand(path, profile)),
         lifecycleLock: (path, operation) => inRuntime(() => ports.lifecycleLock(path, operation)),
         setupLock: (path, operation) => inRuntime(() => ports.setupLock(path, operation)),
         prepareContainer: restriction => inRuntime(() => ports.prepareContainer(restriction)),

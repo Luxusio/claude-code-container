@@ -279,7 +279,7 @@ export function captureMissingWorktreeRegistrationFence(
         const candidate = join(managementRoot, entry.name);
         const gitdirPath = join(candidate, "gitdir");
         try {
-            const registeredGitFile = managementGitdirBackpointer(gitdirPath);
+            const registeredGitFile = managementGitdirBackpointer(gitdirPath, worktreePath);
             if (sameObservedPath(registeredGitFile, join(worktreePath, ".git"))) {
                 matches.push(captureDirectoryIdentity(candidate));
             }
@@ -314,7 +314,7 @@ export function quarantineMissingWorktreeRegistration(
     checkout = worktreePath,
 ): QuarantinedMissingWorktreeRegistration {
     const recordedPath = dirname(managementGitdirBackpointer(
-        join(fence.managementIdentity.realpath, "gitdir"),
+        join(fence.managementIdentity.realpath, "gitdir"), worktreePath,
     ));
     const assertSafeToMove = (managementPath: string): void => {
         if (pathExistsStrict(join(managementPath, "locked"))) {

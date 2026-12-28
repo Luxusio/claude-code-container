@@ -49,11 +49,13 @@ export function keptTalks(now = Date.now) {
         const shared = join(homedir(),".gemini"), separate = place.environment === "docker" ? separateFolder(".gemini",place.profile) : undefined;
         // Conversations of containers from the time when these shared the folder of this computer can still be only there.
         const homes = separate !== undefined ? [separate] : place.environment === "docker" ? [ownToolFolder(".gemini",place.profile),shared] : [shared];
-        for (const home of homes) for (const app of ["antigravity-cli","antigravity"]) {
+        const found = await Promise.all(homes.flatMap(home => ["antigravity-cli","antigravity"].map(async app => {
             const path = join(home,app,"brain",id,".system_generated/logs/transcript.jsonl");
-            if (await stat(path).then(s => s.isFile(),() => false)) return {paths:[path],meaning:antigravityLine,root:home};
-        }
-        return undefined;
+            return stat(path).then(s => s.isFile() ? [{path,home,at:s.mtimeMs}] : [],() => []);
+        })));
+        // In both, one is a copy. The one with which somebody went on counts, as in the list.
+        const [newest] = found.flat().sort((a,b) => b.at - a.at);
+        return newest && {paths:[newest.path],meaning:antigravityLine,root:newest.home};
     }
     return {
         /** Undefined: CCC cannot read the conversations of this tool, or the file is gone. */

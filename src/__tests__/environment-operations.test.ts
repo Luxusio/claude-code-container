@@ -311,7 +311,7 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
 });
 
-it("lists the kept container of an archived project, and forgets nothing about it when it is stopped", async () => {
+it("lists the kept container of an archived project until it is stopped", async () => {
     const {ask} = server(), projects = nativeProjects();
     await ask("environmentPrepare",{project,requestId:randomUUID()});
     await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
@@ -326,7 +326,7 @@ it("lists the kept container of an archived project, and forgets nothing about i
     container({state:"stopped",id,kept:false,claims:[]});
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     projects.archive(project,false);
-    expect((await ask("environmentState",{project})).operation).toMatchObject({action:"stop"});
+    expect((await ask("environmentState",{project})).container).toMatchObject({state:"stopped"});
 });
 
 it("disconnects a folder although nobody can look at its container, and lists that once it can be seen", async () => {

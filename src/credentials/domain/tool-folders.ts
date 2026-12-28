@@ -5,7 +5,7 @@ import { antigravityLogins } from "./session-folder.js";
 export interface ToolFolder {
     /** Nothing is copied. */
     empty?: true;
-    /** Conversations. They are copied once, so that those which were held in a container go on there. */
+    /** Conversations. They are copied until no container is left that writes in the folder of this computer, so that those which were held in one go on. */
     conversations: readonly string[];
     /** Copied only as long as the container has none: the tool in there writes them for its own paths. */
     own: readonly string[];
@@ -31,9 +31,9 @@ export const toolFolders: Partial<Record<string,ToolFolder>> = {
 };
 const pattern = (shell: string) => new RegExp("^" + shell.replace(/[.+^${}()|[\]\\]/g,"\\$&").replaceAll("*",".*") + "$","i");
 const logins = antigravityLogins.map(pattern), ofDatabase = /\.db-(?:wal|shm|journal)$/;
-/** `first`: this profile has nothing of the folder yet. */
-export function isLeftOut(folder: ToolFolder, path: string, first: boolean): boolean {
-    if (folder.leave.includes(path) || !first && folder.conversations.includes(path) || ofDatabase.test(path)) return true;
+/** `talks`: conversations are still copied. */
+export function isLeftOut(folder: ToolFolder, path: string, talks: boolean): boolean {
+    if (folder.leave.includes(path) || !talks && folder.conversations.includes(path) || ofDatabase.test(path)) return true;
     // The tools keep their logins directly in these two. Deeper names, such as of a skill, are the user's.
     const isTop = !path.includes("/") || /^antigravity-cli\/[^/]+$/.test(path);
     return folder === toolFolders[".gemini"] && isTop && logins.some(login => login.test(path.split("/").at(-1)!));

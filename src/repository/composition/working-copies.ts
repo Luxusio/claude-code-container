@@ -1,4 +1,5 @@
 import { foldersBeingRemoved } from "../../git/adapters/lock.js";
+import { drives } from "../../project/adapters/drives.js";
 import { sessionsIn } from "../../server/adapters/session-folders.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { nativeGit } from "../adapters/git.js";
@@ -27,6 +28,10 @@ const removals: Removals = {
     },
     isRunning:path => [...running].some(entry => entry.path === path) || foldersBeingRemoved().includes(path),
 };
+/** A disconnected copy belongs to no project any more, and its drive can be gone like any other. */
+export const watchCopies = () => drives.include(() => {
+    try { return nativeStore().read().copies; } catch { return []; } // The list of the copies says what is wrong with their file.
+});
 type Guards = Pick<FeatureContext,"holdFolder" | "beforeRemove">;
 export const nativeWorkingCopies = ({projects,sessions,holdFolder,beforeRemove}: Sources & Guards, users = outsideUsers): WorkingCopies =>
     createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,outsideUsers:users,holdFolder,beforeRemove,removals,

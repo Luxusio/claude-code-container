@@ -1,7 +1,33 @@
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 /** What CCC wants next. `prompt`: the texts of the user or of CCC, with the IDs of what they came from. */
 type Order = { op: 'prompt'; ids: string[]; text: string; asUser: boolean } | { op: 'stop' } | { op: 'none' }
+
+/** What the model was told about here. */
+const told = new Set<string>()
+
+/** Tells the model which tools and skills it can load. Claude Code lists them for what is typed, but not for a prompt of a plugin until the
+ *  first tool was used, so the model would say that it has none. */
+async function tellTools($: EngineInterface) {
+  const rows = await $.session.messages()
+  // A cleared conversation knows nothing of it any more.
+  if (!rows.length) told.clear()
+  // Claude Code has listed them itself.
+  if (rows.some((row) => row.toolUses.length)) return
+  const tools = await $.tool.list()
+  const line = (name: string, about: string) => '- ' + name + ': ' + (about.split('\n')[0] ?? '').slice(0, 250)
+  const fresh = (all: { name: string; description: string }[]) => all.filter(({ name }) => !told.has(name))
+  // Without these two the model has every tool in front of it, or may use no skills.
+  const loaded = fresh(tools.some((t) => t.name === 'ToolSearch') ? tools.filter((t) => t.mcp) : [])
+  const skills = fresh(tools.some((t) => t.name === 'Skill') ? (await $.command.list()).filter((c) => c.source !== 'builtin') : [])
+  const text = [
+    ...(loaded.length ? ['Further tools of this session. Load one with ToolSearch before you call it:', ...loaded.map((t) => line(t.name, t.description))] : []),
+    ...(skills.length ? ['Skills of this session, to be used with the Skill tool:', ...skills.map((c) => line(c.name, c.description))] : []),
+  ].join('\n')
+  if (!text) return
+  await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+  for (const { name } of [...loaded, ...skills]) told.add(name)
+}
 
 /** Asks the CCC server of this computer for the next message, and reports how each turn ends. It decides nothing itself.
  *  Loaded only by CCC, for sessions that CCC started. */
@@ -50,7 +76,7 @@ export const register: Register = (on) => {
       isBusy = isEntering = isStopped = false
       return ask('refused', { ids, ...(unsure ? { unsure } : {}) })
     }
-    function follow(order: Order) {
+    async function follow(order: Order) {
       if (order.op === 'stop') {
         if (turn === undefined) {
           if (isEntering) isStopped = true
@@ -63,6 +89,8 @@ export const register: Register = (on) => {
       isEntering = true
       isStopped = false
       prompts++
+      // The prompt matters more than the list.
+      await tellTools($).catch(() => undefined)
       // It waits until the session is idle, so it must not keep a later stop from getting through.
       $.prompt.submit({ text, ...(asUser ? { asUser: true as const } : {}) }).then(
         async (entered) => {
@@ -81,7 +109,7 @@ export const register: Register = (on) => {
         // The answer to the last message comes before the next one.
         if (!await tellEnds((data) => ask('ended', data))) return
         const answer = await ask('next', { busy: isBusy }, 30000)
-        if (answer.status === 200) follow(JSON.parse(answer.text) as Order)
+        if (answer.status === 200) await follow(JSON.parse(answer.text) as Order)
       } catch { /* The server is away or restarts. */ } finally { isAsking = false }
     })
     return result

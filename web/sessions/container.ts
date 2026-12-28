@@ -5,7 +5,7 @@ import { repairable, repairLabel, repairs } from "../environments/repair";
 import type { Review } from "../environments/end";
 import { phases, problems, whyFailed } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
-import { button, h, leaveDialog } from "../ui";
+import { button, details, h, leaveDialog } from "../ui";
 import { undecided } from "./start";
 
 interface Preparation { id: string; action: string; state: string; phase: string; code?: string; message?: string }

@@ -171,7 +171,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     /** The last turns whose end each main agent reported. */
     const ended = new Map<string, string[]>();
     /** What CLIs ask the user in their terminals and here. */
-    const asks = createAsks(Date.now);
+    const asks = createAsks(Date.now, id => around.fact?.({kind:"session",id}));
     /** Prompts that CCC sent through the link, and whether the user wrote them. */
     const sent = new Map<string, Map<string, boolean>>();
     function noted(id: string, order: unknown) {

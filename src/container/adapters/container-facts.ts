@@ -3,6 +3,7 @@ import { getRuntimeInfo } from "../../container-runtime.js";
 import type { ContainerFacts, FolderFact } from "../domain/container-fitness.js";
 import { getIdentityLabels, type ContainerIdentity } from "../domain/identity-image.js";
 import { mountIdentityLabelIsWellFormed } from "../domain/mount-verification.js";
+import { ISOLATED_NETWORK } from "./isolated-network.js";
 import {
     bindSourceIsTrustedFilesystemAlias, captureBindMountSourceIdentity, createNativeContainerMountObservations, normalizedHostPath,
     type InspectedContainerMount, type NativeContainerMountObservationContext, type RequiredContainerMount,
@@ -26,6 +27,7 @@ export interface NativeContainerFactsContext extends Pick<NativeContainerMountOb
     runsAs(identity: ContainerIdentity): boolean;
     kvm?: { device: string; group?: number };
     engineSocketAllowed: boolean;
+    needsHostNetwork: boolean;
     /** What a container that was made now would get. */
     mounts: readonly RequiredContainerMount[];
     earlier: readonly KnownPlace[];
@@ -142,6 +144,7 @@ export function observeContainerFacts(context: NativeContainerFactsContext): Con
         foreignDevices: foreignDevices(host, context.kvm),
         engineSocket: mounts?.some(mount => ENGINE_SOCKETS.includes(mount?.Destination)) === true,
         engineSocketAllowed: context.engineSocketAllowed,
+        cutOff: context.needsHostNetwork && host?.NetworkMode === ISOLATED_NETWORK,
         folders: undefined,
     };
     if (!ours || running === undefined || !mounts) return facts;

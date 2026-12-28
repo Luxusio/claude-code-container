@@ -323,7 +323,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     if (!(error instanceof ContainerReplacementUnapprovedError)) throw error;
                     // No lock is held here: other terminals go on while the user thinks.
                     const answer = options.interactive === false ? undefined : await ports.askReplacement(error.replacement);
-                    if (!answer) throw new ContainerReplacementDeclinedError(replacementDeclined(error.replacement, answer === false, ports.runtime()));
+                    if (!answer) throw new ContainerReplacementDeclinedError(replacementDeclined(error.replacement, answer === false, ports.runtime(), ports.startCommand(fullPath, profile)));
                     approvedReplacement = error.replacement.containerId;
                 }
             }

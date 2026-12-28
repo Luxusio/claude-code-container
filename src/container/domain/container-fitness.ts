@@ -26,6 +26,8 @@ export interface ContainerFacts {
     foreignDevices: readonly string[] | undefined;
     engineSocket: boolean;
     engineSocketAllowed: boolean;
+    /** It has a network of its own, where only that of this computer lets sessions reach CCC. */
+    cutOff: boolean;
     folders: readonly FolderFact[] | undefined;
 }
 
@@ -33,7 +35,7 @@ export interface ContainerFacts {
 export type ContainerFitness =
     | { kind: "use"; running: boolean }
     | { kind: "leave" | "restart"; reason: string }
-    | { kind: "anew"; because: "access" | "user" | "shape" | "start"; reason: string };
+    | { kind: "anew"; because: "access" | "network" | "user" | "shape" | "start"; reason: string };
 
 /** The engine could not start a container that was fit for use, and said this. */
 export interface RefusedStart { kind: "refused-start"; startFailure: string }
@@ -53,6 +55,7 @@ export function containerFitness(facts: ContainerFacts | RefusedStart, lowestSha
         : folders.filter(folder => folder.source === "foreign").map(folder => `it has another folder of this computer at ${folder.place}`)[0]
             ?? folders.filter(folder => !facts.running && folder.writable && folder.readOnlyExpected).map(folder => `it can write in ${folder.place}`)[0];
     if (access) return { kind: "anew", because: "access", reason: access };
+    if (facts.cutOff && !facts.running) return { kind: "anew", because: "network", reason: "it was made with a network of its own, from which sessions cannot reach CCC on this computer" };
     if (!facts.sameUser) return { kind: "anew", because: "user", reason: "it was made for another user ID, so files would get the wrong owner" };
     if ((facts.shape ?? 0) < lowestShape) return { kind: "anew", because: "shape", reason: "this version of CCC no longer works with it" };
 
@@ -64,10 +67,11 @@ export function containerFitness(facts: ContainerFacts | RefusedStart, lowestSha
 }
 
 /** What an older container that is used does without, and how to get a new one. Undefined: nothing. */
-export function olderContainerNote(older: { madeBy?: string; version: string; sharedTools: boolean; withoutDocker: boolean; without: readonly string[] }): string | undefined {
+export function olderContainerNote(older: { madeBy?: string; version: string; sharedTools: boolean; cutOff: boolean; withoutDocker: boolean; without: readonly string[] }): string | undefined {
     const lacks = [
         ...older.madeBy !== older.version ? [`has the system and browser of ${older.madeBy ? `CCC ${older.madeBy}` : "an earlier CCC"}`] : [],
         ...older.sharedTools ? ["shares the sign-ins and conversations of Gemini, Antigravity and OpenCode with this computer, while you sign in to them once in a new one"] : [],
+        ...older.cutOff ? ["has a network of its own, from which sessions cannot reach CCC on this computer"] : [],
         ...older.withoutDocker ? ["was made without Docker access"] : [],
         ...older.without.length ? [`was made without ${older.without.join(", ")}`] : [],
     ];

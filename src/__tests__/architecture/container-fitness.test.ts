@@ -4,7 +4,7 @@ import { containerFitness, type ContainerFacts, type FolderFact } from "../../co
 const folder: FolderFact = { place: "/home/ccc/.claude", source: "ours", writable: true, readOnlyExpected: false, current: "yes" };
 const good: ContainerFacts = {
     ours: true, running: false, shape: 1, sameUser: true, privileged: false, foreignDevices: [],
-    engineSocket: false, engineSocketAllowed: false, folders: [folder],
+    engineSocket: false, engineSocketAllowed: false, cutOff: false, folders: [folder],
 };
 const fitness = (facts: Partial<ContainerFacts>, lowest = 1) => containerFitness({ ...good, ...facts }, lowest);
 const at = (change: Partial<FolderFact>) => ({ folders: [folder, { ...folder, place: "/p", ...change }] });
@@ -38,6 +38,11 @@ describe("whether an existing container is used", () => {
     it("lets one write where it only reads now for as long as it runs", () => {
         expect(fitness({ running: true, ...at({ readOnlyExpected: true }) })).toEqual({ kind: "use", running: true });
         expect(fitness(at({ readOnlyExpected: true }))).toEqual({ kind: "anew", because: "access", reason: "it can write in /p" });
+    });
+
+    it("uses one that cannot reach CCC only for as long as it runs", () => {
+        expect(fitness({ cutOff: true, running: true })).toEqual({ kind: "use", running: true });
+        expect(fitness({ cutOff: true })).toEqual({ kind: "anew", because: "network", reason: expect.stringContaining("cannot reach CCC") as string });
     });
 
     it("wants a new one when the engine cannot start it", () => {

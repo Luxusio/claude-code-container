@@ -432,6 +432,7 @@ const workspaceOpen = createWorkspaceOpen({
         assertWorkspaceReady(path, spawnSync, cwd, { allowTrackedGitlinks });
         return undefined;
     },
+    mark: branch => workspaceMark(branch),
     currentBranch: path => workspaceCurrentBranch(path),
     repairNested: (cwd, path, branch) => withSourceLocks(cwd, async () => repairWorkspace(cwd, path, branch)),
     broken: (cwd, path) => detectBrokenWorktrees(cwd, path),

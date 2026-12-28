@@ -232,6 +232,10 @@ describe("explicit lifecycle force guidance", () => {
     });
 });
 
+it("gives the command that starts CCC for one container", () => {
+    expect(formatContainerLifecycleCommandHint({ workspacePath: "/repo", runtime: "docker", profile: "work" }, "linux")).toContain("(cd '/repo' && CCC_PROFILE='work' ccc --runtime docker)");
+});
+
 describe.runIf(process.platform !== "win32")("copyable POSIX force command", () => {
     it.each([
         { runtime: "docker", operation: "stop", profile: undefined, expectedProfile: "default" },

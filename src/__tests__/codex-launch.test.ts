@@ -42,7 +42,7 @@ function execFixture() {
         clipboardPortFile: () => "/fixture/clipboard.port", clipboardConnection: () => ({}),
         assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => "fixture-container",
         containerStatus: () => ({ exists: true, running: true, containerId: "final-id", imageId: "image" }),
-        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: async () => undefined, prepareDeviceBroker: async () => undefined,
+        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: async () => undefined, startCommand: () => "ccc", prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_id: string, operation: () => Promise<T> | T): Promise<T> {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(false); lifecycleHeld = true;
             try { return await operation(); } finally { lifecycleHeld = false; }
@@ -255,11 +255,13 @@ describe("non-destructive Codex launch", () => {
             mkdirSync(join(selectedHome, "packages", "app-server-daemon", "current", "bin"), { recursive: true });
             writeFileSync(executable, "#!/bin/sh\nexit 0\n");
             chmodSync(executable, 0o755);
+            // On Windows the tests write such a script a little differently.
+            const written = readFileSync(executable, "utf8");
             mock.mockClear();
             expect(prepare(command, mock)).toEqual(ready(command));
             expect(mock).toHaveBeenCalledTimes(1);
             expect(readFileSync(session, "utf8")).toBe("existing-session-history\n");
-            expect(readFileSync(executable, "utf8")).toBe("#!/bin/sh\nexit 0\n");
+            expect(readFileSync(executable, "utf8")).toBe(written);
         } finally {
             rmSync(home, { recursive: true, force: true });
         }

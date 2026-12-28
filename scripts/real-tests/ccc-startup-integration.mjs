@@ -137,7 +137,7 @@ const approveStoppedReplacement=(replace)=>{
  return true;
 };
 let stoppedHandoff;
-d.startProjectContainer(project,ensureDirs,{profile,replacementGuard:approveStoppedReplacement,onReady:(id,handoff)=>{ready=id;stoppedHandoff=handoff;}});
+d.startProjectContainer(project,ensureDirs,{profile,replacementGuard:approveStoppedReplacement,assertReplacementApproved(){},onReady:(id,handoff)=>{ready=id;stoppedHandoff=handoff;}});
 assert.match(ready,/^[a-f0-9]{64}$/);
 assert.equal(exec(['inspect','--format','{{.Id}}|{{.State.Running}}',name]),ready+'|true');
 assert.equal(stoppedHandoff.startedByInvocation,true);

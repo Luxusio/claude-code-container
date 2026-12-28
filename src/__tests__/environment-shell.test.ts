@@ -14,6 +14,7 @@ import { observeContainer } from "../environment/adapters/container.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createSessions } from "../server/composition/sessions.js";
 import { createNativeSessionClaimObservationStore } from "../session/adapters/session-claim-observation.js";
+import { userClaims } from "../session/adapters/claim-owner.js";
 import { captureNativeSessionOwnership } from "../session/adapters/session-ownership.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import { getProjectId } from "../utils.js";
@@ -43,7 +44,7 @@ case "$1" in
   ps) echo ${id};;
   inspect) printf '{"Id":"${id}","State":{"Running":%s},"Config":{"Labels":${JSON.stringify(labels)}},"Mounts":[]}\\n' $running;;
   stop) [ "$host" != unix:///gone ] || exit 1; echo "$host" >> "${home}/stopped";;
-  info) [ ! -e "${home}/silent" ] || exit 1; echo Linux;;
+  info) [ ! -e "${home}/silent" ] || exit 1; echo '{"ID":"fixture","OperatingSystem":"Linux","SecurityOptions":[]}';;
 esac
 `,{mode:0o755});
     writeFileSync(join(home,"session.mts"),`
@@ -120,6 +121,15 @@ it.skipIf(process.platform === "win32").each([["and stops the container that nob
     expect(await agent.end()).toEqual({code:0,text:""});
     expect(stops()).toBe(kept ? 0 : 1);
     await keeper?.end();
+});
+
+it.skipIf(process.platform === "win32")("counts as a session only what the user can exit",async () => {
+    const left = () => userClaims(getProjectId(root),locks()).length, keeper = await session("keeper","environment");
+    expect([locks().length,left()]).toEqual([1,0]);
+    const terminal = await session("terminal","command");
+    expect([locks().length,left()]).toEqual([2,1]);
+    await terminal.end();
+    await keeper.end();
 });
 
 it.skipIf(process.platform === "win32")("knows without an answer of Docker whether the page keeps the container",async () => {

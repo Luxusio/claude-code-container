@@ -131,6 +131,8 @@ export interface ContainerLifecyclePorts {
     lockName(path: string): string;
     /** Asks whether the files of a container may be lost. `undefined`: nobody can answer here. */
     askReplacement(replacement: ContainerReplacement): Promise<boolean | undefined>;
+    /** The command that starts CCC for this container in a terminal, with the shell it is for. */
+    startCommand(path: string, profile?: string): string;
     /** Answers the port of the device broker for this session, unless it is the one that every container knows. */
     prepareDeviceBroker(path: string, profile?: string): Promise<number | undefined>;
     /** `existing`: a container that is there. It keeps its own image, so none is pulled or built for it. */

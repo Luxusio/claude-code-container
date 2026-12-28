@@ -21,6 +21,18 @@ function place(messages: HTMLElement) {
     // Opened again so that it lies above a dialog that came later.
     if (messages.matches(":popover-open")) messages.hidePopover();
     messages.showPopover();
+    keepClear();
+}
+/** Above the field at the bottom, in which the user may be writing. */
+function keepClear() {
+    if (!region?.matches(":popover-open")) return;
+    region.style.bottom = "";
+    if (region.parentNode !== document.body) return;
+    const {left,right,bottom} = region.getBoundingClientRect();
+    // A field that is larger is no line to write in, but the work itself.
+    const tops = [...document.querySelectorAll("textarea")].filter(f => f.checkVisibility({opacityProperty:true,visibilityProperty:true})).map(f => f.getBoundingClientRect())
+        .filter(r => r.width > 40 && r.height < 240 && r.left < right && r.right > left && r.top < bottom && r.bottom > bottom - 60).map(r => r.top);
+    if (tops.length) region.style.bottom = String(Math.round(innerHeight - Math.min(...tops) + 20)) + "px";
 }
 function moveOn() { if (region?.childElementCount) place(region); }
 
@@ -30,6 +42,9 @@ export function toast(content: string | Node, {stay = false,key}: ToastOptions =
         region = h("div",{class:"ui-toasts",popover:"manual",attrs:{role:"region","aria-label":"메시지"}});
         // Not for the dialog around it, which may run something with Enter.
         region.addEventListener("keydown",event => event.stopPropagation());
+        // The field comes, goes and grows while a message stays.
+        for (const event of ["focusin","input","click"]) document.addEventListener(event,() => requestAnimationFrame(keepClear),{passive:true});
+        addEventListener("resize",keepClear);
     }
     if (key !== undefined) open.get(key)?.();
     let timer = 0;
