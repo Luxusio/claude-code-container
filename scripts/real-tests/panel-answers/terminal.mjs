@@ -110,4 +110,24 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("sessionInput")).map(c => c.params.data).join(""),"한a");
     },
+    async "taking the input while the server is away is told in the terminal, and no message covers its buttons"(t) {
+        await t.on("sessionRead",{answer:output("$ ",{owner:false})});
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await begin(t,shell("a"));
+        const claim = t.page.getByRole("button",{name:"여기서 입력하기"});
+        await claim.waitFor();
+        await t.on("sessionRead",{held:true});
+        const {number} = await t.open("sessionRead");
+        await t.on("sessionClaim",{failure:{code:"unconfirmed",kind:"unsure",text:""}});
+        await claim.click();
+        await t.page.getByRole("button",{name:"다시 연결"}).waitFor();
+        await t.settle();
+        assert.deepEqual(await t.failures(),[]);
+        // It asks at once what became of it, and not only when the question that is on its way is over.
+        const next = await t.open("sessionRead");
+        assert.ok(next.number > number);
+        await t.answer(next.number,output("$ "));
+        await t.page.getByRole("button",{name:"다시 연결"}).waitFor({state:"detached"});
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+    },
 };

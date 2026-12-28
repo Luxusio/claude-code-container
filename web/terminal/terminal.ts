@@ -10,7 +10,7 @@ import { ask } from "../app/questions";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
 import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, pastedContent, pastedText, type Line } from "./input";
-import { inputProblem, readProblem } from "./texts";
+import { inputProblem, isAway, readProblem } from "./texts";
 import { terminalTheme } from "./theme";
 
 export interface TerminalTarget { project: string; id: string }
@@ -284,6 +284,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (from < data.length) await write(data.slice(from));
     }
     const write = (data: string) => new Promise<void>(done => term.write(data,done));
+    function unread(error: unknown) {
+        // The server may answer although the process that holds the terminal does not.
+        const known = isAway(error) ? "offline" : (error as RequestError).code;
+        if (status.connected || known !== failure) tell({connected:false,trouble:readProblem(error)});
+        failure = known;
+    }
     async function read() {
         if (reading || drained || !shown()) return;
         reading = true;
@@ -368,10 +374,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 ports.ended();
                 return;
             }
-            // The server may answer although the process that holds the terminal does not.
-            const known = code === "unconfirmed" ? "offline" : code;
-            if (status.connected || known !== failure) tell({connected:false,trouble:readProblem(error)});
-            failure = known;
+            unread(error);
             delay = 1500;
         } finally {
             reading = false;
@@ -423,7 +426,16 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
             const from = document.activeElement;
-            const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
+            let lease: number;
+            try { ({lease} = await ports.request<{lease: number}>("sessionClaim",holder)); }
+            catch (error) {
+                if (!isAway(error)) throw error;
+                // The next read tells whether it arrived. Until then the terminal itself says that the server is away.
+                unread(error);
+                abort?.abort();
+                schedule(0);
+                return;
+            }
             input.claimed(lease);
             tell({owner:true,answered:true,note:undefined});
             void resize();
