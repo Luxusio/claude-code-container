@@ -1150,23 +1150,31 @@ async function observeClipboardChangeMarker(plat: ClipboardPlatform): Promise<Cl
     }
 }
 
-async function readClipboardFileReferences(plat: ClipboardPlatform, targets: string[]): Promise<string[]> {
+interface NamedPaths { fileReferences: string[]; textImagePaths: string[] }
+/** The files that the clipboard names. A text of a container names none, whatever type it is read as: some programs answer with it
+ *  when they are asked for a list of files, and the container would get the files of its choice. */
+async function readNamedPaths(plat: ClipboardPlatform, { targets, text }: Omit<ClipboardSnapshot, "timestamp">): Promise<NamedPaths> {
+    const nothing: NamedPaths = { fileReferences: [], textImagePaths: [] };
+    const words = text?.toString("utf8");
+    if (words && isFromContainer(words)) return nothing;
+    const textImagePaths = words ? parseClipboardImagePathText(words) : [];
     if (plat === "darwin") {
         const result = await readDarwinClipboardFileReferenceData();
-        return result.status === 0 ? result.stdout.toString("utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
+        const fileReferences = result.status === 0 ? result.stdout.toString("utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
+        if (!fileReferences.length) return { fileReferences, textImagePaths };
+        // A container may have copied its text after the first look, and AppleScript makes a file of a text.
+        const now = await readHostProgram("pbpaste", [], { env: utf8Environment() });
+        return now.status !== 0 || isFromContainer(now.stdout.toString("utf8")) ? nothing : { fileReferences, textImagePaths };
     }
-    if (!isLinuxClipboard(plat)) return [];
-    const candidates = [...new Set([
-        ...targets.filter(target => target === "text/uri-list" || target === "x-special/gnome-copied-files"),
-        "text/uri-list", "x-special/gnome-copied-files",
-    ])];
-    for (const target of candidates) {
-        const list = await askLinux(linuxClipboard[plat].as(target));
+    if (isLinuxClipboard(plat)) for (const type of ["text/uri-list", "x-special/gnome-copied-files"]) {
+        if (!targets.includes(type)) continue;
+        const list = (await askLinux(linuxClipboard[plat].as(type)))?.toString("utf8");
         if (!list) continue;
-        const paths = parseClipboardFileUriList(list.toString("utf8"));
-        if (paths.length > 0) return paths;
+        if (isFromContainer(list)) return nothing;
+        const fileReferences = parseClipboardFileUriList(list);
+        if (fileReferences.length > 0) return { fileReferences, textImagePaths };
     }
-    return [];
+    return { fileReferences: [], textImagePaths };
 }
 
 async function captureDarwinClipboard(): Promise<Omit<ClipboardSnapshot, "timestamp">> {
@@ -1178,10 +1186,10 @@ async function captureDarwinClipboard(): Promise<Omit<ClipboardSnapshot, "timest
         snapshot = parsed;
     } else {
         const [image, text] = await Promise.all([
-            readHostProgram("osascript", ["-e", 'try\nset d to the clipboard as «class PNGf»\nreturn d\nend try']),
+            readHostProgram("osascript", ["-e", 'try\nset d to the clipboard as «class PNGf»\nreturn d\nend try'], { most: 2 * MAX_CLIPBOARD_READ_BYTES + 1024 }), // two digits for each byte
             readHostProgram("pbpaste", [], { env: utf8Environment() }),
         ]);
-        if (image.status !== 0 || text.status !== 0) throw new ClipboardReadError();
+        if (image.status !== 0 && !image.large || text.status !== 0) throw new ClipboardReadError();
         const imagePng = image.stdout.length > 0 ? parseAppleScriptImageData(image.stdout) : null;
         const textBytes = text.stdout.length > 0 ? text.stdout : null;
         snapshot = { targets: [...(imagePng ? ["image/png"] : []), ...(textBytes ? ["text/plain"] : [])], text: textBytes, imagePng, imageBmp: null };
@@ -1223,8 +1231,7 @@ async function captureNativeClipboard(plat: ClipboardPlatform): Promise<Clipboar
         const needsFallback = !snapshot.imagePng && !snapshot.imageBmp;
         return {
             kind: "captured", snapshot,
-            fileReferences: needsFallback ? await readClipboardFileReferences(plat, snapshot.targets) : [],
-            textImagePaths: needsFallback && snapshot.text && !isFromContainer(snapshot.text.toString("utf8")) ? parseClipboardImagePathText(snapshot.text.toString("utf8")) : [],
+            ...(needsFallback ? await readNamedPaths(plat, snapshot) : { fileReferences: [], textImagePaths: [] }),
         };
     } catch (error) {
         if (error instanceof ClipboardReadError) return { kind: "unavailable" };
