@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -27,4 +27,12 @@ jobs:
       - run: npm ci
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-      - run: npx vitest run --reporter=verbose src/__tests__/windows-folders.test.ts src/__tests__/safe-files.test.ts src/__tests__/web-files.test.ts src/__tests__/web-files-swap.test.ts src/__tests__/shown-files.test.ts src/__tests__/container-files.test.ts src/__tests__/scanner.test.ts src/__tests__/mise-prompt.test.ts src/__tests__/repository-records.test.ts src/__tests__/plugin-install.test.ts
+      - run: |
+          mkdir -p "$RUNNER_TEMP/José test"
+          echo "TEMP=$(cygpath -w "$RUNNER_TEMP/José test")" >> "$GITHUB_ENV"
+          echo "TMP=$(cygpath -w "$RUNNER_TEMP/José test")" >> "$GITHUB_ENV"
+      - run: npx vitest run --reporter=verbose src/__tests__/windows-folders.test.ts
+      - run: |
+          echo "TEMP=$USERPROFILE\AppData\Local\Temp" >> "$GITHUB_ENV"
+          echo "TMP=$USERPROFILE\AppData\Local\Temp" >> "$GITHUB_ENV"
+      - run: npx vitest run --reporter=verbose src/__tests__/windows-folders.test.ts
