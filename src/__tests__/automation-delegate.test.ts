@@ -45,6 +45,7 @@ beforeEach(() => {
         },
         find:async (_p,requestId) => jobs.find(j => j.work.requestId === requestId)?.id,outcome:(...args) => lookup(...args),
         async decide(_p,id,field,value) { const {fields} = jobs.find(j => j.id === id)!.outcome; fields![field] = value; },wait:() => Promise.reject(new Error("A run must not hold a wait.")),
+        rest:async () => false,
         async cancel(_p,id) { cancelled.push(id); const job = jobs.find(j => j.id === id)!; if (job.outcome.state === "running") end(job,{state:"cancelled"}); }};
     context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:async () => ({sessions:jobs.map(j => ({id:j.id,project,...(j.outcome.state === "running" ? {state:"running",createdAt:j.at} : {state:"exited"}),refs:{runtime:j.work.runtime,cwdRef:j.work.checkout ?? checkout,checkouts:[j.work.checkout ?? checkout]}}))}),start:async () => { throw refused(refusal!.code,refusal!.details); }} as never,

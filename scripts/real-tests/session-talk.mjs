@@ -45,7 +45,7 @@ await sandbox(async ({serve,home,root}) => {
         page.setDefaultTimeout(15000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
-        const field = page.getByLabel("세션에 할 말"), log = page.getByRole("log",{name:"대화"}), rows = page.locator(".stage"), screen = page.locator(".term-screen:not([hidden])");
+        const field = page.locator(".stage").getByLabel("세션에 할 말"), log = page.getByRole("log",{name:"대화"}), rows = page.locator(".stage"), screen = page.locator(".term-screen:not([hidden])");
         await page.goto(server.url + "#p/" + project + "/" + id);
         await rows.getByText("Do you trust this folder?").waitFor();
         assert.equal(await field.isVisible(),false,"what the CLI asks first is on its terminal");

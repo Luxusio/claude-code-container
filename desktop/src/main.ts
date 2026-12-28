@@ -200,7 +200,9 @@ async function quit() {
 /** For the uninstaller, which runs the app without a window. `--silent`: nobody is there to answer. */
 async function remove() {
     let at: Address | undefined;
-    const code = await prepareRemoval({inUse:files.inUse,endRest:files.endAll,pause,
+    const code = await prepareRemoval({inUse:files.inUse,endRest:files.endAll,cleaning:files.cleaning,pause,
+        unfinished:process.argv.includes("--silent") ? undefined : async () => { await tell({type:"warning",message:"세션의 컨테이너나 기기가 계속 실행 중일 수 있습니다",
+            detail:"끝낸 세션이 정해진 시간 안에 정리되지 않았습니다. CCC는 그대로 제거됩니다.\n\nDocker Desktop의 Containers 목록에서 이름이 ccc-로 시작하는 컨테이너를 중지하고, 켜져 있는 에뮬레이터나 가상 머신이 있으면 직접 끄세요.",buttons:["확인"]}); },
         state:async () => own.state(at = await own.find(() => shellEnvironment())),
         ask:process.argv.includes("--silent") ? undefined : async sessions => await tell({type:"warning",message:"실행 중인 세션이 " + sessions.length + "개 있습니다",
             detail:named(sessions) + "\n\nCCC를 제거하려면 이 세션을 끝내야 합니다. 프로젝트 파일과 대화 기록은 지우지 않습니다.",

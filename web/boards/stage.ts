@@ -52,6 +52,7 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
     root.classList.add("board");
     root.replaceChildren(h("header",{},h("h2",{},typeof entry.title === "string" && entry.title !== "이슈" && entry.title || "내게 배정된 이슈"),finder,options),search,problem,body);
 
+    let folded: HTMLDetailsElement | undefined;
     function draw() {
         if (!known) { needs.hidden = true; return; }
         const query = words.value.trim().toLowerCase(), found = issues.filter(i => !query || (i.key + " " + i.title).toLowerCase().includes(query));
@@ -64,8 +65,9 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         head = next;
         redraw(stuck,root,rest.map(line));
         const part = (title: string, list: Issue[]) => list.length ? [heading(title,list.length),...list.map(line)] : [];
-        const folded = over.length ? details(`끝난 것 ${over.length}`,over.map(line),done) : undefined;
-        folded?.addEventListener("toggle",() => { done = folded.open; });
+        // Its event comes a moment after the click, and the list may be drawn anew before.
+        done = folded?.open ?? done;
+        folded = over.length ? details(`끝난 것 ${over.length}`,over.map(line),done) : undefined;
         redraw(content,root,[...part("진행 중",group("doing")),...part("할 일",group(undefined)),...(folded ? [folded] : []),
             ...(found.length ? [] : [h("p",{class:"ui-quiet"},query ? "찾는 이슈가 없습니다." : "조건에 맞는 이슈가 없습니다.")]),...(more ? [h("p",{class:"ui-quiet"},"처음 " + issues.length + "개만 표시합니다.")] : [])]);
     }

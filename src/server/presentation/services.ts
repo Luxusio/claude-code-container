@@ -162,6 +162,8 @@ export interface DelegationService {
     wait(project: string, session: string, signal?: AbortSignal): Promise<WorkOutcome>;
     /** Asks for the end. `wait` tells whether it came. Does nothing if the work is over. For `unknown` work: ends its process if it still runs, or throws. */
     cancel(project: string, session: string): Promise<void>;
+    /** Ends the program of an idle session. False if a window holds its terminal, or if it is gone. */
+    rest(project: string, session: string): Promise<boolean>;
 }
 
 interface EnvironmentChoice { environment: string; profile: string }

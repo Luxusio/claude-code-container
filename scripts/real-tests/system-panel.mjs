@@ -21,7 +21,7 @@ cpSync("dist",join(app,"dist"),{recursive:true});
 for (const link of ["agent-hooks","claude-link","codex-link"]) cpSync("scripts/" + link,join(app,"scripts",link),{recursive:true});
 symlinkSync(join(process.cwd(),"node_modules"),join(app,"node_modules"));
 // CCC_PROFILE keeps the usage display away from the login of this Mac.
-const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_PROFILE:"default",DOCKER_HOST:"unix:///nonexistent"};
+const env = {HOME:home,CCC_PROGRAM_FOLDERS:"given",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_PROFILE:"default",DOCKER_HOST:"unix:///nonexistent"};
 const json = path => { try { return JSON.parse(readFileSync(path,"utf8")); } catch { return undefined; } };
 const owner = () => json(join(home,".ccc/server/pty/owner.json"))?.identity.pid;
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
@@ -86,7 +86,7 @@ try {
         return seen(".panel-body") && !seen(".ui-loading");
     });
     async function visitAll() {
-        await page.locator("aside .session").first().click();
+        await page.evaluate(to => { location.hash = to; },"#p/" + id + "/" + session.id);
         for (const tool of await page.locator("[data-tool]").evaluateAll(all => all.map(b => b.dataset.tool))) {
             const button = page.locator(`[data-tool="${tool}"]`);
             // This folder has no repository, so the changes go away as soon as the page knows it.

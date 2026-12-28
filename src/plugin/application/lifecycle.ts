@@ -235,10 +235,11 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 if (saved) Object.assign(saved,{at:ports.now(),source,omitted,doubtful});
                 else e.versions.push({revision,manifest,at:ports.now(),approved:false,ran:false,contributions:[],source,omitted,doubtful});
             });
+            const contained = source.type === "folder" && await ports.contained(source.path);
             const plugin = need(id), version = needVersion(plugin,revision);
             if (plugin.active === revision && plugin.enabled && registry.has(id)) {
                 change(id,e => { delete e.waiting; delete e.wanted; delete e.problem; });
-            } else if (!plugin.enabled || needsReview(plugin,version)) {
+            } else if (!plugin.enabled || needsReview(plugin,version,contained)) {
                 change(id,e => { e.waiting = revision; readable(e); });
             } else {
                 change(id,e => { versionOf(e,revision)!.approved = true; delete e.waiting; });

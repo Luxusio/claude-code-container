@@ -47,6 +47,8 @@ interface Ports {
     shown(project: string, session: string, since: number): string[];
     /** The same for a tool that takes words from outside only as a run of its own, which ends with the answer. */
     ask(project: string, from: {session?: ListedSession; talk?: PastTalk}, text: string, requestId: string): Promise<string>;
+    /** Ends the program of an idle session. False if a window holds it. Its conversation stays. */
+    rest(project: string, session: string): Promise<boolean>;
     later(ms: number, run: () => void): void;
     changed(project: string): void;
     now(): number;
@@ -72,7 +74,8 @@ const runs = (s: ListedSession) => s.state === "running" || s.state === "unknown
 const nameOf = ({title,label}: ListedSession) => label !== undefined && title.endsWith(" · " + label) ? title.slice(0,-label.length - 3) : title;
 
 interface Found extends Thread { keys: string[]; from: {session?: ListedSession; talk?: PastTalk}; standing?: Standing; activity?: ListedSession["activity"] }
-interface Look { main?: {session: ListedSession; tool: string; runs: boolean}; threads: Found[]; incomplete: boolean }
+/** `talk`: no session shows the main conversation any more, but it goes on from its record. */
+interface Look { main?: {tool: string} & ({session: ListedSession; talk?: undefined; runs: boolean} | {session?: undefined; talk: PastTalk; runs: false}); threads: Found[]; incomplete: boolean }
 
 export function createThreads(ports: Ports) {
     const {now,report} = ports, words = new Map<string,{at: number; words: Words}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
@@ -142,9 +145,10 @@ export function createThreads(ports: Ports) {
             threads.push({id:talk.id,title:talk.title ?? "",tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},...(talk.project === undefined ? {} : {project:talk.project}),...(talk.folder ? {folder:talk.folder} : {}),
                 ...(known?.byMain ? {byMain:true} : {}),...(talk.app ? {app:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
         }
-        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : {}),threads:threads.sort((a,b) => b.at - a.at),incomplete:past.incomplete};
+        const kept = main ? undefined : past.talks.find(t => t.id === mainTalk && !t.archived);
+        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : kept ? {main:{talk:kept,tool:kept.runtime,runs:false as const}} : {}),threads:threads.sort((a,b) => b.at - a.at),incomplete:past.incomplete};
     }
-    const placeOf = ({from:{session,talk}}: Found): KeptPlace => talk ?? {runtime:session!.refs.runtime,environment:session!.refs.environment ?? "local",profile:session!.refs.profile ?? "default"};
+    const placeOf = ({session,talk}: Found["from"]): KeptPlace => talk ?? {runtime:session!.refs.runtime,environment:session!.refs.environment ?? "local",profile:session!.refs.profile ?? "default"};
     /** Another one after something was said, and after a run has ended, which has no later time of its own. */
     const stampOf = (t: Found) => t.at * 2 + Number(t.state === "working");
     /** Reads the last words of these conversations where they are not known yet. True if there was something new. */
@@ -152,7 +156,7 @@ export function createThreads(ports: Ports) {
         const missing = threads.filter(t => words.get(t.id)?.at !== stampOf(t)), queue = missing.values();
         await Promise.all(Array.from({length:4},async () => {
             for (const t of queue) try {
-                const talk = await ports.kept.read(placeOf(t),t.id);
+                const talk = await ports.kept.read(placeOf(t.from),t.id);
                 words.set(t.id,{at:stampOf(t),words:talk ? wordsOf(talk.entries) : {}});
             } catch (error) { report(error); words.set(t.id,{at:stampOf(t),words:{}}); }
         }));
@@ -171,7 +175,7 @@ export function createThreads(ports: Ports) {
         const state = store(project).read();
         if (!state.main || !state.notes.some(n => n.work)) return;
         const {main,threads} = await look(project), registry = ports.registry(project);
-        if (!main?.runs || !registry) return;
+        if (!main?.session || !main.runs || !registry) return;
         for (const t of threads) {
             const work = noteOf(state,t.keys)?.work, {standing,activity} = t;
             if (!work || !standing || t.session === undefined || work.session !== t.session) continue;
@@ -260,7 +264,7 @@ export function createThreads(ports: Ports) {
             }
             const names = new Map(threads.flatMap(t => t.keys.map(k => [k,t.title] as const)));
             const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(t.project ?? project,t.session)] as const] : []));
-            return {main:main && {session:main.session.id,tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),
+            return {main:main && {...(main.session ? {session:main.session.id} : {talk:{id:main.talk.id,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),
                 threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {}),...(asks.get(t.id)?.length ? {asks:asks.get(t.id)} : {})})),
                 decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
         },
@@ -272,7 +276,7 @@ export function createThreads(ports: Ports) {
             return {threads:page.map(t => inWords(t,ports.time)),...(found.length > skip + page.length ? {more:found.length - skip - page.length} : {})};
         },
         async open(project: string, id: string, before: number) {
-            const thread = await find(project,id), talk = await ports.kept.read(placeOf(thread),thread.id);
+            const thread = await find(project,id), talk = await ports.kept.read(placeOf(thread.from),thread.id);
             if (!talk) throw new ThreadError("unsupported","CCC cannot read this conversation. The user can open it, or tell you what it was about.");
             const page = pageOf(talk.entries,before);
             return {id:thread.id,title:thread.title,...page,said:page.said.map(s => ({...s,at:ports.time(s.at)})),...(page.before === undefined && talk.more ? {earlier:"There is more before this that CCC does not read."} : {})};
@@ -316,9 +320,10 @@ export function createThreads(ports: Ports) {
         },
         /** What the page needs to go on in a thread itself. */
         thread:find,
-        /** What was said in a thread that no session shows, for the page. */
+        /** What was said in a thread or a main conversation that no session shows, for the page. */
         async talk(project: string, id: string) {
-            const thread = await find(project,id), talk = await ports.kept.read(placeOf(thread),thread.id);
+            const main = (await look(project)).main?.talk, thread = main?.id === id ? {id,from:{talk:main}} : await find(project,id);
+            const talk = await ports.kept.read(placeOf(thread.from),thread.id);
             return {entries:talk?.entries ?? [],more:talk?.more ?? false,readable:talk !== undefined};
         },
         async finish(project: string, id: string, is: boolean) {
@@ -352,12 +357,30 @@ export function createThreads(ports: Ports) {
         },
         /** The user takes a decision out of the record. */
         drop(project: string, id: string) { store(project).update(s => { const found = s.decisions.find(d => d.id === id); if (found) found.over = true; }); ports.changed(project); },
-        setMain(project: string, session: string, tool: string) {
-            store(project).update(s => { s.main = {session,tool,since:now()}; s.turns = automaticTurns; s.filled = now(); delete s.stopped; });
+        /** `conversation`: the one that it goes on with, if that is known already. */
+        setMain(project: string, session: string, tool: string, conversation?: string) {
+            store(project).update(s => { s.main = {session,tool,since:now(),...(conversation === undefined ? {} : {conversation})}; s.turns = automaticTurns; s.filled = now(); delete s.stopped; });
             ports.changed(project);
         },
         toolOf:(project: string) => store(project).read().main?.tool === "codex" ? "codex" as const : "claude" as const,
-        /** The session that was the main one, to go on with. */
+        /** Ends the program of the thread of the main session that is idle for the longest time, so that another session of `place` can start.
+         *  Its conversation goes on with the next message. False if there is none. */
+        async makeRoom(project: string, place: string) {
+            const {threads} = await look(project), state = store(project).read();
+            const idle = threads.filter(t => {
+                const work = noteOf(state,t.keys)?.work;
+                return t.byMain && t.runs && (t.state === "resting" || t.state === "done") && takesMessages(t.tool) && (t.project ?? project) === place && now() - t.at > quiet
+                    // What it did is told first, and without a conversation nothing could go on.
+                    && t.id !== t.session && !(work?.session === t.session && work?.told === undefined);
+            });
+            for (const t of idle.reverse()) if (await ports.rest(place,t.session!)) {
+                store(project).update(s => { delete noteOf(s,t.keys)?.work; });
+                ports.changed(project);
+                return true;
+            }
+            return false;
+        },
+        /** The session that was the main one, or its conversation, to go on with. */
         async earlier(project: string) { return (await look(project)).main; },
         stop(project: string, is: boolean) {
             store(project).update(s => { if (is) s.stopped = true; else { delete s.stopped; s.turns = automaticTurns; } });

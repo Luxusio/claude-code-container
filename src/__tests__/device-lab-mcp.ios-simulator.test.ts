@@ -996,7 +996,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         expect(recordingStagePaths.every((path) => path.includes("/.recording-stage-") && path.endsWith("/payload"))).toBe(true);
         expect(recordingStagePaths.every((path) => !existsSync(path))).toBe(true);
         expect(log).toContain("xcrun simctl delete CREATED-IOS-UDID");
-        expect(log).toContain("appium server --port ");
+        expect(log).toContain("appium server --address 127.0.0.1 --port ");
         expect(log).toContain("appium-http POST /session");
         expect(log).toContain("appium-server-sigint ");
         expect(log).toContain("appium-command-body /session/IOS-SESSION-1/actions");

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDeviceRequest } from "../../../device-lab-mcp/src/application/device-request.mjs";
 import type { DeviceArguments, DeviceRequestPorts, MobileEffect } from "../../../device-lab-mcp/src/ports/device-request.d.mts";
 import { isBrokerMacosTartImageCreate, brokerMacosTartCreateRpcTimeoutMs } from "@ccc/device-lab/device-lab/domain/lifecycle/macos-vm-lifecycle.js";
+import { deviceBrokerBackendToolTimeoutMs } from "@ccc/device-lab/device-lab-broker.js";
 import { iosExecInputError } from "@ccc/device-lab/providers/domain/ios-observation-access.mjs";
 
 import { presentBrokerTool, presentBackendCatalog, presentMobileObservation, presentSourceWait, imageResult, presentActiveAppWait } from "../../../device-lab-mcp/src/device-request-presenter.mjs";
@@ -151,6 +152,20 @@ describe("shared device request admission", () => {
             }
         },
     );
+
+    it("waits for the first session of an iOS device, which a click opens as well", async () => {
+        const waited = async (backend: string) => {
+            const args = { deviceId: "owned-exec", x: 1, y: 2 }, ports = execPorts(args, backend);
+            const brokerDeviceTool = vi.fn(async (_: DeviceArguments) => ({ ok: true, receipt: { ok: true, result: { mcpResult: nativeJson({ ok: true }) } } }));
+            ports.brokerDeviceTool = brokerDeviceTool as never; ports.handleLinuxVmManagementTool = () => null; ports.handleLinuxVmTool = () => null;
+            await createDeviceRequest(ports).dispatchDevice("device_click", args);
+            const [sent] = brokerDeviceTool.mock.calls[0];
+            expect(sent).toMatchObject({ tool: "mobile_tap", backend });
+            return Number(sent.rpcTimeoutMs);
+        };
+        for (const backend of ["ios-simulator", "ios-device"]) expect(await waited(backend)).toBeGreaterThan(deviceBrokerBackendToolTimeoutMs("mobile_tap", {}, undefined, backend));
+        expect(await waited("android-emulator")).toBe(60000);
+    });
 
     it("preserves explicit argv when the direct owner inventory selects iOS Simulator", async () => {
         const argv = ["launchctl", "", " managerpid ", "$(touch private); 'quoted'", "한글\n"];

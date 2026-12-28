@@ -36,7 +36,7 @@ async function service(c:FakeIosMcpContext){
         const listener=createServer();await new Promise<void>(resolve=>listener.listen(0,"127.0.0.1",resolve));
         const address=listener.address();if(!address||typeof address==="string")throw Error("owned listener address");
         await new Promise<void>(resolve=>listener.close(()=>resolve()));
-        const argv=[join(c.binDir,"appium"),"server","--port",String(address.port)];
+        const argv=[join(c.binDir,"appium"),"server","--address","127.0.0.1","--port",String(address.port)];
         const child=spawn(process.execPath,argv,{env:env(c),stdio:"ignore",windowsHide:true});children.push(child);
         await until(()=>existsSync(join(c.homeDir,"fake-ios-appium-"+child.pid+".pid"))&&fakeIosFixtureDiagnostics(c).includes('"phase":"listening"'));
         const marker=JSON.parse(readFileSync(join(c.homeDir,"fake-ios-appium-"+child.pid+".pid"),"utf8"));
@@ -169,7 +169,7 @@ process.stdout.write(JSON.stringify({a,b,missing,observed,real,overflow:errorRec
         const started=await call("start",{deviceId:id,bootTimeoutMs:1000});expect(started.isError).not.toBe(true);expect(parsed(started)).toMatchObject({device:{status:"booted"},boot:{ready:true}});
         const ui=await call("ui",{deviceId:id});expect(ui.isError,JSON.stringify(ui)).not.toBe(true);const uiValue=parsed(ui);expect(uiValue).toMatchObject({provider:"appium-xcuitest",sessionId:"IOS-SESSION-1"});expect(uiValue.source).toContain("XCUIElementTypeApplication");
         const status=await call("status",{deviceId:id}),session=parsed(status).automation.session,native=readProcessIdentity(session.serverPid);
-        expect(native).toStrictEqual(session.processIdentity);expect(native!.commandHash).toBe(nativeCommandHash([process.execPath,join(c.binDir,"appium"),"server","--port",String(new URL(session.serverUrl).port),"--base-path","/"]));
+        expect(native).toStrictEqual(session.processIdentity);expect(native!.commandHash).toBe(nativeCommandHash([process.execPath,join(c.binDir,"appium"),"server","--address","127.0.0.1","--port",String(new URL(session.serverUrl).port),"--base-path","/"]));
         writeFileSync(join(c.homeDir,"stale-ios-session-source-fail"),"1");const failed=await call("ui",{deviceId:id});expect(failed.isError).toBe(true);expect(failed.content[0]).toMatchObject({type:"text"});expect(JSON.stringify(failed)).toContain("source failed");
         const stopped=await call("stop",{deviceId:id});expect(stopped.isError).not.toBe(true);expect(parsed(stopped).device.status).toBe("stopped");
         const deleted=await call("delete",{deviceId:id,deleteSimulator:true,confirmDestructive:true});expect(deleted.isError).not.toBe(true);expect(parsed(deleted)).toEqual({deleted:id,simulatorDeleted:true});

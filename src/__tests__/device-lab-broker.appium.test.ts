@@ -814,7 +814,7 @@ describe("device-lab host broker Appium session authority", () => {
             const started = await start.json();
             expect(started.result.execution).toEqual({
                 mode: "detached", provider: "appium", executable: "/fake/appium",
-                args: ["server", "--port", "8100", "--base-path", "/"], status: 0, pid: 45678,
+                args: ["server", "--address", "127.0.0.1", "--port", "8100", "--base-path", "/"], status: 0, pid: 45678,
                 stdout: "native launch output", stderr: "native launch diagnostic", ...native,
             });
             expect(started.result.execution).not.toHaveProperty("ok");
@@ -841,7 +841,7 @@ describe("device-lab host broker Appium session authority", () => {
                         mode: "detached",
                         provider: "appium",
                         executable: "/fake/appium",
-                        args: ["server", "--port", "8100", "--base-path", "/"],
+                        args: ["server", "--address", "127.0.0.1", "--port", "8100", "--base-path", "/"],
                     }),
                 }),
             }));
@@ -991,7 +991,7 @@ describe("device-lab host broker Appium session authority", () => {
             expect(commandRunner).toHaveBeenCalledWith(expect.objectContaining({
                 provider: "appium",
                 executable: process.execPath,
-                args: [appiumEntry, "server", "--port", expect.any(String), "--base-path", "/", "--allow-insecure", "uiautomator2:adb_shell"],
+                args: [appiumEntry, "server", "--address", "127.0.0.1", "--port", expect.any(String), "--base-path", "/", "--allow-insecure", "uiautomator2:adb_shell"],
                 cwd: join(homedir(), ".ccc", "devices", "broker", "appium-runtime"),
                 env: expect.objectContaining({
                     ANDROID_HOME: join(packageRoot, "android-sdk"),
@@ -1464,7 +1464,7 @@ describe("device-lab host broker Appium session authority", () => {
             }));
             expect(failed.execution).toEqual({
                 mode: "detached", provider: "appium", executable: "/missing/appium",
-                args: ["server", "--port", "8200", "--base-path", "/", "--allow-insecure", "uiautomator2:adb_shell"],
+                args: ["server", "--address", "127.0.0.1", "--port", "8200", "--base-path", "/", "--allow-insecure", "uiautomator2:adb_shell"],
                 stdout: "native failed launch output", stderr: "native failed launch diagnostic", ...native,
             });
             expect(failed.execution).not.toHaveProperty("ok");
@@ -2750,7 +2750,7 @@ describe("device-lab host broker Appium session authority", () => {
             } } });
             expect(commandRunner).toHaveBeenCalledWith(expect.objectContaining({
                 provider: "appium",
-                args: ["server", "--port", String(fakeAppium.port), "--base-path", "/", "--allow-insecure", "uiautomator2:adb_shell"],
+                args: ["server", "--address", "127.0.0.1", "--port", String(fakeAppium.port), "--base-path", "/", "--allow-insecure", "uiautomator2:adb_shell"],
                 cwd: join(homedir(), ".ccc", "devices", "broker", "appium-runtime"),
             }), expect.anything());
             expect(commandRunner.mock.calls.filter(([command]) => command.provider === "adb-appium-recovery")).toHaveLength(5);

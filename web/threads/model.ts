@@ -5,7 +5,8 @@ import type { TalkEntry } from "../talk/model";
 
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
-    main?: {session: string; tool: string; runs: boolean};
+    /** `talk`: no session shows the main conversation now. The next words open it again. */
+    main?: {session?: string; talk?: Thread["talk"] & {id: string}; tool: string; runs: boolean};
     turns: number;
     stopped: boolean;
     most: number;

@@ -102,6 +102,13 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             if (code(error) !== "not-found" && code(error) !== "owner-absent") throw error;
         }
     }
+    /** Ends the process unless a window that is open holds the terminal. */
+    async function rest(id: string) {
+        try { await callAboutListed(owner,"claim",{project,id,client,open:[]}); }
+        catch (error) { if (["not-found","owner-absent","not-owner"].includes(String(code(error)))) return false; throw error; }
+        await callAboutListed(owner,"stop",{project,id,client});
+        return true;
+    }
     function handle(id: string, ready: Promise<unknown>): Handle {
         let outcome: Promise<boolean | undefined> | undefined;
         return {cancelled:() => outcome, cancel() {
@@ -130,6 +137,6 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             void follow(id,provider,finish,job);
             return job.cancel;
         },
-        stop,
+        stop,rest,
     };
 }

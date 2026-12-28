@@ -679,7 +679,8 @@ export function createDeviceRequest(ports) {
         const executionArgs = {
             ...routedArgs,
             ...selectedBrokerProbeOptions(probe, inventory),
-            ...brokerDeviceToolExecutionTimeout(name, args),
+            // By what is really done and where: `device_click` can open the first session of an iOS device too.
+            ...brokerDeviceToolExecutionTimeout(common.name, { ...args, backend: brokerBackend }),
         };
         const result = composedListing
             ? await ports.invokeBrokerListFiles(executionArgs, brokerBackend)

@@ -78,6 +78,9 @@ sandbox(async t => {
         const page = await t.page(context,server.url), panel = page.locator('[data-panel="git"]');
         page.setDefaultTimeout(patience);
         const choose = async key => {
+            // The list on the left has the projects. Their sessions are reached inside of them.
+            const own = Object.values(sessions).find(s => "s:" + s.id === key);
+            if (own) return void await page.evaluate(to => { location.hash = to; },"#p/" + own.project + "/" + own.id);
             await page.locator(`.tree [data-key="${key}"]`).click();
             await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,key);
         };

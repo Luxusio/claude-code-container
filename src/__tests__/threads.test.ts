@@ -35,9 +35,11 @@ const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now
     registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
+    rest:async (_,id) => { rested.push(id); if (heldByWindow.has(id)) return false; sessions.find(s => s.id === id)!.state = "exited"; return true; },
     ask:async (_,_from,text) => { begun(text); const id = "run" + begun.mock.calls.length; session(id,{createdAt:now,mode:"pipe",refs:{runtime:"antigravity"}}); talks.set(id,"agy"); return id; },
     resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});
-const start = () => createThreads(ports());
+let rested: string[] = [], heldByWindow = new Set<string>();
+const start = () => { rested = []; heldByWindow = new Set(); return createThreads(ports()); };
 type Threads = ReturnType<typeof start>;
 const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
 const shown = async (t: Threads) => (await t.read(project)).threads.map(({id,state}) => [id,state]);
@@ -60,6 +62,35 @@ it("keeps the main conversation out of the threads, also after its session was o
     sessions[0].state = "exited"; session("main2",{createdAt:now}); talks.set("main2","talk");
     expect(await t.read(project)).toMatchObject({main:{session:"main2",runs:true},threads:[{id:"other"}]});
     expect(t.isMain(project,"main2")).toBe(true);
+});
+
+it("goes on with the main conversation after its session has left the list", async () => {
+    const t = withMain(); talks.set("main","talk"); past = [talk("talk"),talk("other")];
+    await t.read(project);
+    sessions = [];
+    expect(await t.read(project)).toMatchObject({main:{talk:{id:"talk",checkout:"c1"},tool:"claude",runs:false},threads:[{id:"other"}]});
+    read.mockResolvedValue({entries:[said("user","안녕")],more:false});
+    expect((await t.talk(project,"talk")).entries).toHaveLength(1);
+    expect((await t.earlier(project))?.talk?.id).toBe("talk");
+});
+
+it("ends the idle threads of the main conversation when another one needs their place, and nothing else", async () => {
+    const t = withMain(); talks.set("main","talk");
+    for (const title of ["a","b","c"]) { await t.start(project,{title,task:title,tool:"claude",requestId:title}); now += 1000; }
+    session("mine"); talks.set("mine","mine-talk"); talks.set("new1","t1"); talks.set("new2","t2"); talks.set("new3","t3");
+    now += 200_000; done("new1"); done("new2");
+    sessions.find(s => s.id === "new3")!.activity = {state:"working",since:now};
+    expect(await t.makeRoom(project,project)).toBe(false); // nobody has heard yet what they did
+    await news(t);
+    heldByWindow.add("new1");
+    expect(await t.makeRoom(project,project)).toBe(true);
+    expect(rested).toEqual(["new1","new2"]);
+    expect(await t.makeRoom(project,project)).toBe(false);
+    expect(sessions.filter(s => s.state === "running").map(s => s.id)).toEqual(["main","new1","new3","mine"]);
+    told.mockClear(); await news(t);
+    expect(told).not.toHaveBeenCalled(); // its end is no news
+    await t.message(project,"t2","더","r9");
+    expect(resumed).toHaveBeenCalledTimes(1);
 });
 
 it("tells the main conversation once what became of the work it gave away", async () => {
