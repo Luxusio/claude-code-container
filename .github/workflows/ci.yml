@@ -36,7 +36,8 @@ jobs:
           node node_modules/@anthropic-ai/claude-code/install.cjs
           npx playwright-core install chromium
           node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
-      - if: success()
+      - run: npx vitest run src/__tests__/install-windows-command.test.ts src/__tests__/install-global.test.ts
+      - if: ${{ !cancelled() }}
         run: node scripts/daily/run.mjs $IDS
       - name: Pictures
         if: always()
