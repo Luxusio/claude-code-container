@@ -4,7 +4,7 @@ import { forUserOnly, meaningOf, standingOf, startup, type Seen, type Standing }
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
-import { automaticTurns, briefing, contradicted, inWords, limits, pageOf, quietMs, wordsOf, type Note, type State, type Thread, type ThreadState, type Words } from "../domain/index.js";
+import { automaticTurns, briefing, contradicted, inWords, limits, mainTitle, pageOf, quietMs, wordsOf, type Note, type State, type Thread, type ThreadState, type Words } from "../domain/index.js";
 
 export class ThreadError extends CccError {
     constructor(code: "not-permitted" | "invalid" | "not-found" | "limit" | "conflict" | "unsupported" | "conversation-open", message: string) { super(code,message); this.name = "ThreadError"; }
@@ -119,7 +119,9 @@ export function createThreads(ports: Ports) {
         }
         const chosen = [...groups].flatMap(([key,all]) => {
             const best = all.sort((a,b) => Number(runs(b)) - Number(runs(a)) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
-            return best.completed || best.closed !== undefined && !runs(best) ? [] : [{key,best,keys:[key,...all.map(s => s.id).filter(id => id !== key)]}];
+            // A main conversation that ended before anything was said, for example at the sign-in. There is nothing to go on with.
+            const isEmpty = !runs(best) && nameOf(best) === mainTitle && !talks.has(best.id);
+            return best.completed || isEmpty || best.closed !== undefined && !runs(best) ? [] : [{key,best,keys:[key,...all.map(s => s.id).filter(id => id !== key)]}];
         });
         const seen = await ports.work(project,chosen.map(c => c.best));
         const asked = [...new Set([project,...chosen.map(c => c.best.project ?? project)])].flatMap(p => ports.registry(p)?.notifications().filter(n => n.status === "new" && inbox.has(n.kind)) ?? []);
