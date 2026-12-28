@@ -6,7 +6,7 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import type { Assistant } from "../application/index.js";
 import { AssistantError } from "../application/index.js";
-import { howToReport } from "../../talk/domain/orders.js";
+import { howToReport } from "../../handed-work.js";
 import { limits, repeatLimits, times, type Repeat } from "../domain/index.js";
 
 const client = randomUUID(), listed = 40;

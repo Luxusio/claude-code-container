@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withFiles } from "../../talk/domain/files.js";
-import { howToReport } from "../../talk/domain/orders.js";
+import { howToReport } from "../../handed-work.js";
 import { ThreadError, type Threads } from "../application/index.js";
 import { localTime } from "../adapters/local-time.js";
 import { insideRule, limits } from "../domain/index.js";

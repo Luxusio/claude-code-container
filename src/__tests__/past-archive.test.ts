@@ -263,6 +263,21 @@ it("finds what Antigravity kept in the containers of a profile, each conversatio
     summaries(join(home,".ccc/tools/default/home/.gemini/antigravity-cli"),[[here,"옛 이름",local],[both,"새 이름",docker],[inside,"컨테이너 일",docker],[wrong,"이 PC의 일인 척",local]]);
     expect(new Map((await list()).map(t => [t.id,[t.title,t.environment]]))).toEqual(new Map([[here,["이 PC의 일","local"]],[both,["새 이름","docker"]],[inside,["컨테이너 일","docker"]]]));
 });
+it("finds what Gemini and OpenCode kept in the containers of a profile, and of a copy the one that went on", async () => {
+    const own = join(home,".ccc/tools/default/home"), [both,inside] = [randomUUID(),randomUUID()], prompt = (text: string) => ({id:"1",type:"user",content:[{text}]});
+    for (const [folder,id,title,day] of [[join(home,".gemini"),both,"옛 일",1],[join(own,".gemini"),both,"이어 간 일",2],[join(own,".gemini"),inside,"컨테이너 일",1]] as const) {
+        const at = join(folder,"tmp",id);
+        gemini(id,at,[{sessionId:id},prompt(title)]);
+        utimesSync(join(at,"chats/session-2026-12-21T00-00-" + id.slice(0,8) + ".jsonl"),day * 86400,day * 86400);
+        write(join(at,".project_root"),inContainer());
+    }
+    mkdirSync(join(own,".local/share/opencode"),{recursive:true});
+    const db = new DatabaseSync(join(own,".local/share/opencode/opencode.db"));
+    db.exec("create table session (id text, parent_id text, directory text, title text, time_updated integer, time_archived integer)");
+    db.prepare("insert into session values ('ses_in',null,?,'안에서 한 일',1,null)").run(inContainer());
+    db.close();
+    expect(new Map((await list()).map(t => [t.id,[t.title,t.environment]]))).toEqual(new Map([[both,["이어 간 일","docker"]],[inside,["컨테이너 일","docker"]],["ses_in",["안에서 한 일","docker"]]]));
+});
 it("finds what Antigravity kept, and leaves those of its app to the app", async () => {
     const [cli,app,put,helper,nowhere] = Array.from({length:5},() => randomUUID()), here = pathToFileURL(root).href, folder = join(home,".gemini/antigravity");
     summaries(join(home,".gemini/antigravity-cli"),[[cli,"명령줄 일",here]]);

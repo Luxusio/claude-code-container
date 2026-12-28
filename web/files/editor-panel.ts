@@ -1,7 +1,7 @@
 import "./files.css";
 import { RequestError, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, type Explained } from "../app/errors";
-import { shortcut } from "../app/keys";
+import { isLetter, shortcut } from "../app/keys";
 import { load, page } from "../app/page";
 import { button, empty, h, loading, notice, setButton, type NoticeContent, type NoticeStep, setTip } from "../ui";
 import { copyName } from "./copies";
@@ -58,8 +58,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** Of a closed file only the text of its save counts. */
     const textOf = (d: Document) => d.gone ? d.saving ?? d.saved : d.editor.text();
     const dirty = (d: Document) => textOf(d) !== d.saved;
-    /** Also while a save runs. Nobody knows yet whether the text gets to the disk. */
-    const unsettled = (d: Document) => dirty(d) || d.saving !== undefined;
+    /** Also while a save runs, because nobody knows yet whether the text gets to the disk, and when the disk has no such file any more:
+     *  then the editor may have the last copy. */
+    const unsettled = (d: Document) => dirty(d) || d.saving !== undefined || d.outside === null;
     /** Which working copy an open file belongs to, if the project has several. */
     function folder({project,checkout}: FileTarget) {
         const all = page().store.project(project)?.checkouts ?? [], own = all.find(c => c.id === checkout);
@@ -172,9 +173,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const before = documents.get(key), saving = before?.saving !== undefined;
             if (before && unsettled(before)) {
                 const text = before.target.path + (saving ? "을(를) 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. "
-                    + "저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 다른 파일을 열까요?" : "의 변경을 버리고 다른 파일을 열까요?");
+                    + "저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 다른 파일을 열까요?"
+                    : before.outside === null ? " 파일이 디스크에 없습니다. 다른 파일을 열면 여기에 있는 내용도 되찾을 수 없습니다. 이 내용을 남기려면 취소하고 ‘다시 만들기’를 누르세요."
+                        : "의 변경을 버리고 다른 파일을 열까요?");
                 before.asked = true;
-                const sure = await app.confirm({title:"저장하지 않은 변경이 있습니다",text,action:"변경을 버리고 열기",danger:true});
+                const sure = await app.confirm({title:before.outside === null ? "디스크에 없는 파일입니다" : "저장하지 않은 변경이 있습니다",text,
+                    action:before.outside === null ? "내용을 버리고 열기" : "변경을 버리고 열기",danger:true});
                 before.asked = false;
                 if (!sure) return taken();
             }
@@ -311,7 +315,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** Only while there is still no such file. Otherwise the user has to compare again. */
     async function recreate() { if (current()?.outside === null) await store(null); }
     root.addEventListener("keydown",event => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void store(); }
+        if ((event.metaKey || event.ctrlKey) && isLetter(event,"s")) { event.preventDefault(); void store(); }
     });
     const off = onOpen(target => void open(target));
     draw();

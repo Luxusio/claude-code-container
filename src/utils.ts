@@ -94,6 +94,11 @@ export async function prompt(question: string, lowercase: boolean = false): Prom
     const rl = createInterface({input: process.stdin, output: process.stdout.isTTY ? process.stdout : process.stderr});
     return new Promise((resolve) => {
         rl.on("close", () => resolve(undefined));
+        // While a question is open, Ctrl+C arrives as a key and not as a signal. It ends the command all the same.
+        rl.on("SIGINT", () => {
+            rl.close();
+            if (!process.emit("SIGINT", "SIGINT")) process.exit(130);
+        });
         rl.question(question, (answer) => {
             const result = answer.trim();
             resolve(lowercase ? result.toLowerCase() : result);

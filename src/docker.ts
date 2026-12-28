@@ -47,6 +47,7 @@ import type { ImageTagOutcome } from "./container/ports/container-image-preparat
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
+import { sameFile } from "./file-identity.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
@@ -95,7 +96,7 @@ import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
 import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
 import { separateFolder } from "./account/adapters/profile-settings.js";
-import { toolBinds } from "./credentials/adapters/tool-folders.js";
+import { toolBind } from "./credentials/adapters/tool-folders.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 import { gitSshCommand } from "./credentials/adapters/ssh-material.js";
@@ -125,7 +126,6 @@ import {
     normalizedHostPath,
     projectPathIdentityMatches,
     proveStoppedContainerProjectBindSource,
-    sameFileIdentity,
     type BindMountSourceIdentity,
     type InspectedContainerMount,
     type RequiredContainerMount,
@@ -190,7 +190,7 @@ type PreparedDeviceLabMountSources = {
 function sourceIdentity(
     path: string,
     kind: MountSourceIdentity["kind"],
-    stat: { dev?: number | bigint; ino?: number | bigint },
+    stat: { dev?: bigint; ino?: bigint },
 ): MountSourceIdentity {
     if (stat.dev === undefined || stat.ino === undefined) {
         throw new Error(`filesystem identity is unavailable for mount source: ${path}`);
@@ -220,7 +220,7 @@ function assertStableDirectory(path: string, label: string): MountSourceIdentity
         throw new Error(`${label} must not traverse symbolic links: ${path}`);
     }
     const after = lstatSync(path, { bigint: true });
-    if (after.isSymbolicLink() || !after.isDirectory() || !sameFileIdentity(before, after)) {
+    if (after.isSymbolicLink() || !after.isDirectory() || !sameFile(before, after)) {
         throw new Error(`${label} changed while it was being validated: ${path}`);
     }
     return sourceIdentity(canonical, "directory", after);
@@ -259,7 +259,7 @@ function stableRegularFile(path: string, label: string): MountSourceIdentity | u
         const opened = fstatSync(fd, { bigint: true });
         const after = lstatSync(path, { bigint: true });
         if (!opened.isFile() || after.isSymbolicLink() || !after.isFile()
-            || !sameFileIdentity(before, opened) || !sameFileIdentity(opened, after)) {
+            || !sameFile(before, opened) || !sameFile(opened, after)) {
             throw new Error(`${label} changed while it was being validated: ${path}`);
         }
         identity = sourceIdentity(canonical, "file", opened);
@@ -1796,9 +1796,7 @@ function startProjectContainerLocked(
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed(fullPath);
-    const credentialMounts = getAllCredentialMounts().flatMap((mount) => {
-        return toolBinds(mount, ensureCredentialHostDir(mount, profile), profile);
-    });
+    const credentialMounts = getAllCredentialMounts().map((mount) => toolBind(mount, ensureCredentialHostDir(mount, profile), profile));
     const gitIdentityMounts = getHostGitIdentityMounts();
     const labRunner = buildContainerVmRunConfig(containerName);
     const filesystemBind = (
@@ -1824,11 +1822,7 @@ function startProjectContainerLocked(
     const requiredMounts: RequiredContainerMount[] = [
         ...projectBinds,
         filesystemBind(getClaudeJsonFile(profile), "/home/ccc/.claude.json", false),
-        ...credentialMounts.map((mount) => ({
-            ...filesystemBind(mount.hostPath, mount.containerPath, false, mount.optional ? "optional" : "additive"),
-            // Another file in its place is no reason to make a container anew. Only here do paths tell enough.
-            ...(mount.replaced && ownPaths && !runtimeInfo.dockerDesktop ? { sourceProof: { kind: "path" as const, canonical: false } } : {}),
-        })),
+        ...credentialMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, false)),
         ...gitIdentityMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, true)),
         filesystemBind(deviceLabStateHostDir, "/home/ccc/.ccc/devices", true),
         {

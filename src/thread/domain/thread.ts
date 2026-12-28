@@ -1,6 +1,7 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import { orderIn, saidIn, type TalkEntry } from "../../talk/domain/index.js";
+import { orderIn } from "../../handed-work.js";
+import { saidIn, type TalkEntry } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
@@ -41,6 +42,8 @@ export interface Thread {
     /** The session that shows it now, or showed it last. */
     session?: string;
     runs: boolean;
+    /** What runs is one question that ends with its answer. No terminal shows it. */
+    asked?: true;
     byMain?: true;
     /** Why it waits, or how far it is. */
     text?: string;

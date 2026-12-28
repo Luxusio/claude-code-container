@@ -1,7 +1,7 @@
 import { mention } from "../../src/talk/domain/find.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
 import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
-import { orderIn } from "../../src/talk/domain/orders.js";
+import { orderIn } from "../../src/handed-work.js";
 import { isPicture, nameOf, withFiles, filesIn } from "../../src/talk/domain/files.js";
 import type { App } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
@@ -32,6 +32,8 @@ import { files as fileInput } from "../ui/atoms/file";
 
 /** A file that the user gives along. `path`: where the agent finds it, once it is there. */
 interface Given { id: string; name: string; path?: string; failed?: string; next?: Next; url?: string; stop: AbortController }
+/** Something waits in the message box. */
+const isWritten = ({draft,files}: Room) => !!draft.trim() || files.length > 0;
 /** What one session has here. It stays while the user looks at another one. */
 interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading. Missing: at the end. */ at?: number; /** Of its session. */ project?: string }
 export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
@@ -81,7 +83,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined}) {
     const rooms = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
-        written:r => !!r.draft.trim() || r.files.length > 0 || stateOf(r).some(o => o.state === "failed"),
+        written:r => isWritten(r) || stateOf(r).some(o => o.state === "failed"),
         // What is on its way finds both of them.
         join(a,b) {
             for (const [id,own] of a.own) b.own.set(id,own);
@@ -99,7 +101,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         }});
     const cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
     const drafts = createDrafts<Pin[]>({fresh:() => [],written:pins => pins.some(p => p.text.trim()),join:(a,b) => [...a,...b]});
-    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, asking: AbortController | undefined;
+    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
     const files = h("div",{class:"talk-files",hidden:true});
@@ -155,12 +157,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         try { await app.change({about,of,done:() => undefined,run:send => send(action,{...of,...params})}); return true; }
         catch (error) { app.failed(error); return false; }
     }
+    /** Whether nothing can be said now. Not while the conversation is still being read. */
+    function shutTo(is: boolean) { if (is !== shut) { shut = is; ready(); } }
     function ready() {
         // The paths of the files go with the words.
         const {files:given} = room(), long = tooLong(withFiles(field.value.trim(),given.flatMap(f => f.path ? [f.path] : [])),32_000);
         setText(over,long);
         over.hidden = !long;
-        setButton(submit,{blocked:given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
+        setButton(submit,{blocked:shut ? "지금은 이 대화에 보낼 수 없습니다. 쓰던 글은 그대로 둡니다." : given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
     }
     /** Files of the project for what is typed after an `@`. */
     let asked = 0;
@@ -228,15 +232,20 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         mine.own.set(id,own);
         rooms.save();
         draw(room() === mine);
+        let failure: ReturnType<typeof explain>;
         try {
-            await app.change({about:"세션에 보낸 말",of,done:() => undefined,run:send => open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})});
+            await app.change({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine,done:() => undefined,async run(send) {
+                try { return await (open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})); }
+                // Read here, because a failure that the page has told elsewhere has no words any more.
+                catch (error) { failure = explain(error); throw error; }
+            }});
             own.arrived = true;
             rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
             setTimeout(() => { own.sent = true; draw(); },open ? 60_000 : 1500);
         } catch (error) {
-            const {text:why = "",next} = explain(error) ?? {};
+            const {text:why = "",next} = failure ?? {};
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
             Object.assign(own,{failed:"보내지 못했습니다. " + why,next});
             rooms.save();
@@ -339,7 +348,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>();
         // What a session showed stays while no session does.
         const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
-        if (!now) { if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
+        if (!now) { shutTo(false); if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
         const put = (id: string, key: string, build: () => HTMLElement) => {
             if (cards.get(id)?.key !== key) {
                 const isOpen = cards.get(id)?.element.querySelector("details")?.open, element = h("article",{class:"talk-entry talk-turn",data:{entry:id}},build());
@@ -363,6 +372,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // Until a closed session ends, only the user can take that back. What was typed stays for then.
         const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && session?.closed === undefined : now.listens && takes;
         takesWords = canSay;
+        shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
         const waits = session?.activity?.state === "waiting", begins = runs && !now.asks?.length && (waits || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
         const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => o.left && !isOpen.has(o.id));
@@ -390,7 +400,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             ? doing?.kind === "step" && doing.state === "running" ? [verbOf(doing.tool),doing.about].filter(Boolean).join(" · ") : "생각하는 중" : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
-        compose.hidden = !canSay;
+        // What was typed stays in sight, also if it cannot be sent now.
+        compose.hidden = !canSay && !isWritten(mine);
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
         typeThere.hidden = !!opening;
         if (opening?.cannot) setText(why,opening.cannot);
@@ -447,6 +458,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         root,
         /** Its CLI has listened to the page, so nothing keeps the user in the terminal. While a server starts again the view stays as it is. */
         listens:(id: string) => rooms.known(id)?.listened === true,
+        /** Whether something waits in its message box. */
+        written(id: string) { const mine = rooms.known(id); return !!mine && isWritten(mine); },
         known:(id: string) => !!rooms.known(id)?.answer?.entries?.length,
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
             const other = (as?.key ?? next?.id) !== (opening?.key ?? session?.id), appears = root.hidden && shown;

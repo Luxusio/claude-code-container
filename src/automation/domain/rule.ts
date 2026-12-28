@@ -101,10 +101,13 @@ const working = new Set(["session.start","session.delegate","repository.prepare"
 export const needsTrust = (d: Definition) => allSteps(d).some(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => working.has(id)));
 export const trustText = (name: string) => `‘${name}’ 프로젝트를 신뢰해야 자동화가 AI와 명령을 실행할 수 있습니다.`;
 
-/** Whether its steps may start an agent or commands on this computer, outside of every container. A place that is not certainly Docker counts, and
- *  so does an issue, whose place the mapping decides at any time. What a code step asks for is known only when it runs. */
-export const reachesComputer = (d: Definition) => allSteps(d).some(s => s.type === "code" ? (s.grants ?? []).some(id => opensWork.has(id))
-    : opensWork.has(s.type) && (s.type === "issue.start" || s.input.environment !== "docker"));
+/** Steps that touch nothing outside of their run. */
+const ownBusiness: ReadonlySet<string> = new Set(["condition","transform","delay","ask","approve","session.wait"]);
+const opensSession: ReadonlySet<string> = new Set(["session.start","session.delegate"]);
+/** Whether its steps may work outside of every container: on this computer, or with the sign-ins that CCC keeps there. Every step counts that is not
+ *  known to stay inside, those of plugins too, and a session whose place is not certainly Docker. What a code step asks for is known only when it runs. */
+export const reachesComputer = (d: Definition) => allSteps(d).some(s => s.type === "code" ? (s.grants ?? []).some(id => !ownBusiness.has(id))
+    : !ownBusiness.has(s.type) && !(opensSession.has(s.type) && s.input.environment === "docker"));
 /** Steps that cannot work in a rule for every project unless its event names one. */
 export const needsProject = (d: Definition, catalog: Pick<Catalog,"operation">) => allSteps(d).filter(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => catalog.operation(id)?.project));
 
