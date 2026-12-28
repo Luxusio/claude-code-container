@@ -1,12 +1,18 @@
 // A stand-in for the model behind the real Claude CLI, so that a test spends nothing of an account. It chooses by the words of the user.
 import { createServer } from "node:http";
 
-/** What the CLI sent. Of files that it read only the kinds of their parts are kept. */
+/** What the CLI sent. Of files that it read only the kinds of their parts are kept, and of pictures their size. */
 export const seen = [];
+/** Tells one picture from another: "300x160" of a PNG, otherwise its type. */
+export function pictureOf(base64, type) {
+    const bytes = Buffer.from(base64.slice(0,64),"base64");
+    return bytes.subarray(1,4).toString("latin1") === "PNG" ? bytes.readUInt32BE(16) + "x" + bytes.readUInt32BE(20) : type;
+}
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
 /** A new home in which the CLI asks nothing before its first turn. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
-    projects:{[folder]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
+    // On Windows the CLI writes folders with "/".
+    projects:{[folder.replaceAll("\\","/")]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
 export const environment = port => ({ANTHROPIC_BASE_URL:"http://127.0.0.1:" + port,ANTHROPIC_API_KEY:key,DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"});
 
 const question = {question:"어디에 배포할까요?",header:"배포",multiSelect:false,options:[{label:"시험 서버",description:"안전합니다"},{label:"운영 서버",description:"바로 보입니다"}]};
@@ -15,8 +21,9 @@ function answerTo(request) {
     const blocks = request.messages.slice(from).filter(m => m.role === "user").flatMap(m => typeof m.content === "string" ? [{type:"text",text:m.content}] : m.content);
     const text = blocks.filter(b => b.type === "text").map(b => b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g,"")).filter(t => t.trim()).join("\n").trim();
     const results = blocks.filter(b => b.type === "tool_result").map(r => Array.isArray(r.content) ? r.content.map(c => c.type).join("+") : String(r.content).slice(0,300));
-    const files = [...text.matchAll(/^- (\/.*)$/gm)].map(m => m[1]), use = (name,input,i = 0) => ({type:"tool_use",id:"toolu_" + Date.now() + i,name,input});
-    if (request.tools?.length) seen.push({text,results});
+    const files = [...text.matchAll(/^- ((?:\/|[A-Za-z]:[\\/]).*)$/gm)].map(m => m[1]), use = (name,input,i = 0) => ({type:"tool_use",id:"toolu_" + Date.now() + i,name,input});
+    const pictures = blocks.flatMap(b => b.type === "tool_result" && Array.isArray(b.content) ? b.content : [b]).filter(b => b.type === "image").map(b => pictureOf(b.source.data,b.source.media_type));
+    if (request.tools?.length) seen.push({text,results,pictures});
     if (!request.tools?.length) return {text,out:[{type:"text",text:"제목"}]};
     if (results.length) return {text,out:[{type:"text",text:"결과를 받았습니다. " + results.join(", ")}]};
     if (files.length) return {text,out:files.map((file_path,i) => use("Read",{file_path},i))};

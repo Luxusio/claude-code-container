@@ -4,21 +4,25 @@
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { release, tmpdir } from "node:os";
+import { delimiter, dirname, join, parse } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
 
 const require = createRequire(import.meta.url), windows = process.platform === "win32";
+// npm unpacks this program of node-pty without the right to run it. CCC sees to that itself, for its own copy.
+if (process.platform === "darwin") chmodSync(join(dirname(require.resolve("node-pty/package.json")),"prebuilds/darwin-" + process.arch,"spawn-helper"),0o755);
 const pty = require("node-pty"), { Terminal } = require("@xterm/headless");
 const tools = process.env.DAILY_TOOLS, prefix = process.env.DAILY_CCC, out = process.env.DAILY_OUT;
 if (!tools || !prefix || !out) throw new Error("Start the tasks with scripts/daily/run.mjs.");
 const { chromium } = createRequire(join(tools,"package.json"))("playwright-core");
 
 export { delay, windows };
+/** The key for copying, pasting and saving: Cmd on a Mac. */
+export const mod = process.platform === "darwin" ? "Meta" : "Control";
 export const alive = pid => { try { process.kill(pid,0); return true; } catch (error) { return error.code === "EPERM"; } };
 export async function until(check, what, timeout = 30000) {
     for (const end = Date.now() + timeout; ; await delay(50)) {
@@ -63,31 +67,31 @@ export async function task(id, title, run, options = {}) {
     Object.assign(env,claude.environment(models.claude.port));
     mkdirSync(join(home,".codex"));
     writeFileSync(join(home,".codex/config.toml"),codex.settings(models.codex.port,"/nowhere"));
-    const terminals = new Set(), browsers = new Set(), pages = new Set();
-    let count = 0;
+    const closing = [], terminals = new Set(), browsers = new Set(), pages = new Set();
+    let count = 0, at;
     const picture = async (page, name) => { const file = join(shots,`${id}-${process.platform}-${name}.png`); await page.screenshot({path:file}).catch(() => undefined); return file; };
     const failed = async (name, error) => {
         const text = hide(error.stack ?? error);
         steps.push({name,ok:false,text});
         console.log("FAIL " + name + "\n" + text);
-        for (const page of pages) if (!page.isClosed()) await picture(page,"failed-" + ++count);
+        for (const page of pages) if (!page.isClosed()) { await picture(page,"failed-" + ++count); console.log("page:\n" + hide(await t.screen(page).catch(() => ""))); }
         for (const terminal of terminals) if (terminal.screen().trim()) console.log("terminal:\n" + hide(terminal.screen()));
         const log = join(home,".ccc/server/server.log");
         if (existsSync(log)) console.log("server log:\n" + hide(readFileSync(log,"utf8").slice(-3000)));
     };
     const attempt = async (name, body) => {
-        const from = Date.now(), value = await body(), ms = Date.now() - from;
+        const from = Date.now(), value = await Promise.resolve().then(body).catch(error => { at = name; throw error; }), ms = Date.now() - from;
         steps.push({name,ok:true,ms});
         console.log("ok   " + name + " (" + (ms / 1000).toFixed(1) + " s)");
         return value;
     };
 
     const t = {
-        home, env, windows, models, pages,
-        said: {claude:claude.seen,codex:codex.seen},
+        home, env, windows, mod, models, pages,
+        said: {claude:claude.seen,codex:codex.seen}, codexPictures: codex.pictures,
         step: attempt,
         /** A step whose failure does not end the task. */
-        async also(name, body) { try { return await attempt(name,body); } catch (error) { await failed(name,error); } },
+        async also(name, body) { try { return await attempt(name,body); } catch (error) { at = undefined; await failed(name,error); } },
         /** Something a person would stumble over although the task goes on. */
         note(text) { notes.push(text); console.log("note " + text); },
         skip(name, why) { steps.push({name,ok:null,text:why}); console.log("skip " + name + ": " + why); },
@@ -102,13 +106,13 @@ export async function task(id, title, run, options = {}) {
         git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true}).trimEnd(),
         /** A terminal window with the shell of this system. */
         terminal(cwd = home, {cols = 160,rows = 40,shell = windows ? "powershell.exe" : process.platform === "darwin" ? "/bin/zsh" : "/bin/bash",env:more = {}} = {}) {
-            const screen = new Terminal({cols,rows,allowProposedApi:true,scrollback:20000});
+            const screen = new Terminal({cols,rows,allowProposedApi:true,scrollback:20000,...windows ? {windowsPty:{backend:"conpty",buildNumber:Number(release().split(".")[2])}} : {}});
             const child = pty.spawn(shell,windows ? ["-NoLogo","-NoProfile","-ExecutionPolicy","Bypass"] : shell.endsWith("zsh") ? ["-f"] : ["--norc","--noprofile"],{cwd,env:{...env,...more},cols,rows,name:"xterm-256color"});
             let ended = false, raw = "";
             child.onData(data => { raw += data; screen.write(data); });
             // Programs ask their terminal where the cursor is, and some wait for the answer.
             screen.onData(data => { if (!ended) child.write(data); });
-            child.onExit(() => { ended = true; });
+            closing.push(new Promise(done => child.onExit(() => { ended = true; done(); })));
             const own = {
                 pid:child.pid, raw:() => raw,
                 /** Everything that can be scrolled to. A line that the window broke is one line. */
@@ -126,13 +130,17 @@ export async function task(id, title, run, options = {}) {
                 async run(command, timeout = 60000) {
                     const mark = "end" + Math.random().toString(36).slice(2,8);
                     // The mark is put together by the shell, so the typed line itself does not hold it.
-                    own.enter(windows ? `${command}; "${mark.slice(0,4)}" + "${mark.slice(4)} $LASTEXITCODE $?"` : `${command}; echo "${mark.slice(0,4)}""${mark.slice(4)} $?"`);
-                    const [,code] = await own.sees(new RegExp(mark + " (\\S+)"),timeout), text = own.screen();
+                    own.enter(windows ? `$LASTEXITCODE = 0; ${command}; "${mark.slice(0,4)}" + "${mark.slice(4)} $LASTEXITCODE $?"` : `${command}; echo "${mark.slice(0,4)}""${mark.slice(4)} $?"`);
+                    const [,code,fine] = await own.sees(new RegExp(mark + " (\\d+)" + (windows ? " (True|False)" : "")),timeout), text = own.screen();
                     // The typed line is there twice if the shell was still starting: what the command printed comes after the last one.
                     const from = text.lastIndexOf(mark.slice(4) + (windows ? " $LASTEXITCODE" : " $?")), at = text.indexOf("\n",from);
-                    return {text:text.slice(at + 1,text.lastIndexOf(mark)).trim(),code:Number(code) || 0};
+                    return {text:text.slice(at + 1,text.lastIndexOf(mark)).trim(),code:Number(code) || (fine === "False" ? 1 : 0)}; // PowerShell has no exit code for a command that it does not know.
                 },
-                close() { terminals.delete(own); if (!ended) { kill(child.pid); try { child.kill(); } catch { /* ended */ } } },
+                close() { terminals.delete(own); if (ended) return;
+                    kill(child.pid);
+                    // Windows closes the window when its shell has ended. Closing it once more can hold this program for ever.
+                    if (!windows) try { child.kill(); } catch { /* ended */ }
+                },
             };
             terminals.add(own);
             return own;
@@ -142,7 +150,7 @@ export async function task(id, title, run, options = {}) {
             const terminal = t.terminal(cwd,{cols:220,...more});
             terminal.enter("ccc agent serve");
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
-            return {terminal,url,async stop() { terminal.interrupt(); await until(() => !alive(t.server()?.identity?.pid ?? t.server()?.pid ?? 0),"the server ends"); terminal.close(); }};
+            return {terminal,url,async stop() { const {identity,pid} = t.server(); terminal.interrupt(); await until(() => !alive(identity?.pid ?? pid),"the server ends"); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
@@ -190,12 +198,14 @@ export async function task(id, title, run, options = {}) {
     try {
         await run(t);
         if (t.problems.length) await failed("no errors inside the page",new Error([...new Set(t.problems)].join("\n")));
-    } catch (error) { await failed(steps.length ? "after: " + steps.at(-1).name : "start",error); }
+    } catch (error) { await failed(at ?? (steps.length ? "after: " + steps.at(-1).name : "start"),error); }
     for (const browser of browsers) await browser.close().catch(() => undefined);
     for (const terminal of [...terminals]) terminal.close();
     for (const pid of [t.server()?.identity?.pid ?? t.server()?.pid,t.owner()?.identity?.pid]) if (pid && alive(pid)) kill(pid);
     for (const {pid} of running(home)) kill(pid);
     for (const model of Object.values(models)) model.close();
+    // node-pty reads the last output of a window for a second.
+    if (windows) await Promise.race([Promise.all(closing).then(() => delay(1500)),delay(10000)]);
     for (let i = 0; i < 20; i++) try { rmSync(base,{recursive:true,force:true}); break; } catch { await delay(250); }
     const bad = steps.some(s => s.ok === false), done = steps.some(s => s.ok);
     const result = {id,title,system:process.platform,arch:process.arch,result:bad ? "failed" : done ? "passed" : "not tried",seconds:Math.round((Date.now() - began) / 1000),steps,notes};
@@ -212,10 +222,15 @@ function clean(home) {
     const env = {};
     for (const [name,value] of Object.entries(process.env)) if (!/^(ANTHROPIC|CLAUDE|CCR|CODEX|OPENAI|GEMINI|GOOGLE|GITHUB|GH|ACTIONS|RUNNER|CCC|DAILY|AI_AGENT|npm|NODE_OPTIONS|INIT_CWD|XDG|CI$|TERM$|SUDO|SSH|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA|SSL_CERT)/i.test(name)) env[name] = value;
     const path = Object.keys(env).find(n => n.toUpperCase() === "PATH") ?? "PATH";
-    env[path] = [windows ? prefix : join(prefix,"bin"),join(tools,"node_modules/.bin"),dirname(process.execPath),env[path]].join(delimiter);
-    Object.assign(env,{HOME:home,GIT_CONFIG_GLOBAL:join(home,".gitconfig"),LANG:"ko_KR.UTF-8",TZ:"Asia/Seoul",USER:process.env.USER ?? process.env.USERNAME ?? "day"});
+    // Git for Windows gives users its `cmd` folder only. The Unix programs beside it are there on machines of GitHub and in Git Bash.
+    const others = env[path].split(delimiter).filter(f => !windows || !/\\Git\\(?:usr|mingw64)\\/i.test(f + "\\"));
+    env[path] = [windows ? prefix : join(prefix,"bin"),join(tools,"node_modules/.bin"),dirname(process.execPath),...others].join(delimiter);
+    Object.assign(env,{...windows ? {} : {HOME:home},GIT_CONFIG_GLOBAL:join(home,".gitconfig"),LANG:"ko_KR.UTF-8",TZ:"Asia/Seoul",USER:process.env.USER ?? process.env.USERNAME ?? "day"});
     if (windows) {
-        Object.assign(env,{USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
+        // Windows has no HOME and no SHELL, only Git Bash has. The many modules of GitHub's machines would make every first PowerShell slow.
+        for (const name of Object.keys(env)) if (/^(?:HOME|SHELL|MSYS.*|MINGW.*|EXEPATH|PSModulePath)$/i.test(name)) delete env[name];
+        const drive = parse(home).root.slice(0,2);
+        Object.assign(env,{HOMEDRIVE:drive,HOMEPATH:home.slice(2),USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
         for (const folder of [env.APPDATA,env.LOCALAPPDATA]) mkdirSync(folder,{recursive:true});
     }
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김하루\n\temail = day@example.com\n");

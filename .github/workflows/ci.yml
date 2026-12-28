@@ -1,4 +1,4 @@
-# Replaces .github/workflows/ci.yml on a throwaway branch claude/try-daily-<topic> only. Put the wanted tasks into IDS and the wanted systems into os.
+# Throwaway: tries everyday tasks on the real systems. The pictures also go into the log.
 name: CI
 on:
   push:
@@ -13,9 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -36,6 +36,17 @@ jobs:
           npx playwright-core install chromium
           node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
       - run: node scripts/daily/run.mjs $IDS
+      - name: Pictures
+        if: always()
+        run: |
+          node -e '
+          const fs = require("fs"), dir = "results/daily/pictures";
+          for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+            const text = fs.readFileSync(dir + "/" + f).toString("base64");
+            console.log("@@PIC " + f);
+            for (let i = 0; i < text.length; i += 8000) console.log("@@" + text.slice(i,i + 8000));
+            console.log("@@END");
+          }'
       - if: always()
         uses: actions/upload-artifact@v5
         with:
