@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { containerFitness, type ContainerFacts, type FolderFact } from "../../container/domain/container-fitness.js";
+
+const folder: FolderFact = { place: "/home/ccc/.claude", source: "ours", writable: true, readOnlyExpected: false, current: "yes" };
+const good: ContainerFacts = {
+    ours: true, running: false, shape: 1, sameUser: true, privileged: false, foreignDevices: [],
+    engineSocket: false, engineSocketAllowed: false, folders: [folder],
+};
+const fitness = (facts: Partial<ContainerFacts>, lowest = 1) => containerFitness({ ...good, ...facts }, lowest);
+const at = (change: Partial<FolderFact>) => ({ folders: [folder, { ...folder, place: "/p", ...change }] });
+
+describe("whether an existing container is used", () => {
+    it.each<[string, Partial<ContainerFacts>]>([
+        ["it has everything", {}],
+        ["it runs and has everything", { running: true }],
+        ["it lacks folders that a new one would get", { folders: [] }],
+        ["it may use the engine, as the user allowed", { engineSocket: true, engineSocketAllowed: true }],
+        ["its folder was replaced while it stood still, because a start binds the new one", at({ current: "replaced" })],
+        ["nobody can compare a folder while it stands still", at({ current: "unknown" })],
+    ])("uses it: %s", (_name, facts) => {
+        expect(fitness(facts)).toEqual({ kind: "use" });
+    });
+
+    it.each<[string, string, Partial<ContainerFacts>]>([
+        ["access", "may do everything", { privileged: true }],
+        ["access", "control the container engine", { engineSocket: true }],
+        ["access", "/dev/sda", { foreignDevices: ["/dev/sda"] }],
+        ["access", "at /p", at({ source: "foreign" })],
+        ["access", "write in /p", at({ readOnlyExpected: true })],
+        ["user", "another user ID", { sameUser: false }],
+        ["shape", "no longer works", { shape: undefined }],
+        ["shape", "no longer works", { shape: 0 }],
+        ["start", "no such mount", { startFailure: "no such mount" }],
+    ])("wants a new one because of %s: %s", (because, reason, facts) => {
+        for (const running of [false, true]) {
+            expect(fitness({ ...facts, running })).toEqual({ kind: "anew", because, reason: expect.stringContaining(reason) as string });
+        }
+    });
+
+    it("restarts one that runs with a folder that was replaced since", () => {
+        expect(fitness({ running: true, ...at({ current: "replaced" }) })).toEqual({ kind: "restart", reason: expect.stringContaining("/p") as string });
+    });
+
+    it.each<[string, Partial<ContainerFacts>]>([
+        ["somebody else's", { ours: false, privileged: true, shape: 0 }],
+        ["no answer whose it is", { ours: undefined }], ["no answer whether it runs", { running: undefined }],
+        ["no answer about its rights", { privileged: undefined }], ["no answer about its user", { sameUser: undefined }],
+        ["no list of folders", { folders: undefined }], ["no list of devices", { foreignDevices: undefined }],
+        ["a source that nobody could read", at({ source: "unknown" })],
+        ["a folder that nobody could compare while it runs", { running: true, ...at({ current: "unknown" }) }],
+    ])("changes nothing: %s", (_name, facts) => {
+        expect(fitness(facts).kind).toBe("leave");
+    });
+
+    it("takes a container without a number, as long as no version needs one", () => {
+        expect(fitness({ shape: undefined }, 0)).toEqual({ kind: "use" });
+    });
+});
