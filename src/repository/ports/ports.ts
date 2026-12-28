@@ -83,7 +83,7 @@ export interface Git {
 export interface Places {
     exists(path: string): boolean;
     /** Whether its drive does not answer. Then `exists` says nothing. */
-    isAway(path: string, identity?: FolderIdentity): boolean;
+    isAway(path: string): boolean;
     canonical(path: string): string;
     identity(path: string): FolderIdentity | undefined;
     /** Whether `path` lies below `folder`. Not true for the folder itself. */

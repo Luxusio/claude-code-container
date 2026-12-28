@@ -96,6 +96,25 @@ it("asks before the editor gives up the last copy of a file that was deleted on 
     sure = true;
     await open("b.txt");
     expect([shown(),panel.dirty!()]).toEqual(["b.txt",false]);
+    // Deleted since the editor looked last: with another file, and with another project.
+    sure = false;
+    disk.set("a.txt","one").delete("b.txt");
+    await open("a.txt");
+    expect([shown(),asked.length]).toEqual(["b.txt",3]);
+    disk.set("b.txt","two");
+    await open("a.txt");
+    disk.delete("a.txt");
+    panel.setScope({project:"q",checkout:"d"});
+    await rest();
+    expect(panel.dirty!()).toBe(true);
+    panel.setScope(at);
+    expect(shown()).toBe("a.txt");
+    disk.set("a.txt","one");
+    await rest();
+    panel.setScope({project:"q",checkout:"d"});
+    await rest();
+    panel.setScope(at);
+    expect([shown(),panel.dirty!()]).toEqual(["에디터",false]);
 });
 it("saves with a Korean layout that names the letter on the key", async () => {
     const press = (more: object) => Object.assign(new Event("keydown",{cancelable:true}),{ctrlKey:true,metaKey:false,shiftKey:false,isComposing:false,keyCode:0,getModifierState:() => false,...more});
