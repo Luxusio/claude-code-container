@@ -32,7 +32,7 @@ vi.mock("../utils.js", async original => ({
     collectForwardedEnv: () => ({ forwarded: f.forwarded, skippedDueToLimit: [], totalBytes: 0 }),
     writeOwnedEnvFile: (entries: Array<[string, string]>) => { if (f.envCreationFailure) throw new Error("environment creation denied"); f.envEntries = entries; return { path: "/fixture/exec.env", dispose: () => f.events.push("unlink") }; },
 }));
-vi.mock("../container-command.js", () => ({ runContainerCommand: f.command }));
+vi.mock("../container-command.js", async original => ({ ...await original<typeof import("../container-command.js")>(), runContainerCommand: f.command }));
 vi.mock("../docker.js", async original => ({
     withProjectContainerStateLockAsync: (await original<typeof import("../docker.js")>()).withProjectContainerStateLockAsync,
     ensureDockerRunning: vi.fn(), ensureCredentialHostDir: vi.fn(),
@@ -408,7 +408,7 @@ it.each([false, true])("native prepared command preserves literal arguments and 
     try {
         expect(await ports.launchCommand(prepared, { interactive: true, terminal })).toBe(17);
         expect(f.envEntries).toEqual(environment);
-        expect(f.command).toHaveBeenCalledExactlyOnceWith("podman", ["exec", "-w", "/project/repo-id", "--env-file", "/fixture/exec.env", ...(terminal ? ["-it", "-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor", "-e", "TERM_PROGRAM=vscode", "-e", "TERM_PROGRAM_VERSION=fixture-version", "-e", "COLORFGBG=15;0"] : []), f.finalId, ...argumentsToCommand], true, expect.objectContaining({invocation: expect.objectContaining({version: 1}), spawnSync: expect.any(Function)}));
+        expect(f.command).toHaveBeenCalledExactlyOnceWith("podman", ["exec", "-w", "/project/repo-id", "--env-file", "/fixture/exec.env", ...(terminal ? ["-it", "-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor", "-e", "TERM_PROGRAM=vscode", "-e", "TERM_PROGRAM_VERSION=fixture-version", "-e", "COLORFGBG=15;0"] : []), "-e", expect.stringMatching(/^CCC_TERMINAL_SESSION=[0-9a-f-]{36}$/), f.finalId, ...argumentsToCommand], true, expect.objectContaining({invocation: expect.objectContaining({version: 1}), spawnSync: expect.any(Function)}), ["exec", f.finalId, "/bin/sh", "-c", expect.any(String), "ccc", expect.stringMatching(/^[0-9a-f-]{36}$/)]);
         expect(f.events).not.toContain("unlink");
     } finally { ports.disposeCommand(prepared); }
     expect(f.events).toEqual(["unlink"]);

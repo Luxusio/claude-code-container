@@ -1,7 +1,7 @@
 // src/worktree.ts - Git worktree workspace management for ccc
 
 import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./git/adapters/settings.js";
-import { neverStarted, withoutCommandAddresses } from "./git/adapters/process.js";
+import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./git/adapters/process.js";
 import { metadataMounts, type LinkedCheckout } from "./workspace/domain/metadata-mounts.js";
 import { spawnSync as startProgram } from "child_process";
 import { createBrokenWorkspaceRepair } from "./workspace/application/repair-broken.js";
@@ -154,7 +154,8 @@ const spawnSync = ((command: string, args: string[], options: GitOptions = {}) =
     // This one writes settings, so it needs the real file.
     if (args[0] === "submodule") return start(withoutFilters(guarded, filters));
     // A command that is added from now on has no effect either.
-    return start({ ...guarded, ...viewOf({ directory, common }, cwd, own, refused) });
+    const view = { ...guarded, ...viewOf({ directory, common }, cwd, own, refused) };
+    return start(args[0] === "checkout" ? withSettings(view, [withoutSubmodules.split("=") as [string, string]]) : view);
 }) as typeof startProgram;
 
 /** The link itself, not what it leads to. A relative one leads to the same place in the copy. */

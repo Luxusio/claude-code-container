@@ -20,7 +20,7 @@ vi.mock("../../utils.js", async original => ({
     collectForwardedEnv: () => ({ forwarded: [], skippedDueToLimit: [], totalBytes: 0 }),
     writeOwnedEnvFile: () => ({ path: "/fixture/exec.env", dispose: () => f.events.push("unlink") }),
 }));
-vi.mock("../../container-command.js", () => ({ runContainerCommand: f.command }));
+vi.mock("../../container-command.js", async original => ({ ...await original<typeof import("../../container-command.js")>(), runContainerCommand: f.command }));
 vi.mock("../../docker.js", async original => ({
     withProjectContainerStateLockAsync: (await original<typeof import("../../docker.js")>()).withProjectContainerStateLockAsync,
     ensureDockerRunning: vi.fn(), ensureCredentialHostDir: vi.fn(),
