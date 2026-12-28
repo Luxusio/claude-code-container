@@ -3,21 +3,24 @@ import { readLiveMessages } from "@ccc/device-lab/providers/contracts/live-wire.
 import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { noted } from "../../failure/adapters/incidents.js";
-import type { LiveScreen } from "../domain/live.js";
+import { LIVE_WEB_VARIABLE } from "../../mcp/domain/live-web.js";
+import type { LiveScreen, NoScreens } from "../domain/live.js";
 import type { LiveLink, LiveSignals } from "../ports/live.js";
 
-const missing = 44, listTime = 30_000, listBytes = 1024 * 1024;
+const missing = 44, shared = 45, listTime = 30_000, listBytes = 1024 * 1024;
 /** What runs in the container writes this, so nothing about it is certain. */
 const screens = z.array(z.object({id:z.string().min(1).max(200),kind:z.string(),title:z.string(),address:z.string(),session:z.string()}));
 /** The same Node as the other tools of CCC there, and none of the settings of the project. */
 const program = `entry=/opt/ccc/dist/packages/device-lab/providers/live-entry.mjs
 [ -f "$entry" ] || exit ${missing}
-exec mise --no-config exec node@24 -- node "$entry" "$1"`;
+[ "$1" = list ] || exec mise --no-config exec node@24 -- node "$entry" "$1"
+mise --no-config exec node@24 -- node "$entry" list || exit
+tr '\\0' '\\n' < /proc/1/environ | grep -qx '${LIVE_WEB_VARIABLE}=1' || exit ${shared}`;
 const news = z.looseObject({type:z.string()});
 const start = ({invocation,containerId}: PreparedDocker, argument: string) => bindNativeRuntimeInvocation(invocation)
     .spawn(["exec","-i","-w","/",containerId,"/bin/sh","-c",program,"ccc-live",argument],{stdio:["pipe","pipe","pipe"]});
 
-export function listScreens(container: PreparedDocker): Promise<LiveScreen[] | "older"> {
+export function listScreens(container: PreparedDocker): Promise<LiveScreen[] | NoScreens> {
     return new Promise((done,failed) => {
         const child = start(container,"list"), text: Buffer[] = [];
         let size = 0, problem = "";
@@ -41,8 +44,11 @@ export function listScreens(container: PreparedDocker): Promise<LiveScreen[] | "
         child.on("close",code => {
             clearTimeout(timer);
             if (code === missing) return done("older");
-            if (code !== 0) return failed(new Error("The screens of a container could not be listed (" + code + "): " + problem));
-            try { done(screens.parse(JSON.parse(Buffer.concat(text).toString("utf8")))); } catch (error) { failed(error as Error); }
+            if (code !== 0 && code !== shared) return failed(new Error("The screens of a container could not be listed (" + code + "): " + problem));
+            try {
+                const found = screens.parse(JSON.parse(Buffer.concat(text).toString("utf8")));
+                done(code === shared && !found.length ? "shared" : found);
+            } catch (error) { failed(error as Error); }
         });
     });
 }
