@@ -82,7 +82,7 @@ import { isDeepStrictEqual } from "util";
 import { Worker } from "worker_threads";
 import { androidAvdHome, listOwnedAndroidAvdArtifactsAsync, ownedAndroidAvdName, removeOwnedAndroidAvdArtifactsAsync } from "@ccc/device-lab/providers/state/android-avd-storage.mjs";
 import { readAndroidAvdIdentityAsync } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
-import { forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/state/unfinished-creations.mjs";
+import { forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import { simulatorOfCreation, type CreationNote } from "@ccc/device-lab/providers/domain/lifecycle/unfinished-creation.mjs";
 import { androidCreationChoices } from "@ccc/device-lab/providers/backends/android-sdk-inventory.mjs";
 import { DEVICE_BROKER_PROTOCOL_VERSION, isCompatibleBrokerProtocol } from "@ccc/device-lab/providers/contracts/broker-protocol.mjs";

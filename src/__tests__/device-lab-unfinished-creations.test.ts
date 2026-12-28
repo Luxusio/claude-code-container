@@ -3,7 +3,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { creationNote, simulatorOfCreation, type CreationNote } from "@ccc/device-lab/providers/domain/lifecycle/unfinished-creation.mjs";
-import { forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/state/unfinished-creations.mjs";
+import { forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 
 let directory = "";
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "ccc-creations-")); });

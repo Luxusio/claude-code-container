@@ -1,4 +1,4 @@
-import type { CreationNote } from "../domain/lifecycle/unfinished-creation.mjs";
+import type { CreationNote } from "../../domain/lifecycle/unfinished-creation.mjs";
 export function noteCreation(directory: string, deviceId: string, made: CreationNote["made"]): void;
 export function settleCreations(options: {
     directory: string; deviceId: string; records: () => readonly unknown[];

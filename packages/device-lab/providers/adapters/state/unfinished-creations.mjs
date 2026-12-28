@@ -1,13 +1,13 @@
 import { randomUUID } from "crypto";
 import { readdirSync, rmSync } from "fs";
 import { join } from "path";
-import { creationIsRecorded, creationNote } from "../domain/lifecycle/unfinished-creation.mjs";
-import { writeJsonFileAtomically } from "./shared-mutation-lock.mjs";
-import { readDeviceLabStateFile } from "./state-file.mjs";
+import { creationIsRecorded, creationNote } from "../../domain/lifecycle/unfinished-creation.mjs";
+import { writeJsonFileAtomically } from "../../state/shared-mutation-lock.mjs";
+import { readDeviceLabStateFile } from "../../state/state-file.mjs";
 
 const SUFFIX = ".creating.json";
 
-/** @param {string} directory @param {string} deviceId @param {import("../domain/lifecycle/unfinished-creation.mjs").CreationNote["made"]} made */
+/** @param {string} directory @param {string} deviceId @param {import("../../domain/lifecycle/unfinished-creation.mjs").CreationNote["made"]} made */
 export function noteCreation(directory, deviceId, made) {
     writeJsonFileAtomically(join(directory, `${randomUUID()}${SUFFIX}`), { deviceId, made });
 }
@@ -31,7 +31,7 @@ function notes(directory) {
  * nobody holds that device: a creation holds it until its record is written, and a free one has ended.
  * @param {{directory: string, deviceId: string, records: () => readonly unknown[],
  *   whenFree: (deviceId: string, operation: () => Promise<void>) => Promise<void>,
- *   remove: (note: import("../domain/lifecycle/unfinished-creation.mjs").CreationNote, records: readonly unknown[]) => boolean | Promise<boolean>}} options
+ *   remove: (note: import("../../domain/lifecycle/unfinished-creation.mjs").CreationNote, records: readonly unknown[]) => boolean | Promise<boolean>}} options
  */
 export async function settleCreations({ directory, deviceId, records, whenFree, remove }) {
     for (const { file, note } of notes(directory)) {

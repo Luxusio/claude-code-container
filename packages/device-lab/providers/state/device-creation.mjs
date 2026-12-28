@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { join } from "path";
 import { ownerStateDir, readOwnerDevices, withOwnerDeviceOperation } from "./device-store.mjs";
-import { forgetRecordedCreations, noteCreation, settleCreations } from "./unfinished-creations.mjs";
+import { forgetRecordedCreations, noteCreation, settleCreations } from "../adapters/state/unfinished-creations.mjs";
 
 const creating = new AsyncLocalStorage();
 
