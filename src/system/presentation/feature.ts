@@ -57,7 +57,8 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
                 return {sessions:[]};
             });
             ended += sessions.filter(s => s.state === "exited").length;
-            return sessions.filter(s => s.state === "running").map(s => ({id:s.id,project:project.id,projectName:project.name,title:s.title}));
+            const names = listed.names(project.id);
+            return sessions.filter(s => s.state === "running").map(s => ({id:s.id,project:project.id,projectName:project.name,title:names.get(s.id) ?? s.title}));
         }));
         return known ? {live:lists.flat(),ended} : undefined;
     }

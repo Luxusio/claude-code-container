@@ -25,6 +25,8 @@ export async function agentCli(args: string[], entry: string) {
     const [action, target, ...rest] = args;
     const folder = realPath(process.cwd());
     if (action === "serve") {
+        const more = args.slice(1);
+        if (more.length) console.error("ccc agent serve has no options. Ignored: " + more.join(" "));
         const { serveUser } = await import("../../server/composition/user-server.js");
         return serveUser(entry, folder);
     }

@@ -480,7 +480,7 @@ ccc agent serve            # prints a private link, open it in Chrome
 
 **Anyone with this link can run commands with your OS account.** Keep it private. There is one server
 per user. Running the command in another folder adds that folder as a project. The link changes when the
-server restarts: open pages reconnect by themselves, and running the command again prints the present link.
+server restarts: open pages reconnect by themselves while its port is free, and running the command again prints the present link.
 
 | On the page | |
 | --- | --- |
