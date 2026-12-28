@@ -87,6 +87,7 @@ await task("A2","쓰는 중에 업데이트",async t => {
 
     /** Both sessions are the same processes, and both views show them. Ends at the talk. */
     const goOn = async () => {
+        assert.deepEqual(before.filter(([,pid]) => !alive(pid)),[],"the programs of the sessions run");
         assert.deepEqual(await pids(),before);
         await show(page,shell);
         const count = async () => Number(/n(\d+)\s*$/.exec(await t.screen(page))?.[1] ?? 0), from = await until(count,"the shell on the page",10000);

@@ -104,8 +104,10 @@ export async function task(id, title, run, options = {}) {
             console.log("page:\n" + hide(await page.evaluate(() => document.body.innerText.replace(/\n{2,}/g,"\n").slice(0,1500)).catch(String)));
         }
         for (const terminal of terminals) if (terminal.screen().trim()) console.log("terminal:\n" + hide(terminal.screen()));
-        const log = join(home,".ccc/server/server.log");
-        if (existsSync(log)) console.log("server log:\n" + hide(readFileSync(log,"utf8").slice(-3000)));
+        for (const name of ["server.log","pty/owner.log"]) {
+            const file = join(home,".ccc/server",name);
+            if (existsSync(file)) console.log(name + ":\n" + hide(readFileSync(file,"utf8").slice(-3000)));
+        }
     };
     const cleaning = [];
     const attempt = async (name, body) => {
@@ -206,7 +208,9 @@ export async function task(id, title, run, options = {}) {
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
             return {terminal,url,async stop() {
                 // The file is gone before the program is, and what still belongs to it would end with its window.
-                const {identity,pid:known} = json(join(more?.env?.HOME ?? home,".ccc/server/state/server.json")) ?? {}, pid = identity?.pid ?? known, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
+                const {identity,pid:known} = json(join(more?.env?.HOME ?? home,".ccc/server/state/server.json")) ?? {}, pid = identity?.pid ?? known, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends");
+                // The program around the server ends a moment later. Until the shell is back, closing the window would end the sessions with it.
+                await terminal.run("echo back"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
                 if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(faults(terminal.screen()))) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
