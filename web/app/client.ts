@@ -14,15 +14,23 @@ export async function openTabs() {
     const {held = []} = await navigator.locks.query();
     return held.flatMap(({name = ""}) => name.startsWith(prefix) ? [name.slice(prefix.length)] : []).slice(0,1000);
 }
-/** Terminals know a tab by this ID. It survives a reload, so the tab may go on typing. A duplicated tab gets another one. */
+/** Terminals know a tab by this ID. It survives a reload, so the tab may go on typing. A duplicated tab gets another one.
+ *  A new tab goes on as the one closed last, or its sessions would wait for a window that is gone. */
 export async function tabClient() {
     const name = "ccc-client";
-    let saved: string | null = null;
-    // The browser may refuse to keep anything. Then a reload is a new tab.
-    try { saved = sessionStorage.getItem(name); } catch { /* no storage */ }
-    if (saved && /^[a-f0-9-]{36}$/.test(saved) && await take(saved)) return saved;
-    const id = crypto.randomUUID();
-    try { sessionStorage.setItem(name,id); } catch { /* no storage */ }
-    void take(id);
-    return id;
+    const known = (storage: () => Storage) => {
+        // The browser may refuse to keep anything. Then a reload is a new tab.
+        try { const id = storage().getItem(name); return id && /^[a-f0-9-]{36}$/.test(id) ? id : undefined; } catch { return undefined; }
+    };
+    const keep = (id: string) => {
+        for (const storage of [() => sessionStorage,() => localStorage]) try { storage().setItem(name,id); } catch { /* no storage */ }
+    };
+    const own = known(() => sessionStorage), closed = known(() => localStorage);
+    let id = own && await take(own) ? own : undefined;
+    if (!id && closed && closed !== own && !(await openTabs()).includes(closed) && await take(closed)) id = closed;
+    if (!id) void take(id = crypto.randomUUID());
+    const mine = id;
+    keep(mine);
+    addEventListener("pagehide",() => keep(mine));
+    return mine;
 }

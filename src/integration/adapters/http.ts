@@ -164,7 +164,7 @@ export function httpClient(connection: Connection, api: string, headers: () => R
             if (error instanceof IntegrationError && !write) throw error;
             if (write && !late && !neverSent(error)) throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
             if (stopped()) throw stopped();
-            throw new IntegrationError("unreachable",timeout.aborted || (call.signal?.reason as Error | undefined)?.name === "TimeoutError" ? connection.name + "의 응답이 늦어 중단했습니다." : connection.name + "에 연결할 수 없습니다.");
+            throw new IntegrationError("unreachable",timeout.aborted || (call.signal?.reason as Error | undefined)?.name === "TimeoutError" ? connection.name + "의 응답이 늦어 중단했습니다." : connection.name + "에 연결할 수 없습니다. 연결의 주소와 네트워크를 확인하세요.");
         }
         const {status} = response;
         const next = status >= 300 && status < 400 && call.moved && !write ? within(response.headers.get("location"),url) : undefined;

@@ -76,7 +76,9 @@ async function makensis() {
     const unpacked = folder + ".part", archive = unpacked + ".zip";
     rmSync(unpacked,{recursive:true,force:true});
     mkdirSync(unpacked,{recursive:true});
-    writeFileSync(archive,await load(`https://downloads.sourceforge.net/project/nsis/NSIS%203/${nsis.version}/nsis-${nsis.version}.zip`,nsis.sum));
+    // SourceForge sends everybody to some mirror, and now and then to one that does not answer.
+    const address = `https://downloads.sourceforge.net/project/nsis/NSIS%203/${nsis.version}/nsis-${nsis.version}.zip`;
+    writeFileSync(archive,await load(address,nsis.sum).catch(() => load(address + "?use_mirror=netcologne",nsis.sum)).catch(() => load(address + "?use_mirror=psychz",nsis.sum)));
     execFileSync(tar,["-xf",archive,"-C",unpacked]);
     renameSync(join(unpacked,"nsis-" + nsis.version),folder);
     rmSync(unpacked,{recursive:true,force:true});
