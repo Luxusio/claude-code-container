@@ -1,6 +1,6 @@
 import { basename, dirname } from "node:path";
 import { makeFolder, namesIn } from "../adapters/files.js";
-import { sameDirectExistingObject } from "../adapters/file-identity.js";
+import { sameDirectExistingObject, sameSpelling } from "../adapters/file-identity.js";
 import { normalizeOwnerVerifiedWorktreeGitLink } from "../adapters/git-link-files.js";
 import { gitLinkKind, managementGitdirBackpointer } from "../adapters/git-links.js";
 import { belongsToBareRepository, hasGitMetadata, registeredWorktreePath } from "../adapters/git-queries.js";
@@ -27,11 +27,8 @@ const nestedWorkspaceRepair = createNestedWorkspaceRepair<WorkspaceRepairNativeA
     normalizeOwnerVerifiedWorktreeGitLink: (...args) => normalizeOwnerVerifiedWorktreeGitLink(...args),
     readDirectoryEntries: namesIn,
     createEmptyDirectory: makeFolder,
-    staleDestinationNameMatches: (recordedGitFile, expectedGitFile, destPath) => process.platform === "win32"
-                    ? basename(recordedGitFile).toLowerCase() === basename(expectedGitFile).toLowerCase()
-                        && basename(dirname(recordedGitFile)).toLowerCase() === basename(destPath).toLowerCase()
-                    : basename(recordedGitFile) === basename(expectedGitFile)
-                        && basename(dirname(recordedGitFile)) === basename(destPath),
+    staleDestinationNameMatches: (recordedGitFile, expectedGitFile, destPath) => sameSpelling(basename(recordedGitFile), basename(expectedGitFile))
+        && sameSpelling(basename(dirname(recordedGitFile)), basename(destPath)),
     noticePreservedRegistration: preserved => keepDisplacedRegistration(preserved.destination, preserved.registration),
 });
 

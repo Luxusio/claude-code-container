@@ -1,10 +1,10 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, captureFileIdentity,
     capturePathIdentity, type DirectoryIdentity, observedRealpath, pathExistsStrict, sameDirectExistingObject,
-    sameDirectoryIdentity, sameExistingObject, sameObservedPath, sameWindowsCanonicalObject,
+    sameDirectoryIdentity, sameCanonicalObject, sameExistingObject, sameObservedPath, sameSpelling,
 } from "./file-identity.js";
 import { listWorktrees } from "./git-queries.js";
 import {
@@ -133,13 +133,10 @@ export function isSourceWorktreeManagementRoot(
     const expected = join(commonGitDirectory, "worktrees");
     const resolvedCandidate = resolve(candidate);
     const resolvedExpected = resolve(expected);
-    const hasExpectedSpelling = process.platform === "win32"
-        ? resolvedCandidate.toLowerCase() === resolvedExpected.toLowerCase()
-        : resolvedCandidate === resolvedExpected;
-    if (!hasExpectedSpelling
-        && !sameWindowsCanonicalObject(candidate, expected)
+    if (!sameSpelling(resolvedCandidate, resolvedExpected)
+        && !sameCanonicalObject(candidate, expected)
         && !(basename(candidate) === "worktrees"
-            && sameWindowsCanonicalObject(dirname(candidate), commonGitDirectory))) return false;
+            && sameCanonicalObject(dirname(candidate), commonGitDirectory))) return false;
     if (pathExistsStrict(candidate)) {
         const candidateObserved = lstatSync(candidate);
         if (!candidateObserved.isDirectory() || candidateObserved.isSymbolicLink()) return false;
@@ -162,7 +159,7 @@ export function isLinkedWorktree(path: string): boolean {
 function separateGitDirectory(repositoryPath: string): string | null {
     const recorded = readFileSync(join(repositoryPath, ".git"), "utf-8").trim().match(/^gitdir:\s*(.+)$/)?.[1];
     const directory = recorded && resolve(repositoryPath, recorded);
-    return directory && existsSync(directory) ? realpathSync(directory) : null;
+    return directory && existsSync(directory) ? observedRealpath(directory) : null;
 }
 
 export function primarySourceRepositoryForWorktree(
@@ -197,7 +194,7 @@ export function primarySourceRepositoryForWorktree(
         const git = join(candidate, ".git");
         // Also a folder around a bare repository, whose `.git` file leads to it.
         const isSource = listed[0]?.bare && listed.some(({ path }) => sameObservedPath(path, candidate))
-            || pathExistsStrict(git) && lstatSync(git).isFile() && separateGitDirectory(candidate) === realpathSync(commonGitDirectory);
+            || pathExistsStrict(git) && lstatSync(git).isFile() && separateGitDirectory(candidate) === observedRealpath(commonGitDirectory);
         if (isSource && isValidWorktree(worktreePath, candidate)) return candidate;
     }
     return null;
