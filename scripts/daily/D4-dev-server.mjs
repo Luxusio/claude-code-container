@@ -152,8 +152,11 @@ await task("D4","개발 서버 보기",async t => {
         await canvas.waitFor({timeout:12000});
         await delay(2000);
         const box = await canvas.boundingBox(), scale = box.width / 1024;
-        await page.mouse.click(box.x + 96 * scale,box.y + 244 * scale);
-        await delay(500);
+        // Some versions of Chromium show a bar above the page, about its flags.
+        for (const height of [244,311]) {
+            await page.mouse.click(box.x + 96 * scale,box.y + height * scale);
+            await delay(500);
+        }
         await t.picture(page,"docker-4-app");
         await back(there.one);
         await until(async () => await said() === before + 1,"the press reaches the server");
