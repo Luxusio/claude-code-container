@@ -1,6 +1,6 @@
 // Runs the real helper with a real Docker engine. Without one, or without an image that has Perl, there is nothing to check.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachFolders, changeAttached, FolderInUseError, hasFolders } from "../container/adapters/attached-folders.js";
@@ -158,13 +158,21 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         const remote = vi.mocked(isContainerHostRemote).mockReturnValue(true), below = join(photos,"앨범 One".normalize("NFD")), run = vi.mocked(runtimeSpawnSync), ask = run.getMockImplementation()!;
         mkdirSync(below,{recursive:true});
         // The inode of another system.
-        let path = (name: string) => name;
-        run.mockImplementation((args,options) => ask(args.map(a => a.replace(/^0 \d+ \d+ ([^]*)$/,(_,name: string) => "0 1 1 " + path(name))),options));
+        let path = (name: string) => name, marks = true;
+        const asked: string[] = [];
+        run.mockImplementation((args,options) => ask(args.map(a => a.replace(/^(0|\.\S+) \d+ \d+ ([^]*)$/,(_,how: string,name: string) => {
+            asked.push(how[0]);
+            return (marks ? how : "0") + " 1 1 " + path(name);
+        })),options));
+        const attach = (target: string) => { asked.length = 0; attachFolders(id,[at(below,target)]); return asked.join(""); };
         try {
-            attachFolders(id,[at(below,"/project/album")]);
+            expect(attach("/project/album")).toBe("0");
+            // No name that is known here: a file in the folder decides.
             path = name => name.replaceAll("One","Two");
-            expect(() => { attachFolders(id,[at(below,"/project/album"),at(music,"/project/music")]); }).not.toThrow();
-            expect(() => { attachFolders(id,[at(below,"/project/second")]); }).toThrow("another folder is in its place");
+            expect(attach("/project/second")).toBe("0.");
+            expect(readdirSync(below)).toEqual([]);
+            marks = false;
+            expect(() => { attach("/project/third"); }).toThrow("another folder is in its place");
         } finally { run.mockImplementation(ask); remote.mockReset(); }
     });
     it("notices that another folder is at the path now, and attaches that one",() => {

@@ -1912,7 +1912,7 @@ function startProjectContainerLocked(
     let foldersLater = false;
     const attachAll = (id: string) => {
         const opened = allowedFolders(fullPath).flatMap((folder): AttachedFolder[] => {
-            if (isSameFolder(folder.path, fullPath)) return [{ host: folder.path, target: placeInContainer(folder.path), ...(folder.readonly ? { readonly: true } : {}) }];
+            if (isSameFolder(folder, fullPath)) return [{ host: folder.path, target: placeInContainer(folder.path), ...(folder.readonly ? { readonly: true } : {}) }];
             console.error(`[ccc] The folder ${folder.path} is not there now or leads to another one, so it is not connected to the container.`);
             return [];
         });

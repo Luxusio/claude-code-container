@@ -77,8 +77,8 @@ export function movedTo(folder: KnownFolder, places: readonly string[], observe:
     }
 }
 
-/** The connection leads to this folder now. Mutates the checkout. */
-function lead(checkout: Checkout, folder: Folder) {
+/** The connection leads to this folder now. Mutates the project and its checkout. */
+function lead(project: Project, checkout: Checkout, folder: Folder) {
     const isSame = checkout.path === folder.path
         ? checkoutState(checkout,() => folder.identity) === "ready"
         : sameFolder(checkout.identity,folder.identity);
@@ -86,6 +86,8 @@ function lead(checkout: Checkout, folder: Folder) {
     earlier.delete(folder.path);
     if (earlier.size) checkout.earlier = [...earlier];
     else delete checkout.earlier;
+    // The user trusted what was in the folder, and this is another one.
+    if (!isSame) delete project.trusted;
     checkout.path = folder.path;
     checkout.identity = folder.identity;
 }
@@ -94,7 +96,7 @@ function lead(checkout: Checkout, folder: Folder) {
 export function open(registry: Registry, folder: Folder, observe: Observe, id: () => string, now: number) {
     const known = recognise(registry,folder,observe);
     if (known) {
-        lead(known.checkout,folder);
+        lead(known.project,known.checkout,folder);
         known.project.archived = false;
         return known;
     }
@@ -119,7 +121,7 @@ export function connect(registry: Registry, projectId: string, folder: Folder, o
     const known = recognise(registry,folder,observe);
     if (known && known.project !== project) throw taken(known.project);
     if (known) {
-        lead(known.checkout,folder);
+        lead(known.project,known.checkout,folder);
         return known.checkout;
     }
     const checkout: Checkout = {id:id(),path:folder.path,identity:folder.identity};
@@ -133,7 +135,7 @@ export function relink(registry: Registry, projectId: string, checkoutId: string
     const known = recognise(registry,folder,observe);
     if (known && known.project !== project) throw taken(known.project);
     if (known && known.checkout !== checkout) throw new ProjectError("folder-connected","This folder is already connected to this project.");
-    lead(checkout,folder);
+    lead(project,checkout,folder);
     return checkout;
 }
 export function disconnect(registry: Registry, projectId: string, checkoutId: string) {

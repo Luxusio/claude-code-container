@@ -396,9 +396,8 @@ describe("parent ownership handshake", () => {
     it("needs no further file of its version once the guardian runs", () => {
         const read = (file: string) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
         const guardian = read("session-ownership-guardian.ts");
-        expect(guardian).not.toMatch(/\bimport\(/);
         // The late import of the roll-back finds what the clean-up has loaded.
-        expect(guardian).toContain('from "./session/composition/session-ownership.js"');
+        expect(guardian).toMatch(/message\.type === "ready"\) loadCleaning\(\)/);
         expect(read("session/composition/session-ownership.ts")).toContain('from "./session-claims.js"');
     });
 

@@ -611,7 +611,7 @@ process.on('message', async (message) => {
     });
 
     // The owned fake runtime uses a POSIX executable, like the existing shutdown cases.
-    it.skipIf(process.platform === "win32").each([false, true])("READY avoids held cleanup loading and terminal exit awaits it (loader rejects %s)", async rejectLoad => {
+    it.skipIf(process.platform === "win32").each([false, true])("READY does not wait for the cleanup to load, which begins right after it (loader rejects %s)", async rejectLoad => {
         const trace = join(root, "guardian-loads.jsonl");
         const held = join(root, "cleanup-held");
         const release = join(root, "cleanup-release");
@@ -662,10 +662,16 @@ export async function load(url, context, nextLoad) {
         child.send({ type: "init", binding: { lockFile: lock, projectPath: project }, receipt, runtimeInvocation });
         await eventually(() => owner.messages.some(message => (message as { type?: string }).type === "ready"),
             `native guardian READY while cleanup loader held: ${owner.output}`, 60000);
-        expect(existsSync(held)).toBe(false);
+        // Not only once it is needed: the files of this version can be gone then.
+        await eventually(() => existsSync(held), "cleanup loads before anybody needs it");
+        expect(child.exitCode).toBeNull();
+        expect(child.signalCode).toBeNull();
+        expect(stops()).toEqual([]);
+        expect(existsSync(lock)).toBe(true);
+        // Node waits for its loader here, so nothing else is answered until then.
+        writeFileSync(release, "release");
         const startupLoads = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line) as string);
         expect(startupLoads).toContain(pathToFileURL(join(distribution, "session/composition/session-ownership-native.js")).href);
-        expect(startupLoads.some(url => /session-cleanup|device-lab-admin|device-lab-broker/.test(url))).toBe(false);
         snapshot = withSharedMutationLock(guard, () => store.update(snapshot, {...snapshot.observation, registration: "ready"}));
         const publication = {generation: snapshot.observation.generation, sequence: 1, containerId: idA, cleanupEnabled: true};
         snapshot = withSharedMutationLock(guard, () => store.update(snapshot, {...snapshot.observation, pending: {...publication, kind: "update"}}));
@@ -674,14 +680,7 @@ export async function load(url, context, nextLoad) {
             && (message as {sequence?: number}).sequence === 1), "captured ID ACK", 5000);
         snapshot = withSharedMutationLock(guard, () => store.update(snapshot, {...snapshot.observation, pending: null, lastAcknowledged: publication}));
         child.disconnect();
-        await eventually(() => existsSync(held), "authorized cleanup reaches actual held module");
-        await new Promise(resolve => setTimeout(resolve, 100));
-        expect(child.exitCode).toBeNull();
-        expect(child.signalCode).toBeNull();
-        expect(stops()).toEqual([]);
-        expect(existsSync(lock)).toBe(true);
-        writeFileSync(release, "release");
-        await eventually(() => child.exitCode !== null || child.signalCode !== null, "deferred cleanup terminal exit");
+        await eventually(() => child.exitCode !== null || child.signalCode !== null, "terminal exit after cleanup");
         expect(child.signalCode).toBeNull();
         expect(child.exitCode).toBe(rejectLoad ? 1 : 0);
         expect(stops()).toEqual(rejectLoad ? [] : [["stop", idA]]);

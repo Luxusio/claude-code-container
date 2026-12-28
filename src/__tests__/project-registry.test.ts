@@ -73,6 +73,15 @@ it("keeps the earlier paths of a connected folder, and only while it is the same
     expect(projects.located([])[0].checkouts[0]).toMatchObject({id:checkout.id,earlier:[]});
 });
 
+it("does not trust another folder because the one before it was trusted", () => {
+    const projects = nativeProjects(), {project,checkout} = projects.open(folder("main"));
+    projects.trust(project.id,true);
+    projects.relink(project.id,checkout.id,folder("main"));
+    expect(projects.trusts(project.id)).toBe(true);
+    projects.relink(project.id,checkout.id,folder("another"));
+    expect(projects.trusts(project.id)).toBe(false);
+});
+
 it("ends the connection of a deleted folder only if it still leads there", () => {
     const projects = nativeProjects(), {project,checkout} = projects.open(folder("main"));
     const {id} = projects.connect(project.id,folder("one")).checkouts[1];
