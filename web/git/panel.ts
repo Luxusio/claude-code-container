@@ -12,6 +12,7 @@ import { Choices, type Choice } from "./choices";
 import { CommitBox } from "./commit";
 import { Compare } from "./compare";
 import { Detail } from "./detail";
+import { withoutLines } from "./diff";
 import { Drag } from "./drag";
 import { PluginActions } from "./plugin-actions";
 import { Folder, isCancelled, maybeDone, type Step } from "./folder";
@@ -315,8 +316,8 @@ class GitPanel implements Panel, Git {
             after:() => folder.poll(),
             failed:error => this.failed(error),
             async diff({id}) {
-                const {lines,binary} = await app.request<DiffResult>("gitDiff",{project,checkout,id});
-                return binary ? ["바이너리 파일"] : lines.slice(Math.max(0,lines.findIndex(line => line.startsWith("@@ "))));
+                const diff = await app.request<DiffResult>("gitDiff",{project,checkout,id}), without = diff.binary ? "바이너리 파일" : withoutLines(diff);
+                return without ? [without] : diff.lines.slice(diff.lines.findIndex(line => line.startsWith("@@ ")));
             },
         };
         const all = {...options,done:(outcome: Outcome) => {
@@ -424,6 +425,7 @@ class GitPanel implements Panel, Git {
             // As long as nobody could say whether a commit exists whose answer was lost, every look asks again.
             this.commit.recall().catch(() => undefined),
             !resumed.has("branches") && (moved || folder.missed) && folder.loadReferences(!moved),
+            !resumed.has("lines") && this.compare.again(),
             history.look(moved,resumed),
         ]);
     }

@@ -666,4 +666,59 @@ export const parts = {
         assert.equal(await box.isChecked(),false);
         assert.equal(await message.inputValue(),"새 일");
     },
+    async "a file without changed lines says why in words, and so do lines that differ only in their end"(t) {
+        await begin(t);
+        const file = t.page.getByText("a.txt",{exact:true}).first(), box = t.page.locator(".git-diff"), open = async (changed,more = {}) => {
+            await t.on("gitDiff",{answer:{...lines,lines:changed,...more}});
+            await file.click();
+            await t.settle();
+            return (await box.innerText()).replace(/\s+/g," ");
+        };
+        const head = "diff --git a/a.txt b/a.txt", said = async (changed,words,more) => {
+            const text = await open(changed,more);
+            assert.ok(text.includes(words),text);
+            assert.doesNotMatch(text,/diff --git|similarity|mode \d/);
+        };
+        await said([head,"similarity index 100%","rename from b.txt","rename to a.txt"],"내용은 그대로입니다");
+        await said([head,"old mode 100644","new mode 100755"],"모드 100644 → 100755 · 내용은 그대로입니다",{oldMode:"100644",newMode:"100755"});
+        await said([head,"new file mode 100644","index 000..e69"],"빈 파일");
+        await said([],"표시할 줄이 없습니다");
+        await said(["@@ -1,2 +1,2 @@","-one\r","-two\r","+one","+two"],"줄바꿈 CRLF → LF");
+        assert.doesNotMatch(await open(["@@ -1,2 +1,2 @@"," a\r","-one\r","+two\r"]),/CRLF/);
+        // Side by side the missing line end is all that differs, too.
+        await t.page.getByRole("button",{name:"나란히"}).click();
+        assert.match(await open(["@@ -1 +1 @@","-two","\\ No newline at end of file","+two"]),/줄 끝에 줄바꿈 없음/);
+    },
+    async "the lines of a file do not creep up when it is read again"(t) {
+        const {now} = await begin(t), long = first => ({...lines,lines:["@@ -1,400 +1,400 @@",...Array.from({length:400},(_,i) => " 줄 " + i),"+" + first]});
+        await t.on("gitDiff",{answer:long("1")});
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        await t.settle();
+        const code = t.page.locator(".git-code");
+        for (const seen of ["2","3"]) {
+            await t.on("gitDiff",{answer:long(seen)});
+            await now({one:status("one",{changes:[{...row("a.txt"),seen}]})});
+            const asked = (await t.calls("gitDiff")).length;
+            await t.tell("git.changed",{project});
+            await t.page.waitForFunction(n => globalThis.t.calls.filter(c => c.action === "gitDiff").length > n,asked,{timeout:8000});
+            await t.settle();
+        }
+        assert.equal(await code.evaluate(e => e.scrollTop),0);
+    },
+    async "a file that could not be read is read again as soon as the folder can be"(t) {
+        await begin(t);
+        await t.on("gitDiff",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        await t.page.getByText("읽지 못했습니다",{exact:true}).waitFor();
+        // The folder cannot be read either, and that takes the place of the first message.
+        const good = {answer:{unchanged:true}};
+        await t.on("gitStatus",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await t.tell("git.changed",{project});
+        await t.settle();
+        await t.on("gitDiff",{answer:lines});
+        await t.on("gitStatus",good);
+        await t.tell("git.changed",{project});
+        await t.page.locator(".git-code").getByText("two",{exact:true}).waitFor();
+        assert.equal(await t.page.locator(".git-notice").isVisible(),false);
+    },
 };
