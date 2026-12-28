@@ -1,4 +1,4 @@
-import { h, icon, iconButton } from "./dom";
+import { h, icon, iconButton, keepFocus } from "./dom";
 import "./activity.css";
 import type { App } from "./contract";
 import { homeOf, keyOf, placeOfCheckout } from "./family";
@@ -168,7 +168,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         // Until everything that belongs into the list is known, the rows would only move.
         const waits = store.listed() === "loading" || store.listed() === "read" && !talks.settled();
         if (waits) return tree.replaceChildren(skeleton("tree"));
-        const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
+        keepFocus(tree,search,() => { fill(query); });
+    }
+    function fill(query: string) {
         const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);
         // Whoever searches means everything.
         const elsewhere = query ? [] : store.home().elsewhere, seen = projects.filter(p => !p.archived && !elsewhere.includes(p.id));
@@ -197,7 +199,6 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const missing = talks.warning();
         if (missing) tree.append(h("p",{class:"empty"},missing));
         mark();
-        if (focused) tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }
     store.on(() => {
         draw();

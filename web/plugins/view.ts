@@ -193,6 +193,21 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         dim();
         root.replaceChildren(frame);
     }
+    /** The plugin as it was when this was opened, without what only tells how it goes. */
+    let version = "";
+    async function installed() {
+        const own = (await app.request<{plugins: {id: string}[]}>("pluginList")).plugins.find(p => p.id === plugin);
+        const {problem:_problem,output:_output,inUse:_inUse,...rest} = own as Record<string,unknown> ?? {};
+        return JSON.stringify(rest);
+    }
+    /** Opening starts the server of the plugin, and a failed start is a change of the plugin too. Opened again for that, it would use up
+     *  its attempts at once. So only another version, other settings or a switch count. */
+    async function renew() {
+        const now = await installed().catch(() => undefined);
+        if (now !== undefined && now === version) return;
+        version = now ?? "";
+        if (!disposed && visible) void load();
+    }
     async function load() {
         // Something changed during a request, so its answer may be old already.
         again = loading;
@@ -230,10 +245,12 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             stopEvents = undefined;
             if (!visible) return;
             stopEvents = app.onEvents(["plugin.state","plugin.changed"],(events,gap) => {
-                if (gap || events.some(e => e.type === "plugin.changed")) return void load();
+                if (gap) return void load();
+                if (events.some(e => e.type === "plugin.changed" && (e.data?.plugin === undefined || e.data.plugin === plugin))) void renew();
                 const uris = new Set(events.filter(e => e.data?.plugin === plugin).map(e => String(e.data?.uri)));
                 for (const uri of uris) if (current?.state.includes(uri)) tell("io.github.luxusio.ccc/notifications/state-changed",{uri});
             });
+            void installed().then(now => { version = now; },() => undefined);
             void load(); // Something may have changed while nobody looked.
         },
         setScope(next) {

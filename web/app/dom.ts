@@ -18,3 +18,13 @@ export function arrange(parent: Element, wanted: Element[]) {
     for (const [i,element] of wanted.entries()) if (parent.children[i] !== element) keepPut(parent,element,parent.children[i] ?? null);
 }
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+/** Draws a list anew and gives the focus back to the same thing in it, by its `data-key`. If that is gone, what took its place gets it, or `end`. */
+export function keepFocus(list: HTMLElement, end: HTMLElement | undefined, draw: () => void) {
+    const named = () => [...list.querySelectorAll<HTMLElement>("[data-key]")].filter(e => !(e as HTMLButtonElement).disabled), before = named(), at = before.findIndex(e => e === document.activeElement);
+    const {key = ""} = before[at]?.dataset ?? {}, kind = (e: HTMLElement) => e.dataset.key!.split(":")[0];
+    const following = before.slice(at + 1).filter(e => kind(e) === key.split(":")[0]).map(e => e.dataset.key), earlier = before.slice(0,Math.max(at,0)).filter(e => kind(e) === key.split(":")[0]).map(e => e.dataset.key).reverse();
+    draw();
+    if (at < 0) return;
+    const now = new Map(named().map(e => [e.dataset.key,e]));
+    ([key,...following,...earlier].map(k => now.get(k)).find(e => e !== undefined) ?? end)?.focus();
+}
