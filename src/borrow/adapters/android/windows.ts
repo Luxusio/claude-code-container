@@ -8,8 +8,10 @@ export interface Window extends Box { id: string; app: string; kind: string }
 export const askWindows = "dumpsys window windows; dumpsys window displays | grep mCurrentFocus=";
 /** What Android answers to that, the topmost window first. Undefined if it cannot be read for sure: an app may write what it wants into the title of its window. */
 export function readWindows(said: string): {all: Window[]; front?: Window} | undefined {
-    const all: Window[] = [], ids = new Set<string>();
-    for (const [,id,rest] of said.matchAll(/^ {0,4}Window #\d+ Window\{(\w+) [^\n]*\n([^]*?)(?=^ {0,4}Window #\d+ |^ {0,2}m\w+=|(?![^]))/gm)) {
+    const all: Window[] = [], ids = new Set<string>(), from = said.search(/^ {2}Window #/m), listed = from < 0 ? "" : said.slice(from), end = listed.search(/^ {0,2}(?!Window #)\S/m);
+    // After the list come windows that are about to go. As long as one of them is seen, nothing is sure. And no list goes on after its end: then something in it was written by an app.
+    if (end >= 0 && /^ *(?:Window #|isVisible=true)/m.test(listed.slice(end))) return undefined;
+    for (const [,id,rest] of (end < 0 ? listed : listed.slice(0,end)).matchAll(/^ {2}Window #\d+ Window\{(\w+) [^\n]*\n([^]*?)(?=^ {2}Window #|(?![^]))/gm)) {
         if (ids.has(id)) return undefined;
         ids.add(id);
         const one = (words: RegExp) => { const found = [...new Set([...rest.matchAll(words)].map(m => m[1]))]; return found.length === 1 ? found[0] : undefined; };
