@@ -170,17 +170,25 @@ describe.each(["one","several"])("a workspace folder that somebody deleted (%s)"
         if (state === "locked") git(repo,"worktree","lock",checkout);
         else if (state === "detached") { git(checkout,"checkout","--quiet","--detach"); git(checkout,"commit","--quiet","--allow-empty","-m","mine"); }
         const lost = commit(checkout);
-        rmSync(path,{recursive:true});
         // Made in a container, where the folder has another name.
-        if (state === "moved") writeFileSync(join(repo,".git","worktrees",readdirSync(join(repo,".git","worktrees"))[0],"gitdir"),"/project/elsewhere/.git\n");
+        const place = state === "moved" ? "/project/elsewhere" : checkout;
+        if (state === "moved") writeFileSync(join(repo,".git","worktrees",readdirSync(join(repo,".git","worktrees"))[0],"gitdir"),place + "/.git\n");
+        rmSync(path,{recursive:true});
+        // On a drive that is not connected now.
+        const other = join(folder,"drive"), away = join(folder,"away");
+        git(repo,"worktree","add","--quiet","--detach",other); git(other,"commit","--quiet","--allow-empty","-m","other");
+        const elsewhere = commit(other);
+        renameSync(other,away);
         const said = await refusal();
-        if (state !== "detached") expect(() => assertWorkspaceBranch(path,"topic",spawnSync,source)).toThrow(`git -C ${pasted(repo)} worktree prune`);
+        if (state !== "detached") expect(() => assertWorkspaceBranch(path,"topic",spawnSync,source)).toThrow(`git -C ${pasted(repo)} worktree remove --force -- ${pasted(place)}`);
         else { const keep = `branch <name> ${lost}`; expect(said).toContain(keep); git(repo,...keep.replace("<name>","rescued").split(" ")); }
         const commands = [...said.matchAll(/git -C \S+ (worktree .*)/g)].map(([,command]) => command);
-        expect(commands).toEqual([state === "locked" ? `worktree unlock -- ${pasted(checkout)}` : "worktree prune"]);
+        expect(commands).toEqual([state === "locked" ? `worktree unlock -- ${pasted(checkout)}` : `worktree remove --force -- ${pasted(place)}`]);
         for (const command of commands) git(repo,...command.split(" "));
         await open(source,"topic");
         expect(git(checkout,"symbolic-ref","--short","HEAD")).toBe("topic");
+        renameSync(away,other);
+        expect(commit(other)).toBe(elsewhere);
     });
 });
 

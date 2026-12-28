@@ -645,10 +645,10 @@ export function assertRemovableWorkspace(
  * the second — and said nothing at all about a listed repository that was stranded but not
  * locked.
  *
- * So: one line per repository, unlock before prune because prune alone will not clear a locked
- * one, and `-C` on every command because `git worktree unlock` is scoped to the repository
- * that recorded the registration — run in the wrong one of the listed repositories it exits
- * 128, and the sentence that just printed two repositories cannot say "there".
+ * So: a command for each folder that holds the branch, unlock before remove because Git keeps a
+ * locked one, never `prune`, which forgets folders this is not about, and the repository in
+ * every command because `git worktree unlock` is scoped to the repository that recorded the
+ * registration — run in the wrong one of the listed repositories it exits 128, and the sentence that just printed two repositories cannot say "there".
  */
 export function strandedBranchNotice(
     branch: string,

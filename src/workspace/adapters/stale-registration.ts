@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { commandsToFreeBranch, type UnreachableRegistration, type WorkspaceStrandedRegistration } from "../domain/removal-result.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, captureDirectoryIdentity, captureFileIdentity, type DirectoryIdentity,
     type FileIdentity, pathExistsStrict, sameObservedPath,
@@ -44,20 +45,18 @@ export type QuarantinedMissingWorktreeRegistration = {
  * `ccc rm -f` said "Workspace removed." and left exactly this, silently: the next
  * `ccc @<branch>` then died with `fatal: '<branch>' is already used by worktree at
  * '/project/…'`, whose only noun is a path on the other side of the container boundary and
- * which names no remedy. Three commands from ccc's own output, and `git worktree prune` in
- * the named repository is the whole fix.
+ * which names no remedy. `git worktree remove` for the named path is the whole fix. Not
+ * `git worktree prune`: it also forgets the working trees whose drive is not connected now and
+ * those made in a container, with every commit that only they have.
  *
  * Best effort by construction: this runs after a successful removal and must never turn one
  * into a failure, so every step that can throw is contained.
  */
-// `lockedPaths` because `git worktree unlock` takes the worktree PATH — measured, without
-// one it exits 129 with a usage line. Naming only the repository sent the most-stuck
+// `held` with the paths because `git worktree unlock` and `remove` take the worktree PATH —
+// measured, without one they exit 129 with a usage line. Naming only the repository sent the most-stuck
 // operator to a usage error, which is the same shape as sending them to a command that does
 // nothing; that was the defect the locked branch was added to avoid.
-export type StrandedBranchRegistration = {
-    repository: string;
-    lockedPaths: string[];
-};
+export type StrandedBranchRegistration = WorkspaceStrandedRegistration;
 
 export function strandedBranchRegistrations(
     sourcePath: string,
@@ -111,26 +110,18 @@ export function strandedBranchRegistrations(
             }
             // Every holder, with no policy applied. This advises; it displaces nothing. Both of
             // displacement's rules were wrong here and both went the same way — a locked
-            // entry is where the operator is MOST stuck, since `prune` will not clear it, and
+            // entry is where the operator is MOST stuck, since Git keeps it until it is unlocked, and
             // two holders means there is MORE to clean up, not less. Inheriting either made
             // `ccc rm -f` print "Workspace removed." and nothing else.
             const held = registrationsHoldingBranch(repository, branch);
             if (held.length === 0) continue;
-            // One line per REPOSITORY, because that is what the operator runs the command in.
-            // Locked if ANY of its holders is: prune clears the rest and stops at that one, so
-            // the remedy has to be the stronger of the two.
-            stranded.push({
-                repository,
-                lockedPaths: held.filter((entry) => entry.locked).map((entry) => entry.path),
-            });
+            stranded.push({ repository, held });
         } catch {
             // A repository we cannot inspect is one we cannot advise about.
         }
     }
     return stranded;
 }
-
-type UnreachableRegistration = { path: string; locked: boolean };
 
 /**
  * Every registration in `repositoryPath` that holds `branch` through a path nothing here can
@@ -166,13 +157,30 @@ function registrationsHoldingBranch(
     };
     return listed
         .filter((record) => record.branch === `refs/heads/${branch}` && !observable(record.path))
-        .map(({ path, locked }) => ({ path, locked: locked !== undefined }));
+        .map(({ path, locked }) => {
+            // Git doesn't remove a path that isn't a full one here, such as one of Windows seen from Linux.
+            const registration = isAbsolute(path) ? undefined : registrationRecording(repositoryPath, path);
+            return { path, locked: locked !== undefined, ...(registration === undefined ? {} : { registration }) };
+        });
+}
+
+/** Git's folder of the registration that records exactly this path. */
+function registrationRecording(repositoryPath: string, path: string): string | undefined {
+    const { status, stdout } = hostGit("git", ["rev-parse", "--git-common-dir"], { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
+    if (status !== 0) return undefined;
+    const root = join(resolve(repositoryPath, (stdout ?? "").trim()), "worktrees");
+    return readdirSync(root).map((name) => join(root, name)).find((entry) => {
+        try {
+            return readFileSync(join(entry, "gitdir"), "utf-8").trim() === `${path}/.git`;
+        } catch {
+            return false;
+        }
+    });
 }
 
 /** The commands that make Git forget the deleted folders in which it still has a branch checked out. */
 export function commandsToFree(repositoryPath: string, branch: string): string[] {
-    const held = registrationsHoldingBranch(repositoryPath, branch), git = `git -C ${pasteableArgument(repositoryPath)} worktree`;
-    return held.length === 0 ? [] : [...held.filter(({ locked }) => locked).map(({ path }) => `${git} unlock -- ${pasteableArgument(path)}`), `${git} prune`];
+    return commandsToFreeBranch({ repository: repositoryPath, held: registrationsHoldingBranch(repositoryPath, branch) }, pasteableArgument);
 }
 
 /**
@@ -232,7 +240,7 @@ export function captureMissingWorktreeRegistrationFence(
     if (records.length !== 1) {
         throw new Error(`Ambiguous stale worktree registration: ${worktreePath}`);
     }
-    const [{ head: expectedOid, branch: registeredBranch, locked }] = records;
+    const [{ path: registeredPath, head: expectedOid, branch: registeredBranch, locked }] = records;
     if (locked !== undefined) {
         throw new Error(`Stale worktree registration is locked: ${worktreePath}`
             + `\nIf the working tree that was there is gone for good, run: git -C ${pasteableArgument(repositoryPath)} worktree unlock -- ${pasteableArgument(worktreePath)}\nThen run this command again.`);
@@ -242,7 +250,7 @@ export function captureMissingWorktreeRegistrationFence(
         throw new Error(`Stale worktree registration belongs to another branch: ${worktreePath}`
             + `\nThe folder is gone, and it had ${had}.`
             + (registeredBranch || !expectedOid ? "" : ` To keep that commit: git -C ${pasteableArgument(repositoryPath)} branch <name> ${expectedOid}`)
-            + `\nTo let Git forget the folder: git -C ${pasteableArgument(repositoryPath)} worktree prune\nThen run this command again.`);
+            + `\nTo let Git forget the folder: git -C ${pasteableArgument(repositoryPath)} worktree remove --force -- ${pasteableArgument(registeredPath)}\nThen run this command again.`);
     }
     const branchHead = hostGit(
         "git",
