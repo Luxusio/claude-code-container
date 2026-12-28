@@ -364,14 +364,13 @@ class GitPanel implements Panel, Git {
     private async follow(before: Status | undefined, own: boolean) {
         const next = this.folder.status!;
         if (!next.running) this.message.idle();
-        this.compare.conflicts.keep(next.changes);
         this.changes.keep(next.changes);
         this.draw();
         this.history.graph.redraw();
-        await Promise.all([
-            this.compare.follow(before,next,own),
-            this.look(before?.refs !== next.refs),
-        ]);
+        const shown = this.compare.follow(before,next,own);
+        // After what is said about the shown file, whose edit is still there.
+        this.compare.conflicts.keep(next.changes);
+        await Promise.all([shown,this.look(before?.refs !== next.refs)]);
     }
     /** Reads what belongs to the state. `moved`: branches, tags or stashes are different. Otherwise only what is still missing. */
     private look(moved: boolean) {

@@ -2,6 +2,7 @@ import type { Ask } from "../../src/agent/application/asks.js";
 import { createDrafts } from "../app/drafts";
 import { button, setButton } from "../ui/atoms/button";
 import { input } from "../ui/atoms/input";
+import { marked } from "../ui/atoms/marked";
 import { h } from "../ui/element";
 import { verbOf } from "./model";
 import { bare } from "../ui/atoms/bare";
@@ -14,7 +15,7 @@ const drafts = createDrafts<Map<string,Written>>({fresh:() => new Map(),written:
 /** The argument that says most comes first, the longest last. What a tool gets is shown as it is, because the user decides about exactly this. */
 function given(about: Record<string,string>) {
     const parts = Object.entries(about).filter(([name]) => name !== "description");
-    return parts.map(([name,value]) => h("div",{class:"talk-arg"},parts.length > 1 && h("small",{},name),h("pre",{},value)));
+    return parts.map(([name,value]) => h("div",{class:"talk-arg"},parts.length > 1 && h("small",{},name),h("pre",{},...marked(value))));
 }
 /** CCC asks this itself, so no terminal shows it. */
 function folderCard(ask: Ask, {decide}: Acts) {

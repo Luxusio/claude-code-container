@@ -1,3 +1,4 @@
+import { rowLimit } from "../../src/git/domain/limits";
 import type { Row } from "../../src/git/domain/model";
 import { button, h, icon, iconButton, setButton, setTip } from "../ui";
 import type { Git } from "./git";
@@ -7,7 +8,7 @@ import { VirtualList } from "./list";
 import { pathText, split } from "./words";
 
 type Part = "conflict" | "unstaged" | "staged";
-type Item = {part: Part; title: string; count: number; open: boolean; act?: {label: string; rows: Row[]}} | Line<Row> & {part: Part};
+type Item = {part: Part; title: string; count: number; open: boolean; act?: {label: string; run(): unknown}} | Line<Row> & {part: Part};
 /** What is not staged comes first, as the user works from there to the commit below. */
 const parts: [Part,string][] = [["conflict","충돌"],["unstaged","스테이징 안 됨"],["staged","스테이징됨"]];
 const partOf = ({layer}: Row): Part => layer === "untracked" ? "unstaged" : layer;
@@ -86,7 +87,7 @@ export class Changes {
             const rows = all.filter(r => partOf(r) === part).sort(byPath), chosen = rows.filter(r => this.picked.has(r.id));
             if (part === "conflict" && !rows.length) return [];
             const label = (chosen.length ? `선택 ${chosen.length}개 ` : "모두 ") + (part === "staged" ? "해제" : "스테이징");
-            const act = part === "conflict" || !rows.length ? {} : {act:{label,rows:chosen.length ? chosen : rows}}, open = !this.closed.has(part);
+            const act = part === "conflict" || !rows.length ? {} : {act:{label,run:() => chosen.length ? this.stage(chosen) : this.stageAll(r => partOf(r) === part)}}, open = !this.closed.has(part);
             const lines: Line<Row>[] = !open ? [] : this.folders ? tree(rows,path => this.closed.has(part + ":" + path)) : rows.map(row => ({row,depth:0}));
             return [{part,title,count:rows.length,open,...act},...lines.map(line => ({part,...line}))];
         });
@@ -110,9 +111,9 @@ export class Changes {
         line.className = "git-group";
         line.append(h("span",{class:"name"},`${item.title} ${item.count}`));
         if (item.act) {
-            const {label,rows} = item.act, all = button(label,event => {
+            const {label,run} = item.act, all = button(label,event => {
                 event.stopPropagation();
-                return this.stage(rows);
+                return run();
             },{blocked:this.git.folder.blocked});
             all.classList.add(item.part === "staged" ? "git-unstage" : "git-stage");
             line.append(all);
@@ -204,6 +205,17 @@ export class Changes {
         else return;
         event.preventDefault();
     }
+    /** All of these files, also those that the list has no room for: they move up as soon as the ones before them are done. */
+    private async stageAll(wanted: (row: Row) => boolean) {
+        const here = this.git.choices.now("folder"), done = new Set<string>();
+        for (let more = true; more;) {
+            const rows = this.git.folder.status?.changes.filter(r => wanted(r) && !done.has(r.id)) ?? [];
+            if (!rows.length || !await this.stage(rows) || !here()) return;
+            for (const {id} of rows) done.add(id);
+            more = (["staged","unstaged","untracked"] as const).some(layer => rows.filter(r => r.layer === layer).length >= rowLimit);
+        }
+    }
+    /** Whether it was done. */
     private async stage(rows: Row[]) {
         const usable = this.git.folder.locked() ? [] : rows.filter(r => r.layer !== "conflict"), here = this.git.choices.now("folder");
         // Of a file that is picked with both of its parts, the rest is staged too. Taking out the first part would change the second.
@@ -212,11 +224,13 @@ export class Changes {
             const some = usable.filter(r => kind === "unstage" ? r.layer === "staged" && !whole.has(r.path) : r.layer !== "staged");
             return some.length ? [{request:{kind,files:some.map(r => r.id)},seen:Object.fromEntries(some.map(r => [r.id,r.seen]))}] : [];
         });
-        if (steps.length && !await this.git.runAll(steps)) return;
+        if (steps.length && !await this.git.runAll(steps)) return false;
         // What is picked now belongs to another folder.
-        if (!here()) return;
-        this.picked.clear();
-        this.draw();
+        if (here()) {
+            this.picked.clear();
+            this.draw();
+        }
+        return steps.length > 0;
     }
     dispose() { this.list.dispose(); }
 }

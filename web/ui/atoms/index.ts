@@ -7,6 +7,7 @@ export { button, iconButton, setButton, type ButtonOptions, type ButtonState } f
 export { checkbox } from "./checkbox";
 export { choice, type ChoiceOption } from "./choice";
 export { icon } from "./icon";
+export { marked } from "./marked";
 export { input, textarea } from "./input";
 export { setTip } from "./tip";
 export { meter } from "./meter";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GraphRow, Outcome, Preview, Request, Status } from "../git/domain/model.js";
+import type { GraphRow, Outcome, Preview, References, Request, Status } from "../git/domain/model.js";
 import { labelsOf } from "../../web/git/labels.js";
 import { Undo, backOf } from "../../web/git/undo.js";
 import { Drag } from "../../web/git/drag.js";
@@ -104,6 +104,20 @@ describe("what takes an action back",() => {
         expect(undo.label).toBeUndefined();
         git.folder.checkout = "c";
         expect(undo.label).toContain("커밋 취소");
+    });
+    it("offers nothing about a stash or a branch that is not there any more",() => {
+        const {undo,git,act} = hands(), folder = git.folder as {refs?: Partial<References>};
+        const refs = (stash?: string, branch?: string) => { folder.refs = {stashes:stash ? [{sha:stash}] : [],branches:branch ? [{name:branch,ref:"refs/heads/" + branch}] : []} as never; };
+        undo.note("c",{kind:"stash",message:"m",untracked:true},git.folder.status,done("s"));
+        refs("s");
+        expect(undo.label).toContain("Stash");
+        refs("another");
+        expect([undo.label,undo.run()]).toEqual([undefined,undefined]);
+        act({kind:"branch-create",name:"n",from:"a"},"a","main");
+        refs(undefined,"n");
+        expect(undo.label).toContain("삭제");
+        refs();
+        expect(undo.label).toBeUndefined();
     });
     it("remembers nothing that stopped with a conflict",() => {
         const {undo,git} = hands();
