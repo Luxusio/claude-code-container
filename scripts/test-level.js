@@ -190,10 +190,19 @@ if (assertJsonIndex >= 0) {
     process.exit(result.status ?? 1);
 }
 
+const known = ["--node-test", "--compact", "--fail-on-skip", "--fail-on-coverage-gap", "--json-summary", "--json-summary-file",
+    "--summarize-json", "--assert-json", "--provider-concurrency", "--dry-run", "--quiet", "--platform-result"];
 const jsonSummaryFileValueIndex = jsonSummaryFileIndex >= 0 ? jsonSummaryFileIndex + 1 : -1;
 const summarizeJsonFileValueIndex = summarizeJsonIndex >= 0 ? summarizeJsonIndex + 1 : -1;
 const assertJsonFileValueIndex = assertJsonIndex >= 0 ? assertJsonIndex + 1 : -1;
 const providerConcurrencyValueIndex = providerConcurrencyIndex >= 0 ? providerConcurrencyIndex + 1 : -1;
+const values = [jsonSummaryFileValueIndex, summarizeJsonFileValueIndex, assertJsonFileValueIndex, providerConcurrencyValueIndex];
+// Level 3 changes real devices: a misspelt --dry-run must not start it.
+const unknown = args.filter((arg, index) => arg.startsWith("-") && !known.includes(arg) && !values.includes(index));
+if (unknown.length) {
+    console.error(`Unknown option: ${unknown.join(", ")}\n${usage()}`);
+    process.exit(1);
+}
 const level = normalizeLevel(args.find((arg, index) => (
     !arg.startsWith("--")
     && index !== jsonSummaryFileValueIndex
