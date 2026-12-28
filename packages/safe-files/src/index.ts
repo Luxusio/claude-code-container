@@ -244,12 +244,22 @@ export function readFileNow(path: string, most: number, root?: string): Buffer {
     } finally { closeSync(fd); }
 }
 
+/** Whether its path leads to the held folder. The number of its names does not tell: macOS keeps it for a deleted folder. */
+function stillThere({at,path}: Held) {
+    try {
+        const {dev,ino} = lstatSync(path,{bigint:true});
+        return identity(at) === dev + ":" + ino;
+    } catch (error) {
+        if (["ENOENT","ENOTDIR"].includes(codeOf(error) ?? "")) return false;
+        throw error;
+    }
+}
 /** What lies in a held folder. */
 export function listIn(held: Held): Dirent[] {
     const found = readdirSync(held.at,{withFileTypes:true});
     held.verify();
-    // Linux shows a folder that was deleted meanwhile as an empty one.
-    if (!found.length && statSync(held.at).nlink === 0) throw gone(held.path);
+    // Linux and macOS show a folder that was deleted meanwhile as an empty one.
+    if (!found.length && !stillThere(held)) throw gone(held.path);
     return found;
 }
 export interface Found { path: string; kind: "file" | "folder" | "other" }
