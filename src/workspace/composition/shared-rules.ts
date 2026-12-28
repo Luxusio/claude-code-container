@@ -28,6 +28,7 @@ export function withSourceLocks<T>(sourcePath: string, work: () => Promise<T>): 
 }
 
 const list = (names: string[]) => names.length ? ` (${names.slice(0,5).map(terminalSafeLiteral).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""})` : "";
+const anyway = " Or delete it anyway with -f.";
 /** Everything that keeps one working tree. */
 async function refusals(path: string, except: string[]): Promise<string[]> {
     const links = readLink(path);
@@ -35,8 +36,9 @@ async function refusals(path: string, except: string[]): Promise<string[]> {
     const {facts,rest} = await heldWork(nativeGit,path,links,{except});
     const found = workObjections(facts).map(objection => {
         const names = {"submodule-work":facts.submoduleWork,"used-elsewhere":facts.users,"not-readable":facts.unreadable,nested:facts.nested,dirty:rest.hidden}[objection.code] ?? [];
+        const own = objection.code === "dirty" || objection.code === "submodule-work";
         // Git keeps a locked worktree even then.
-        return objection.message + list(names) + (objection.code === "locked" ? "" : " Or use -f to delete it.");
+        return objection.message + list(names) + (objection.code === "locked" ? "" : own ? " Commit them first, or use -f to delete them." : anyway);
     });
     if (rest.lost.length) found.push("It holds commits that exist nowhere else" + list(rest.lost) + ". Push them, or use -f to delete them.");
     if (rest.ignored.length) found.push("It contains ignored files" + list(rest.ignored) + ". Copy what you want to keep, then use -f to delete it.");
@@ -51,7 +53,7 @@ export async function workInWorkspace(sourcePath: string, workspacePath: string,
         const sessions = sessionsIn(workspacePath);
         if (sessions.length) found.push("workspace: Sessions of CCC still work here" + list(sessions) + ". End them first, or use -f to delete it.");
     } catch (error) {
-        found.push("workspace: CCC cannot tell whether one of its sessions works here: " + (error as Error).message + " Or use -f to delete it.");
+        found.push("workspace: CCC cannot tell whether one of its sessions works here: " + (error as Error).message + anyway);
     }
     // A submodule with a Git directory of its own belongs to the tree around it. What leads nowhere is refused by the removal itself.
     const own = names.filter(name => ["worktree","broken"].includes(readLink(join(workspacePath,name)).kind));
@@ -61,7 +63,7 @@ export async function workInWorkspace(sourcePath: string, workspacePath: string,
             for (const reason of await refusals(join(workspacePath,name),below)) found.push((name || "workspace") + ": " + reason);
         } catch (error) {
             if (!(error instanceof RepositoryError)) throw error;
-            found.push((name || "workspace") + ": " + error.message + " Or use -f to delete it.");
+            found.push((name || "workspace") + ": " + error.message + anyway);
         }
     }
     // So that nobody uses -f in vain, or takes it for the way to delete these as well.

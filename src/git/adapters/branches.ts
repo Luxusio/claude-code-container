@@ -48,11 +48,22 @@ async function unwritten(repo: Repository, before: Snapshot, head: string) {
     const known = new Set(before.all.map(row => row.path)), fresh = new Set((await snapshot(repo)).all.map(row => row.path).filter(path => !known.has(path)));
     return fresh.size && before.head !== head ? (await files(repo,before.head,head)).map(target => target.path).filter(path => fresh.has(path)) : [];
 }
+/** Uncommitted files that `next` has in another version, for which Git refuses to switch. */
+async function overlapping(repo: Repository, before: Snapshot, next: string) {
+    const target = await commitOf(repo,next);
+    if (!before.head || !target) return [];
+    const other = new Set((await files(repo,before.head,target)).map(({path}) => path));
+    return [...new Set(before.all.flatMap(row => [row.path,...(row.from ? [row.from] : [])]).filter(path => other.has(path)))];
+}
 async function switchTo(repo: Context["repo"], ref: string, failure = "브랜치를 전환하지 못했습니다. "): Promise<Outcome> {
     const before = await snapshot(repo), written = await write(repo,["switch","--quiet","--no-guess","--no-overwrite-ignore",short(ref)],apart);
     // Of a branch that is another name, Git answers with the real one.
     const now = await symbolic(repo);
-    if (now !== ref && now !== await realBranch(repo,ref)) throw refused("switch-refused",failure + await aftermath(repo,before),written);
+    if (now !== ref && now !== await realBranch(repo,ref)) {
+        const left = await aftermath(repo,before), overlap = written.timedOut ? [] : await overlapping(repo,before,ref);
+        throw refused("switch-refused",failure + left
+            + (overlap.length ? " 커밋하지 않은 변경이 그 브랜치의 내용과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(overlap) : ""),written);
+    }
     const head = await headOf(repo), left = process.platform === "win32" ? await unwritten(repo,before,head) : [];
     return {state:"done",head,branch:short(ref),...(left.length ? {note:"다른 프로그램이 열고 있어 이전 브랜치의 내용으로 남은 파일이 있습니다. 그 프로그램에서 닫고 변경 목록에서 이 파일의 변경을 버리세요: " + names(left)} : {})};
 }
