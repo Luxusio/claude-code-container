@@ -41,21 +41,23 @@ const outputGone = "이 세션의 출력은 더 이상 남아 있지 않습니�
 /** How often a window asks for an input that another one may have left. */
 const askEvery = 4000;
 /** A program chose the text of the link, so the user sees where it leads. xterm would ask in English, and its way to open a page fails in the desktop app. */
-async function openLink(address: string) {
+async function openLink(address: string, signal: AbortSignal) {
     const {href} = new URL(address);
-    if (await ask({title:"링크를 열까요?",text:"터미널의 프로그램이 표시한 주소입니다.\n" + href,action:"열기"})) window.open(href,"_blank","noopener,noreferrer");
+    if (await ask({title:"링크를 열까요?",text:"터미널의 프로그램이 표시한 주소입니다.\n" + href,action:"열기",signal})) window.open(href,"_blank","noopener,noreferrer");
 }
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
 
 /** One terminal on screen. It can be hidden, moved and removed without touching the process. */
 export function openTerminal(target: TerminalTarget, ports: TerminalPorts, interactive: boolean) {
     const root = h("div",{class:"term-screen",hidden:true});
+    /** Ends when the terminal is hidden, and its question with it. */
+    let looking = new AbortController();
     const term = new Terminal({allowProposedApi:true,disableStdin:true,scrollback:5000,convertEol:!interactive,
         fontFamily:'"SFMono-Regular", Menlo, Consolas, "D2Coding", "Malgun Gothic", monospace',fontSize:13,lineHeight:1.2,
         // Programs choose their colors for a black or a white terminal. Text stays readable in both themes.
         theme:terminalTheme(),minimumContrastRatio:4.5,
         // xterm passes only http and https on.
-        linkHandler:{activate:(_event,address) => { void openLink(address); }}});
+        linkHandler:{activate:(_event,address) => { void openLink(address,looking.signal); }}});
     const offTheme = onTheme(() => {
         const next = terminalTheme();
         if (JSON.stringify(next) !== JSON.stringify(term.options.theme)) term.options.theme = next;
@@ -353,7 +355,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         onSent(listener: () => void) { sent.add(listener); return () => { sent.delete(listener); }; },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
-        setVisible(next: boolean) { visible = next; wake(); },
+        setVisible(next: boolean) {
+            if (!next) looking.abort();
+            else if (looking.signal.aborted) looking = new AbortController();
+            visible = next;
+            wake();
+        },
         wake,
         focus() { if (opened) term.focus(); },
         /** A line was begun here and not handed over. */
@@ -390,6 +397,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         disposed: () => disposed,
         dispose() {
             disposed = true;
+            looking.abort();
             clearTimeout(timer);
             cancelAnimationFrame(frame);
             abort?.abort();

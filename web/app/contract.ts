@@ -105,7 +105,7 @@ export interface App {
     failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string; why?: string; scope?: Scope}): void;
     say(text: string, kind?: "info" | "error"): void;
     /** False also if the question cannot be shown. The page says why. Never rejects. `signal` closes an open question, which then counts as declined. */
-    confirm(question: {title: string; text: string; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean>;
+    confirm(question: {title: string; text: string; action: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal}): Promise<boolean>;
 }
 export interface Panel {
     /** While hidden a panel must not draw, poll or keep a request open. */
