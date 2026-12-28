@@ -77,6 +77,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `plugins/secrets.json` | Secrets that the user entered for a plugin | Secret. [The plugin needs it at its next start](../integration/GUIDE__integrations.md) |
 | `plugins/state.json` | Installed versions, permissions, settings, last problem | No |
 | `git/points.json` | Commits and branches at a moment that the user marked, with the user's note | The note only |
+| `git-changes/` | Copy of the settings and the state of one run of Git that changes something, and the programs it needs, while it runs; what a stopped run left is brought back or removed by the next one | Values of the settings of the repository |
 | `git/trust.json` | Digests of Git commands that the user allowed | No |
 | `images/` | Images pasted into sessions on this computer | The image. [The CLI reads it from there](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `inbox/notices.json` | Open notices and answers that were not delivered | Text. [A question must survive a restart](../dashboard/GUIDE__screens-and-inbox.md) |

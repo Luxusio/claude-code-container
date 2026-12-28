@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { matchesPattern, scanVersionFiles, extractVersionHints, detectMiseTools, formatMiseConfig } from '../scanner.js'
+import { allowedVersion } from '../tooling/domain/version-files.js'
 import { mkdirSync, writeFileSync, rmSync, mkdtempSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -75,11 +76,57 @@ describe('extractVersionHints', () => {
 })
 
 describe('detectMiseTools', () => {
-  const detect = (files: Record<string, string>) => Object.fromEntries(detectMiseTools(new Map(Object.entries(files))))
+  const detect = (files: Record<string, string>) => Object.fromEntries(detectMiseTools(new Map(Object.entries(files))).tools)
 
   it('uses named versions before the defaults', () => {
     expect(detect({ 'package.json': '{"engines":{"node":"^18 || ^20"}}', 'go.mod': 'module x', 'Cargo.toml': 'rust-version = "1.75"' }))
       .toEqual({ node: '18', rust: '1.75', go: '1.23' })
+  })
+
+  it('takes the file nearest to the top, then the one that is there for the version', () => {
+    expect(detect({ 'api/.nvmrc': 'lts/*', 'examples/package.json': '{"engines":{"node":"14"}}', 'package.json': '{"engines":{"node":">=20"}}', '.nvmrc': '22' }))
+      .toEqual({ node: '22' })
+    expect(detect({ 'api\\.nvmrc': '14', 'package.json': '{"engines":{"node":">=20"}}' })).toEqual({ node: '20' })
+  })
+
+  it('goes on to the next file after a version that no other computer has', () => {
+    expect(detect({ '.python-version': 'myenv-3.9', 'pyproject.toml': '[project]\nrequires-python = ">=3.10"' })).toEqual({ python: '3.10' })
+    expect(detect({ '.python-version': 'pypy3.10-7.3.12' })).toEqual({ python: 'pypy3.10-7.3.12' })
+    expect(detect({ '.ruby-version': 'system', 'Gemfile': 'source "https://rubygems.org"\nruby "3.2.2"' })).toEqual({ ruby: '3.2.2' })
+  })
+
+  it.each([
+    ['package.json', '{"engines":{"node":"<23"}}', { node: '22' }],
+    ['package.json', '{"engines":{"node":">=18 <23"}}', { node: '18' }],
+    ['pyproject.toml', 'requires-python = "==3.11.*"', { python: '3.11' }],
+    ['pyproject.toml', 'requires-python = "~=3.11.0"', { python: '3.11' }],
+    ['pyproject.toml', '[tool.poetry.dependencies]\npython = "^3.9"', { python: '3.9' }],
+    ['pyproject.toml', 'requires-python = ">=3"', { python: '3.12' }],
+    ['setup.py', 'setup(name="a", python_requires=">=3.8, <3.12")', { python: '3.8' }],
+    ['setup.cfg', '[options]\npython_requires = <3.12\n', { python: '3.11' }],
+    ['Pipfile', '[requires]\npython_version = "3.10"', { python: '3.10' }],
+    ['pom.xml', '<properties><java.version>17</java.version></properties>', { java: 'temurin-17' }],
+    ['pom.xml', '<properties><maven.compiler.source>1.8</maven.compiler.source></properties>', { java: 'temurin-8' }],
+    ['pom.xml', '<release>${java.version}</release>', { java: 'temurin-21' }],
+    ['build.gradle', 'java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }', { java: 'temurin-17' }],
+    ['build.gradle', "sourceCompatibility = '11'", { java: 'temurin-11' }],
+    ['build.gradle', 'sourceCompatibility = JavaVersion.VERSION_1_8', { java: 'temurin-8' }],
+    ['build.gradle.kts', 'kotlin { jvmToolchain(17) }', { java: 'temurin-17' }],
+    ['Cargo.toml', '[package]\nedition = "2024"', { rust: 'stable' }],
+    ['Cargo.toml', '[package]\nedition = "2021"', { rust: '1.83' }],
+    ['.ruby-version', 'ruby-3.3.0', { ruby: '3.3.0' }],
+    ['.ruby-version', '3.3.0@web', { ruby: '3.3.0' }],
+    ['Gemfile', "ruby '~> 3.2'", { ruby: '3.2' }],
+  ])('reads %s with %s', (file, text, tools) => {
+    expect(detect({ [file]: text })).toEqual(tools)
+  })
+
+  it.each([
+    ['^18 || ^20', 1, '18'], ['*', 1, undefined], ['>18', 1, '19'], ['18 - 20', 1, '18'], ['18.x', 1, '18'], ['18.17.0', 1, '18.17.0'],
+    ['<23.0.0', 1, '22'], ['<=22.4', 1, '22.4'], ['>=18<21', 1, '18'], ['>=18 <18.5', 1, '18.4'], ['>=18.2.1 <18.5', 1, '18.2.1'],
+    ['>=18.0.0-rc.1', 1, '18'], ['>=3.8, !=3.9.1, <4', 2, '3.8'], ['>=3.0,<3.10', 2, '3.0'], ['~> 3.2', 2, '3.2'],
+  ] as const)('finds in the range %s (%i places) %s', (range, places, version) => {
+    expect(allowedVersion(range, places)).toBe(version)
   })
 
   it('uses the default version of a tool that only a project file shows', () => {
@@ -121,7 +168,13 @@ describe('detectMiseTools', () => {
 
 describe('formatMiseConfig', () => {
   it('writes one line per tool', () => {
-    expect(formatMiseConfig(new Map([['node', '20'], ['java', 'temurin-17']]))).toBe('[tools]\nnode = "20"\njava = "temurin-17"\n')
+    expect(formatMiseConfig({ tools: new Map([['node', '20'], ['java', 'temurin-17']]), assumed: new Set() })).toBe('[tools]\nnode = "20"\njava = "temurin-17"\n')
+  })
+
+  it('says which versions the project does not name', () => {
+    const detected = detectMiseTools(new Map([['package.json', '{}'], ['go.mod', 'go 1.22']]))
+    expect([...detected.assumed]).toEqual(['node'])
+    expect(formatMiseConfig(detected)).toMatch(/^\[tools\]\ngo = "1\.22"\nnode = "24" # .+\n$/)
   })
 })
 
@@ -161,7 +214,7 @@ describe('scanVersionFiles', () => {
     writeFileSync(join(testDir, 'subdir', 'go.mod'), 'module test\n\ngo 1.21')
     const results = scanVersionFiles(testDir)
     expect(results.has(join('subdir', 'go.mod'))).toBe(true)
-    expect(Object.fromEntries(detectMiseTools(results))).toEqual({ go: '1.21' })
+    expect(Object.fromEntries(detectMiseTools(results).tools)).toEqual({ go: '1.21' })
   })
 
   it('skips node_modules directory', () => {

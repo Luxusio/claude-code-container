@@ -21,7 +21,7 @@ export const EXCLUDE_ENV_KEYS = new Set([
     // Claude
     "CLAUDE_CONFIG_DIR",
     // CCC internal
-    "CCC_TOOL",
+    "CCC_TOOL", "CCC_CONTAINER_NAME",
     // Windows system (paths are meaningless inside Linux container)
     "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
     "ProgramFiles", "ProgramFiles(x86)", "ProgramData",
@@ -31,7 +31,23 @@ export const EXCLUDE_ENV_KEYS = new Set([
     "NUMBER_OF_PROCESSORS", "COMPUTERNAME",
     // Windows package managers (contain Windows paths like C:\Users\...\AppData)
     "PNPM_HOME", "NPM_CONFIG_PREFIX", "NPM_CONFIG_CACHE",
+    // Where this computer keeps settings, caches, tools and certificates. The container has its own.
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_BIN_HOME", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS",
+    "CODEX_HOME", "ZDOTDIR", "HISTFILE", "MANPATH", "INFOPATH",
+    "MISE_DATA_DIR", "MISE_CONFIG_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR", "MISE_GLOBAL_CONFIG_FILE", "ASDF_DIR", "ASDF_DATA_DIR",
+    "NODE_PATH", "NVM_DIR", "NVM_BIN", "NVM_INC", "FNM_DIR", "FNM_MULTISHELL_PATH", "VOLTA_HOME", "N_PREFIX", "BUN_INSTALL", "DENO_DIR", "DENO_INSTALL", "COREPACK_HOME",
+    "JAVA_HOME", "JDK_HOME", "JRE_HOME", "SDKMAN_DIR", "SDKMAN_CANDIDATES_DIR", "GRADLE_HOME", "GRADLE_USER_HOME", "M2_HOME", "MAVEN_HOME", "KOTLIN_HOME",
+    "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_NDK_HOME",
+    "PYTHONHOME", "PYTHONPATH", "PYTHONUSERBASE", "PYENV_ROOT", "VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_EXE", "CONDA_PYTHON_EXE", "POETRY_HOME", "PIPX_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR",
+    "GOROOT", "GOPATH", "GOBIN", "GOCACHE", "GOMODCACHE", "CARGO_HOME", "RUSTUP_HOME",
+    "GEM_HOME", "GEM_PATH", "RBENV_ROOT", "RVM_PATH", "COMPOSER_HOME",
+    "HOMEBREW_PREFIX", "HOMEBREW_CELLAR", "HOMEBREW_REPOSITORY",
+    "LD_LIBRARY_PATH", "LD_PRELOAD", "CHROME_BIN", "PUPPETEER_EXECUTABLE_PATH", "PLAYWRIGHT_BROWSERS_PATH",
+    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "AWS_CA_BUNDLE", "PIP_CERT",
 ]);
+
+// Options for programs. A path in them names a file of this computer, and the program would not start without it.
+const OPTION_KEYS = new Set(["NODE_OPTIONS", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "MAVEN_OPTS", "GRADLE_OPTS", "RUBYOPT", "PERL5OPT"]);
 
 const EXCLUDE_ENV_PREFIXES = [
     "__MISE_",
@@ -39,6 +55,7 @@ const EXCLUDE_ENV_PREFIXES = [
     "npm_config_",
     "npm_package_",
     "NPM_CONFIG_",
+    "DYLD_",
 ];
 
 export interface ForwardedEnvPlan {
@@ -53,6 +70,16 @@ export function isValidEnvKey(key: string): boolean {
 
 function isWindowsPathLike(value: string): boolean {
     return /^[A-Za-z]:[/\\]/.test(value) || /;[A-Za-z]:[/\\]/.test(value);
+}
+
+/** Inside the container there is no home folder of this computer, so such a path leads nowhere. */
+function isBelowHome(value: string, home: string | undefined): boolean {
+    const folder = home?.replace(/\/+$/, "");
+    return Boolean(folder?.startsWith("/")) && value.split(":").some(path => path === folder || path.startsWith(`${folder}/`));
+}
+
+function namesFile(options: string): boolean {
+    return /(?:^|[\s="',;]|:(?!\/\/))\//.test(options);
 }
 
 function shouldExcludeEnvKey(key: string, excludeUpper: Set<string>): boolean {
@@ -76,7 +103,8 @@ export function planForwardedEnvironment(
         if (value === undefined) continue;
         if (!isValidEnvKey(key)) continue;
         if (shouldExcludeEnvKey(key, excludeUpper)) continue;
-        if (isWindowsPathLike(value)) continue;
+        if (isWindowsPathLike(value) || isBelowHome(value, environment.HOME)) continue;
+        if (OPTION_KEYS.has(key) && namesFile(value)) continue;
 
         candidates.push({
             key,

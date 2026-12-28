@@ -81,5 +81,6 @@ export interface ContainerLaunchPlan {
     init: true;
     seccomp: "unconfined";
     capabilities: string[];
+    droppedCapabilities: string[];
     operations: ContainerLaunchOperation[];
 }

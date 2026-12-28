@@ -27,7 +27,7 @@ vi.mock("../../docker.js", () => ({
 }));
 vi.mock("../../utils.js", () => ({ getProjectId: (path: string) => { record("project", path); return "project"; }, CLI_VERSION: "1" }));
 vi.mock("../../home-layout.js", () => ({ locksDir: () => { record("locksDir"); return "/locks"; } }));
-vi.mock("../../session.js", () => ({ observeActiveSessionsForContainer: (...args: unknown[]) => { record("sessions", ...args); return []; },
+vi.mock("../../session.js", () => ({ getActiveSessionsForProjectFamily: () => [], observeActiveSessionsForContainer: (...args: unknown[]) => { record("sessions", ...args); return []; },
     getActiveSessionsForContainer: () => deny("pruning"), removeSessionLock: () => deny("remove claim") }));
 vi.mock("../../container-runtime.js", () => ({ getRuntimeInfo: () => { record("runtime"); return { runtime: "docker", version: native.fallbackVersion, flavor: "native" }; },
     runtimeCli: () => { record("cli"); return "docker"; } }));

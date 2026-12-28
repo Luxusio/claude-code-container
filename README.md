@@ -411,8 +411,9 @@ ccc runtime                # e.g. runtime=podman version=5.2.3 flavor=podman-roo
 
 - **Rootless Podman on Linux**: `--userns=keep-id` is added so host UID maps
   to the container `ccc` user. No manual UID remapping needed.
-- **SELinux**: bind mounts get the `:Z` relabel suffix when SELinux is
-  enforcing. Gate via `CCC_SELINUX_RELABEL=auto|force|off` (default `auto`).
+- **SELinux**: when it is enforcing, containers run with `--security-opt label=disable`.
+  CCC never changes the labels of your files. `CCC_SELINUX_RELABEL=auto|force|off`
+  (default `auto`) decides when.
 - **podman machine (macOS/Windows)**: treated like Docker Desktop —
   `host.docker.internal` rewriting and the localhost proxy both apply.
 - **Host daemon access** is off by default. Turn it on only for projects you trust: `ccc docker-access on` in the folder, or on the page **계정 및 설정 → 실행 환경 → 컨테이너에서 Docker 사용**. It applies to containers made after that. `CCC_DOCKER_SOCKET=1` turns it on for every folder. This grants control of the host daemon, and with it access to all your files. Containers made by older versions already have it, see [After updating from an older version](#after-updating-from-an-older-version).
@@ -568,7 +569,7 @@ Switch between different Claude and Codex accounts. Each profile has its own Cla
 ```bash
 ccc profile add work       # Create profile
 ccc profile list           # List profiles (always includes default)
-ccc profile rm work        # Remove profile (default cannot be removed)
+ccc profile rm work        # Remove profile, asks first unless --yes (default cannot be removed)
 
 CCC_PROFILE=work ccc       # Run with profile
 ```

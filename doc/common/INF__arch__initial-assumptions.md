@@ -16,8 +16,8 @@ verify_by: read src/index.ts entry point and trace the main flow
 3. **Runtime selection deterministic and cached** — `getRuntimeInfo()` resolves once per process in this order: `--runtime` flag, `CCC_RUNTIME` env, podman on PATH, docker on PATH.
    - verify_by: `grep -n 'resolveRuntime\|getRuntimeInfo' src/container-runtime.ts`
 
-4. **Podman rootless + SELinux handled automatically** — `--userns=keep-id` applied on rootless Podman; `:Z` appended to bind mounts when SELinux is enforcing (gated by `CCC_SELINUX_RELABEL`). Docker path is unchanged from before.
-   - verify_by: read `bindMountArgs`, `runtimeExtraRunArgs` in `src/container-runtime.ts`
+4. **Podman rootless + SELinux handled automatically** — `--userns=keep-id` applied on rootless Podman; `--security-opt label=disable` when SELinux is enforcing (gated by `CCC_SELINUX_RELABEL`). Docker path is unchanged from before.
+   - verify_by: read `selinuxRunArgs`, `runtimeExtraRunArgs` in `src/container-runtime.ts`
 
 5. **Session tracking via lock files** — `src/session.ts` manages `~/.ccc/locks/` lock files
    - verify_by: `grep -n 'lock' src/session.ts | head -10`

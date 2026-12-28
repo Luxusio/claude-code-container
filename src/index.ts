@@ -9,9 +9,10 @@ import { isNamedTool, namedProfile } from "./credentials/domain/session-account.
 import { spawnSync } from "child_process";
 import { linkedCodexPorts, preparedContainerPorts } from "./environment/composition/prepared-container.js";
 import { linkedCodexVariable, preparedContainerVariable } from "./environment/domain/environment.js";
-import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
+import { createContainerExec } from "./container/application/container-exec.js";
 import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
-import { createNativeContainerExecPorts, ensureContainerExecSetupAvailable, ensureContainerExecTools, containerExecReplacementBlockReason } from "./container/composition/container-exec.js";
+import { createNativeContainerExecPorts } from "./container/composition/container-exec.js";
+import { MANAGED_CONTAINER_NAME_PATTERN } from "./container/domain/managed-names.js";
 import { ensureDirs } from "./container/composition/host-directories.js";
 import type { ContainerExecOptions } from "./container/ports/container-exec.js";
 import { createWorkspaceOpen } from "./workspace/application/open.js";
@@ -22,7 +23,7 @@ import * as workspaceRemovalPresentation from "./workspace/presentation/workspac
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
 import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "fs";
-import { basename, dirname, join, relative, resolve } from "path";
+import { dirname, join, relative, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import {
     scanVersionFiles,
@@ -30,6 +31,7 @@ import {
     formatMiseConfig,
 } from "./scanner.js";
 import { isThere, writeMiseConfig } from "./tooling/adapters/mise-config.js";
+import { miseFile } from "./environment/adapters/mise.js";
 import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 
 import { hasAnyActiveSessionsExcept, retireClipboardServerFromPortFile } from "./clipboard-server.js";
@@ -39,54 +41,10 @@ import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters
 import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
 import { formatContainerStartupError } from "./container-restart-guidance.js";
 import { allowHostSocket, hostSocketAllowed, hostSocketAlways } from "./docker-access.js";
-import { maybeAttachCodexClipboardImage } from "./codex-clipboard-image.js";
 import { concerns, interrupted } from "./workspace/adapters/moves.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, workspaceCurrentBranch, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
-import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerConfirmedStopped, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer, getContainerStatus } from "./docker.js";
-import { ensureTools } from "./container-setup.js";
-import { createSessionLock, getActiveSessionsForContainer, getSessionLockClaimsForProjectFamily, recreateContainerWithoutInterruptingSessions, withContainerSetupLockAsync, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
-
-export const RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE = "Update available; deferred because the existing container is running. It will be applied after the container stops.";
-export const INITIALLY_RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE = "Update available; deferred because the container was running when this session started. Restart ccc after that session exits to upgrade.";
-export const CONTAINER_SETUP_RESTART_MESSAGE = "Container became unavailable during setup, restarting...";
-
-export function containerUpdateDeferredMessage(containerWasInitiallyRunning: boolean): string {
-    return containerWasInitiallyRunning
-        ? INITIALLY_RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE
-        : RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE;
-}
-
-export function ensureSetupContainerAvailable(
-    containerId: string,
-    restart: () => Promise<string> | string,
-    runningProbe: typeof isContainerRunning = isContainerRunning,
-    log: (message: string) => void = console.log,
-): Promise<string> {
-    return ensureContainerExecSetupAvailable(containerId, restart, { running: runningProbe, log });
-}
-
-type ContainerSetupLock = <T>(
-    containerPrefix: string,
-    operation: () => Promise<T> | T,
-) => Promise<T>;
-
-export async function withContainerSetupReadiness<T>(
-    containerPrefix: string,
-    operation: () => Promise<T> | T,
-    setupLock: ContainerSetupLock = withContainerSetupLockAsync,
-): Promise<T> {
-    return setupLock(containerPrefix, operation);
-}
-
-export function ensureToolsForSetupContainer(
-    containerId: string,
-    setupTool: ToolDefinition,
-    restart: () => Promise<string> | string,
-    runningProbe: typeof isContainerRunning = isContainerRunning,
-    installer: typeof ensureTools = ensureTools,
-): Promise<string> {
-    return ensureContainerExecTools(containerId, setupTool, restart, { running: runningProbe, install: installer, log: console.log });
-}
+import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
+import { getSessionLockClaimsForProjectFamily, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
 import {
     validateProfileName,
     listProfiles,
@@ -97,7 +55,8 @@ import {
     isBuiltinProfile,
     ensureProfile,
 } from "./profile.js";
-import { getToolByName, getAllTools, getDefaultTool, type ToolDefinition } from "./tool-registry.js";
+import { liveSessionsOfProfile } from "./profile-sessions.js";
+import { getToolByName, getAllTools, type ToolDefinition } from "./tool-registry.js";
 import { heldVariable, staysOpen } from "./terminal/domain/held.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
 import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
@@ -105,89 +64,8 @@ import { parseRuntimeOverride } from "./runtime/domain/container-runtime.js";
 import { devicesCliAsync } from "./device-lab-admin.js";
 import { labsCli } from "./lab-runner-admin.js";
 
-export function createWorktreeSessionLock(
-    projectId: string,
-    workspacePath: string,
-    profile?: string,
-    familyLock: typeof withProjectFamilyLifecycleLock = withProjectFamilyLifecycleLock,
-    workspaceGuard: typeof assertWorkspaceReady = assertWorkspaceReady,
-    lockCreator: typeof createSessionLock = createSessionLock,
-    sourcePath?: string,
-): string {
-    return familyLock(projectId, () => {
-        workspaceGuard(workspacePath, spawnSync, sourcePath, { allowTrackedGitlinks: true });
-        return lockCreator(projectId, profile);
-    });
-}
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-
-export function replaceStoppedContainerWithoutInterruptingSessions(
-    containerName: string,
-    containerPrefix: string,
-    currentLockFile: string,
-    expectedContainerId: string,
-    expectedImageId: string,
-    replace: (containerId: string) => void,
-    replacementGuard: typeof recreateContainerWithoutInterruptingSessions = recreateContainerWithoutInterruptingSessions,
-    statusProbe: typeof getContainerStatus = getContainerStatus,
-    containerWasInitiallyRunning = false,
-): boolean {
-    if (containerWasInitiallyRunning) return false;
-    let stoppedContainerId: string | null = null;
-    return replacementGuard(
-        containerPrefix,
-        currentLockFile,
-        () => replace(stoppedContainerId!),
-        () => {
-            const status = statusProbe(containerName);
-            if (
-                !status.exists
-                || status.running
-                || status.containerId !== expectedContainerId
-                || status.imageId !== expectedImageId
-            ) return false;
-            stoppedContainerId = status.containerId;
-            return true;
-        },
-    );
-}
-
-export function stoppedContainerReplacementBlockReason(
-    containerName: string,
-    containerPrefix: string,
-    currentLockFile: string,
-    stoppedProbe: typeof isContainerConfirmedStopped = isContainerConfirmedStopped,
-    sessionProbe: typeof getActiveSessionsForContainer = getActiveSessionsForContainer,
-    containerWasInitiallyRunning = false,
-): string | null {
-    // A later stopped observation must not let this invocation reverse the
-    // ownership decision it made after finding an already-running container.
-    // The next CCC invocation can recover it after taking a fresh baseline.
-    if (containerWasInitiallyRunning) {
-        return "the container was running when this session started";
-    }
-    if (!stoppedProbe(containerName)) {
-        return "the container is not confirmed stopped";
-    }
-    const currentLockName = basename(currentLockFile);
-    const otherClaims = sessionProbe(containerPrefix).filter((claim) => claim !== currentLockName);
-    return otherClaims.length > 0
-        ? `${otherClaims.length} live or indeterminate session lock claim(s) remain`
-        : null;
-}
-
-export function containerReplacementBlockReason(
-    containerName: string,
-    containerPrefix: string,
-    currentLockFile: string,
-    expectedContainerId: string,
-    sessionProbe: typeof getActiveSessionsForContainer = getActiveSessionsForContainer,
-    statusProbe: typeof getContainerStatus = getContainerStatus,
-): string | null {
-    return containerExecReplacementBlockReason(containerName, containerPrefix, currentLockFile, expectedContainerId, { claims: sessionProbe, status: statusProbe, lockName: basename });
-}
 
 
 // === Helpers ===
@@ -198,17 +76,15 @@ const DEFAULT_MISE_CONFIG_CONTENT = `[tools]
 
 // Write mise.toml from the versions the project files name. Their text never leaves this process.
 function runProjectToolDetection(miseConfigPath: string, scannedFiles: Map<string, string>): undefined {
-    const tools = detectMiseTools(scannedFiles);
-    console.log(`Found ${scannedFiles.size} version file(s), ${tools.size} tool(s).`);
-    if (tools.size > 0) writeMiseConfig(miseConfigPath, formatMiseConfig(tools));
+    const detected = detectMiseTools(scannedFiles);
+    const { tools, assumed } = detected;
+    console.error(`Found ${scannedFiles.size} version file(s), ${tools.size} tool(s).`);
+    if (tools.size > 0) writeMiseConfig(miseConfigPath, formatMiseConfig(detected));
+    if (assumed.size > 0) {
+        console.error(`No version found for ${[...assumed].join(", ")}. mise.toml has a common one; change it there if it does not fit: `
+            + [...assumed].map(tool => `${tool} ${tools.get(tool)}`).join(", "));
+    }
     return undefined;
-}
-
-export function resolveExecTools(
-    cmd: string[],
-    optionsTool?: ToolDefinition,
-): { setupTool: ToolDefinition; commandTool?: ToolDefinition } {
-    return resolveContainerExecTools(cmd, optionsTool, { tool: getToolByName, defaultTool: getDefaultTool });
 }
 
 /**
@@ -235,18 +111,11 @@ export function buildToolInvocation(tool: ToolDefinition, args: string[]): strin
     return [tool.binary, ...tool.defaultFlags, ...args];
 }
 
-export async function maybeAttachCodexClipboardImageForCommand(
-    projectPath: string,
-    cmd: string[],
-    commandTool?: ToolDefinition,
-    clipboard?: { url?: string; token?: string },
-    attachClipboardImage: typeof maybeAttachCodexClipboardImage = maybeAttachCodexClipboardImage,
-): Promise<string[]> {
-    return attachContainerExecClipboardImage(projectPath, cmd, commandTool, clipboard, attachClipboardImage);
-}
-
 const miseConfigSetup = createMiseConfigSetup({
-    configPath: (projectPath, kind) => join(projectPath, kind === "primary" ? "mise.toml" : ".mise.toml"),
+    configPath: projectPath => join(projectPath, "mise.toml"),
+    // A link counts too, wherever it leads.
+    hasConfig: projectPath => miseFile(projectPath) !== undefined || isThere(join(projectPath, ".mise.toml")),
+    canAsk: () => Boolean(process.stdin.isTTY),
     skipMarkerPath: projectPath => join(DATA_DIR, "mise-prompt-skipped", getProjectId(projectPath)),
     exists: isThere,
     scanVersionFiles,
@@ -255,6 +124,7 @@ const miseConfigSetup = createMiseConfigSetup({
             "Create mise.toml? (auto-detect tools) [Y/n]: ",
             true,
         );
+        // The end of the input is no answer.
         if (answer === "" || answer === "y" || answer === "yes") return "create";
         return answer === "n" || answer === "no" ? "remember-skip" : "skip-once";
     },
@@ -265,22 +135,23 @@ const miseConfigSetup = createMiseConfigSetup({
         writeFileSync(path, "");
         return undefined;
     },
+    // The output of the command that follows stays clean.
     report: event => {
         switch (event.kind) {
             case "missing-config":
-                console.log(`\nNo mise.toml found in project.`);
+                console.error(`\nNo mise.toml found in project.`);
                 break;
             case "scanning":
-                console.log("Scanning project files...");
+                console.error("Scanning project files...");
                 break;
             case "created":
-                console.log(`Created: ${event.path}`);
+                console.error(`Created: ${event.path}`);
                 break;
             case "skipping":
-                console.log("Skipping mise.toml creation.");
+                console.error("Skipping mise.toml creation.");
                 break;
             case "remembered":
-                console.log(`Remembered for this project. To ask again, delete: ${event.path}`);
+                console.error(`Remembered for this project. To ask again, delete: ${event.path}`);
                 break;
             case "preference-save-failed":
                 console.warn("Could not save mise prompt preference; you may be asked again next time.");
@@ -382,7 +253,8 @@ function showStatus(): void {
         ],
         { encoding: "utf-8" },
     );
-    const containers = (result.stdout ?? "").trim().split("\n").filter(Boolean);
+    const containers = (result.stdout ?? "").trim().split("\n")
+        .filter(line => MANAGED_CONTAINER_NAME_PATTERN.test(line.split("\t")[0]));
 
     console.log("\nContainers:");
     if (containers.length === 0) {
@@ -405,7 +277,7 @@ function showStatus(): void {
 
 // === Worktree Handlers ===
 
-function handleWorktreeList(cwd: string): void {
+function handleWorktreeList(cwd: string, profile?: string): void {
     const workspaces = listWorkspaces(cwd);
 
     if (workspaces.length === 0) {
@@ -417,7 +289,7 @@ function handleWorktreeList(cwd: string): void {
     console.log("\n=== Workspaces ===\n");
 
     for (const ws of workspaces) {
-        const containerName = getContainerName(ws.path);
+        const containerName = getContainerName(ws.path, profile);
         let status = "";
         try {
             if (isContainerRunning(containerName)) {
@@ -812,7 +684,7 @@ PROFILES (separate Claude and Codex logins; "default" is used without CCC_PROFIL
                                 Every CLI signs in on its own screen, once per profile
     ccc profile list            List all profiles
     ccc profile add <name>      Create profile
-    ccc profile rm <name>       Remove profile
+    ccc profile rm <name>       Remove profile with its sign-ins and conversations (--yes: do not ask)
 
 WORKTREES (multi-repo workspace):
     ccc @<branch>           Create worktree workspace + run default tool
@@ -967,14 +839,21 @@ export function informationalCommand(args: string[]): "help" | "version" | null 
 }
 
 const FORCE = ["-f", "--force"];
+const YES = ["--yes", "-y"];
 /** What a command that deletes or stops something does not know. Nothing happens then: `ccc rm feature` without the `@` means something else. */
 export function unknownArgument([command, ...rest]: string[]): string | undefined {
     const [sub, , ...further] = rest;
     if (command === "rm" || command === "stop") return rest.find(arg => !FORCE.includes(arg));
     if (command === "clean") return rest.find(arg => !["--volumes", "--all", "--dry-run", "--yes", "-y"].includes(arg));
-    if (command === "profile" && (sub === "rm" || sub === "add")) return further[0];
+    if (command === "profile" && sub === "add") return further[0];
+    if (command === "profile" && sub === "rm") return further.find(arg => !YES.includes(arg));
     return undefined;
 }
+
+/** These look after what is there already, with or without the profile that CCC_PROFILE names. */
+const NEEDS_NO_PROFILE = ["profile", "doctor", "status", "clean", "runtime", "docker-access"];
+/** For a branch without a workspace there is nothing that these could look at or stop. */
+const NEEDS_WORKSPACE = ["stop", "status", "doctor", "clean", "profile", "runtime"];
 
 // Move a pre-layout ~/.ccc into profiles/ and run/ (doc/common/REQ__ccc-home-layout.md).
 // Host-side only: inside a ccc container ~/.ccc holds container state, not the host layout.
@@ -1067,13 +946,15 @@ export async function main(): Promise<void> {
         process.exit(1);
     }
     const profile = normalizeProfile(requestedProfile);
-    if (profile !== undefined) {
+    const defaultIdx = cmdArgs.indexOf("--default");
+    const asksForDefault = defaultIdx !== -1 && defaultIdx < ownCommand;
+    if (profile !== undefined && !asksForDefault && !NEEDS_NO_PROFILE.includes(cmdArgs[0])) {
         if (!profileExists(profile)) {
             if (isBuiltinProfile(profile)) {
                 ensureProfile(profile);
                 console.log(`Auto-created built-in profile "${profile}".`);
             } else {
-                console.error(`Error: Profile "${profile}" does not exist. Create it with: ccc profile add ${profile}`);
+                console.error(`Error: Profile "${profile}" does not exist. Create it with: ccc profile add ${profile}\nOr unset CCC_PROFILE to use the default account.`);
                 process.exit(1);
             }
 
@@ -1081,8 +962,7 @@ export async function main(): Promise<void> {
     }
 
     // Handle --default flag
-    const defaultIdx = cmdArgs.indexOf("--default");
-    if (defaultIdx !== -1 && defaultIdx < ownCommand) {
+    if (asksForDefault) {
         const nextArg = cmdArgs[defaultIdx + 1];
         if (nextArg && !nextArg.startsWith("-")) {
             if (!getToolByName(nextArg)) {
@@ -1120,7 +1000,7 @@ export async function main(): Promise<void> {
         if (parsed) {
             if (parsed.branch === null) {
                 await settleWorkspace(cwd);
-                handleWorktreeList(cwd);
+                handleWorktreeList(cwd, profile);
                 return;
             }
 
@@ -1129,6 +1009,11 @@ export async function main(): Promise<void> {
                 const force = cmdArgs.includes("-f") || cmdArgs.includes("--force");
                 await handleWorktreeRemove(cwd, parsed.branch, force);
                 return;
+            }
+
+            if (NEEDS_WORKSPACE.includes(command) && !workspaceExists(cwd, parsed.branch)) {
+                console.error(`Error: There is no workspace @${terminalSafeLiteral(parsed.branch)}. Nothing was created. To see the workspaces: ccc @`);
+                process.exit(1);
             }
 
             // All other commands: prepare workspace, then fall through to standard switch
@@ -1192,7 +1077,7 @@ export async function main(): Promise<void> {
 
         case "doctor": {
             const { runDoctor } = await import("./doctor.js");
-            const healthy = runDoctor(cwd);
+            const healthy = runDoctor(cwd, profile);
             process.exit(healthy ? 0 : 1);
             break;
         }
@@ -1300,9 +1185,27 @@ export async function main(): Promise<void> {
                         process.exit(1);
                     }
                     checkForgettable();
+                    const refuseWhileInUse = () => {
+                        const sessions = liveSessionsOfProfile(name).length;
+                        if (sessions === 0) return;
+                        console.error(`Error: ${sessions} session(s) still use profile "${name}". Nothing was removed. Close them first.`);
+                        process.exit(1);
+                    };
+                    refuseWhileInUse();
+                    // Scripts have nobody who could answer.
+                    if (process.stdin.isTTY && profileExists(name) && !cmdArgs.some(arg => YES.includes(arg))) {
+                        console.log(`This deletes the sign-ins, settings and conversations of profile "${name}". They cannot be brought back.`);
+                        const answer = await prompt("Proceed? [y/N] ", true);
+                        if (answer !== "y" && answer !== "yes") {
+                            console.log("Nothing was removed.");
+                            break;
+                        }
+                        refuseWhileInUse();
+                    }
                     removeProfile(name);
                     forgetProfile(name);
                     console.log(`Profile "${name}" removed.`);
+                    console.log("To remove the stopped containers that it left: ccc clean");
                     break;
                 }
                 default:

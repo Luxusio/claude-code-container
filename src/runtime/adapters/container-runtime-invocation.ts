@@ -8,7 +8,7 @@ import { accessSync, chmodSync, constants, mkdtempSync, rmSync, statSync, writeF
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, posix, resolve, win32 } from "path";
 import { windowsProgramFolders } from "@ccc/device-lab/program-search.js";
-import type { RuntimeName } from "../domain/container-runtime.js";
+import { ContainerEngineUnavailableError, type RuntimeName } from "../domain/container-runtime.js";
 import {
     NATIVE_RUNTIME_SELECTOR_KEYS,
     type NativeRuntimeInvocation, type NativeRuntimeSelectors, type NativeRuntimeTransport,
@@ -281,6 +281,24 @@ function metadata(executable: string, args: string[], env: NodeJS.ProcessEnv, cw
     try { return JSON.parse(result.stdout); } catch { return captureFailed(); }
 }
 
+/** Podman answers this only if its service runs. On macOS and Windows that is a virtual machine, which somebody has to start. */
+function podmanInformation(executable: string, env: NodeJS.ProcessEnv, cwd: string, platform: NodeJS.Platform): unknown {
+    const result = spawnSync(executable, ["info", "--format", "json"], { env: { ...env }, cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+        timeout: 5000, killSignal: "SIGKILL", maxBuffer: METADATA_LIMIT, shell: false, windowsHide: true });
+    if (!result.error && result.status === 0) {
+        try { return JSON.parse(result.stdout); } catch { return captureFailed(); }
+    }
+    const late = (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+    const said = String(result.stderr ?? "").split("\n").map(line => line.replace(/[\x00-\x1f\x7f]/g, "").trim()).find(Boolean)?.slice(0, 300);
+    let docker = "";
+    try {
+        executableOnPath("docker", env, cwd, platform);
+        docker = " To use Docker instead: ccc --runtime docker, or CCC_RUNTIME=docker for every start.";
+    } catch { /* Only Podman is installed. */ }
+    throw new ContainerEngineUnavailableError(`Podman ${late ? "did not answer within 5 seconds" : "does not answer"}${said ? ` (${said})` : ""}. `
+        + (platform === "linux" ? "Check it with: podman info." : "Start its machine with: podman machine start.") + docker);
+}
+
 function metadataObject(value: unknown): Record<string, unknown> {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return captureFailed();
     return value as Record<string, unknown>;
@@ -364,7 +382,7 @@ export function captureNativeRuntimeInvocation(runtime: RuntimeName, options: Na
                 } };
             }
         } else {
-            const info = metadataObject(metadata(executable, ["info", "--format", "json"], env, cwd));
+            const info = metadataObject(podmanInformation(executable, env, cwd, platform));
             const host = metadataObject(info.host);
             if (typeof host.serviceIsRemote !== "boolean") return captureFailed();
             if (!host.serviceIsRemote) {
@@ -396,5 +414,8 @@ export function captureNativeRuntimeInvocation(runtime: RuntimeName, options: Na
             }
         }
         return validateNativeRuntimeInvocation({ version: 1, runtime, executable, transport, selectors });
-    } catch { return captureFailed(); }
+    } catch (error) {
+        if (error instanceof ContainerEngineUnavailableError) throw error;
+        return captureFailed();
+    }
 }

@@ -370,10 +370,10 @@ api._setRuntimeInvocationForTest(captured);
 process.env.CCC_NATIVE_FIXTURE_PHASE = 'clean-operation';
 process.env.CCC_CLEAN_MARKER = 'captured-a';
 const { cleanContainers } = await load('clean.js');
-const originalWrite = process.stdout.write, originalExit = process.exit, originalCwd = process.cwd();
+const originalWrite = process.stderr.write, originalExit = process.exit, originalCwd = process.cwd();
 const cleanExit = new Error('owned clean exit');
 let confirmed = false;
-process.stdout.write = function(value, ...args) {
+process.stderr.write = function(value, ...args) {
   if (String(value).includes('Proceed?') && !confirmed) {
     confirmed = true;
     late('clean-after-confirmation');
@@ -386,7 +386,7 @@ process.exit = code => { assert.equal(code, 0); throw cleanExit; };
 try {
   await assert.rejects(cleanContainers({all: true}), error => error === cleanExit);
 } finally {
-  process.stdout.write = originalWrite; process.exit = originalExit; process.chdir(originalCwd);
+  process.stderr.write = originalWrite; process.exit = originalExit; process.chdir(originalCwd);
 }
 assert(confirmed, 'Clean did not await the real confirmation prompt');
 assert.equal(readA().exists, false, 'Clean did not remove the captured A container');

@@ -165,7 +165,7 @@ Object.assign(ports, {
  }, initialize: noop}; },
  beginSessionStartupInHeldLifecycleLock: noop, recordSessionOwnStartInHeldLifecycleLock: noop,
  publishSessionReadyInHeldLifecycleLock: noop, setCleanupEnabled: noop, confirmOwnership: async () => {},
- configLock: operation => operation(), restoreConfig: noop, buildMcpConfig: async () => [],
+ configLock: operation => operation(), containerSetup: () => ({complete: true, finish: noop}), restoreConfig: noop, buildMcpConfig: async () => [],
  containerRunning: () => true, syncClipboard: noop, ensureSocketAccess: noop,
  attachClipboardImage: async (_path, args) => ({args}), startClipboardBridge: noop,
  observeCommandEnvironment: () => ({forwarded: [], skippedKeys: [], containerMarker: ['container', 'docker'], hostLangPresent: true}),
@@ -286,7 +286,7 @@ const ports = {
    },
    initialize(id) { if (id !== target) throw new Error('wrong initialized target'); throw startupFailure; }
  }),
- startContainer: unexpected,
+ containerSetup: unexpected,
  beginSessionStartupInHeldLifecycleLock() { cleanup.setSessionCleanupEnabled(false); },
  recordSessionOwnStartInHeldLifecycleLock(id) {
    cleanup.setSessionContainerId(id); permissions.push(true); cleanup.setSessionCleanupEnabled(true);

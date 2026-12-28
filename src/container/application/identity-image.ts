@@ -30,6 +30,7 @@ export function prepareIdentityImage(baseImageId: string, identity: ContainerIde
             ports.removeDerivedImage(name);
             throw new Error("Built container identity image failed UID/GID, HOME, sudo or named-user validation. Retry after correcting the base image.");
         }
+        ports.removeOutdatedImages(name, labels);
         return built;
     });
 }

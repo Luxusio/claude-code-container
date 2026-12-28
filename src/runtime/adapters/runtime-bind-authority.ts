@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from "fs";
+import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync } from "fs";
 import type { BigIntStats } from "fs";
 import { join, resolve } from "path";
 import { withSharedMutationLock, withSharedMutationLockAsync, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
@@ -149,6 +149,11 @@ function decodeHistory(text: string, root: Identity): History {
     return { version: 1, root: recordedRoot, coverage: input.coverage, authorities: Object.freeze(authorities), pending: input.pending };
 }
 
+function belongsToAnotherRoot(directoryPath: string, root: Identity): boolean {
+    try { decodeHistory(privateFile(join(directoryPath, HISTORY), HISTORY_LIMIT).text, root); return false; }
+    catch (error) { return error !== null && typeof error === "object" && failureReasons.get(error) === "history-root-changed"; }
+}
+
 function held(guard: RuntimeBindGuard): GuardState {
     const state = guards.get(guard);
     if (!state?.active) return refuse();
@@ -232,6 +237,12 @@ function enter(home: string | RuntimeBindHomePreparation, callback: (guard: Runt
             let missing = false;
             try { lstatSync(join(path, HISTORY)); }
             catch (error) { if (absent(error)) missing = true; else throw error; }
+            // The folder was copied to another computer or restored from a backup. What its record says may be true for containers of the
+            // old folder, so it stays beside the new one, and the new one does not claim to know every container.
+            if (!missing && belongsToAnotherRoot(path, root.identity)) {
+                renameSync(join(path, HISTORY), join(path, `${HISTORY}.of-earlier-folder-${Date.now()}`));
+                missing = true;
+            }
             if (missing) {
                 publish(guard, { version: 1, root: root.identity, coverage: candidate && created ? "complete" : "incomplete", authorities: [], pending: null });
             }

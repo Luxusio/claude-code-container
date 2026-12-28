@@ -65,6 +65,7 @@ export type ContainerExecReport =
     | { kind: "cleanup-failed"; cause: unknown }
     | { kind: "mcp-forwarded"; names: string[] }
     | { kind: "environment-skipped" | "environment-multiline"; keys: string[] }
+    | { kind: "clipboard-unavailable"; cause: unknown }
     | { kind: "codex-preparation"; result: ContainerExecCodexPreparation };
 export interface ContainerWorkspacePorts {
     ensureRuntime(): void;
@@ -121,11 +122,10 @@ export interface ContainerLifecyclePorts {
     lockName(path: string): string;
     /** Answers the port of the device broker for this session, unless it is the one that every container knows. */
     prepareDeviceBroker(path: string, profile?: string): Promise<number | undefined>;
-    prepareContainer(restriction?: { existingContainerId: string } | { joinedContainerId?: string }): { start: ContainerLifecyclePorts["startContainer"]; initialize(id: string): void };
+    prepareContainer(restriction?: { existingContainerId: string } | { joinedContainerId?: string }): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void };
     stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T>;
     lifecycleLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
     setupLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
-    startContainer(path: string, ensureDirectories: () => void, options: ContainerStartOptions): string;
 }
 export interface ContainerPublicationPorts {
     beginSessionStartupInHeldLifecycleLock(): void;
@@ -134,7 +134,14 @@ export interface ContainerPublicationPorts {
     setCleanupEnabled(enabled: boolean): void;
     confirmOwnership(): Promise<void>;
 }
+/** The setup of one run of a container, see container/adapters/setup-record.ts. */
+export interface ContainerSetupRecord {
+    complete: boolean;
+    /** Writes down that it is finished, unless the container was started again or replaced meanwhile. */
+    finish(id: string): void;
+}
 export interface ContainerProvisioningPorts {
+    containerSetup(id: string): ContainerSetupRecord;
     configLock<T>(operation: () => T, profile?: string): T;
     restoreConfig(id: string, profile?: string): void;
     ensureUv(id: string): void;

@@ -203,6 +203,7 @@ const writers: Record<string,string[]> = {
     "automation/adapters/past-events.ts":["automation-events/<rule>.json"],
     "automation/adapters/run-store.ts":["automation-runs/<run>.json","automation-ended/"],
     "credentials/adapters/earlier-login.ts":["account/logins/<profile>/"],
+    "git/adapters/settings.ts":["git-changes/"],
     "git/adapters/lock.ts":["repositories/git-<hash>.run.json"],
     "plugin/adapters/copies.ts":["plugins/copies/","plugins/main/"],
     "plugin/adapters/skill-copies.ts":["plugins/skills/"],

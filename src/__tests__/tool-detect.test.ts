@@ -153,10 +153,9 @@ describe("tool-detect.ts", () => {
             expect(tool.name).toBe("codex");
         });
 
-        it("falls back to claude when CCC_TOOL is unknown tool name", () => {
+        it("starts no other tool when CCC_TOOL is unknown tool name", () => {
             mockExistsSync.mockReturnValue(false);
-            const tool = resolveTool({ CCC_TOOL: "unknown-tool-xyz" });
-            expect(tool.name).toBe("claude");
+            expect(() => resolveTool({ CCC_TOOL: "codx" })).toThrow(/codx.*claude.*codex/);
         });
 
         it("falls back to saved preference when CCC_TOOL is empty string", () => {

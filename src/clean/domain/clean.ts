@@ -43,14 +43,13 @@ export type CleanProgress =
     | { kind: "container-kept"; name: string; reason: string }
     | { kind: "stopping-container" | "removing-container"; name: string }
     | { kind: "removing-image" | "image-kept"; repository: string; id: string }
-    | { kind: "removing-volume"; name: string }
+    | { kind: "removing-volume" | "volume-kept"; name: string }
     | { kind: "completed"; removed: number };
 
 /** Cleanup refusal/failure decisions; native adapters construct their errors. */
 export type CleanFailure =
     | { kind: "inventory-unavailable"; inventory: "containers" | "images" | "volumes" }
-    | { kind: "unmanaged-container" | "stop-container-failed" | "remove-container-failed"; name: string }
-    | { kind: "remove-volume-failed"; name: string };
+    | { kind: "stop-container-failed" | "remove-container-failed"; name: string };
 
 /** Expected cleanup completion, independent of the caller's process lifetime. */
 export type CleanOutcome =

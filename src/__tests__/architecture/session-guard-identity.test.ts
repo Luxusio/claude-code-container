@@ -234,6 +234,7 @@ describe.each(["typescript", "provider"] as const)("%s captured acquisition allo
 
     it("charges a cold synchronous identity probe before granting claim authority", () => {
         const f = elapsedFixture(variant);
+        f.ports.platform = () => "linux"; // Windows gets the time back that it needs to answer.
         vi.mocked(f.ports.identitySync).mockImplementation(() => { f.advance(17); return identity; });
         f.ports.openClaim = vi.fn(f.ports.openClaim);
         const operation = vi.fn();
@@ -245,6 +246,7 @@ describe.each(["typescript", "provider"] as const)("%s captured acquisition allo
 
     it.each(["cold", "pending"] as const)("bounds %s own async identity by the caller's captured allowance", async warmth => {
         const f = elapsedFixture(variant);
+        f.ports.platform = () => "linux"; // Windows gets the time back that it needs to answer.
         let finish!: (value: LockProcessIdentity) => void;
         const probe = new Promise<LockProcessIdentity>(resolve => { finish = resolve; });
         vi.mocked(f.ports.identityAsync).mockReturnValue(probe);
@@ -295,6 +297,7 @@ describe.each(["typescript", "provider"] as const)("%s captured acquisition allo
 
     it.each(["active", "archived"] as const)("settles a late ordinary async %s observation without reclaiming it", async location => {
         const f = elapsedFixture(variant);
+        f.ports.platform = () => "linux"; // Windows gets the time back that it needs to answer.
         f.app.withLock(f.file, () => undefined);
         const ownerIdentity = { ...identity, pid: 456, startToken: "original" };
         const owner = { token: "f".repeat(32), pid: 456, host: "test-host", processIdentity: ownerIdentity };

@@ -22,19 +22,19 @@ export function injectCodexClipboardImageArgs(args: string[], imagePath: string)
         return args;
     }
 
-    for (let i = 1; i < args.length; i++) {
+    for (let i = 1; i < args.length && args[i] !== "--"; i++) {
         const arg = args[i];
         if (arg === "-i" || arg === "--image" || hasInlineValueOption(arg, "--image")) {
             return [...args];
         }
     }
 
-    let positionalIndex: number | null = null;
+    // Codex reads every word after a separate --image as one more picture, and no option after --.
+    const image = `--image=${imagePath}`;
     for (let i = 1; i < args.length; i++) {
         const arg = args[i];
         if (arg === "--") {
-            positionalIndex = i + 1 < args.length ? i + 1 : null;
-            break;
+            return [...args.slice(0, i), image, ...args.slice(i), ...(i + 1 < args.length ? [] : [CODEX_CLIPBOARD_IMAGE_PROMPT])];
         }
         if (isCodexValueOption(arg)) {
             i += 1;
@@ -46,24 +46,9 @@ export function injectCodexClipboardImageArgs(args: string[], imagePath: string)
         if (arg.startsWith("-")) {
             continue;
         }
-        positionalIndex = i;
-        break;
+        return isCodexSubcommand(arg) ? [...args] : [...args.slice(0, i), image, ...args.slice(i)];
     }
-
-    if (positionalIndex !== null && isCodexSubcommand(args[positionalIndex])) {
-        return [...args];
-    }
-
-    if (positionalIndex === null) {
-        return [...args, "--image", imagePath, CODEX_CLIPBOARD_IMAGE_PROMPT];
-    }
-
-    return [
-        ...args.slice(0, positionalIndex),
-        "--image",
-        imagePath,
-        ...args.slice(positionalIndex),
-    ];
+    return [...args, image, CODEX_CLIPBOARD_IMAGE_PROMPT];
 }
 
 export type CodexClipboardImageReader<Image> = (clipboardUrl: string, clipboardToken: string) => Promise<Image | null>;

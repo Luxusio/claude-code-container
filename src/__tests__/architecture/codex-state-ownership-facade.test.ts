@@ -18,7 +18,7 @@ vi.mock("../../runtime/adapters/runtime-bind-authority.js", () => ({
 }));
 vi.mock("../../utils.js", () => ({ getCodexDir: mocks.root }));
 vi.mock("../../container-runtime.js", async original => ({
-    ...await original<typeof import("../../container-runtime.js")>(), runtimeCli: mocks.cli, getRuntimeInfo: mocks.runtime,
+    ...await original<typeof import("../../container-runtime.js")>(), runtimeCli: mocks.cli, getRuntimeInfo: mocks.runtime, selinuxRunArgs: () => [],
 }));
 vi.mock("../../container-identity.js", () => ({ normalizeImageId: mocks.normalize }));
 const native = await import("../../codex-state-ownership.js");

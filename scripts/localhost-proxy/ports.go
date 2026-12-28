@@ -9,5 +9,7 @@ type proxyConnectionOwner interface {
 type proxyRoutingPorts[Client proxyConnectionOwner, Upstream proxyConnectionOwner] struct {
 	originalDestinationPort func(Client) (uint16, error)
 	connect                 func(string, uint16) (Upstream, error)
-	relay                   func(Client, Upstream)
+	// Prepares the close of a client whose port nobody serves.
+	refuse func(Client)
+	relay  func(Client, Upstream)
 }
