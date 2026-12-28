@@ -101,14 +101,16 @@ export class DiffView {
         else return;
         event.preventDefault();
     }
-    show(diff?: DiffResult, actions: DiffActions = {}) {
+    /** `again`: the lines of the same file as before, so the user stays at the line that they see. */
+    show(diff?: DiffResult, actions: DiffActions = {}, again = false) {
+        const top = this.list.first, seen = again ? this.rows.slice(top).flat().find(l => l?.now !== undefined)?.now : undefined;
         this.lines = diff ? parse(diff) : [];
         const {verb,apply,...others} = actions;
         this.actions = {...others,...(diff?.partial ? {verb,apply} : {})};
         this.chosen.clear();
         this.anchor = undefined;
-        this.list.home();
-        this.layout();
+        if (seen === undefined) this.list.home();
+        this.layout(seen === undefined ? undefined : {top,seen});
     }
     /** Something was said about a line, or taken back. */
     mark() { this.list.reset(); }
@@ -116,8 +118,13 @@ export class DiffView {
         this.split = split;
         this.layout();
     }
-    private layout() {
+    private layout(before?: {top: number; seen: number}) {
         this.rows = this.split ? pairs(this.lines) : this.lines.map(l => [l]);
+        if (before) {
+            const now = this.rows.findIndex(row => row.some(l => l?.now !== undefined && l.now >= before.seen)), by = (now < 0 ? this.rows.length - 1 : now) - before.top;
+            this.list.at = Math.max(0,this.list.at + by);
+            this.list.move(by);
+        }
         let widest = 0;
         for (const l of this.lines) widest = Math.max(widest,columns(l.text));
         this.body.classList.toggle("split",this.split);

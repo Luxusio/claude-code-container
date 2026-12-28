@@ -9,7 +9,7 @@ import { loading } from "../ui/molecules/empty";
 import "./viewer.css";
 import { bare } from "../ui/atoms/bare";
 
-export interface Picture { name: string; url: string; /** What was said about it before. */ pins: readonly Pin[]; /** What the user is writing. It stays when they close it. */ draft: Pin[] }
+export interface Picture { key: string; name: string; url: string; /** What was said about it before. */ pins: readonly Pin[]; /** What the user is writing. It stays when they close it. */ draft: Pin[] }
 /** Whom comments go to. Missing: nobody can take them now. */
 export interface Receiver { label: string; send(picture: Picture, pins: Pin[], marked: Blob | undefined): Promise<void> }
 

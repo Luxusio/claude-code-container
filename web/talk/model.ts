@@ -44,7 +44,7 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
     for (const o of mine) {
         const said = now.said.find(s => s.id === o.id);
         if (!said && now.entered.includes(o.id) || has(o.text,o.at)) continue;
-        out.push({...o,state:o.failed !== undefined ? "failed" : said ? said.reach : o.sent ? "unsure" : "sending"});
+        out.push({...o,state:said ? said.reach : o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending"});
     }
     // Written in another window.
     for (const s of now.said) if (!known.has(s.id) && !(s.reach !== "waiting" && s.reach !== "kept" && has(s.text,s.at))) out.push({id:s.id,text:s.text,at:s.at,sent:true,state:s.reach});

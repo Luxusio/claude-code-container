@@ -1,5 +1,6 @@
 import type { Outcome, References, RepositorySummary, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Change, type Scope, type Send } from "../app/contract";
+import { mayBeDone } from "../app/change";
 import type { Choices } from "./choices";
 import type { Git } from "./git";
 import { requests } from "./words";
@@ -27,6 +28,8 @@ interface Host {
     readable(): void;
     /** It was not. */
     failed(error: unknown): void;
+    /** The folder that was shown is not connected any more. `next` takes its place. */
+    gone(next: string): void;
     attempt: Git["attempt"];
     /** There is no folder to show, or the message says already why. */
     none(why?: string): void;
@@ -39,17 +42,17 @@ export class Folder {
     refs: References | undefined;
     actions: PluginAction[] = [];
     visible = false;
-    /** Running fetches: request ID and remote. */
-    readonly fetches = new Map<string,string>();
+    /** Running fetches of all folders, by request ID. */
+    private readonly fetching = new Map<string,{checkout?: string; remote: string}>();
     /** The branches could not be read. */
     missed = false;
     private stale = true;
     private reads = new AbortController();
     private timer = 0;
-    private writing = 0;
-    private held = 0;
-    /** The next state comes from a change made here, so nobody has to be told that something else changed a file. */
-    private own = false;
+    /** How many changes run or are being prepared, by folder. One that takes long in a folder is no reason to wait in another one. */
+    private readonly working = new Map<string | undefined,number>();
+    /** Folders whose next state comes from a change made here, so nobody has to be told that something else changed a file. */
+    private readonly own = new Set<string | undefined>();
     /** Numbers of the last look and of the newest one that was answered. */
     private looks = 0;
     private seen = 0;
@@ -57,7 +60,21 @@ export class Folder {
 
     /** Aborted as soon as the panel is hidden or shows another folder. */
     get signal() { return this.reads.signal; }
-    get busy() { return this.writing + this.held > 0; }
+    get busy() { return this.working.has(this.checkout); }
+    /** Running fetches of the shown folder: request ID and remote. */
+    get fetches() { return new Map([...this.fetching].flatMap(([id,{checkout,remote}]) => checkout === this.checkout ? [[id,remote] as const] : [])); }
+    /** Whether this fetch still runs, whichever folder is shown by now. */
+    isFetching(requestId: string) { return this.fetching.has(requestId); }
+    /** Answers the end of the work. */
+    private work() {
+        const {checkout} = this, count = (by: number) => {
+            const now = (this.working.get(checkout) ?? 0) + by;
+            if (now) this.working.set(checkout,now); else this.working.delete(checkout);
+            this.host.draw();
+        };
+        count(1);
+        return () => { count(-1); };
+    }
     /** Git still works in this folder, or may not run here yet. The server refuses every change then. */
     locked(status = this.status) { return !!status && (!!status.running || !!status.untrusted); }
     /** Why nothing can be changed now. Empty if something can. */
@@ -91,10 +108,8 @@ export class Folder {
         const what = [...new Set(steps.map(({request}) => requests[request.kind]))].join(", ");
         // Nothing in this folder waits for a remote that may never answer.
         const holds = steps.some(({request}) => request.kind !== "fetch");
-        if (holds) {
-            this.writing++;
-            this.own = true;
-        }
+        if (holds) this.own.add(this.checkout);
+        const end = holds ? this.work() : undefined;
         try {
             return await this.change<Outcome>(what,done,async (send,at) => {
                 let outcome: Outcome = {state:"done"};
@@ -105,28 +120,23 @@ export class Folder {
                 return outcome;
             },why);
         } finally {
-            if (holds) this.writing--;
-            this.host.draw();
+            if (end) end(); else this.host.draw();
         }
     }
     /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
-    private async step({request,seen}: Step, send: Send, at: object) {
+    private async step({request,seen}: Step, send: Send, at: {checkout: string}) {
         const requestId = crypto.randomUUID();
-        if (request.kind === "fetch") this.fetches.set(requestId,request.remote);
+        if (request.kind === "fetch") this.fetching.set(requestId,{checkout:at.checkout,remote:request.remote});
         this.host.draw();
         try { return await send<Outcome>("gitRun",{...at,requestId,request,seen}); }
-        finally { this.fetches.delete(requestId); }
+        finally { this.fetching.delete(requestId); }
     }
 
     /** Nothing else can be changed while a change is being prepared. */
     async hold<T>(work: () => Promise<T>) {
-        this.held++;
-        this.host.draw();
+        const end = this.work();
         try { return await work(); }
-        finally {
-            this.held--;
-            this.host.draw();
-        }
+        finally { end(); }
     }
 
     show(visible: boolean) {
@@ -174,7 +184,10 @@ export class Folder {
             if (!current()) return;
             this.repositories = repositories;
             const wanted = this.checkout ?? this.scope.checkout;
-            this.checkout = (repositories.find(r => r.checkout === wanted) ?? repositories.find(r => !r.problem) ?? repositories[0])?.checkout ?? this.checkout;
+            const next = (repositories.find(r => r.checkout === wanted) ?? repositories.find(r => !r.problem) ?? repositories[0])?.checkout ?? this.checkout;
+            // The one that was shown is not connected any more. The user hears of that, and nothing of it stays.
+            if (this.checkout !== undefined && next !== this.checkout) return this.host.gone(next!);
+            this.checkout = next;
             this.host.draw();
         },{again:() => this.loadRepositories()});
         if (!here()) return;
@@ -187,7 +200,7 @@ export class Folder {
     async poll() {
         clearTimeout(this.timer);
         if (!this.visible || !this.checkout) return;
-        const here = this.choices.now("folder"), {signal} = this, started = performance.now(), own = this.own, turn = ++this.looks;
+        const here = this.choices.now("folder"), {signal} = this, started = performance.now(), {checkout} = this, own = this.own.has(checkout), turn = ++this.looks;
         try {
             const next = await this.read<Status | {unchanged: true}>("gitStatus",this.status ? {known:this.status.stamp} : {});
             if (!here()) return;
@@ -197,7 +210,7 @@ export class Folder {
             if (!late) this.seen = turn;
             if (!late) await ("unchanged" in next ? this.host.same() : this.apply(next));
         } catch (error) { if (here() && !signal.aborted) this.host.failed(error); }
-        if (own && !this.writing) this.own = false;
+        if (own && !this.working.has(checkout)) this.own.delete(checkout);
         if (!here() || !this.visible) return;
         clearTimeout(this.timer);
         this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 15)));
@@ -207,7 +220,7 @@ export class Folder {
         this.status = next;
         if (listed) Object.assign(listed,{problem:undefined,branch:next.branch,detached:next.detached,head:next.head,changes:this.changes,
             truncated:next.truncated,operation:next.operation?.kind});
-        return this.host.status(before,this.own);
+        return this.host.status(before,this.own.has(this.checkout));
     }
     /** Changed files by what happened to them, each file once. */
     get kinds() {
@@ -240,4 +253,4 @@ export class Folder {
     }
 }
 /** The request may have been carried out although nobody can say so. */
-export const maybeDone = (error: unknown) => !(error instanceof RequestError) || error.uncertain || error.kind === "unsure" || error.code === "timeout";
+export const maybeDone = (error: unknown) => mayBeDone(error) || error instanceof RequestError && error.code === "timeout";
