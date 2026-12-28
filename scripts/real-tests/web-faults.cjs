@@ -382,4 +382,5 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.doesNotMatch(await other.title(),/STRANGER/);
     await other.close();
     console.log("PASS changed program files are refused, a damaged address opens the Inbox");
-});
+// Otherwise it would be used in the place of the stand-in, which has no engine.
+},{without:["podman"]});
