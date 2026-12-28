@@ -199,6 +199,20 @@ else{console.error("Error: No such container");process.exit(1)}`);
     assert.equal(await l(center + " .stage").getAttribute("data-owner"),"true");
     console.log("PASS input right over a reload, not in a copy of the tab");
 
+    // A window that is closed and opened again, as the desktop app, types at once and blames no other window.
+    const later = await page.context().browser().newContext(), closedWindow = await later.newPage();
+    await closedWindow.goto(page.url());
+    await closedWindow.locator(center + ' [data-action="claim"]').click();
+    await closedWindow.locator(center + " .stage[data-owner=true]").waitFor();
+    await closedWindow.close();
+    const openedWindow = await later.newPage();
+    await openedWindow.goto(page.url());
+    await openedWindow.locator(center + " .stage[data-owner=true]").waitFor({timeout:5000});
+    await later.close();
+    await l(center + ' [data-action="claim"]').click();
+    await l(center + " .stage[data-owner=true]").waitFor();
+    console.log("PASS input right of a window that was opened again");
+
     // Nobody knows who may type before the server has said it. A slow one must not make the page blame another window.
     const late = async route => {
         if (/"action":"session(Read|Claim)"/.test(route.request().postData() ?? "")) await t.delay(800);
@@ -322,7 +336,7 @@ else{console.error("Error: No such container");process.exit(1)}`);
     const owner = t.ownerPid();
     process.kill(owner,"SIGSTOP");
     try {
-        await l(center + " .note").getByText(/터미널 프로세스가 응답하지 않습니다/).waitFor({timeout:40000});
+        await l(center + " .note").getByText(/터미널을 맡은 프로그램이 응답하지 않습니다/).waitFor({timeout:40000});
         assert.equal(await l("footer .line").isHidden(),true);
     } finally { process.kill(owner,"SIGCONT"); }
     await l(center + " .stage[data-owner=true]").waitFor();

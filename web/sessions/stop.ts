@@ -61,10 +61,10 @@ export async function reopenSession(app: App, session: Session) {
 /** Asks only where something could be lost: it works, waits for an answer or has a result that nobody has seen. True if it was closed. */
 export async function closeSession(app: App, session: Session) {
     const {project,id,title} = session, shells = extraShells(session);
-    const along = shells.length ? "터미널 도구의 셸 " + shells.length + "개" : "";
+    const along = shells.length ? "터미널 " + shells.length + "개" : "";
     const busy = [session,...shells].find(s => s.state === "running" && ["working","waiting","ready"].includes(sessionState(s).mark));
     if (busy) {
-        const text = (busy === session ? "지금" : "셸 ‘" + busy.title + "’의") + " 상태는 ‘" + sessionState(busy).label + "’입니다. 닫으면 30초 뒤에 프로그램이 끝나고, 그 전에는 되살릴 수 있습니다. 그 뒤에는 왼쪽에서 이름을 검색하면 지난 세션에 나옵니다." + (along ? " " + along + "도 함께 닫습니다." : "") + goesOn(session);
+        const text = (busy === session ? "지금" : "터미널 ‘" + busy.title + "’의") + " 상태는 ‘" + sessionState(busy).label + "’입니다. 닫으면 30초 뒤에 프로그램이 끝나고, 그 전에는 되살릴 수 있습니다. 그 뒤에는 왼쪽에서 이름을 검색하면 지난 세션에 나옵니다." + (along ? " " + along + "도 함께 닫습니다." : "") + goesOn(session);
         if (!await app.confirm({title:"세션을 닫을까요?",text,action:"닫기",danger:true})) return false;
     }
     try {
@@ -84,7 +84,7 @@ export async function stopSession(app: App, session: Session) {
     const {project,id} = session;
     const asked = question(session);
     const shells = extraShells(session).length;
-    if (!await app.confirm({...asked,text:asked.text + goesOn(session) + (shells ? " 터미널 도구의 셸 " + shells + "개도 계속 실행됩니다." : "")})) return false;
+    if (!await app.confirm({...asked,text:asked.text + goesOn(session) + (shells ? " 터미널 " + shells + "개도 계속 실행됩니다." : "")})) return false;
     // Always with the name: the user may look at another session by then, in the same panel.
     const about = "‘" + session.title + "’ 세션 " + asked.action;
     /** The list tells how it went well. Only a failure has to reach a user who went on. */

@@ -25,7 +25,7 @@ async function tab(id: string) {
         kept:{name:"talk",out:d => d.text || undefined,in:v => ({text:String(v)})}}), drafts = more();
     /** The thing is shown, and words of a closed tab come in a moment later. */
     const shows = async (thing: string, of = drafts) => { of.of(thing); await new Promise(done => setTimeout(done,5)); return of.of(thing).text; };
-    return {drafts,more,moved,look,shows,wish:() => createIntent(undefined,"talk")};
+    return {createDrafts,drafts,more,moved,look,shows,wish:() => createIntent(undefined,"talk")};
 }
 /** All windows are gone at once. */
 async function crash() { await settled(); open.clear(); tabs.length = 0; }
@@ -89,25 +89,15 @@ it("joins what another tab left with what is written here, and forgets what was 
     await crash();
     expect(await (await tab("three")).shows("a")).toBe("");
 });
-it("keeps the draft in use when words come in later, because others hold it", async () => {
+it("joins what comes in late into the draft that somebody works on already", async () => {
     (await tab("one")).drafts.set("a",{text:"earlier"});
     await crash();
-    const {drafts,shows} = await tab("two"), held = drafts.of("a");
-    held.text = "later";
-    expect(await shows("a")).toBe("earlier+later");
-    expect(drafts.of("a")).toBe(held);
-    // The same for a kind that joins into the earlier one, or into a new one.
-    const {createDrafts} = await import("../../web/app/drafts.js"), kind = (name: string, join: (a: {text: string}, b: {text: string}) => {text: string}) =>
-        createDrafts<{text: string}>({fresh:() => ({text:""}),written:d => !!d.text,join,kept:{name,out:d => d.text || undefined,in:v => ({text:String(v)})}});
-    for (const [name,join] of [["first",(a: {text: string}, b: {text: string}) => Object.assign(a,{text:a.text + b.text})],["new",(a: {text: string}, b: {text: string}) => ({text:a.text + b.text})]] as const) {
-        const left = kind(name,join), mine = kind(name,join);
-        left.set("a",{text:"left"});
-        const used = mine.of("a");
-        used.text = "+here";
-        left.end();
-        expect(mine.of("a").text,name).toBe("left+here");
-        expect(mine.of("a"),name).toBe(used);
-    }
+    // The other way round than the drafts of these tests: the one that came in is what stays.
+    const {createDrafts} = await tab("two"), drafts = createDrafts<{text: string}>({fresh:() => ({text:""}),written:d => !!d.text,join:(a,b) => Object.assign(a,{text:a.text + b.text}),
+        kept:{name:"talk",out:d => d.text || undefined,in:v => ({text:String(v)})}}), held = drafts.hold("a");
+    await vi.waitFor(() => { expect(drafts.of("a").text).toBe("earlier"); });
+    held().text += "+later";
+    expect(drafts.of("a").text).toBe("earlier+later");
 });
 it("does not bring back what the user removed right after it was found again", async () => {
     (await tab("one")).drafts.set("a",{text:"words"});

@@ -9,7 +9,8 @@ import { CONTAINER_ENV_VALUE } from "../../utils.js";
 import type { CredentialMount } from "../../tooling/domain/index.js";
 import { isOwnState, isLeftOut, toolFolders, type ToolFolder } from "../domain/tool-folders.js";
 
-export interface ToolBind { hostPath: string; containerPath: string }
+/** `shared`: the folder of this computer, which containers of earlier versions have in that place. */
+export interface ToolBind { hostPath: string; containerPath: string; shared?: string }
 
 export const forgetToolFolders = (profile: string) => { rmSync(ownToolsDir(profile),{recursive:true,force:true}); };
 
@@ -67,8 +68,9 @@ function databaseCopy(root: string, path: string): Buffer {
 }
 /** Brings the settings of this computer into the own folder. What changed here since the last time wins. Whatever else a container
  *  changed stays its own. Containers of earlier versions could write in the folder of this computer, so its files are read without following a link. */
-function bring(from: string, to: string, folder: ToolFolder, {settings:before,talks}: Copied): Copied {
+function bring(from: string, to: string, folder: ToolFolder, {settings:before,talks}: Copied): Copied & {missed: boolean} {
     const now: Stamps = {}, told = talks && {...talks};
+    let missed = false;
     /** Of what a tool writes itself, the copy is only replaced as long as nothing in a container has touched it. */
     function bringState(inner: string, at: string, found: Stats) {
         // What is new in a database can still be only in the file beside it.
@@ -77,6 +79,11 @@ function bring(from: string, to: string, folder: ToolFolder, {settings:before,ta
         const isNews = talks !== undefined && (known?.at !== time || known.size !== size);
         const isUntouched = copy === undefined || !stateOf(join(to,inner + "-wal")) && known !== undefined && copy.isFile() && copy.size === known.copy && Math.round(copy.mtimeMs) === known.at;
         if (!(isNews && isUntouched) && !(folder.own.includes(inner) && copy === undefined)) return;
+        if (size > mostBytes) {
+            // Said once, and nothing waits for it: no later start could copy it either.
+            if (told && isNews) { console.error(`[ccc] ${at} is larger than 32 MB, so containers do not get it. It stays there.`); told[inner] = {at:time,size,copy:known?.copy ?? 0}; }
+            return;
+        }
         const bytes = isDatabase ? databaseCopy(from,inner) : readBelow(from,inner,mostBytes);
         // The lists of conversations go by the time of the file.
         replaceBelow(to,inner,bytes,{mode:0o600,folders:0o700,time});
@@ -87,11 +94,12 @@ function bring(from: string, to: string, folder: ToolFolder, {settings:before,ta
         for (const name of readdirSync(source)) {
             const inner = path ? path + "/" + name : name, at = join(source,name);
             if (isLeftOut(folder,inner,talks !== undefined)) continue;
+            let found: Stats | undefined;
             try {
-                const found = lstatSync(at);
+                found = lstatSync(at);
                 if (found.isDirectory()) { now[inner + "/"] = "folder"; each(inner); continue; }
-                if (!found.isFile() && !found.isSymbolicLink() || found.size > mostBytes) continue;
                 if (isOwnState(folder,inner)) { if (found.isFile()) bringState(inner,at,found); continue; }
+                if (!found.isFile() && !found.isSymbolicLink() || found.size > mostBytes) continue;
                 const stamp = [found.size,found.mtimeMs,found.ino,found.mode].join(" ");
                 if (before[inner] !== stamp) {
                     clear(to,inner,old => !old!.isDirectory());
@@ -107,6 +115,7 @@ function bring(from: string, to: string, folder: ToolFolder, {settings:before,ta
                 now[inner] = stamp;
             } catch (error) {
                 // One file does not keep a session from starting. The next start tries again.
+                if (!found || found.isDirectory() || isOwnState(folder,inner)) missed = true;
                 console.error(`[ccc] ${at} could not be copied for the container: ${error instanceof Error ? error.message : String(error)}`);
             }
         }
@@ -117,7 +126,7 @@ function bring(from: string, to: string, folder: ToolFolder, {settings:before,ta
         if (!path.endsWith("/")) removeBelow(to,path);
         else if (!readdirSync(join(to,path)).length) removeBelow(to,path.slice(0,-1));
     } catch { /* A container has something else there. */ }
-    return {settings:now,...(told ? {talks:told} : {})};
+    return {settings:now,missed,...(told ? {talks:told} : {})};
 }
 
 /** Prepares the folder that containers of this profile have in the place of this one of the user, with the present settings of this computer.
@@ -132,10 +141,40 @@ export function toolBind({hostDir,containerDir}: CredentialMount, hostPath: stri
     if (!folder.empty) {
         mkdirSync(join(root,"copied"),{recursive:true,mode:0o700});
         const before = copiedBefore(record);
-        // Asked first: what such a container wrote until it was gone is copied then.
+        // Asked first: what such a container wrote until it was gone is copied then. As long as something of it could not be, it is not the last time.
         const isLast = before.talks !== undefined && !(folder.conversations.length && isShared());
-        const {settings,talks} = bring(hostPath,own,folder,before), after: Copied = {settings,...(isLast || !talks ? {} : {talks})};
+        const {settings,talks,missed} = bring(hostPath,own,folder,before), after: Copied = {settings,...(isLast && !missed || !talks ? {} : {talks})};
         if (JSON.stringify(after) !== JSON.stringify(before)) writeJsonFileAtomically(record,after);
     }
-    return {hostPath:own,containerPath:containerDir};
+    return {hostPath:own,containerPath:containerDir,shared:hostPath};
+}
+
+/** What a note says about the container of a project: it goes on with the folders of the computer (`noted`), and the user was told so (`told`),
+ *  or it did until it was gone (`before`). */
+type Note = "noted" | "told" | "before";
+const notesOf = (profile?: string) => join(ownToolsDir(profile),"shared");
+function note(project: string, profile: string | undefined, now: Note) {
+    mkdirSync(notesOf(profile),{recursive:true,mode:0o700});
+    writeFileSync(join(notesOf(profile),project),now,{mode:0o600});
+}
+/** The projects whose container in this profile goes on with the folders of the computer (true), or did until it was gone (false). */
+export function sharedTools(profile?: string): Map<string,boolean> {
+    const folder = notesOf(profile);
+    return new Map(stateOf(folder) ? readdirSync(folder).map(project => [project,readFileSync(join(folder,project),"utf8") !== "before"]) : []);
+}
+/** The user joins such a container. Returns whether they have to be told. */
+export function noteSharedTools(project: string, profile?: string): boolean {
+    if (sharedTools(profile).get(project) && readFileSync(join(notesOf(profile),project),"utf8") === "told") return false;
+    note(project,profile,"told");
+    return true;
+}
+/** That container is gone. */
+export function forgetSharedTools(project: string, profile?: string) { if (sharedTools(profile).get(project)) note(project,profile,"before"); }
+/** `left`: all such containers that the engine has. */
+export function noteEarlierContainers(left: {project: string; profile: string}[], profiles: string[]) {
+    for (const profile of profiles) {
+        const known = sharedTools(profile), here = left.filter(one => one.profile === profile).map(one => one.project);
+        for (const project of here) if (!known.get(project)) note(project,profile,"noted");
+        for (const project of known.keys()) if (!here.includes(project)) forgetSharedTools(project,profile);
+    }
 }

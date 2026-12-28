@@ -99,7 +99,7 @@ import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
 import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
 import { separateFolder } from "./account/adapters/profile-settings.js";
-import { toolBind } from "./credentials/adapters/tool-folders.js";
+import { forgetSharedTools, noteSharedTools, toolBind } from "./credentials/adapters/tool-folders.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 import { gitSshCommand } from "./credentials/adapters/ssh-material.js";
@@ -1977,10 +1977,11 @@ function startProjectContainerLocked(
     if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
         throw new ContainerSocketAccessError(fullPath, cli, profile);
     }
+    const sourceAt = (containerPath: string) => (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
+        ?.find(mount => mount?.Destination === containerPath)?.Source;
     // Nor is the other agent path that a container was made with, as long as it can start with it.
     const agentIndex = verificationMounts.findIndex(mount => mount.containerPath === "/tmp/ssh-agent.sock");
-    const agentPath = (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
-        ?.find(mount => mount?.Destination === "/tmp/ssh-agent.sock")?.Source;
+    const agentPath = sourceAt("/tmp/ssh-agent.sock");
     const agentPlace = typeof agentPath !== "string" ? undefined
         : earlierAgentPlace(agentPath, previousContainer!, runtimeInfo.dockerDesktop, ownPaths);
     // Docker Desktop keeps its own copy of such a mount, so only a start can tell whether it is still there.
@@ -1988,6 +1989,13 @@ function startProjectContainerLocked(
     const alreadyRunning = (previousContainer?.State as { Running?: boolean } | undefined)?.Running === true;
     // While it runs, the link says which agent it was started with.
     if (!alreadyRunning) pointAgent();
+    // One that an earlier version made goes on with the folders of the tools that it shares with this computer, and gets nothing else.
+    const hasOwnTools = (previousContainer?.Config as { Labels?: Record<string, unknown> } | undefined)?.Labels?.[ownToolsLabel.split("=")[0]] === "own";
+    const sharedTools = previousContainer && !hasOwnTools ? credentialMounts.flatMap(({ containerPath, shared }) => shared ? [{ hostPath: shared, containerPath }] : []) : [];
+    for (const { hostPath, containerPath } of sharedTools) {
+        verificationMounts[verificationMounts.findIndex(mount => mount.containerPath === containerPath)] = filesystemBind(hostPath, containerPath, false);
+    }
+    if (sharedTools.length) recordContainerFolders(sharedTools.map(mount => mount.hostPath));
     let takeStandInAway: (() => void) | undefined;
     let agentNote: string | undefined;
     if (agentPlace && presentAgent) {
@@ -2159,6 +2167,10 @@ function startProjectContainerLocked(
     } finally { takeStandInAway?.(); }
     if (existingLifecycle.kind === "joined") {
         if (agentNote) console.error(`[ccc] ${agentNote}`);
+        if (sharedTools.length && noteSharedTools(projectId, profile)) {
+            console.error("[ccc] This container goes on using this computer's sign-ins and conversations of Gemini, Antigravity and OpenCode. A new container has its own, "
+                + "so you sign in there once, and the conversations of OpenCode from this one can then only be read (opencode export <id>), not continued. To make it anew: `ccc rm`, then `ccc`. What was installed or saved in it outside of the project is lost then.");
+        }
         return containerName;
     }
     if (existingContainerId !== undefined) {
@@ -2195,7 +2207,10 @@ function startProjectContainerLocked(
                 projectMountIdentity,
                 bindGuard,
             );
-            if (verification.kind === "verified") publishStarted(id);
+            if (verification.kind === "verified") {
+                forgetSharedTools(projectId, profile);
+                publishStarted(id);
+            }
             return verification;
         },
         syncMcp: (id) => { queueHelper(id, syncManagedMcpBundles); },
@@ -2306,4 +2321,5 @@ export function stopProjectContainer(projectPath: string, profile?: string, opti
 
 export function removeProjectContainer(projectPath: string, profile?: string, options: DestructiveContainerOptions = {}): void {
     projectContainerDestructiveLifecycle().remove(projectPath, profile, options);
+    forgetSharedTools(getProjectId(resolve(projectPath)), profile);
 }

@@ -38,7 +38,7 @@ const isWritten = ({draft,files}: Room) => !!draft.trim() || files.length > 0;
 interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading. Missing: at the end. */ at?: number; /** Of its session. */ project?: string }
 export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
 /** Where something goes that the user says: the conversation in which they said it, whatever they look at when it is sent. */
-interface Target { mine: Room; of: {project: string; session?: string}; open?: Opening }
+interface Target { mine: () => Room; of: {project: string; session?: string}; open?: Opening }
 const stateOf = ({own,answer}: Room) => pending(own.values(),answer ?? {said:[],entered:[]});
 /** Something of the user is only here: it was never sent, or never arrived. */
 const isLeft = (r: Room) => isWritten(r) || stateOf(r).some(o => o.state === "failed");
@@ -89,12 +89,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined}) {
     const rooms = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
         written:isLeft,
-        // What is on its way finds both of them.
         join(a,b) {
             for (const [id,own] of a.own) b.own.set(id,own);
             b.files.unshift(...a.files);
-            Object.assign(b,{answer:b.answer ?? a.answer,listened:a.listened || b.listened,draft:joinTexts(a.draft,b.draft)});
-            return Object.assign(a,b);
+            return Object.assign(b,{...a,...b,answer:b.answer ?? a.answer,listened:a.listened || b.listened,draft:joinTexts(a.draft,b.draft)});
         },
         kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
         // What is on screen has only another name, so nobody is disturbed who is typing.
@@ -126,7 +124,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing"},status,look,stop),acts.above,compose,acts.below,closed));
 
     const hereId = () => opening?.key ?? session?.id ?? "", room = () => rooms.of(hereId());
-    const at = () => ({project:session!.project,session:session!.id}), target = (): Target => ({mine:room(),of:about(),open:opening}), about = () => session ? at() : {project:opening!.project};
+    const at = () => ({project:session!.project,session:session!.id}), target = (): Target => ({mine:rooms.hold(hereId()),of:about(),open:opening}), about = () => session ? at() : {project:opening!.project};
     /** Where the shown session works, for what helps after a failure. */
     const place = () => session ? scopeOf(session) : opening && {project:opening.project};
 
@@ -143,17 +141,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
 
     /** One question after the other, each answered when something is new. */
     async function follow(of: Session) {
-        const own = asking = new AbortController(), {signal} = own;
-        let mine = room();
+        const own = asking = new AbortController(), {signal} = own, held = rooms.hold(hereId());
         for (let first = true, pause = 1000; !signal.aborted; first = false) {
             try {
-                const answer = await app.request<Answer>("talkRead",{project:of.project,session:of.id,...(mine.answer ? {known:mine.answer.state} : {}),wait:first ? 0 : waitMs},signal);
+                // The answer leaves out what has not changed since then.
+                const before = held().answer, answer = await app.request<Answer>("talkRead",{project:of.project,session:of.id,...(before ? {known:before.state} : {}),wait:first ? 0 : waitMs},signal);
                 if (signal.aborted) return;
-                // The conversation can have become one with another meanwhile, and only that one is shown. What was known is still what this answer goes on from.
-                const known = mine.answer;
-                mine = room();
-                mine.answer ??= known;
-                mine.answer = {...answer,entries:answer.entries ?? mine.answer?.entries ?? [],more:answer.more ?? mine.answer?.more,missed:answer.missed ?? mine.answer?.missed,asks:answer.asks ?? mine.answer?.asks,shown:answer.shown ?? mine.answer?.shown};
+                const mine = held();
+                mine.answer = {...answer,entries:answer.entries ?? before?.entries ?? [],more:answer.more ?? before?.more,missed:answer.missed ?? before?.missed,asks:answer.asks ?? before?.asks,shown:answer.shown ?? before?.shown};
                 mine.listened ||= answer.listens;
                 // The answer to it was lost, but the server has it.
                 for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
@@ -170,7 +165,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             } catch (error) {
                 if (signal.aborted) return;
                 // The page says by itself that the server is away. Everything else comes back with the next question.
-                if (first && !mine.answer) app.failed(error,{about:"대화를 읽지 못했습니다."});
+                if (first && !held().answer) app.failed(error,{about:"대화를 읽지 못했습니다."});
                 await new Promise(done => setTimeout(done,pause = Math.min(pause * 2,30_000)));
             }
         }
@@ -228,22 +223,22 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     function give(all: readonly File[]) {
         if (!session && !opening || !all.length) return;
-        const mine = room(), {project} = about();
+        const held = rooms.hold(hereId()), {project} = about();
         for (const file of all) {
             const one: Given = {id:crypto.randomUUID(),name:file.name || "사진.png",stop:new AbortController(),...(file.type.startsWith("image/") ? {url:URL.createObjectURL(file)} : {})};
-            mine.files.push(one);
+            held().files.push(one);
             page().connection.file(project,one.name,file,one.stop.signal).then(({path}) => {
                 if (one.stop.signal.aborted) return;
                 one.path = path;
                 rooms.save();
                 if (one.url) pictures.set(keyOf(path),Promise.resolve(one.url));
-            },error => { ({text:one.failed = "전달하지 못했습니다.",next:one.next} = explain(error) ?? {}); }).finally(() => { if (room() === mine) drawFiles(); });
+            },error => { ({text:one.failed = "전달하지 못했습니다.",next:one.next} = explain(error) ?? {}); }).finally(() => { if (room() === held()) drawFiles(); });
         }
         drawFiles();
         field.focus();
     }
     async function write() {
-        const to = target(), {mine} = to, text = field.value.trim(), paths = mine.files.flatMap(f => f.path ? [f.path] : []);
+        const to = target(), mine = to.mine(), text = field.value.trim(), paths = mine.files.flatMap(f => f.path ? [f.path] : []);
         if (!session && !opening || submit.getAttribute("aria-disabled") === "true" || !text && !paths.length) return;
         field.value = mine.draft = "";
         drop();
@@ -252,14 +247,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         await say(crypto.randomUUID(),withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine.own.get(id)?.tool ?? open?.tool) {
+    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {
         const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,tool} : {})};
-        mine.own.set(id,own);
+        mine().own.set(id,own);
         rooms.save();
-        draw(room() === mine);
+        draw(room() === mine());
         let failure: ReturnType<typeof explain>;
         try {
-            await app.change({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine,done:() => undefined,async run(send) {
+            await app.change({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine(),done:() => undefined,async run(send) {
                 try { return await (open ? open.say(id,text,send,tool) : send("talkSay",{...of,requestId:id,text})); }
                 // Read here, because a failure that the page has told elsewhere has no words any more.
                 catch (error) { failure = explain(error); throw error; }
@@ -282,9 +277,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (of.session !== undefined) try {
             const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
             // One that nobody knows any more is only here.
-            if (!taken && own.state !== "failed" && (own.state !== "unsure" || mine.answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+            if (!taken && own.state !== "failed" && (own.state !== "unsure" || mine().answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
         } catch (error) { app.failed(error); return false; }
-        mine.own.delete(own.id);
+        mine().own.delete(own.id);
         rooms.save();
         return true;
     }

@@ -1283,7 +1283,7 @@ describe("guardian ownership protocol", () => {
         expect(f.finishStatuses).toEqual([1]);
     });
 
-    it("a rejected release ACK cleans prior ownership and cannot masquerade as successful release", async () => {
+    it("a release whose ACK nobody receives cleans prior ownership like a disconnect and reports no failure", async () => {
         const f = guardianFixture();
         await f.init();
         await f.guardian.receive({ type: "update", sequence: 1, containerId, cleanupEnabled: true });
@@ -1295,15 +1295,15 @@ describe("guardian ownership protocol", () => {
         };
         const failure = new Error("native release write callback failed");
         const released = f.guardian.receive({ type: "release", sequence: 2 });
-        const rejected = expect(released).rejects.toBe(failure);
         await sending.promise;
         const disconnected = f.guardian.disconnect();
         expect(f.finishes()).toBe(0);
         ack.reject(failure);
-        await rejected;
+        await released;
         await disconnected;
+        expect(f.sent.at(-1)).toEqual({ type: "ack", sequence: 2 });
         expect(f.cleanups).toEqual([[binding, receipt, containerId, runtimeInvocation]]);
-        expect(f.finishStatuses).toEqual([1]);
+        expect(f.finishStatuses).toEqual([0]);
     });
 
     it("failed asynchronous error notification never hides an owned cleanup failure", async () => {

@@ -39,7 +39,7 @@ export interface Drives {
     look(folders: readonly WatchedFolder[]): Promise<void>;
     /** More folders for every look. */
     include(source: () => readonly WatchedFolder[]): void;
-    /** Somebody just opened this folder, so it needs no question before it is used. */
+    /** Somebody just opened or made this folder, so it needs no question before it is used. */
     answered(folder: WatchedFolder): void;
     /** One went away or is back. Answers with the way to end this. */
     onChange(listener: () => void): () => void;

@@ -94,7 +94,7 @@ Object.assign(common,{
     "runtime-missing":({tool}: Record<string,unknown>) => lacking(tool),
     "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 맡고 있습니다. 그 서버를 종료한 뒤 다시 시도하세요.",
     limit:({running,resting}: Record<string,unknown>) => typeof running !== "number" ? "열린 터미널이 너무 많습니다. 사용하지 않는 세션을 먼저 종료하세요."
-        : "이 프로젝트에서 세션과 셸 " + running + "개가 실행 중이라 더 열 수 없습니다. 쓰지 않는 것을 먼저 종료하세요."
+        : "이 프로젝트에서 세션과 터미널 " + running + "개가 실행 중이라 더 열 수 없습니다. 쓰지 않는 것을 먼저 종료하세요."
             + (Array.isArray(resting) && resting.length ? " 지금 쉬고 있는 세션: " + resting.map(title => "‘" + String(title) + "’").join(", ") : ""),
     "history-full":"세션 기록이 가득 찼고, 자동으로 제거할 수 있는 끝난 세션이 없습니다. 확인되지 않은 세션이나 필요 없는 보관한 세션을 제거한 뒤 다시 시도하세요. 보관한 세션은 설정의 보관한 대화에 있습니다.",
     "request-used":"이미 처리한 요청이고 그 결과는 더 이상 보관하지 않습니다. 이번에는 아무것도 하지 않았습니다. 현재 상태를 확인한 뒤 필요하면 새로 시작하세요.",
@@ -116,7 +116,7 @@ Object.assign(common,{
     "owner-not-started":"터미널 프로세스를 시작하지 못했습니다. 다시 시도하고, 계속되면 ~/.ccc/server/pty/owner.log에서 원인을 확인하세요.",
     "owner-library-missing":"터미널 라이브러리 node-pty를 불러올 수 없어 세션을 열지 못했습니다. Linux에서는 CCC를 설치할 때 컴파일되고, npm 12부터는 허용해야 컴파일됩니다. npm install -g --allow-scripts=node-pty claude-code-container로 다시 설치하세요. 소스에서 설치했다면 npm install과 npm run install:global을 다시 실행하세요. 계속되면 Python 3, make, C++ 컴파일러를 설치한 뒤 다시 설치하세요. 자세한 원인은 ~/.ccc/server/pty/owner.log에 있습니다.",
     "terminals-exhausted":"이 컴퓨터에서 열 수 있는 터미널 수를 모두 썼습니다. 다른 프로그램의 터미널이나 쓰지 않는 세션을 닫은 뒤 다시 시도하세요.",
-    "owner-unresponsive":"터미널 프로세스가 응답하지 않습니다. 셸은 아직 실행 중일 수 있습니다. 잠시 뒤 다시 시도하세요.",
+    "owner-unresponsive":"터미널을 맡은 프로그램이 응답하지 않습니다. 터미널은 아직 실행 중일 수 있습니다. 잠시 뒤 다시 시도하세요.",
     "owner-incompatible":"열려 있는 터미널은 이 서버와 연결할 수 없는 다른 버전의 CCC에 속합니다. 그 버전에서 세션을 끝낸 뒤 다시 시도하세요.",
     "restart-needed":"새로 설치한 CCC를 쓰려면 서버를 다시 시작해야 합니다. 설정의 서버에서 다시 시작한 뒤 시도하세요.",
     "file-missing":"파일이 없습니다. 목록을 새로 읽으세요.",

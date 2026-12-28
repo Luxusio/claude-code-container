@@ -1,5 +1,6 @@
 import { createIntents } from "../app/change";
 import { arrange, keepPut } from "../app/dom";
+import { statusText } from "../boards/words";
 import { badge, button, details, empty, field, h, input, lateDrawing, select, setButton, textarea, toggle } from "../ui";
 import { describe, fieldsOf, isAdded, queryHelp, withValue, type Found, type Issue, type IssueRecord, type Linked, type Mapping, type MergeRequest,
     type State, type Watch } from "./model";
@@ -302,7 +303,7 @@ export function issuesView(host: Host): View {
         const expected = decision && (decision.state === "waiting" ? "시작하면 대기합니다. " : "") + (decision.explanation.at(-1) ?? "");
         const note = r ? r.text : expected;
         return [h("div",{class:"ig-title"},url ? link(key,url) : h("b",{},key),title && h("span",{}," " + title),
-                issue && h("small",{class:"ui-quiet"},issue.status),status && badge(status.text,status.tone)),
+                issue && h("small",{class:"ui-quiet"},statusText(issue.status)),status && badge(status.text,status.tone)),
             actions(id,connection,key,r,issue),note && h("p",{class:"ig-wide ui-quiet"},note),
             ...(r?.checkouts ?? []).map(c => place(r!,c)),problemOf(id),r && merges.get(r.id)].filter(e => e instanceof HTMLElement);
     }

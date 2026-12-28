@@ -86,10 +86,11 @@ sandbox(async t => {
     });
 
     await check("the reason of a blocked button goes away with the button",async () => {
-        const notices = ["a","b"].map(question), page = await open("#v/inbox",{},notices);
+        // Not the ones above: what was written there comes back, and then the answer is not blocked.
+        const notices = ["e","f"].map(question), page = await open("#v/inbox",{},notices);
         const send = id => page.locator(`.inbox-card[data-id="${id}"]`).getByRole("button",{name:"답변 보내기"});
         const tip = page.locator(".ui-tip:popover-open");
-        await send("b").hover();
+        await send("f").hover();
         await tip.getByText("답변을 먼저 입력하세요.").waitFor();
         // Something else changes. The button is still there, and so is the pointer.
         page.tell("session.changed");
@@ -98,10 +99,10 @@ sandbox(async t => {
         assert.equal(await tip.count(),1);
         notices.pop();
         page.tell("inbox.changed");
-        await send("b").waitFor({state:"detached"});
+        await send("f").waitFor({state:"detached"});
         await tip.waitFor({state:"detached",timeout:1000});
         // The next one appears as usual.
-        await send("a").hover();
+        await send("e").hover();
         await tip.waitFor();
         await page.close();
     });

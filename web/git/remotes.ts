@@ -1,7 +1,7 @@
 import { button, checkbox, field, form, h, iconButton, input, select, setButton } from "../ui";
 import type { Status } from "../../src/git/domain/model";
 import type { Send } from "../app/contract";
-import { pullWays } from "./branch-actions";
+import { otherBranch, pullWays } from "./branch-actions";
 import type { Git } from "./git";
 
 /** Fetch, pull and push. */
@@ -97,26 +97,31 @@ export class Remotes {
         else if (now.behind === 0) message.say("이미 최신입니다.");
         else await branchActions.merge("refs/remotes/" + upstream,upstream,now,way);
     }
-    private push() {
-        // What the user sees now. A branch that an agent turns to meanwhile is another one, with another place on the remote.
-        const status = this.git.folder.status!, target = this.place;
+    private async push() {
+        const {folder,message} = this.git, seen = folder.status!, here = this.git.choices.now("folder");
+        // An agent or a terminal may have turned to another branch since, with another place on the remote.
+        await folder.hold(() => folder.poll());
+        if (!here()) return;
+        const status = folder.status!, target = this.place;
+        if (!status.branch) return message.say("그 사이 브랜치가 없는 상태로 바뀌어 보내지 않았습니다. 브랜치로 전환한 뒤 Push를 다시 누르세요.",{kind:"state"});
         // Git lets a new branch follow the one that it began at. Whether the work belongs there is for the user to say.
-        if (target.follows && target.branch !== status.branch && !this.isStandIn(status) && !status.meant) return this.send(status,{...target,branch:status.branch},target.branch);
+        if (target.follows && target.branch !== status.branch && !this.isStandIn(status) && !status.meant) return this.send(seen,status,{...target,branch:status.branch},target.branch);
         // Both sides have commits of their own. Usually the user wants to have both, and only after an amend or a rebase the own ones instead.
-        if (!target.follows || !status.ahead || !status.behind) return this.send(status,target);
+        if (!target.follows || !status.ahead || !status.behind) return this.send(seen,status,target);
         const way = select([{value:"pull",label:"Pull로 받아 합친 뒤 다시 Push (권장)"},{value:"replace",label:`원격의 커밋 ${status.behind}개를 지우고 내 커밋으로 바꾸기`}]);
-        const {remote,branch} = target, here = this.git.choices.now("folder");
+        const {remote,branch} = target;
         return form({title:"원격에 새 커밋이 있습니다",about:"",action:"계속",body:[h("p",{},`${remote}/${branch}에 내 브랜치에 없는 커밋이 ${status.behind}개 있습니다.`),field("방법",way).root],
             failed:error => { this.git.failed(error); return undefined; },submit:async () => undefined})
-            .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull(undefined,status,target) : this.send(status,target); });
+            .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull(undefined,status,target) : this.send(seen,status,target); });
     }
     /** CCC gave the branch its name itself. The user only knows the one that it stands for. */
     private isStandIn({branch,upstream}: Status) {
         const {repositories,checkout} = this.git.folder, own = repositories.find(r => r.checkout === checkout)?.standIn;
         return own?.branch === branch && own.upstream === upstream;
     }
-    /** `followed`: the branch follows this one of another name on the remote, and the user has not said yet which of both is meant. */
-    private send(status: Status, {remote,branch}: Remotes["target"], followed?: string) {
+    /** `seen`: what the panel showed when the user pressed. `status`: what the target was chosen for.
+     *  `followed`: the branch follows this one of another name on the remote, and the user has not said yet which of both is meant. */
+    private send(seen: Status, status: Status, {remote,branch}: Remotes["target"], followed?: string) {
         const {refs} = this.git.folder;
         const where = select(refs!.remoteNames.map(value => ({value,label:value})),{value:remote}), target = input({value:branch,code:true,max:250});
         const either = followed ? select([{value:branch,label:`${remote}/${branch} (같은 이름)`},{value:followed,label:`${remote}/${followed} (지금 따라가는 브랜치)`}]) : undefined;
@@ -128,7 +133,8 @@ export class Remotes {
             says:() => ({text:ahead() ? `커밋 ${ahead()}개를 ${where.value}/${target.value.trim()}에 보냈습니다.` : `${where.value}/${target.value.trim()}에 보냈습니다.`}),
             title:"Push",
             action:"Push",
-            shown:{ids:{head:status.head,branch:status.branch}},
+            shown:{ids:{head:seen.head,branch:seen.branch}},
+            over:({ids}) => otherBranch(ids,status,"보내지","Push를"),
             request:() => target.value.trim() ? {kind:"push",remote:where.value,target:target.value.trim(),...(follow ? {upstream:true} : {})} : undefined,
             fields:refresh => {
                 target.addEventListener("input",refresh);
