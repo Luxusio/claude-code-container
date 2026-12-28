@@ -152,7 +152,7 @@ describe.skipIf(!available)("recordings of the generated helper", () => {
     it("hands out a finished recording again and still refuses an unknown one", () => {
         const f = fixture();
         const outbox = join(f.root, "outbox"), request = join(f.root, "one-shot.json");
-        writeFileSync(f.script, windowsHelperScript({ guestInboxDir: join(f.root, "inbox"), guestOutboxDir: outbox, guestUploadsDir: join(f.root, "uploads"), guestDownloadsDir: f.downloads }));
+        writeFileSync(f.script, mark + windowsHelperScript({ guestInboxDir: join(f.root, "inbox"), guestOutboxDir: outbox, guestUploadsDir: join(f.root, "uploads"), guestDownloadsDir: f.downloads }));
         const ask = (id: string, type: string, sessionId: string) => {
             writeFileSync(request, JSON.stringify({ id, type, sessionId }));
             expect(execute(f.script, ["-OnceRequestPath", request]).status).toBe(0);
