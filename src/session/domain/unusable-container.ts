@@ -7,8 +7,8 @@ export function wayOn(reason: string | undefined, runtime: string, name: string)
     }
     if (reason === "project-bind-unverified" || reason === "project-identity-mismatch") {
         return `CCC could not make sure that the container ${name} has the folder that is at this path now. The folder may have been moved or replaced since. The container was left as it is. `
-            + `Exit the CCC sessions of this project that are still open, then run the same command again. If it stays like this, copy what you need out of the container (${runtime} cp ${name}:/path/in/the/container .) `
-            + "and remove it with ccc rm. The next ccc makes a new one.";
+            + `Exit the CCC sessions of this project that are still open, stop it with ${runtime} stop ${name}, which loses no files, then run the same command again. `
+            + `If it stays like this, copy what you need out of the container (${runtime} cp ${name}:/path/in/the/container .) and remove it with ${runtime} rm -f ${name}. The next ccc makes a new one.`;
     }
     return undefined;
 }

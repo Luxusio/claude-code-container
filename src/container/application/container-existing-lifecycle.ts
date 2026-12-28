@@ -42,6 +42,8 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
                 if (removed) return;
                 const current = ports.managedIdentity(id) ?? ports.leave(id, "nobody can prove that CCC made it for this folder");
                 if (current.running && initiallyRunningContainerId !== id) return;
+                // Before the question, too: nobody should agree to lose something for a container that cannot come.
+                ports.assertNewOneCanStart();
                 request.assertReplacementApproved({ containerId: id, running: current.running, reason });
                 ports.assertSources();
                 ports.report({ kind: "recreating", reason });

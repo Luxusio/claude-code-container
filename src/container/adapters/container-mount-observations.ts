@@ -598,6 +598,13 @@ function nativeMacDockerDesktopBindSource(path: string): NativeMacDockerDesktopB
     return { kind: "candidate", hostPath };
 }
 
+/** The place on this computer that an engine means, which may have a name of its own for it. Nothing has to be there. */
+export function hostPathOfBindSource(source: string): string {
+    const mac = nativeMacDockerDesktopBindSource(source);
+    if (mac.kind === "candidate") return mac.hostPath;
+    return process.platform === "win32" ? windowsDriveSource(source) ?? source : source;
+}
+
 type FilesystemAliasVerification = "match" | "mismatch" | "retryable";
 
 export function bindSourceIsTrustedFilesystemAlias(

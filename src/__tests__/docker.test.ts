@@ -467,6 +467,7 @@ const {
     getClaudeJsonFile,
     getProjectId,
 } = await import("../utils.js");
+const { hostPathOfBindSource } = await import("../container/adapters/container-mount-observations.js");
 const { getAllCredentialMounts } = await import("../tool-registry.js");
 const { deviceLabOwnerId } = await import("@ccc/device-lab/device-lab-owner.js");
 const {
@@ -783,6 +784,21 @@ describe("docker.ts module exports", () => {
         });
     });
 
+    describe("hostPathOfBindSource", () => {
+        it.each([
+            ["darwin", "/host_mnt/Users/me/.ssh", "/Users/me/.ssh"],
+            ["darwin", "/run/desktop/mnt/host/Users/me/.ssh", "/Users/me/.ssh"],
+            ["darwin", "/host_mnt/Users/../other/.ssh", "/host_mnt/Users/../other/.ssh"],
+            ["darwin", "/Users/me/.ssh", "/Users/me/.ssh"],
+            ["win32", "/run/desktop/mnt/host/c/Users/me/.ssh", "c:/Users/me/.ssh"],
+            ["linux", "/host_mnt/home/me/.ssh", "/host_mnt/home/me/.ssh"],
+        ])("names a folder as this computer does, whether it is there or not: %s %s", (platform, source, place) => {
+            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true });
+            vi.spyOn(process, "platform", "get").mockReturnValue(platform as NodeJS.Platform);
+            expect(hostPathOfBindSource(source)).toBe(place);
+        });
+    });
+
     describe("findManagedProjectNamespaceCollision", () => {
         const projectPath = "C:\\Users\\Luxus\\Project\\repo";
         const physicalPath = "C:\\Users\\Luxus\\Project\\repo";
@@ -853,7 +869,7 @@ describe("docker.ts module exports", () => {
             });
             expect(spawnSyncMock.mock.calls.some((call) => {
                 const args = call[1] as string[];
-                return args[0] === "stop" || args[0] === "rm" || args[0] === "run";
+                return args[0] === "stop" || args[0] === "rm" || args[0] === "run" && args[1] === "-d";
             })).toBe(false);
         });
 
@@ -2144,7 +2160,7 @@ describe("docker.ts module exports", () => {
                 const args = call[1] as string[];
                 return args?.[0] === "stop"
                     || args?.[0] === "rm"
-                    || args?.[0] === "run";
+                    || args?.[0] === "run" && args[1] === "-d";
             })).toBe(false);
         }
 
@@ -2944,7 +2960,7 @@ describe("docker.ts module exports", () => {
                 .toThrow("contract failed safety validation");
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
                 const args = call[1] as string[];
-                return args?.[0] === "stop" || args?.[0] === "rm" || args?.[0] === "run";
+                return args?.[0] === "stop" || args?.[0] === "rm" || args?.[0] === "run" && args[1] === "-d";
             })).toBe(false);
         });
 
@@ -2998,7 +3014,7 @@ describe("docker.ts module exports", () => {
             expect(toolFolders.noteSharedTools).toHaveBeenCalledTimes(asks ? 0 : 1);
             expect(toolFolders.forgetSharedTools).toHaveBeenCalledTimes(asks ? 1 : 0);
             expect(said.mock.calls.flat().filter(line => String(line).includes("shares the sign-ins and conversations of Gemini"))).toHaveLength(asks ? 0 : 1);
-            const run = spawnSyncMock.mock.calls.map(call => call[1] as string[]).find(args => args[0] === "run");
+            const run = spawnSyncMock.mock.calls.map(call => call[1] as string[]).find(args => args[0] === "run" && args[1] === "-d");
             expect(run?.some(arg => arg.includes("/.ccc/tools/default/home/.gemini:"))).toBe(asks ? true : undefined);
         });
 
@@ -3094,13 +3110,15 @@ describe("docker.ts module exports", () => {
             const owner = `/home/ccc/.ccc/devices/owners/${deviceLabOwnerId(projectPath)}`;
 
             /** An engine that has this one container and remembers what is done with it. */
-            function engine(running: boolean, change: (found: Found) => void = () => {}, hooks: { inspect?(): SpawnSyncReturns<string> | undefined; start?(): SpawnSyncReturns<string> | undefined; before?(command: string): void } = {}) {
+            function engine(running: boolean, change: (found: Found) => void = () => {}, hooks: { inspect?(): SpawnSyncReturns<string> | undefined; start?(): SpawnSyncReturns<string> | undefined; attempt?(): SpawnSyncReturns<string>; before?(command: string): void } = {}) {
                 const found = JSON.parse(fullCredentialMountsJson()) as Found;
                 const state = { running, removed: false, created: false, steps: [] as string[] };
                 change(found);
                 const foreignState = typeof found.State.Running !== "boolean";
                 spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
                     const args = argsValue as string[], [command] = args;
+                    // Whether a new one could start, which leaves nothing behind.
+                    if (command === "run" && args[1] === "--rm") return hooks.attempt?.() ?? makeResult(0);
                     if (["start", "stop", "rm", "run"].includes(command)) {
                         hooks.before?.(command);
                         state.steps.push(command);
@@ -3281,6 +3299,14 @@ describe("docker.ts module exports", () => {
             it("stays when somebody starts it before it is removed", () => {
                 const state = engine(false, found => { found.HostConfig.Privileged = true; }, { before: command => { if (command === "rm") state.running = true; } });
                 expect(() => start(agreed(state))).toThrow(/could not be removed/);
+                expect(state).toMatchObject({ removed: false, created: false });
+            });
+
+            it("stays, without a question, when the engine can start nothing at all", () => {
+                const broken = () => makeResult(127, "", "OCI runtime create failed\n\nRun 'docker run --help' for more information\n");
+                const state = engine(false, undefined, { start: broken, attempt: broken }), options = agreed(state);
+                expect(() => start(options)).toThrow(/cannot start a new one either:\nOCI runtime create failed\n.*left as they are\. Restart docker/);
+                expect(options.assertReplacementApproved).not.toHaveBeenCalled();
                 expect(state).toMatchObject({ removed: false, created: false });
             });
 
@@ -3521,7 +3547,7 @@ describe("docker.ts module exports", () => {
             expect(guard).toHaveBeenCalledOnce();
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
                 const args = call[1] as string[];
-                return args[0] === "stop" || args[0] === "rm" || args[0] === "run";
+                return args[0] === "stop" || args[0] === "rm" || args[0] === "run" && args[1] === "-d";
             })).toBe(false);
         });
 

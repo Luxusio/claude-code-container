@@ -466,7 +466,7 @@ describe("acquired session lifetime", () => {
             assertSources: () => { assertBindMountSourceIdentity(root, sourceIdentity); },
             fitness: () => ({kind: "anew", because: "user", reason: "it was made for another user ID"}),
             synchronize: noEffect, report: noEffect, finish: noEffect,
-            start: () => { throw new Error("it must never start"); }, stop: () => { throw new Error("stopped target needs no stop"); },
+            start: () => { throw new Error("it must never start"); }, assertNewOneCanStart: noEffect, stop: () => { throw new Error("stopped target needs no stop"); },
             remove: id => { nativeRuntime.runtimeSpawnSync(["rm", id], {encoding: "utf8", timeout: 30000}); },
             refuseRunning: reason => { throw new Error(reason); }, refuseStopped: reason => { throw new Error(reason); }, leave: (_id, reason) => { throw new Error(reason); },
         });

@@ -5,7 +5,7 @@ import { getIdentityLabels, type ContainerIdentity } from "../domain/identity-im
 import { mountIdentityLabelIsWellFormed } from "../domain/mount-verification.js";
 import { ISOLATED_NETWORK } from "./isolated-network.js";
 import {
-    bindSourceIsTrustedFilesystemAlias, captureBindMountSourceIdentity, createNativeContainerMountObservations, normalizedHostPath,
+    bindSourceIsTrustedFilesystemAlias, bindSourcePathsEquivalent, captureBindMountSourceIdentity, createNativeContainerMountObservations, hostPathOfBindSource, normalizedHostPath,
     type InspectedContainerMount, type NativeContainerMountObservationContext, type RequiredContainerMount,
 } from "./container-mount-observations.js";
 
@@ -65,7 +65,7 @@ function foreignDevices(host: Record<string, unknown> | null | undefined, kvm: N
 function hasSource(mount: InspectedContainerMount, place: KnownPlace, context: NativeContainerFactsContext): boolean | undefined {
     let identity;
     try { identity = captureBindMountSourceIdentity(place.hostPath); }
-    catch { return normalizedHostPath(mount.Source) === normalizedHostPath(place.hostPath); }
+    catch { return bindSourcePathsEquivalent(hostPathOfBindSource(mount.Source), place.hostPath); }
     const alias = bindSourceIsTrustedFilesystemAlias(mount.Source, place.hostPath, identity, context.currentImageId, context.bindGuard);
     return alias === "retryable" ? undefined : alias === "match";
 }
@@ -88,7 +88,7 @@ function folderFacts(mounts: readonly InspectedContainerMount[], running: boolea
         const required = context.mounts.find(known => known.containerPath === place && (known.type ?? "bind") === "bind");
         const known = required ?? context.earlier.find(one => one.containerPath === place);
         const same = known && hasSource(mount, known, context);
-        const own = context.ownRoots.some(root => normalizedHostPath(mount.Source).startsWith(normalizedHostPath(root) + (process.platform === "win32" ? "\\" : "/")));
+        const own = context.ownRoots.some(root => normalizedHostPath(hostPathOfBindSource(mount.Source)).startsWith(normalizedHostPath(root) + (process.platform === "win32" ? "\\" : "/")));
         fact.source = same === true || same === false && own || !known && own ? "ours" : same === undefined && known ? "unknown" : "foreign";
         fact.readOnlyExpected = known?.readonly === true;
         // Work that is written into a folder which nobody sees any more would be lost.

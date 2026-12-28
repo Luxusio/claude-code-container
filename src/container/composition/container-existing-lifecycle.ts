@@ -7,7 +7,7 @@ import type { ContainerExistingLifecyclePorts } from "../ports/container-existin
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { CccError } from "../../failure/domain/index.js";
 
-type NativeLifecyclePorts = "start" | "stop" | "remove" | "report" | "refuseRunning" | "refuseStopped" | "leave";
+type NativeLifecyclePorts = "start" | "assertNewOneCanStart" | "stop" | "remove" | "report" | "refuseRunning" | "refuseStopped" | "leave";
 
 export interface NativeContainerExistingLifecycleContext {
     beforeStart?(): void;
@@ -15,6 +15,8 @@ export interface NativeContainerExistingLifecycleContext {
     afterStart?(id: string): string | undefined;
     beforeStop?(): void;
     beforeRemove?(): void;
+    /** What a new container would be made from. */
+    imageId: string;
     projectPath: string;
     profile?: string;
 }
@@ -46,6 +48,16 @@ export function createNativeContainerExistingLifecycle(
             const engine = started.status !== 0 ? containerEngineFailureHint(said) : undefined;
             if (engine) throw new ContainerEngineUnavailableError(engine);
             return started.status !== 0 ? said || `it ended with ${started.status}` : context.afterStart?.(id);
+        },
+        assertNewOneCanStart: () => {
+            const tried = runner.spawnSync(["run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "/bin/true", context.imageId],
+                { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000, killSignal: "SIGKILL" });
+            if (!tried.error && tried.status === 0) return;
+            // Docker adds a pointer to its help.
+            const said = String(tried.stderr ?? "").replace(/^(?:Run|See) 'docker run --help'.*$/m, "").trim(), engine = containerEngineFailureHint(said);
+            if (engine) throw new ContainerEngineUnavailableError(engine);
+            throw new CccError("container", `The container of this project cannot go on, and ${invocation.runtime} cannot start a new one either${said ? `:\n${said}\n` : ". "}`
+                + `The old one and its files were left as they are. Restart ${invocation.runtime}, then run the same command again.`, { cause: tried.error });
         },
         stop: (id) => {
             context.beforeStop?.();

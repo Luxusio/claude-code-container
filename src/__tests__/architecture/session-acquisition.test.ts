@@ -215,7 +215,7 @@ describe("atomic session acquisition", () => {
     it.each([
         ["container-paused", /paused.*podman unpause ccc-project--p--work$/],
         ["container-not-managed", /did not make for this project.*podman rename ccc-project--p--work/],
-        ["project-bind-unverified", /Exit the CCC sessions of this project.*ccc rm/],
+        ["project-bind-unverified", /Exit the CCC sessions of this project.*podman stop ccc-.*podman rm -f ccc-/],
     ] as const)("says how to go on where another try does not help: %s", async (reason, words) => {
         const f = fixture();
         f.ports.inspectExisting = () => ({known: false, containerId: null, runtime: "podman", reason});
