@@ -4,6 +4,7 @@ import { batchInvocation, quoteBatchArgument } from "./windows-batch.js";
 import { readBrokerOwnerSecret } from "@ccc/device-lab/providers/state/broker-owner-secret.mjs";
 import {planBrokerAndroidCreate, planBrokerAndroidExisting} from "./device-lab/application/lifecycle/android-emulator-lifecycle.js";
 import {planBrokerIosCreateCommand as semanticIosCreate, planBrokerIosExistingCommand as semanticIosExisting} from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
+import { tartListArguments, tartMachineState } from "@ccc/device-lab/providers/domain/lifecycle/machine-state.mjs";
 import { iosExecInputError } from "@ccc/device-lab/providers/domain/ios-observation-access.mjs";
 import {planBrokerMacosCreateCommand as semanticMacosCreate, planBrokerMacosExistingCommand as semanticMacosExisting} from "./device-lab/application/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerAndroidPreparationPorts} from "./device-lab/ports/lifecycle/android-emulator-lifecycle.js";
@@ -7650,7 +7651,7 @@ function resolveBrokerOwnedIosSimulatorTarget(ownerId: string, device: unknown, 
         ? simulators.filter((candidate) => field(candidate, "udid") === recordedUdid)
         : simulators.filter((candidate) => field(candidate, "name") === simulatorName);
     if (matches.length !== 1) {
-        return { ok: false as const, error: "ios-simulator-owner-identity-unverified", missing: ["exactly one matching host simulator"], matchCount: matches.length, inventory };
+        return { ok: false as const, absent: matches.length === 0 && groups.length > 0, error: "ios-simulator-owner-identity-unverified", missing: ["exactly one matching host simulator"], matchCount: matches.length, inventory };
     }
     const hostName = field(matches[0], "name");
     const hostUdid = field(matches[0], "udid");
@@ -10113,6 +10114,10 @@ function brokerIosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerIos
                 createdUdid: commandSucceeded(receipt) && receipt.mode !== "noop" ? iosSimulatorCreatedUdid(receipt.stdout) : null,
             };
         },
+        observeState: (effect, owner, device, options) => {
+            const observed = resolveBrokerOwnedIosSimulatorTarget(owner, device, normalized, options);
+            return observed.ok && observed.target === effect.command.args?.[2] ? observed.state : null;
+        },
         observeShutdown: (effect, owner, device, options) => {
             const command = effect.command;
             const target = command.args?.[2];
@@ -10305,6 +10310,11 @@ function brokerMacosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerM
             const receipt = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "tart", executable: effect.command.executable, args: resolver === "arp" ? ["ip", "--resolver=arp", instance] : ["ip", instance] }, options);
             return { ...observed(receipt), address: String(receipt.stdout || "").trim() || null };
         },
+        observeMachine: async (effect, instance, options) => {
+            if (effect.command.provider !== "tart") return "unknown";
+            const listed = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "tart", executable: effect.command.executable, args: tartListArguments() }, options);
+            return tartMachineState(nativeLifecycleObservation(listed).ok ? listed.stdout ?? null : null, instance);
+        },
         provisionGuestHelper: (ownerId, expected, device, options) => provisionBrokerMacosGuestHelper(ownerId, expected, device, options, normalized),
         timestamp: () => new Date().toISOString(), runtimeId: randomUUID, now: normalized.hyperVMonotonicNow, sleep,
         claimDefinition: (owner, parsed, device) => claimRepository.claim(owner, parsed.stateKey, device, createOwnerDeviceUniqueFields(parsed), remaining ? () => {assertCleanupDeadline(normalized); return undefined;} : undefined),
@@ -10387,6 +10397,7 @@ function brokerDeviceStatusApplication(normalized: NormalizedBrokerOptions) {
     const observed = (receipt: ProviderCommandResult, hyperV = false) => ({
         mode: receipt.mode, provider: receipt.provider, ok: commandSucceeded(receipt),
         adbState: hyperV ? null : String(receipt.stdout || "").trim().toLowerCase(),
+        simulatorState: receipt.provider === "xcrun" ? /\((Booted|Shutdown|Booting|Shutting Down)\)\s*$/mu.exec(String(receipt.stdout || ""))?.[1] ?? null : null,
         vm: hyperV && commandSucceeded(receipt) ? parseHyperVVmObservation(receipt.stdout || "") : null,
         receipt,
     });

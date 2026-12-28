@@ -43,16 +43,16 @@ export class Remotes {
         const {app,folder} = this.git, {project} = folder.scope;
         const stop = async (send: Send, requestId: string) => {
             // The server may not have begun with it yet, and then has nothing to stop.
-            while (folder.fetches.has(requestId)) {
+            while (folder.isFetching(requestId)) {
                 const {stopped} = await send<{stopped: boolean}>("gitCancel",{project,requestId});
                 if (stopped) return;
                 await new Promise(done => setTimeout(done,200));
             }
         };
+        const ids = [...folder.fetches.keys()];
         // The end of the fetch says that it was cancelled.
         const done = () => undefined;
-        // It is about running requests, whichever folder is shown by now.
-        const run = (send: Send) => Promise.all([...folder.fetches.keys()].map(id => stop(send,id)));
+        const run = (send: Send) => Promise.all(ids.map(id => stop(send,id)));
         try { await app.change({about:"가져오기 취소",of:{project},done,run}); }
         catch (error) { this.git.failed(error); }
     }

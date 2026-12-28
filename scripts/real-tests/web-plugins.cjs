@@ -1,5 +1,6 @@
 // Plugins, several folders and panel scopes in the real page.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-plugins.cjs
+const { pickFrom } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { rmSync } = require("node:fs");
@@ -21,8 +22,8 @@ sandbox(async t => {
     const second = (await server.api("projectList")).projects[0].checkouts.find(c => c.path === more).id;
     const {browser} = await t.browser();
     const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url,{search:"one"});
-    const l = s => page.locator(s), dialog = l("dialog"), select = name => l(`dialog select[name=${name}]`);
-    const offered = value => page.evaluate(v => [...document.querySelector("dialog select[name=environment]").options].find(o => o.value === v).disabled,value);
+    const l = s => page.locator(s), dialog = l("dialog"), select = name => l(`dialog .ui-select[name=${name}]`);
+    const offered = value => page.evaluate(v => !!document.querySelector("dialog .ui-select[name=environment]").offered.find(o => o.value === v).blocked,value);
     const agents = async () => (await server.api("sessionList",{project:project.id})).sessions;
 
     // An agent on this computer may use several folders of the project. A shell is not asked.
@@ -105,7 +106,7 @@ sandbox(async t => {
     await back;
     await t.show(page,session.id);
     await l('[data-tool="files"]').click();
-    await l('[data-panel="files"] select').selectOption(second);
+    await pickFrom(l('[data-panel="files"] .ui-select'),second);
     await t.until(async () => page.calls.filter(c => c === "fileList").length >= 2,"files of the other folder");
     // Settings sections have an address of their own.
     await l("#settings").click();

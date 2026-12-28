@@ -1,10 +1,10 @@
 import { wrongValue } from "../../src/applet/domain/index.js";
-import { h, input, select, textarea } from "../ui";
+import { h, input, select, textarea, type Select } from "../ui";
 import type { AppletInput } from "./model";
 
 /** The fields of one app. The same ones stand in the widget and in the picture of an app that is being made. */
 export function inputsOf(inputs: AppletInput[], first: Record<string,string> = {}) {
-    const values: Record<string,string> = {}, controls = new Map<string,HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
+    const values: Record<string,string> = {}, controls = new Map<string,HTMLInputElement | HTMLTextAreaElement | Select>();
     const problem = h("small",{class:"ui-problem",attrs:{role:"status"}});
     const fields = inputs.map(({name,kind,choices = [],hint,optional}) => {
         const value = first[name] ?? "", set = (next: string) => { values[name] = next; problem.textContent = ""; };

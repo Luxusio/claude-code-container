@@ -49,7 +49,7 @@ export function trackedIssue(data: Json): {connection: string; key: string; url?
 
 /** What is stored. The state of a run is only ever computed from this list. */
 export type Fact = {at: number} & (
-    | {type: "created"; rule: string; name: string; version: number; project?: string; event: RunEvent; definition: Definition; chain: string[]; revisions: Record<string,string>}
+    | {type: "created"; rule: string; name: string; version: number; project?: string; event: RunEvent; definition: Definition; chain: string[]; revisions: Record<string,string>; backlog?: true}
     | {type: "admitted"}
     /** Stored before the step does anything. */
     | {type: "started"; path: string; operation: string; operationVersion?: string; requestId: string; input: JsonObject; target?: Target}
@@ -127,6 +127,8 @@ export interface Run {
     /** Exact copy of each plugin whose steps this run uses, also after an update. */
     revisions: Record<string,string>;
     createdAt: number;
+    /** Its event was there already when CCC began to watch, so it says nothing about how often such events come. */
+    backlog?: true;
     admitted: boolean;
     paused: boolean;
     /** The user continued it after a failure. */
@@ -138,8 +140,8 @@ export interface Run {
 export function fold(id: string, facts: Fact[]): Run {
     const first = facts[0];
     if (first?.type !== "created") throw new Error("Damaged run: " + id);
-    const {rule,name,version,project,event,definition,chain,revisions} = first;
-    const run: Run = {id,rule,name,version,project,event,definition,chain,revisions,createdAt:first.at,admitted:false,paused:false,retried:false,activities:{}};
+    const {rule,name,version,project,event,definition,chain,revisions,backlog} = first;
+    const run: Run = {id,rule,name,version,project,event,definition,chain,revisions,...(backlog ? {backlog} : {}),createdAt:first.at,admitted:false,paused:false,retried:false,activities:{}};
     for (const fact of facts.slice(1)) apply(run,fact);
     return run;
 }

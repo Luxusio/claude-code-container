@@ -1,5 +1,5 @@
 import type { DiffResult, FileChange, Row, Status } from "../../src/git/domain/model";
-import { button, h, iconButton, setButton } from "../ui";
+import { button, h, iconButton, setButton, setTip } from "../ui";
 import type { Choice } from "./choices";
 import { Conflicts } from "./conflicts";
 import { DiffView, type DiffActions } from "./diff";
@@ -14,6 +14,8 @@ type Shown = {kind: "row"; row: Row} | CommitFile;
 export class Compare {
     private shown: Shown | undefined;
     private whitespace = true;
+    /** The file whose lines are drawn. */
+    private drawn = "";
     private readonly title = h("strong");
     private readonly note = h("span",{class:"ui-quiet note",attrs:{role:"status"}});
     private readonly view = new DiffView();
@@ -45,6 +47,11 @@ export class Compare {
     showsCommit() { return this.shown?.kind === "commit"; }
     showsFile(file: FileChange) { return this.shown?.kind === "commit" && this.shown.file === file; }
 
+    /** Draws lines, and stays where the user is if they are of the same file. */
+    private draw(name: string, data: DiffResult, actions: DiffActions) {
+        this.view.show(data,actions,name === this.drawn);
+        this.drawn = name;
+    }
     private show(next: Shown | undefined) {
         this.shown = next;
         this.git.choices.change("file");
@@ -66,6 +73,7 @@ export class Compare {
         this.conflicts.put();
         this.show(undefined);
         this.git.main.classList.add("nofile");
+        this.drawn = "";
         this.view.show();
         this.git.detail.redraw();
         this.git.changes.draw();
@@ -97,7 +105,8 @@ export class Compare {
         const conflict = shown.kind === "row" && shown.row.layer === "conflict";
         git.main.classList.remove("nofile");
         git.main.dataset.shown = shown.kind;
-        this.title.textContent = this.title.title = pathText(shown.kind === "row" ? shown.row : shown.file);
+        this.title.textContent = pathText(shown.kind === "row" ? shown.row : shown.file);
+        setTip(this.title,this.title.textContent);
         this.note.textContent = "읽는 중…";
         this.conflicts.root.hidden = !conflict;
         this.tools.hidden = conflict || !this.git.full;
@@ -114,12 +123,13 @@ export class Compare {
         },{again:() => this.load(news),choice:git.choices.now("file")});
         if (read) return;
         this.note.textContent = "";
+        this.drawn = "";
         this.view.show();
     }
     private async loadRow(shown: {row: Row}, current: Choice, news: string) {
         const {folder} = this.git, data = await folder.read<DiffResult>("gitDiff",{id:shown.row.id,whitespace:this.whitespace});
         if (!current()) return;
-        const {row} = shown, staged = row.layer === "staged";
+        const {row} = shown, staged = row.layer === "staged", name = JSON.stringify([folder.checkout,row.layer,row.path]);
         // The list may still be older than what the user sees here now.
         const listed = folder.status?.changes.find(r => r.id === row.id);
         if (data.seen) row.seen = data.seen;
@@ -133,15 +143,15 @@ export class Compare {
             try { await this.git.run({kind:staged ? "unstage-lines" : "stage-lines",file:row.id,lines},{patch:data.patch}); }
             finally { running = false; }
         };
-        if (!this.git.full) return this.view.show(data,this.remarks("아직 커밋하지 않은 변경",row.path));
-        this.view.show(data,folder.locked() ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
+        if (!this.git.full) return this.draw(name,data,this.remarks("아직 커밋하지 않은 변경",row.path));
+        this.draw(name,data,folder.locked() ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
     }
     private async loadFile({from,to,file}: CommitFile, current: Choice) {
         const data = await this.git.folder.read<DiffResult>("gitCommitDiff",{...(from ? {from} : {}),to,path:file.path,
             ...(file.from ? {earlier:file.from} : {}),whitespace:this.whitespace});
         if (!current()) return;
         this.note.textContent = joined(this.git.detail.title,...this.about(data));
-        this.view.show(data,this.remarks(this.git.detail.name,file.path));
+        this.draw(JSON.stringify([from,to,file.path]),data,this.remarks(this.git.detail.name,file.path));
     }
     private remarks(version: string, path: string): DiffActions {
         const {review} = this.git;

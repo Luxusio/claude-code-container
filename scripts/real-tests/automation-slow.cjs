@@ -1,6 +1,7 @@
 // The automation panel inside the real page of a built server, in a temporary HOME: answers that fail or come late, and documents
 // and code that are wrong. Every part runs, also after another one failed.
 // Env: PW (playwright-core), BIN (Chromium), SHOTS (folder for pictures).
+const { pickFrom } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
@@ -458,12 +459,12 @@ sandbox(async t => {
         },
         "a new webhook gets its address without a new form": async () => {
             await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
-            await page.getByLabel("시작 조건").selectOption("webhook");
+            await pickFrom(page.getByLabel("시작 조건"),"webhook");
             await name.fill("주소");
             await limit.click();
             await press("저장");
             await main.getByRole("button",{name:"비밀 값 만들기"}).click();
-            const secret = main.locator("pre",{hasText:"Bearer"});
+            const secret = main.locator(".ui-code code",{hasText:"Bearer"});
             await secret.waitFor();
             await limit.fill("4");
             await press("저장");
@@ -500,7 +501,7 @@ sandbox(async t => {
         "a click on a new rule that is still being applied shows it as it is afterwards": async () => {
             await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
             await name.fill("처음 적용");
-            await page.getByLabel("단계 추가").selectOption("transform");
+            await pickFrom(page.getByLabel("단계 추가"),"transform");
             await next("automationCreate",lateAnswer(2500));
             await next("automationActivate",late(800));
             await press("적용하고 켜기");
@@ -542,7 +543,7 @@ sandbox(async t => {
         "a new rule whose first answer was lost can be opened from the list during the second attempt": async () => {
             await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
             await name.fill("두 번째 시도");
-            await page.getByLabel("단계 추가").selectOption("transform");
+            await pickFrom(page.getByLabel("단계 추가"),"transform");
             await next("automationCreate",lostAnswer);
             await press("저장");
             await page.getByText("처리됐는지 확인하지 못했습니다").first().waitFor();
@@ -670,7 +671,7 @@ sandbox(async t => {
         "a secret that arrives after a change of the tab is shown there, and one of a rule that was left is not lost silently": async () => {
             const hook = await server.api("automationCreate",{requestId:crypto.randomUUID(),name:"늦은 비밀",project,
                 draft:{trigger:{type:"webhook",settings:{}},steps:[],limit:3}});
-            const secret = main.locator("pre",{hasText:"Bearer"}), untold = page.locator(".ui-toast",{hasText:"비밀 값을 표시하지 못했습니다"});
+            const secret = main.locator(".ui-code code",{hasText:"Bearer"}), untold = page.locator(".ui-toast",{hasText:"비밀 값을 표시하지 못했습니다"});
             await rule("늦은 비밀");
             await next("automationWebhook",lateAnswer(800));
             await press("비밀 값 만들기");
@@ -716,7 +717,7 @@ sandbox(async t => {
         },
         "the number of permissions follows the boxes": async () => {
             await press("새 자동화"); await press("빈 자동화로 직접 만들기"); await advanced();
-            await page.getByLabel("단계 추가").selectOption("code");
+            await pickFrom(page.getByLabel("단계 추가"),"code");
             const allowed = page.locator("summary",{hasText:"허용한 작업"});
             await allowed.click();
             const box = page.locator(".auto-grants input").first();

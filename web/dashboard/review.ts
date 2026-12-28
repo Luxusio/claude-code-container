@@ -2,7 +2,7 @@ import { duplicate, maximumFile, panelsOf, parseCode, type Change, type Dashboar
 import type { App, Panel } from "../app/contract";
 import { explain } from "../app/errors";
 import { page } from "../app/page";
-import { button, details, dot, form, h, notice, section, select, toggle, type Child, type Tone } from "../ui";
+import { button, details, dot, form, h, notice, section, select, toggle, type Child, type Tone, askFile } from "../ui";
 import { refuse } from "./failure";
 import { createGrid } from "./grid";
 import { createScheme, panelTitles } from "./scheme";
@@ -65,10 +65,7 @@ export async function exportFile(app: App, name: string, only?: {kind: Kind; id:
 }
 /** Chooses a file, shows what it would change and applies only what stays selected. */
 export async function importFile(app: App, taken: (kind: Kind) => string[], catalog: Catalog): Promise<boolean> {
-    const file = await new Promise<File | undefined>(done => {
-        const chooser = h("input",{type:"file",accept:".json,application/json",onchange:() => done(chooser.files?.[0]),oncancel:() => done(undefined)});
-        chooser.click();
-    });
+    const file = await askFile(".json,application/json");
     if (!file) return false;
     const reject = (text: string) => { refuse(app,text); return false; };
     const large = "설정 파일이 너무 큽니다. CCC가 내보낸 파일을 고르세요.";

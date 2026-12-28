@@ -83,7 +83,7 @@ async function open(answers = []) {
 /** What lies under the window buttons, whose room is 80 x 44 points. */
 const covered = `(() => {
     const hit = r => r.width > 0 && r.height > 0 && r.left < 80 && r.top < 44 && r.right > 0 && r.bottom > 0, found = [];
-    for (const e of document.querySelectorAll("button,a,input,svg")) if (e.checkVisibility() && hit(e.getBoundingClientRect())) found.push(e.title || e.outerHTML.slice(0,60));
+    for (const e of document.querySelectorAll("button,a,input,svg")) if (e.checkVisibility() && hit(e.getBoundingClientRect())) found.push(e.dataset?.tip || e.outerHTML.slice(0,60));
     const texts = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
     for (let n; n = texts.nextNode();) if (n.data.trim() && n.parentElement.checkVisibility()) { const r = document.createRange(); r.selectNodeContents(n); if ([...r.getClientRects()].some(hit)) found.push(n.data); }
     return found; })()`;

@@ -14,19 +14,22 @@ import { skeleton } from "../ui/molecules/empty";
 import { contextMenu } from "../ui/context";
 import { load } from "./page";
 import { orphansRow, sessionRow as drawRow, tellTimes } from "../sessions/parts/session";
+import { setTip } from "../ui/atoms/tip";
+import { input } from "../ui/atoms/input";
+import { bare } from "../ui/atoms/bare";
 
 /** The first view does without it. */
 const menus = () => load(() => import("../sessions/menu"));
 const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
 export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void}) {
-    const search = h("input",{type:"search",placeholder:"프로젝트 · 스레드 검색",ariaLabel:"검색",oninput:() => draw()});
+    const search = input({bare:true,type:"search",placeholder:"프로젝트 · 스레드 검색",label:"검색",oninput:() => draw()});
     const pages = panels.filter(p => p.entry === "page" && !p.within)
-        .map(p => h("button",{type:"button",data:{key:"v:" + p.id},onclick:() => go({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
+        .map(p => bare({data:{key:"v:" + p.id},onclick:() => go({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
     const badge = h("span",{class:"count",hidden:true});
     pages.find(b => b.dataset.key === "v:home")?.append(badge);
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트"});
-    const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},title:"계정 및 설정",ariaLabel:"계정 및 설정",onclick:() => go({page:"settings"})},icon("account"));
+    const settings = bare({id:"settings",data:{key:"v:settings"},tip:"계정 및 설정",ariaLabel:"계정 및 설정",onclick:() => go({page:"settings"})},icon("account"));
     const account = h("div",{class:"account-nav"},settings);
     const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",account),h("label",{class:"filter"},icon("search"),search,h("kbd",{},shortcut("K"))),
@@ -81,7 +84,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const sorted = [...parts.filter(part => part.rows.some(waits)),...parts.filter(part => !part.rows.some(waits))];
         const rows = sorted.flatMap(({p,rows}) => rows.flatMap(row => sessionRow(p.id,row))), old = parts.flatMap(({p,old}) => old.map(row => ({p,row})));
         const lost = projects.some(p => store.listed(p.id) === "failed");
-        return [h("div",{class:"group"},h("span",{},"최근"),lost && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
+        return [h("div",{class:"group"},h("span",{},"최근"),lost && h("small",{class:"warn",tip:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
             iconButton("plus","프로젝트 없이 새 세션",() => actions.newSession())),
             ...rows,...talks.loose(query),...folded("recent","지난 세션",old.flatMap(({p,row}) => sessionRow(p.id,row)),old.length)];
     }
@@ -95,7 +98,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     function stateOf(projects: Project[]) {
         const all = projects.flatMap(p => store.sessions(p.id)), mark = projects.some(p => asking.has(p.id)) || all.some(waiting) ? "waiting" : all.some(s => s.state === "running" && !s.completed && s.activity?.state === "working") ? "working" : undefined;
         const label = mark && sessionWords({state:"running",activity:mark}).label;
-        return mark && h("i",{class:"dot " + mark,title:label,attrs:{role:"img","aria-label":label!}});
+        return mark && h("i",{class:"dot " + mark,tip:label,attrs:{role:"img","aria-label":label!}});
     }
     /** Its conversations stand beside its main one, on its page. Here they only come up in a search.
      *  `trees`: projects of its other working trees. `known`: every project that is listed. */
@@ -104,9 +107,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const before = query ? talks.of(p,known,query,named) : [];
         if (query && !active.length && !old.length && !before.length && !named) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
-        return [contextMenu(h("div",{class:"project"},h("button",{type:"button",title:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
+        return [contextMenu(h("div",{class:"project"},bare({tip:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
-            store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
+            store.listed(p.id) === "failed" && h("small",{class:"warn",tip:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
             stateOf([p,...trees]))),async () => [{label:"새 스레드",data:{action:"new"},run:() => actions.newSession(p.id)},...(await menus()).projectMenu(app,p)]),
             ...active,...before,...past(p.id,old)];
     }
@@ -183,7 +186,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if (more) tree.append(more);
         // What is archived stands in the settings. Whoever searches finds it here too.
         const put = query ? [...hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
-            contextMenu(h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)),
+            contextMenu(bare({class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)),
                 async () => (await menus()).projectMenu(app,p))),
             ...store.projects().filter(p => !p.archived).flatMap(p => sessionsOf(p,query).away.flatMap(row => sessionRow(p.id,row))),...talks.archived(query)] : [];
         if (!all.length && !put.length) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
@@ -207,7 +210,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     function attention(count: number) {
         badge.textContent = String(count);
         badge.hidden = !count;
-        badge.title = "확인할 알림 " + count + "개";
+        setTip(badge,"확인할 알림 " + count + "개");
     }
     function waits(projects: string[]) {
         asking = new Set(projects);

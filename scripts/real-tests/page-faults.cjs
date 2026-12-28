@@ -52,7 +52,7 @@ sandbox(async t => {
         lists.sessions = [session("a","waiting")];
         page.tell("agent.activity");
         await page.locator("body.waiting .tree .session .dot.waiting").waitFor();
-        await page.locator(".tree .session").getByTitle("답변 필요",{exact:true}).waitFor();
+        await page.locator(".tree .session").locator('[data-tip="답변 필요"]').waitFor();
         assert.deepEqual(await look(),before);
         await page.close();
     });

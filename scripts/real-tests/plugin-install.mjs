@@ -1,6 +1,7 @@
 // From adding a plugin to removing it, in the real page of a real server with real plugin processes and Chromium.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/plugin-install.mjs
 // Views themselves are checked in plugin-page.mjs, focus and failures of the cards in plugin-cards.mjs.
+import { pickFrom, valueOf } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -67,7 +68,7 @@ await sandbox(async t => {
     assert.equal(await page.evaluate(() => window.composed.isConnected),true,"the field that is being typed in stays");
     await field("prefix").evaluate(e => e.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));
     await notes.getByText("새 설명 둘").waitFor();
-    assert.equal(await field("token").inputValue(),secret);
+    assert.equal(await valueOf(field("token")),secret);
     await notes.getByRole("button",{name:"설정 저장"}).click();
     await notes.getByPlaceholder("저장됨. 바꾸려면 새 값을 입력하세요").waitFor();
     assert(!JSON.stringify(await server.api("pluginList")).includes(secret));
@@ -136,12 +137,12 @@ await sandbox(async t => {
     await agree("Changing");
     const changed = card("Changing"), value = key => changed.locator(`[name="changing/${key}"]`);
     await value("token").fill("panel-secret");
-    await value("mode").selectOption("slow");
+    await pickFrom(value("mode"),"slow");
     await changed.getByRole("button",{name:"설정 저장"}).click();
     await changed.getByPlaceholder("저장됨. 바꾸려면 새 값을 입력하세요").waitFor();
     declare("2.0.0","text",["fast","safe"]);
     await changed.locator("header").getByText("2.0.0").waitFor();
-    assert.deepEqual([await value("token").inputValue(),await value("mode").inputValue()],["",""],"neither the secret nor a choice that is not in effect is shown");
+    assert.deepEqual([await valueOf(value("token")),await valueOf(value("mode"))],["",""],"neither the secret nor a choice that is not in effect is shown");
     declare("3.0.0","text",["fast","safe"],["session.read"]);
     await changed.getByRole("button",{name:"업데이트 적용"}).waitFor();
     await changed.getByText(/^버전 \d+개$/).click();

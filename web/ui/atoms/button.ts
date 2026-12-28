@@ -1,6 +1,6 @@
 import { h, mark, type Child } from "../element";
 import { icon } from "./icon";
-import { hideTip, showTip } from "./tip";
+import { described, hideTip, setTip, showTip } from "./tip";
 
 type Press = (event: MouseEvent) => unknown;
 export interface ButtonState {
@@ -16,6 +16,8 @@ export interface ButtonOptions extends ButtonState {
     /** One `main` button in a view. `quiet` has no border. */
     kind?: "main" | "plain" | "danger" | "quiet";
     icon?: string;
+    /** What the label does not say, see `setTip`. */
+    tip?: string;
     /** Sends the form around it. */
     submit?: boolean;
     data?: Record<string,string>;
@@ -38,7 +40,9 @@ function build(name: string, content: Child[], onpress: Press | undefined, {subm
     }},...content);
     function explain() {
         const reason = button.getAttribute("aria-description");
-        if (reason) showTip(button,reason);
+        // A picture alone does not say what cannot be done.
+        const name = button.querySelector(".ui-label") ? "" : button.dataset.tip;
+        if (reason && locked(button)) showTip(button,(name ? name + "\n" : "") + reason);
     }
     button.addEventListener("pointerenter",explain);
     button.addEventListener("focus",() => { if (button.matches(":focus-visible")) explain(); });
@@ -48,14 +52,15 @@ function build(name: string, content: Child[], onpress: Press | undefined, {subm
 }
 export function button(label: string, onpress?: Press, options: ButtonOptions = {}) {
     const made = build("ui-button " + (options.kind ?? "plain"),[options.icon && icon(options.icon),h("span",{class:"ui-label"},label)],onpress,options);
+    if (options.tip) setTip(made,options.tip);
     setButton(made,options);
     return made;
 }
 /** The label is for screen readers and shown beside the button. */
-export function iconButton(name: string, label: string, onpress?: Press, options: Omit<ButtonOptions,"label" | "kind" | "icon"> = {}) {
+export function iconButton(name: string, label: string, onpress?: Press, options: Omit<ButtonOptions,"label" | "kind" | "icon" | "tip"> = {}) {
     const made = build("ui-button icon",[icon(name)],onpress,options);
     made.setAttribute("aria-label",label);
-    made.title = label;
+    setTip(made,label);
     setButton(made,options);
     return made;
 }
@@ -64,11 +69,11 @@ export function setButton(button: HTMLButtonElement, state: ButtonState) {
     if (state.label !== undefined) {
         const label = button.querySelector(".ui-label");
         if (label) { if (label.textContent !== state.label) label.textContent = state.label; }
-        else button.title = button.ariaLabel = state.label;
+        else { button.ariaLabel = state.label; setTip(button,state.label); }
     }
     if ("blocked" in state) {
         mark(button,"aria-disabled",state.blocked ? "true" : undefined);
-        mark(button,"aria-description",state.blocked || undefined);
+        mark(button,"aria-description",state.blocked || described(button));
         if (!state.blocked) hideTip(button);
     }
     if (state.pressed !== undefined) mark(button,"aria-pressed",String(state.pressed));
