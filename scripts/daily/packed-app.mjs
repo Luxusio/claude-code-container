@@ -8,6 +8,8 @@ import { dirname, join } from "node:path";
 import { alive, delay, until, windows } from "./kit.mjs";
 
 const {chromium} = createRequire(join(process.env.DAILY_TOOLS,"package.json"))("playwright-core"), mac = process.platform === "darwin";
+/** The app that was opened last. */
+let open;
 export function program() {
     const out = join(import.meta.dirname,"../../desktop/out"), folder = join(out,readdirSync(out).find(f => f.startsWith("CCC-" + process.platform) && !f.endsWith(".zip")));
     return join(folder,mac ? "CCC.app/Contents/MacOS/CCC" : windows ? "CCC.exe" : "CCC");
@@ -34,11 +36,12 @@ export async function openApp(t, project) {
     await page.locator("main>header").waitFor();
     console.log("     the app was ready after " + (Date.now() - from) / 1000 + " s");
     if (project) await page.evaluate(path => fetch(location.pathname.replace(/\/$/,"") + "/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"projectOpen",path})}),project);
+    open = pid;
     return t.app = {pid,page,context,url:page.url(),
         gone:() => until(() => !alive(pid),"the app ends",30000),
         /** The user closes the window. What works goes on without it. */
         async stop() {
-            pressX();
+            leave();
             await delay(3000);
             // Nothing is asked if no session goes on.
             if (alive(pid)) await answer("실행 중인 세션이","계속 실행하고 종료",["Return"]).catch(error => { if (alive(pid)) throw error; });
@@ -56,13 +59,33 @@ export function look(name) {
     else if (mac) run("screencapture","-x",file);
     else { console.log("     windows: " + listed().map(w => w.title).join(" | ")); run("import","-window","root",file); }
 }
-/** The X of the window. */
+/** Runs lines of AppleScript with `p`, the open app, in front. */
+const script = (...lines) => run("osascript",...["tell application \"System Events\"","set p to first process whose unix id is " + open,"set frontmost of p to true","delay 0.3",...lines,"end tell"].flatMap(line => ["-e",line]));
+/** The X of the window. On a Mac it only closes the window. */
 export function pressX() {
-    const r = windows ? hands("close","CCC") : run("wmctrl","-i","-c",listed().at(0)?.id ?? "0");
+    const r = mac ? script("click (first button of window 1 of p whose subrole is \"AXCloseButton\")") : windows ? hands("close","CCC") : run("wmctrl","-i","-c",listed().at(0)?.id ?? "0");
     if (r.status !== 0) throw new Error("The window cannot be closed: " + r.stdout + r.stderr);
+}
+/** The user is done with the app: Cmd+Q on a Mac, elsewhere the X. */
+export function leave() {
+    if (!mac) return pressX();
+    const r = script("keystroke \"q\" using command down"); if (r.status !== 0) throw new Error("Cmd+Q does not work: " + r.stderr);
+}
+/** Brings the open app back as a click in the Dock does, and waits for its new page. */
+export async function fromDock(t) {
+    run("open",join(dirname(program()),"../.."));
+    const page = await until(() => t.app.context.pages().find(p => !p.isClosed() && p.url().startsWith("http://127")),"the page in the app",20000);
+    page.setDefaultTimeout(20000); t.watch(page); await page.locator("main>header").waitFor(); t.app.page = page;
 }
 /** Answers a question of the app. On Linux with the keys, because its windows tell nobody what is written on them: `keys` as xdotool names them. */
 export async function answer(said, button, keys) {
+    if (mac) {
+        // A question belongs to its window as a sheet, or stands alone when there is no window.
+        const press = box => [`if (exists button ${JSON.stringify(button)} of ${box}) and (exists (first static text of ${box} whose value contains ${JSON.stringify(said)})) then`,`click button ${JSON.stringify(button)} of ${box}`,"return \"pressed\"","end if"];
+        const seen = () => script("repeat with w in windows of p","repeat with s in sheets of w",...press("s"),"end repeat",...press("w"),"end repeat","return \"no question\"");
+        let last; await until(() => { last = seen(); return last.stdout.trim() === "pressed"; },"the question",15000).catch(error => { throw new Error(error.message + ": " + last.stdout + last.stderr + script("return entire contents of p").stdout.slice(0,3000)); });
+        return;
+    }
     if (windows) { const r = hands("press",said,button,30); if (r.status !== 0) throw new Error(r.stdout + r.stderr); return; }
     await until(() => listed().length > 1,"the question",15000);
     await delay(700);
