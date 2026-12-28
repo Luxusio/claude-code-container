@@ -16,7 +16,8 @@ export interface InputPorts {
 export interface Doubt { sequence: number; lease: number; typed: boolean; dropped: boolean }
 /** `typed` is false for what the terminal sends by itself. The user never hears about its loss. */
 interface Item { data: string | Blob; typed: boolean }
-const maxPending = 131072, chunk = 4096;
+/** A person pastes whole logs, as into any terminal. What waits for a server that is away has an end all the same. */
+const maxPending = 2 * 1024 * 1024, chunk = 4096;
 
 /** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
 export function createInput(ports: InputPorts) {

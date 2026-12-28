@@ -85,6 +85,8 @@ export async function task(id, title, run, options = {}) {
     const t = {
         home, env, windows, models, pages,
         said: {claude:claude.seen,codex:codex.seen},
+        /** The pictures that reached each model. */
+        pictures: {claude:claude.pictures,codex:codex.pictures},
         step: attempt,
         /** A step whose failure does not end the task. */
         async also(name, body) { try { return await attempt(name,body); } catch (error) { await failed(name,error); } },
@@ -147,8 +149,9 @@ export async function task(id, title, run, options = {}) {
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
         /** A browser of the user, with a new profile. What goes wrong inside the page fails the task at its end. */
-        async browser({width = 1360,height = 900,phone = false} = {}) {
-            const browser = await chromium.launch({headless:true,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
+        /** `visible`: a real window, which has the clipboard of this computer. On Linux it needs a display (xvfb-run). */
+        async browser({width = 1360,height = 900,phone = false,visible = false} = {}) {
+            const browser = await chromium.launch({headless:!visible,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
             browsers.add(browser);
             const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
             context.setDefaultTimeout(20000);
