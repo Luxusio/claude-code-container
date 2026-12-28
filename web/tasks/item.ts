@@ -1,5 +1,6 @@
 import "./item.css";
 import type { Entry, Piece } from "../../src/task/domain/index.js";
+import { createIntent } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { runtimes, sessionState, type ShownSession } from "../app/labels";
 import { createReading } from "../app/reading";
@@ -94,7 +95,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         const told = drawPieces(app,t.project,t.pieces,pictures,life.signal), more = files && files.paths.length - mostFiles;
         body.replaceChildren(...(t.result ? [h("section",{},h("h3",{},"결과"),h("p",{},t.result))] : []),...(told.length ? [h("p",{class:"ui-quiet"},"에이전트가 정리한 내용"),...told] : []),
             ...(t.evidence?.length ? [h("section",{},h("h3",{},"확인한 방법"),...drawPieces(app,t.project,[{type:"checks",items:t.evidence.map(text => ({text,ok:true}))}],pictures,life.signal))] : []),
-            ...(files?.paths.length ? [h("section",{},h("h3",{},"지금 바뀐 파일",h("span",{},String(files.paths.length))),h("ul",{class:"item-files"},...files.paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",title:p},p))),more! > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
+            ...(files?.paths.length ? [h("section",{},h("h3",{},"지금 바뀐 파일",h("span",{},String(files.paths.length))),h("ul",{class:"item-files"},...files.paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more! > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
             ...(!t.session && t.shown.state === "todo" ? [h("section",{},h("p",{class:"ui-quiet"},"아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(t),{kind:"main"})))]
                 : !told.length && !t.result ? [h("p",{class:"ui-quiet"},"에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
         steps.hidden = !t.steps.length;
@@ -115,18 +116,16 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         drawWrite();
         if (focused) root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
     }
-    /** The same text again after a lost answer is the same message. */
-    let last = {text:"",id:""};
+    const saying = createIntent();
     async function say() {
         const t = found.value()?.task, text = field.value.trim();
         if (!t?.session || !text || sending) return;
-        if (last.text !== text) last = {text,id:crypto.randomUUID()};
+        const said = {project:t.project,session:t.session,text}, asked = id;
         sending = true;
         drawWrite();
         try {
-            await app.change({about:"작업 ‘" + t.title + "’",of:{project:t.project},done:() => "전달했습니다.",run:send => send("messageSend",{project:t.project,session:t.session,requestId:last.id,text})});
-            last = {text:"",id:""};
-            if (field.value.trim() === text) field.value = "";
+            await app.change({about:"작업 ‘" + t.title + "’",of:{project:t.project},done:() => "전달했습니다.",run:send => saying.run(said,requestId => send("messageSend",{...said,requestId}))});
+            if (id === asked && field.value.trim() === text) field.value = "";
             app.say("세션에 전달했습니다.");
         } catch (error) { app.failed(error); }
         finally { sending = false; drawWrite(); }

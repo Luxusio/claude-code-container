@@ -1,6 +1,6 @@
 import type { CommitDetail, FileChange } from "../../src/git/domain/model";
 import { mac } from "../app/keys";
-import { button, h, iconButton, select } from "../ui";
+import { button, h, iconButton, select, type Select } from "../ui";
 import type { Choice } from "./choices";
 import { codeSign, pathLine } from "./files";
 import type { Git } from "./git";
@@ -93,7 +93,7 @@ export class Detail {
     private about(d: Chosen, c: CommitDetail): Node[] {
         if (!this.git.full) return [...(c.body ? [h("pre",{},c.body)] : []),h("p",{class:"ui-quiet"},`${c.author} · ${when(c.at)}`)];
         const merge = c.parents.length > 1, stash = merge && /^(WIP on|On) /.test(c.subject);
-        const parents: HTMLSelectElement = select(c.parents.map((p,i) => ({value:p,label:`부모 ${i + 1} · ${short(p)}`})),{label:"비교할 부모",value:d.from,
+        const parents: Select = select(c.parents.map((p,i) => ({value:p,label:`부모 ${i + 1} · ${short(p)}`})),{label:"비교할 부모",value:d.from,
             onchange:parent => {
                 // It says what the files are compared with, so it changes together with them.
                 parents.value = d.from!;
@@ -113,7 +113,7 @@ export class Detail {
     }
     private drawFile(i: number) {
         const file = this.shown!.files[i];
-        return h("div",{title:pathText(file),attrs:{role:"option","aria-selected":String(this.git.compare.showsFile(file))},onclick:() => this.open(i)},
+        return h("div",{tip:pathText(file),attrs:{role:"option","aria-selected":String(this.git.compare.showsFile(file))},onclick:() => this.open(i)},
             codeSign(file.code),pathLine(file.path));
     }
     private key(event: KeyboardEvent) {

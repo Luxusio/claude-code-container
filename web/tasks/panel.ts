@@ -1,4 +1,5 @@
 import "./panel.css";
+import { createIntent } from "../app/change";
 import type { App, Panel, PanelModule } from "../app/contract";
 import { failure } from "../app/failure";
 import { createReading } from "../app/reading";
@@ -24,14 +25,15 @@ function mountList(root: HTMLElement, app: App): Panel {
         draw});
 
     async function create() {
-        const projects = found.value()?.projects ?? [], requestId = crypto.randomUUID();
+        const projects = found.value()?.projects ?? [], adding = createIntent();
         if (!projects.length) return app.say("먼저 프로젝트를 추가하세요.");
         const title = input({max:200}), steps = textarea({rows:4}), project = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
         title.required = true;
         await form({title:"작업 추가",action:"추가",failed:error => failure(app,error),
             body:[field("제목",title).root,field("프로젝트",project).root,field("단계",steps,{hint:"한 줄에 하나씩 적습니다. 비워 두어도 됩니다."}).root],async submit() {
+                const task = {project:project.value,title:title.value,steps:lines(steps.value).map(title => ({title}))};
                 await app.change({about:"작업 ‘" + title.value + "’",done:() => "추가했습니다.",
-                    run:send => found.during(() => send("taskAdd",{project:project.value,title:title.value,steps:lines(steps.value).map(title => ({title})),requestId}))});
+                    run:send => found.during(() => adding.run(task,requestId => send("taskAdd",{...task,requestId})))});
             }});
     }
 

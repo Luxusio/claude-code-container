@@ -11,7 +11,8 @@ export class BranchActions {
     constructor(private readonly git: Git) {}
     /** `then`: what follows on the other branch. */
     switchTo(branch: Branch, then?: () => unknown) {
-        return this.git.ask({title:"브랜치 전환: " + branch.name,action:"전환",quick:true,request:() => ({kind:"switch",branch:branch.ref}),done:then});
+        const here = this.git.choices.now("folder");
+        return this.git.ask({title:"브랜치 전환: " + branch.name,action:"전환",quick:true,request:() => ({kind:"switch",branch:branch.ref}),done:() => { if (here()) then?.(); }});
     }
     /** Works on a remote branch: on the local one of that name, or on a new one that follows it. */
     follow(remote: Branch) {

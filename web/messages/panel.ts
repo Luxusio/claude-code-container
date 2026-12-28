@@ -1,16 +1,20 @@
+import { createIntents } from "../app/change";
 import type { App, Panel, PanelModule, Scope, Send } from "../app/contract";
 import { setText } from "../app/dom";
+import { createDrafts, joinTexts } from "../app/drafts";
 import { page } from "../app/page";
 import { createReading } from "../app/reading";
 import type { Session } from "../app/store";
 import { badge, button, checkbox, empty, h, input, select, setButton, setOptions, textarea, timeText,
-    type Child, type Tone } from "../ui";
+    type Child, type Tone, details } from "../ui";
 import { helperWords, sessionWords } from "../../src/agent/domain/index.js";
 import { isJob, runtimes, sessionState, toolName as nameOf } from "../sessions/parts/state";
 import "../ui/molecules/layout.css";
 import "./panel.css";
 
 type State = "queued" | "received" | "processed" | "failed" | "undeliverable" | "unconfirmed";
+/** The form of the same, as the user left it. */
+interface Permit { enabled: boolean; depth: string; children: string; runtimes: string[]; environments: string[] }
 interface Create { enabled: boolean; depth: number; children: number; runtimes: string[]; environments: string[] }
 interface Known { id: string; receives: boolean }
 interface Relation extends Known { linked: boolean; relation?: "parent" | "child" }
@@ -43,17 +47,22 @@ const quiet = (text: string) => h("p",{class:"ui-quiet"},text);
 const options = (names: Record<string,string>) => Object.entries(names).map(([value,label]) => ({value,label}));
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let scope = first, visible = false, edited = false;
+    let scope = first, visible = false;
     const {store} = page();
     /** Unsent text of every session. The fields themselves are never drawn again, so an open composition is safe. */
-    const drafts = new Map<string,{message: string; task: string}>();
+    const drafts = createDrafts<{message: string; task: string; permit?: Permit}>({
+        fresh:() => ({message:"",task:""}),
+        written:d => !!(d.message.trim() || d.task.trim() || d.permit),
+        join:(a,b) => ({message:joinTexts(a.message,b.message),task:joinTexts(a.task,b.task),permit:a.permit ?? b.permit}),
+        moved:(_,to) => { if (to === key()) restore(); },
+    });
     /** A repeated attempt with the same content is the same request. */
-    const requests = new Map<string,{meaning: string; id: string}>();
+    const wishes = createIntents();
     /** The last question about each result that is shown. An answer to an earlier one does not count. */
     const asked = new Map<string,object>();
     const results = new Map<string,string>(), working = new Set<string>();
     const key = () => scope.session ?? "";
-    const draft = () => { const d = drafts.get(key()) ?? {message:"",task:""}; drafts.set(key(),d); return d; };
+    const draft = () => drafts.of(key()), edited = () => !!drafts.known(key())?.permit;
 
     const channel = quiet(""), message = textarea({label:"보낼 메시지",max:8192,placeholder:"이 세션에 보낼 메시지",
         oninput(value) { draft().message = value; enable(); }});
@@ -85,7 +94,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             + "다시 늘려도 이미 있는 자식의 권한은 늘지 않습니다. 부모 세션보다 많이 허용할 수는 없습니다."),h("div",{class:"ui-actions"},save));
     /** Closed until the user needs it. The note says what is inside. */
     const part = (name: string, note: HTMLElement, ...inside: HTMLElement[]) =>
-        h("details",{class:"ui-details"},h("summary",{},name,note),h("section",{},...inside));
+        details([name,note],[h("section",{},...inside)]);
     const childNote = h("small",{class:"ui-quiet"}), linkNote = h("small",{class:"ui-quiet"}), createNote = h("small",{class:"ui-quiet"});
     const content = h("div",{class:"msgs"},
         h("section",{},channel,compose,messages,quiet("본문은 전달되면 디스크에서 지웁니다. 전달된 메시지는 서버를 다시 시작하면 상태만 남습니다.")),
@@ -118,7 +127,25 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         target.tabIndex = -1;
         (row.find(b => b.textContent === focused.textContent) ?? row.at(-1) ?? target).focus({preventScroll:true});
     }
-    function touched() { edited = true; enable(); }
+    const chosen = (map: Map<string,HTMLElement>) => [...map].filter(([,row]) => boxOf(row).checked).map(([id]) => id);
+    function touched() {
+        draft().permit = {enabled:boxOf(allowed).checked,depth:depth.control.value,children:count.control.value,runtimes:chosen(tools),environments:chosen(spots)};
+        enable();
+    }
+    function showPermit({enabled,depth:down,children:most,runtimes:used,environments}: Permit | Create) {
+        boxOf(allowed).checked = enabled;
+        depth.control.value = String(down);
+        count.control.value = String(most);
+        for (const [id,row] of tools) boxOf(row).checked = used.includes(id);
+        for (const [id,row] of spots) boxOf(row).checked = environments.includes(id);
+    }
+    /** Another session is shown, with what was written for it. */
+    function restore() {
+        const known = drafts.known(key());
+        message.value = known?.message ?? "";
+        task.value = known?.task ?? "";
+        if (known?.permit) showPermit(known.permit);
+    }
     function enable() {
         const busy = working.has(key()), interactive = mode.value === "terminal" && runtime.value === "antigravity";
         const once = interactive ? "Antigravity는 한 번 실행만 할 수 있습니다." : "", numbers = depth.control.checkValidity() && count.control.checkValidity();
@@ -126,7 +153,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setButton(send,{busy,blocked:message.value.trim() ? "" : "보낼 메시지를 입력하세요."});
         setButton(start,{busy,blocked:once || (task.value.trim() ? "" : "자식 세션이 할 일을 입력하세요.")});
         setButton(connect,{busy,blocked:peer.value ? "" : "연결할 세션을 고르세요."});
-        setButton(save,{busy,blocked:!edited ? "바꾼 권한이 없습니다." : numbers ? "" : "단계는 0~3, 개수는 0~8로 입력하세요."});
+        setButton(save,{busy,blocked:!edited() ? "바꾼 권한이 없습니다." : numbers ? "" : "단계는 0~3, 개수는 0~8로 입력하세요."});
     }
     /** A session of any project, for a name. */
     function anywhere(id: string) {
@@ -215,13 +242,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         permitForm.hidden = !create;
         permitNote.hidden = !!create;
         setText(createNote,create ? create.enabled ? "허용" : "허용 안 함" : "");
-        if (create && !edited) {
-            boxOf(allowed).checked = create.enabled;
-            depth.control.value = String(create.depth);
-            count.control.value = String(create.children);
-            for (const [id,row] of tools) boxOf(row).checked = create.runtimes.includes(id);
-            for (const [id,row] of spots) boxOf(row).checked = create.environments.includes(id);
-        }
+        if (create && !edited()) showPermit(create);
         enable();
     }
     const reading = createReading(app);
@@ -242,11 +263,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         about:e => e.project === scope.project || e.type === "session.started" || e.type === "session.ended",
         draw(value) {
             if (value === undefined) {
-                edited = false;
                 results.clear();
                 asked.clear();
-                message.value = drafts.get(key())?.message ?? "";
-                task.value = drafts.get(key())?.task ?? "";
+                restore();
             }
             draw();
         },
@@ -263,24 +282,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             done:typeof done === "string" ? () => done : done,run:send => run(send,{project,session})}).finally(() => working.delete(id));
         try { return await conversation.during(once); }
         catch (error) {
-            // The user has been told that the first attempt is unclear. Pressing again is a new one.
-            if ((error as {code?: string}).code === "uncertain") requests.delete("task" + id);
             app.failed(error,{check:conversation.refresh});
             return undefined;
         }
         finally { draw(); }
     }
-    function requestId(kind: string, meaning: string) {
-        const slot = kind + key(), earlier = requests.get(slot);
-        if (earlier?.meaning === meaning) return earlier.id;
-        const id = crypto.randomUUID();
-        requests.set(slot,{meaning,id});
-        return id;
-    }
     /** Removes what was sent, unless the user went on writing. */
     function sent(id: string, field: "message" | "task", text: string) {
-        requests.delete(field + id);
-        const d = drafts.get(id);
+        const d = drafts.known(id);
         if (d?.[field] === text) d[field] = "";
         const element = field === "message" ? message : task;
         if (id === key() && element.value === text) element.value = "";
@@ -289,14 +298,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function sendMessage() {
         const text = message.value, id = key();
         await act("메시지","보냈습니다.",async (send,target) => {
-            await send("messageSend",{...target,text,requestId:requestId("message",text)});
+            await wishes("message" + id).run(text,requestId => send("messageSend",{...target,text,requestId}));
             sent(id,"message",text);
         });
     }
     async function startChild() {
         const text = task.value, id = key(), choice = {runtime:runtime.value,mode:mode.value,...(place.value ? {environment:place.value} : {})};
         await act("작업 위임","시작했습니다.",async (send,target) => {
-            await send("delegateStart",{...target,...choice,task:text,requestId:requestId("task",JSON.stringify([text,choice]))});
+            await wishes("task" + id).run([text,choice],requestId => send("delegateStart",{...target,...choice,task:text,requestId}));
             sent(id,"task",text);
         });
     }
@@ -316,7 +325,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
     }
     async function permit() {
-        const chosen = (map: Map<string,HTMLElement>) => [...map].filter(([,row]) => boxOf(row).checked).map(([id]) => id);
+        const own = draft(), meant = own.permit;
         const create: Create = {enabled:boxOf(allowed).checked,depth:Number(depth.control.value),children:Number(count.control.value),
             runtimes:chosen(tools),environments:chosen(spots)};
         const view = conversation.value();
@@ -329,9 +338,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const saved = await act("위임 권한",done,(send,target) => send<{reduced: boolean}>("delegatePermit",{...target,create}));
         if (!saved) return;
         if (saved.value.reduced && !saved.told) app.say(lessSaved);
-        if (id !== key()) return;
-        edited = false;
-        draw();
+        // What was changed meanwhile is not saved.
+        if (own.permit === meant) own.permit = undefined;
+        if (id === key()) draw();
     }
     const unwatch = [
         store.on(() => { if (visible) draw(); }),
@@ -348,9 +357,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (next) draw();
         },
         setScope(next) { scope = next; },
-        dirty:() => edited || [...drafts.values()].some(d => d.message.trim() || d.task.trim()),
+        dirty:() => drafts.written(),
         dispose() {
             visible = false;
+            drafts.end();
             for (const stop of unwatch) stop();
             root.replaceChildren();
         },

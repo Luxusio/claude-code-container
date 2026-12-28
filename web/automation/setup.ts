@@ -1,3 +1,4 @@
+import { createIntent } from "../app/change";
 import { RequestError, type App } from "../app/contract";
 import { button, h, notice, select, working } from "../ui";
 
@@ -15,7 +16,7 @@ export interface SetupPorts {
 }
 /** An agent sets up what the user asked for in one sentence. It works in an ordinary session, so leaving this view ends nothing. */
 export function setupView({text,project,runtime}: Asked, {app,projects,made,again,alone}: SetupPorts) {
-    const requestId = crypto.randomUUID(), title = h("h2"), body = h("div",{attrs:{role:"status"}});
+    const starting = createIntent(), title = h("h2"), body = h("div",{attrs:{role:"status"}});
     let session: string | undefined, gone = false, reading = false, stale = false;
     const seeSession = () => session !== undefined && button("세션 보기",() => app.select({project,session}));
     const offers = () => h("div",{class:"auto-actions"},button("문장 고치기",() => again(text)),button("AI 없이 만들기",() => alone(text),{kind:"quiet"}),seeSession());
@@ -52,7 +53,7 @@ export function setupView({text,project,runtime}: Asked, {app,projects,made,agai
         draw({});
         try {
             const {value} = await app.change({about:"새 자동화",shown:() => !gone,done:() => "AI가 만들고 있습니다. 끝나면 자동화 목록에 나타납니다.",
-                run:send => send<{session: string}>("automationSetup",{requestId,project,text,runtime})});
+                run:send => starting.run("",requestId => send<{session: string}>("automationSetup",{requestId,project,text,runtime}))});
             ({session} = value);
             draw({});
             await look();
@@ -61,6 +62,8 @@ export function setupView({text,project,runtime}: Asked, {app,projects,made,agai
             title.textContent = "새 자동화";
             // They have just said no, so that is no failure.
             const declined = error instanceof RequestError && error.code === "trust-needed";
+            // Asked for again, the server answers with the session that it may have started already.
+            if (starting.open()) return body.replaceChildren(notice({kind:"unsure",text:"AI를 시작했는지 확인하지 못했습니다. 다시 확인하면 이미 시작한 세션을 이어서 보여 줍니다."},{next:{label:"다시 확인",run:start}}),offers());
             if (!declined) app.failed(error);
             body.replaceChildren(notice({kind:"state",text:declined ? "이 프로젝트에서 자동화를 허용하지 않아 AI를 시작하지 않았습니다." : "AI 세션을 시작하지 못했습니다."}),offers());
         }

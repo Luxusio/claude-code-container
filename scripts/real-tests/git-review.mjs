@@ -1,6 +1,7 @@
 // The history as the first view of "변경": choose a commit, read it, comment on lines, and send that to the agent as one request.
 // Real page, server, Git and terminal in a temporary home. The provider CLI is a stand-in.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-review.mjs [folder for pictures]
+import { offeredBy } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -76,9 +77,9 @@ await sandbox(async ({serve,home,root}) => {
         await box.press("ControlOrMeta+Enter");
         assert.equal(await review.locator("li").count(),2);
         assert.equal(await code.locator(".said").count(),2);
-        await until(async () => await review.locator("select").isVisible(),"who can get it");
+        await until(async () => await review.locator(".ui-select").isVisible(),"who can get it");
         // The shell cannot get a message.
-        assert.equal(await review.locator("select option").count(),1);
+        assert.equal((await offeredBy(review.locator(".ui-select"))).length,1);
         await shot("review");
         // They stay while the user looks at something else, and closing the page would lose them.
         await rows.first().click();
@@ -139,7 +140,7 @@ await sandbox(async ({serve,home,root}) => {
         await files.first().click();
         await line("5만 원 이상은").locator(".gutter").click();
         await box.fill("문장을 짧게"); await button("의견 추가").click();
-        await until(async () => await review.locator("select").isVisible(),"the agent is offered");
+        await until(async () => await review.locator(".ui-select").isVisible(),"the agent is offered");
         await shot("narrow");
         const wide = await panel.evaluate(e => [...e.querySelectorAll("button:not([aria-hidden=true])")].filter(b => b.checkVisibility() && b.getBoundingClientRect().right > innerWidth + 1).map(b => b.ariaLabel || b.textContent));
         assert.deepEqual(wide,[]);

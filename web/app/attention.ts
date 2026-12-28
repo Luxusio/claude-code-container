@@ -5,6 +5,7 @@ import { nameOf, sessionState } from "./labels";
 import { page } from "./page";
 import { archived, waits } from "./tree";
 import type { Session, Store } from "./store";
+import { setTip } from "../ui/atoms/tip";
 
 const listeners = new Set<() => void>();
 /** How long after a lost message that the user looked it is sent again. */
@@ -25,7 +26,8 @@ export function noticeSwitch(app: App, store: Store) {
     }
     function draw() {
         const on = noticesOn();
-        button.title = button.ariaLabel = on ? "브라우저 알림 끄기" : "브라우저 알림 켜기";
+        button.ariaLabel = on ? "브라우저 알림 끄기" : "브라우저 알림 켜기";
+        setTip(button,button.ariaLabel);
         button.setAttribute("aria-pressed",String(on));
         button.hidden = !supported || !on && !everySession(store).some(s => s.activity);
     }

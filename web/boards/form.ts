@@ -1,4 +1,5 @@
 import { addWidget, updateWidget, type WidgetEntry } from "../../src/dashboard/domain/index.js";
+import { createStep } from "../app/change";
 import { RequestError, type App, type Send } from "../app/contract";
 import { failure } from "../app/failure";
 import type { Catalog } from "../dashboard/widgets";
@@ -56,14 +57,14 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
     drawIssues();
     drawAction();
 
-    /** The same content asks for the same automation, so trying again after a lost answer makes no second one. */
-    let request = {of:"",id:""};
+    const making = createStep<{id: string}>();
     async function made(send: Send) {
         const at = projects.find(p => p.id === project.value)!, [{effective},{repositories}] = await Promise.all([
             app.request<{effective: {environment: string}}>("environmentList",{project:at.id}),app.request<{repositories: {id: string}[]}>("repositoryList",{project:at.id})]);
-        const rule = startRule({project:at,runtime:action.value.slice(newWork.length) as "claude" | "codex",environment:effective.environment,prompt:prompt.value.trim()},repositories.map(r => r.id)), of = JSON.stringify(rule);
-        if (request.of !== of) request = {of,id:crypto.randomUUID()};
-        let now = await send<{id: string; revision: number; active?: number; problems: {message: string; warning?: boolean}[]; unread: {hash: string}[]}>("automationCreate",{requestId:request.id,...rule});
+        const rule = startRule({project:at,runtime:action.value.slice(newWork.length) as "claude" | "codex",environment:effective.environment,prompt:prompt.value.trim()},repositories.map(r => r.id));
+        const {id} = await making(rule,requestId => send("automationCreate",{requestId,...rule}));
+        // It may be further than its creation, if something after that failed the last time.
+        let now = await send<{id: string; revision: number; active?: number; problems: {message: string; warning?: boolean}[]; unread: {hash: string}[]}>("automationRead",{rule:id});
         const wrong = now.problems.find(p => !p.warning);
         if (wrong) throw new RequestError("invalid",wrong.message,undefined,{kind:"input"});
         // The user has seen the text that is sent and pressed the button for it.

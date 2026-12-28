@@ -1,5 +1,6 @@
 // Shared by the web checks: a real server, terminal owner and shells of a built checkout in a temporary
 // HOME, and a real Chromium. PW points to playwright-core, BIN to Chromium. No user files, logins or CLIs.
+const { pickFrom, valueOf } = require("./pick.cjs");
 const { chromium } = require(process.env.PW || "playwright-core");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
@@ -23,7 +24,7 @@ const hide = text => String(text).replace(/http:\/\/127\.0\.0\.1:\d+\/\w+/g,"[pa
 const small = panel => panel.evaluate(root => [...root.querySelectorAll("*")].filter(e => e.checkVisibility()).flatMap(e => {
     const {width,height} = e.getBoundingClientRect(), text = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
     // A box inside its label is as large as the label.
-    const target = e.matches("button,select,label:has(input),input:not([type=checkbox])") && (width < 28 || height < 28);
+    const target = e.matches("button,label:has(input),input:not([type=checkbox])") && (width < 28 || height < 28);
     return (text && parseFloat(getComputedStyle(e).fontSize) < 12) || target ? [e.tagName + "." + e.className + " " + e.textContent.slice(0,40)] : [];
 }));
 
@@ -46,10 +47,10 @@ async function choose(page, {runtime,...rest}) {
     if (runtime) await dialog.locator("label:has(input[name=runtime][value=" + JSON.stringify(runtime) + "])").click();
     if (!Object.keys(rest).length) return;
     await unfold(page);
-    for (const [name,value] of Object.entries(rest)) await dialog.locator("select[name=" + name + "]").selectOption(value);
+    for (const [name,value] of Object.entries(rest)) await pickFrom(dialog.locator(".ui-select[name=" + name + "]"),value);
 }
 /** What is chosen there now. */
-const chosen = (page, name) => page.locator(name === "runtime" ? "dialog[open] input[name=runtime]:checked" : "dialog[open] select[name=" + name + "]").inputValue();
+const chosen = (page, name) => valueOf(page.locator(name === "runtime" ? "dialog[open] input[name=runtime]:checked" : "dialog[open] .ui-select[name=" + name + "]"));
 async function unfold(page) {
     const more = page.locator("dialog[open] .further");
     await more.waitFor();
@@ -89,7 +90,7 @@ async function sandbox(run, {without = [],...extra} = {}) {
         // The checks cover automations too. With CCC_AUTOMATION=0 they run as released, without them.
         CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",...extra};
     const servers = new Set(), browsers = new Set();
-    const problems = [], followed = new WeakSet();
+    const problems = [], followed = new WeakSet(), watched = new WeakSet();
     const leveled = new WeakSet();
     let last;
     const t = {
@@ -138,6 +139,10 @@ async function sandbox(run, {without = [],...extra} = {}) {
             if (process.env.THEME_LOOK && !followed.has(context)) {
                 followed.add(context);
                 await follow(context,process.env.THEME_LOOK);
+            }
+            if (!watched.has(context)) {
+                watched.add(context);
+                await context.addInitScript(watchDialogs);
             }
             const page = last = await context.newPage();
             page.setDefaultTimeout(patience);
@@ -261,6 +266,29 @@ async function sandbox(run, {without = [],...extra} = {}) {
         if (pid && alive(pid)) { process.kill(pid,"SIGTERM"); await until(() => !alive(pid),"owner exit").catch(() => process.kill(pid,"SIGKILL")); }
         rmSync(home,{recursive:true,force:true});
     }
+}
+/** Runs in every page. A dialog that scrolls sideways, or shows a ring around itself, is a problem of whichever check opened it. */
+function watchDialogs() {
+    if (window.top !== window) return;
+    const told = new Set(), tell = (box, what) => {
+        const text = "A dialog " + what + " at " + innerWidth + " px: " + (box.querySelector("h2")?.textContent ?? box.className);
+        if (!told.has(text)) { told.add(text); console.error(text); }
+    };
+    setInterval(() => {
+        for (const box of document.querySelectorAll("dialog[open]")) {
+            if (box.scrollWidth > box.clientWidth + 1) tell(box,"is wider than its window");
+            // Would it fit a phone too? Asked and taken back before anything is drawn.
+            if (box.dataset.asked !== String(box.textContent.length)) {
+                const {width} = box.style, top = box.scrollTop;
+                box.style.width = "296px";
+                const wide = box.scrollWidth > box.clientWidth + 1;
+                box.style.width = width; box.scrollTop = top;
+                box.dataset.asked = String(box.textContent.length);
+                if (wide) tell(box,"would not fit a phone");
+            }
+            if (box === document.activeElement && getComputedStyle(box).outlineStyle !== "none") tell(box,"has a ring");
+        }
+    },100);
 }
 /** The button of an open dialog that carries out what it asks. A question of the shared parts has no form around it. */
 const accept = "dialog[open] button[type=submit], dialog[open] .ui-actions.end > button:last-child";

@@ -1,5 +1,6 @@
 // Real Chromium, panel, requests, locks and state files. Logins are stand-ins that nobody may open.
 // Run: PW=<playwright-core> BIN=<chromium> node --import tsx scripts/real-tests/account-panel.mjs [screenshot folder]
+import { pickFrom } from "./pick.cjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -31,7 +32,7 @@ const project = projects.open(join(home,"app")).project.id;
 const sessions = {start:async input => { starts.push(input); return {id:crypto.randomUUID()}; }};
 const events = createEvents(Date.now,console.error), context = {events,operations:nativeOperations(),services:{}};
 const api = sessionApi({projects,sessions,events,features:[accountFeature()(context)],changed:async () => {}});
-const entry = `import "./web/app/tokens.css";export {mount} from "./web/accounts/panel";export {RequestError} from "./web/app/contract";`;
+const entry = `import "./web/ui/tokens/tokens.css";export {mount} from "./web/accounts/panel";export {RequestError} from "./web/app/contract";`;
 const bundle = await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",target:"es2022",plugins:[pageStyles]});
 const harness = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font)}#root{height:100vh}</style><div id="root"></div><script type="module">
 import {mount,RequestError} from "/panel.js";
@@ -68,7 +69,7 @@ try {
     const choose = async (where, menu, entry) => { await where.getByRole("button",{name:menu,exact:true}).click(); await page.getByRole("menuitem",{name:entry,exact:true}).click(); };
     const connect = async (login, alias) => {
         await company.getByRole("button",{name:"계정 연결"}).click();
-        await dialog.getByLabel("연결할 로그인").selectOption(login);
+        await pickFrom(dialog.getByLabel("연결할 로그인"),login);
         assert.equal(await button("계속").getAttribute("aria-disabled"),"true","an alias is needed first");
         await dialog.getByLabel("계정 별칭").fill(alias);
         await button("계속").click();

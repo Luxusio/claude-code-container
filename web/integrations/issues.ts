@@ -1,3 +1,4 @@
+import { createIntents } from "../app/change";
 import { badge, button, details, empty, field, h, input, select, setButton, textarea, toggle } from "../ui";
 import { describe, fieldsOf, isAdded, queryHelp, withValue, type Found, type Issue, type IssueRecord, type Linked, type Mapping, type MergeRequest,
     type State, type Watch } from "./model";
@@ -8,8 +9,6 @@ type Copy = "keep" | "new";
 const requestStates = {open:"열림",merged:"병합됨",closed:"닫힘"};
 const shortName = (ref: string) => ref.replace(/^refs\/heads\//,"이 컴퓨터의 ").replace(/^refs\/tags\//,"태그 ");
 const openly = (m: Mapping) => (m.solutions.length ? m.solutions : [m]).some(s => (s.environment ?? m.environment) === "local");
-/** After these the server gave no result yet, or was not asked at all. */
-const undecided: ReadonlySet<string | undefined> = new Set(["unconfirmed","offline","aborted"]);
 const minutes = (seconds: number) => String(Math.round(seconds / 6) / 10);
 const clock = (at: number) => new Date(at).toLocaleTimeString("ko-KR");
 /** Addresses come from issues, which strangers can write. */
@@ -228,22 +227,15 @@ export function issuesView(host: Host): View {
         const box = h("div",{class:"ig-card"},h("p",{},h("b",{},l.repository ?? "저장소")),l.note && h("p",{},l.note),...(l.requests ?? []).map(show));
         if (!l.requests || l.requests.some(m => m.state === "open")) return box;
         // One ID for one intent: sent again after a lost answer, it finds the first result. Another target is another intent.
-        const ids = new Map<string,string>(), place = h("div",{class:"ig-problem"});
+        const asking = createIntents(), place = h("div",{class:"ig-problem"});
         let title = (r.key + " " + (issue?.title ?? r.title ?? "")).trim().slice(0,255), target = l.target ?? "", body = "";
         const titleField = field("제목",input({value:title,max:255,oninput(v) { title = v; titleField.error(); }}));
         const targetField = field("대상 브랜치",input({value:target,max:200,code:true,oninput(v) { target = v; targetField.error(); }}));
         async function create(to: string) {
-            const requestId = ids.get(to) ?? crypto.randomUUID();
-            ids.set(to,requestId);
             const {checkout,connection,repository,source} = l;
-            try {
-                box.append(show(await host.carryOut(r.key + " 병합 요청","만들었습니다.",send => send<MergeRequest>("integrationMergeCreate",
-                    {id:r.id,checkout,connection,repository,source,target:to,title,body,requestId}))));
-                fresh.remove();
-            } catch (error) {
-                if (!undecided.has((error as {code?: string}).code)) ids.delete(to);
-                throw error;
-            }
+            box.append(show(await host.carryOut(r.key + " 병합 요청","만들었습니다.",send => asking(to).run("",requestId => send<MergeRequest>("integrationMergeCreate",
+                {id:r.id,checkout,connection,repository,source,target:to,title,body,requestId})))));
+            fresh.remove();
         }
         async function look() {
             const answer = await host.act(() => linksOf(r),{place,again:look});
@@ -268,7 +260,7 @@ export function issuesView(host: Host): View {
         const path = host.projects().find(p => p.id === r.plan?.project)?.checkouts?.find(x => x.id === c.checkout)?.path;
         const shared = r.plan?.repositories.find(x => x.repository === c.repository)?.mode === "shared";
         const folder = (path?.split(/[\\/]/).pop() ?? "연결이 해제된 폴더") + (shared ? " (연결된 폴더)" : "");
-        return h("small",{class:"ig-wide ui-quiet",title:path ?? ""},folder + (c.branch ? " · " + c.branch : "") + (c.base ? " → " + c.base : ""));
+        return h("small",{class:"ig-wide ui-quiet",tip:path ?? ""},folder + (c.branch ? " · " + c.branch : "") + (c.base ? " → " + c.base : ""));
     }
     function line(id: string, connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const status = r && describe(r), decision = issue?.decision, url = issue?.url || r?.url, title = issue?.title ?? r?.title;

@@ -1,5 +1,6 @@
 import "./panel.css";
 import { sessionWords } from "../../src/agent/domain/index.js";
+import { createIntent } from "../app/change";
 import { RequestError, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
@@ -204,7 +205,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (!await app.confirm({title:"서버를 다시 시작할까요?",text,action:"다시 시작"})) return;
         say("다시 시작하는 중입니다.");
         // The footer tells wherever the user is that the server is gone, and that it is back.
-        const run = (send: Send) => send("systemRestart",{requestId:crypto.randomUUID()});
+        const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
         try { await app.change({about:"서버 다시 시작",done:() => undefined,run}); }
         catch (error) { if (!lost(error)) return failed(error); }
         let next: State | undefined;

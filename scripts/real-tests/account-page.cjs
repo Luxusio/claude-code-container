@@ -44,7 +44,7 @@ sandbox(async t => {
         await t.line(page,"exit");
         await l("[data-action=resume]").waitFor();
         await shot("ended-" + runtime);
-        assert.match(await l("[data-action=resume]").getAttribute("title"),/이 컴퓨터에 지금 로그인된 계정으로 이어갑니다/);
+        assert.match(await l("[data-action=resume]").getAttribute("data-tip"),/이 컴퓨터에 지금 로그인된 계정으로 이어갑니다/);
         const first = page.url();
         if (runtime === "claude") {
             signedIn("second");

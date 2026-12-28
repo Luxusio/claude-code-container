@@ -1,4 +1,4 @@
-import "../app/work-tokens.css";
+import "../ui/tokens/work-tokens.css";
 import "./tiles.css";
 import "./icons";
 import { addWidget, updateWidget, type DashboardDocument, type WidgetEntry } from "../../src/dashboard/domain/index.js";
@@ -25,6 +25,7 @@ import { ring } from "./ring";
 import { mount as mountReviews } from "./reviews";
 import { mount as mountTodo } from "./todo";
 import { mountWork } from "./work";
+import { bare } from "../ui/atoms/bare";
 
 type Mount = (root: HTMLElement, app: App, scope: Parameters<PanelModule["mount"]>[2], tell: Tell) => Panel;
 /** One tile on screen. `key` says what it was made from, so it is made anew only when that changed. */
@@ -114,9 +115,9 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             draw();
         }
         async function edit() {
-            const {editApplet,keep} = await import("../applet/edit"), {name,icon,action,project,runtime,work,inputs,id,revision} = applet!;
+            const {editApplet} = await import("../applet/edit"), {name,icon,action,project,runtime,work,inputs,id,revision} = applet!;
             await editApplet(app,{name,icon,...(action ? {action} : {}),project,runtime,work,inputs},{title:"앱 설정",action:"저장",open:true,
-                save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",run:send => keep(app,send,"appletSave",{id,revision,draft})})});
+                save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",run:send => send("appletSave",{id,revision,draft})})});
         }
         return (root,app,_scope,tell) => mountApplet(root,app,applet,{open:() => open(id),covers:sessions => cover(id,sessions),edit:() => void edit(),remove:() => void remove(),tell});
     }
@@ -127,7 +128,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         const element = h("section",{class:"tile",data:{part:id},attrs:{"aria-label":kind.title}},h("span",{class:"tile-icon",data:{tint:kind.tint}},icon(kind.icon)),
             // These have a heading of their own, with what can be done there.
             !own && h("header",{},h("h2",{},kind.title)),id === "notices" && h("header",{},h("h2",{},kind.title)),place,figure,
-            h("button",{type:"button",class:"tile-open",ariaLabel:kind.title + " 펼치기",onclick:() => open(id)}));
+            bare({class:"tile-open",ariaLabel:kind.title + " 펼치기",onclick:() => open(id)}));
         const close = iconButton("close","접기",() => open(""));
         close.classList.add("tile-close");
         element.append(close);

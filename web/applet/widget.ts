@@ -1,15 +1,15 @@
 import "../assistant/panel.css";
-import "../app/work-tokens.css";
+import "../ui/tokens/work-tokens.css";
 import "./applet.css";
+import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel } from "../app/contract";
 import { createReading } from "../app/reading";
-import { askTrust } from "../automation/trust";
 import { runText, type RunState } from "../automation/parts/run";
 import { markdown } from "../assistant/markdown";
 import { ring } from "../home/ring";
 import type { Tell } from "../home/order";
 import { mountNotices } from "../inbox/panel";
-import { button, h, iconButton, menu, notice, timeText } from "../ui";
+import { button, h, iconButton, menu, notice, timeText, bare } from "../ui";
 import { inputsOf } from "./inputs";
 import type { Applet } from "./model";
 
@@ -25,9 +25,8 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     const fields = inputsOf(applet.inputs,applet.values), label = applet.action || "실행";
     /** The run on show. Without a choice the newest one. `fresh`: the user turned back to the inputs. */
     let chosen: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false;
-    /** Without a certain answer, pressing again asks for the same run. */
-    let request: {id: string; of: string} | undefined;
-    const start = button(label,undefined,{kind:"main",submit:true}), last = h("button",{type:"button",class:"applet-last",onclick:() => { fresh = false; draw(); }});
+    const starting = createIntent();
+    const start = button(label,undefined,{kind:"main",submit:true}), last = bare({class:"applet-last",onclick:() => { fresh = false; draw(); }});
     const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
     const now = h("div",{class:"applet-now"}), asks = h("div",{class:"applet-asks"}), answer = h("div",{class:"applet-result talk-answer",attrs:{tabindex:"0",role:"region","aria-label":applet.name + " 결과"}}), state = h("div",{class:"applet-state",attrs:{role:"status"}});
     const foot = h("div",{class:"applet-foot"}), list = h("div",{class:"applet-past"});
@@ -44,27 +43,16 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     }
     async function run() {
         if (sending || !fields.ready()) return;
-        const values = {...fields.values}, of = JSON.stringify(values);
-        if (request?.of !== of) request = {id:crypto.randomUUID(),of};
-        const send = () => app.change({about:applet.name,shown:() => root.checkVisibility(),done:() => "시작했습니다. 끝나면 홈의 위젯에 결과가 나옵니다.",run:async send => {
-            const ask = {id:applet.id,requestId:request!.id,values};
-            try { return await send<{run: string}>("appletRun",ask); }
-            catch (error) {
-                if (!(error instanceof RequestError && error.code === "trust-needed") || !await askTrust(app,send,error)) throw error;
-                return send<{run: string}>("appletRun",ask);
-            }
-        }});
+        const values = {...fields.values};
         sending = true;
         draw();
         try {
-            const {value} = await send();
-            request = undefined;
+            const {value} = await app.change({about:applet.name,shown:() => root.checkVisibility(),done:() => "시작했습니다. 끝나면 홈의 위젯에 결과가 나옵니다.",
+                run:send => starting.run(values,requestId => send<{run: string}>("appletRun",{id:applet.id,requestId,values}))});
             chosen = value.run;
             fresh = false;
             await found.refresh();
         } catch (error) {
-            const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain || error.code === "offline");
-            if (!open) request = undefined;
             // They have just said no, so that is no failure.
             if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error,{check:found.refresh});
         } finally { sending = false; draw(); }
@@ -73,7 +61,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         try { await app.change({about:applet.name,done:() => "중지했습니다.",run:send => found.during(() => send("automationCancel",{run:id}))}); }
         catch (error) { app.failed(error,{check:found.refresh}); }
     }
-    function again() { fresh = true; draw(); fields.root.querySelector<HTMLElement>("input,textarea,select")?.focus(); }
+    function again() { fresh = true; draw(); fields.root.querySelector<HTMLElement>("input,textarea,.ui-select")?.focus(); }
 
     const over = (r: Run) => r.endedAt !== undefined || r.status === "failed";
     function draw() {
@@ -84,7 +72,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         last.textContent = latest ? "지난 결과 · " + timeText(latest.endedAt ?? latest.createdAt) : "";
         tell?.(undefined);
         list.replaceChildren(...(runs.length ? [h("h3",{},"지난 실행"),...[...runs].sort((a,b) => b.createdAt - a.createdAt).map(p =>
-            h("button",{type:"button",attrs:{"aria-pressed":String(p.id === r?.id)},data:{run:p.id},onclick() { chosen = p.id; fresh = false; void found.refresh(); draw(); }},
+            bare({attrs:{"aria-pressed":String(p.id === r?.id)},data:{run:p.id},onclick() { chosen = p.id; fresh = false; void found.refresh(); draw(); }},
                 h("span",{},p.subject?.key || applet.name),h("small",{},[p.status === "done" ? "" : runText(p),timeText(p.createdAt)].filter(Boolean).join(" · "))))] : []));
         if (!r) { state.replaceChildren(...(sending ? [going("시작하는 중")] : [])); answer.replaceChildren(); foot.replaceChildren(); return; }
         // What was asked is what tells one result from another.

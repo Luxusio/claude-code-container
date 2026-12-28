@@ -12,7 +12,7 @@ const talk = (id: string, title: string | undefined, more = {}) => ({id,at:1,tit
 const connected = (id: string, name = id, more = {}) => ({id,name,archived:false,checkouts:[],...more});
 const folder = (path: string, ...talks: object[]) => ({path,talks});
 const numbered = (n: number) => Array.from({length:n},(_,i) => talk("t" + i,"일 " + i,{at:100 - i}));
-vi.mock("../../web/ui/molecules/toast.js",() => ({toast:() => () => undefined}));
+vi.mock("../../web/ui/organisms/toast.js",() => ({toast:() => () => undefined}));
 let answer: unknown, sent: [string,Record<string,unknown>][], selected: object[], failed: unknown[], app: App;
 const newSession = vi.fn();
 beforeEach(() => {
