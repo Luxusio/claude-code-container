@@ -4,7 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { assembleWorkspaceRuntime, buildWorkspacePackages } from "../../scripts/workspace-build.mjs";
+import { assembleWorkspaceRuntime, buildWorkspacePackages, runtimePackages } from "../../scripts/workspace-build.mjs";
 
 const roots: string[] = [];
 const repository = fileURLToPath(new URL("../../", import.meta.url));
@@ -12,7 +12,7 @@ const linkType = process.platform === "win32" ? "junction" : "dir";
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 // Built and embedded like the larger packages, but without assets of their own.
-const smallPackages = ["plugin-sdk", "environment-local", "runtime-shell"];
+const smallPackages = runtimePackages.filter(name => !["hyper-v", "device-lab"].includes(name));
 
 function fixture() {
     const root = mkdtempSync(join(tmpdir(), "ccc workspace build "));

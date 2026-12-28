@@ -241,8 +241,12 @@ async function main() {
         const filename = report[0].filename;
         assert(typeof filename === "string" && /^[A-Za-z0-9._-]+\.tgz$/.test(filename));
         assert(report[0].files.every(file => !/^(?:dist\/)?x11-mcp(?:\/|$)/.test(file.path)));
-        command(process.platform === "win32" ? "tar.exe" : "tar", ["-xzf", join(temporary, filename), "-C", temporary], temporary, env);
-        const packed = join(temporary, "package");
+        // As a user installs it: the archive with its dependencies.
+        const prefix = join(temporary, "npm");
+        mkdirSync(prefix);
+        writeFileSync(join(prefix, "package.json"), "{}\n");
+        command(process.execPath, [npmCli, "install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", join(temporary, filename)], prefix, env);
+        const packed = join(prefix, "node_modules/claude-code-container");
         await smoke(packed, temporary);
         const installed = join(temporary, "unix-install");
         const installer = pathToFileURL(join(packed, "scripts/install.js")).href;
