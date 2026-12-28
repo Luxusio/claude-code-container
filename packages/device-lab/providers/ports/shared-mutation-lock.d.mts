@@ -28,5 +28,7 @@ export interface SharedMutationLockPorts<Fence extends readonly PublicationDirec
     moveMalformed(file:string,token:string,fence:Fence):boolean;
     archives(file:string,fence:Fence):string[];
     removeArchive(file:string,archive:string,token:string|null,fence:Fence):boolean;
-    errorCode(error:unknown):string|undefined;timeout(file:string):Error;
+    errorCode(error:unknown):string|undefined;
+    /** `remedy` is there if only the user can end the wait. */
+    timeout(file:string,remedy?:string):Error;
 }

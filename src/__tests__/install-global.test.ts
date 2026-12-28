@@ -216,6 +216,18 @@ describe.skipIf(process.platform === "win32")("qualified Unix npm launcher shado
         } else expect(readdirSync(f.nodeBin)).not.toContain("ccc");
     });
 
+    it("keeps a link to the installed ccc that the user made", () => {
+        const f = npmShadowFixture();
+        expect(f.run(["--skip-image"], {PATH: f.path}).status).toBe(0);
+        const own = join(f.root, "own-bin", "ccc"), target = join(f.installDir, "ccc");
+        mkdirSync(join(f.root, "own-bin")); symlinkSync(target, own);
+
+        expect(f.run(["--uninstall"], {PATH: `${dirname(own)}:${f.path}`}).status).toBe(0);
+
+        expect(readlinkSync(own)).toBe(target);
+        expect(readdirSync(f.installDir)).toEqual([]);
+    });
+
     it.each(["regular wrapper", "foreign symlink", "dangling symlink"] as const)("preserves an unqualified first-PATH %s", kind => {
         const f = npmShadowFixture();
         rmSync(f.alias);

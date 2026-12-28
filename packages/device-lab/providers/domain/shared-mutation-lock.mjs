@@ -40,9 +40,27 @@ export function mutationBootProvesReboot(left,right) {
         && authoritative.test(left) && authoritative.test(right)
         && left.toLowerCase() !== right.toLowerCase();
 }
-/** Whether the number of the holder can be looked up here. A computer may be renamed while it runs, a Mac even by its network, so
- * its name counts only for records without anything better.
- * @param {MutationLockRecord} lock @param {string} host @param {string|null} machine */
-export function mutationLockIsLocal(lock,host,machine) {
-    return lock.machine && machine ? lock.machine === machine : lock.host === host;
+/** Whether the number of the holder can be looked up here. A computer may be renamed while it runs, a Mac even by its network.
+ * But copies of one installation have the same ID too, so another name needs the same start of the system as well.
+ * @param {MutationLockRecord} lock @param {string} host @param {string|null} machine @param {string} boot */
+export function mutationLockIsLocal(lock,host,machine,boot) {
+    if (lock.machine && machine && lock.machine !== machine) return false;
+    return lock.host === host || Boolean(lock.machine && machine && sameSystemStart(lock.bootId,boot));
+}
+/** Without a boot ID of the system it is told by its time, which a changed clock moves a little.
+ * @param {string|undefined} left @param {string} right */
+function sameSystemStart(left,right) {
+    if (!left) return false;
+    if (left === right) return true;
+    const one = /:(\d+)$/.exec(left), other = /:(\d+)$/.exec(right);
+    return !!one && !!other && Math.abs(Number(one[1])-Number(other[1])) <= 5;
+}
+/** What the user can do about a lock that nobody here can prove to be left over. Nothing to do about one whose holder runs.
+ * @param {string} file @param {{kind:'value',value:MutationLockRecord}|{kind:'missing'|'malformed'|'unavailable'}} observed @param {boolean} local */
+export function mutationLockRemedy(file,observed,local) {
+    if (observed.kind === 'unavailable') return `You cannot read who holds the lock. If no CCC program runs, also none of another user, delete ${file} and try again.`;
+    if (observed.kind !== 'value') return undefined;
+    const {pid,host,processIdentity} = observed.value;
+    if (!local) return `Process ${pid} of the computer or container "${host}" holds the lock, and only there can be seen whether it still runs. If no CCC program runs there, delete ${file} and try again.`;
+    return processIdentity ? undefined : `Process ${pid} holds the lock. If that is no CCC program, delete ${file} and try again.`;
 }

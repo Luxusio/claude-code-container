@@ -167,6 +167,8 @@ function publishUnixLauncherAlias(observation, targetBin) {
             || targetParents.some(parent => !sameUnixEntry(parent.stat, lstatSync(parent.path), true))
             || !sameUnixEntry(target.stat, lstatSync(target.path))) throw new Error("Captured Unix npm launcher or published target changed.");
     }
+    const record = unixAliasRecord(target.path);
+    writeFileSync(record, `${JSON.stringify([...new Set([...recordedUnixAliases(target.path), alias.link.path])])}\n`, { mode: 0o644 });
     replaceUnixLink(alias.link.path, alias.link.stat, target.path, revalidate);
     return undefined;
 }
@@ -224,15 +226,25 @@ function runtimeUser(runtime) {
     return { uid, gid, env };
 }
 
+/** Names the links that CCC changed, so that a removal touches no other.
+ *  @param {string} targetBin */
+const unixAliasRecord = targetBin => join(dirname(targetBin), "ccc-dist.links.json");
+/** @param {string} targetBin @returns {string[]} */
+function recordedUnixAliases(targetBin) {
+    try {
+        const paths = JSON.parse(readFileSync(unixAliasRecord(targetBin), "utf8"));
+        return Array.isArray(paths) ? paths.filter(path => typeof path === "string" && path.startsWith("/") && basename(path) === "ccc") : [];
+    } catch { return []; }
+}
+
 /** @param {string} targetBin @returns {{path:string,target:string|null}[]} */
 function restoreUnixLauncherAliases(targetBin) {
     const target = resolve(targetBin), uid = unixInvokingUid();
     /** @type {{path:string,target:string|null}[]} */
     const restored = [];
-    for (const path of unixLauncherCandidates()) {
+    for (const path of recordedUnixAliases(targetBin)) {
         try {
             const stat = lstatSync(path);
-            // Only the installer writes this link. npm links to its package.
             if (path === target || !stat.isSymbolicLink() || stat.uid !== uid || readlinkSync(path) !== target) continue;
             unixAliasParents(path, uid);
             const revalidate = () => {
@@ -249,6 +261,7 @@ function restoreUnixLauncherAliases(targetBin) {
             }
         } catch { /* A link that cannot be judged stays as it is. */ }
     }
+    rmSync(unixAliasRecord(targetBin), { force: true });
     return restored;
 }
 
@@ -576,7 +589,9 @@ function installerApplication() {
             try { withSharedMutationLock(file, () => { entered = true; operation(); }, { waitMs: 0 }); }
             catch (cause) {
                 if (entered || errorCode(cause) !== "shared-mutation-lock-timeout") throw cause;
-                throw new Error(`Another installation or removal of CCC is running. Wait until it has finished. (${file})`, { cause });
+                const remedy = cause instanceof Error && "remedy" in cause ? cause.remedy : null;
+                throw new Error(remedy ? `Another installation or removal of CCC may be running. ${remedy}`
+                    : `Another installation or removal of CCC is running. Wait until it has finished. (${file})`, { cause });
             }
             return undefined;
         },

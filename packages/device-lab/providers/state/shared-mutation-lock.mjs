@@ -313,7 +313,7 @@ const lockPorts = {
     archives: (file, fence) => lockArchives(file, () => assertStateDirectoriesUnchanged(fence)),
     removeArchive: (file, archive, token, fence) => removeLockArchive(file, archive, token, () => assertStateDirectoriesUnchanged(fence)),
     errorCode: nativeErrorCode,
-    timeout: file => Object.assign(new Error(`Timed out acquiring shared mutation lock: ${file}`), { code: "shared-mutation-lock-timeout" }),
+    timeout: (file, remedy) => Object.assign(new Error(`Timed out acquiring shared mutation lock: ${file}${remedy ? `. ${remedy}` : ""}`), { code: "shared-mutation-lock-timeout", ...(remedy ? { remedy } : {}) }),
 };
 const locks = createSharedMutationLock(lockPorts);
 
