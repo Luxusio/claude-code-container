@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Seen } from "../board/domain/index.js";
 import { threadStore } from "../thread/adapters/store.js";
@@ -352,6 +352,31 @@ it("tells a decision again that had no room in the last prompt", () => {
     expect(t.briefing(project,"b",false,() => false)).toBeUndefined();
     expect(t.briefing(project,"b",false,text => text.length < 80)).toBe("decision_list has new decisions of the user.");
     expect(t.briefing(project,"b",false)).toBe("");
+});
+
+it("says nothing about old work of an earlier version whose session is gone, and goes on with the rest", async () => {
+    const t = withMain(); await work1(t); const path = threadStore(project).path(), {content} = JSON.parse(readFileSync(path,"utf8")) as {content: {notes: {key: string; work: object}[]}};
+    const {session: own,at} = threadStore(project).read().notes[0].work!;
+    content.notes = [{key:"talk1",work:{session:own,at}},...Array.from({length:30},(_,i) => ({key:"old" + i,work:{session:"gone" + i,at:i,...(i % 2 ? {told:"doing|||"} : {})}}))];
+    writeFileSync(path,JSON.stringify({version:1,content}));
+    past = [talk("old1")]; session("again",{createdAt:now}); talks.set("again","old3");
+    await news(t); now += 10 * day; await news(t); expect(told).not.toHaveBeenCalled();
+    expect(threadStore(project).read().notes.filter(n => n.work).map(n => n.key)).toEqual(["talk1"]);
+    done("new1"); await news(t); expect(told).toHaveBeenCalledOnce(); expect(lastNews()).toContain("고쳤습니다");
+});
+
+it("makes room with a thread that the user went on in, and says that its work ended without a report", async () => {
+    const t = withMain(); talks.set("main","m"); await work1(t); await news(t);
+    byUser.set("new1",now); Object.assign(sessions[1],{activity:{state:"ready",since:now}}); now += 200_000; await news(t); expect(told).not.toHaveBeenCalled();
+    expect(await t.makeRoom(project,project)).toBe(true); byUser.clear(); work.set("new1",{runs:false,tasks:[]} as never);
+    await news(t); await news(t); expect(told).toHaveBeenCalledOnce(); expect(lastNews()).toMatch(/without a report/);
+});
+
+it("tells the end of a thread once that made room while the news was on its way", async () => {
+    const t = withMain(); talks.set("main","m"); await work1(t); Object.assign(sessions[1],{activity:{state:"ready",since:now}}); now += 200_000; await news(t); expect(told).toHaveBeenCalledOnce();
+    const {id} = threadStore(project).read().notes[0].work!.news!; reach.set(id,"queued");
+    expect(await t.makeRoom(project,project)).toBe(true); work.set("new1",{runs:false,tasks:[]} as never); await news(t);
+    reach.set(id,"received"); await news(t); await news(t); expect(told).toHaveBeenCalledOnce();
 });
 
 /** The whole feature with a stand-in for the sessions. `begins`: what was started, for which request. */
