@@ -13,7 +13,7 @@ export interface McpConfigRegenerationPorts<ClaudeBinding, CodexBinding> {
     /** Names that an earlier start copied from the host. Any other server in the profile is its own. Undefined: nobody knows. */
     readonly copiedServers?: readonly string[];
     /** A server of the host that cannot run in a container. */
-    readonly skipped?: (name: string, command: string) => void;
+    readonly skipped?: (name: string, command?: string) => void;
     readonly createManagedMcpServers: () => {chromeDevtools: McpServerConfig; deviceLab: McpServerConfig};
     readonly withCodexProfileLock: <T>(profile: string | undefined, operation: () => T) => T;
     /** Undefined: its file must not be touched, and the user knows. */

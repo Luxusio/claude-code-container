@@ -24,4 +24,22 @@ export const parts = {
         await t.page.getByRole("button",{name:"저장소 폴더 연결"}).click();
         await t.page.getByText(/이미 다른 프로젝트에 연결된 폴더입니다/).waitFor();
     },
+    async "going on without the remote takes the base that the button names, whatever is typed by then"(t) {
+        await t.on("repositoryList",{answer:{folders:[],repositories:[{id:"r",kind:"managed",name:"shop",url:"https://host/a.git"}],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.panel("repositories",{project:"p"});
+        await t.settle();
+        await t.page.getByRole("button",{name:/작업 사본/}).first().click();
+        const base = t.page.getByLabel("기준 브랜치 또는 커밋");
+        await base.fill("main");
+        await t.page.getByRole("button",{name:"만들기",exact:true}).click();
+        const first = await t.open("repositoryFork");
+        await t.fail(first.number,{code:"remote-unreachable",details:{known:{ref:"refs/remotes/origin/main",sha:"1".repeat(40)}}});
+        const known = t.page.getByRole("button",{name:/마지막으로 받은/});
+        await known.waitFor();
+        await base.fill("other");
+        await known.click();
+        const {params} = await t.open("repositoryFork");
+        assert.deepEqual([params.base,params.offline],["main",true]);
+    },
 };

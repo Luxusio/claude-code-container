@@ -1,29 +1,30 @@
-import { constants, closeSync, fstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "fs";
+import { constants, closeSync, fstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync, type BigIntStats } from "fs";
 import { dirname } from "path";
 import { randomBytes } from "crypto";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
+import { sameFile } from "./file-identity.js";
 import { processStartToken, sessionLockLiveness } from "./session-lock-liveness.js";
 
-interface LockSnapshot { dev: number; ino: number; content: string }
+interface LockSnapshot { stat: BigIntStats; content: string }
 export interface ClipboardStartupLock extends LockSnapshot { path: string; fd: number }
 /** The record is written right after the file was made. Older versions asked for the start of the process in between, which
  *  takes seconds on Windows. Whoever wrote none after this time ended before it could. */
 const RECORD_MISSING_MS = 60_000;
 const noFollow = constants.O_NOFOLLOW ?? 0;
 
-function snapshot(path: string): LockSnapshot & { modified: number } | null {
+function snapshot(path: string): LockSnapshot | null {
     let fd: number | undefined;
     try {
         fd = openSync(path, constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0));
-        const s = fstatSync(fd);
-        if (!s.isFile() || s.nlink !== 1 || s.size > 4096 || (process.getuid && s.uid !== process.getuid())) return null;
-        return { dev: s.dev, ino: s.ino, content: readFileSync(fd, "utf-8"), modified: s.mtimeMs };
+        const stat = fstatSync(fd, { bigint: true });
+        if (!stat.isFile() || stat.nlink !== 1n || stat.size > 4096n || (process.getuid && stat.uid !== BigInt(process.getuid()))) return null;
+        return { stat, content: readFileSync(fd, "utf-8") };
     } catch { return null; }
     finally { if (fd !== undefined) closeSync(fd); }
 }
 function matches(path: string, expected: LockSnapshot): boolean {
     const current = snapshot(path);
-    return current !== null && current.dev === expected.dev && current.ino === expected.ino && current.content === expected.content;
+    return current !== null && sameFile(current.stat, expected.stat) && current.content === expected.content;
 }
 
 export function tryAcquireClipboardStartupLock(path: string): ClipboardStartupLock | null {
@@ -36,9 +37,9 @@ export function tryAcquireClipboardStartupLock(path: string): ClipboardStartupLo
         throw error;
     }
     try {
-        const s = fstatSync(fd);
+        const stat = fstatSync(fd, { bigint: true });
         writeFileSync(fd, content);
-        return { path, fd, content, dev: s.dev, ino: s.ino };
+        return { path, fd, content, stat };
     } catch (error) {
         closeSync(fd);
         throw error;
@@ -50,8 +51,8 @@ export function releaseClipboardStartupLock(lock: ClipboardStartupLock): void {
     finally { closeSync(lock.fd); }
 }
 
-function isAbandoned(existing: LockSnapshot & { modified: number }): boolean {
-    const unowned = Date.now() - existing.modified > RECORD_MISSING_MS;
+function isAbandoned(existing: LockSnapshot): boolean {
+    const unowned = Date.now() - Number(existing.stat.mtimeMs) > RECORD_MISSING_MS;
     let record: { version?: unknown; pid?: unknown; startToken?: unknown; nonce?: unknown };
     try { record = JSON.parse(existing.content); } catch { return unowned; }
     if (!record || record.version !== 2 || !Number.isSafeInteger(record.pid) || Number(record.pid) <= 0

@@ -12,7 +12,7 @@ beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); vi.stubEnv("
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 const lines = (...all: unknown[]) => all.map(l => JSON.stringify(l)).join("\n") + "\n";
 function put(path: string, content: string | Buffer) { const file = join(home,path); mkdirSync(dirname(file),{recursive:true}); writeFileSync(file,content); return file; }
-const read = async (runtime: string) => (await keptTalks().read({runtime,environment:"local",profile:"default"},id))?.entries.map(e => [e.kind,"text" in e ? e.text : ""]);
+const read = async (runtime: string, environment: "local" | "docker" = "local") => (await keptTalks().read({runtime,environment,profile:"default"},id))?.entries.map(e => [e.kind,"text" in e ? e.text : ""]);
 
 it("reads what was said with Claude, without the steps in between, and leaves the file as it is", async () => {
     const at = "2026-12-01T00:00:00.000Z", content = lines({type:"user",uuid:"1",timestamp:at,message:{role:"user",content:"고쳐 줘"}},
@@ -36,6 +36,11 @@ it("reads a conversation of Antigravity", async () => {
         {step_index:0,source:"USER_EXPLICIT",type:"USER_INPUT",created_at:"2026-12-01T00:00:00Z",content:"<USER_REQUEST>\n고쳐 줘\n</USER_REQUEST>"},
         {step_index:1,source:"MODEL",type:"PLANNER_RESPONSE",created_at:"2026-12-01T00:00:01Z",content:"고쳤습니다"}));
     expect(await read("antigravity")).toEqual([["user","고쳐 줘"],["answer","고쳤습니다"]]);
+    // From the time when containers shared this folder, until the profile has a copy with which somebody went on.
+    expect(await read("antigravity","docker")).toHaveLength(2);
+    put(".ccc/tools/default/home/.gemini/antigravity-cli/brain/" + id + "/.system_generated/logs/transcript.jsonl",lines(
+        {step_index:0,source:"USER_EXPLICIT",type:"USER_INPUT",created_at:"2026-12-01T00:00:00Z",content:"<USER_REQUEST>\n이어서\n</USER_REQUEST>"}));
+    expect(await read("antigravity","docker")).toEqual([["user","이어서"]]);
 });
 
 it("says so when a conversation is gone or belongs to a tool that it cannot read", async () => { expect(await read("claude")).toBeUndefined(); expect(await read("gemini")).toBeUndefined(); });

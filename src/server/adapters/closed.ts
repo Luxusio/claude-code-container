@@ -51,6 +51,9 @@ export function restoredSessions() {
         fresh:() => !existsSync(store.path()),
         all:store.look,
         note(entries: {id: string; project: string}[], at: number) { store.update(list => { for (const {id,project} of entries) if (!list[id] || list[id].seen) list[id] = {project,at}; }); },
+        /** Another session went on with their conversation, so they do not come back by themselves.
+         *  Before the first note the start of the server decides about all of them. */
+        continued(entries: {id: string; project: string}[], at: number) { if (entries.length && existsSync(store.path())) this.note(entries,at); },
         /** Lost while this server runs: a fault. Opening these again by itself could repeat its cause. */
         lost(project: string, sessions: string[], at: number) {
             const known = store.look(), added = sessions.filter(id => !Object.hasOwn(known,id));

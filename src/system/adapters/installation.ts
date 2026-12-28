@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { windowsPathEntries } from "@ccc/device-lab/program-search.js";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { fileStamp } from "../../file-identity.js";
 import type { Installation, Readiness } from "../domain/update.js";
 
 /** The server mostly waits. This takes a fifth less memory, for a slower first run of code that is seldom repeated. */
@@ -16,14 +18,14 @@ export function installation(entry: string): Installation | undefined {
         const manifest = join(dirname(dirname(entry)),"package.json");
         const {version} = z.object({version:z.string().min(1).max(100)}).parse(JSON.parse(readFileSync(manifest,"utf8")));
         // npm gives every file the same date, so a new file also counts as a change.
-        const stamp = [manifest,entry].map(path => { const {ino,size,mtimeMs} = statSync(path); return [ino,size,mtimeMs].join("."); }).join("-");
+        const stamp = [manifest,entry].map(path => fileStamp(statSync(path,{bigint:true}))).join("-");
         return {version,stamp};
     } catch { return undefined; }
 }
 
 /** The Node.js that runs this server, by a path that survives its next update if PATH has one. */
 export function nodeProgram(path = process.env.PATH ?? "", current = process.execPath) {
-    const found = path.split(delimiter).filter(isAbsolute).map(folder => join(folder,process.platform === "win32" ? "node.exe" : "node")).filter(existsSync);
+    const found = (process.platform === "win32" ? windowsPathEntries(path) : path.split(delimiter)).filter(isAbsolute).map(folder => join(folder,process.platform === "win32" ? "node.exe" : "node")).filter(existsSync);
     const real = existsSync(current) ? realpathSync(current) : undefined;
     return found.find(file => !real || realpathSync(file) === real) ?? current;
 }

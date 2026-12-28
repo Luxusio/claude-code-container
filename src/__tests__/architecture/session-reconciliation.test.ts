@@ -48,7 +48,7 @@ describe("native session target reconciliation", () => {
         let failure: unknown;
         try { stopNativeSessionContainer(() => id, invocation); } catch (error) { failure = error; }
         expect(failure).toBeInstanceOf(Error);
-        expect((failure as Error).message).toMatch(/state (could not be verified|is ambiguous)/);
+        expect((failure as Error).message).toMatch(/does not answer any more|state is ambiguous/);
         expect((failure as Error).message).not.toMatch(/PRIVATE_ENGINE_CONFIG|PRIVATE_CERT_PATH/);
         expect(native.spawn).toHaveBeenCalledTimes(1);
         expect(native.spawn.mock.calls.every(call => !(call[1] as string[]).includes("stop"))).toBe(true);

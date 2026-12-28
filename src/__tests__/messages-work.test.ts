@@ -18,6 +18,9 @@ import { preparePrivateDirectory } from "../terminal/adapters/state.js";
 import { TerminalError, UnansweredRequest } from "../terminal/domain/session.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
+// Where a container reaches this computer depends on the engine, which these tests do without.
+vi.mock("../docker.js",async original => ({...await original<object>(),isDockerDesktop:() => false}));
+
 // A real terminal owner, real processes and the real coordinator. The CLI is a stand-in, and so are the container and the accounts.
 let home: string, project: string, checkout: string, more: string;
 const servers: {stop(): void}[] = [];

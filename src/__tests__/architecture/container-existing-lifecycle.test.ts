@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createContainerExistingLifecycle } from "../../container/application/container-existing-lifecycle.js";
 import type { ContainerExistingLifecyclePorts, ContainerReplacementRequest } from "../../container/ports/container-existing-lifecycle.js";
 
@@ -437,5 +437,14 @@ describe("identity-fenced replacement callbacks", () => {
         const f = fixture(); f.state.contract = false;
         expect(() => f.app.run({ containerName: "name", replacementGuard: operation => { operation(); return false; } })).toThrow("Stopped container requires replacement (container contract changed), but replacement was not authorized");
         expect(f.trace).toEqual([...pre, "identity:name", "identity:id", "recreate:container contract changed", "remove:id", "identity:id"]);
+    });
+
+    it.each([false, true])("changes nothing before the user agreed to the replacement: running %s", running => {
+        const f = running ? runningMountFixture() : { ...fixture(), request: { containerName: "name", replacementGuard: guard } }, refused = new Error("nobody agreed");
+        if (!running) f.state.contract = false;
+        const approval = vi.fn(() => { throw refused; });
+        expect(() => f.app.run({ ...f.request, assertReplacementApproved: approval })).toThrow(refused);
+        expect(approval).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ containerId: "id", running }));
+        expect(f.trace.filter(step => /^(stop|remove|recreate)/.test(step))).toEqual([]);
     });
 });

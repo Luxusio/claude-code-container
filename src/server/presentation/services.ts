@@ -59,6 +59,8 @@ export interface TalkService {
     shown(project: string, of: {session?: string; conversation?: string}): ShownNow[];
     /** Paths of the copies that CCC keeps of what a session showed since then. */
     since(project: string, session: string, at: number): string[];
+    /** Whether Claude Code of this computer still has this conversation. */
+    isKept(conversation: string): Promise<boolean>;
 }
 /** src/thread. The main session of a project and its threads, as the coordinator meets them. */
 export interface ThreadService {

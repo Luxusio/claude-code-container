@@ -66,7 +66,17 @@ it("leaves what a container sets up for this computer to the user", async () => 
     // Also as a step after a failure, and where only the mapping knows the place.
     expect(await call("automation_save",{words,name:"둘",definition:at("docker",{failed:at("local").steps.map(s => ({...s,id:"after"}))})})).toMatchObject({on:false,waits});
     expect(reachesComputer(definition({steps:[{id:"a",type:"issue.start",input:{issue:"A-1"}}]}))).toBe(true);
+    // Every step that is not known to stay inside counts, of CCC or of a plugin, and what code may ask for.
+    for (const type of ["git.push","repository.prepare","issue.comment","issue.status","merge-request.create","issue.merge-requests","slack/reply"]) {
+        expect(reachesComputer(definition({steps:[{id:"a",type,input:{}}]})),type).toBe(true);
+        expect(reachesComputer(definition({failed:[{id:"a",type:"code",input:{},code:"",grants:[type]}]})),type).toBe(true);
+    }
+    const push = await call("automation_save",{words,name:"올리기",definition:definition({steps:[{id:"a",type:"git.push",input:{}}]})});
+    expect(push).toMatchObject({on:false,waits});
+    automations.rules.activate(push.id,read(push.id).revision);
+    expect(read(push.id).enabled).toBe(true);
     // Its own container is its own business.
+    expect(await call("automation_save",{words,name:"묻기",definition:definition()})).toMatchObject({on:true});
     expect(await call("automation_save",{words,name:"셋",definition:at("docker")})).toMatchObject({on:true});
     // The user looked at it and turned it on. A later change waits again, and so does turning it on again.
     automations.rules.activate(made.id,read(made.id).revision);

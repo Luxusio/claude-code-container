@@ -250,7 +250,8 @@ it("builds commands from existing adapters and refuses unclear accounts and cont
     expect(here).toMatchObject({file:process.execPath,args:expect.arrayContaining([expect.stringMatching(/codex-link[\\/]run\.mjs$/),codex]),cwd:home,mode:"pty",env:{CCC_AGENT_URL:"http://127.0.0.1:4321",CCC_AGENT_KEY:"k"}});
     expect(() => agentCommand({...base,environment:"local",profile:"work"})).toThrow(expect.objectContaining({code:"unsupported"}));
     const box = agentCommand({...base,environment:"docker",profile:"work",task:"go"});
-    expect(box).toMatchObject({file:process.execPath,mode:"pipe",env:{CCC_PROFILE:"work"}});
+    expect(box).toMatchObject({file:process.execPath,mode:"pipe",env:{CCC_PROFILE:"work",CCC_ENDS_WHEN_ASKED:"1"}});
+    expect(agentCommand({...base,environment:"docker"}).env).not.toHaveProperty("CCC_ENDS_WHEN_ASKED");
     expect(box.env).not.toHaveProperty("CCC_LINKED_CODEX");
     expect(agentCommand({...base,environment:"docker",profile:"work"}).env).toMatchObject({CCC_LINKED_CODEX:expect.stringMatching(/^\/home\/ccc\/\.codex\/ccc-link\/[0-9a-f]{16}\/run\.mjs$/)});
     expect(box.args).toEqual(expect.arrayContaining(["/ccc/index.js","codex","exec","--json"]));
