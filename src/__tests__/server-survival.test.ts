@@ -18,6 +18,7 @@ import { startOf } from "../tool/adapters/local.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import { TerminalError } from "../terminal/domain/session.js";
 import { locksDir } from "../home-layout.js";
+import { encodeSessionClaim } from "../session/domain/session-claims.js";
 import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 import { dockerInvocation } from "./helpers/docker-invocation.js";
@@ -245,6 +246,13 @@ describe("ccc commands in other terminals",() => {
         const here = await claimLiveness(lock("win:1"),"win32",ask), other = await claimLiveness(lock("win:2"),"win32",ask);
         expect([here,other]).toEqual(["active","stale"]);
         expect(await claimLiveness(lock("win:1"),"win32",async () => null)).toBe("unknown");
+    });
+    it("are found on Windows although a claim counts the start in ticks",async () => {
+        const start = "windows:2026-12-26T08:24:43.5591385Z", claim = encodeSessionClaim(process.pid,start);
+        expect(claim).not.toContain(start);
+        expect(await claimLiveness(claim,"win32",async () => start)).toBe("active");
+        expect(await claimLiveness(claim,"win32",async () => start.replace("43.5","44.5"))).toBe("stale");
+        expect(await claimLiveness(lock(start),"win32",async () => start)).toBe("active");
     });
     it("are not asked about again and again if the system gives no answer",async () => {
         const root = join(home,"app"), id = getProjectId(root);
