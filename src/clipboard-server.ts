@@ -10,6 +10,7 @@ import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "chil
 import { randomBytes, createHash, timingSafeEqual } from "crypto";
 import { StringDecoder } from "string_decoder";
 import {
+    appendFileSync,
     constants,
     fstatSync,
     lstatSync,
@@ -26,6 +27,7 @@ import {
     closeSync,
     mkdirSync,
     linkSync,
+    renameSync,
     unlinkSync,
 } from "fs";
 import { join, dirname, basename, relative, isAbsolute, sep, resolve } from "path";
@@ -874,6 +876,33 @@ export function parseClipboardImagePathText(input: string): string[] {
     return [];
 }
 
+/** A mark for each of the last texts from containers. Whoever wrote them there must not get a file of this computer that they name.
+ *  On the disk, because the clipboard outlives this server. No container sees this folder. */
+const containerTexts = () => join(cccHome(), "run", "clipboard.texts");
+const mostContainerTexts = 1000;
+/** Systems differ in what they cut off or change around a text, so none of that counts. */
+const markOfText = (text: string) => createHash("sha256").update(text.replace(/[\s\p{C}\p{Z}'"]+/gu, "")).digest("hex");
+function marksOfContainers(): string[] {
+    try { return readFileSync(containerTexts(), "utf-8").split("\n").filter(Boolean); }
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+    }
+}
+function rememberTextOfContainer(text: string): void {
+    const mark = markOfText(text), marks = marksOfContainers(), path = containerTexts();
+    if (marks.at(-1) === mark) return;
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    if (marks.length < 2 * mostContainerTexts) { appendFileSync(path, mark + "\n", { mode: 0o600 }); return; }
+    const fresh = `${path}.${process.pid}`;
+    writeFileSync(fresh, [...marks.slice(1 - mostContainerTexts), mark, ""].join("\n"), { mode: 0o600 });
+    renameSync(fresh, path);
+}
+/** In doubt it is one. Then it stays a text. */
+function isFromContainer(text: string): boolean {
+    try { return marksOfContainers().includes(markOfText(text)); } catch { return true; }
+}
+
 export function buildImageFileClipboardFallbackFromPaths(
     paths: string[],
     options: {
@@ -889,11 +918,17 @@ export function buildImageFileClipboardFallbackFromPaths(
 
 
 
-export function parseWindowsClipboardSnapshot(output: string): Omit<ClipboardSnapshot, "timestamp"> | null {
+/** `mayRead`: whether a file that a text in the clipboard names may be taken for that text. */
+export function parseWindowsClipboardSnapshot(output: string, mayRead: (text: string) => boolean = () => true): Omit<ClipboardSnapshot, "timestamp"> | null {
     if (!output) return null;
     try {
         const json = JSON.parse(output);
         if (!validNativeSnapshotShape(json)) return null;
+        if (typeof json.imageFrom === "string" && !mayRead(json.imageFrom)) {
+            json.targets = ["text/plain"];
+            json.text = json.imageFrom;
+            json.imagePng = null;
+        }
         const rawTargets = json.targets;
         const targets = Array.isArray(rawTargets) ? rawTargets
             : typeof rawTargets === "string" ? [rawTargets]
@@ -914,7 +949,7 @@ export function parseWindowsClipboardSnapshot(output: string): Omit<ClipboardSna
     }
 }
 
-function validNativeSnapshotShape(value: unknown): value is { targets: string | string[]; text?: string | null; imagePng?: string | null; marker?: unknown; changeCount?: unknown } {
+function validNativeSnapshotShape(value: unknown): value is { targets: string | string[]; text?: string | null; imagePng?: string | null; marker?: unknown; changeCount?: unknown; imageFrom?: unknown } {
     if (!value || typeof value !== "object") return false;
     const json = value as Record<string, unknown>;
     return (typeof json.targets === "string" || (Array.isArray(json.targets) && json.targets.every(t => typeof t === "string")))
@@ -1035,6 +1070,7 @@ export function buildWindowsClipboardReadCommand(): string {
         "  try { $img.Dispose() } catch { }",
         "}",
         "$text = [System.Windows.Forms.Clipboard]::GetText()",
+        "$fromText = !$r.imagePng",
         "if ($text -and !$r.imagePng -and !$r.text) {",
         "  $file = $text.Trim().Trim([char]34).Trim([char]39)",
         "  $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()",
@@ -1060,6 +1096,7 @@ export function buildWindowsClipboardReadCommand(): string {
         "  } catch { }",
         "  try { $img.Dispose() } catch { }",
         "}",
+        "if ($text -and $r.imagePng -and $fromText) { $r.imageFrom = $text }",
         "if ($text -and !$r.imagePng -and !$r.text) { $r.targets += 'text/plain'; $r.text = $text }",
         "$r | ConvertTo-Json -Compress",
         "} catch { '{\"error\":\"clipboard-read-failed\"}' } finally { $ErrorActionPreference = $previousErrorActionPreference }",
@@ -1083,7 +1120,7 @@ async function readAllClipboardWindows(): Promise<Omit<ClipboardSnapshot, "times
     const command = buildWindowsClipboardReadCommand();
 
     const output = await runPSCommand(command);
-    const snapshot = parseWindowsClipboardSnapshot(output);
+    const snapshot = parseWindowsClipboardSnapshot(output, text => !isFromContainer(text));
     if (!snapshot) throw new ClipboardReadError();
     return snapshot;
 }
@@ -1212,7 +1249,7 @@ async function captureNativeClipboard(plat: ClipboardPlatform): Promise<Clipboar
         return {
             kind: "captured", snapshot,
             fileReferences: needsFallback ? readClipboardFileReferences(plat, snapshot.targets) : [],
-            textImagePaths: needsFallback && snapshot.text ? parseClipboardImagePathText(snapshot.text.toString("utf8")) : [],
+            textImagePaths: needsFallback && snapshot.text && !isFromContainer(snapshot.text.toString("utf8")) ? parseClipboardImagePathText(snapshot.text.toString("utf8")) : [],
         };
     } catch (error) {
         if (error instanceof ClipboardReadError) return { kind: "unavailable" };
@@ -1440,7 +1477,9 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                 }
                 try {
                     const text = await readClipboardUpload(req);
-                    await writeClipboardText(text, plat);
+                    rememberTextOfContainer(text);
+                    // Once more afterwards: of several at the same time, the last one stays in the clipboard.
+                    try { await writeClipboardText(text, plat); } finally { rememberTextOfContainer(text); }
                     res.writeHead(204);
                     res.end();
                 } catch (error) {

@@ -1,6 +1,6 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { openRepository } from "../../git/adapters/repository.js";
 import { text } from "../../git/adapters/run.js";
 
@@ -23,6 +23,16 @@ async function list(root: string) {
         const all = await text(await openRepository(root),["ls-files","-z","--cached","--others","--exclude-standard"],{limit:32 * 1024 * 1024});
         return [...new Set(all.split("\0").filter(Boolean))];
     } catch { return walk(root); }
+}
+/** The same files as a program names them that works in `folder`. Those beside it are there too. */
+export function seenFrom(root: string, folder: string, paths: readonly string[]) {
+    const way = relative(root,folder).split(sep).filter(Boolean);
+    return way.length === 0 ? [...paths] : paths.map(path => {
+        const parts = path.split("/");
+        let same = 0;
+        while (same < way.length && same < parts.length - 1 && parts[same] === way[same]) same++;
+        return [...way.slice(same).map(() => ".."),...parts.slice(same)].join("/");
+    });
 }
 /** The names of a project are asked for with every letter, so they are read once in a while only. */
 export function projectFiles(now = Date.now) {

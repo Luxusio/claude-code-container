@@ -71,7 +71,9 @@ interface Ports {
 
 /** Conversations from before, whether CCC opened them or not. Their files are only read. What is kept is which ones the user archived here. */
 export function pastTalks({projects,profiles,report,container,archive = archiveInTool}: Ports) {
-    const files = pastConversations(), open = openConversations(), archived = archivedTalks();
+    /** How many files were there and not opened, for example a link in a folder that containers share. */
+    let leftOut = 0;
+    const files = pastConversations(() => { leftOut++; }), open = openConversations(), archived = archivedTalks();
     /** Those that are archived or brought back right now. The next wish about one waits, so that the last one counts. */
     const changing = new Map<string,Promise<unknown>>();
     function kept(found: PastConversation[], placeOf: (cwd: string) => TalkPlace, opened?: ReadonlySet<string>) {
@@ -99,13 +101,14 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         if (isShared(runtime)) return (await shared(runtime)).filter(({talk}) => talk.environment === environment && talk.profile === profile);
         const name = profile === "default" ? undefined : profile;
         const folder = environment === "local" ? ownFolders()[runtime] : runtime === "claude" ? profileClaudeDir(name) : profileCodexDir(name);
-        const [found,opened] = await Promise.all([files[runtime](folder),open[runtime](folder)]);
+        const [found,opened] = await Promise.all([files[runtime](folder,environment === "docker"),open[runtime](folder)]);
         return kept(found,() => ({runtime,environment,profile}),opened);
     }
     /** `incomplete`: some files could not be read. */
     async function everywhere() {
         const looks = talkRuntimes.flatMap(runtime => isShared(runtime) ? [() => shared(runtime)] : [{runtime,environment:"local" as const,profile:"default"},
             ...profiles().map(profile => ({runtime,environment:"docker" as const,profile}))].map(place => () => at(place)));
+        const before = leftOut;
         let incomplete = false;
         const all = await Promise.all(looks.map(look => look().catch((error): Kept[] => {
             report?.(error);
@@ -114,7 +117,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         })));
         // A copy that nobody went on with says the same as its original, which is in the list.
         const found = all.flat(), originals = new Set(found.map(k => k.talk.runtime === "claude" ? k.talk.id : undefined));
-        return {kept:found.filter(k => k.copyOf === undefined || !originals.has(k.copyOf)),incomplete};
+        return {kept:found.filter(k => k.copyOf === undefined || !originals.has(k.copyOf)),incomplete:incomplete || leftOut !== before};
     }
     /** Real paths of the folders on this computer in which conversations began. Those that are gone have none. */
     async function realPaths(kept: Kept[]) {

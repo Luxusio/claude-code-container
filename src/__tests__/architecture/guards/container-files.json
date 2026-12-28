@@ -1,0 +1,35 @@
+{
+  "src/agent/adapters/claude-link.ts": {
+    "mkdirSync": 1,
+    "readFileSync": 1
+  },
+  "src/mcp/adapters/mcp-forward.ts": {
+    "mkdirSync": 1,
+    "writeFileSync": 1
+  },
+  "src/plugin/adapters/copies.ts": {
+    "mkdir": 1,
+    "rename": 1,
+    "rm": 1,
+    "writeFile": 1
+  },
+  "src/plugin/adapters/skill-copies.ts": {
+    "mkdirSync": 1
+  },
+  "src/talk/adapters/attachments.ts": {
+    "copyFileSync": 1,
+    "mkdirSync": 1,
+    "readFileSync": 1,
+    "rmSync": 1,
+    "writeFileSync": 1
+  },
+  "src/talk/presentation/attach.ts": {
+    "readFileSync": 1
+  },
+  "src/task/adapters/images.ts": {
+    "mkdirSync": 1,
+    "readFileSync": 1,
+    "rmSync": 1,
+    "writeFileSync": 1
+  }
+}

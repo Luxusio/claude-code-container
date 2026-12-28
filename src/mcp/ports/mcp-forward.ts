@@ -8,7 +8,8 @@ export interface McpConfigRegenerationPorts<ClaudeBinding, CodexBinding> {
     readonly ownServers?: boolean;
     readonly createManagedMcpServers: () => {chromeDevtools: McpServerConfig; deviceLab: McpServerConfig};
     readonly withCodexProfileLock: <T>(profile: string | undefined, operation: () => T) => T;
-    readonly prepareCodexProfile: (profile?: string) => {binding: CodexBinding; existingText: string};
+    /** Undefined: its file must not be touched, and the user knows. */
+    readonly prepareCodexProfile: (profile?: string) => {binding: CodexBinding; existingText: string} | undefined;
     readonly publishCodexProfile: (binding: CodexBinding, text: string) => undefined;
     readonly publishClaudeProfile: (binding: ClaudeBinding, text: string) => undefined;
 }
