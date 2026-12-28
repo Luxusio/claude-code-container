@@ -6,7 +6,7 @@ import { spawn } from "child_process";
 import { EventEmitter } from "events";
 import * as nativeFs from "fs";
 import { chmodSync, existsSync, linkSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "fs";
-import { createServer } from "http";
+import { createServer, request } from "http";
 import { homedir, tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { pathToFileURL } from "url";
@@ -1517,6 +1517,17 @@ try {
             expect(statusPayload.broker.ownerId).toMatch(/^[a-f0-9]{16}$/);
             expect(statusPayload.broker.version).toBe(DEVICE_LAB_VERSION);
             expect(statusPayload.broker.process.pid).toBe(process.pid);
+
+            // Anybody who reaches the port can read this, so it has no paths and no name of the computer.
+            expect(JSON.stringify(statusPayload)).not.toContain(JSON.stringify(homedir()).slice(1, -1));
+            for (const field of ["hostId", "state", "runtime", "persistence"]) expect(statusPayload.broker).not.toHaveProperty(field);
+            const port = Number(new URL(baseUrl).port);
+            const asked = (headers: Record<string, string>) => new Promise<number | undefined>((done, failed) => {
+                request({ host: "127.0.0.1", port, path: "/status", headers }, answer => { answer.resume(); done(answer.statusCode); }).on("error", failed).end();
+            });
+            expect(await asked({ host: `rebound.example:${port}` })).toBe(403);
+            expect(await asked({ origin: "http://localhost:3000" })).toBe(403);
+            for (const host of ["127.0.0.1", "localhost", "[::1]", "host.docker.internal", "172.17.0.1"]) expect(await asked({ host: `${host}:${port}` }), host).toBe(200);
 
             const post = await fetch(`${baseUrl}/status`, { method: "POST" });
             expect(post.status).toBe(405);

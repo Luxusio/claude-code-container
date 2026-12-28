@@ -275,7 +275,7 @@ describe("device-admin cleanup current policy traces", () => {
                 ownerId: "owner", results: [{ id: "unit", backend: "android-emulator", previousStatus: "stopped", status: "stopped", commands: [command] }],
             });
             expect(f.trace.filter(event => event[0] === "signal")).toEqual([["signal", "recording", "SIGINT"], ["signal", "appium", "SIGTERM"]]);
-            expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind: "android-recording-stop", emulator: true, device: record }], 37]]);
+            expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind: "android-recording-stop", emulator: true, ownerId: "owner", device: record }], 37]]);
             expect(f.trace.filter(event => event[0] === "wait")).toEqual([["wait", "recording", 37], ["wait", "appium", 37], ["wait", "runtime", 60_000]]);
             expect(f.trace.findIndex(event => event[0] === "effects")).toBeLessThan(f.trace.findIndex(event => event[0] === "wait"));
             expect(f.trace.findIndex(event => event[0] === "wait")).toBeLessThan(f.trace.findIndex(event => event[0] === "publish"));
@@ -394,7 +394,7 @@ describe("device-admin cleanup current policy traces", () => {
             backends: [{ stateKey, name: stateKey }], ...(stateKey === "android-device" ? { hardwareId: "physical" } : {}),
         });
         expect(f.policy.owner("/chosen", 37).results[0].status).toBe("stopped");
-        expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind, ...(["windows", "ios", "macos"].includes(stateKey) ? { ownerId: "owner" } : stateKey.startsWith("android") ? stateKey === "android" ? { emulator: true } : { emulator: false, ownerId: "owner" } : {}), device: record }], 37]]);
+        expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind, ...(stateKey.startsWith("android") ? { emulator: stateKey === "android" } : {}), ownerId: "owner", device: record }], 37]]);
         expect(f.rows[`owner/${stateKey}`][0].status).toBe(stateKey === "android-device" ? "detached" : "stopped");
     });
 
@@ -963,7 +963,7 @@ describe("device-lab admin cleanup and stop commands", () => {
     });
 
     it.each([
-        ["androidFile", { id: "unit", status: "running", port: 5554, avdName: "avd-emulator-5554" }, "adb", ["-s", "emulator-5554", "emu", "kill"]],
+        ["androidFile", { id: "unit", status: "running", port: 5554, avdName: "ccc-OWNER-emulator-5554" }, "adb", ["-s", "emulator-5554", "emu", "kill"]],
         ["iosFile", { id: "unit", status: "booted", simulatorName: "ccc-OWNER-fallback simulator" }, "xcrun", ["simctl", "shutdown", "LISTED-1"]],
         ["iosFile", { id: "unit", status: "booted", udid: "LISTED-1", simulatorName: "ccc-OWNER-fallback simulator" }, "xcrun", ["simctl", "shutdown", "LISTED-1"]],
         ["macosFile", { id: "unit", status: "running", provider: "tart", providerInstance: "ccc-OWNER-owned instance" }, "tart", ["stop", "ccc-OWNER-owned instance"]],
@@ -1239,6 +1239,8 @@ describe("device-lab admin cleanup and stop commands", () => {
         { name: "every simulator of the computer", tool: "xcrun", file: "iosFile", record: { status: "booted", udid: "all", simulatorName: "ccc-OWNER-phone" }, reason: undefined },
         { name: "a simulator without a name of this project", tool: "xcrun", file: "iosFile", record: { status: "booted", udid: "FOREIGN", simulatorName: "My iPhone" }, reason: "ios-simulator-not-owner-scoped" },
         { name: "a simulator that has another name than the record says", tool: "xcrun", file: "iosFile", record: { status: "booted", udid: "FOREIGN", simulatorName: "ccc-OWNER-phone" }, reason: "ios-simulator-owner-identity-mismatch" },
+        { name: "an emulator of the person", tool: "adb", file: "androidFile", record: { status: "running", serial: "emulator-5554", avdName: "Pixel_8-emulator-5554", recording: { active: true } }, reason: "android-avd-name-not-owner-scoped" },
+        { name: "an emulator of another project", tool: "adb", file: "androidFile", record: { status: "running", serial: "emulator-5554", avdName: "ccc-fedcba9876543210-emulator-5554" }, reason: "android-avd-name-not-owner-scoped" },
         { name: "a VM of the person", tool: "tart", file: "macosFile", record: { status: "running", provider: "tart", providerInstance: "my-own-mac" }, reason: "macos-vm-not-owner-scoped" },
         { name: "a VM of another project", tool: "tart", file: "macosFile", record: { status: "running", provider: "tart", providerInstance: "ccc-fedcba9876543210-mac" }, reason: "macos-vm-not-owner-scoped" },
     ] as const)("never stops $name", ({ tool, file, record, reason }) => {
@@ -1250,7 +1252,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         mkdirSync(binDir, { recursive: true });
         fixture.writeNodeTool(binDir, tool, `appendFileSync(${JSON.stringify(logPath)}, args.join(" ") + "\\n");`);
         const [result] = cleanupOwnerDevices(cwd).results;
-        expect(existsSync(logPath) ? readFileSync(logPath, "utf8") : "").not.toMatch(/shutdown|stop/);
+        expect(existsSync(logPath) ? readFileSync(logPath, "utf8") : "").not.toMatch(/shutdown|stop|kill/);
         // No simulator has the id "all", so the one of the record is gone.
         if (!reason) return expect(result).toMatchObject({ status: "stopped", commands: [] });
         expect(result).toMatchObject({ status: "failed", reason });
@@ -1259,7 +1261,7 @@ describe("device-lab admin cleanup and stop commands", () => {
 
     it("does not record an emulator as stopped while it still answers", () => {
         const cwd = "/project/admin-cleanup-emulator-stays", files = cleanupOnly(cwd);
-        const record = { id: "unit", status: "running", serial: "emulator-5554", avdName: "avd-emulator-5554" };
+        const record = { id: "unit", status: "running", serial: "emulator-5554", avdName: `ccc-${files.owner}-emulator-5554` };
         writeFileSync(files.androidFile, JSON.stringify({ devices: [record] }));
         const binDir = join(fixture.homeDir, "bin");
         mkdirSync(binDir, { recursive: true });
@@ -1319,12 +1321,12 @@ describe("device-lab admin cleanup and stop commands", () => {
 
     it("waits for the shared device operation lock and refuses to stop a successor generation", () => {
         const cwd = "/project/admin-stop-operation-race-test";
-        const { androidFile } = fixture.setupFixture(cwd);
+        const { owner, androidFile } = fixture.setupFixture(cwd);
         const operationKey = createHash("sha256").update("android-running").digest("hex").slice(0, 32);
         const operationLock = join(dirname(androidFile), "operations", `${operationKey}.lock`);
         mkdirSync(dirname(operationLock), { recursive: true });
         const successorState = {
-            devices: [{ id: "android-running", name: "Successor", status: "running", platform: "android", avdName: "avd-emulator-5682", serial: "emulator-5682", runtimeId: "successor-runtime" }],
+            devices: [{ id: "android-running", name: "Successor", status: "running", platform: "android", avdName: `ccc-${owner}-emulator-5682`, serial: "emulator-5682", runtimeId: "successor-runtime" }],
         };
         replaceStateFromLockedChild(operationLock, androidFile, successorState);
         const binDir = join(fixture.homeDir, "bin");
@@ -1344,9 +1346,9 @@ describe("device-lab admin cleanup and stop commands", () => {
 
     it("preserves a successor generation written while a direct stop command is running", () => {
         const cwd = "/project/admin-stop-cas-race-test";
-        const { androidFile } = fixture.setupFixture(cwd);
+        const { owner, androidFile } = fixture.setupFixture(cwd);
         const successorState = {
-            devices: [{ id: "android-running", name: "Successor", status: "running", platform: "android", avdName: "avd-emulator-5782", serial: "emulator-5782", runtimeId: "successor-after-provider" }],
+            devices: [{ id: "android-running", name: "Successor", status: "running", platform: "android", avdName: `ccc-${owner}-emulator-5782`, serial: "emulator-5782", runtimeId: "successor-after-provider" }],
         };
         const binDir = join(fixture.homeDir, "bin");
         mkdirSync(binDir, { recursive: true });
@@ -1928,7 +1930,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         const mutationFile = join(dirname(androidFile), "devices.mutation.lock");
         const successorState = {
             devices: [
-                { id: "android-owned", name: "Pixel", status: "stopped", platform: "android", avdName: "avd-emulator-5554", serial: "emulator-5554" },
+                { id: "android-owned", name: "Pixel", status: "stopped", platform: "android", avdName: `ccc-${owner}-emulator-5554`, serial: "emulator-5554" },
                 { id: "concurrent-device", name: "Concurrent", status: "stopped", platform: "android", ownerId: owner },
             ],
         };
@@ -1950,7 +1952,7 @@ describe("device-lab admin cleanup and stop commands", () => {
             name: "Pixel Stale Recording",
             status: "stopped",
             platform: "android",
-            avdName: "avd-emulator-5590", serial: "emulator-5590",
+            avdName: `ccc-${owner}-emulator-5590`, serial: "emulator-5590",
             pid: 10101,
             appium: { serverPid: 20202 },
             recording: { active: true, pid: 30303, provider: "adb-screenrecord" },
@@ -2042,14 +2044,14 @@ describe("device-lab admin cleanup and stop commands", () => {
 
     it("clears volatile metadata without signaling invalid or identity-free pids", () => {
         const cwd = "/project/admin-cleanup-stale-pid-values-test";
-        const { androidFile } = fixture.setupFixture(cwd);
+        const { owner, androidFile } = fixture.setupFixture(cwd);
         const android = fixture.readDevices(androidFile);
         android.push({
             id: "android-invalid-pids",
             name: "Pixel Invalid Pids",
             status: "stopped",
             platform: "android",
-            avdName: "avd-emulator-5594", serial: "emulator-5594",
+            avdName: `ccc-${owner}-emulator-5594`, serial: "emulator-5594",
             pid: 0,
             appium: { serverPid: "not-a-number" },
             recording: { active: true, pid: 80808, provider: "adb-screenrecord" },

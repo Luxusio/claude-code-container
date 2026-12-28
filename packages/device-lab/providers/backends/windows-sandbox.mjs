@@ -1474,7 +1474,7 @@ async function handleWindowsToolUnlocked(name, args) {
                 claimDefinition: (device) => claimWindowsDevice(device),
             }).create(args);
             if (outcome.kind === "skipped") return undefined;
-            if (outcome.kind === "duplicate") return textResult(false, `Device already exists for this owner: ${outcome.id}`);
+            if (outcome.kind === "refused") return textResult(false, outcome.message);
             if (outcome.kind === "claim-conflict") return textResult(false, `Device identity already exists for this owner (${outcome.field}: ${outcome.value})`);
             return jsonResult({ device: withTargetStatus(outcome.device) });
         }

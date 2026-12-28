@@ -1,3 +1,4 @@
+import { newDeviceFault } from "../../domain/device-name.mjs";
 import { bootLimitMs } from "../../domain/operation-limits.mjs";
 import { androidLifecycleRefused, androidLifecycleConflict } from "../../domain/lifecycle/android-emulator-lifecycle.mjs";
 import { endedRecording } from "../../domain/lifecycle/machine-state.mjs";
@@ -167,10 +168,8 @@ export function createAndroidEmulatorLifecycle(ports) {
                 return androidLifecycleRefused(`${allocation.error}${detail}`);
             }
         }
-        const devices = ports.readAndroidDevices();
-        if (devices.some((device) => device.id === id)) {
-            return androidLifecycleRefused(`Device already exists for this owner: ${id}`);
-        }
+        const fault = newDeviceFault(ports.readAndroidDevices(), id);
+        if (fault) return androidLifecycleRefused(fault);
 
         const resolvedAvdName = avdName || `${ports.ownerAvdPrefix()}${ports.slug(deviceName)}`;
         const shouldCreateAvd = Boolean(createAvd);

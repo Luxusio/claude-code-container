@@ -328,6 +328,32 @@ describe("device-lab host broker lifecycle commands", () => {
         } finally { await close(server); cleanupOwner(ownerId); }
     });
 
+    it.skipIf(process.platform === "win32")("uploads no file that a link in the project leads out to", async () => {
+        const hostProjectPath = mkdtempSync(join(tmpdir(), "ccc-broker-project-")), outside = mkdtempSync(join(tmpdir(), "ccc-broker-outside-"));
+        const ownerId = deviceLabOwnerId(hostProjectPath);
+        writeFileSync(join(outside, "secret"), "secret");
+        writeFileSync(join(hostProjectPath, "App.exe"), "app");
+        symlinkSync(join(outside, "secret"), join(hostProjectPath, "file"));
+        symlinkSync(outside, join(hostProjectPath, "folder"));
+        symlinkSync(join(outside, "not-there"), join(hostProjectPath, "nowhere"));
+        symlinkSync("App.exe", join(hostProjectPath, "inside"));
+        writeBrokerDevices(ownerId, "windows", [{ id: "sandbox", name: "Sandbox", backend: "windows-sandbox", ownerId, status: "running" }]);
+        const deviceToolRunner = vi.fn(async () => ({ status: 200, payload: { ok: true } }));
+        const server = createDeviceBrokerServer({ cwd: hostProjectPath, host: "127.0.0.1", port: 0, deviceToolRunner: deviceToolRunner as any });
+        const baseUrl = await listen(server);
+        const upload = (localPath: string) => fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId),
+            body: JSON.stringify({ method: "broker.device.tool.invoke", params: { tool: "device_upload", backend: "windows-sandbox", deviceId: "sandbox", localPath, remotePath: "C:\\ccc\\uploads\\file" } }) });
+        try {
+            for (const path of ["file", "folder/secret", "nowhere", "folder/new/file"]) {
+                const refused = await upload(path);
+                expect(refused.status, path).toBe(400);
+                expect(await refused.json()).toMatchObject({ error: "device-tool-path-outside-project-mount" });
+            }
+            expect(deviceToolRunner).not.toHaveBeenCalled();
+            for (const path of ["App.exe", "inside", "new/file"]) expect((await upload(path)).status, path).toBe(200);
+        } finally { await close(server); cleanupOwner(ownerId); for (const path of [hostProjectPath, outside]) rmSync(path, { recursive: true, force: true }); }
+    });
+
     it("refuses a new sandbox whose id leads to files of CCC or of another sandbox, and changes nothing", async () => {
         const cwd = "/project/broker-new-sandbox-ids", ownerId = deviceLabOwnerId(cwd);
         const stateRoot = writeBrokerDevices(ownerId, "windows", [{ id: "Work", name: "Work", backend: "windows-sandbox", ownerId, status: "stopped" }]);
@@ -4696,6 +4722,13 @@ describe("device-lab host broker lifecycle commands", () => {
             claimNonce,
             expiresAt: new Date(Date.now() + 60_000).toISOString(),
         }));
+        /** Whether the lease was locked when the owner record of the phone was written. */
+        const leaseLockedAt: boolean[] = [];
+        const rename = fixtureFs.renameSync;
+        vi.spyOn(fixtureFs, "renameSync").mockImplementation((from, to) => {
+            if (String(to).endsWith(join("android-device", "devices.json"))) leaseLockedAt.push(existsSync(join(leaseDir, `${encodeURIComponent(serial)}.mutation.lock`)));
+            rename(from, to);
+        });
         const commandRunner = vi.fn((command) => ({
             mode: command.mode,
             provider: command.provider,
@@ -4819,6 +4852,14 @@ describe("device-lab host broker lifecycle commands", () => {
             }));
             const state = JSON.parse(readFileSync(stateFile, "utf8")) as { devices: unknown[] };
             expect(state.devices).toEqual([]);
+
+            writeBrokerDevices(ownerId, "android-device", [attachedDevice]);
+            writeFileSync(leaseFile, JSON.stringify(currentLease));
+            leaseLockedAt.length = 0;
+            expect((await invoke("device_delete")).status).toBe(200);
+            expect(leaseLockedAt.length).toBeGreaterThan(0);
+            expect(leaseLockedAt).not.toContain(false);
+            expect(existsSync(leaseFile)).toBe(false);
         } finally {
             await close(server);
         }
@@ -8342,7 +8383,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         try {
             device();
             expect(await invoke({ tool: "device_record_video_start", localPath: linked }))
-                .toMatchObject({ status: 400, body: { error: "recording-local-path-symlink-rejected" } });
+                .toMatchObject({ status: 400, body: { error: "device-tool-path-outside-project-mount" } });
             expect(commandRunner).not.toHaveBeenCalled();
             device(pending(linked, "/sdcard/late.mp4"));
             expect((await invoke({ tool: "device_record_video_stop" })).status).toBe(400);

@@ -82,7 +82,7 @@ import { desktopGuestCommand, desktopRemoteReadCommand, desktopRemoteReadOutputL
 import { spawn, spawnSync } from "child_process";
 import { closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
-import { createServer as createTcpServer } from "net";
+import { createServer as createTcpServer, isIP } from "net";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -2932,6 +2932,22 @@ const observeBrokerStatus = (ownerId: string, normalized: NormalizedBrokerOption
     elevation: () => hyperVElevationGateStatus(),
 })(ownerId, normalized);
 
+/** What anybody who can reach the port may know: what a CCC needs to find, check and replace this broker. */
+function publicBrokerStatus(status: ReturnType<typeof deviceBrokerStatus>) {
+    return {
+        name: status.name, version: status.version, protocolVersion: status.protocolVersion, mode: status.mode,
+        host: status.host, port: status.port, ownerId: status.ownerId, process: status.process, startedAt: status.startedAt,
+        serviceManager: { platform: status.serviceManager.platform }, hyperVElevationGate: status.hyperVElevationGate,
+    };
+}
+
+/** A web page reaches this port through a name of its own that leads to this computer, or says where it comes from. */
+function askedByWebPage(request: IncomingMessage, boundHost: string): boolean {
+    if (request.headers.origin !== undefined || request.headers["sec-fetch-site"] !== undefined) return true;
+    const host = String(request.headers.host ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "").toLowerCase();
+    return host !== "" && isIP(host) === 0 && host !== "localhost" && !hostBrokerProbeCandidates(boundHost, DEVICE_BROKER_DEFAULT_HOST).includes(host);
+}
+
 function serviceNameForPlatform(platform: NodeJS.Platform): string {
     if (platform === "darwin") return "com.ccc.device-broker";
     if (platform === "win32") return "CCC Device Broker";
@@ -3892,7 +3908,25 @@ function joinHostProjectPath(root: string, rel: string): string {
 
 type BrokerHostPathTranslation = { ok: true; value: unknown } | { ok: false };
 
+/** A container can place links in the project, and they are followed on this computer. */
+function linkLeavesProject(project: string, path: string): boolean {
+    let root: string;
+    try { root = realpathSync(project); } catch { return false; }
+    for (let at = path; ; at = dirname(at)) {
+        try { return !pathWithin(root, realpathSync(at)); }
+        catch { /* not there yet, or a link that leads nowhere */ }
+        try { if (at === dirname(at) || lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) return true; }
+        catch { return true; }
+    }
+}
+
 function translateContainerProjectPathForHost(value: unknown, normalized: NormalizedBrokerOptions): BrokerHostPathTranslation {
+    const translated = namedProjectPathForHost(value, normalized);
+    return translated.ok && typeof translated.value === "string" && translated.value && linkLeavesProject(normalized.cwd, translated.value)
+        ? { ok: false } : translated;
+}
+
+function namedProjectPathForHost(value: unknown, normalized: NormalizedBrokerOptions): BrokerHostPathTranslation {
     if (typeof value !== "string" || !value) return { ok: true, value };
     if (!posix.isAbsolute(value) && !win32.isAbsolute(value)) {
         // Relative to the project that asks, and not to the folder in which the broker happens to run.
@@ -3920,7 +3954,7 @@ function translateDeviceToolPathsForHost(parsed: DeviceToolParamSuccess, normali
             if (!translated.ok) {
                 return {
                     status: 400,
-                    payload: { ok: false, error: "device-tool-path-outside-project-mount", field: key },
+                    payload: { ok: false, error: "device-tool-path-outside-project-mount", field: key, detail: "Choose a path in the project folder. Links that lead out of it are not followed." },
                 };
             }
             params[key] = translated.value;
@@ -6612,10 +6646,17 @@ function withOwnerPhysicalLeaseReleaseGuard<T>(
     record: Record<string, unknown>,
     operation: (guard: PhysicalLeaseReleaseGuard) => T,
 ): T {
+    const claim = physicalLeaseReleaseClaim(stateKey, record);
+    if ("guard" in claim) return operation(claim.guard);
+    return withSharedMutationLock(claim.lock, () => operation(claim.read(ownerId)));
+}
+
+/** What a release has to check: a guard that needs no lock, or the lock and how to look once it is held. */
+function physicalLeaseReleaseClaim(stateKey: string, record: Record<string, unknown>): { guard: PhysicalLeaseReleaseGuard } | { lock: string; read(ownerId: string): PhysicalLeaseReleaseGuard } {
     const hardwareId = stateKey === "android-device"
         ? (typeof record.serial === "string" ? record.serial : "")
         : (typeof record.udid === "string" ? record.udid : "");
-    if (!hardwareId) return operation({ attempted: false, parsed: null, file: null, existing: null, preflight: null });
+    if (!hardwareId) return { guard: { attempted: false, parsed: null, file: null, existing: null, preflight: null } };
     const parsed = validateLeaseParams({
         backend: stateKey,
         hardwareId,
@@ -6624,16 +6665,27 @@ function withOwnerPhysicalLeaseReleaseGuard<T>(
         claimNonce: record.leaseClaimNonce,
     }, "release");
     if (!parsed.ok) {
-        return operation({ attempted: true, parsed: null, file: null, existing: null, preflight: leaseParamError(parsed) });
+        return { guard: { attempted: true, parsed: null, file: null, existing: null, preflight: leaseParamError(parsed) } };
     }
     const file = physicalLeaseLockFile(parsed.backend, parsed.hardwareId);
-    return withSharedMutationLock(physicalLeaseMutationLockFile(parsed.backend, parsed.hardwareId), () => {
+    return { lock: physicalLeaseMutationLockFile(parsed.backend, parsed.hardwareId), read: ownerId => {
         const existing = readLeaseFile(file, parsed.backend, parsed.hardwareId);
         const preflight = physicalLeaseReleaseConflict(ownerId, parsed, existing);
         // A detached record holds no lease: that another project has the phone by now is no conflict.
-        if (preflight && record.status === "detached") return operation({ attempted: false, parsed: null, file: null, existing: null, preflight: null });
-        return operation({ attempted: true, parsed, file, existing, preflight });
-    });
+        if (preflight && record.status === "detached") return { attempted: false, parsed: null, file: null, existing: null, preflight: null };
+        return { attempted: true, parsed, file, existing, preflight };
+    } };
+}
+
+function withOwnerPhysicalLeaseReleaseGuardAsync<T>(
+    ownerId: string,
+    stateKey: string,
+    record: Record<string, unknown>,
+    operation: (guard: PhysicalLeaseReleaseGuard) => Promise<T>,
+): Promise<T> {
+    const claim = physicalLeaseReleaseClaim(stateKey, record);
+    if ("guard" in claim) return operation(claim.guard);
+    return withSharedMutationLockAsync(claim.lock, () => operation(claim.read(ownerId)));
 }
 
 function cleanupOwnerPhysicalLease(ownerId: string, guard: PhysicalLeaseReleaseGuard) {
@@ -10649,7 +10701,7 @@ async function lifecycleCommandInvokeUnlocked(ownerId: string, params: unknown, 
         && (parsed.command === "device_stop" || parsed.command === "device_delete");
     if (physicalTeardown && !physicalLeaseGuard) {
         const record = payload.result?.device as Record<string, unknown>;
-        return withOwnerPhysicalLeaseReleaseGuard(ownerId, parsed.stateKey, record, (guard) => {
+        return withOwnerPhysicalLeaseReleaseGuardAsync(ownerId, parsed.stateKey, record, async (guard) => {
             if (guard.preflight && guard.preflight.status !== 404) {
                 const physicalLeaseCleanup = cleanupOwnerPhysicalLease(ownerId, guard);
                 return {
@@ -11188,6 +11240,10 @@ function nativeAppiumStateFailure(error: unknown, target: {
 function brokerAppiumApplication(normalized: NormalizedBrokerOptions) {
     const observation = (receipt: ProviderCommandResult) => ({ ok: commandSucceeded(receipt), pid: receipt.pid, processIdentity: receipt.processIdentity, receipt: new NativeBrokerExecutionReceipt(receipt) });
     return createBrokerAppiumApplication<NativeAppiumRuntime>({
+        projectFile: path => {
+            const translated = translateContainerProjectPathForHost(path, normalized);
+            return translated.ok && typeof translated.value === "string" ? translated.value : null;
+        },
         commandTimeoutMs: normalized.commandTimeoutMs, usesDefaultCommandRunner: normalized.usesDefaultCommandRunner,
         strictAppiumPortOwnership: normalized.strictAppiumPortOwnership,
         readDevices: readOwnerDevices, stateFailure: nativeAppiumStateFailure,
@@ -11449,7 +11505,11 @@ export function createDeviceBrokerServer(options: DeviceBrokerOptions = {}): Ser
     const launchOwner = registerDeviceBrokerOwner(normalized.cwd, normalized.profile, options.ownerId);
     const server = createServer(countedRequests(async (req: IncomingMessage, res: ServerResponse) => {
         try {
-            const url = new URL(req.url || "/", `http://${req.headers.host || `${normalized.host}:${normalized.port}`}`);
+            if (askedByWebPage(req, normalized.host)) {
+                writeJson(res, 403, { ok: false, error: "web-page-refused" }, { connection: "close" });
+                return;
+            }
+            const url = new URL(req.url || "/", "http://127.0.0.1");
             if (url.pathname === "/health") {
                 if (req.method !== "GET") {
                     writeJson(res, 405, { ok: false, error: "method-not-allowed" }, { allow: "GET" });
@@ -11472,7 +11532,7 @@ export function createDeviceBrokerServer(options: DeviceBrokerOptions = {}): Ser
                 const activePort = address && typeof address === "object" ? address.port : normalized.port;
                 writeJson(res, 200, {
                     ok: true,
-                    broker: deviceBrokerStatus({ ...normalized, port: activePort, startedAt }),
+                    broker: publicBrokerStatus(deviceBrokerStatus({ ...normalized, port: activePort, startedAt })),
                 });
                 return;
             }

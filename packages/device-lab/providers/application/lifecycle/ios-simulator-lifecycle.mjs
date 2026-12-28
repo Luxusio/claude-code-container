@@ -1,3 +1,4 @@
+import { newDeviceFault } from "../../domain/device-name.mjs";
 import { bootLimitMs } from "../../domain/operation-limits.mjs";
 import { endedRecording } from "../../domain/lifecycle/machine-state.mjs";
 import { iosLifecycleClaimStatus, selectIosSimulatorMatches } from "../../domain/lifecycle/ios-simulator-lifecycle.mjs";
@@ -117,9 +118,8 @@ export function createIosSimulatorLifecycle(ports) {
 
         const id = deviceId || ports.iosDeviceId(deviceName);
         const devices = ports.readIosDevices();
-        if (devices.some((device) => device.id === id)) {
-            return textOutcome(`Device already exists for this owner: ${id}`);
-        }
+        const fault = newDeviceFault(devices, id);
+        if (fault) return textOutcome(fault);
 
         const simulatorDisplayName = simulatorName || `${ports.ownerSimulatorPrefix()}${ports.slug(deviceName)}`;
         let createdUdid = udid || null;
