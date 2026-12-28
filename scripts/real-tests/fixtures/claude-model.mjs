@@ -10,8 +10,7 @@ export const asked = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
 /** Answers of one test, asked before the usual ones: `({text, results, tools, use})` gives the parts of an answer, `{status, message}` for a failure, or nothing. */
 export const replies = [];
-/** A new home in which the CLI asks nothing before its first turn. */
-/** Claude Code names a folder with / on every system. */
+/** A new home in which the CLI asks nothing before its first turn. It names a folder with / on every system. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
     projects:{[folder.replaceAll("\\","/")]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
 export const environment = port => ({ANTHROPIC_BASE_URL:"http://127.0.0.1:" + port,ANTHROPIC_API_KEY:key,DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"});
