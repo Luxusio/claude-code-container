@@ -272,6 +272,7 @@ class GitPanel implements Panel, Git {
         let told = false;
         if (options.quick && folder.busy) return this.message.say("다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.");
         const host: SheetHost = {
+            about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
             preview:request => app.request<Preview>("gitPreview",{project,checkout,request}),
             run:async (request,seen) => {

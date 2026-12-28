@@ -49,6 +49,13 @@ export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool
         ...panels.filter(p => p.entry === "settings").map(p => ({label:p.title,hint:"설정",icon:"account",run:go(p.id)}))];
 }
 
+/** Gives the focus to a part of the page that is no control. It can have it only until it goes on. */
+function enter(place: HTMLElement | null) {
+    if (!place) return;
+    place.tabIndex = -1;
+    place.addEventListener("blur",() => { place.removeAttribute("tabindex"); },{once:true});
+    place.focus({preventScroll:true});
+}
 /** One field that finds everything the user can go to. The keyboard is enough. */
 export function openCommands(all: Command[], back: Element | null) {
     document.querySelector("dialog.commands")?.remove();
@@ -68,6 +75,8 @@ export function openCommands(all: Command[], back: Element | null) {
         if (!command) return;
         dialog.close("run");
         command.run(back);
+        // Keys go to what it shows, unless that has taken them or will. A dialog keeps them.
+        if (document.activeElement === document.body && !document.querySelector("dialog[open]")) enter(document.querySelector<HTMLElement>(".content .page:not([hidden])") ?? document.querySelector<HTMLElement>(".content"));
     }
     function draw() {
         list.replaceChildren(...found.map((command,i) => h("li",{id:"command-" + i,role:"option",ariaSelected:String(i === at),onclick:() => run(command)},

@@ -1,7 +1,8 @@
 import "./panel.css";
 import type { App, Panel, Send } from "../app/contract";
 import { arrange, setText } from "../app/dom";
-import { explain } from "../app/errors";
+import { explain, type Next } from "../app/errors";
+import { nextButton } from "../app/failure";
 import { createReading } from "../app/reading";
 import { runtimes } from "../app/labels";
 import { button, iconButton, setButton } from "../ui/atoms/button";
@@ -32,7 +33,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
     let found: Page | undefined;
-    const sending = new Map<string,{text: string; at: number; failed?: string}>(), cards = new Map<string,{key: string; element: HTMLElement}>();
+    const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next}>(), cards = new Map<string,{key: string; element: HTMLElement}>();
     const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
     const older = button("이전 대화 보기",() => loadOlder(),{kind:"quiet"});
@@ -80,6 +81,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         }});
 
     const acts: Acts = {
+        next:step => nextButton(app,step),
         open:({project,session}) => app.select({project,session}),
         again:entry => say(entry.id,entry.text),
         answer:(question,answer) => act("답 보내기",async send => { await send("assistantAnswer",{question,answer}); answered(question,answer); }),
@@ -128,7 +130,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             })});
         } catch (error) {
             // It is said at the message itself.
-            if (sending.has(id)) sending.set(id,{text,at:Date.now(),failed:"보내지 못했습니다. " + (explain(error)?.text ?? "")});
+            const {text:why = "",next} = explain(error) ?? {};
+            if (sending.has(id)) sending.set(id,{text,at:Date.now(),failed:"보내지 못했습니다. " + why,...(next ? {next} : {})});
             draw();
         }
     }
@@ -171,7 +174,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         // Which CLI it is and its number are of no use here.
         const name = place && (app.sessionName?.(place.project,place.session)?.replace(numbered,"") ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [e.text.split("\n")[0].slice(0,80)] : [])[0]);
         // What is typed in a question or an offer stays while other entries come.
-        return {isLast:(isLast || entry.id === reader.value()?.status.notice) && !isAsked(entry) && entry.kind !== "offer",busy:busy && entry.kind !== "user" && !isAsked(entry),...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
+        return {isLast:(isLast || entry.id === reader.value()?.status.notice) && !isAsked(entry) && entry.kind !== "offer",busy:busy && entry.kind !== "user" && !isAsked(entry),...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed,...(sent.next ? {next:sent.next} : {})}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
     }
     /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
     function draw(toEnd = false) {
