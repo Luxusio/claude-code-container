@@ -2,8 +2,8 @@ import type {MiseConfigSetupPorts} from "../ports/mise-config.js";
 
 export function createMiseConfigSetup(ports: MiseConfigSetupPorts) {
     async function ensure(projectPath: string): Promise<undefined> {
-        const configPath = ports.configPath(projectPath, "primary");
-        if (ports.exists(configPath) || ports.exists(ports.configPath(projectPath, "alternate"))) return undefined;
+        const configPath = ports.configPath(projectPath);
+        if (!ports.canAsk() || ports.exists(configPath) || ports.hasConfig(projectPath)) return undefined;
 
         const skippedPath = ports.skipMarkerPath(projectPath);
         if (ports.exists(skippedPath)) return undefined;
@@ -15,7 +15,7 @@ export function createMiseConfigSetup(ports: MiseConfigSetupPorts) {
         const choice = await ports.chooseCreation();
         if (choice === "create") {
             // Somebody else made one while the question was open.
-            if (ports.exists(configPath)) return undefined;
+            if (ports.exists(configPath) || ports.hasConfig(projectPath)) return undefined;
             ports.report({kind: "scanning"});
             const scannedFiles = ports.scanVersionFiles(projectPath);
             ports.runToolDetection(projectPath, configPath, scannedFiles);

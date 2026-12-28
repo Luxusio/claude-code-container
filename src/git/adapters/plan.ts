@@ -1,17 +1,17 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { WorkingCopies } from "../../repository/application/working-copies.js";
 import type { FileChange, Operation, Outcome, Preview, Request, Worktree } from "../domain/model.js";
 import type { Args } from "./process.js";
 import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
+import { commandsId, temporaryPlace, trust, type Setting } from "./settings.js";
 import { maybe, read, text, write, type Trusted, type WriteOptions, type Written } from "./run.js";
 
 /** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`.
  *  What is refused has nothing to run. */
-export type Plan = {preview: Preview & {blocked: NonNullable<Preview["blocked"]>}; run?: undefined}
-    | {preview: Preview & {blocked?: undefined}; run(): Promise<Outcome>};
+export type Plan = {preview: Preview & {blocked: NonNullable<Preview["blocked"]>}; run?: undefined; /** The user has read `untrusted`. */ allow?(): void}
+    | {preview: Preview & {blocked?: undefined}; run(): Promise<Outcome>; allow?: undefined};
 export interface Surroundings {
     /** Working copies with the sessions that use them. */
     worktrees(repo: Repository): Promise<Worktree[]>;
@@ -33,6 +33,9 @@ export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Pr
 /** A plan that can only say why not. */
 export const refusal = (ids: Preview["ids"], facts: Preview["facts"], {blocked}: {blocked: NonNullable<Preview["blocked"]>}): Plan =>
     ({preview:{ids,facts,warnings:[],blocked}});
+/** What is only in the way until the user has allowed these commands or links of the repository `common`. */
+export const asking = (common: string, settings: Setting[], commands: string[], message: string, facts: Preview["facts"] = {}): Plan =>
+    ({preview:{ids:{},facts,warnings:[],blocked:{code:"untrusted",message},untrusted:{id:commandsId(settings),commands}},allow:() => trust(common,settings)});
 /** The same reason, found only when the plan was carried out. */
 export const late = ({blocked}: {blocked: NonNullable<Preview["blocked"]>}) => new ServerError(blocked.code,blocked.message);
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});
@@ -57,11 +60,20 @@ export async function must(repo: Trusted, args: Args<"change" | "note">, code: s
     if (written.code !== 0) throw refused(code,message,written);
     return written;
 }
+/** Connects a branch with the one of a remote. The branch itself is there already, so a failure is only told. */
+export async function follow(repo: Trusted, branch: string, remote: string, ref: string): Promise<string | undefined> {
+    for (const [key,value] of [["remote",remote],["merge",ref]])
+        if ((await write(repo,["config","--replace-all","branch." + branch + "." + key,value])).code !== 0)
+            return `브랜치 ${branch}을(를) 원격 브랜치와 연결하지 못했습니다. 앞섬·뒤처짐과 Pull이 보이지 않을 수 있습니다. `
+                + "다른 프로그램이 Git 설정을 바꾸고 있지 않은지 확인하고, 업스트림으로 설정해 다시 Push하세요.";
+    return undefined;
+}
+export const withNote = (outcome: Outcome, note?: string): Outcome => note ? {...outcome,note:[note,outcome.note].filter(Boolean).join(" ")} : outcome;
 export const headOf = async (repo: Repository) => await maybe(repo,["rev-parse","--verify","--quiet","HEAD"]) ?? "";
 export const unmerged = async (repo: Repository) => (await text(repo,["ls-files","-u","-z"],{limit:16 * 1024 * 1024})) !== "";
 /** Merges in memory. New objects go to a folder that is deleted afterwards. Undefined if Git cannot tell. */
 export async function merged<T>(repo: Repository, args: string[], use: (tree: string, conflicts: string[], env: NodeJS.ProcessEnv) => Promise<T>): Promise<T | undefined> {
-    const folder = await mkdtemp(join(tmpdir(),"ccc-merge-"));
+    const folder = temporaryPlace("merge");
     try {
         const env = {GIT_OBJECT_DIRECTORY:folder,GIT_ALTERNATE_OBJECT_DIRECTORIES:join(repo.commonDir,"objects")};
         const {code,out} = await read(repo,["merge-tree","--write-tree","--name-only","--no-messages","-z",...args],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env});

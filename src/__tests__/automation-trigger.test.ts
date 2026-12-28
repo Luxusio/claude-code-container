@@ -275,6 +275,12 @@ it("tells once per rule about an event that the server refused unread, and only 
     expect(texts()).toEqual([]);
 });
 
+it("needs words for a job only without a skill", () => {
+    const step = {type:"object",required:["runtime"],properties:{runtime:{type:"string"},prompt:{type:"string",title:"맡길 작업","x-ccc-command-in":"skill"},skill:{type:"object"}}};
+    const problems = (input: object) => mismatches({runtime:"claude",...input} as never,step,() => undefined);
+    for (const input of [{},{prompt:""}]) expect([problems(input),problems({...input,skill:{skill:"review"}})]).toEqual([["맡길 작업: 값이 필요합니다."],[]]);
+});
+
 it("names a wrong field as the form does", () => {
     const item = {type:"object",required:["mode"],properties:{mode:{type:"string",title:"방식"},x:{type:"string"}},additionalProperties:false};
     const step = {type:"object",required:["question"],properties:{question:{type:"string",title:"질문"},list:{type:"array",title:"저장소",items:item}}};

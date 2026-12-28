@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -41,6 +43,9 @@ func (owner *harnessOwner) Close() error {
  if mode=="close-panic" && owner.name=="upstream" { panic(raw) }
  return errors.New("ignored-close")
 }
+func (owner *harnessOwner) SetLinger(seconds int) error {
+ events=append(events,fmt.Sprintf("linger:%s:%d",owner.name,seconds)); return errors.New("ignored-linger")
+}
 func getOriginalDstPort(client *harnessOwner) (uint16,error) {
  events=append(events,"metadata")
  if mode=="metadata-panic" { panic(raw) }
@@ -69,10 +74,10 @@ func main() {
 }
 `
 
-// What handleConn did before its rules moved to application.go, in the order of its effects.
+// What handleConn does, in the order of its effects.
 const expectedEffects = `local|metadata,dial:127.0.0.1:123,relay,close:upstream,close:client|none
 fallback|metadata,dial:127.0.0.1:123,dial:host.docker.internal:123,relay,close:upstream,close:client|none
-both-fail|metadata,dial:127.0.0.1:123,dial:host.docker.internal:123,close:client|none
+both-fail|metadata,dial:127.0.0.1:123,dial:host.docker.internal:123,linger:client:0,close:client|none
 metadata-error|metadata,close:client|none
 zero|metadata,close:client|none
 relay-panic|metadata,dial:127.0.0.1:123,relay,close:upstream,close:client|raw
@@ -87,7 +92,7 @@ func TestHandleConnEffects(t *testing.T) {
 	directory := t.TempDir()
 	read := func(name string) []byte { bytes, err := os.ReadFile(name); if err != nil { t.Fatal(err) }; return bytes }
 	write := func(name string, bytes []byte) { if err := os.WriteFile(filepath.Join(directory,name),bytes,0600); err != nil { t.Fatal(err) } }
-	body := handleBody(t,string(read("main.go")))
+	source := string(read("main.go")); body := nativeBody(t,source,"resetOnClose")+"\n"+handleBody(t,source)
 	body = strings.ReplaceAll(body,"*net.TCPConn","*harnessOwner")
 	body = strings.ReplaceAll(body,"net.Conn","harnessUpstream")
 	write("main.go",[]byte(handleEffectsHarness+"\n"+body+"\n"))
@@ -122,6 +127,15 @@ func TestNativeTryConnectAllocatedLoopback(t *testing.T) {
 	refused, err := tryConnect("127.0.0.1", port)
 	if err == nil { refused.Close(); t.Fatal("closed allocated port unexpectedly connected") }
 	if connectTimeout != 3*time.Second { t.Fatalf("dial timeout changed: %v", connectTimeout) }
+}
+func TestNativeRefusalResetsClient(t *testing.T) {
+	client, inbound := tcpPair(t)
+	routeProxyConnection(inbound, proxyRoutingPorts[*net.TCPConn, net.Conn]{
+		originalDestinationPort: func(*net.TCPConn) (uint16, error) { return 123, nil },
+		connect: func(string, uint16) (net.Conn, error) { return nil, syscall.ECONNREFUSED },
+		refuse: resetOnClose,
+	})
+	if _, err := client.Read(make([]byte, 1)); !errors.Is(err, syscall.ECONNRESET) { t.Fatalf("client saw %v instead of a reset", err) }
 }
 func TestNativeRelayBothDirectionsAndHalfClose(t *testing.T) {
 	left, inbound := tcpPair(t); outbound, right := tcpPair(t)

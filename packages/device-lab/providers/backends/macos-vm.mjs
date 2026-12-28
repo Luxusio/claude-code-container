@@ -1,3 +1,5 @@
+import { macosTartSizeArguments } from "../domain/macos-vm-size.mjs";
+import { BOOT_MAXIMUM_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { macosImageProviderRefusal } from "../domain/macos-image-snapshots.mjs";
@@ -7,7 +9,7 @@ import { readPhysicalLeases as observationPhysicalLeases } from "../state/physic
 import { observationMacosHelper } from "../domain/device-observation.mjs";
 import { materializeMacosObservationPlan, observationMacosStartArgs } from "../adapters/macos-observation-plan.mjs";
 import { createMacosVmLifecycleApplication, waitForMacosGuestHelperReadiness } from "../application/lifecycle/macos-vm-lifecycle.mjs";
-import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshTargetRefusal } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
 import { reached, tartListArguments, tartMachineState } from "../domain/lifecycle/machine-state.mjs";
 import { MACOS_WINDOW_JXA } from "./macos-window-focus.mjs";
 import { createDesktopControlTransfer } from "../application/desktop-control-transfer.mjs";
@@ -21,6 +23,7 @@ import { fail, jsonResult, textResult } from "../responses.mjs";
 import { readScreenshotFile } from "../screenshot-file.mjs";
 import { claimMacosDevice, findMacosDevice, readMacosDevices, transitionMacosDevice, updateMacosDevice } from "../state/macos-state.mjs";
 import { withOwnerDeviceOperation, withOwnerDeviceOperations } from "../state/device-store.mjs";
+import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
 import { inspectRecordedRuntime } from "../adapters/recorded-runtime.mjs";
@@ -72,6 +75,7 @@ const PROVIDERS = [
 
 const MACOS_PROVIDER_TIMEOUTS = {
     clone: 600000,
+    resize: 60000,
     delete: 60000,
     stop: 60000,
     ip: 10000,
@@ -101,7 +105,14 @@ const macosVmNativeLifecycle = createMacosVmLifecycleApplication({
         const result = tartProviderPlan(device,name);
         return result.error ? {error:{kind:'native',evidence:result.error}} : {plan:macosNativePlan(result.plan)};
     },
-    cloneInstance: (plan,source,target) => macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,['clone',source,target],'clone')),
+    cloneInstance: (plan,source,target) => {
+        noteDeviceCreation(() => {
+            const before = macosInstanceState(plan, target);
+            return before === "absent" || before === "unknown" ? { name: target, nameWasFree: before === "absent" } : null;
+        });
+        return macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,['clone',source,target],'clone'));
+    },
+    resizeInstance: (plan,instance,size) => macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,macosTartSizeArguments(instance,size),'resize')),
     deleteInstance: macosDeleteInstance,
     stopInstance: macosStopInstance,
     instanceState: plan => macosInstanceState(plan, plan.providerInstance),
@@ -480,7 +491,7 @@ function sshBaseArgs(device) {
     if (device.ssh?.port) args.push("-p", String(device.ssh.port));
     if (device.ssh?.password) args.push("-o", "BatchMode=no", "-o", "PubkeyAuthentication=no");
     else args.push("-o", "BatchMode=yes");
-    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device));
+    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device), "--");
     return args;
 }
 
@@ -642,7 +653,7 @@ function scpBaseArgs(device) {
     if (device.ssh?.port) args.push("-P", String(device.ssh.port));
     if (device.ssh?.password) args.push("-o", "BatchMode=no", "-o", "PubkeyAuthentication=no");
     else args.push("-o", "BatchMode=yes");
-    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device));
+    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device), "--");
     return args;
 }
 
@@ -855,6 +866,18 @@ function provisionMacosGuestHelper(device, { deadlineAt, startBudget } = {}) {
             },
         };
     }
+    const targetRefusal = macosSshTargetRefusal(device.ssh);
+    if (targetRefusal) {
+        return {
+            ok: false,
+            error: targetRefusal,
+            provisioning: {
+                status: "failed",
+                detail: targetRefusal,
+                updatedAt: new Date().toISOString(),
+            },
+        };
+    }
     const keyPolicy = validateMacosSshKeyPath(device.ssh?.keyPath);
     if (!keyPolicy.ok) {
         return {
@@ -978,7 +1001,7 @@ function macosSshAuthenticationFailed(diagnostic) {
  * @returns {Promise<{ok:boolean,skipped:boolean,helper:Record<string,unknown>,error?:string,execution?:{status:number|null,signal?:string|null,timedOut?:boolean}}>} */
 export async function prepareMacosGuestHelper(device, allowanceMs, waitForReady = true, options = {}) {
     const startedAt = performance.now();
-    const duration = Number.isFinite(allowanceMs) && allowanceMs > 0 ? Math.min(600000, allowanceMs) : 0;
+    const duration = Number.isFinite(allowanceMs) && allowanceMs > 0 ? Math.min(BOOT_MAXIMUM_MS, allowanceMs) : 0;
     const inheritedDeadline = options.deadlineNs === undefined ? null
         : typeof options.deadlineNs === "string" && /^[0-9]{1,24}$/.test(options.deadlineNs) ? BigInt(options.deadlineNs) : 0n;
     const budget = { remainingMs: () => Math.max(0, Math.min(
@@ -1075,6 +1098,8 @@ function sshBridge(device, toolName) {
     if (device.ssh?.user && !device.ssh.host && device.status === "running") findMacosAddress(device);
     const target = sshTarget(device);
     if (!target) return { error: helperRequiredResult(device, toolName) };
+    const targetRefusal = macosSshTargetRefusal(device.ssh);
+    if (targetRefusal) return { error: textResult(false, targetRefusal) };
     const keyPolicy = validateMacosSshKeyPath(device.ssh?.keyPath);
     if (!keyPolicy.ok) return { error: textResult(false, keyPolicy.message) };
     if (device.ssh?.keyPath && keyPolicy.path !== device.ssh.keyPath) {
@@ -1383,6 +1408,13 @@ async function handleMacosToolUnlocked(name, args, admittedDeviceId) {
     }
 }
 
+function removeUnfinishedVm({ made }) {
+    const plan = macosNativePlan(macosProviderPlan({ provider: "tart", providerInstance: made.name }));
+    const found = macosInstanceState(plan, made.name);
+    return found === "absent" || found === "stopped" && made.nameWasFree
+        && made.name.startsWith(`ccc-${ownerId()}-`) && macosDeleteInstance(plan, made.name).ok;
+}
+
 export async function handleMacosTool(name, args) {
     if (!requiresOwnerDeviceOperation("macos", name) && !["device_status", "device_record_video_status"].includes(name)) return handleMacosToolUnlocked(name, args);
     const createsDevice = ["device_create", "device_base_image_create", "device_base_image_clone"].includes(name);
@@ -1392,11 +1424,13 @@ export async function handleMacosTool(name, args) {
     const admittedDeviceId = createsDevice ? macosDeviceId() : undefined;
     const deviceId = admittedDeviceId ?? (typeof args?.deviceId === "string" ? args.deviceId : null);
     if (!deviceId) return handleMacosToolUnlocked(name, args);
+    const handled = () => handleMacosToolUnlocked(name, args, admittedDeviceId);
+    const operate = () => createsDevice ? withDeviceCreation("macos", deviceId, removeUnfinishedVm, handled) : handled();
     try {
         if (name === "device_base_image_clone" && typeof args?.sourceDeviceId === "string") {
-            return await withOwnerDeviceOperations("macos", [deviceId, args.sourceDeviceId], () => handleMacosToolUnlocked(name, args, admittedDeviceId));
+            return await withOwnerDeviceOperations("macos", [deviceId, args.sourceDeviceId], operate);
         }
-        return await withOwnerDeviceOperation("macos", deviceId, () => handleMacosToolUnlocked(name, args, admittedDeviceId));
+        return await withOwnerDeviceOperation("macos", deviceId, operate);
     } catch (error) {
         if (error?.code !== "shared-mutation-lock-timeout") throw error;
         return textResult(false, `macOS VM device operation lock failed: ${error instanceof Error ? error.message : String(error)}`);

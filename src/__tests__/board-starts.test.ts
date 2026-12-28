@@ -173,7 +173,7 @@ it("lets another automation begin after the work of the user is over, but not wi
     // Beside the work of the user nothing begins, and the same event is no news later.
     expect(await comes("early")).toBe(false);
     ended.add("run1");
-    for (const [rule,there] of [["early",false],["a",false],["old",true],["old",false]] as const) expect(await comes(rule,there),rule).toBe(false);
+    for (const [rule,there] of [["early",false],["a",false],["old",true],["old",false]] as const) expect(await comes(rule,there,"e",0),rule).toBe(false);
     expect(own).not.toHaveBeenCalled();
     expect(await comes("new")).toBe(true);
     expect(await row()).toMatchObject({run:"auto-new"});
@@ -202,14 +202,17 @@ it("begins for each event of an automation, and never twice for the same one", a
 });
 
 it("begins after the user's work with the same automation what is new or what they agreed to", async () => {
-    for (const since of [0,1e9]) {
+    // A trigger of an installed plugin never tells when it has looked. Its event may be new, and nothing is left out without a word.
+    for (const since of [0,1e9,undefined]) {
         startStore().update(all => { all.length = 0; });
         const {starts,own,comes,ended} = alone();
         await starts.begin("i","a",{});
         ended.add("run1");
-        // Without a later look nobody can tell whether the user pressed the button because of this very event.
-        expect(await comes("a",false,"1",since)).toBe(since > 0);
-        expect(own).toHaveBeenCalledTimes(since ? 1 : 0);
+        // Found by the first look after the press: nobody can tell whether the user pressed the button because of this very event.
+        expect(await comes("a",false,"1",since)).toBe(since !== 0);
+        expect(own).toHaveBeenCalledTimes(since === 0 ? 0 : 1);
+        // The same event does not come back as news.
+        expect(await comes("a",false,"1",since)).toBe(false);
     }
 });
 

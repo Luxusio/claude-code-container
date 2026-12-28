@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { UsageRow } from "../../server/presentation/services.js";
-import { buildGraph, type GraphCheckout, type GraphSession, type Query } from "../domain/index.js";
+import { buildGraph, type GraphCheckout, type GraphSession, type Query, type Unread } from "../domain/index.js";
 
 export interface QueryRequest { query: Query; project?: string; limit: number }
 const usageAge = 60000, summaryAge = 3000, together = 6;
@@ -21,13 +21,13 @@ export function dashboardQueries(context: FeatureContext) {
         for (const key of [...summaries.keys()]) if (!project || key.startsWith(project + "/")) summaries.delete(key);
     });
 
-    /** `unread` names the projects whose sessions could not be read. They hide nothing of the others. */
+    /** `unread`: the projects whose sessions could not be read. They hide nothing of the others. */
     async function all(project?: string) {
         const wanted = chosen(project);
         const answers = await Promise.allSettled(wanted.map(async p => (await sessions.list(p.id)).sessions.map(s => ({project:p,session:s}))));
         const failures = answers.filter(a => a.status === "rejected");
         if (failures.length && failures.length === answers.length) throw failures[0].reason;
-        const unread = wanted.filter((_p,i) => answers[i].status === "rejected").map(p => p.name);
+        const unread = wanted.filter((_p,i) => answers[i].status === "rejected").map((p): Unread => ({id:p.id,...(p.loose ? {} : {name:p.name})}));
         return {found:answers.flatMap(a => a.status === "fulfilled" ? a.value : []),told:unread.length ? {unread} : {}};
     }
     async function rows(project?: string) {

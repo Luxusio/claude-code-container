@@ -31,13 +31,13 @@ sandbox(async t => {
     git("config","core.fsmonitor",trap("fsmonitor"));
     git("config","http.proxy","http://me:HIDDEN-LOGIN@127.0.0.1:9"); git("config","http.sslVerify","false");
     put(join(root,"notes.md"),"2\n");
-    await panel.getByRole("button",{name:"설정 보기…"}).click();
+    await panel.getByRole("button",{name:"내용 보기…"}).click();
     const asked = await dialog.textContent();
     assert(asked.includes("gpg.program = " + gpg) && asked.includes("lib: filter.evil.clean = " + inner),asked);
     assert(asked.includes("http.proxy = http://•••@127.0.0.1:9") && asked.includes("http.sslverify = false") && !asked.includes("HIDDEN-LOGIN"),asked);
     await shot("trust");
     await dialog.getByRole("button",{name:"허용",exact:true}).click();
-    await panel.getByRole("button",{name:"설정 보기…"}).waitFor({state:"detached"});
+    await panel.getByRole("button",{name:"내용 보기…"}).waitFor({state:"detached"});
     const row = panel.locator(".git-work .git-row",{hasText:"notes.md"});
     await row.hover(); await row.getByRole("button",{name:"스테이징"}).click();
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();

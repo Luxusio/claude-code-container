@@ -68,7 +68,7 @@ export const createThreadFeature: FeatureFactory = context => {
             const project = home(own);
             if (hasMain(project)) registerThreadTools(server,threads,project,session,{main:threads.isMain(project,session),asked:id => registry(own)?.askedByUser(id) ?? false,kept:path => family(project,known()).flatMap(id => keptFile(id,path)?.path ?? [])[0]});
         },
-        briefing:(project,session,first) => threads.briefing(home(project),session,first),
+        briefing:(project,session,first,fits) => threads.briefing(home(project),session,first,fits),
         wakes:(project,session,waiting) => threads.wakes(home(project),session,waiting),
     };
     const hasMain = (project: string) => store(project).read().main !== undefined;
@@ -158,12 +158,27 @@ export const createThreadFeature: FeatureFactory = context => {
     }
     /** When a main session was opened here, and what each request led to. A repeated request says nothing twice. */
     const opened = new Map<string,number>(), done = new Map<string,Promise<{session: string; project: string}>>(), turns = new Map<string,Promise<unknown>>();
+    /** The session that a request has opened already, perhaps for a server that ended before it could answer. Its first words went with it. */
+    async function openedBy(project: string, requestId: string) {
+        for (const id of family(project,known())) for (const s of (await sessions.list(id)).sessions)
+            if ("requestId" in s && s.requestId === requestId) return {session:s as ListedSession,project:id};
+        return undefined;
+    }
     /** One after the other: the second message must not open a second main session. */
     function say(project: string, thread: string | undefined, tool: "claude" | "codex", text: string, requestId: string, here = false) {
         const known = done.get(requestId);
         if (known) return known;
         const place = project + " " + (thread ?? "");
         const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(async () => {
+            const made = await openedBy(project,requestId);
+            if (made) {
+                const {session} = made;
+                if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,tool);
+                // Longer words did not fit into its command line. Under the same number the session takes them once.
+                const words = await handover(project,placeOf(made.project,{session}),text);
+                if (session.state === "running" && !fitsCommand(words)) { opened.set(session.id,Date.now()); await enter(made.project,session.id,words,requestId); }
+                return {session:session.id,project:made.project};
+            }
             if (thread !== undefined) return inThread(project,thread,text,requestId);
             const earlier = await threads.earlier(project);
             if (earlier?.session && earlier.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
@@ -193,13 +208,19 @@ export const createThreadFeature: FeatureFactory = context => {
                 return {...talk,...(shown.length ? {shown} : {})};
             }),
             threadFinish:action(z.strictObject({project,thread,done:z.boolean()}),({project,thread,done}) => threads.finish(project,thread,done)),
-            /** Nothing begins by itself until the user writes to the main session, or takes it back. */
+            /** Nothing begins by itself until the user allows it again. */
             threadStop:action(z.strictObject({project,stopped:z.boolean()}),({project,stopped}) => { threads.stop(project,stopped); }),
             threadLimit:action(z.strictObject({project,most:z.int().min(together.least).max(together.most)}),({project,most}) => { threads.allow(project,most); }),
             threadForget:action(z.strictObject({project,decision:z.string().max(200)}),({project,decision}) => { threads.drop(project,decision); }),
         },
         start() {
-            stop = events.subscribe(e => { if (e.project && facts.has(e.type) && has(home(e.project))) threads.notice(home(e.project)); });
+            stop = events.subscribe(e => {
+                if (!e.project || !facts.has(e.type) && e.type !== "message.changed") return;
+                const at = home(e.project);
+                if (has(at) && (facts.has(e.type) || threads.awaits(at))) threads.notice(at);
+            });
+            // What the last server wanted to look at later is only in the notes.
+            for (const id of new Set(projects.list().map(p => home(p.id)))) if (has(id)) threads.notice(id);
         },
         stop() { stop?.(); },
     };

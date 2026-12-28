@@ -51,9 +51,9 @@ import {setTimeout as delay} from "node:timers/promises";
 import {acquireHostSessionOwnership,cleanupSession,confirmSessionOwnership,setSessionCleanupEnabled} from ${JSON.stringify(import.meta.resolve("../session.ts"))};
 import {inspectSessionContainerOwnership} from ${JSON.stringify(import.meta.resolve("../docker.ts"))};
 import {getProjectId} from ${JSON.stringify(import.meta.resolve("../utils.ts"))};
-const [name,tool]=process.argv.slice(2),root=${JSON.stringify(root)};
-await acquireHostSessionOwnership({projectId:getProjectId(root),projectPath:root,toolName:tool},r=>({...inspectSessionContainerOwnership(r.projectPath,r.profile),runtime:"docker"}));
-setSessionCleanupEnabled(true); await confirmSessionOwnership();
+const [name,tool,unnamed]=process.argv.slice(2),root=${JSON.stringify(root)};
+await acquireHostSessionOwnership({projectId:getProjectId(root),projectPath:root,toolName:tool},r=>({...inspectSessionContainerOwnership(r.projectPath,r.profile),runtime:"docker",...(unnamed?{containerId:null}:{})}));
+if(!unnamed){ setSessionCleanupEnabled(true); await confirmSessionOwnership(); }
 writeFileSync(${JSON.stringify(home + "/")}+name+"-ready","");
 while(!existsSync(${JSON.stringify(home + "/")}+name+"-end")) await delay(50);
 try{cleanupSession();}catch(error){console.error(error.message);process.exit(1);}
@@ -81,9 +81,9 @@ function run(command: string, args: string[]) {
     children.push(child);
     return {pid:child.pid!,text:() => text,end:() => child.kill(),ended:() => new Promise<{code: number | null; text: string}>(done => { if (child.exitCode !== null) done({code:child.exitCode,text}); else child.once("close",code => done({code,text})); })};
 }
-/** One `ccc` command. `end` is what its CLI does when the user leaves it. */
-async function session(name: string, tool: string) {
-    const child = run(process.execPath,[join(home,"session.mts"),name,tool]);
+/** One `ccc` command. `unnamed`: it still prepares and has named no container. `end` is what its CLI does when the user leaves it. */
+async function session(name: string, tool: string, unnamed = false) {
+    const child = run(process.execPath,[join(home,"session.mts"),name,tool,...(unnamed ? ["unnamed"] : [])]);
     await until(() => expect(existsSync(join(home,name + "-ready"))).toBe(true)).catch(() => { throw new Error("Not started: " + child.text()); });
     return {pid:child.pid,end() { writeFileSync(join(home,name + "-end"),""); return child.ended(); }};
 }
@@ -162,4 +162,35 @@ it.skipIf(process.platform === "win32")("leaves no process behind for a shell in
     shell.end();
     expect(stops()).toBe(0);
     await keeper.end();
+});
+
+it.skipIf(process.platform === "win32")("ends at once beside a session that has named no container yet, which then stops it",async () => {
+    const preparing = await session("preparing","claude",true), terminal = await session("terminal","command"), since = Date.now();
+    expect(await terminal.end()).toEqual({code:0,text:""});
+    expect(Date.now() - since).toBeLessThan(6000);
+    expect(stops()).toBe(0);
+    expect(await preparing.end()).toEqual({code:0,text:""});
+    expect(stops()).toBe(1);
+});
+
+it.skipIf(process.platform === "win32")("stops the container when two sessions that started together end together",async () => {
+    const [preparing,terminal] = await Promise.all([session("preparing","claude",true),session("terminal","command")]);
+    expect(await Promise.all([preparing.end(),terminal.end()])).toEqual([{code:0,text:""},{code:0,text:""}]);
+    expect(stops()).toBe(1);
+    expect(locks()).toHaveLength(0);
+});
+
+it.skipIf(process.platform === "win32")("stops the container that a killed session was to stop, after the last session",async () => {
+    const terminal = await session("terminal","command"), [name] = locks(), file = join(home,".ccc/run/locks",name);
+    const {guardian} = createNativeSessionClaimObservationStore().read(captureNativeSessionOwnership(file),{prefix:getProjectId(root)})!.observation;
+    const preparing = await session("preparing","claude",true);
+    // Whoever comes next removes the record before the guardian gets to it.
+    process.kill(guardian.pid,"SIGSTOP");
+    try {
+        process.kill(terminal.pid,"SIGKILL");
+        await until(() => expect(children[0].signalCode).toBe("SIGKILL"));
+        expect(await preparing.end()).toEqual({code:0,text:""});
+        expect(locks()).toHaveLength(0);
+        expect(stops()).toBe(1);
+    } finally { process.kill(guardian.pid,"SIGCONT"); }
 });

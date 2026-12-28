@@ -30,6 +30,8 @@ export type Incoming = Pick<Notice, "key" | "kind" | "project" | "session" | "ti
 export interface Answer { notice: string; id: string; choice?: string; text?: string }
 
 export const maximumOpen = 1000;
+/** The longest answer that a session takes. */
+export const maximumAnswer = 8192;
 const keptFinished = 300, keptUnread = 700, keptOfOrigin = 20, finishedOfOrigin = 100;
 const approval: Choice[] = [{id:"approve",label:"승인"},{id:"reject",label:"거절"}];
 

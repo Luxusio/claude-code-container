@@ -1,3 +1,4 @@
+import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { IOS_APPIUM_SESSION_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { performIosControl, createIosSimulatorNative } from "../adapters/ios-control-transfer.mjs";
@@ -26,6 +27,8 @@ import { fail, jsonResult, textResult, truncateDiagnosticText } from "../respons
 import { screenshotFileResult } from "../screenshot-file.mjs";
 import { claimIosDevice, findIosDevice, readIosDevices, transitionIosDevice, updateIosDevice } from "../state/ios-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
+import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
+import { simulatorOfCreation } from "../domain/lifecycle/unfinished-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
 import { inspectRecordedRuntime, processIsAlive, terminateRecordedRuntime, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
@@ -67,8 +70,8 @@ function presentRecordingOutcome(outcome) {
 }
 
 
-const IOS_APPIUM_HTTP_TIMEOUT_MS = 5000;
-export const IOS_APPIUM_HTTP_MAX_TIMEOUT_MS = 300000;
+/** Whether a server or a session answers at all. */
+const IOS_APPIUM_STATUS_TIMEOUT_MS = 5000;
 export const IOS_APPIUM_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024;
 const IOS_APPIUM_ERROR_TEXT_LIMIT_BYTES = 32 * 1024;
 
@@ -166,13 +169,6 @@ function iosAppiumHttpError(status, text) {
     return new Error(`${prefix}${boundedIosAppiumErrorText(text, remaining)}`);
 }
 
-export function normalizeIosAppiumHttpTimeoutMs(timeoutMs) {
-    const requestedTimeoutMs = Number(timeoutMs);
-    return Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
-        ? Math.min(IOS_APPIUM_HTTP_MAX_TIMEOUT_MS, requestedTimeoutMs)
-        : IOS_APPIUM_HTTP_TIMEOUT_MS;
-}
-
 async function readBoundedIosAppiumResponse(response) {
     const declaredLength = response.headers.get("content-length");
     if (declaredLength !== null && /^\d+$/.test(declaredLength) && BigInt(declaredLength) > BigInt(IOS_APPIUM_RESPONSE_LIMIT_BYTES)) {
@@ -202,8 +198,8 @@ async function readBoundedIosAppiumResponse(response) {
 }
 
 export async function fetchIosAppiumJson(url, options = {}) {
-    const { timeoutMs = IOS_APPIUM_HTTP_TIMEOUT_MS, ...requestOptions } = options;
-    const boundedTimeoutMs = normalizeIosAppiumHttpTimeoutMs(timeoutMs);
+    const { timeoutMs, ...requestOptions } = options;
+    const boundedTimeoutMs = operationLimitMs(timeoutMs);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), boundedTimeoutMs);
     try {
@@ -247,7 +243,8 @@ export async function performIosAppiumEffect(effect) {
         platformName: "iOS", "appium:automationName": "XCUITest", "appium:deviceName": effect.deviceName,
         "appium:udid": effect.target, ...(effect.physical ? { "appium:realDevice": true } : {}),
     } } }), timeoutMs: IOS_APPIUM_SESSION_TIMEOUT_MS } : effect.kind === "active-app" ? { method: "POST", body: JSON.stringify({ script: "mobile: activeAppInfo", args: [] }), timeoutMs: effect.timeoutMs }
-        : { method: effect.kind === "delete-session" ? "DELETE" : "GET", ...("timeoutMs" in effect ? { timeoutMs: effect.timeoutMs } : {}) };
+        : { method: effect.kind === "delete-session" ? "DELETE" : "GET", timeoutMs: "timeoutMs" in effect && effect.timeoutMs !== undefined ? effect.timeoutMs
+            : effect.kind === "server-status" || effect.kind === "session-status" ? IOS_APPIUM_STATUS_TIMEOUT_MS : undefined };
     const response = await fetchIosAppiumJson(url, options);
     const value = response?.value ?? response;
     const result = effect.kind === "create-session" ? { sessionId: typeof value?.sessionId === "string" && value.sessionId ? value.sessionId : typeof response?.sessionId === "string" && response.sessionId ? response.sessionId : null }
@@ -385,6 +382,27 @@ function reconcileIosDevice(device, discovery = iosDiscovery(), inventory) { ret
 
 export function listIosDevices({ identityOnly = false } = {}) { return deviceObservation.owned({identityOnly}); }
 
+const iosSimulatorNative = createIosSimulatorNative({run, runWithTimeout, simctlJson});
+
+function createNotedSimulator(xcrun, name, deviceType, runtime) {
+    noteDeviceCreation(() => {
+        const listed = iosSimulatorNative.inventory(xcrun);
+        if (listed.kind === "failed") return { name, nameWasFree: false };
+        const before = listed.devices.filter(simulator => simulator.name === name).map(simulator => String(simulator.udid));
+        return { name, nameWasFree: before.length === 0, before };
+    });
+    return iosSimulatorNative.createSimulator(xcrun, name, deviceType, runtime);
+}
+
+function removeUnfinishedSimulator(note, records) {
+    const { xcrun } = iosDiscovery();
+    const listed = iosSimulatorNative.inventory(xcrun);
+    if (listed.kind === "failed" || !isOwnedSimulatorName(note.made.name)) return false;
+    const found = simulatorOfCreation(note, listed.devices, records);
+    return found.kind === "absent"
+        || found.kind === "made" && iosSimulatorNative.simulatorOperation(xcrun, "delete", found.udid).kind === "succeeded";
+}
+
 const iosSimulatorLifecycle = createIosSimulatorLifecycle({
     iosDeviceId: (...args) => iosDeviceId(...args),
     readIosDevices: (...args) => readIosDevices(...args),
@@ -393,7 +411,8 @@ const iosSimulatorLifecycle = createIosSimulatorLifecycle({
     slug: (...args) => slug(...args),
     isOwnedSimulatorName: (...args) => isOwnedSimulatorName(...args),
     iosDiscovery: (...args) => iosDiscovery(...args),
-    ...createIosSimulatorNative({run, runWithTimeout, simctlJson}),
+    ...iosSimulatorNative,
+    createSimulator: createNotedSimulator,
     ownerId: (...args) => ownerId(...args),
     appiumPortForIosDevice: (...args) => appiumPortForIosDevice(...args),
     claimIosDevice: (...args) => claimIosDevice(...args),
@@ -507,7 +526,9 @@ export async function handleIosTool(name, args) {
     if (!deviceId) return handleIosToolUnlocked(name, args);
     if (!createsDevice && !findIosDevice(deviceId)) return handleIosToolUnlocked(name, args);
     try {
-        return await withOwnerDeviceOperation("ios", deviceId, () => handleIosToolUnlocked(name, args));
+        const operate = () => handleIosToolUnlocked(name, args);
+        return await withOwnerDeviceOperation("ios", deviceId, () => createsDevice
+            ? withDeviceCreation("ios", deviceId, removeUnfinishedSimulator, operate) : operate());
     } catch (error) {
         if (error?.code !== "shared-mutation-lock-timeout") throw error;
         return textResult(false, `iOS Simulator device operation lock failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -662,7 +683,7 @@ function createAppManagement() {
                 : effect.kind === "uninstall" ? ["simctl", "uninstall", target, effect.bundleId]
                 : effect.kind === "permission" ? ["simctl", "privacy", target, effect.action, effect.service, effect.bundleId]
                 : ["simctl", "openurl", target, effect.url];
-            const command = effect.kind === "install" ? runWithTimeout(xcrun, args, 300000) : run(xcrun, args);
+            const command = effect.kind === "install" ? runWithTimeout(xcrun, args, TRANSFER_USUAL_MS) : run(xcrun, args);
             return { kind: command.status === 0 ? "succeeded" : "failed", command };
         },
         resolveAppContainer: (target, bundleId, type) => {

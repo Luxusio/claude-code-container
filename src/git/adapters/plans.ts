@@ -14,7 +14,9 @@ import { addedWorktree, addWorktree, changeWorktree } from "./worktrees.js";
 const signs = new Set<Request["kind"]>(["merge","rebase","cherry-pick","revert","stash","continue"]);
 export async function planFor(context: Context, request: Request): Promise<Plan> {
     const plan = await planOf(context,request);
-    if (plan.preview.blocked || !signs.has(request.kind) || plan.preview.facts.fastForward || await authorOf(context.repo)) return plan;
+    // Such a merge is possible without a commit, but the user wants one.
+    const needsNone = plan.preview.facts.fastForward && !(request.kind === "merge" && request.mode === "no-ff");
+    if (plan.preview.blocked || !signs.has(request.kind) || needsNone || await authorOf(context.repo)) return plan;
     return {preview:{...plan.preview,...noAuthor}};
 }
 async function planOf(context: Context, request: Request): Promise<Plan> {

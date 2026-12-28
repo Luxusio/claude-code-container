@@ -260,13 +260,14 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog .ui-notice").getByText(/1월 2일/).waitFor();
     assert.deepEqual([asked.account,asked.profile,asked.environment],[connected.id,"work","docker"]);
     // Really asked: there is no container, so nothing is started for an agent either.
+    // The dialog looks at the container again after every refusal. For it the container stays, so that the start itself has to notice.
     delete answers.sessionStart;
-    delete answers.environmentReady;
     const before = (await sessions("two")).length;
     await l("dialog button[type=submit]").click();
     await l("dialog .ui-notice").getByText(/컨테이너가 실행 중이 아닙니다/).waitFor();
     assert.equal((await sessions("two")).length,before);
     assert.match(t.content("docker.log"),/inspect/);
+    delete answers.environmentReady;
     assert.doesNotMatch(t.content("docker.log"),/\b(pull|run|create|start|rm|stop|build)\b/);
 
     // The shell runs, but its protection failed: the same request again, no second shell.
@@ -381,4 +382,5 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.doesNotMatch(await other.title(),/STRANGER/);
     await other.close();
     console.log("PASS changed program files are refused, a damaged address opens the Inbox");
-});
+// Otherwise it would be used in the place of the stand-in, which has no engine.
+},{without:["podman"]});

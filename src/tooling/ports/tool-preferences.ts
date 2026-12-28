@@ -5,5 +5,6 @@ export interface ToolPreferencePorts {
     readSavedDefaultTool(): unknown;
     saveDefaultTool(toolName: string): void;
     findTool(name: string): ToolDefinition | undefined;
+    toolNames(): string[];
     getDefaultTool(): ToolDefinition;
 }

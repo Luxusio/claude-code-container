@@ -43,6 +43,7 @@ export function createIosAppManagement(ports) {
         if (!device) return undefined;
         if ((stop || uninstall) && !args.bundleId) return { kind: "text", message: `iOS Simulator ${name} requires bundleId` };
         if (name === "mobile_clear_app_data" && !args.bundleId) return { kind: "text", message: "iOS Simulator mobile_clear_app_data requires bundleId" };
+        if (reset && args.containerType && args.containerType !== "data") return { kind: "text", message: `iOS Simulator ${name} clears only the data container of an app; containerType must be data` };
         if (permission && (!args.bundleId || !args.service)) return { kind: "text", message: `iOS Simulator ${name} requires bundleId and service` };
         const discovery = ports.discovery();
         if (!discovery.available) return { kind: "text", message: `iOS Simulator backend missing prerequisites: ${discovery.missing.join(", ")}` };
@@ -50,7 +51,7 @@ export function createIosAppManagement(ports) {
         const owned = ports.ownedTarget(device);
         if (!owned.ok) return { kind: "text", message: owned.message };
         if (reset && args.bundleId) {
-            const type = args.containerType || "data";
+            const type = "data";
             const container = ports.resolveAppContainer(owned.target, args.bundleId, type);
             if (!container.ok) return { kind: "command-failure", command: container.command };
             const contained = ports.containAppContainer(container.containerRoot);

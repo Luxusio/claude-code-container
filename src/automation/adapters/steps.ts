@@ -157,7 +157,8 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         return known.state === "running" ? {wait:{reason:"event",cause:"job",key:"session.ended:" + session,question:"앞 블록의 세션이 아직 열려 있습니다. 세션을 끝내면 같은 대화에서 이어서 진행합니다."}} : {continues:session};
     }
     const checked = (value: unknown) => {
-        const input = value as Job;
+        const input = {...value as Job,prompt:(value as Partial<Job>).prompt ?? ""};
+        if (!input.skill && !input.prompt.trim()) throw new ServerError("invalid","맡길 작업: 값이 필요합니다.");
         if (input.skill && !hasChannel(input.runtime)) throw new ServerError("invalid","Antigravity에는 스킬을 전달하지 않습니다. Claude나 Codex를 고르세요.");
         if (input.environment === "local" && (input.profile || input.account))
             throw new ServerError("invalid","프로필과 계정은 Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 이 컴퓨터에서 실행하면 이 컴퓨터의 로그인을 씁니다.");
@@ -202,9 +203,9 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     }
     const delegate: OwnStep = {
         id:"session.delegate",title:"에이전트에게 작업 맡기기",effect:"write",
-        input:{type:"object",description:"세션을 열어 작업 하나를 맡기고, 에이전트가 알린 결과를 다음 단계로 넘깁니다. 도중에 그 세션을 열어 보고 직접 이어서 지시할 수 있습니다. 결과를 기다리지 않으려면 '터미널 세션 열기'를 쓰세요. Antigravity는 터미널 없이 실행하고 답변만 돌려줍니다.",additionalProperties:false,required:["runtime","environment","prompt"],properties:{
+        input:{type:"object",description:"세션을 열어 작업 하나를 맡기고, 에이전트가 알린 결과를 다음 단계로 넘깁니다. 도중에 그 세션을 열어 보고 직접 이어서 지시할 수 있습니다. 결과를 기다리지 않으려면 '터미널 세션 열기'를 쓰세요. Antigravity는 터미널 없이 실행하고 답변만 돌려줍니다.",additionalProperties:false,required:["runtime","environment"],properties:{
             runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity"]},environment,
-            prompt:{type:"string",title:"맡길 작업",description:"에이전트가 받는 지시입니다. 앞 단계의 값을 넣을 수 있습니다.",minLength:1,maxLength:32768,"x-ccc-fixed-start":true,"x-ccc-command-in":"skill"},
+            prompt:{type:"string",title:"맡길 작업",description:"에이전트가 받는 지시입니다. 앞 단계의 값을 넣을 수 있습니다. 스킬을 고르면 비워 둘 수 있습니다.",maxLength:32768,"x-ccc-fixed-start":true,"x-ccc-command-in":"skill"},
             skill:{type:"object",title:"스킬",description:"고르면 이 스킬을 바로 부르고, 맡길 작업을 입력으로 줍니다. Claude와 Codex만 쓸 수 있습니다.",additionalProperties:false,required:["skill"],properties:{
                 plugin:{type:"string",title:"플러그인",pattern:"^[a-z0-9][a-z0-9.-]{0,63}$"},skill:{type:"string",title:"스킬 이름",pattern:"^[^\\s/:$\"'`<>-][^\\s/:$\"'`<>]{0,63}$"}}},...places,
             fresh:{type:"boolean",title:"새 대화에서 시작",description:"켜면 앞의 AI 블록이 나눈 대화를 모르는 에이전트가 맡습니다. 검토처럼 새로운 눈으로 봐야 하는 일에 켜세요. 끄면 같은 도구, 계정과 폴더에서 일한 앞 블록의 대화를 이어 갑니다."},

@@ -90,7 +90,7 @@ export function createAndroidDeviceAccess(ports) {
     function effect(name,target,args) {
         if (name === "device_screenshot") return ports.capture(target);
         if (name === "device_exec") {
-            const result = ports.executeShell(target,args.command);
+            const result = ports.executeShell(target,args.command,args.helperTimeoutMs ?? args.timeoutMs);
             return result.ok ? {kind:"executed",diagnostic:result.diagnostic} : {kind:"native-failure",diagnostic:result.diagnostic};
         }
         const remotePath = ports.uiPath(target.device);

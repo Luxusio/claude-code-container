@@ -134,8 +134,8 @@ describe("native destructive lifecycle composition", () => {
         native.runtime.mockReturnValueOnce("docker").mockReturnValueOnce("podman");
         const f = fixture(); expect(f.lifecycle.remove("input")).toBeUndefined();
         expect(native.spawn.mock.calls).toEqual([
-            ["docker", ["stop", id], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL", windowsHide: true }],
-            ["docker", ["rm", id], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL", windowsHide: true }],
+            ["docker", ["stop", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }],
+            ["docker", ["rm", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }],
         ]);
         expect(native.runtime).toHaveBeenCalledTimes(1);
         expect(native.order).toEqual([fixtureStopping, "log:Container stopped", fixtureRemoving, "log:Container removed"]);
@@ -229,8 +229,22 @@ describe("native destructive lifecycle composition", () => {
             native.spawn.mockImplementation((_cli, args) => args[0] === operation ? result : { status: 0 });
             const f = fixture();
             expect(() => f.lifecycle.remove("input")).toThrow(operation === "stop" ? "Failed to stop container." : "Failed to remove container.");
-            expect(native.spawn.mock.calls.map(call => call[1][0])).toEqual(operation === "stop" ? ["stop"] : ["stop", "rm"]);
+            expect(native.spawn.mock.calls.map(call => call[1][0])).toEqual(operation === "stop" ? ["stop", "inspect"] : ["stop", "rm", "inspect"]);
             expect(native.order).toEqual(operation === "stop" ? [fixtureStopping] : [fixtureStopping, "log:Container stopped", fixtureRemoving]);
+        });
+        it(`goes on if the container shows that ${operation} was done although its command failed`, () => {
+            const inspected = operation === "stop" ? { status: 0, stdout: "false\n" } : { status: 1, stderr: `Error: No such object: ${id}\n` };
+            native.spawn.mockImplementation((_cli, args) => args[0] === operation ? { status: 1 } : args[0] === "inspect" ? inspected : { status: 0 });
+            const f = fixture();
+            expect(f.lifecycle.remove("input")).toBeUndefined();
+            expect(native.order.at(-1)).toBe("log:Container removed");
+        });
+        it(`says that ${operation} took too long`, () => {
+            const late = { status: null, signal: "SIGKILL", error: Object.assign(new Error("late"), { code: "ETIMEDOUT" }) };
+            native.spawn.mockImplementation((_cli, args) => args[0] === operation ? late : args[0] === "inspect" ? { status: 0, stdout: "true\n" } : { status: 0 });
+            const f = fixture();
+            expect(() => f.lifecycle.remove("input")).toThrow("within 2 minutes");
+            expect(native.order.at(-1)).not.toBe("log:Container removed");
         });
         it(`propagates a thrown ${operation} subprocess error unchanged`, () => {
             const failure = new Error(`spawn-${operation}`);
@@ -250,7 +264,7 @@ describe("native destructive lifecycle composition", () => {
     it("propagates presentation failure after stop without removal or rollback", () => {
         vi.mocked(console.log).mockImplementation(message => { if (message === "Container stopped") throw new Error("log-failed"); });
         const f = fixture(); expect(() => f.lifecycle.remove("input")).toThrow("log-failed");
-        expect(native.spawn.mock.calls).toEqual([["docker", ["stop", id], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL", windowsHide: true }]]);
+        expect(native.spawn.mock.calls).toEqual([["docker", ["stop", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }]]);
     });
 });
 
@@ -289,8 +303,8 @@ describe("public Docker destructive facade through actual application and compos
         ]);
         expect(native.cleanup).toHaveBeenCalledExactlyOnceWith(resolve(root), 5000, undefined);
         expect(native.spawn.mock.calls.filter(call => ["stop", "rm"].includes(call[1][0]))).toEqual([
-            ["docker", ["stop", id], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL", windowsHide: true }],
-            ...(operation === "remove" ? [["docker", ["rm", id], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL", windowsHide: true }]] : []),
+            ["docker", ["stop", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }],
+            ...(operation === "remove" ? [["docker", ["rm", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }]] : []),
         ]);
     });
 
@@ -354,7 +368,7 @@ describe("public Docker destructive facade through actual application and compos
         expect(removeProjectContainer(root)).toBeUndefined();
         expect(console.error).toHaveBeenCalledExactlyOnceWith("[ccc] device cleanup unavailable before container stop");
         expect(console.log).not.toHaveBeenCalledWith("Container stopped");
-        expect(native.spawn.mock.calls.filter(call => ["stop", "rm"].includes(call[1][0]))).toEqual([["docker", ["rm", id], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL", windowsHide: true }]]);
+        expect(native.spawn.mock.calls.filter(call => ["stop", "rm"].includes(call[1][0]))).toEqual([["docker", ["rm", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }]]);
     });
 });
 
@@ -380,10 +394,11 @@ cp.spawnSync = (command, argv, options) => {
   assert.deepEqual(argv.slice(0,prefix.length), prefix);
   const args = argv.slice(prefix.length);
   if (args[0] === 'diff') return {status:0,stdout:''}; // No work of a session.
+  if (args[0] === 'inspect') return {status:0,stdout:'true\\n'}; // It is still there and runs.
   assert.ok(args[0] === 'stop' || args[0] === 'rm');
   assert.deepEqual(args, [args[0],id]);
   assert.equal(options.shell,false); assert.equal(options.stdio,'inherit');
-  assert.equal(options.timeout,30000); assert.equal(options.killSignal,'SIGKILL');
+  assert.equal(options.timeout,120000); assert.equal(options.killSignal,'SIGKILL');
   calls.push(args);
   return args[0] === refusal ? {status:0,signal:'SIGTERM'} : {status:0,signal:null,error:undefined};
 };

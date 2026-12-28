@@ -219,10 +219,14 @@ async function remove() {
             buttons:["세션을 끝내고 제거","취소"],defaultId:1,cancelId:1}) === 0,
         end:sessions => endSessions(at!,sessions),
         prepared:ending => preparedContainers((action,params) => request(at!,action,params),new Set(ending.map(s => s.id))),
-        askPrepared:process.argv.includes("--silent") ? undefined : async prepared => (["stop","leave","cancel"] as const)[await tell({type:"question",
-            message:"미리 켜 둔 컨테이너가 " + prepared.length + "개 실행 중입니다",
-            detail:listed(prepared.map(p => p.name)) + "\n\nCCC를 제거해도 컨테이너는 저절로 멈추지 않습니다. 멈춰도 컨테이너와 그 안의 파일은 지우지 않습니다.",
-            buttons:["멈추고 제거","켜 둔 채 제거","취소"],defaultId:0,cancelId:2})],
+        askPrepared:process.argv.includes("--silent") ? undefined : async ({prepared,unknown}) => {
+            const unsure = unknown.length ? "컨테이너가 켜져 있는지 확인하지 못한 곳:\n" + listed(unknown) + "\n제거한 뒤 Docker Desktop에서 이름이 ccc-로 시작하는 컨테이너를 확인하세요." : "";
+            if (!prepared.length) return await tell({type:"warning",message:"실행 중인 컨테이너를 모두 확인하지 못했습니다",
+                detail:unsure,buttons:["제거","취소"],defaultId:0,cancelId:1}) === 0 ? "leave" : "cancel";
+            return (["stop","leave","cancel"] as const)[await tell({type:"question",message:"미리 켜 둔 컨테이너가 " + prepared.length + "개 실행 중입니다",
+                detail:listed(prepared.map(p => p.name)) + "\n\nCCC를 제거해도 컨테이너는 저절로 멈추지 않습니다. 멈춰도 컨테이너와 그 안의 파일은 지우지 않습니다." + (unsure && "\n\n" + unsure),
+                buttons:["멈추고 제거","켜 둔 채 제거","취소"],defaultId:0,cancelId:2})];
+        },
         stopPrepared:prepared => stopPrepared(prepared,pause),
         stop:async () => { await own.stop(at!); await retireTerminals(); }}).catch(() => removal.busy);
     app.exit(code);

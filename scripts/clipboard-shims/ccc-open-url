@@ -34,16 +34,56 @@ except Exception:
     exit 1
 }
 
-status=$(printf '%s' "$body" | curl -s --connect-timeout 3 --max-time 10 \
+# The host answers with an ID if this is a sign-in that comes back to a port of this container.
+answer=$(printf '%s' "$body" | curl -s --connect-timeout 3 --max-time 10 \
     -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" \
     -H "Content-Type: application/json;charset=utf-8" \
-    --data-binary @- -o /dev/null -w '%{http_code}' \
+    --data-binary @- -o /dev/null -w '%{http_code} %header{x-ccc-sign-in}' \
     "$CCC_CLIPBOARD_URL/host/open-url") || {
     echo "ccc-open-url: unable to reach the selected CCC host browser service" >&2
     exit 1
 }
+status=${answer%% *}
+sign_in=${answer#* }
+
+# Fetches the visit of the browser from the host and repeats it here, where the CLI waits for it. Nothing of it is written anywhere.
+carry_sign_in() {
+    CCC_SIGN_IN=$1 setsid python3 -c '
+import base64, http.client, json, os, urllib.parse
+host = urllib.parse.urlsplit(os.environ["CCC_CLIPBOARD_URL"])
+headers = {"Authorization": "Bearer " + os.environ["CCC_CLIPBOARD_TOKEN"], "Content-Type": "application/json"}
+def ask(method, body=None):
+    link = http.client.HTTPConnection(host.hostname, host.port, timeout=40)
+    link.request(method, "/host/sign-in/" + os.environ["CCC_SIGN_IN"], body, headers)
+    answer = link.getresponse()
+    return answer.status, answer.read()
+def visit(port, target):
+    for address in ("127.0.0.1", "::1"):
+        try:
+            link = http.client.HTTPConnection(address, port, timeout=60)
+            link.request("GET", target, headers={"Host": "localhost:%d" % port})
+        except OSError:
+            continue
+        answer = link.getresponse()
+        found = {"status": answer.status, "body": base64.b64encode(answer.read(262144)).decode()}
+        for name, key in (("Location", "location"), ("Content-Type", "type")):
+            if answer.getheader(name): found[key] = answer.getheader(name)
+        return found
+    return {"status": 502, "body": base64.b64encode(b"Nothing waits for this sign-in any more. Start it again in CCC.").decode()}
+while True:
+    status, body = ask("GET")
+    if status == 204: continue
+    if status != 200: break
+    wanted = json.loads(body)
+    try: found = visit(wanted["port"], wanted["target"])
+    except Exception: found = {"status": 502}
+    ask("POST", json.dumps(found))
+' </dev/null >/dev/null 2>&1 &
+}
+
 case "$status" in
-    204) exit 0 ;;
+    409) echo "ccc-open-url: the browser could not come back to this container after the sign-in. Open the address shown here yourself and paste the code, or start the sign-in again" >&2; exit 1 ;;
+    204) if [ -n "$sign_in" ]; then carry_sign_in "$sign_in"; fi; exit 0 ;;
     404) echo "ccc-open-url: selected host service lacks browser support; restart with the current CCC build" >&2 ;;
     401) echo "ccc-open-url: selected CCC host connection was not authenticated" >&2 ;;
     400|413|415) echo "ccc-open-url: host rejected the URL request; only absolute http/https URLs without credentials are supported" >&2 ;;

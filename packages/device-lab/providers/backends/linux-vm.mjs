@@ -1,15 +1,16 @@
+import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { createQemuGuestTransferApplication } from "../application/qemu-guest-transfer.mjs";
 import { createQemuGuestAccessApplication } from "../application/qemu-guest-access.mjs";
 import { createQemuOwnedDataApplication } from "../application/qemu-owned-data.mjs";
 import { createDeviceObservation } from "../application/device-observation.mjs";
 import { readPhysicalLeases as observationPhysicalLeases } from "../state/physical-lease-store.mjs";
 import { createQemuLifecycleApplication } from "../application/qemu-lifecycle.mjs";
-import { safeSshText as qemuLifecycleSafeSshText, guestSshInput as qemuLifecycleGuestSshInput, guestAgentInput as qemuLifecycleGuestAgentInput, validateGuestAgent as qemuLifecycleValidateGuestAgent, publicRuntime as qemuLifecyclePublicRuntime, publicGuest as qemuLifecyclePublicGuest, publicLab as qemuLifecyclePublicLab, publicMaterializedResult as qemuLifecyclePublicMaterializedResult, publicQemuArgs as qemuLifecyclePublicQemuArgs, publicExecution as qemuLifecyclePublicExecution, redactProviderString as qemuLifecycleRedactProviderString, publicReadinessProbeResult as qemuLifecyclePublicReadinessProbeResult, publicGuestExecResult } from "../domain/qemu-lifecycle.mjs";
+import { guestSshInput as qemuLifecycleGuestSshInput, guestAgentInput as qemuLifecycleGuestAgentInput, validateGuestAgent as qemuLifecycleValidateGuestAgent, publicRuntime as qemuLifecyclePublicRuntime, publicGuest as qemuLifecyclePublicGuest, publicLab as qemuLifecyclePublicLab, publicMaterializedResult as qemuLifecyclePublicMaterializedResult, publicQemuArgs as qemuLifecyclePublicQemuArgs, publicExecution as qemuLifecyclePublicExecution, redactProviderString as qemuLifecycleRedactProviderString, publicReadinessProbeResult as qemuLifecyclePublicReadinessProbeResult, publicGuestExecResult } from "../domain/qemu-lifecycle.mjs";
 import { createQemuImageImportApplication } from "../application/qemu-image-import.mjs";
 import { createQemuImageDiskTargetApplication } from "../application/qemu-image-disk-target.mjs";
 import { inferQemuImageFormat, qemuCommandTimeout, qemuTargetForLab } from "../domain/qemu-image-disk-target.mjs";
 import { buildListFilesCommand, listFilesFromExecResult } from "../file-listing.mjs";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { spawn, spawnSync } from "child_process";
 import { closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
@@ -205,10 +206,6 @@ function rejectSymlinkAncestors(root, candidate, label, options = {}) {
         if (!stat.isDirectory()) return { ok: false, error: `${label}-ancestor-not-directory`, sourcePath: candidateAbs, ancestorPath: current };
     }
     return { ok: true };
-}
-
-function safeSshText(value, label, pattern, maxLength){
-    return qemuLifecycleSafeSshText(value, label, pattern, maxLength);
 }
 
 function resolveSshKeyPath(ctx, value) {
@@ -477,6 +474,7 @@ function sshBaseArgs(ssh, lab) {
         "-p", String(ssh.port || 22),
     ];
     if (ssh.keyPath) args.push("-i", ssh.keyPath);
+    args.push("--");
     return args;
 }
 
@@ -520,14 +518,14 @@ function defaultSshGuestTransportRunner(transport, contextArg = {}, options = {}
     if (transport.action === "push") {
         const mkdirResult = runner(paths.ssh, [...sshBaseArgs(ssh, lab), destination, `mkdir -p ${transport.file ? dirname(transport.guestPath) : transport.guestPath}`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
         if (mkdirResult?.ok !== true) return { ok: false, action: "push", step: "mkdir", result: publicGuestExecResult(mkdirResult, lab, ssh, [paths.ssh, paths.scp]) };
-        const what = transport.file ? [join(transport.stagedPath, transport.file), `${destination}:${transport.guestPath}`]
-            : ["-r", `${transport.stagedPath}/.`, `${destination}:${transport.guestPath}/`];
-        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh, lab), ...what], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const what = transport.file ? ["--", join(transport.stagedPath, transport.file), `${destination}:${transport.guestPath}`]
+            : ["-r", "--", `${transport.stagedPath}/.`, `${destination}:${transport.guestPath}/`];
+        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh, lab), ...what], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.guestTransferTimeoutMs });
         return { ok: copyResult?.ok === true, action: "push", kind: "ssh-guest-transport", result: publicGuestExecResult(copyResult, lab, ssh, [paths.ssh, paths.scp]) };
     }
     if (transport.action === "pull") {
-        const what = transport.file ? [`${destination}:${transport.guestPath}`] : ["-r", `${destination}:${transport.guestPath}/.`];
-        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh, lab), ...what, `${transport.destinationPath}/`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const what = transport.file ? ["--", `${destination}:${transport.guestPath}`] : ["-r", "--", `${destination}:${transport.guestPath}/.`];
+        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh, lab), ...what, `${transport.destinationPath}/`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.guestTransferTimeoutMs });
         return { ok: copyResult?.ok === true, action: "pull", kind: "ssh-guest-transport", result: publicGuestExecResult(copyResult, lab, ssh, [paths.ssh, paths.scp]) };
     }
     return { ok: false, error: "unsupported-guest-ssh-transport-action", action: transport.action };
@@ -638,8 +636,14 @@ export function importImage(args = {}, options = {}) {
         },
         removeUnused: (directory, current) => {
             let inUse;
-            // A machine that cannot be read may use any of them.
-            try { inUse = new Set(listLabs({ ...options, strictState: true }).labs.flatMap(lab => [lab.image?.sourceImage, lab.image?.disk?.backingPath])); }
+            // A machine or an image that cannot be read may use any of them.
+            try {
+                // An import that was cut off left a folder without a record.
+                const images = readdirSync(dirname(directory)).map(name => readImage(ctx, name)).filter(image => image.ok);
+                inUse = new Set([...listLabs({ ...options, strictState: true }).labs.flatMap(lab => [lab.image?.sourceImage, lab.image?.disk?.backingPath]),
+                    // Another image may have been imported from it without a copy.
+                    ...images.map(image => image.image.path)]);
+            }
             catch { return; }
             for (const entry of readdirSync(directory, { withFileTypes: true })) {
                 const file = join(directory, entry.name);
@@ -935,12 +939,16 @@ export function exportArtifacts(args = {}, options = {}) {
     return qemuOwnedDataApplication(options).exportArtifacts(args);
 }
 
+function guestTransferLimitMs(args, options) {
+    return operationLimitMs(args.helperTimeoutMs ?? args.timeoutMs ?? options.sshTimeoutMs, TRANSFER_USUAL_MS);
+}
+
 export function guestPush(args = {}, options = {}) {
-    return qemuGuestTransferApplication(options).push(args);
+    return qemuGuestTransferApplication({ ...options, guestTransferTimeoutMs: guestTransferLimitMs(args, options) }).push(args);
 }
 
 export function guestPull(args = {}, options = {}) {
-    return qemuGuestTransferApplication(options).pull(args);
+    return qemuGuestTransferApplication({ ...options, guestTransferTimeoutMs: guestTransferLimitMs(args, options) }).pull(args);
 }
 
 export function guestExec(args = {}, options = {}) {
@@ -1189,12 +1197,14 @@ function qemuGuestTransferApplication(options = {}) {
         removeDirectory: path => { rmSync(path, { recursive: true, force: true }); },
         ensureDirectory: path => { mkdirSync(path, { recursive: true }); },
         pullStage: destination => {
-            const parent = dirname(destination), prefix = `.${basename(destination)}.pull-`;
+            const parent = dirname(destination), name = basename(destination);
+            // The name of the folder is not in it: a scan refuses what is called `.env.…` or ends in `.key`.
+            const prefix = `.ccc-pull-${createHash("sha256").update(name).digest("hex").slice(0, 16)}-`, earlierPrefix = `.${name}.pull-`;
             // Left by a pull that was cut off. Between its two renames the folder of before has only its other name.
-            for (const name of existsSync(parent) ? readdirSync(parent) : []) {
-                if (!name.startsWith(prefix)) continue;
-                if (name.endsWith(".previous") && !existsSync(destination)) renameSync(join(parent, name), destination);
-                else rmSync(join(parent, name), { recursive: true, force: true });
+            for (const left of existsSync(parent) ? readdirSync(parent) : []) {
+                if (!left.startsWith(prefix) && !left.startsWith(earlierPrefix)) continue;
+                if (left.endsWith(".previous") && !existsSync(destination)) renameSync(join(parent, left), destination);
+                else rmSync(join(parent, left), { recursive: true, force: true });
             }
             return join(parent, `${prefix}${randomUUID()}`);
         },

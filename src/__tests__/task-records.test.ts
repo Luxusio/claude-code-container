@@ -8,7 +8,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator, type Coordinator } from "../agent/adapters/server.js";
 import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
-import { limits } from "../task/domain/index.js";
+import { createTasks } from "../task/application/index.js";
+import { limits, type Task } from "../task/domain/index.js";
 import { createTaskFeature } from "../task/presentation/feature.js";
 import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -221,4 +222,25 @@ it("gives a task to one session, however often it is pressed, and to another one
     expect(new Set(s.starts.map(r => r.requestId)).size).toBe(1);
     s.sessions.length = 0;
     expect((await give(now.revision)).task.session).not.toBe(first.task.session);
+});
+
+it("keeps the reason of a task that waits while something else of it changes", async () => {
+    const s = await server(), a = await s.agent(), {id} = await a.use("task_add",{title:"배포",steps:["준비"]});
+    await a.use("task_update",{id,revision:1,state:"blocked",reason:"암호가 필요합니다"});
+    await s.call("taskChange",{project,id,revision:2,title:"배포하기"});
+    expect((await s.list())[0]).toMatchObject({title:"배포하기",reason:"암호가 필요합니다",shown:{state:"attention",why:"blocked"}});
+    await expect(a.use("task_update",{id,revision:3,state:"blocked"})).rejects.toThrow("reason");
+});
+
+it("keeps a picture that is being copied while other pictures are cleaned up", async () => {
+    let stored: Task[] = [], arrive: () => void = () => undefined, files = new Set<string>(), count = 0;
+    const tasks = createTasks({store:() => ({read:() => structuredClone(stored),update:change => { const next = structuredClone(stored), result = change(next); stored = next; return result; }}),
+        look:async () => undefined,now:() => 1,id:randomUUID,changed() {},begin:async () => "",
+        images:{copy:async (_p,_s,file) => { files.add(file); if (file === "slow") await new Promise<void>(done => { arrive = done; }); return file; },keep(_p,used) { count++; files = new Set([...files].filter(f => used.has(f))); }}});
+    const by = {kind:"agent",session:"s"} as const, one = await tasks.add(project,by,{title:"하나"}), two = await tasks.add(project,by,{title:"둘"});
+    const picture = (file: string) => [{type:"images" as const,images:[{file}]}], shown = await tasks.show(project,"s",one.id,one.revision,picture("old"));
+    const slow = tasks.show(project,"s",two.id,two.revision,picture("slow"));
+    await vi.waitFor(() => { expect(files.has("slow")).toBe(true); });
+    const removed = tasks.remove(project,one.id,shown.revision); await new Promise(done => setTimeout(done,10)); arrive();
+    await Promise.all([slow,removed]); expect([count,[...files]]).toEqual([3,["slow"]]);
 });

@@ -14,7 +14,7 @@ import {
 } from "./docker.js";
 import { getProjectId, CLI_VERSION } from "./utils.js";
 import { locksDir as sessionLocksDir } from "./home-layout.js";
-import { observeActiveSessionsForContainer } from "./session.js";
+import { getActiveSessionsForProjectFamily, observeActiveSessionsForContainer } from "./session.js";
 import { getRuntimeInfo, runtimeCli } from "./container-runtime.js";
 import { buildClaudeLauncherReportCommand, sanitizeForTerminal, CLAUDE_BIN_PATH } from "./container-setup.js";
 
@@ -79,10 +79,10 @@ function renderDoctorReport(report: DoctorReport): void {
 }
 
 /** Trusted native composition retains the public synchronous boolean contract. */
-export function runDoctor(projectPath: string): boolean {
+export function runDoctor(projectPath: string, profile?: string): boolean {
     const fullPath = resolve(projectPath);
     const projectId = getProjectId(fullPath);
-    const containerName = getContainerName(fullPath);
+    const containerName = getContainerName(fullPath, profile);
     console.log(`\n${sanitizeForTerminal("=== CCC Doctor ===")}\n`);
 
     const ports: DoctorPorts = {
@@ -108,7 +108,8 @@ export function runDoctor(projectPath: string): boolean {
                 { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
             return { volumeName, exists: result.status === 0 };
         },
-        activeSessionCount: id => observeActiveSessionsForContainer(id).length,
+        // The lock files are counted for every profile, so the sessions are too.
+        activeSessionCount: id => new Set([...observeActiveSessionsForContainer(id), ...getActiveSessionsForProjectFamily(id)]).size,
         lockNames: () => {
             const directory = sessionLocksDir();
             return existsSync(directory) ? readdirSync(directory) : [];

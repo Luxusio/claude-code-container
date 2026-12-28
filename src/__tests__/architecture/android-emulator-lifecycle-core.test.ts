@@ -646,14 +646,14 @@ describe("canonical direct Android emulator lifecycle policy", () => {
         f.ports.waitForAndroidBoot = async (_discovery, _device, timeout, child) => {
             expect(child).toBe(f.child); bootAllowances.push(timeout); return {ready: true};
         };
-        const start = createAndroidEmulatorLifecycle(f.ports).start({deviceId: original.id, waitForBoot, bootTimeoutMs: 731});
+        const start = createAndroidEmulatorLifecycle(f.ports).start({deviceId: original.id, waitForBoot, bootTimeoutMs: 1731});
         await Promise.resolve();
         expect(identityAllowances).toEqual([10_000]);
         expect(bootAllowances).toEqual([]);
         expect(f.current()?.runtime).toBeUndefined();
         identityReady.resolve({startToken: "native-token"});
         expect(await start).toMatchObject({kind: "started"});
-        expect(bootAllowances).toEqual(waitForBoot ? [731] : []);
+        expect(bootAllowances).toEqual(waitForBoot ? [1731] : []);
     });
 
     it("unavailable identity contains the actual child and retains unresolved runtime only when native termination fails", async () => {

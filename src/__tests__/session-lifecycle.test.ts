@@ -126,6 +126,20 @@ local("leaves a terminal to the next server if this one ends while it opens it",
     expect(report).not.toHaveBeenCalled();
 });
 
+local("leaves a terminal to the next server also if another step fails while this one ends", async () => {
+    const first = server();
+    await first.restore();
+    const {id} = await first.sessions.start(shell());
+    await endOwner();
+    let ending = false;
+    const {sessions,restored} = server(), start = vi.fn(async () => { ending = true; throw new Error("connection lost"); });
+    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,client,enabled:() => true,closing:() => ending,report});
+    expect(start).toHaveBeenCalledOnce();
+    await server().restore();
+    expect(await server().list()).toEqual([expect.objectContaining({restored:id,state:"running"})]);
+    expect(report).not.toHaveBeenCalled();
+});
+
 local("returns also what ended with an orderly shutdown of the computer", async () => {
     const first = server();
     await first.restore();

@@ -1,5 +1,6 @@
 import type {MachineState} from "../../domain/lifecycle/machine-state.mjs";
 /** Legacy records are mutable; raw native fields cross without serialization. */
+export interface MacosVmSize { memoryMb?: number; cpus?: number }
 export interface MacosVmLifecycleInput {
     backend?: string; name?: string; deviceId?: string; sourceDeviceId?: string;
     sourceImage?: string | null; image?: string | null; provider?: string;
@@ -90,6 +91,8 @@ export interface MacosVmLifecyclePorts<Child extends MacosVmProcessHandle = Maco
     providerPlan(device: MacosVmDevice): MacosVmNativePlan;
     tartPlan(device: MacosVmDevice, toolName: string): {plan: MacosVmNativePlan; error?: undefined} | {error: MacosVmLifecycleOutcome; plan?: undefined};
     cloneInstance(plan:MacosVmNativePlan,source:string|null|undefined,target:string):MacosVmNativeObservation;
+    /** Only what is given changes; the rest stays as the image has it. */
+    resizeInstance(plan:MacosVmNativePlan,instance:string,size:MacosVmSize):MacosVmNativeObservation;
     deleteInstance(plan:MacosVmNativePlan,instance:string):MacosVmNativeObservation;
     stopInstance(plan:MacosVmNativePlan):MacosVmNativeObservation;
     /** What the tool says about the instance now. */

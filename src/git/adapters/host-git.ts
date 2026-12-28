@@ -1,28 +1,44 @@
 import { spawnSync as startProgram } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { isOwnDirectory } from "./files.js";
+import { strayIn } from "./links.js";
 import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./process.js";
-import { commandsIn, notAllowed, refusedFilters, type Setting, settingsFrom, viewOf } from "./settings.js";
+import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./settings.js";
+
+/** How `ccc` in a terminal runs Git: synchronously, and with the same rules as the Git panel. */
 
 /** Neither these programs nor the hooks of a repository ever start from here. */
 const NEVER_STARTED = [...neverStarted, `core.hooksPath=${devNull}`].flatMap(setting => ["-c", setting]);
-
 /** Git commands that, without hooks and without a connection, start no program that settings can name. */
 const PROGRAM_FREE_COMMANDS = new Set([
-    "branch", "config", "init", "ls-files", "read-tree", "remote", "rev-parse", "show-ref", "symbolic-ref", "update-ref",
-    "--git-dir", "worktree add", "worktree list", "worktree repair",
+    "config", "init", "ls-files", "remote", "rev-parse", "show-ref", "--git-dir", "worktree add", "worktree list", "worktree repair",
 ]);
+/** They need nothing from another computer. */
+const LOCAL_COMMANDS = new Set(["branch", "read-tree", "symbolic-ref", "update-ref"]);
+/** These write nothing in a repository that is there already. */
+const QUIET_COMMANDS = new Set([
+    "cat-file", "check-ref-format", "diff", "for-each-ref", "init", "log", "ls-files", "ls-tree", "merge-base", "remote", "rev-list", "rev-parse",
+    "show", "show-ref", "status", "--git-dir", "worktree list",
+]);
+/** Options with which these two only answer, or work on another file. */
+const ANSWERS: Record<string, RegExp> = { config: /^(--get.*|--list|-l|--blob|--file|-f)$/, "symbolic-ref": /^(--quiet|-q)$/ };
+const isIn = (commands: Set<string>, args: string[]) => commands.has(args[0]) || commands.has(`${args[0]} ${args[1]}`);
+const changes = (args: string[]) => !isIn(QUIET_COMMANDS, args) && !args.some((arg) => ANSWERS[args[0]]?.test(arg));
+/** Newer versions of Git also take hooks from the settings. */
+const HOOK_EVENTS = ["reference-transaction", "post-checkout", "post-index-change"];
 
 export type GitOptions = { cwd?: string; env?: NodeJS.ProcessEnv };
 
 /** What the caller's own Git repository set for itself does not apply to another one. */
-const SELECTORS = [
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE",
-];
+const SELECTORS = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE"];
 const environmentOfNoRepository = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !SELECTORS.includes(name)));
 /** A name out of a repository, so that a terminal shows it instead of obeying it. */
-const shown = (name: string) => JSON.stringify(name).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`);
+const shown = (name: string) => JSON.stringify(name).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => {
+    const code = character.codePointAt(0)!;
+    return code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, "0")}`;
+});
 function submodulesIn(root: string): string[] {
     const listed = startProgram("git", [...NEVER_STARTED, "ls-files", "--stage", "-z"], {
         cwd: root, env: withoutCommandAddresses({ ...process.env }), encoding: "utf-8", maxBuffer: Number.POSITIVE_INFINITY,
@@ -74,17 +90,22 @@ function withSettings(env: NodeJS.ProcessEnv, settings: [name: string, value: st
     }
     return count ? { ...result, GIT_CONFIG_COUNT: String(count) } : result;
 }
-
 function withoutFilters(env: NodeJS.ProcessEnv, names: string[]): NodeJS.ProcessEnv {
     return withSettings(env, [...new Set(names)].flatMap(name =>
         ([["clean", ""], ["smudge", ""], ["process", ""], ["required", "false"]] as const).map(([setting, value]): [string, string] => [`filter.${name}.${setting}`, value])));
 }
-
+/** `worktree add` needs the real settings, because it writes some of them into the new folder. */
+function withoutSettingHooks(env: NodeJS.ProcessEnv, own: readonly Setting[]): NodeJS.ProcessEnv {
+    const names = own.flatMap(([key]) => /^hook\.(.+)\.[^.]+$/s.exec(key)?.[1] ?? []);
+    return withSettings(env, [...new Set([...HOOK_EVENTS, ...names])].map((name): [string, string] => [`hook.${name}.enabled`, "false"]));
+}
+/** What Git answers when it cannot do something. */
+const failure = (message: string) => ({ pid: 0, output: [null, "", message], stdout: "", stderr: message, status: 128, signal: null });
 /** Packages have paths beyond the usual limit of Windows. */
 const withLongPaths = (env: NodeJS.ProcessEnv) => process.platform === "win32" ? withSettings(env, [["core.longpaths", "true"]]) : env;
 
 /**
- * Every Git call of this file goes through here. A session in a container can write the settings and hooks of a repository,
+ * Every Git call of `worktree.ts` goes through here. A session in a container can write the settings and hooks of a repository,
  * and Git would start the programs they name on the host. The rule of git/adapters/settings.ts applies: without hooks, and
  * without commands that the user has not allowed. The page also comes here, without asking.
  */
@@ -95,27 +116,34 @@ export const hostGit = ((command: string, args: string[], options: GitOptions = 
     const env = withoutCommandAddresses({ ...(options.env ?? process.env) });
     const start = (environment: NodeJS.ProcessEnv) =>
         startProgram("git", [...NEVER_STARTED, ...args], { ...options, env: withLongPaths(environment) });
-    if (PROGRAM_FREE_COMMANDS.has(args[0]) || PROGRAM_FREE_COMMANDS.has(`${args[0]} ${args[1]}`)) {
-        // A missing object would otherwise be fetched, with the programs that the settings name.
-        return start({ ...env, GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" });
-    }
+    const isFree = isIn(PROGRAM_FREE_COMMANDS, args), writes = changes(args);
+    // A missing object would otherwise be fetched, with the programs that the settings name.
+    const local = { ...env, GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
+    if (isFree && !writes) return start(local);
     const located = startProgram("git", [...NEVER_STARTED, "rev-parse", "--git-dir", "--git-common-dir"], { cwd: options.cwd, env, encoding: "utf-8" });
     if (located.error || located.status !== 0) return located;
     const cwd = resolve(options.cwd ?? ".");
     const directories = located.stdout.replace(/\r?\n$/, "").split(/\r?\n/).map((path) => resolve(cwd, path));
     if (directories.length !== 2) throw new Error(`Unable to locate the Git directory of '${cwd}'.`);
     const [directory, common] = directories;
-    const { own, refused } = observeRepositorySettings(cwd, env, common);
-    const filters = refusedFilters(own, refused);
+    const main = realpathSync(common), own = realpathSync(directory);
+    if (!isOwnDirectory(own, main)) return failure(`fatal: ${shown(directory)} names another Git directory, as only the one of a working copy may. Delete the file commondir in it.\n`);
+    const stray = writes ? strayIn({ commonDir: main, gitDir: own }) : undefined;
+    if (stray) return failure(stray.to === undefined
+        ? `fatal: Git cannot safely write here: ${shown(stray.path)}. Delete it or put a real file in its place.\n`
+        : `fatal: Git would change files outside of this repository through the link ${shown(stray.path)} to ${shown(stray.to)}. If you want that, make a change in the Git panel of CCC and allow the link there. Otherwise delete it.\n`);
+    const { own: settings, refused } = observeRepositorySettings(cwd, env, common);
+    if (isFree) return start(withoutSettingHooks(local, settings));
+    const filters = refusedFilters(settings, refused);
     if (args[0] === "checkout" && filters.length > 0) {
         console.warn(`[ccc] The settings of this repository name filters that you have not allowed. Files were created without them: ${
             filters.map(shown).join(", ")}. Allow them in the Git panel of CCC, then create the workspace again.`);
     }
     const entersSubmodules = ["add", "commit", "status", "submodule"].includes(args[0]) && !args.includes("--ignore-submodules=all");
-    const guarded = withoutFilters(env, entersSubmodules ? refusedSubmoduleFilters(cwd, common) : []);
+    const guarded = withoutFilters(LOCAL_COMMANDS.has(args[0]) ? local : env, entersSubmodules ? refusedSubmoduleFilters(cwd, common) : []);
     // This one writes settings, so it needs the real file.
     if (args[0] === "submodule") return start(withoutFilters(guarded, filters));
     // A command that is added from now on has no effect either.
-    const view = { ...guarded, ...viewOf({ directory, common }, cwd, own, refused) };
+    const view = { ...guarded, ...viewOf({ directory, common }, cwd, settings, refused) };
     return start(args[0] === "checkout" ? withSettings(view, [withoutSubmodules.split("=") as [string, string]]) : view);
 }) as typeof startProgram;

@@ -23,8 +23,10 @@ function fixture() {
 describe("semantic launch plan", () => {
     it("retains launch authority and ordered duplicate mounts", () => {
         const f = fixture(); const plan = f.app.buildPlan(f.options);
-        expect(plan).toMatchObject({ containerName: f.options.containerName, hostname: "x".repeat(63), imageName: "sha256:pinned", network: "host", init: true, seccomp: "unconfined", capabilities: ["NET_ADMIN"] });
-        expect(plan.operations.slice(0, 5)).toEqual([
+        expect(plan).toMatchObject({ containerName: f.options.containerName, hostname: "x".repeat(63), imageName: "sha256:pinned", network: "host", init: true, seccomp: "unconfined" });
+        // So that a CCC inside finds its own container on any network.
+        expect(plan.operations[0]).toEqual({ kind: "env", key: "CCC_CONTAINER_NAME", value: f.options.containerName });
+        expect(plan.operations.slice(1, 6)).toEqual([
             { kind: "bind", source: "/project", destination: "/guest" },
             { kind: "bind", source: "/same", destination: "/credential" },
             { kind: "bind", source: "/same", destination: "/credential" },
@@ -42,6 +44,14 @@ describe("semantic launch plan", () => {
         expect(ops).toContainEqual(expect.objectContaining({ kind: "tmpfs", destination: "/project" }));
         expect(ops).toContainEqual({ kind: "execution", workdir: "/project", pidsLimit: "300" });
         expect(JSON.stringify(ops)).toContain("folders");
+    });
+    it.each([
+        ["this computer's own network", {}, [], ["NET_RAW"]],
+        ["a network of its own", { isolatedNetwork: "ccc-isolated" }, ["NET_ADMIN"], []],
+        ["the proxy to this computer", { proxyEnabled: true }, ["NET_ADMIN"], []],
+    ])("gives network rights only where the entrypoint needs them: %s", (_name, change, capabilities, droppedCapabilities) => {
+        const f = fixture(); Object.assign(f.options, change);
+        expect(f.app.buildPlan(f.options)).toMatchObject({ capabilities, droppedCapabilities });
     });
     it("joins the isolated network when one is given", () => {
         const f = fixture(); f.options.isolatedNetwork = "ccc-isolated";

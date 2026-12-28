@@ -9,7 +9,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
     for (const name of [
         "listContainer", "identity", "managedIdentity", "assertProjectSources",
         "assertDeviceSources", "assertFilesystemSources", "inspectContract", "verifyBeforeSetup",
-        "safeToDefer", "isRunning", "canExec", "canExecAfterBriefRetry",
+        "safeToDefer", "isRunning", "canExec",
         "deviceSourcesMatch", "syncMcp", "fixSsh", "syncGit", "start", "stop",
         "remove", "reportContractMismatch", "reportContractMatch", "reportRestart",
         "reportRecreation", "reportDeferred", "throwUnsafeDefer", "finish",
@@ -21,9 +21,6 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
 
     function replace(request: ContainerReplacementRequest): boolean {
         const { containerName, reason, replacementGuard, onRecreate } = request;
-        if (!replacementGuard) {
-            throw new Error("Container replacement requires a lifecycle/session guard.");
-        }
         const initialIdentity = ports.identity(containerName);
         if (!initialIdentity) return false;
         const pinnedContainerId = request.expectedContainerId ?? initialIdentity.containerId;
@@ -46,7 +43,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
         const { expectedContainerId, initiallyRunningContainerId, managedProjectPath,
             replacementGuard, reason, onRecreate } = request;
         if (!expectedContainerId || initiallyRunningContainerId !== expectedContainerId
-            || !managedProjectPath || !replacementGuard) return false;
+            || !managedProjectPath) return false;
         let replacementConfirmed = false;
         const guarded = replacementGuard(() => {
             if (replacementConfirmed) return;
@@ -89,9 +86,6 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             containerName, reason, expectedContainerId, managedProjectPath,
             initiallyRunningContainerId, replacementGuard, onRecreate: markRecreated,
         });
-        const readiness = (id: string) => replacementGuard
-            ? ports.canExecAfterBriefRetry(id)
-            : ports.canExec(id);
 
         if (!listedContainer.known) {
             throw new Error("Container identity inspection failed; the existing container was preserved.");
@@ -122,42 +116,38 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             }
             if (!contractMatches) {
                 if (debug) ports.reportContractMismatch(containerName);
-                if (replacementGuard) {
-                    const recreated = replaceCurrent(contractMismatchReason, listedContainer.containerId);
-                    if (!recreated) {
-                        const preservedIdentity = ports.identity(listedContainer.containerId);
-                        if (preservedIdentity?.containerId === listedContainer.containerId && !preservedIdentity.running) {
-                            throw new Error(
-                                `Stopped container requires replacement (${contractMismatchReason}), but replacement was not authorized; `
-                                + "the stopped container and its retained data were preserved.",
-                            );
-                        }
-                        let unsafeDeferReason = "unknown safety mismatch";
-                        const deferred = ports.safeToDefer(
-                            listedContainer.containerId,
-                            (reason) => { unsafeDeferReason = reason; },
+                const recreated = replaceCurrent(contractMismatchReason, listedContainer.containerId);
+                if (!recreated) {
+                    const preservedIdentity = ports.identity(listedContainer.containerId);
+                    if (preservedIdentity?.containerId === listedContainer.containerId && !preservedIdentity.running) {
+                        throw new Error(
+                            `Stopped container requires replacement (${contractMismatchReason}), but replacement was not authorized; `
+                            + "the stopped container and its retained data were preserved.",
                         );
-                        if (deferred !== true) {
-                            if (deferred !== false || !repairRunningContract({
-                                containerName, reason: contractMismatchReason,
-                                expectedContainerId: listedContainer.containerId, managedProjectPath,
-                                initiallyRunningContainerId, replacementGuard, onRecreate: markRecreated,
-                            })) ports.throwUnsafeDefer(unsafeDeferReason);
-                        } else {
-                            if (!ports.isRunning(containerName)) {
-                                throw new Error("Container contract update is required, but automatic replacement was not authorized.");
-                            }
-                            if (!ports.canExecAfterBriefRetry(listedContainer.containerId)) {
-                                throw new Error("Running container is unavailable; automatic destructive recovery was refused.");
-                            }
-                            ports.reportDeferred(contractMismatchReason);
-                            ports.fixSsh(listedContainer.containerId);
-                            ports.syncGit(listedContainer.containerId);
-                            return finish(listedContainer.containerId);
-                        }
                     }
-                } else {
-                    replace({ containerName, reason: contractMismatchReason, onRecreate });
+                    let unsafeDeferReason = "unknown safety mismatch";
+                    const deferred = ports.safeToDefer(
+                        listedContainer.containerId,
+                        (reason) => { unsafeDeferReason = reason; },
+                    );
+                    if (deferred !== true) {
+                        if (deferred !== false || !repairRunningContract({
+                            containerName, reason: contractMismatchReason,
+                            expectedContainerId: listedContainer.containerId, managedProjectPath,
+                            initiallyRunningContainerId, replacementGuard, onRecreate: markRecreated,
+                        })) ports.throwUnsafeDefer(unsafeDeferReason);
+                    } else {
+                        if (!ports.isRunning(containerName)) {
+                            throw new Error("Container contract update is required, but automatic replacement was not authorized.");
+                        }
+                        if (!ports.canExec(listedContainer.containerId)) {
+                            throw new Error("Running container is unavailable; automatic destructive recovery was refused.");
+                        }
+                        ports.reportDeferred(contractMismatchReason);
+                        ports.fixSsh(listedContainer.containerId);
+                        ports.syncGit(listedContainer.containerId);
+                        return finish(listedContainer.containerId);
+                    }
                 }
             } else if (debug) {
                 ports.reportContractMatch(containerName);
@@ -166,14 +156,10 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
 
         const namedContainerIsRunning = ports.isRunning(containerName);
         if (lifecycleContainerId && namedContainerIsRunning) {
-            if (readiness(lifecycleContainerId)) {
+            if (ports.canExec(lifecycleContainerId)) {
                 if (!ports.deviceSourcesMatch()) {
-                    if (replacementGuard) {
-                        if (!replaceCurrent("device-lab mount source identity changed", lifecycleContainerId)) {
-                            throw new Error("Device-lab mount source changed during validation; preserving the existing running container without joining it.");
-                        }
-                    } else {
-                        replace({ containerName, reason: "device-lab mount source identity changed", onRecreate });
+                    if (!replaceCurrent("device-lab mount source identity changed", lifecycleContainerId)) {
+                        throw new Error("Device-lab mount source changed during validation; preserving the existing running container without joining it.");
                     }
                 } else {
                     ports.verifyBeforeSetup(lifecycleContainerId);
@@ -181,20 +167,12 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
                     ports.fixSsh(lifecycleContainerId);
                     ports.syncGit(lifecycleContainerId);
                     if (ports.deviceSourcesMatch()) return finish(lifecycleContainerId);
-                    if (replacementGuard) {
-                        if (!replaceCurrent("device-lab mount source identity changed", lifecycleContainerId)) {
-                            throw new Error("Device-lab mount source changed during synchronization; preserving the existing running container without joining it.");
-                        }
-                    } else {
-                        replace({ containerName, reason: "device-lab mount source identity changed", onRecreate });
+                    if (!replaceCurrent("device-lab mount source identity changed", lifecycleContainerId)) {
+                        throw new Error("Device-lab mount source changed during synchronization; preserving the existing running container without joining it.");
                     }
                 }
-            } else if (replacementGuard) {
-                if (!replaceCurrent("container exec failed", lifecycleContainerId)) {
-                    throw new Error("Running container is unavailable; automatic destructive recovery was refused.");
-                }
-            } else {
-                replace({ containerName, reason: "container exec failed", onRecreate });
+            } else if (!replaceCurrent("container exec failed", lifecycleContainerId)) {
+                throw new Error("Running container is unavailable; automatic destructive recovery was refused.");
             }
         }
 
@@ -216,7 +194,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
                 // An external start grants no own-start cleanup authority. Both paths
                 // must prove the full live contract before any setup helpers.
                 if (!beforeStart.running) ports.start(lifecycleContainerId);
-                if (!readiness(lifecycleContainerId)) {
+                if (!ports.canExec(lifecycleContainerId)) {
                     throw new Error("Restarted container is unavailable; preserving it without automatic replacement.");
                 }
                 ports.verifyBeforeSetup(lifecycleContainerId);

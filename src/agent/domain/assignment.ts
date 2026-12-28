@@ -44,6 +44,7 @@ const plainInput = /^[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}_.,:/#@+?!-]| (?![-/@#!]))*$
  *  so an input that is more than plain words waits for the agent as `kept`, to be read with a tool. Codex passes on the message as it is. */
 export function called(provider: string, {plugin,command}: SkillCall, input: string): {message: string; kept?: string} {
     const name = (plugin ? plugin + ":" : "") + command, text = input.trim();
+    if (!text) return {message:provider === "claude" ? "/" + name : assigned("$" + name)};
     if (provider !== "claude") return {message:assigned("$" + name + " " + text)};
     return plainInput.test(text) ? {message:"/" + name + " " + text}
         : {message:"/" + name + " Read the input of this task with the tool " + inputTool + " of " + reportServer + " first.",kept:text};

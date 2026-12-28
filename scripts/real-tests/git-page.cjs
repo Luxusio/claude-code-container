@@ -54,12 +54,12 @@ sandbox(async t => {
     await panel.getByRole("tab",{name:"변경"}).click(); await panel.locator(".git-commit textarea").fill("메모 고침"); await button(/커밋…$/).click(); await sheet.getByText("커밋할 파일 1").waitFor(); await fits("commit sheet"); await shot("side-commit");
     await sheet.getByRole("button",{name:"커밋",exact:true}).click(); await sheet.waitFor({state:"detached"}); assert.equal(git("show","--format=%s","--name-only"),"메모 고침\n\nnotes.md");
     // A hook that puts everything aside and then refuses. The message stays.
-    const hook = join(root,".git/hooks/pre-commit"); writeFileSync(hook,"#!/bin/sh\ngit stash push -q --keep-index; echo 'lint: 1 error' >&2; git stash pop -q; exit 1\n"); chmodSync(hook,0o755);
+    const hook = join(root,".git/hooks/pre-commit"); writeFileSync(hook,"#!/bin/sh\ngit stash push -q --keep-index; echo 'lint: 1 error' >&2; git stash pop -q; exit 1\n"); chmodSync(hook,0o755); await server.allowGit();
     // The state after the commit moves the other rows up, away from the pointer.
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor({state:"detached"});
     await row("login.ts").hover(); await row("login.ts").getByRole("button",{name:"스테이징"}).click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); await panel.locator(".git-commit textarea").fill("값 바꿈"); await button(/커밋…$/).click(); await sheet.getByText("커밋할 파일 1").waitFor(); await sheet.getByRole("button",{name:"커밋",exact:true}).click();
     await sheet.locator(".git-message",{hasText:"lint: 1 error"}).waitFor(); await fits("refused commit"); await shot("side-refused"); await sheet.getByRole("button",{name:"닫기"}).click(); assert.equal(await panel.locator(".git-commit textarea").inputValue(),"값 바꿈"); assert.equal(git("log","-1","--format=%s"),"메모 고침");
-    writeFileSync(hook,"#!/bin/sh\nexit 0\n"); await button(/커밋…$/).click(); await sheet.getByText("커밋할 파일 1").waitFor(); await sheet.getByRole("button",{name:"커밋",exact:true}).click(); await sheet.waitFor({state:"detached"});
+    writeFileSync(hook,"#!/bin/sh\nexit 0\n"); await server.allowGit(); await panel.locator(".git-op",{hasText:"확인 필요"}).waitFor({state:"hidden"}); await button(/커밋…$/).click(); await sheet.getByText("커밋할 파일 1").waitFor(); await sheet.getByRole("button",{name:"커밋",exact:true}).click(); await sheet.waitFor({state:"detached"});
     console.log("PASS partial commit; a refusal of a hook that stashes keeps the message");
 
     // The diff on the screen counts, also if the list is older. The user's own staging is no news about the file.
@@ -83,10 +83,10 @@ sandbox(async t => {
     await page.route("**/api",route => route.request().postDataJSON()?.action === "gitRun" ? route.abort("connectionreset") : route.continue()); await sheet.getByRole("button",{name:"커밋",exact:true}).click(); await sheet.getByText(/이 창을 닫고 변경 목록과 기록에서 상태를 확인한 뒤/).waitFor(); await page.unroute("**/api");
     assert.equal(await sheet.getByText("커밋할 파일 1").count(),0); await fits("lost answer"); await shot("side-commit-lost"); await sheet.getByRole("button",{name:"닫기"}).click(); assert.equal(await panel.locator(".git-commit textarea").inputValue(),"아직 없는 커밋");
     // Git works in this folder for somebody else: nothing can be pressed that the server would refuse.
-    writeFileSync(hook,"#!/bin/sh\nwhile [ -e " + join(t.home,"wait") + " ]; do sleep .1; done\n"); writeFileSync(join(t.home,"wait"),""); put("notes.md","slow\n"); await row("notes.md").waitFor();
+    writeFileSync(hook,"#!/bin/sh\nwhile [ -e " + join(t.home,"wait") + " ]; do sleep .1; done\n"); await server.allowGit(); writeFileSync(join(t.home,"wait"),""); put("notes.md","slow\n"); await row("notes.md").waitFor();
     const [{id:project}] = (await server.api("projectList")).projects, slow = {kind:"commit",message:"느린 훅"}, {ids} = await server.api("gitPreview",{project,request:slow}), work = server.api("gitRun",{project,request:slow,seen:ids,requestId:crypto.randomUUID()});
     await panel.locator(".git-op",{hasText:"Git 실행 중"}).waitFor(); for (const b of [button("모두 스테이징").first(),button("Stash…"),panel.locator(".git-commit .main"),button("확인 후 커밋…"),row("notes.md").locator("button.more")]) assert(await b.isDisabled(),"nothing to press while Git runs"); await shot("side-running");
-    rmSync(join(t.home,"wait")); await work; await t.until(() => row("notes.md").locator("button.more").isEnabled(),"free again",70000); await row("notes.md").hover(); await row("notes.md").getByRole("button",{name:"스테이징",exact:true}).click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); git("commit","-qm","메모"); await panel.locator(".git-commit textarea").fill(""); writeFileSync(hook,"#!/bin/sh\nexit 0\n");
+    rmSync(join(t.home,"wait")); await work; await t.until(() => row("notes.md").locator("button.more").isEnabled(),"free again",70000); await row("notes.md").hover(); await row("notes.md").getByRole("button",{name:"스테이징",exact:true}).click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); git("commit","-qm","메모"); await panel.locator(".git-commit textarea").fill(""); rmSync(hook);
     console.log("PASS diffs that are named and current, a lost answer, and a folder in which Git runs");
 
     // A conflict that another program left behind, here and in the wide tab.

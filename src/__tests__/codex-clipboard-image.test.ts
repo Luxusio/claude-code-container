@@ -33,8 +33,7 @@ describe("injectCodexClipboardImageArgs", () => {
             "codex",
             "--ask-for-approval",
             "never",
-            "--image",
-            ".omx/clipboard-images/clip.png",
+            "--image=.omx/clipboard-images/clip.png",
             CODEX_CLIPBOARD_IMAGE_PROMPT,
         ]);
     });
@@ -45,10 +44,17 @@ describe("injectCodexClipboardImageArgs", () => {
             "codex",
             "--model",
             "gpt-5",
-            "--image",
-            ".omx/clipboard-images/clip.png",
+            "--image=.omx/clipboard-images/clip.png",
             "describe this image",
         ]);
+    });
+
+    // Tried with codex-cli 0.180.0: --image takes every word up to the next option, and nothing after -- is an option.
+    it("puts the image before -- and leaves everything after it alone", () => {
+        expect(injectCodexClipboardImageArgs(["codex", "--", "-v means what?"], "clip.png")).toEqual(["codex", "--image=clip.png", "--", "-v means what?"]);
+        expect(injectCodexClipboardImageArgs(["codex", "--", "exec"], "clip.png")).toEqual(["codex", "--image=clip.png", "--", "exec"]);
+        expect(injectCodexClipboardImageArgs(["codex", "--", "--image"], "clip.png")).toEqual(["codex", "--image=clip.png", "--", "--image"]);
+        expect(injectCodexClipboardImageArgs(["codex", "--"], "clip.png")).toEqual(["codex", "--image=clip.png", "--", CODEX_CLIPBOARD_IMAGE_PROMPT]);
     });
 
     it("does not inject when codex already has an image", () => {
@@ -144,7 +150,7 @@ describe("maybeAttachCodexClipboardImage", () => {
             timestamp: 123, readImage,
         });
         const relativeImagePath = ".omx/clipboard-images/clipboard-123.png";
-        expect(result).toEqual({ args: ["codex", "--model", "plugin", "--local-provider", "ollama", "--image", relativeImagePath,
+        expect(result).toEqual({ args: ["codex", "--model", "plugin", "--local-provider", "ollama", `--image=${relativeImagePath}`,
             prompt ?? CODEX_CLIPBOARD_IMAGE_PROMPT], relativeImagePath });
         expect(readImage).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:4321", "token");
         expect(readFileSync(join(projectPath, relativeImagePath))).toEqual(image);
@@ -201,8 +207,7 @@ describe("maybeAttachCodexClipboardImage", () => {
         expect(result.relativeImagePath).toBe(".omx/clipboard-images/clipboard-123.png");
         expect(result.args).toEqual([
             "codex",
-            "--image",
-            ".omx/clipboard-images/clipboard-123.png",
+            "--image=.omx/clipboard-images/clipboard-123.png",
             CODEX_CLIPBOARD_IMAGE_PROMPT,
         ]);
 

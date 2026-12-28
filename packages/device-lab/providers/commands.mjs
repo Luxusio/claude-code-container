@@ -1,3 +1,4 @@
+import { OPERATION_MAXIMUM_MS } from "./domain/operation-limits.mjs";
 import { batchInvocation, quoteBatchArgument } from "@ccc/device-lab/windows-batch.js";
 import { spawnSync } from "child_process";
 import { existsSync, readdirSync } from "fs";
@@ -7,7 +8,7 @@ import { DISPLAY, PACKAGE_ROOT } from "./context.mjs";
 import { hiddenWindowsPowerShellArgs } from "./state/windows-system-powershell.mjs";
 
 export const DEVICE_COMMAND_TIMEOUT_MS = 120_000;
-export const DEVICE_COMMAND_MAX_TIMEOUT_MS = 600_000;
+export const DEVICE_COMMAND_MAX_TIMEOUT_MS = OPERATION_MAXIMUM_MS;
 export const DEVICE_COMMAND_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 export const DEVICE_COMMAND_MAX_BUFFER_LIMIT_BYTES = 64 * 1024 * 1024;
 export const DEVICE_COMMAND_DISCOVERY_TIMEOUT_MS = 5_000;

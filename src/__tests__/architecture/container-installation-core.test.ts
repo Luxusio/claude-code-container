@@ -20,8 +20,8 @@ function fixture() {
         confirmClaude(target, handle) { expect([target, handle]).toEqual(["target", probe]); calls.push("confirm"); return state.confirmation; },
         installClaude: () => effect("claude-install"), getNpmTools() { calls.push("catalog"); return state.catalog; },
         probeNpmWrapper() { calls.push("wrapper-probe"); return state.wrapper; }, probeNpmCache() { calls.push("cache"); return state.cache; },
-        cleanupNpmPackage: () => effect("cleanup"), cleanupNpmShim: () => effect("shim"), installNpm: () => effect("npm-install"),
-        reshimNpm: () => effect("reshim"), writeNpmWrapper: () => effect("wrapper"),
+        installNpmRuntime: () => effect("runtime"), installNpm: () => effect("npm-install"),
+        writeNpmWrapper: () => effect("wrapper"),
         createBubblewrapSession(target) { expect(target).toBe("target"); calls.push("session"); return {
             probe() { calls.push("bubble-probe"); return state.bubble.shift()!; }, updatePackageIndex: () => effect("index"), install: () => effect("bubble-install"),
         }; },
@@ -61,7 +61,7 @@ describe("finite container installation policy", () => {
     });
     it.each(["ready", "missing"] as const)("repairs missing wrapper with %s cache", kind => {
         const f = fixture(); f.state.cache = { kind }; f.app.ensureNpm("target", active);
-        expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", ...(kind === "missing" ? ["cleanup", "shim", "npm-install", "reshim"] : []), "wrapper"]);
+        expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", ...(kind === "missing" ? ["runtime", "npm-install"] : []), "wrapper"]);
         expect(f.events).toEqual(kind === "missing" ? [{ kind: "npm-installing", command: "gemini" }] : []);
     });
     it("refuses invalid cache before mutations", () => {
@@ -100,8 +100,8 @@ describe("finite container installation policy", () => {
         expect(f.calls).toEqual(["uv-probe"]); expect(f.events).toEqual([]); expect(f.failures).toEqual([[{ kind: "uv-probe-failed", reason }, f.evidence]]);
     });
     it.each([
-        ["claude-install", "claude-install"], ["cleanup", "npm-cleanup"], ["shim", "npm-shim-cleanup"], ["npm-install", "npm-install"],
-        ["reshim", "npm-reshim"], ["wrapper", "npm-wrapper"], ["index", "bubblewrap-update"], ["bubble-install", "bubblewrap-install"], ["uv-install", "uv-install"],
+        ["claude-install", "claude-install"], ["runtime", "npm-runtime"], ["npm-install", "npm-install"],
+        ["wrapper", "npm-wrapper"], ["index", "bubblewrap-update"], ["bubble-install", "bubblewrap-install"], ["uv-install", "uv-install"],
     ] as const)("stops after failed %s mutation", (stage, mutation) => {
         const f = fixture(); f.state.effects[stage] = { kind: "failed", reason: "failure", evidence: f.evidence };
         f.state.claude = { kind: "install-needed" }; f.state.cache = { kind: "missing" }; f.state.bubble = [{ kind: "missing" }]; f.state.uv = { kind: "missing" };

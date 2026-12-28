@@ -111,7 +111,7 @@ export function createDefaultToolCatalog(): ToolDefinition[] {
                 { hostDir: ".config/opencode", containerDir: "/home/ccc/.config/opencode" },
             ],
             needsNodeRuntime: false,
-            updateCommand: ["opencode", "update"],
+            updateCommand: ["opencode", "upgrade"],
             installCommand: "npm install -g opencode-ai",
         },
         {

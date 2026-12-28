@@ -1,4 +1,5 @@
 import { brokerAndroidAddress, brokerAndroidAvdName, brokerAndroidCommandSucceeded, brokerAndroidField, brokerAndroidNumber, brokerAndroidRecord, brokerAndroidReplacement, brokerAndroidSerial } from "../../domain/lifecycle/android-emulator-lifecycle.js";
+import { ANDROID_STOP_CONFIRMATION_MS, bootLimitMs } from "../../../../providers/domain/operation-limits.mjs";
 import type { MachineState } from "../../../../providers/domain/lifecycle/machine-state.mjs";
 import type { BrokerAndroidBoot, BrokerAndroidLifecycleInput, BrokerAndroidLifecycleRequest, BrokerAndroidLifecycleOutcome, BrokerAndroidOutcomeFacts, BrokerAndroidPreparation, BrokerAndroidRollback, BrokerAndroidFailureReason, BrokerAndroidProviderResult, BrokerAndroidPublication } from "../../domain/lifecycle/android-emulator-lifecycle.js";
 import type { BrokerAndroidCreatePortAllocation, BrokerAndroidCreatePortAllocationPorts, BrokerAndroidEmulatorLifecyclePorts, BrokerAndroidPreparationPorts } from "../../ports/lifecycle/android-emulator-lifecycle.js";
@@ -130,7 +131,7 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             device.avdRoot = createAvdRoot;
         }
         let claim;
-        try { claim = ports.claimDefinition(ownerId, persistedParsed, device); }
+        try { claim = await ports.claimDefinition(ownerId, persistedParsed, device); }
         catch (error) {
             const rollback = await rollbackClaim(device, null, preparation);
             if (!rollback.ok) return refusal(input, "provider-failed", "owner-device-state-rollback-failed", {stateError: ports.stateErrorCode(error) || "owner-state-write-failed", rollback});
@@ -147,7 +148,7 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
         const name = brokerAndroidField(device, "avdName");
         const preparation = ports.prepareStopInventory();
         if (!name || !/^[A-Za-z0-9._-]+$/.test(name) || preparation.kind === "unavailable") return "identity-unavailable";
-        const deadline = ports.now() + 30000;
+        const deadline = ports.now() + ANDROID_STOP_CONFIRMATION_MS;
         while (ports.now() < deadline) {
             let serialPresent: boolean;
             try {
@@ -173,7 +174,7 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
     async function confirmBoot(parsed: BrokerAndroidLifecycleRequest, device: unknown): Promise<BrokerAndroidBoot<Receipt>> {
         if (parsed.waitForBoot !== true) return {ok: true, ready: false, skipped: true};
         const serial = brokerAndroidSerial(device);
-        const timeout = Number.isFinite(parsed.bootTimeoutMs) ? Math.min(600000, Math.max(1000, Number(parsed.bootTimeoutMs))) : 60000;
+        const timeout = bootLimitMs(parsed.backend, parsed.bootTimeoutMs);
         const deadline = ports.now() + timeout;
         const preparation = ports.prepareBootProbe(serial);
         if (preparation.kind === "unavailable") return {ok: false, ready: false, reason: "probe-unavailable", error: preparation.observation};

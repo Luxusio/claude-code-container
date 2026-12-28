@@ -411,6 +411,21 @@ describe('collectForwardedEnv', () => {
         expect(forwardedKeys).not.toContain('BASH_FUNC_test%%');
     });
 
+    it('leaves out what only leads somewhere on this computer', () => {
+        const env = {
+            HOME: '/home/me',
+            XDG_CONFIG_HOME: '/opt/config', JAVA_HOME: '/usr/lib/jvm/17', SSL_CERT_FILE: '/etc/company.pem', DYLD_LIBRARY_PATH: '/opt/lib',
+            KUBECONFIG: '/etc/kube:/home/me/.kube/config', WORK: '/home/me',
+            NODE_OPTIONS: '--max-old-space-size=4096 --require /opt/hook.js', JAVA_TOOL_OPTIONS: '-javaagent:/opt/agent.jar',
+        };
+        expect(collectForwardedEnv(env).forwarded).toEqual([]);
+        const kept = {
+            NODE_OPTIONS: '--max-old-space-size=4096', JAVA_TOOL_OPTIONS: '-Dproxy=http://proxy.example/x',
+            API_URL: 'https://example.com/home/me', ROUTE: '/api/v1', OTHER: '/home/me2/x',
+        };
+        expect(Object.fromEntries(collectForwardedEnv({ HOME: '/home/me', ...kept }).forwarded)).toEqual(kept);
+    });
+
     it('uses the default byte limit when none is provided', () => {
         const env = {
             SMALL: '1',
@@ -483,7 +498,7 @@ describe('prompt', () => {
         expect(result).toBe('MixedCase');
     });
 
-    it('returns empty string when stream closes (close event)', async () => {
+    it('returns undefined when stream closes, unlike Enter alone', async () => {
         // Simulate stream close: question never calls back, but 'close' fires
         mockQuestion.mockImplementation(() => {
             // does not call callback
@@ -494,14 +509,16 @@ describe('prompt', () => {
             }
         });
 
-        const result = await prompt('Enter value: ');
-        expect(result).toBe('');
+        await expect(prompt('Enter value: ')).resolves.toBeUndefined();
+        mockQuestion.mockImplementation((_q: string, cb: (answer: string) => void) => cb(''));
+        mockOn.mockReset();
+        await expect(prompt('Enter value: ')).resolves.toBe('');
     });
 
     it('resolves with user answer even when rl.close() triggers close event synchronously', async () => {
         // Regression test: rl.close() inside question callback fires 'close' event synchronously.
         // resolve() must be called with the answer BEFORE rl.close(), or the close handler
-        // would win the race and return "" instead of the actual answer.
+        // would win the race and return undefined instead of the actual answer.
         let closeHandler: (() => void) | undefined;
         mockOn.mockImplementation((event: string, cb: () => void) => {
             if (event === 'close') closeHandler = cb;

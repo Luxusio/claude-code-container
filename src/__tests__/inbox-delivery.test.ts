@@ -10,7 +10,7 @@ import { agentNotices } from "../inbox/adapters/agents.js";
 import { conflictNotices, maybeUnfinished } from "../inbox/adapters/conflicts.js";
 import { createInbox, type InboxPorts } from "../inbox/application/index.js";
 import { coreOperations } from "../plugin/adapters/core-operations.js";
-import { prune, type Notice } from "../inbox/domain/index.js";
+import { maximumAnswer, prune, type Notice } from "../inbox/domain/index.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
 import { createEvents } from "../server/application/events.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
@@ -538,4 +538,31 @@ it("starts Git for a folder only while something in it may be unfinished", async
         writeFileSync(join(tree,".git"),"unclear");
         expect(maybeUnfinished(tree)).toBe(true);
     } finally { box.close(); }
+});
+
+it.each(["gone","invalid","conflict","no-channel","unknown-session"])("does not repeat an answer that its receiver refuses as %s, and says so", async code => {
+    const {inbox,later} = memory(), handle = vi.fn(() => { throw Object.assign(new Error("x"),{code}); });
+    inbox.onAnswer("automation",handle); inbox.start();
+    inbox.answer({id:inbox.raise(question()),request:"r",revision:1,choice:"a"});
+    await vi.waitFor(() => { expect(inbox.list()[0]).toMatchObject({state:"undelivered",read:false}); });
+    expect([handle.mock.calls.length,later.length]).toEqual([1,0]);
+});
+
+it("refuses a choice with more text than one answer can carry before it is stored", () => {
+    const {inbox} = memory(), id = inbox.raise(question()), answer = (length: number) => inbox.answer({id,request:"r",revision:1,choice:"a",text:"x".repeat(length)});
+    expect(() => answer(maximumAnswer - 1)).toThrow("1자 깁니다"); expect(inbox.list()[0].state).toBe("open");
+    expect(answer(maximumAnswer - 2)).toBe("answered");
+});
+
+it("tells the end of sessions that outlived the end of their container, and of no others", async () => {
+    const make = (title: string, profile: string) => ({id:randomUUID(),source:"ccc",title,state:"running",mode:"pty",completed:false,refs:{runtime:"claude",cwdRef:"c1",profile}} as Record<string,unknown> & {id: string});
+    const ended = make("Claude 1","default"), spared = make("Claude 2","work"), listed = [ended,spared];
+    const s = await server(undefined,undefined,{projects:{list:() => [{id:project,checkouts:[]}]},sessions:{list:async () => ({sessions:structuredClone(listed)})}});
+    const end = (one: typeof ended) => { Object.assign(one,{state:"exited",exitCode:4,endedAt:Date.now()}); s.events.publish({type:"session.ended",project,session:one.id,data:{known:true,exitCode:4}}); };
+    s.events.publish({type:"environment.ending",project,data:{sessions:listed.map(l => l.id)}});
+    // Nobody knows whether the container of this profile ended. Its session goes on, and breaks down at once.
+    s.events.publish({type:"environment.changed",project,data:{state:"unconfirmed",checkout:"c1",profile:"work"}});
+    end(ended); end(spared);
+    await vi.waitFor(async () => expect(await s.list()).toMatchObject([{title:"Claude 2 · 오류로 종료됨 (코드 4)"}]));
+    await new Promise(done => setTimeout(done,50)); expect(await s.list()).toHaveLength(1);
 });

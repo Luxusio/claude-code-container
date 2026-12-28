@@ -59,14 +59,15 @@ export function createQemuOwnedDataApplication(ports) {
         const selectedById = (action === "restore" || action === "delete") && args.snapshotId !== undefined;
         const selected = selectedById ? snapshots.find((snapshot) => snapshot.id === args.snapshotId) : undefined;
         if (selectedById && !selected) return { ok: false, error: "snapshot-not-found", snapshotId: args.snapshotId };
-        const parsedName = selected ? selected.name : parseSnapshotName(args.snapshotName);
-        const earlier = action === "create" || snapshots.some((snapshot) => snapshot.name === parsedName) ? undefined
-            : snapshots.find((snapshot) => snapshot.name === earlierSnapshotName(args.snapshotName));
-        const snapshotName = earlier ? earlier.name : parsedName;
+        const snapshotName = selected ? selected.name : parseSnapshotName(args.snapshotName);
         if (!snapshotName || (selected && parseSnapshotName(snapshotName) !== snapshotName)) return { ok: false, error: "invalid-snapshot-name" };
         const existingIndex = snapshots.findIndex((snapshot) => snapshot.name === snapshotName);
         if (action === "create" && existingIndex >= 0) return { ok: false, error: "snapshot-already-exists", snapshotName };
-        if (action !== "create" && existingIndex < 0) return { ok: false, error: "snapshot-not-found", snapshotName };
+        if (action !== "create" && existingIndex < 0) {
+            const earlier = snapshots.find((snapshot) => snapshot.name === earlierSnapshotName(args.snapshotName));
+            return { ok: false, error: "snapshot-not-found", snapshotName,
+                ...(earlier ? { hint: `An earlier version may have saved it as "${earlier.name}" (${earlier.createdAt}). If that is the one, repeat this with snapshotId "${earlier.id}".` } : {}) };
+        }
         // Records of earlier versions name snapshots that were never made.
         const recordOnly = action !== "create" && snapshots[existingIndex].diskSnapshot === false;
         if (recordOnly && action === "restore") return { ok: false, error: "snapshot-without-disk", snapshotName, hint: "This snapshot was recorded before the machine had a disk. Delete it and create a new one." };

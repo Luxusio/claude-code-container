@@ -134,6 +134,9 @@
   "src/container-runtime.ts": {
     "fs": 1
   },
+  "src/container/composition/container-exec.ts": {
+    "fs": 1
+  },
   "src/container/composition/host-directories.ts": {
     "fs": 1
   },
@@ -189,6 +192,9 @@
     "fs": 1
   },
   "src/private-json.ts": {
+    "fs": 1
+  },
+  "src/profile-sessions.ts": {
     "fs": 1
   },
   "src/profile.ts": {

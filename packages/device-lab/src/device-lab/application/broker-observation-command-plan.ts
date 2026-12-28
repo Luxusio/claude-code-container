@@ -25,7 +25,7 @@ export function createAndroidPreviewPortAllocation<Parsed extends LifecyclePrevi
 export function createLifecyclePreview<Parsed extends LifecyclePreviewRequest, Context, ProviderPlan, Allocation extends { ok: true; port: number } | { ok: false }>(
     ports: LifecyclePreviewPorts<Parsed, Context, ProviderPlan, Allocation>,
 ) {
-    return function plan(ownerId: string, parsed: Parsed, context: Context | undefined) {
+    return async function plan(ownerId: string, parsed: Parsed, context: Context | undefined) {
         let devices: unknown[];
         try { devices = ports.read(ownerId, parsed); }
         catch (error) { return { kind: "state-failed" as const, error }; }
@@ -69,7 +69,7 @@ export function createLifecyclePreview<Parsed extends LifecyclePreviewRequest, C
             ownerId, backend: parsed.backend, stateKey: parsed.stateKey, command: parsed.command, deviceId: parsed.deviceId,
             force: parsed.force, dryRun: parsed.dryRun,
             device,
-            providerPlan: context ? ports.existingPlan(ownerId, parsed, device, context) : null,
+            providerPlan: context ? await ports.existingPlan(ownerId, parsed, device, context) : null,
             providerAvailable: Boolean(context),
         } };
     };

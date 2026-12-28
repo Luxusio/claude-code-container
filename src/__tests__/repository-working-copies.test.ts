@@ -196,7 +196,11 @@ it("removes only its own clean copies whose work exists elsewhere and that nobod
 });
 
 it("keeps submodules and linked worktrees, and never repairs a link", async () => {
-    const library = repository("library"), folder = repository("work");
+    const library = at("library"), folder = repository("work");
+    // With the same words and time as in the other one, its first commit would be the same commit.
+    git(at(),"init","-q",library);
+    writeFileSync(join(library,"a.txt"),"one\n");
+    git(library,"add",".");git(library,"commit","-qm","first of the library");
     git(folder,"submodule","--quiet","add",library,"lib");git(folder,"commit","-qm","lib");
     git(folder,"worktree","add","-q",at("mine"),"-b","mine");
     const {projects,repositories} = client();

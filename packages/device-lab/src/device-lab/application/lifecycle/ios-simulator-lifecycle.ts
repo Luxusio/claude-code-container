@@ -1,5 +1,5 @@
 import {reached, simulatorMachineState} from "../../../../providers/domain/lifecycle/machine-state.mjs";
-import {brokerIosRecord, brokerIosCommandSucceeded, brokerIosCreateCommand} from "../../domain/lifecycle/ios-simulator-lifecycle.js";
+import {brokerIosBootTimeoutMs, brokerIosRecord, brokerIosCommandSucceeded, brokerIosCreateCommand} from "../../domain/lifecycle/ios-simulator-lifecycle.js";
 import type {BrokerIosLifecycleRequest, BrokerIosLifecycleInput, BrokerIosLifecycleResponse, BrokerIosProviderResult, BrokerIosPlannedCommand, BrokerIosRollback, BrokerIosShutdownSettlement, BrokerIosShutdownState } from "../../domain/lifecycle/ios-simulator-lifecycle.js";
 import type {BrokerIosSimulatorLifecyclePorts} from "../../ports/lifecycle/ios-simulator-lifecycle.js";
 
@@ -9,7 +9,7 @@ export async function rollbackBrokerIosCreate<Effect>(ports: BrokerIosSimulatorL
     const target = typeof device.udid === "string" ? device.udid : "";
     if (!target) return {attempted: false, ok: false, reason: "created-simulator-udid-missing"};
     if (!command.canCompensate) return {attempted: false, ok: false, reason: "created-simulator-provider-command-missing"};
-    const result = ports.execute(ports.prepareDelete(command.effect,target),{timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
+    const result = await ports.execute(ports.prepareDelete(command.effect,target),{timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
     return {attempted: true, ok: brokerIosCommandSucceeded(result), result};
 }
 export function createBrokerIosRecord(ownerId: string, parsed: BrokerIosLifecycleRequest, ports: {timestamp: () => string}): Record<string,unknown> {
@@ -19,9 +19,9 @@ export function planBrokerIosCreateCommand<Effect>(ownerId: string, parsed: Brok
     if (create.createSimulator === true) return ports.prepareCreate(brokerIosCreateCommand(ownerId,parsed,create));
     return {kind: "metadata-only"};
 }
-export function planBrokerIosExistingCommand<Effect>(ownerId: string, parsed: BrokerIosLifecycleRequest, device: unknown, ports: Pick<BrokerIosSimulatorLifecyclePorts<Effect>, "verifyOwnedTarget" | "prepareExisting">): BrokerIosPlannedCommand<Effect> {
+export async function planBrokerIosExistingCommand<Effect>(ownerId: string, parsed: BrokerIosLifecycleRequest, device: unknown, ports: Pick<BrokerIosSimulatorLifecyclePorts<Effect>, "verifyOwnedTarget" | "prepareExisting">): Promise<BrokerIosPlannedCommand<Effect>> {
     if (parsed.command === "device_delete" && parsed.deleteSimulator !== true) return {kind: "metadata-only"};
-    const owned = ports.verifyOwnedTarget(ownerId,device);
+    const owned = await ports.verifyOwnedTarget(ownerId,device);
     // Removed outside CCC: there is nothing to turn off or delete but the record.
     if (!owned.ok && owned.absent && (parsed.command === "device_stop" || parsed.command === "device_delete")) return {kind: "metadata-only"};
     if (!owned.ok) return {kind: "unavailable", error: owned.error, missing: owned.missing};
@@ -39,7 +39,7 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
         let execution: BrokerIosProviderResult = {ok: true, mode: "noop", provider: "host-broker-state", receipt: null};
         let createdUdid: string | null = null;
         if (command?.kind === "ready") {
-            const result = ports.executeCreate(command.effect,{timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
+            const result = await ports.executeCreate(command.effect,{timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
             execution = result;
             if (!brokerIosCommandSucceeded(execution)) return {kind: "provider-failed", error: execution.typedCreateInvalidResult === true ? "hyper-v-create-invalid-result" : "provider-command-failed", plan, execution};
             createdUdid = result.createdUdid;
@@ -83,11 +83,11 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
             ...(auxiliary ? {auxiliary: auxiliary.result} : {})};
         const execution: BrokerIosProviderResult = command.kind === "metadata-only"
             ? {ok: true, mode: "noop", provider: "host-broker-state", receipt: null}
-            : ports.execute(command.effect,{timeoutMs: commandAllowance, outputLimit: ports.outputLimit});
+            : await ports.execute(command.effect,{timeoutMs: commandAllowance, outputLimit: ports.outputLimit});
         let success = brokerIosCommandSucceeded(execution);
         if (!success && command.kind === "ready" && parsed.command !== "device_delete") {
             const timeoutMs = Math.floor(Math.min(ports.commandTimeoutMs, remainingMs()));
-            const state = timeoutMs >= 1 ? ports.observeState(command.effect,ownerId,expected,{timeoutMs, outputLimit: ports.outputLimit}) : null;
+            const state = timeoutMs >= 1 ? await ports.observeState(command.effect,ownerId,expected,{timeoutMs, outputLimit: ports.outputLimit}) : null;
             success = reached(stopping ? "stop" : "start",false,() => simulatorMachineState(state)) || stopping && state === "Shutting Down";
         }
         let shutdown: BrokerIosShutdownSettlement | undefined;
@@ -101,7 +101,7 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
                 const timeoutMs = Math.floor(remainingMs());
                 if (!(timeoutMs >= 1)) break;
                 let observation;
-                try { observation = ports.observeShutdown(command.effect, ownerId, expected, {timeoutMs, outputLimit: ports.outputLimit}); }
+                try { observation = await ports.observeShutdown(command.effect, ownerId, expected, {timeoutMs, outputLimit: ports.outputLimit}); }
                 catch { shutdown = {ok: false, reason: "observation-failed", attempts: attempts + 1, lastState}; break; }
                 attempts++;
                 const recognized = observation.ok && ["Shutdown", "Booted", "Shutting Down"].includes(observation.state || "");
@@ -112,7 +112,7 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
                 }
                 if (observation.state === "Shutdown") { shutdown = {ok: true, attempts, lastState: "Shutdown"}; break; }
                 if (observation.state === "Booted" && commandAttempts === 1) {
-                    const retry = ports.executeShutdownIfCurrent(ownerId, parsed, expected, command.effect, {remainingMs, outputLimit: ports.outputLimit});
+                    const retry = await ports.executeShutdownIfCurrent(ownerId, parsed, expected, command.effect, {remainingMs, outputLimit: ports.outputLimit});
                     if (retry.kind === "state-conflict") return {kind: "state-conflict", plan, device: retry.device, execution, success: false,
                         publication: {found: retry.found, matched: false, device: retry.device},
                         shutdown: {ok: false, reason: "observation-failed", attempts, lastState, commandAttempts}, mutatesHost: true, recoveryRequired: true,
@@ -131,10 +131,12 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
         }
 
         if (shutdown?.ok && !(Math.floor(remainingMs()) >= 1)) { shutdown = {...shutdown, ok: false, reason: "timed-out"}; success = false; }
-        const publication = success ? ports.publish(ownerId,parsed.stateKey,parsed.deviceId,expected,{kind: parsed.command === "device_start" ? "start" : parsed.command === "device_stop" ? "stop" : "delete" }, stopping ? {remainingMs} : undefined) : undefined;
+        const simulatorBoot = success && command.kind === "ready" && parsed.command === "device_start" && parsed.waitForBoot === true
+            ? await ports.confirmBoot(command.effect,{timeoutMs: brokerIosBootTimeoutMs(parsed), outputLimit: ports.outputLimit}) : undefined;
+        const publication = success ? ports.publish(ownerId,parsed.stateKey,parsed.deviceId,expected,parsed.command === "device_start" ? {kind: "start", ...(simulatorBoot ? {ready: simulatorBoot.ready} : {})} : {kind: parsed.command === "device_stop" ? "stop" : "delete"}, stopping ? {remainingMs} : undefined) : undefined;
         if (shutdown?.ok && publication?.deadlineExpired) { shutdown = {...shutdown, ok: false, reason: "timed-out"}; success = false; }
         const device = success ? publication?.device : shutdown ? expected : plan?.device;
-        return {kind: publication && !publication.matched ? "state-conflict" : success ? "completed" : "operation-failed", plan, device, execution, success, publication, ...(retryExecution ? {retryExecution} : {}), ...(auxiliary ? {auxiliary: auxiliary.result} : {}), ...(shutdown ? {shutdown, mutatesHost: true, recoveryRequired: !shutdown.ok} : {}) };
+        return {kind: publication && !publication.matched ? "state-conflict" : success ? "completed" : "operation-failed", plan, device, execution, success, publication, ...(simulatorBoot ? {simulatorBoot} : {}), ...(retryExecution ? {retryExecution} : {}), ...(auxiliary ? {auxiliary: auxiliary.result} : {}), ...(shutdown ? {shutdown, mutatesHost: true, recoveryRequired: !shutdown.ok} : {}) };
     }
     return {create, start: existing, stop: existing, delete: existing, createRecord, planCreate, planExisting};
 }

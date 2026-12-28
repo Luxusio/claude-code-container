@@ -10,7 +10,7 @@ const app = createContainerCreateLifecycle(ports);
 const request: ContainerCreateLifecycleRequest = { containerName: "name", projectMountIdentity: "identity" };
 const result: ContainerCreateLifecycleOutcome = app.run(request);
 const created: ContainerCreateResult = { kind: "created", containerId: null };
-const failed: ContainerCreateResult = { kind: "failed" };
+const failed: ContainerCreateResult = { kind: "failed", reason: "refused" };
 const refusals = [
     { kind: "namespace-appeared", containerName: "name" },
     { kind: "collision", containerName: "owner", profile: "default" },

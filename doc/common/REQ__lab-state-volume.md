@@ -61,8 +61,9 @@ project container first (`ccc rm`, or let the one-time recreate happen), then:
 docker volume rm <container-name>-lab-state
 ```
 
-`ccc clean --volumes` also removes these volumes, but it removes every `ccc-*` volume,
-including `ccc-mise-cache` and `ccc-codex-packages`.
+`ccc clean --volumes` also removes these volumes, together with `ccc-mise-cache` and
+`ccc-codex-packages`. It keeps a volume that a container still uses, and volumes of others
+whose names begin with `ccc-` too.
 
 ## Verification cues
 

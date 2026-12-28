@@ -377,10 +377,43 @@ describe("validated derived image cache", () => {
         expect(ensureIdentityImage(baseId, identity)).toBe(builtId);
         expect(buildCalls()[0][2].timeout).toBe(1_200_000);
         for (const [, args, options] of mocks.spawn.mock.calls) {
-            if (args[0] === "build") continue;
+            if (args[0] === "build" || args[0] === "images") continue;
             expect(options.timeout).toBe(args[0] === "image" && args[1] === "inspect" ? 30_000 : 600_000);
         }
         expect(mocks.lock.mock.calls[0][2]).toEqual({ waitMs: 1_260_000 });
+    });
+
+    it("removes unused images of earlier versions after a build, and only those", () => {
+        const id = (letter: string) => `sha256:${letter.repeat(64)}`, labels = getIdentityLabels(identity);
+        const made = (letter: string, base: string, own: Record<string, string> = labels, Created = "2020-01-01T00:00:00Z") =>
+            ({ Id: id(letter), Created, Config: { User: "ccc", Labels: { ...own, "ccc.identity.base": base } } });
+        const others = {
+            ["1".repeat(64)]: made("1", id("7")), ["2".repeat(64)]: made("2", id("8")),
+            ["3".repeat(64)]: made("3", id("9"), { ...labels, "ccc.identity.uid": "77" }),
+            ["4".repeat(64)]: made("4", id("9"), labels, new Date().toISOString()),
+        };
+        fakeRuntime();
+        const normal = mocks.spawn.getMockImplementation()!, removed: string[] = [];
+        mocks.spawn.mockImplementation((command, args, options) => {
+            if (args[0] === "images") return result(0, [...Object.keys(others).map(tag => `ccc-identity:${tag}`), "ccc-identity:mine"].join("\n"));
+            if (args[0] === "image" && args[1] === "rm") {
+                expect(args).not.toContain("--force");
+                removed.push(args[2]);
+                // A container still uses the second one.
+                return args[2] === id("2") ? result(1, "", "conflict") : result();
+            }
+            if (args[0] === "image" && args[1] === "inspect" && args.length > 3) return result(0, JSON.stringify(Object.values(others)));
+            if (args[0] === "image" && args[1] === "inspect" && args[2] === id("7")) {
+                return result(0, JSON.stringify([{ Id: id("7"), RepoTags: ["luxusio/claude-code-container:1.0.0", `ccc-identity-base:${"7".repeat(64)}`] }]));
+            }
+            return normal(command, args, options);
+        });
+        expect(ensureIdentityImage(baseId, identity)).toBe(builtId);
+        expect(removed).toEqual([id("1"), id("2"), "luxusio/claude-code-container:1.0.0", `ccc-identity-base:${"7".repeat(64)}`]);
+        removed.length = 0;
+        // Nothing was built, so nothing got outdated.
+        expect(ensureIdentityImage(baseId, identity)).toBe(builtId);
+        expect(removed).toEqual([]);
     });
 
     it("reports a timed-out build's recent phase, rejects it, and permits a validated retry", () => {

@@ -29,6 +29,8 @@ The run contract does not compare the network. An existing container keeps the
 host network and is not stopped or created again for this change. It moves to
 the isolated network when it is replaced for another reason, such as a new image
 or `ccc rm`. Until then, old containers still share a network with each other.
+They also share one ccc-proxy. When the container that runs it ends, another one
+takes over within a few seconds.
 
 ## Where the host network stays
 

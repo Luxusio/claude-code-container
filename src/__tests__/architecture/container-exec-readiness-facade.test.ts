@@ -81,7 +81,8 @@ const unavailablePowerShell = path.win32.join("\\\\?\\GLOBALROOT\\SystemRoot\\Sy
 function fakePath(selected: string): string {
     if (selected === unavailablePowerShell) throw Object.assign(new Error("unavailable fixture process identity"), { code: "ENOENT" });
     expect(fixtureHost.contains(native.root, selected) || fixtureHost.contains(ownedSource, selected)
-        || /^\/proc\/(?:\d+\/(?:stat|cmdline)|sys\/kernel\/random\/boot_id)$/.test(selected), `Unexpected fixture filesystem path: ${selected}`).toBe(true);
+        || /^\/proc\/(?:\d+\/(?:stat|cmdline)|sys\/kernel\/random\/boot_id|self\/ns\/pid)$/.test(selected)
+        || ["/.dockerenv", "/run/.containerenv", "/etc/machine-id"].includes(selected), `Unexpected fixture filesystem path: ${selected}`).toBe(true);
     return selected;
 }
 

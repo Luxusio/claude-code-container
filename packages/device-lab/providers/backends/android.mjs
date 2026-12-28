@@ -1,3 +1,4 @@
+import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { dumpAndroidUi, readAndroidUi, observeAndroidApp, presentAndroidTextWait, presentAndroidAppWait } from "./android-wait.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
@@ -31,6 +32,7 @@ import { readAndroidAvdIdentity } from "../state/android-avd-identity.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath } from "../state/windows-system-powershell.mjs";
 import { claimAndroidDevice, findAndroidDevice, mutateAndroidDevices, readAndroidDevices, transitionAndroidDevice, updateAndroidDevice } from "../state/android-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
+import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
 import { terminateRecordedRuntimeTree, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
@@ -74,8 +76,6 @@ function presentRecordingOutcome(outcome) {
 
 const ANDROID_SCREENSHOT_TIMEOUT_MS = 30_000;
 const ANDROID_SCREENSHOT_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
-const ANDROID_TRANSFER_TIMEOUT_MS = 300_000;
-const ANDROID_HELPER_MAX_TIMEOUT_MS = 300_000;
 
 function androidSdkCandidates() {
     const candidates = [];
@@ -516,15 +516,9 @@ function ensureAdbDevice(deviceId) {
     return { device, adb: discovery.adb };
 }
 
-function androidHelperTimeoutMs(value, fallback = ANDROID_TRANSFER_TIMEOUT_MS) {
-    const requested = Number(value);
-    if (!Number.isFinite(requested) || requested <= 0) return fallback;
-    return Math.min(ANDROID_HELPER_MAX_TIMEOUT_MS, Math.max(1, Math.trunc(requested)));
-}
-
 function runAdbDeviceCommand(device, adb, args, options = {}) {
     const r = options.timeoutMs
-        ? runWithTimeout(adb, adbArgsForDevice(device, args), androidHelperTimeoutMs(options.timeoutMs))
+        ? runWithTimeout(adb, adbArgsForDevice(device, args), operationLimitMs(options.timeoutMs, TRANSFER_USUAL_MS))
         : run(adb, adbArgsForDevice(device, args));
     return r.status === 0
         ? { ok: true, stdout: r.stdout, stderr: r.stderr, status: r.status }
@@ -720,6 +714,8 @@ export function listAndroidDevices() { return deviceObservation.owned(); }
 
 const androidEmulatorLifecycle = createAndroidEmulatorLifecycle({
     provisionAndroidAvd(discovery, input) {
+        // The lifecycle looked just before: no AVD has this name.
+        noteDeviceCreation(() => ({ name: input.avdName, nameWasFree: true, root: androidAvdHome() }));
         const args = ["create", "avd", "--name", input.avdName, "--package", input.systemImage, "--force"];
         if (input.deviceProfile) args.push("--device", input.deviceProfile);
         const diagnostic = runWithInput(discovery.native.avdmanager, args, "no\n", { timeout: 300_000 });
@@ -869,8 +865,8 @@ function androidAppArguments(effect) {
  * @returns {import('../ports/mobile-app-management.mjs').AndroidAppCommandObservation} */
 export function performAndroidAppEffect(adb, prefix, effect) {
     const args = [...prefix, ...androidAppArguments(effect)];
-    const command = effect.kind === "install" && effect.helperTimeoutMs
-        ? runWithTimeout(adb, args, androidHelperTimeoutMs(effect.helperTimeoutMs))
+    const command = effect.kind === "install"
+        ? runWithTimeout(adb, args, operationLimitMs(effect.helperTimeoutMs, TRANSFER_USUAL_MS))
         : run(adb, args);
     const launch = effect.kind === "launch-component" || effect.kind === "launch-package";
     const launchFailed = launch && /(?:no activities found to run|monkey aborted|error:\s*(?:activity|unable to resolve intent)|activity class .* does not exist)/i.test(`${command.stdout || ""}\n${command.stderr || ""}`);
@@ -903,8 +899,10 @@ const androidDeviceAccessPorts = {
         return { kind: "ready", target: {device:selected.device,native:selected} };
     },
     uiPath: device => `/sdcard/window-${device.id}.xml`,
-    executeShell: (target,command) => {
-        const diagnostic = run(target.native.adb, adbArgsForDevice(target.device,["shell",command]));
+    executeShell: (target,command,timeoutMs) => {
+        const args = adbArgsForDevice(target.device,["shell",command]);
+        const diagnostic = timeoutMs === undefined ? run(target.native.adb, args)
+            : runWithTimeout(target.native.adb, args, operationLimitMs(timeoutMs));
         return diagnostic.status === 0 ? {ok:true,value:undefined,diagnostic} : {ok:false,diagnostic};
     },
     dumpUi: (target,path,timeoutMs) => dumpAndroidUi(target.native.adb,adbArgsForDevice(target.device,[]),path,timeoutMs),
@@ -1134,6 +1132,14 @@ async function handleAndroidToolUnlocked(name, args) {
     }
 }
 
+function removeUnfinishedAvd({ made }) {
+    const root = approvedAndroidAvdRoot(made.root);
+    if (!root || !isSafeProvisionedAvdName(made.name)) return false;
+    if (!listOwnedAndroidAvdArtifacts(ownerId(), { root }).some(artifact => artifact.name === made.name)) return true;
+    const verifyInactive = () => androidAvdIsInactive(androidDiscovery(), { avdName: made.name });
+    return verifyInactive() && deleteOwnedAndroidAvd(made.name, { avdRoot: root, verifyInactive }).ok;
+}
+
 export async function handleAndroidTool(name, args) {
     if (name === "device_create" && !backendHintAllows(args, "android-emulator")) return undefined;
     if (name === "device_record_video_start" && backendHintAllows(args, "android-emulator")
@@ -1152,9 +1158,11 @@ export async function handleAndroidTool(name, args) {
     if (!createsDevice && !findAndroidDevice(deviceId)) return handleAndroidToolUnlocked(name, args);
     try {
         const fencesAndroidPort = createsDevice || name === "device_start";
-        return await withOwnerDeviceOperation("android", deviceId, () => fencesAndroidPort
+        const operate = () => fencesAndroidPort
             ? withAndroidEmulatorPortAllocation(() => handleAndroidToolUnlocked(name, args))
-            : handleAndroidToolUnlocked(name, args));
+            : handleAndroidToolUnlocked(name, args);
+        return await withOwnerDeviceOperation("android", deviceId, () => createsDevice
+            ? withDeviceCreation("android", deviceId, removeUnfinishedAvd, operate) : operate());
     } catch (error) {
         if (error?.code !== "shared-mutation-lock-timeout") throw error;
         return textResult(false, `Android device operation lock failed: ${error instanceof Error ? error.message : String(error)}`);

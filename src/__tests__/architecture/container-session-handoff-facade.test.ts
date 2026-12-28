@@ -68,6 +68,12 @@ vi.mock("fs", async original => ({
     mkdirSync: native.mkdir, openSync: native.open, fstatSync: native.fstat,
     closeSync: native.close, rmSync: native.rm,
 }));
+vi.mock("@ccc/safe-files", async original => ({
+    ...await original<typeof import("@ccc/safe-files")>(),
+    createBelow: (root: string, path: string, content: string) => native.write(join(root, path), content),
+    readBelow: (root: string, path: string) => native.read(join(root, path)),
+    removeBelow: (root: string, path: string) => native.rm(join(root, path), { force: true }),
+}));
 vi.mock("os", async original => ({
     ...await original<typeof import("node:os")>(), homedir: () => resolve("/fixture/home"),
 }));

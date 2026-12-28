@@ -109,13 +109,13 @@ describe("what takes an action back",() => {
 
 describe("what the user agreed to",() => {
     const look = (ids: Record<string,string>, facts: Preview["facts"]) => ({ids,facts,warnings:[]}) as Preview;
-    it("holds for exactly these hooks and this address in this repository",() => {
+    it("holds for exactly this address in this repository",() => {
         const hook = look({hooks:"1"},{hooks:["pre-commit"]}), push = look({address:"1"},{remoteUrl:"x"});
-        expect([isAgreed("r",look({hooks:""},{})),isAgreed("r",hook),isAgreed("r",push)]).toEqual([true,false,false]);
+        // The server asks about hooks, once for each content.
+        expect([isAgreed("r",look({hooks:""},{})),isAgreed("r",hook),isAgreed("r",push)]).toEqual([true,true,false]);
         agreedTo("r",hook);
-        expect([isAgreed("r",hook),isAgreed("r",look({hooks:"2"},{hooks:["pre-commit"]})),isAgreed("other",hook),isAgreed("r",push)]).toEqual([true,false,false,false]);
         agreedTo("r",push);
-        expect([isAgreed("r",push),isAgreed("r",look({address:"2"},{remoteUrl:"x"}))]).toEqual([true,false]);
+        expect([isAgreed("r",push),isAgreed("other",push),isAgreed("r",look({address:"2"},{remoteUrl:"x"}))]).toEqual([true,false,false]);
     });
 });
 

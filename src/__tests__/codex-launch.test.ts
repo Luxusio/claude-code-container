@@ -17,13 +17,16 @@ function probe(status: number | null, stdout = "", extra = {}) {
 function missingDaemon() { return probe(1, "ccc-codex-daemon-missing\n"); }
 const startHelp = "Usage: codex app-server daemon start [OPTIONS]\n";
 const ready = (command: string[]) => ({ ok: true, command });
+/** The tests replace what the prepared start does. */
+type FixturePorts<T> = ContainerExecPorts<T> & { startContainer: ReturnType<ContainerExecPorts<T>["prepareContainer"]>["start"] };
+
 function execFixture() {
     const catalog = createDefaultToolCatalog(), handle = Symbol("prepared"), events: string[] = [];
     // Opaque application capability; native lock qualification is tested separately.
     const bindGuard = Object.freeze({ root: "/fixture" }) as RuntimeBindGuard;
     let stateHeld = false, lifecycleHeld = false, cleanupEnabled = false;
     let readyId: string | null = null;
-    const ports: ContainerExecPorts<symbol> = {
+    const ports: FixturePorts<symbol> = {
         ensureRuntime: vi.fn(), resolveProject: () => "/fixture/project", ensureDirectories: vi.fn(), ensureProjectTools: async () => {},
         projectId: () => "fixture", debugEnabled: () => false, terminalReady: vi.fn(() => false), runtime: () => "docker",
         tool: name => catalog.find(tool => tool.name === name), defaultTool: () => catalog[0],
@@ -70,6 +73,7 @@ function execFixture() {
         }),
         setCleanupEnabled: vi.fn<ContainerExecPorts<symbol>["setCleanupEnabled"]>(enabled => { cleanupEnabled = enabled; }), confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T) { return operation(); },
+        containerSetup: () => ({ complete: true, finish: vi.fn() }),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: async () => [],
         setupProxy: vi.fn(), containerRunning: () => true, installTools: vi.fn(), ensureClaude: vi.fn(),
         prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(), syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(),

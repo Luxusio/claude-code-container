@@ -1,6 +1,7 @@
+import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
 import { createBrokerRecordingApplication } from "../../../packages/device-lab/src/device-lab/application/broker-recording.js";
-import type { BrokerRecordingRequest } from "../../../packages/device-lab/src/device-lab/domain/broker-recording.js";
+import { recordingLaunchPlan, type BrokerRecordingRequest } from "../../../packages/device-lab/src/device-lab/domain/broker-recording.js";
 import type { BrokerRecordingPorts } from "../../../packages/device-lab/src/device-lab/ports/broker-recording.js";
 
 const owner = "recording-owner";
@@ -29,7 +30,7 @@ function fixture() {
         resolveIosTarget: unexpected,
         localPath: () => "/private/new.mp4", prepareOutput: () => undefined,
         launchAndroidRecording: unexpected, launchIosRecording: unexpected,
-        stopAndroidRecording: unexpected, pullAndroidRecording: unexpected, recordedFile: () => ({ state: "unknown" }), removeAndroidRecording: unexpected,
+        stopAndroidRecording: unexpected, pullAndroidRecording: unexpected, recordedFile: async () => ({ state: "unknown" }), removeAndroidRecording: unexpected,
         signal: unexpected, waitForExit: unexpected, artifactWhole: () => true, pause: unexpected,
         timestamp: () => "2026-10-11T00:00:00.000Z", runtimeId: () => "new-runtime",
     };
@@ -45,7 +46,7 @@ function stoppedFixture() {
         effects.push("signal");
         return { attempted: true, ok: true, receipt: {} };
     };
-    ports.stopAndroidRecording = (context, serial) => {
+    ports.stopAndroidRecording = async (context, serial) => {
         expect(context).toMatchObject({ ownerId: owner, target: { stateKey: "android", device: { id: "pixel" } }, recording: activeRecording });
         expect(serial).toBe("emulator-5580");
         effects.push("stop");
@@ -55,13 +56,13 @@ function stoppedFixture() {
         effects.push("exit");
         return true;
     };
-    ports.pullAndroidRecording = (context, serial, remotePath, localPath) => {
+    ports.pullAndroidRecording = async (context, serial, remotePath, localPath) => {
         expect(context).toMatchObject({ ownerId: owner, recording: { ...activeRecording, active: false, artifactCopyPending: true } });
         expect({ serial, remotePath, localPath }).toEqual({ serial: "emulator-5580", remotePath: activeRecording.remotePath, localPath: activeRecording.localPath });
         effects.push("pull");
         return { ok: true, refusal: null, receipt: {} };
     };
-    ports.removeAndroidRecording = (context, serial, remotePath) => {
+    ports.removeAndroidRecording = async (context, serial, remotePath) => {
         expect(context).toMatchObject({ ownerId: owner, recording: { ...activeRecording, active: false, artifactCopyPending: true, artifactCopied: true } });
         expect({ serial, remotePath }).toEqual({ serial: "emulator-5580", remotePath: activeRecording.remotePath });
         effects.push("remove");
@@ -90,7 +91,7 @@ describe("broker recording artifact recovery", () => {
     it("retains the exact stopped recording through repeated copy failures and retries without stopping again", async () => {
         const { ports, device, effects } = stoppedFixture();
         let attempts = 0;
-        ports.pullAndroidRecording = context => {
+        ports.pullAndroidRecording = async context => {
             expect(context.recording).toMatchObject({ active: false, artifactCopyPending: true, runtimeId: activeRecording.runtimeId });
             effects.push("pull");
             return { ok: ++attempts >= 3, refusal: null, receipt: { attempt: attempts } };
@@ -116,7 +117,7 @@ describe("broker recording artifact recovery", () => {
         const { ports, device, effects } = stoppedFixture();
         let copies = 0;
         const pull = ports.pullAndroidRecording;
-        ports.pullAndroidRecording = (...args) => { copies++; return pull(...args); };
+        ports.pullAndroidRecording = async (...args) => { copies++; return pull(...args); };
         ports.artifactWhole = path => {
             expect(path).toBe(activeRecording.localPath);
             return copies >= 4;
@@ -236,7 +237,7 @@ describe("broker recording artifact recovery", () => {
     it("retains copied evidence after removal failure and retries removal without copying again", async () => {
         const { ports, device, effects } = stoppedFixture();
         let attempts = 0;
-        ports.removeAndroidRecording = context => {
+        ports.removeAndroidRecording = async context => {
             expect(context.recording).toMatchObject({ active: false, artifactCopyPending: true, artifactCopied: true });
             effects.push("remove");
             return { ok: ++attempts !== 1, refusal: null, receipt: {} };
@@ -329,13 +330,13 @@ describe("broker recording current policies", () => {
         const identity = { incarnation: "new-process" };
         ports.launchAndroidRecording = async (serial, remotePath, timeLimitSec, localPath) => {
             expect({ serial, remotePath, timeLimitSec, localPath }).toEqual({ serial: "emulator-5580",
-                remotePath: "/sdcard/ccc-pixel-recording.mp4", timeLimitSec: 180, localPath: "/private/new.mp4" });
+                remotePath: "/sdcard/ccc-pixel-recording-20261011000000000.mp4", timeLimitSec: 180, localPath: "/private/new.mp4" });
             return { ok: true, refusal: null, pid: 34567, processIdentity: identity, receipt: { launch: "controlled" } };
         };
         expect(await createBrokerRecordingApplication(ports).start(owner, request("device_record_video_start"))).toMatchObject({ kind: "started" });
         expect(device.recording).toMatchObject({
             active: true, runtimeId: "new-runtime", pid: 34567, processIdentity: identity,
-            localPath: "/private/new.mp4", remotePath: "/sdcard/ccc-pixel-recording.mp4", timeLimitSec: 180,
+            localPath: "/private/new.mp4", remotePath: "/sdcard/ccc-pixel-recording-20261011000000000.mp4", timeLimitSec: 180,
         });
     });
 
@@ -376,7 +377,7 @@ describe("broker recording current policies", () => {
     ])("preserves failed-stop policy for refusal=$refusal after a successful host signal", async ({ refusal, kind, retained, effects: expectedEffects }) => {
         const { ports, device, effects } = stoppedFixture();
         const execution = { ok: false, refusal, receipt: { stop: "denied" } };
-        ports.stopAndroidRecording = (context, serial) => {
+        ports.stopAndroidRecording = async (context, serial) => {
             expect(context.recording).toEqual(activeRecording);
             expect(serial).toBe("emulator-5580");
             effects.push("stop");
@@ -394,7 +395,7 @@ describe("broker recording current policies", () => {
         device.recording = activeRecording;
         ports.signal = () => ({ attempted: true, ok: true, receipt: {} });
         ports.observeProcess = () => ({ status: "match" });
-        ports.stopAndroidRecording = (context, serial) => {
+        ports.stopAndroidRecording = async (context, serial) => {
             expect(context).toMatchObject({ ownerId: owner, recording: activeRecording });
             expect(serial).toBe("emulator-5580");
             return { ok: true, refusal: null, receipt: {} };
@@ -412,25 +413,66 @@ describe("a broker recording that went wrong", () => {
     const failedPull = { ok: false, refusal: null, receipt: {} };
     it("gives up a video that is not on the device any more, and says so", async () => {
         const { ports, device } = stoppedFixture();
-        ports.pullAndroidRecording = () => failedPull;
-        ports.recordedFile = () => ({ state: "missing" });
+        ports.pullAndroidRecording = async () => failedPull;
+        ports.recordedFile = async () => ({ state: "missing" });
         ports.publish = (_owner, _state, _id, _expected, replacement) => { device.recording = replacement; return { found: true, matched: true, currentRecording: replacement, device }; };
         expect(await createBrokerRecordingApplication(ports).stop(owner, request("device_record_video_stop"))).toMatchObject({
             kind: "stopped", warning: "recording-file-missing", detail: expect.stringContaining(activeRecording.remotePath), recording: { artifactLost: true, localPath: null },
         });
         expect(device.recording).toBeNull();
     });
+    it("goes on without a video that cannot be fetched when it is told to, and leaves the video on the device", async () => {
+        const { ports, device, effects } = stoppedFixture();
+        ports.pullAndroidRecording = async () => failedPull;
+        ports.recordedFile = async () => ({ state: "present", bytes: 10 });
+        const app = createBrokerRecordingApplication(ports);
+        expect(await app.stop(owner, request("device_record_video_stop"))).toMatchObject({ kind: "stopped-with-copy-failure", remedy: expect.stringContaining("force:true") });
+        expect(await app.start(owner, request("device_record_video_start"))).toMatchObject({ error: "recording-artifact-copy-pending", remedy: expect.stringContaining("force:true") });
+        expect(await app.stop(owner, { ...request("device_record_video_stop"), force: true })).toMatchObject({
+            kind: "stopped", warning: "recording-file-left-on-device", detail: expect.stringContaining(activeRecording.remotePath), recording: { artifactCopyPending: false, localPath: null },
+        });
+        expect(device.recording).toBeNull();
+        expect(effects).not.toContain("remove");
+    });
+    it("fetches the video with force too when it can, and does not pass a refusal", async () => {
+        const fetched = stoppedFixture();
+        const forced = { ...request("device_record_video_stop"), force: true };
+        const result = await createBrokerRecordingApplication(fetched.ports).stop(owner, forced);
+        expect(result).toMatchObject({ kind: "stopped", recording: { localPath: activeRecording.localPath } });
+        expect(result).not.toHaveProperty("warning");
+        const refused = stoppedFixture();
+        refused.ports.pullAndroidRecording = async () => ({ ok: false, refusal: "guard-refused", receipt: {} });
+        expect(await createBrokerRecordingApplication(refused.ports).stop(owner, forced)).toMatchObject({ kind: "stopped-with-copy-failure" });
+        expect(refused.device.recording).toMatchObject({ artifactCopyPending: true });
+    });
+    it("gives each recording its own name on the device", () => {
+        const name = (timestamp: string) => recordingLaunchPlan(request("device_record_video_start"), { stateKey: "android", backend: "android-emulator", device: {} }, { localPath: "/private/new.mp4", timestamp }).remotePath;
+        expect(name("2026-10-11T00:00:00.000Z")).not.toBe(name("2026-10-11T00:00:01.000Z"));
+    });
     it("copies a video without an end only as often as it grew, and says where the rest is", async () => {
         const { ports, device, effects } = stoppedFixture();
         let pulls = 0, sizes = [10, 10, 20];
         ports.publish = (_owner, _state, _id, _expected, replacement) => { device.recording = replacement; return { found: true, matched: true, currentRecording: replacement, device }; };
-        ports.pullAndroidRecording = () => { pulls++; return { ok: true, refusal: null, receipt: {} }; };
-        ports.recordedFile = () => ({ state: "present", bytes: sizes.length > 1 ? sizes.shift()! : sizes[0] });
+        ports.pullAndroidRecording = async () => { pulls++; return { ok: true, refusal: null, receipt: {} }; };
+        ports.recordedFile = async () => ({ state: "present", bytes: sizes.length > 1 ? sizes.shift()! : sizes[0] });
         ports.artifactWhole = () => false; ports.pause = async () => undefined;
         expect(await createBrokerRecordingApplication(ports).stop(owner, request("device_record_video_stop"))).toMatchObject({
             kind: "stopped", warning: "recording-file-incomplete", detail: expect.stringContaining(activeRecording.remotePath),
         });
         expect(pulls).toBe(3); expect(effects).not.toContain("remove");
+    });
+    it.each([["present", "stopped-with-copy-failure"], ["missing", "stopped"]] as const)("says where the part of a video is when the next copy fails and the device has it %s", async (state, kind) => {
+        const { ports, device } = stoppedFixture();
+        let pulls = 0;
+        ports.publish = (_owner, _state, _id, _expected, replacement) => { device.recording = replacement; return { found: true, matched: true, currentRecording: replacement, device }; };
+        ports.pullAndroidRecording = async () => pulls++ === 0 ? { ok: true, refusal: null, receipt: {} } : failedPull;
+        ports.recordedFile = async () => state === "present" ? { state, bytes: 10 } : { state };
+        ports.artifactWhole = () => false; ports.pause = async () => undefined;
+        const stopped = await createBrokerRecordingApplication(ports).stop(owner, request("device_record_video_stop"));
+        assert(stopped.kind === "stopped" || stopped.kind === "stopped-with-copy-failure");
+        expect(stopped).toMatchObject({ kind, detail: expect.stringContaining(String(stopped.recording.localPath)) });
+        expect(stopped.recording.localPath).toEqual(expect.any(String));
+        expect(device.recording === null).toBe(state === "missing");
     });
     it("keeps where the video of an ended iOS recorder is until the recording is stopped", async () => {
         const { ports, device } = fixture();

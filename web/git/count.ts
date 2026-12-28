@@ -1,5 +1,6 @@
 import type { RepositorySummary, Status } from "../../src/git/domain/model";
 import type { App, Scope } from "../app/contract";
+import { isPartial } from "./facts";
 
 const longest = 60000, first = 3000;
 
@@ -25,7 +26,7 @@ export function watchChanges(app: App, show: (count: Changed, more: boolean) => 
             failures = 0;
             if (!("unchanged" in next)) {
                 stamp = next.stamp;
-                show(new Set(next.changes.map(c => c.path)).size,next.truncated);
+                show(new Set(next.changes.map(c => c.path)).size,isPartial(next));
             }
         } catch (error) {
             if (signal.aborted) return;

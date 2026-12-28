@@ -137,7 +137,7 @@ function emittedPreparation(mode: "refusal" | "success") {
         syncBuiltinESMExports();
         console.log = () => {};
         console.warn = message => { diagnostics.push(String(message)); };
-        console.error = message => { diagnostics.push(String(message)); };
+        console.error = message => { if (!/Pulling/.test(message)) diagnostics.push(String(message)); };
         const runtime = await import(${JSON.stringify(new URL("../../../dist/container-runtime.js", import.meta.url).href)});
         const {NATIVE_RUNTIME_SELECTOR_KEYS} = await import(${JSON.stringify(new URL("../../../dist/runtime/ports/container-runtime-invocation.js", import.meta.url).href)});
         runtime._setRuntimeInfoForTest({runtime:'docker'});
@@ -223,14 +223,14 @@ describe("image preparation native composition and public facade", () => {
         expect(trace).toEqual([
             "spawn:docker:images",
             ...(local ? ["spawn:docker:inspect"] : []),
-            `log:${local ? staleMessage : pulling}`, "runtime:docker", "spawn:docker:pull", "spawn:docker:tag",
+            `error:${local ? staleMessage : pulling}`, "runtime:docker", "spawn:docker:pull", "spawn:docker:tag",
         ]);
         expect(calls().slice(-2)).toEqual([
-            ["docker", ["pull", remote], { stdio: "inherit" }],
+            ["docker", ["pull", remote], { stdio: ["ignore", 2, 2] }],
             ["docker", ["tag", remote, IMAGE_NAME], { stdio: "ignore" }],
         ]);
         expect(console.warn).not.toHaveBeenCalled();
-        expect(console.error).not.toHaveBeenCalled();
+        expect(console.error).toHaveBeenCalledTimes(1);
         expect(process.exit).not.toHaveBeenCalled();
     });
 
@@ -239,10 +239,10 @@ describe("image preparation native composition and public facade", () => {
         results.pull = { status: 1 };
         expect(ensureImage()).toBeUndefined();
         expect(trace).toEqual([
-            "spawn:docker:images", "spawn:docker:inspect", `log:${staleMessage}`,
+            "spawn:docker:images", "spawn:docker:inspect", `error:${staleMessage}`,
             "runtime:docker", "spawn:docker:pull", `warn:Warning: Failed to pull ${remote}. Using existing image.`,
         ]);
-        expect(console.error).not.toHaveBeenCalled();
+        expect(console.error).toHaveBeenCalledTimes(1);
         expect(process.exit).not.toHaveBeenCalled();
     });
 
@@ -250,7 +250,7 @@ describe("image preparation native composition and public facade", () => {
         results.pull = { status: null };
         expect(ensureImage).toThrow("Failed to pull CCC image; container startup was aborted.");
         expect(trace).toEqual([
-            "spawn:docker:images", `log:${pulling}`, "runtime:docker", "spawn:docker:pull",
+            "spawn:docker:images", `error:${pulling}`, "runtime:docker", "spawn:docker:pull",
             `error:Error: Failed to pull ${remote}.`, "runtime:docker", `error:${expectedBuildHint("docker")}`,
         ]);
         expect(calls().map(call => call[1][0])).toEqual(["images", "pull"]);
@@ -280,7 +280,7 @@ describe("image preparation native composition and public facade", () => {
         expect(calls().map(call => call[1][0])).toEqual(["images", "inspect", "pull", "tag"]);
         expect(trace.at(-1)).toBe(`error:${diagnostic}`);
         expect(console.warn).not.toHaveBeenCalled();
-        expect(console.error).toHaveBeenCalledTimes(1);
+        expect(console.error).toHaveBeenCalledTimes(2);
         expect(process.exit).not.toHaveBeenCalled();
     });
 
@@ -307,8 +307,8 @@ describe("image preparation native composition and public facade", () => {
         process.env.CCC_REGISTRY = "changed.invalid/image";
         try {
             preparation().run();
-            expect(trace.indexOf("registry")).toBe(trace.indexOf(`log:${pulling}`) + 1);
-            expect(calls()).toContainEqual(["docker", ["pull", remote], { stdio: "inherit" }]);
+            expect(trace.indexOf("registry")).toBe(trace.indexOf(`error:${pulling}`) + 1);
+            expect(calls()).toContainEqual(["docker", ["pull", remote], { stdio: ["ignore", 2, 2] }]);
         } finally {
             if (previous === undefined) delete process.env.CCC_REGISTRY;
             else process.env.CCC_REGISTRY = previous;
@@ -393,7 +393,7 @@ describe("native image tag normalization", () => {
         };
         expect(ensureImage).toThrow("CCC image tag could not be confirmed; container startup was aborted.");
         expect(console.error).toHaveBeenCalledWith("Error: CCC image tag could not be confirmed.");
-        expect(console.error).toHaveBeenCalledTimes(1);
+        expect(console.error).toHaveBeenCalledTimes(2);
     });
 
     it("gives signals precedence without reading status", () => {
@@ -418,7 +418,7 @@ describe("runtime qualification and observation schedule", () => {
         preparation(registry).run();
         expect(calls()).toEqual([
             [runtime, ["images", "-q", IMAGE_NAME], { encoding: "utf-8" }],
-            [runtime, ["pull", `${qualified}:${CLI_VERSION}`], { stdio: "inherit" }],
+            [runtime, ["pull", `${qualified}:${CLI_VERSION}`], { stdio: ["ignore", 2, 2] }],
             [runtime, ["tag", `${qualified}:${CLI_VERSION}`, IMAGE_NAME], { stdio: "ignore" }],
         ]);
     });
@@ -439,7 +439,7 @@ describe("runtime qualification and observation schedule", () => {
     });
 
     it("keeps native execution captured while qualification observes a changed runtime name", () => {
-        vi.mocked(console.log).mockImplementation(message => { trace.push(`log:${message}`); cli = "podman"; });
+        vi.mocked(console.error).mockImplementation(message => { trace.push(`error:${message}`); cli = "podman"; });
         native.spawn.mockImplementation((...rawCall) => {
             const [runtime, args] = normalizeNativeRuntimeCall(rawCall) as [string, string[]];
             trace.push(`spawn:${runtime}:${args[0]}`);
@@ -450,11 +450,11 @@ describe("runtime qualification and observation schedule", () => {
         const qualified = `docker.io/team/image:${CLI_VERSION}`;
         expect(calls()).toEqual([
             ["docker", ["images", "-q", IMAGE_NAME], { encoding: "utf-8" }],
-            ["docker", ["pull", qualified], { stdio: "inherit" }],
+            ["docker", ["pull", qualified], { stdio: ["ignore", 2, 2] }],
             ["docker", ["tag", qualified, IMAGE_NAME], { stdio: "ignore" }],
         ]);
         expect(trace).toEqual([
-            "spawn:docker:images", `log:${pulling}`, "registry", "runtime:podman",
+            "spawn:docker:images", `error:${pulling}`, "registry", "runtime:podman",
             "spawn:docker:pull", "spawn:docker:tag",
         ]);
         expect(native.runtime).toHaveBeenCalledTimes(1);
@@ -462,7 +462,7 @@ describe("runtime qualification and observation schedule", () => {
 
     it("observes the runtime after the failure diagnostic for the build hint", () => {
         results.pull = { status: 1 };
-        vi.mocked(console.error).mockImplementation(message => { trace.push(`error:${message}`); cli = "podman"; });
+        vi.mocked(console.error).mockImplementation(message => { trace.push(`error:${message}`); if (String(message).startsWith("Error")) cli = "podman"; });
         expect(ensureImage).toThrow("Failed to pull CCC image; container startup was aborted.");
         expect(trace.slice(-3)).toEqual([
             `error:Error: Failed to pull ${remote}.`, "runtime:podman", `error:${expectedBuildHint("podman")}`,
@@ -471,7 +471,7 @@ describe("runtime qualification and observation schedule", () => {
 });
 
 describe("native and presentation fault identity with no downstream effects", () => {
-    const absentPre = ["spawn:docker:images", `log:${pulling}`];
+    const absentPre = ["spawn:docker:images", `error:${pulling}`];
     const absentPulled = [...absentPre, "runtime:docker", "spawn:docker:pull"];
 
     it("propagates a binding fault before any native call", () => {
@@ -491,7 +491,7 @@ describe("native and presentation fault identity with no downstream effects", ()
         });
         expect(thrown(ensureImage)).toBe(failure);
         expect(trace).toEqual([...absentPulled, "spawn:docker:tag"]);
-        expect(console.error).not.toHaveBeenCalled();
+        expect(console.error).toHaveBeenCalledTimes(1);
     });
 
     it("propagates a throwing tag status accessor without reading private output", () => {
@@ -499,11 +499,11 @@ describe("native and presentation fault identity with no downstream effects", ()
         results.tag = { get status() { throw failure; }, get stdout() { throw new Error("must not read stdout"); } };
         expect(thrown(ensureImage)).toBe(failure);
         expect(trace).toEqual([...absentPulled, "spawn:docker:tag"]);
-        expect(console.error).not.toHaveBeenCalled();
+        expect(console.error).toHaveBeenCalledTimes(1);
     });
 
     it("propagates a progress-report fault before pulling", () => {
-        vi.mocked(console.log).mockImplementation(() => { throw undefined; });
+        vi.mocked(console.error).mockImplementation(() => { throw undefined; });
         expect(thrown(ensureImage)).toBeUndefined();
         expect(trace).toEqual(["spawn:docker:images"]);
     });
@@ -511,7 +511,7 @@ describe("native and presentation fault identity with no downstream effects", ()
     it("propagates a tag-diagnostic fault without a build hint or further native effect", () => {
         const failure = new Error("presentation failed");
         results.tag = { status: 17 };
-        vi.mocked(console.error).mockImplementation(() => { throw failure; });
+        vi.mocked(console.error).mockImplementation(message => { if (String(message).startsWith("Error")) throw failure; trace.push(`error:${message}`); });
         expect(thrown(ensureImage)).toBe(failure);
         expect(trace).toEqual([...absentPulled, "spawn:docker:tag"]);
         expect(native.runtime).toHaveBeenCalledTimes(1);

@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { canonicalProjectPath, projectPathsEquivalent, projectIdentityPath, hashPath, getProjectId } from '../utils.js'
-import { getContainerName, isContainerImageOutdated } from '../docker.js'
+import { getContainerName } from '../docker.js'
 import { MISE_VOLUME_NAME, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, EXCLUDE_ENV_KEYS } from '../utils.js'
 import { runWorktreeLifecycleOperation } from '../workspace/composition/worktree-lifecycle.js'
-import { main, parseArgs, workspaceRemovalFailureNote, informationalCommand, unknownArgument, resolveExecTools, maybeAttachCodexClipboardImageForCommand, buildToolInvocation, replaceStoppedContainerWithoutInterruptingSessions, stoppedContainerReplacementBlockReason, containerReplacementBlockReason, withWorkspaceRemovalLifecycleLock, removeWorkspaceContainerByIdentity, removeManagedWorkspaceContainerByIdentity, removeWorkspaceContainers, listWorkspaceContainerNames, prepareWorkspaceContainerRemovalPlan, removePreparedWorkspaceContainers, createWorktreeSessionLock, workspaceRemovalCompleted, workspaceRemovalAdvice, removeWorkspaceThenContainers, RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE, INITIALLY_RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE, containerUpdateDeferredMessage, CONTAINER_SETUP_RESTART_MESSAGE, ensureSetupContainerAvailable, ensureToolsForSetupContainer, withContainerSetupReadiness, strandedBranchNotice } from '../index.js'
-import { getToolByName } from '../tool-registry.js'
+import { main, parseArgs, workspaceRemovalFailureNote, informationalCommand, unknownArgument, buildToolInvocation, withWorkspaceRemovalLifecycleLock, removeWorkspaceContainerByIdentity, removeManagedWorkspaceContainerByIdentity, removeWorkspaceContainers, listWorkspaceContainerNames, prepareWorkspaceContainerRemovalPlan, removePreparedWorkspaceContainers, workspaceRemovalCompleted, workspaceRemovalAdvice, removeWorkspaceThenContainers, strandedBranchNotice } from '../index.js'
+import { getDefaultTool, getToolByName } from '../tool-registry.js'
+import { attachContainerExecClipboardImage, resolveContainerExecTools } from '../container/application/container-exec.js'
 import { labsCli } from '../lab-runner-admin.js'
 
 vi.mock('../lab-runner-admin.js', () => ({ labsCli: vi.fn() }))
@@ -225,65 +226,6 @@ describe('workspace removal lifecycle lock', () => {
 })
 
 describe('worktree session registration', () => {
-  it('checks workspace readiness before creating the session inside one family critical section', () => {
-    let insideLock = false
-    const sequence: string[] = []
-    const locked = vi.fn()
-    const familyLock = <T>(projectId: string, operation: () => T) => {
-      locked(projectId, operation)
-      insideLock = true
-      sequence.push('family lock')
-      try { return operation() } finally { insideLock = false }
-    }
-    const workspaceGuard = vi.fn(() => {
-      expect(insideLock).toBe(true)
-      sequence.push('workspace ready')
-    })
-    const lockCreator = vi.fn(() => {
-      expect(insideLock).toBe(true)
-      sequence.push('session lock')
-      return '/locks/worktree.lock'
-    })
-
-    expect(createWorktreeSessionLock(
-      'worktree-id',
-      '/projects/repo--feature',
-      'work',
-      familyLock,
-      workspaceGuard,
-      lockCreator,
-      '/projects/repo',
-    )).toBe('/locks/worktree.lock')
-    expect(locked).toHaveBeenCalledWith('worktree-id', expect.any(Function))
-    expect(workspaceGuard).toHaveBeenCalledOnce()
-    expect(workspaceGuard).toHaveBeenCalledWith(
-      '/projects/repo--feature',
-      expect.any(Function),
-      '/projects/repo',
-      { allowTrackedGitlinks: true },
-    )
-    expect(lockCreator).toHaveBeenCalledWith('worktree-id', 'work')
-    expect(sequence).toEqual(['family lock', 'workspace ready', 'session lock'])
-    expect(insideLock).toBe(false)
-  })
-
-  it('does not create a session after removal wins and the workspace disappears', () => {
-    const familyLock = <T>(_projectId: string, operation: () => T) => operation()
-    const lockCreator = vi.fn(() => '/locks/worktree.lock')
-    const workspaceGuard = () => {
-      throw new Error('Workspace no longer exists')
-    }
-
-    expect(() => createWorktreeSessionLock(
-      'worktree-id',
-      '/projects/repo--feature',
-      undefined,
-      familyLock,
-      workspaceGuard,
-      lockCreator,
-    )).toThrow('no longer exists')
-    expect(lockCreator).not.toHaveBeenCalled()
-  })
 
   it('checks readiness before stop or container-only removal inside the family lock', () => {
     let insideLock = false
@@ -685,334 +627,6 @@ describe('container locale and timezone defaults', () => {
   })
 })
 
-describe('auto container version-up', () => {
-  it('reports the initial running observation when that fence defers an upgrade', () => {
-    expect(containerUpdateDeferredMessage(true))
-      .toBe(INITIALLY_RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE)
-    expect(containerUpdateDeferredMessage(false))
-      .toBe(RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE)
-  })
-
-  it('does not upgrade a container that was running at the initial snapshot', () => {
-    const replace = vi.fn()
-    const replacementGuard = vi.fn()
-    const statusProbe = vi.fn()
-
-    expect(replaceStoppedContainerWithoutInterruptingSessions(
-      'ccc-project',
-      'project',
-      '/locks/current.lock',
-      'container-id',
-      'sha256:old',
-      replace,
-      replacementGuard,
-      statusProbe,
-      true,
-    )).toBe(false)
-    expect(replacementGuard).not.toHaveBeenCalled()
-    expect(statusProbe).not.toHaveBeenCalled()
-    expect(replace).not.toHaveBeenCalled()
-  })
-
-  it('preserves a container that was running when this invocation started', () => {
-    const stoppedProbe = vi.fn(() => true)
-    const sessionProbe = vi.fn(() => ['/locks/current.lock'])
-
-    expect(stoppedContainerReplacementBlockReason(
-      'ccc-project',
-      'project',
-      '/locks/project--current.lock',
-      stoppedProbe,
-      sessionProbe,
-      true,
-    )).toBe('the container was running when this session started')
-    expect(stoppedProbe).not.toHaveBeenCalled()
-    expect(sessionProbe).not.toHaveBeenCalled()
-  })
-
-  it('reports when replacement cannot prove the container stopped', () => {
-    expect(stoppedContainerReplacementBlockReason(
-      'ccc-project',
-      'project',
-      '/locks/project--current.lock',
-      () => false,
-      () => { throw new Error('session probe must not run') },
-    )).toBe('the container is not confirmed stopped')
-  })
-
-  it('reports the number of live or indeterminate foreign session claims', () => {
-    expect(stoppedContainerReplacementBlockReason(
-      'ccc-project',
-      'project',
-      '/locks/project--current.lock',
-      () => true,
-      () => ['project--current.lock', 'project--foreign.lock'],
-    )).toBe('1 live or indeterminate session lock claim(s) remain')
-  })
-
-  it('authorizes replacement diagnostics when only the current claim remains', () => {
-    expect(stoppedContainerReplacementBlockReason(
-      'ccc-project',
-      'project',
-      '/locks/project--current.lock',
-      () => true,
-      () => ['project--current.lock'],
-    )).toBeNull()
-  })
-
-  it('authorizes exact running-container recovery when only the current session remains', () => {
-    const statusProbe = vi.fn(() => ({
-      exists: true,
-      running: true,
-      containerId: 'container-id',
-      imageId: 'sha256:old',
-    }))
-
-    expect(containerReplacementBlockReason(
-      'ccc-project',
-      'project',
-      '/locks/project--current.lock',
-      'container-id',
-      () => ['project--current.lock'],
-      statusProbe,
-    )).toBeNull()
-    expect(statusProbe).toHaveBeenCalledWith('ccc-project')
-  })
-
-  it('blocks running-container recovery when a foreign session remains', () => {
-    const statusProbe = vi.fn()
-
-    expect(containerReplacementBlockReason(
-      'ccc-project',
-      'project',
-      '/locks/project--current.lock',
-      'container-id',
-      () => ['project--current.lock', 'project--foreign.lock'],
-      statusProbe,
-    )).toBe('1 live or indeterminate session lock claim(s) remain: project--foreign.lock')
-    expect(statusProbe).not.toHaveBeenCalled()
-  })
-
-  it('blocks running-container recovery when the current session lock is missing', () => {
-    const statusProbe = vi.fn()
-
-    expect(containerReplacementBlockReason(
-      'ccc-project',
-      'project',
-      '/locks/project--current.lock',
-      'container-id',
-      () => [],
-      statusProbe,
-    )).toBe('the current session lock ownership could not be verified')
-    expect(statusProbe).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    ['missing container', { exists: false, running: false, containerId: null, imageId: null }, 'the container identity could not be verified'],
-    ['same-name successor', { exists: true, running: true, containerId: 'successor-id', imageId: 'sha256:old' }, 'the container identity changed before replacement'],
-  ])('fails closed when idle recovery observes %s', (_name, status, reason) => {
-    expect(containerReplacementBlockReason(
-      'ccc-project',
-      'project',
-      '/locks/project--current.lock',
-      'container-id',
-      () => ['project--current.lock'],
-      () => status,
-    )).toBe(reason)
-  })
-
-  it('isContainerImageOutdated is exported from docker module', () => {
-    expect(typeof isContainerImageOutdated).toBe('function')
-  })
-
-  it('deferred upgrade message does not claim active sessions from container liveness', () => {
-    const message = RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE
-    expect(message).toContain("existing container is running")
-    expect(message).toContain("after the container stops")
-    expect(message).not.toContain("active CCC sessions")
-  })
-
-  it('setup restart message reports unavailability without inventing a concurrent session', () => {
-    expect(CONTAINER_SETUP_RESTART_MESSAGE).toContain('became unavailable during setup')
-    expect(CONTAINER_SETUP_RESTART_MESSAGE).not.toContain('concurrent session')
-  })
-
-  it('uses exact-ID liveness and one state-accurate restart path at every setup checkpoint', async () => {
-    const containerId = '196c8453339a6b2d2d46126160f53197398a0333b6b41bffd37dd27ada83e068'
-    const runningProbe = vi.fn(() => false)
-    const restart = vi.fn(() => 'replacement-id')
-    const log = vi.fn()
-
-    expect(await ensureSetupContainerAvailable(containerId, restart, runningProbe, log)).toBe('replacement-id')
-    expect(runningProbe).toHaveBeenCalledWith(containerId, 'id')
-    expect(restart).toHaveBeenCalledOnce()
-    expect(log).toHaveBeenCalledWith(CONTAINER_SETUP_RESTART_MESSAGE)
-  })
-
-  it('keeps an available pinned container without restarting it', async () => {
-    const containerId = '196c8453339a6b2d2d46126160f53197398a0333b6b41bffd37dd27ada83e068'
-    const runningProbe = vi.fn(() => true)
-    const restart = vi.fn(() => 'replacement-id')
-    const log = vi.fn()
-
-    expect(await ensureSetupContainerAvailable(containerId, restart, runningProbe, log)).toBe(containerId)
-    expect(restart).not.toHaveBeenCalled()
-    expect(log).not.toHaveBeenCalled()
-  })
-
-  it('installs and proves the requested tool on a late replacement container ID', async () => {
-    const originalId = '196c8453339a6b2d2d46126160f53197398a0333b6b41bffd37dd27ada83e068'
-    const replacementId = '296c8453339a6b2d2d46126160f53197398a0333b6b41bffd37dd27ada83e068'
-    const runningProbe = vi.fn(() => false)
-    const restart = vi.fn(() => replacementId)
-    const installer = vi.fn()
-
-    expect(await ensureToolsForSetupContainer(
-      originalId,
-      getToolByName('codex')!,
-      restart,
-      runningProbe,
-      installer,
-    )).toBe(replacementId)
-    expect(runningProbe).toHaveBeenCalledWith(originalId, 'id')
-    expect(restart).toHaveBeenCalledOnce()
-    expect(installer).toHaveBeenCalledWith(replacementId, getToolByName('codex')!)
-  })
-
-  it('does not retry a tool failure against the same running container', async () => {
-    const containerId = '196c8453339a6b2d2d46126160f53197398a0333b6b41bffd37dd27ada83e068'
-    const runningProbe = vi.fn(() => true)
-    const restart = vi.fn()
-    const installer = vi.fn(() => { throw new Error('codex probe timed out') })
-
-    await expect(ensureToolsForSetupContainer(
-      containerId,
-      getToolByName('codex')!,
-      restart,
-      runningProbe,
-      installer,
-    )).rejects.toThrow('codex probe timed out')
-    expect(installer).toHaveBeenCalledOnce()
-    expect(restart).not.toHaveBeenCalled()
-  })
-
-  it('serializes requested-tool readiness for simultaneous container joiners', async () => {
-    let releaseFirst!: () => void
-    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
-    let lockTail: Promise<void> = Promise.resolve()
-    let claimant = 0
-    const setupLock = vi.fn((_prefix: string, operation: () => string) => {
-      const current = lockTail.then(async () => {
-        const result = operation()
-        claimant += 1
-        if (claimant === 1) await firstGate
-        return result
-      })
-      lockTail = current.then(() => undefined, () => undefined)
-      return current
-    })
-    const firstSetup = vi.fn(() => 'first-container-id')
-    const secondSetup = vi.fn(() => 'first-container-id')
-
-    const first = withContainerSetupReadiness(
-      'project-prefix', firstSetup, setupLock as any,
-    )
-    await Promise.resolve()
-    expect(firstSetup).toHaveBeenCalledTimes(1)
-
-    const second = withContainerSetupReadiness(
-      'project-prefix', secondSetup, setupLock as any,
-    )
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(secondSetup).not.toHaveBeenCalled()
-
-    releaseFirst()
-    await expect(Promise.all([first, second])).resolves.toEqual([
-      'first-container-id',
-      'first-container-id',
-    ])
-    expect(setupLock).toHaveBeenNthCalledWith(1, 'project-prefix', expect.any(Function))
-    expect(setupLock).toHaveBeenNthCalledWith(2, 'project-prefix', expect.any(Function))
-    expect(firstSetup).toHaveBeenCalledTimes(1)
-    expect(secondSetup).toHaveBeenCalledTimes(1)
-  })
-
-  it('propagates setup failure instead of allowing the caller to exec', async () => {
-    const setupLock = async (_prefix: string, operation: () => string) => operation()
-    const setup = vi.fn(() => { throw new Error('codex install incomplete') })
-
-    await expect(withContainerSetupReadiness(
-      'project-prefix',
-      setup,
-      setupLock as any,
-    )).rejects.toThrow('codex install incomplete')
-    expect(setup).toHaveBeenCalledOnce()
-  })
-
-  it('does not invoke automatic replacement unless the container is confirmed stopped', () => {
-    const replace = vi.fn()
-    const replacementGuard = vi.fn((_prefix, _lock, operation, allowed) => {
-      if (!allowed()) return false
-      operation()
-      return true
-    })
-    const statusProbe = vi.fn(() => ({
-      exists: true,
-      running: true,
-      containerId: 'container-id',
-      imageId: 'sha256:old',
-    }))
-
-    expect(replaceStoppedContainerWithoutInterruptingSessions(
-      'ccc-project', 'project', '/locks/current.lock', 'container-id', 'sha256:old', replace,
-      replacementGuard, statusProbe,
-    )).toBe(false)
-    expect(statusProbe).toHaveBeenCalledWith('ccc-project')
-    expect(replace).not.toHaveBeenCalled()
-  })
-
-  it('runs automatic replacement only after the locked stopped probe succeeds', () => {
-    const replace = vi.fn()
-    const replacementGuard = vi.fn((_prefix, _lock, operation, allowed) => {
-      expect(allowed()).toBe(true)
-      operation()
-      return true
-    })
-
-    expect(replaceStoppedContainerWithoutInterruptingSessions(
-      'ccc-project', 'project', '/locks/current.lock', 'container-id', 'sha256:old', replace,
-      replacementGuard, () => ({
-        exists: true,
-        running: false,
-        containerId: 'container-id',
-        imageId: 'sha256:old',
-      }),
-    )).toBe(true)
-    expect(replace).toHaveBeenCalledWith('container-id')
-  })
-
-  it.each([
-    ['same-name replacement', { exists: true, running: false, containerId: 'replacement-id', imageId: 'sha256:old' }],
-    ['changed image', { exists: true, running: false, containerId: 'container-id', imageId: 'sha256:new' }],
-    ['restarted container', { exists: true, running: true, containerId: 'container-id', imageId: 'sha256:old' }],
-    ['failed status probe', { exists: false, running: false, containerId: null, imageId: null }],
-  ])('does not remove a stale auto-upgrade target after %s', (_name, lockedStatus) => {
-    const replace = vi.fn()
-    const replacementGuard = vi.fn((_prefix, _lock, operation, allowed) => {
-      if (!allowed()) return false
-      operation()
-      return true
-    })
-
-    expect(replaceStoppedContainerWithoutInterruptingSessions(
-      'ccc-project', 'project', '/locks/current.lock', 'container-id', 'sha256:old', replace,
-      replacementGuard, () => lockedStatus,
-    )).toBe(false)
-    expect(replace).not.toHaveBeenCalled()
-  })
-})
-
 describe('container environment marker', () => {
   it('CONTAINER_ENV_KEY follows systemd convention (lowercase)', () => {
     expect(CONTAINER_ENV_KEY).toBe('container')
@@ -1112,9 +726,9 @@ describe('informationalCommand', () => {
   })
 })
 
-describe('resolveExecTools', () => {
+describe('resolveContainerExecTools', () => {
   it('does not wrap shell commands with the default tool', () => {
-    const result = resolveExecTools(['bash'])
+    const result = resolveContainerExecTools(['bash'], undefined, { tool: getToolByName, defaultTool: getDefaultTool })
     expect(result.commandTool).toBeUndefined()
     expect(result.setupTool.name).toBe('claude')
   })
@@ -1123,13 +737,13 @@ describe('resolveExecTools', () => {
     const claude = getToolByName('claude')
     expect(claude).toBeDefined()
 
-    const result = resolveExecTools([claude!.binary, '--help'], claude)
+    const result = resolveContainerExecTools([claude!.binary, '--help'], claude, { tool: getToolByName, defaultTool: getDefaultTool })
     expect(result.commandTool?.name).toBe('claude')
     expect(result.setupTool.name).toBe('claude')
   })
 })
 
-describe('maybeAttachCodexClipboardImageForCommand', () => {
+describe('attachContainerExecClipboardImage', () => {
   it('attaches clipboard image only for codex commands', async () => {
     const codex = getToolByName('codex')
     expect(codex).toBeDefined()
@@ -1142,7 +756,7 @@ describe('maybeAttachCodexClipboardImageForCommand', () => {
       return { args: [...args, '--image', '.omx/clipboard-images/clipboard-1.png'] }
     })
 
-    const result = await maybeAttachCodexClipboardImageForCommand(
+    const result = await attachContainerExecClipboardImage(
       '/tmp/project',
       ['codex', '--ask-for-approval', 'never'],
       codex,
@@ -1159,7 +773,7 @@ describe('maybeAttachCodexClipboardImageForCommand', () => {
     expect(claude).toBeDefined()
     const attachClipboardImage = vi.fn()
 
-    const result = await maybeAttachCodexClipboardImageForCommand(
+    const result = await attachContainerExecClipboardImage(
       '/tmp/project',
       ['claude', '--dangerously-skip-permissions'],
       claude,
@@ -1174,7 +788,7 @@ describe('maybeAttachCodexClipboardImageForCommand', () => {
   it('skips clipboard attachment when no command tool is resolved', async () => {
     const attachClipboardImage = vi.fn()
 
-    const result = await maybeAttachCodexClipboardImageForCommand(
+    const result = await attachContainerExecClipboardImage(
       '/tmp/project',
       ['bash'],
       undefined,

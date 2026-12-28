@@ -14,7 +14,9 @@ export function createDeviceAdminCleanup<Backend extends CleanupBackend>(ports: 
         const effects: CleanupStopEffect[] = [];
         const active = lifecycleActive(match.device);
         if (match.backend.stateKey === "android" || match.backend.stateKey === "android-device") {
-            if (recordingOpen(match.device)) effects.push({ kind: "android-recording-stop", emulator: match.backend.stateKey === "android", device: match.device });
+            if (recordingOpen(match.device)) effects.push(match.backend.stateKey === "android"
+                ? { kind: "android-recording-stop", emulator: true, device: match.device }
+                : { kind: "android-recording-stop", emulator: false, ownerId, device: match.device });
             if (match.backend.stateKey === "android" && active) effects.push({ kind: "android-emulator-stop", emulator: true, device: match.device });
         } else if (match.backend.stateKey === "ios" && active) {
             effects.push({ kind: "ios-simulator-stop", device: match.device });
@@ -122,7 +124,8 @@ export function createDeviceAdminAllProjectCleanup<Backend extends CleanupBacken
     const cleanup = createDeviceAdminCleanup(ports);
     function allProjects(timeoutMs = 5000): CleanupAllProjectsResult {
         const projects = ports.enumerateOwnerIds().map(ownerId => ({ ownerId, results: cleanup.project(ownerId, timeoutMs) }));
-        return { ok: projects.every(({ results }) => results.every(result => result.status !== "failed")), projects };
+        const stopped = (result: CleanupDeviceResult) => result.status !== "failed" && result.reason !== VIRTUAL_MACHINE_LEFT_RUNNING;
+        return { ok: projects.every(({ results }) => results.every(stopped)), projects };
     }
 
     return { allProjects };

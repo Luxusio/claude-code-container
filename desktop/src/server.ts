@@ -179,7 +179,8 @@ export function userServer({programs,release,build,mayReplace,kept,log,note}: Op
             const address = published();
             if (address && lives(address.identity.pid)) {
                 // The first server of this app stays as the parent of its successors.
-                if (running()) { starting = false; remember(address.id); }
+                // While it starts, the number in the file of a crashed server may belong to any program by now.
+                if (running() && (!starting || address.identity.pid === child!.pid)) { starting = false; remember(address.id); }
                 return {address,gone:false};
             }
             return {gone:!running()};

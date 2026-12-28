@@ -6,8 +6,8 @@ import type {
 
 declare const ports: ContainerExistingLifecyclePorts;
 const app = createContainerExistingLifecycle(ports);
-const result: ContainerExistingLifecycleResult = app.run({ containerName: "name" });
-const replaced: boolean = app.replace({ containerName: "name", reason: "changed" });
+const result: ContainerExistingLifecycleResult = app.run({ containerName: "name", replacementGuard: () => false });
+const replaced: boolean = app.replace({ containerName: "name", reason: "changed", replacementGuard: () => false });
 const request: ContainerReplacementRequest = {
     containerName: "name", reason: "changed", expectedContainerId: "pinned",
     initiallyRunningContainerId: "pinned", managedProjectPath: "/project", debug: false,

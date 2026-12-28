@@ -9,7 +9,7 @@ const boundaries: CoreBoundary[] = [
     { root: join(repository, "packages/device-lab/providers"), language: "mjs" },
     { root: join(repository, "src"), language: "ts" },
     { root: join(repository, "packages/device-lab/src/device-lab/broker/launch"), language: "ts" },
-    { root: join(repository, "packages/device-lab/src/device-lab"), language: "ts" },
+    { root: join(repository, "packages/device-lab/src/device-lab"), language: "ts", providerRoot: join(repository, "packages/device-lab/providers") },
     { root: join(repository, "device-lab-mcp/src"), language: "mjs", providerRoot: join(repository, "packages/device-lab/providers") },
     { root: join(repository, "scripts/install"), language: "mjs", flat: true },
 ];

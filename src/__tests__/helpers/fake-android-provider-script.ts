@@ -39,6 +39,7 @@ async function main() {
             const directory = path.join(home, '.android', 'avd', allArgs[3] + '.avd');
             fs.mkdirSync(directory, { recursive: true });
             fs.writeFileSync(path.join(home, '.android', 'avd', allArgs[3] + '.ini'), 'path=' + directory + '\n');
+            if (has('fake-android-create-killed')) { fs.rmSync(marker('fake-android-create-killed')); process.kill(process.ppid, 'SIGKILL'); return; }
             if (has('fake-android-avdmanager-create-fail')) { console.error('injected partial AVD creation failure'); process.exit(17); }
         }
         if (allArgs[0] === 'create') replaceState('fake-android-create-conflict-state', 91);

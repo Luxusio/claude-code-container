@@ -118,6 +118,18 @@ ${program().replace("#!/usr/bin/env node","")}`);
         await expect(server.connect()).rejects.toThrow(/no module named x, key \*\*\*/);
         expect(server.output()).toContain("no module named x, key ***");
     });
+    it.skipIf(windows)("is over once the program itself ended, also while another one holds its output", async () => {
+        const failed = vi.fn(), pids = join(home,"pids");
+        // It leads a group of its own, so it does not end with the server.
+        const also = `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
+const kept = spawn(process.execPath,["-e","setTimeout(() => undefined,60000)"],{stdio:"inherit",detached:true}); kept.unref(); writeFileSync(${JSON.stringify(pids)},String(kept.pid));`;
+        const server = start(program({call:"process.pid",also}),{},{},{failed}), first = Number(await said(server));
+        const kept = Number(readFileSync(pids,"utf8"));
+        cleanup.push(() => { process.kill(kept,"SIGKILL"); });
+        process.kill(first,"SIGKILL");
+        await vi.waitFor(() => { expect(failed).toHaveBeenCalledTimes(1); },4000);
+        expect(Number(await said(server))).not.toBe(first);
+    },20000);
     it("counts an end during the start as one, and starts again with the next use", async () => {
         const failed = vi.fn();
         const server = start(program({call:"process.pid",subscribe:"if (exists(mark)) process.exit(3); send({id,result:{}});",also:`import { existsSync as exists } from "node:fs"; const mark = ${JSON.stringify(join(home,"dies"))};`}),{},{},{failed});

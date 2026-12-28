@@ -6,6 +6,9 @@
 //   1. Tries connecting to 127.0.0.1:PORT (container-local server)
 //   2. If refused, falls back to host.docker.internal:PORT (host server)
 //
+// It accepts before it knows whether anybody serves the port. A client of a port
+// that nobody serves is therefore connected first and then reset, not refused.
+//
 // Uses SO_ORIGINAL_DST to recover the original destination port after iptables
 // REDIRECT rewrites it to the proxy port.
 
@@ -83,11 +86,17 @@ func pipe(a, b net.Conn) {
 	<-done
 }
 
+// resetOnClose makes the next close an RST, the nearest thing to a refusal after accept.
+func resetOnClose(conn *net.TCPConn) {
+	conn.SetLinger(0)
+}
+
 // handleConn processes a redirected connection.
 func handleConn(client *net.TCPConn) {
 	routeProxyConnection(client, proxyRoutingPorts[*net.TCPConn, net.Conn]{
 		originalDestinationPort: getOriginalDstPort,
 		connect:                 tryConnect,
+		refuse:                  resetOnClose,
 		relay: func(client *net.TCPConn, upstream net.Conn) {
 			pipe(client, upstream)
 		},

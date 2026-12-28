@@ -1,6 +1,8 @@
 import { createContainerExistingLifecycle } from "../application/container-existing-lifecycle.js";
 import { getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
+import { restoreIsolatedNetwork } from "../adapters/isolated-network.js";
+import { PROGRESS_STDIO } from "../../progress-output.js";
 import { rescueWork } from "../../credentials/adapters/kept-work.js";
 import type { ContainerExistingLifecyclePorts } from "../ports/container-existing-lifecycle.js";
 
@@ -29,7 +31,9 @@ export function createNativeContainerExistingLifecycle(
         ...ports,
         start: (id) => {
             context.beforeStart?.();
-            const started = runner.spawnSync(["start", id], { stdio: "inherit", timeout: 30_000, killSignal: "SIGKILL" });
+            const start = () => runner.spawnSync(["start", id], { stdio: PROGRESS_STDIO, timeout: 30_000, killSignal: "SIGKILL" });
+            let started = start();
+            if (!started.error && started.status !== 0 && invocation.runtime === "docker" && restoreIsolatedNetwork(runner.spawnSync, id)) started = start();
             if (started.error || started.status !== 0) {
                 throw new Error("Stopped container could not be restarted; automatic replacement was refused.", { cause: started.error ?? new Error((started.stderr ?? "").toString() || `Runtime exited with status ${started.status}`) });
             }
@@ -73,7 +77,7 @@ export function createNativeContainerExistingLifecycle(
             console.error(`[ccc:debug] Container ${name} exists, restarting`);
         },
         reportRecreation: (reason) => {
-            console.log(`Recreating container (${reason})...`);
+            console.error(`Recreating container (${reason})...`);
         },
         reportDeferred: (reason) => {
             console.warn(`[ccc] Container update deferred (${reason}) because the existing container is running. It will be applied after the container stops.`);

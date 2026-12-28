@@ -35,8 +35,8 @@ export interface BubblewrapSession<Evidence> {
     install(): ContainerToolEffect<Evidence>;
 }
 export type ContainerToolMutation =
-    | "claude-install" | "npm-cache" | "npm-cleanup" | "npm-shim-cleanup"
-    | "npm-install" | "npm-reshim" | "npm-wrapper"
+    | "claude-install" | "npm-cache"
+    | "npm-runtime" | "npm-install" | "npm-wrapper"
     | "bubblewrap-probe" | "bubblewrap-update" | "bubblewrap-install"
     | "bubblewrap-confirmation" | "uv-install";
 export type ContainerToolFailure =
@@ -64,10 +64,9 @@ export interface ContainerToolInstallationPorts<ProbeHandle, Evidence = unknown>
     getNpmTools(): NpmInstallationDefinition[];
     probeNpmWrapper(target: string, tool: NpmInstallationDefinition): NpmWrapperObservation<Evidence>;
     probeNpmCache(target: string, tool: NpmInstallationDefinition): NpmCacheObservation<Evidence>;
-    cleanupNpmPackage(target: string, tool: NpmInstallationDefinition): ContainerToolEffect<Evidence>;
-    cleanupNpmShim(target: string, tool: NpmInstallationDefinition): ContainerToolEffect<Evidence>;
+    /** Installs Node 24 where none is installed yet. */
+    installNpmRuntime(target: string): ContainerToolEffect<Evidence>;
     installNpm(target: string, tool: NpmInstallationDefinition): ContainerToolEffect<Evidence>;
-    reshimNpm(target: string): ContainerToolEffect<Evidence>;
     writeNpmWrapper(target: string, tool: NpmInstallationDefinition): ContainerToolEffect<Evidence>;
     createBubblewrapSession(target: string): BubblewrapSession<Evidence>;
     probeUv(target: string): DependencyObservation<Evidence>;

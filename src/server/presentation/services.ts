@@ -63,8 +63,9 @@ export interface TalkService {
 /** src/thread. The main session of a project and its threads, as the coordinator meets them. */
 export interface ThreadService {
     tools(server: McpServer, project: string, session: string): void;
-    /** For the next prompt of a session: its part in the project, and decisions that it has not heard of. */
-    briefing(project: string, session: string, first: boolean): string;
+    /** For the next prompt of a session: its part in the project, and decisions that it has not heard of. These count as heard, unless not even
+     *  a short text `fits`, which gives undefined. */
+    briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean): string | undefined;
     /** Whether CCC may begin a turn of this idle session for the messages that wait there. */
     wakes(project: string, session: string, waiting: {id: string; from: string}[]): boolean;
 }
@@ -90,7 +91,7 @@ export interface WaitingReview { item: string; repository: string; mark: string;
 export interface BoardService {
     /** An automation wants to start work on this issue by itself. `start` is not called while work goes on that the user has started, nor for
      *  an issue that they have started if the event was `there` already when CCC began to watch, nor again for an event that came before.
-     *  `since`: the event was not there at that time, or the user agreed to it then, so a start before does not count for it.
+     *  `since`: the event was not there at that time, or the user agreed to it then, so a start before does not count for it. Unknown: it counts as new.
      *  The run that it returns is then what the lists show for the issue, unless there is one already. */
     automatic(rule: string, issue: {connection: string; key: string; url?: string}, event: {id: string; there?: boolean; since?: number}, start: () => string | undefined): Promise<void>;
 }
