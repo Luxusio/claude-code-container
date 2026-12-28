@@ -152,7 +152,9 @@ await task("B5","글 붙여넣기",async t => {
         await until(async () => !(await t.screen(page)).includes("taken"),"an empty screen");
         same(bytes,"\x1b[200~" + plain(value.text).replaceAll("\n","\r") + "\x1b[201~");
     });
-    await t.also("shell: a pasted command waits for Enter",async () => {
+    // cmd.exe knows no pasted text: it runs every whole line, in every terminal of Windows.
+    if (t.windows) t.skip("shell: a pasted command waits for Enter","cmd.exe runs each whole line that is pasted");
+    else await t.also("shell: a pasted command waits for Enter",async () => {
         const ran = join(project,"ran.txt");
         await paste({text:"echo 하나 > ran.txt\r\n"},terminalKey);
         await delay(1000);

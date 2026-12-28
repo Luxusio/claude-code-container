@@ -23,7 +23,9 @@ const fixture = vi.hoisted(() => ({
 // Use a private native directory for cwd/content, but make every external effect
 // explicit. A dispatch regression must not reach a real engine or profile.
 vi.mock("os", async original => ({ ...await original<typeof import("os")>(), homedir: () => fixture.home }));
-vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) => fixture.native(...args) }));
+vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) =>
+    // Whether Git is there is asked before every command for a workspace.
+    args[0] === "git" && String(args[1]) === "--version" ? { status: 0, stderr: "" } : fixture.native(...args) }));
 vi.mock("../utils.js", async original => ({
     ...await original<typeof import("../utils.js")>(),
     get DATA_DIR() { return join(fixture.home, ".ccc"); },

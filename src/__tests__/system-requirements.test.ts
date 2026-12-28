@@ -262,7 +262,7 @@ const writers: Record<string,string[]> = {
     "server/adapters/state.ts":["state/server.json","state/coordinator-<project>.json"],
     "server/composition/operations.ts":["operations/used-requests"],
     "system/adapters/login-item.ts":["system/login.log"],
-    "terminal/adapters/node-pty.ts":["pty/used-requests","pty/spawn-helper"],
+    "terminal/adapters/node-pty.ts":["pty/used-requests","pty/spawn-helper","pty/conpty-<content>.node"],
     "terminal/adapters/owner-client.ts":["pty/owner.log","pty/owner.log.old"],
     "terminal/adapters/state.ts":["pty/owner.json","pty/sessions.json"],
     "web/adapters/address.ts":["state/page.json"],
@@ -288,7 +288,7 @@ const writers: Record<string,string[]> = {
     "runtime/adapters/runtime-bind-authority.ts":[],
 };
 /** Whoever uses one of these can write there. */
-const places = new Set(["featureDirectory","persistentDirectory","ownerDirectory","serverDirectory","helperFile","projectsFile","usedRequests",
+const places = new Set(["featureDirectory","persistentDirectory","ownerDirectory","serverDirectory","helperFile","libraryFile","projectsFile","usedRequests",
     "writeJsonFileAtomically"]);
 /** Names in calls of `jsonStore`, and whether the source can write a file that they do not tell. */
 function stateFiles(text: string) {

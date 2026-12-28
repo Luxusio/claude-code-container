@@ -16,6 +16,9 @@ export const ownerDirectory = () => join(cccHome(),"server","pty");
 export const descriptorFile = (directory: string) => join(directory,"owner.json");
 export const journalFile = (directory: string) => join(directory,"sessions.json");
 export const helperFile = (directory: string) => join(directory,"spawn-helper");
+/** Only on Windows: the native library of node-pty with this content. */
+export const libraryFile = (directory: string, content: string) => join(directory,"conpty-" + content + ".node");
+export const isLibraryFile = (name: string) => /^conpty-[a-f0-9]{16}\.node$/.test(name);
 export const lockFile = (directory: string) => join(directory,"owner.lock");
 
 const identity = z.object({pid:z.int().positive(), startToken:z.string().min(1), commandHash:z.string().min(1), stable:z.string().optional()});
