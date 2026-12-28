@@ -278,11 +278,12 @@ jobs:
         run: docker build --secret id=github_token,env=GITHUB_TOKEN -t ccc-image-test .
 
       # The user of the image is not the one who owns the checkout, so it works on a copy of its own.
+      # The image has no compiler, so node-pty is only unpacked. These tests do not use it.
       - name: Integration tests inside
         run: |
           git archive --format=tar --prefix=ccc/ -o "$RUNNER_TEMP/source.tar" HEAD
           docker run --rm -v "$RUNNER_TEMP/source.tar:/source.tar:ro" -e CI=true ccc-image-test \
-            bash -lc 'set -e; id; tar -xf /source.tar -C /tmp; cd /tmp/ccc; rm mise.toml; node --version; npm ci; npm run build; node scripts/run-every-test.mjs src/__tests__/chrome-devtools-integration.test.ts'
+            bash -lc 'set -e; id; tar -xf /source.tar -C /tmp; cd /tmp/ccc; rm mise.toml; node --version; npm ci --ignore-scripts; npm run build; node scripts/run-every-test.mjs src/__tests__/chrome-devtools-integration.test.ts'
 
   test-podman-linux:
     needs: scope
