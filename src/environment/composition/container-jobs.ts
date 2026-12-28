@@ -1,3 +1,4 @@
+import { firstFailure, plainReason } from "../../failure/adapters/plain-failure.js";
 import { CccError } from "../../failure/domain/index.js";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -6,6 +7,7 @@ import { createContainerExec } from "../../container/application/container-exec.
 import { createNativeContainerDestructiveLifecycle } from "../../container/composition/container-destructive-lifecycle.js";
 import { createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
 import { ensureDirs } from "../../container/composition/host-directories.js";
+import { tooDeep } from "../../container/domain/folder-depth.js";
 import { ContainerReplacementDeclinedError } from "../../container/domain/container-replacement.js";
 import type { ContainerExecPorts } from "../../container/ports/container-exec.js";
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
@@ -70,10 +72,10 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     };
     try { await runWithNativeRuntimeInvocation(getRuntimeInvocation(),() => createContainerExec(ports).exec(root,[keeper],{interactive:false},profile)); }
     catch (failure) {
-        const error: unknown = failure instanceof AggregateError ? failure.errors[0] : failure;
+        const error = firstFailure(failure);
         // Replacing loses files. That is a request of its own, so nobody is asked here.
         if (error instanceof ContainerReplacementDeclinedError || native.isRestartRequired(error)) throw new JobError("replace-needed",(error as Error).message);
-        throw error;
+        throw failure;
     }
 }
 
@@ -144,7 +146,9 @@ export async function stop(job: Job, progress: Progress) {
 }
 
 export async function replace(job: Job, progress: Progress, ready: () => void) {
-    // A missing image must be found before the old container is gone.
+    // What would keep the new container from starting must be found before the old one is gone.
+    const deep = tooDeep(job.root);
+    if (deep) throw deep;
     progress("image");
     prepareProjectContainerStartup();
     progress("removing");
@@ -152,5 +156,5 @@ export async function replace(job: Job, progress: Progress, ready: () => void) {
     await confirmed(asked => guarded(job,"remove",asked),() => observeContainer(job.root,job.profile).state === "none",90000);
     await released(job);
     try { await prepare(job,progress,ready); }
-    catch (error) { throw new JobError("not-recreated","The old container was removed, but the new one could not be prepared. " + (error as Error).message); }
+    catch (error) { throw new JobError("not-recreated","The old container was removed, but the new one could not be prepared. " + plainReason(error),{cause:error}); }
 }

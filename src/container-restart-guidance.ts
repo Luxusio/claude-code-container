@@ -1,4 +1,5 @@
 import type { RuntimeName } from "./container-runtime.js";
+import { firstFailure, plainReason } from "./failure/adapters/plain-failure.js";
 import { foreseen } from "./failure/adapters/incidents.js";
 import { CccError } from "./failure/domain/index.js";
 import { DEFAULT_PROFILE_NAME } from "./home/domain/profile-request.js";
@@ -54,8 +55,9 @@ const refusals = ["ContainerReplacementDeclinedError", "ContainerRestartRequired
     "DamagedWorkspaceMetadataError", "FolderAttachError", "FolderInUseError"];
 
 /** The error that CCC raised on purpose or foresaw, also when a step around it added its own. */
-function cause(error: unknown): unknown {
-    for (let one = error, depth = 0; one instanceof Error && depth < 5; one = one.cause, depth++) {
+export function startupCause(failed: unknown): unknown {
+    const error = firstFailure(failed);
+    for (let one = error, depth = 0; one instanceof Error && depth < 5; one = firstFailure(one.cause), depth++) {
         if (refusals.includes(one.name)) return one;
         const known = foreseen(one);
         // What the disk refused says only the message of the step.
@@ -64,14 +66,22 @@ function cause(error: unknown): unknown {
     return error;
 }
 
-/** Keep unexpected failures and explicitly requested debug stacks intact. */
-export function formatContainerStartupError(failed: unknown, debug = false, platform = process.platform): unknown {
-    const error = debug ? failed : cause(failed);
+/** What the terminal shows. `keep` writes everything about a failure that nobody foresaw to a file and gives its path.
+ *  With debugging on, the failure itself is shown. */
+export function formatContainerStartupError(failed: unknown, debug = false, platform = process.platform, keep: (failed: unknown) => string | undefined = () => undefined): unknown {
+    const error = debug ? failed : startupCause(failed);
     if (!debug && !(error instanceof ContainerRestartRequiredError) && error instanceof Error && (error instanceof CccError || refusals.includes(error.name))) {
         const damaged = error instanceof CccError && error.code === "state-unreadable";
         return `[ccc] ${error.message}${damaged ? "\nRepair this file, or move it to another place. Without it, CCC starts with none of the settings it holds." : ""}`;
     }
-    if (debug || !(error instanceof ContainerRestartRequiredError)) return error;
+    if (debug) return error;
+    if (!(error instanceof ContainerRestartRequiredError)) {
+        const unended = error instanceof Error && error.name === "CleanupResponsibilityIncomplete";
+        const file = keep(failed);
+        return `[ccc] ${unended ? "CCC could not finish ending this session, so its container may still run. Once no other session needs it, stop it with: ccc stop"
+            : `${plainReason(error)}\nRun the same command again.`}`
+            + (file ? ` If it fails the same way, ${file} says more.` : " If it fails the same way, run it with DEBUG=1 to see more.");
+    }
     return `[ccc] Container restart required: ${error.reason}.\n`
         + `Close the other CCC sessions for this workspace, then run in ${formatContainerLifecycleCommandHint({
             workspacePath: error.workspacePath, runtime: error.runtime, profile: error.profile, operation: "stop",

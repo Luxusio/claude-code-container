@@ -65,7 +65,6 @@ export type ContainerExecReport =
     | { kind: "replacement-blocked"; evidence: ContainerExecReplacementReason }
     | { kind: "broker-failed" | "restore-failed"; cause: unknown }
     | { kind: "ownership-unconfirmed" | "restarted" }
-    | { kind: "cleanup-failed"; cause: unknown }
     | { kind: "mcp-forwarded"; names: string[] }
     | { kind: "environment-skipped" | "environment-multiline"; keys: string[] }
     | { kind: "clipboard-unavailable"; cause: unknown }
@@ -120,6 +119,8 @@ export interface ContainerStartOptions {
     onBeforeMutation?(): void;
 }
 export interface ContainerLifecyclePorts {
+    /** Throws for a folder that a container could not read. */
+    assertReadable(folders: readonly string[]): void;
     worktreeMounts(path: string, required: boolean, mountPath: string): ContainerExecMount[];
     containerName(path: string, profile?: string): string;
     containerStatus(name: string): ContainerExecStatus;

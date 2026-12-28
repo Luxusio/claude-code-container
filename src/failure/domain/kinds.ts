@@ -8,7 +8,7 @@ export type Kind = "input" | "state" | "outside" | "unsure" | "defect";
 export const codes = {
     input:["base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
         "answered","attachment-large","different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
-            "folder-connected","folder-taken",
+            "folder-connected","folder-deep","folder-taken",
         "id-changed","image-large","image-type","incompatible","input","invalid","is-command","invalid-name","manifest-invalid","name-invalid","name-taken","no-remote","not-allowed",
         "output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large","tool-file-broken","tool-file-missing",
         "unauthorized","unknown-account","unknown-checkout","unknown-profile","unknown-project","unknown-repository","unsupported",

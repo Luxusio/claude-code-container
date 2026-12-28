@@ -153,7 +153,7 @@ Object.assign(ports, {
  verifyStoppedSessionContainerForReplacement: () => false,
  ensureClipboard: async () => null, validateClipboard: async selected => selected,
  clipboardPortFile: () => '/owned/clipboard.port', clipboardConnection: () => ({}),
- worktreeMounts: () => [], containerName: () => 'ccc-isolated-exec',
+ assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => 'ccc-isolated-exec',
  containerStatus: () => ({exists: true, running: true, containerId: 'pinned-id', imageId: 'image'}),
  sessionClaims: () => ['session.lock'], lockName: () => 'session.lock', prepareDeviceBroker: async () => {},
  prepareContainer: () => { prepared(); return {start: (...args) => {
@@ -271,7 +271,7 @@ const ports = {
  verifyStoppedSessionContainerForReplacement: () => false,
  ensureClipboard: async () => null, validateClipboard: async selected => selected,
  clipboardPortFile: () => join(root, 'clipboard.port'), clipboardConnection: () => ({}),
- worktreeMounts: () => [], containerName: () => 'ccc-isolated-library',
+ assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => 'ccc-isolated-library',
  containerStatus: () => ({exists: true, running: reused, containerId: target, imageId: 'fake-image'}),
  sessionClaims: () => ['owned-session.lock'], lockName: () => 'owned-session.lock', prepareDeviceBroker: async () => {},
  stateLock: async operation => operation(), lifecycleLock: async (_prefix, operation) => operation(),
@@ -435,7 +435,7 @@ const acquire=ports.acquireOwnership, begin=ports.beginSessionStartupInHeldLifec
 Object.assign(ports,{
  ensureRuntime:noop,resolveProject:()=>project,ensureDirectories:noop,ensureProjectTools:async()=>{},debugEnabled:()=>false,
  terminalReady:()=>false,tool:()=>undefined,isWorktreeWorkspace:()=>false,
- ensureClipboard:async()=>null,validateClipboard:async selected=>selected,worktreeMounts:()=>[],prepareDeviceBroker:async()=>{},
+ ensureClipboard:async()=>null,validateClipboard:async selected=>selected,assertReadable(){},worktreeMounts:()=>[],prepareDeviceBroker:async()=>{},
  containerName:()=> 'fixture-project',containerStatus:()=>retryScenario?{exists:false,running:false,containerId:null,imageId:null}:{exists:true,running:false,containerId:oldId,imageId:'old-image'},
  inspectSessionContainer:scenario==='stopped-upgrade'?(...args)=>docker.inspectSessionContainerOwnership(...args):()=>({known:true,containerId:retryScenario?null:oldId,running:false}),
  async acquireOwnership(...args){

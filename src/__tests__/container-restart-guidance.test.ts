@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { _resetRuntimeCacheForTest, _setRuntimeInvocationForTest } from "../container-runtime.js";
 import { ensureIsolatedNetwork } from "../container/adapters/isolated-network.js";
 import { createNativeContainerDestructiveLifecycle } from "../container/composition/container-destructive-lifecycle.js";
@@ -12,6 +12,7 @@ import { CccError } from "../failure/domain/index.js";
 import { nativeRuntimeInvocationFixture } from "./helpers/native-runtime-fixture.js";
 import { namedContainerWait } from "../runtime/domain/container-change-wait.js";
 import { ProjectError } from "../project/domain/registry.js";
+import { CleanupResponsibilityIncomplete } from "../session/domain/session-claims.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { TerminalError } from "../terminal/domain/session.js";
 import { createContainerRuntimeSelector } from "../runtime/application/container-runtime-selection.js";
@@ -154,12 +155,24 @@ describe("container restart guidance", () => {
         expect(formatContainerStartupError(error)).toBe(`[ccc] ${(error as Error).message}`);
     });
 
-    it("retains original errors in debug mode and for unexpected failures", () => {
+    it("retains original errors in debug mode", () => {
         const expected = new ContainerRestartRequiredError("bind mismatch", "/workspace", "docker");
         expect(formatContainerStartupError(expected, true)).toBe(expected);
-        const unexpected = new Error("unrelated setup failure");
-        expect(formatContainerStartupError(unexpected)).toBe(unexpected);
-        expect(formatContainerStartupError("unknown failure")).toBe("unknown failure");
+    });
+
+    it("tells an unexpected failure in a sentence, says what to do and keeps everything in a file", () => {
+        const refused = new Error("Failed to create container", { cause: new Error("docker: Error response from daemon: no such image.\nSee 'docker run --help'.") });
+        const cleanup = new CleanupResponsibilityIncomplete("No current exact cleanup authority.");
+        const all = new AggregateError([refused, cleanup], "Container command and finalization failed", { cause: refused });
+        const keep = vi.fn(() => "/home/me/.ccc/run/failures.log");
+        expect(formatContainerStartupError(all, false, "linux", keep)).toBe("[ccc] Failed to create container: docker: Error response from daemon: no such image. See 'docker run --help'.\n"
+            + "Run the same command again. If it fails the same way, /home/me/.ccc/run/failures.log says more.");
+        expect(keep).toHaveBeenCalledExactlyOnceWith(all);
+        expect(formatContainerStartupError("unknown failure")).toMatch(/^\[ccc\] unknown failure\nRun the same command again\. .*DEBUG=1/);
+        expect(formatContainerStartupError(cleanup)).toMatch(/^\[ccc\] CCC could not finish ending this session.*ccc stop/);
+        // The first failure decides, also when the end of the session failed as well.
+        expect(formatContainerStartupError(new AggregateError([new CccError("in-use", "Stop it first."), cleanup]))).toBe("[ccc] Stop it first.");
+        expect(keep).toHaveBeenCalledOnce();
     });
 });
 

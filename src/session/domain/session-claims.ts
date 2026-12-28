@@ -53,5 +53,6 @@ const incompleteResponsibility = "session-cleanup-responsibility-incomplete";
 /** Somebody else may still have to clean up, so this claim stays. `detail` is the message without its code. */
 export class CleanupResponsibilityIncomplete extends Error {
     readonly code = incompleteResponsibility;
+    override name = "CleanupResponsibilityIncomplete";
     constructor(readonly detail: string, cause?: unknown) { super(incompleteResponsibility + ": " + detail, { cause }); }
 }

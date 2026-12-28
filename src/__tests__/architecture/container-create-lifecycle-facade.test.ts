@@ -127,7 +127,7 @@ vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
 const id = "A".repeat(64);
 const name = "fixture-container";
 const request = { containerName: name, projectMountIdentity: "physical" };
-const createOptions = { encoding: "utf-8", stdio: ["inherit", "pipe", "inherit"], timeout: 600000, killSignal: "SIGKILL" };
+const createOptions = { encoding: "utf-8", stdio: ["inherit", "pipe", "pipe"], timeout: 600000, killSignal: "SIGKILL" };
 const cleanupOptions = { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 30000, killSignal: "SIGKILL" };
 type SuppliedPorts = Parameters<typeof createNativeContainerCreateLifecycle>[0];
 const thrownValues = [["string", "native failure"], ["number", 7], ["boolean", false], ["null", null], ["undefined", undefined]] as const;
@@ -563,16 +563,19 @@ describe("actual creation application through native composition", () => {
         const first = fixture(), second = fixture();
         const firstCause = new Error("first invocation timed out"), secondCause = new Error("second invocation timed out");
         native.spawn.mockReturnValueOnce({ ...result(null), error: firstCause })
-            .mockReturnValueOnce({ ...result(null), error: secondCause }).mockReturnValueOnce(result(1));
+            .mockReturnValueOnce({ ...result(null), error: secondCause }).mockReturnValueOnce(result(1))
+            .mockReturnValueOnce({ ...result(125), stderr: "docker: no space left on device.\n" });
         const firstFailure = thrown(() => first.lifecycle.run(request)) as Error;
         const secondFailure = thrown(() => second.lifecycle.run(request)) as Error;
         const nextFailure = thrown(() => first.lifecycle.run(request)) as Error;
         expect(firstFailure.cause).toBe(firstCause);
         expect(secondFailure.cause).toBe(secondCause);
         expect(nextFailure.message).toBe("Failed to create container");
-        expect(nextFailure.cause).toMatchObject({ message: "Runtime exited with status 1" });
+        expect((nextFailure.cause as Error).message).toMatch(/^(?:docker|podman) ended with status 1$/);
         expect(nextFailure.cause).not.toBe(firstCause);
-        expect(native.spawn).toHaveBeenCalledTimes(3);
+        // The page shows the reason too, so it does not only go to the terminal.
+        expect((thrown(() => second.lifecycle.run(request)) as Error).cause).toMatchObject({ message: "docker: no space left on device." });
+        expect(native.spawn).toHaveBeenCalledTimes(4);
     });
 
     it.each([

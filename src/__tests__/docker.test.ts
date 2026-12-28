@@ -4885,7 +4885,7 @@ describe("docker.ts module exports", () => {
             // The runtime's stderr stays live on the terminal; ccc adds the init hint after it.
             expect(errorSpy).toHaveBeenCalledWith(CONTAINER_INIT_UNAVAILABLE_HINT);
             const runCall = spawnSyncMock.mock.calls.find((c: unknown[]) => (c[1] as string[])[0] === "run");
-            expect(runCall![2]).toEqual(expect.objectContaining({ stdio: ["inherit", "pipe", "inherit"] }));
+            expect(runCall![2]).toEqual(expect.objectContaining({ stdio: ["inherit", "pipe", "pipe"] }));
         });
 
         it("uses darwin SSH agent socket only for verified Docker Desktop", () => {

@@ -11,7 +11,7 @@ import { button, details, dot, field, form, h, iconButton, notice, section, sele
 import { containerActions, containerStates, containerStatus, type ContainerWork } from "./parts/container";
 import { confirmEnd, named, type Consent, type Container, type Ending, type Review } from "./end";
 import { repairable, repairLabel, repairs } from "./repair";
-import { explainCode } from "./words";
+import { explainCode, whyFailed } from "./words";
 
 /** What the user chose. Without `profile` nobody picked one. */
 type List = Answers["environmentList"];
@@ -252,8 +252,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const about = explainCode(operation.code ?? "prepare-failed"), again = operation.code === "replace-needed" && now?.id;
             const ended = about.kind === "unsure" ? about : {...about,title:"지난 " + containerActions[operation.action] + " 작업을 끝내지 못했습니다"};
             const said = notice(ended,{check:load,...(again ? {next:{label:"교체 내용 확인",run:() => ask("replace")}} : {})});
+            const why = whyFailed(operation);
+            if (why) said.append(h("p",{},why));
             // What Docker or CCC said, for whoever wants to look for the cause.
-            if (operation.message) said.append(details("자세히",[h("p",{class:"ui-quiet"},operation.message)]));
+            else if (operation.message) said.append(details("자세히",[h("p",{class:"ui-quiet"},operation.message)]));
             found.push(said);
         }
         if (now?.state === "unverified") found.push(notice({kind:"state",title:"컨테이너를 확인하지 못했습니다",

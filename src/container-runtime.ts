@@ -22,7 +22,7 @@
 //   - `isContainerHostRemote()` unifies docker-desktop + podman-machine
 
 import { spawnSync, type SpawnSyncOptions } from "child_process";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { CccError } from "./failure/domain/index.js";
 import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
@@ -30,6 +30,7 @@ import { parseRuntimeOverride, type RuntimeName } from "./runtime/domain/contain
 import { engineAdvice, engineCause, type EngineCause, type EngineConnection } from "./runtime/domain/engine-advice.js";
 import { createContainerRuntimeSelector } from "./runtime/application/container-runtime-selection.js";
 import type { BindMountArgumentOptions } from "./container/domain/container-launch-arguments.js";
+import { tooDeep } from "./container/domain/folder-depth.js";
 import { createRuntimeCapabilitiesCollector } from "./runtime/application/runtime-capabilities.js";
 import { createNativeRuntimeCapabilitiesObservations } from "./runtime/adapters/runtime-capabilities.js";
 import type { RuntimeInfo } from "./runtime/domain/runtime-capabilities.js";
@@ -307,12 +308,14 @@ export function bindMountSpec(source: string, destination: string, readonly = fa
     return ["type=bind", field(`src=${source}`), field(`dst=${destination}`), ...(readonly ? ["readonly"] : [])].join(",");
 }
 
-/** Build a single bind spec. */
+/** Build a single bind spec. Every mount of a host path comes through here, so a folder that no container can read is refused here. */
 export function bindMountArgs(
     hostPath: string,
     containerPath: string,
     opts: BindMountArgumentOptions = {},
 ): string[] {
+    const deep = runtimeCli() === "docker" ? tooDeep(hostPath, true) : undefined;
+    if (deep && statSync(hostPath, { throwIfNoEntry: false })?.isDirectory()) throw deep;
     const translatedHostPath = opts.sourceNamespace === "daemon"
         ? hostPath
         : translateCurrentContainerPath(hostPath);

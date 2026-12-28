@@ -40,7 +40,7 @@ function execFixture() {
             expect(stateHeld).toBe(true); expect(guard).toBe(bindGuard); return selection;
         }),
         clipboardPortFile: () => "/fixture/clipboard.port", clipboardConnection: () => ({}),
-        worktreeMounts: () => [], containerName: () => "fixture-container",
+        assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => "fixture-container",
         containerStatus: () => ({ exists: true, running: true, containerId: "final-id", imageId: "image" }),
         sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: async () => undefined, prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_id: string, operation: () => Promise<T> | T): Promise<T> {
