@@ -216,7 +216,10 @@ export const parts = {
         assert.equal(await dialog.count(),0);
         // The copy got more work after the panel had read the folders.
         repositories[0].changes = 2;
-        await t.on("gitRepositories",{answer:{repositories}});
+        // Another repository has a branch of the same name.
+        const stranger = {...repositories[0],checkout:"three",name:"three",common:"/other",changes:7};
+        for (const repository of repositories) repository.common = "/same";
+        await t.on("gitRepositories",{answer:{repositories:[stranger,...repositories]}});
         await t.scope({project,checkout:"two"});
         await ask();
         await dialog.getByText(/커밋하지 않은 변경 2개는 합쳐지지 않습니다/).waitFor();
