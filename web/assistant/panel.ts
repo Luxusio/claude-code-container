@@ -100,6 +100,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     function answered(id: string, answer: string) {
         const told = (entries: Entry[]) => entries.map(e => e.id === id ? {...e,answer} as Entry : e);
         written.forget(id);
+        // What waited while the user was away waits no more.
+        if (came) came = {...came,text:""};
         known = told(known);
         if (found) found = {...found,entries:told(found.entries)};
     }
@@ -257,7 +259,10 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             }
         }
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
+        const active = document.activeElement, had = log.contains(active) || active === stop && stop.hidden;
         arrange(log,wanted);
+        // The button that was pressed is gone with its question.
+        if (had && !log.contains(document.activeElement)) log.focus({preventScroll:true});
         if (found) log.scrollTop = 0;
         else if (stick) log.scrollTop = log.scrollHeight;
         else if (grew) log.scrollTop = log.scrollHeight - below;
