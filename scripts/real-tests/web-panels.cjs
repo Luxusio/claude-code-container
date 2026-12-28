@@ -47,12 +47,12 @@ sandbox(async t => {
     assert.deepEqual(parts.filter(n => /^(screen|dock|view|editor|surface|terminal|messages|attention|live)/.test(n)),[]);
     await home.context().close();
 
-    // The settings entry stays beside the name of the app while the tree scrolls.
+    // The settings entry stays at the end of the side bar while the tree scrolls.
     const fixed = async () => page.evaluate(() => {
         const tree = document.querySelector(".tree"), extra = document.createElement("div"), button = document.getElementById("settings"), side = document.querySelector("aside").getBoundingClientRect();
         extra.style.height = "2000px"; tree.append(extra);
         const top = button.getBoundingClientRect(); tree.scrollTop = 500;
-        const ok = tree.scrollTop > 0 && button.getBoundingClientRect().top === top.top && top.top - side.top < 12 && side.right - top.right < 20;
+        const ok = tree.scrollTop > 0 && button.getBoundingClientRect().top === top.top && side.bottom - top.bottom < 12 && top.left - side.left < 20;
         extra.remove(); tree.scrollTop = 0; return ok;
     });
     assert(await fixed());
