@@ -3,7 +3,7 @@ import "../ui/tokens/work-tokens.css";
 import "../app/app.css";
 import "../app/icons";
 import "./sheet.css";
-import { badge, button, checkbox, choice, clock, dot, field, fileField, h, iconButton, input, meter, notice, row, select, tabs, textarea, toggle, type Child } from "../ui";
+import { badge, button, checkbox, choice, clock, code, dot, field, fileField, h, iconButton, input, meter, notice, row, select, tabs, textarea, toggle, type Child } from "../ui";
 import { showTip } from "../ui/atoms/tip";
 
 // One picture of the parts, by layer: `node scripts/ui-gallery.mjs`, then /sheet. For showing them to somebody.
@@ -29,7 +29,7 @@ document.body.append(
         cell("남은 양",meter(72,{label:"5시간"}),meter(12,{label:"주간",low:true})),cell("상태",dot("good"),badge("실행 중","good"),badge("확인 필요","wait"),badge("실패","bad"))),
     layer("Molecules","부품을 묶어 한 가지 일을 하는 것",
         cell("드롭다운",open),cell("시각",clock({value:"09:00",label:"시각"})),cell("파일",fileField({accept:""}).root),
-        cell("",h("div",{class:"sheet-room"})),cell("탭",tabs("보기",[{id:"a",label:"변경",count:3},{id:"b",label:"기록"}],{onselect:nothing}).root),
+        cell("",h("div",{class:"sheet-room"})),cell("명령과 주소",code("curl -fsSL https://chatgpt.com/codex/install.sh | sh","명령")),cell("탭",tabs("보기",[{id:"a",label:"변경",count:3},{id:"b",label:"기록"}],{onselect:nothing}).root),
         cell("입력 칸과 오류",wrong.root),cell("고르기",choice("도구",tools.slice(0,2),{name:"sheet",value:"claude"}).root)),
     layer("Organisms","화면의 한 부분",
         cell("알림",notice({kind:"outside",title:"Docker를 사용할 수 없습니다",text:"Docker를 실행한 뒤 다시 시도하세요."},{again:nothing})),

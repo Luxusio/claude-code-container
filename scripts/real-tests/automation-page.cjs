@@ -97,7 +97,7 @@ sandbox(async t => {
     await main.getByText("이전 주소: " + old).waitFor();
     const {webhook:{url:next}} = await server.api("automationRead",{rule:hook.id});
     assert.notEqual(next,old);
-    await main.locator("pre").getByText(next,{exact:true}).waitFor();
+    await main.locator(".ui-code code").getByText(next,{exact:true}).waitFor();
     const told = async () => (await server.api("inboxList")).notices.filter(n => n.text?.includes(next)).length;
     assert.equal(await told(),1);
     await shot("webhook"); await fits("webhook");

@@ -19,7 +19,7 @@ import "../dashboard/icons";
 import "../git/icons";
 import "../graph/icons";
 import "../home/icons";
-import { badge, bare, button, checkbox, choice, clock, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, loading, working, menu, meter, notice, row, section,
+import { badge, bare, button, checkbox, choice, clock, code, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, loading, working, menu, meter, notice, row, section,
     select, setButton, setTip, suggest, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
 
@@ -69,6 +69,8 @@ const failures: NoticeContent[] = [
     {kind:"defect",title:"CCC 내부 오류",text:"사용자의 잘못이 아닙니다. 이 번호로 서버 기록에서 원인을 찾을 수 있습니다.",incident:"4821-0937",copy:"번호: 4821-0937"},
     {kind:"info",text:"이 프로필은 아직 로그인하지 않았습니다."},
 ];
+const longPath = "C:\\Users\\someone\\Projects\\a-folder-with-a-very-long-name-that-has-no-space-in-it\\.claude\\worktrees\\another-long-name";
+const longCommand = 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"';
 const tell = (content: NoticeContent) => { const close: () => void = toast(notice(content,{again:() => close(),check:() => close()}),
     {stay:true,key:content.kind}); };
 const name = input({value:"feature/"}), nameField = field("새 브랜치",name,{hint:"기준 브랜치에서 만듭니다."});
@@ -97,7 +99,9 @@ const molecules = [
         ...failures.map(f => notice(f,{again:() => wait(),check:() => wait(),
             ...(f.kind === "state" ? {next:["디스크 내용으로 바꾸기","내 편집으로 덮어쓰기"].map(label => ({label,run() { /* example */ }}))} : {})},{strip:true}))),
     part("toast",line(button("알림",() => { toast("저장했습니다."); }),...failures.slice(0,5).map(f => button(f.kind,() => tell(f))))),
-    part("dialog",line(button("입력 대화상자",() => { void askName(); }),
+    part("dialog",line(button("입력 대화상자",() => { void askName(); }),button("긴 내용",() => { void dialog("한칸도띄우지않은아주긴이름의프로젝트와" + longPath,close => [h("p",{},"아래 폴더에 설치합니다: " + longPath),
+            code(longCommand,"명령"),effects([{text:longPath + "을 지웁니다.",tone:"bad"}]),field("폴더",input({value:longPath,code:true}),{hint:longPath}).root,
+            h("div",{class:"ui-actions end"},button("취소",() => close()))]); }),
         button("확인",() => { void confirm({title:"세션을 종료할까요?",text:"실행 중인 명령이 중단됩니다.",action:"종료",danger:true,
             effects:effects([{text:"실행 중인 명령이 중단됩니다.",tone:"bad"},{text:"작업 사본의 파일은 그대로 남습니다.",tone:"good"}])}); }),
         button("넓은 대화상자",() => { void dialog("변경 내용",close => [table(["항목","현재","변경"],[["도구","claude","codex"]],"변경"),
@@ -112,6 +116,7 @@ const molecules = [
         row({title:"좁은 목록의 줄",detail:"켜짐 · 모든 프로젝트 · 적용 전 변경 있음",tone:"good",state:"켜짐",stacked:true,open() { /* example */ }}),
         row({title:"누를 수 없는 줄",detail:badge("종료됨"),lead:icon("folder")}),
         ...[false,true].map(expanded => row({title:"src",expanded,open() { /* example */ }}))),
+    part("code",wide(code(longCommand,"명령"))),
     part("effects",wide(effects([{text:"컨테이너를 새로 만듭니다.",tone:"wait"},{text:"세션 2개가 종료됩니다.",tone:"bad"},{text:"파일은 그대로 남습니다.",tone:"good"}]))),
     part("empty",empty("아직 세션이 없습니다.",{title:"세션",action:{label:"세션 시작",run() { /* example */ }}}),empty("조건에 맞는 항목이 없습니다.")),
     part("loading",...(["rows","tree","folders","text","form","choices","talk","fill"] as const).map(shape => wide(loading(undefined,shape))),working("AI가 만드는 중")),

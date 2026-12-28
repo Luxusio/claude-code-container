@@ -99,6 +99,30 @@ try {
     assert.equal(await dialog.count(),1,"a double click opens it and leaves it open");
     await page.keyboard.press("Escape"); await closed();
     pass("a click beside a dialog closes it, and nothing typed is lost");
+
+    // Long names, paths and commands stay inside, whatever the width of the window.
+    await page.context().grantPermissions(["clipboard-read","clipboard-write"]);
+    for (const width of [1440,390,320]) {
+        await page.setViewportSize({width,height:900});
+        await part("dialog").getByRole("button",{name:"긴 내용"}).click(); await dialog.waitFor(); await settle();
+        const wide = await page.evaluate(() => [...document.querySelectorAll("dialog[open], dialog[open] *:not(input,.ui-said,svg *)")].filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").map(e => e.className || e.tagName));
+        assert.deepEqual(wide,[],"nothing in a dialog scrolls sideways at " + width);
+        await shot(page,"dialog-long-open-" + width);
+        // A click on its text gives the focus to the dialog itself, and then a key makes the ring visible.
+        await dialog.locator("h2").click(); await page.keyboard.press("Shift");
+        await page.evaluate(() => document.querySelector("dialog[open]").focus({focusVisible:true}));
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("dialog[open]")).outlineStyle),"none","no ring around a dialog");
+        if (width === 1440) {
+            await dialog.getByRole("button",{name:"명령 복사"}).click();
+            await page.locator(".ui-tip:popover-open").getByText("복사했습니다.").waitFor();
+            assert.equal(await page.evaluate(() => navigator.clipboard.readText()),await dialog.locator(".ui-code code").textContent());
+        }
+        await page.keyboard.press("Tab");
+        assert.notEqual(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle),"none","the keyboard still sees where it is");
+        await page.keyboard.press("Escape"); await closed();
+    }
+    await page.setViewportSize({width:1440,height:900});
+    pass("long text stays inside a dialog, a command is copied whole, and only controls show the focus");
     await opener.focus();
 
     // What opened it is drawn again behind the dialog.

@@ -13,6 +13,10 @@
 .ui-notice.defect{background:var(--alert);color:var(--on-alert)}.ui-notice.defect .ui-quiet{color:inherit}
 .ui-notice.strip{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:37px;padding:4px 12px;border-width:1px 0 0;border-radius:0;font-size:var(--size-small)}
 .ui-notice.strip p{flex:0 1 auto;margin:0}.ui-notice.strip .ui-actions{margin:0}
+/* All of it can be read without scrolling, so it breaks wherever the line ends. */
+.ui-code{position:relative;display:flex;align-items:flex-start;gap:6px;margin:10px 0;padding:6px 6px 6px 12px;border-radius:var(--radius);background:var(--ground)}
+.ui-code>code{flex:1;min-width:0;padding:4px 0;font:var(--size-small)/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}.ui-code>.ui-button{flex:none}
+.ui-said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .ui-count{padding:0 6px;border-radius:var(--radius-small);background:var(--chip);color:var(--text-soft);font-size:var(--size-small)}
 .ui-clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .ui-empty{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:22px 16px;color:var(--muted)}.ui-empty p{margin:0}.ui-empty strong{color:var(--text)}

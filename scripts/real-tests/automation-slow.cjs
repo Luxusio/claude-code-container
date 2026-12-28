@@ -464,7 +464,7 @@ sandbox(async t => {
             await limit.click();
             await press("저장");
             await main.getByRole("button",{name:"비밀 값 만들기"}).click();
-            const secret = main.locator("pre",{hasText:"Bearer"});
+            const secret = main.locator(".ui-code code",{hasText:"Bearer"});
             await secret.waitFor();
             await limit.fill("4");
             await press("저장");
@@ -671,7 +671,7 @@ sandbox(async t => {
         "a secret that arrives after a change of the tab is shown there, and one of a rule that was left is not lost silently": async () => {
             const hook = await server.api("automationCreate",{requestId:crypto.randomUUID(),name:"늦은 비밀",project,
                 draft:{trigger:{type:"webhook",settings:{}},steps:[],limit:3}});
-            const secret = main.locator("pre",{hasText:"Bearer"}), untold = page.locator(".ui-toast",{hasText:"비밀 값을 표시하지 못했습니다"});
+            const secret = main.locator(".ui-code code",{hasText:"Bearer"}), untold = page.locator(".ui-toast",{hasText:"비밀 값을 표시하지 못했습니다"});
             await rule("늦은 비밀");
             await next("automationWebhook",lateAnswer(800));
             await press("비밀 값 만들기");
