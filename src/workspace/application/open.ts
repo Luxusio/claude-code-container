@@ -9,7 +9,7 @@ export function createWorkspaceOpen(ports: WorkspaceOpenPorts) {
         await ports.settle(path, cwd);
         if (ports.exists(cwd, branch)) {
             if (ports.hasGitMetadata(cwd)) {
-                ports.repairRoot(path, cwd, branch);
+                await ports.repairRoot(path, cwd, branch);
                 try { ports.assertOwner(path, cwd); }
                 catch (error) {
                     if (!ports.missingRegistration(error)) throw error;
@@ -17,7 +17,7 @@ export function createWorkspaceOpen(ports: WorkspaceOpenPorts) {
                     const preflight = ports.registrationPreflight(path, cwd, branch);
                     if (!preflight) throw error;
                     if (!await ports.confirm({ purpose: "missing-registration" })) throw error;
-                    const recovery = ports.recoverRegistration(path, cwd, branch, preflight);
+                    const recovery = await ports.recoverRegistration(path, cwd, branch, preflight);
                     if (!recovery.repaired) throw ports.recoveryError(path, recovery.failure);
                     ports.report({ kind: "registration-recreated", path });
                     ports.assertOwner(path, cwd);
@@ -48,7 +48,7 @@ export function createWorkspaceOpen(ports: WorkspaceOpenPorts) {
             if (repos) {
                 ports.report({ kind: "submodule-candidates", repos });
                 if (await ports.confirm({ purpose: "initialize-submodules" })) {
-                    try { ports.initSubmodules(cwd); ports.report({ kind: "submodules-initialized" }); }
+                    try { await ports.initSubmodules(cwd); ports.report({ kind: "submodules-initialized" }); }
                     catch (error) { return { kind: "refused", reason: "submodule-initialization-failed", error }; }
                 }
             }
@@ -72,7 +72,7 @@ export function createWorkspaceOpen(ports: WorkspaceOpenPorts) {
             if (!await ports.confirm({ purpose: "damaged-registration", repairCount: damage.repairs.length })) throw error;
             let repairedAny = false;
             for (const repair of damage.repairs) {
-                const outcome = ports.repairRegistration(repair);
+                const outcome = await ports.repairRegistration(repair);
                 ports.report({ kind: "registration-repair", repair, outcome });
                 repairedAny ||= outcome.ok;
             }

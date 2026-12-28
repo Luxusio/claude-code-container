@@ -444,6 +444,9 @@ function handleWorktreeList(cwd: string): void {
  * Prepare worktree workspace (create or reuse), return the workspace path.
  * Does NOT execute any command — the caller runs the standard command dispatch.
  */
+/** The page changes branches and working copies of the same repositories. */
+const withSourceLocks = async <T>(cwd: string, work: () => Promise<T>) =>
+    (await import("./workspace/composition/shared-rules.js")).withSourceLocks(cwd, work);
 /**
  * Repairs one broken worktree, and when the repair cannot merge the content, says why and
  * offers the one mechanical step that unblocks it.
@@ -453,7 +456,7 @@ function handleWorktreeList(cwd: string): void {
  * out, which loses nothing and is undone by moving them back.
  */
 const admitWorkspaceContentRepair = createWorkspaceContentRepairAdmission({
-    repairConfirmed: (cwd, wsPath, name, branch, confirmed) => fixBrokenWorktree(cwd, wsPath, name, branch, confirmed),
+    repairConfirmed: (cwd, wsPath, name, branch, confirmed) => withSourceLocks(cwd, async () => fixBrokenWorktree(cwd, wsPath, name, branch, confirmed)),
     isContentConflict: (cause): cause is WorktreeContentConflictError => cause instanceof WorktreeContentConflictError,
     report: event => {
         switch (event.kind) {
@@ -507,9 +510,6 @@ const workspaceOpenPresentation = createWorkspaceOpenPresentation({
     safeLiteral: text => terminalSafeLiteral(text),
     pasteable: text => pasteableArgument(text),
 });
-/** The page changes branches and working copies of the same repositories. */
-const withSourceLocks = async <T>(cwd: string, work: () => Promise<T>) =>
-    (await import("./workspace/composition/shared-rules.js")).withSourceLocks(cwd, work);
 /** Finishes or undoes what a killed command left of a workspace, before anything looks at it. */
 async function settleWorkspace(workspacePath: string, sourcePath?: string, removing = false): Promise<boolean> {
     const workspace = resolve(workspacePath), source = sourcePath === undefined ? undefined : resolve(sourcePath);
@@ -526,7 +526,7 @@ const workspaceOpen = createWorkspaceOpen({
     validateBranch: branch => { validateBranchName(branch); return undefined; },
     exists: (cwd, branch) => workspaceExists(cwd, branch),
     hasGitMetadata: cwd => hasGitMetadata(cwd),
-    repairRoot: (path, cwd, branch) => { repairWorkspaceRootOwnership(path, cwd, branch); return undefined; },
+    repairRoot: (path, cwd, branch) => withSourceLocks(cwd, async () => { repairWorkspaceRootOwnership(path, cwd, branch); return undefined; }),
     assertOwner: (path, cwd) => { assertWorkspaceRootOwnership(path, cwd); return undefined; },
     missingRegistration: error => error instanceof MissingWorkspaceRootRegistrationError,
     registrationPreflight: (path, cwd, branch) => {
@@ -535,7 +535,7 @@ const workspaceOpen = createWorkspaceOpen({
         const captured = fence;
         return possible ? { assertUnchanged: captured ? () => { captured(); return undefined; } : undefined } : null;
     },
-    recoverRegistration: (path, cwd, branch, preflight) => {
+    recoverRegistration: (path, cwd, branch, preflight) => withSourceLocks(cwd, async () => {
         let failure: string | undefined;
         const repaired = repairWorkspaceRootOwnership(path, cwd, branch, {
             confirmedMissingRegistration: true,
@@ -543,7 +543,7 @@ const workspaceOpen = createWorkspaceOpen({
             preflightFence: preflight.assertUnchanged,
         });
         return { repaired, failure };
-    },
+    }),
     inspectWorkspace: path => { assertWorkspaceReady(path); return undefined; },
     assertWorkspace: (path, cwd, allowTrackedGitlinks) => {
         assertWorkspaceReady(path, spawnSync, cwd, { allowTrackedGitlinks });
@@ -554,10 +554,10 @@ const workspaceOpen = createWorkspaceOpen({
     broken: (cwd, path) => detectBrokenWorktrees(cwd, path),
     repairContent: (cwd, path, name, branch) => repairBrokenWorktree(cwd, path, name, branch),
     submoduleRepos: cwd => needsSubmoduleSetup(cwd),
-    initSubmodules: cwd => { initWithSubmodules(cwd); return undefined; },
+    initSubmodules: cwd => withSourceLocks(cwd, async () => { initWithSubmodules(cwd); return undefined; }),
     create: (cwd, branch) => withSourceLocks(cwd, async () => createWorkspace(cwd, branch)),
     damage: error => error instanceof DamagedWorkspaceMetadataError ? { message: error.message, repairs: error.repairs } : null,
-    repairRegistration: repair => repairWorkspaceWorktree(repair),
+    repairRegistration: repair => withSourceLocks(repair.sourcePath, async () => repairWorkspaceWorktree(repair)),
     confirm: workspaceOpenPresentation.confirm,
     report: workspaceOpenPresentation.report,
     recoveryError: workspaceOpenPresentation.recoveryError,

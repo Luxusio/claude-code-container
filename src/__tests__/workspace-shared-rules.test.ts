@@ -1,16 +1,22 @@
 // `ccc @branch rm` and the panels of the page follow the same rules. Real Git and files.
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { readLink } from "../git/adapters/files.js";
 import { foldersBeingRemoved, withRepositoryLock } from "../git/adapters/lock.js";
+import { nativeFolders } from "../project/adapters/folders.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { objections } from "../repository/domain/index.js";
 import { nativeWorkingCopies } from "../repository/composition/working-copies.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
+import { journalFile, ownerDirectory, preparePrivateDirectory, writeJournal } from "../terminal/adapters/state.js";
+import { settleInterrupted } from "../workspace/composition/recovery.js";
 import { withSharedRemoval, withSourceLocks, workInWorkspace } from "../workspace/composition/shared-rules.js";
 import { createWorkspace, removeWorkspace } from "../worktree.js";
+import { commandLimit } from "./helpers/limits.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
 
 useRepositoryHome();
@@ -87,6 +93,67 @@ describe("the work in a workspace",() => {
             for (const name of names) appendFileSync(join(path,name,"a.txt"),"mine\n");
             expect((await workInWorkspace(source,path)).map(text => text.split(":")[0]),kind).toEqual(names);
         }
+    });
+});
+describe("sessions that the page started on this computer",() => {
+    /** As the owner of the terminals notes them. This test stands for the program that runs. */
+    function note(cwd: string, title: string, more: object = {}) {
+        const directory = ownerDirectory();
+        preparePrivateDirectory(directory);
+        writeJournal(directory,randomUUID(),[{id:randomUUID(),project:"p",title,mode:"pty",refs:{checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"claude"},
+            cwd,cols:80,rows:24,pid:process.pid,createdAt:1,state:"running",completed:false,...more}]);
+    }
+    it("keep the workspace that they work in",async () => {
+        const source = repository("source"), path = workspace(source,"work"), here = [expect.stringMatching(/^workspace: Sessions of CCC still work here \(.*Tidy up.*-f/)];
+        mkdirSync(join(path,"below"));
+        for (const cwd of [path,join(path,"below")]) { note(cwd,"Tidy up"); expect(await workInWorkspace(source,path)).toEqual(here); }
+        expect(await withSharedRemoval(source,path,true,refusals => refusals)).toEqual([]);
+        // Its folder has moved since it began.
+        const {path:was,identity} = nativeFolders.canonical(path);
+        renameSync(path,at("elsewhere")); renameSync(at("elsewhere"),path);
+        note(at("elsewhere"),"Tidy up",{refs:{checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"claude",startFolder:{path:at("elsewhere"),identity}}});
+        expect(was).toBe(path);
+        expect(await workInWorkspace(source,path)).toEqual(here);
+    });
+    it("do not matter elsewhere or after their end",async () => {
+        const source = repository("source"), path = workspace(source,"work");
+        for (const [cwd,more] of [[source,{}],[path + "-2",{}],[path,{state:"exited"}],[path,{started:"another process"}]] as const) {
+            note(cwd,"Tidy up",more);
+            expect(await workInWorkspace(source,path),JSON.stringify([cwd,more])).toEqual([]);
+        }
+        writeFileSync(journalFile(ownerDirectory()),"{");
+        expect(await workInWorkspace(source,path)).toEqual([expect.stringMatching(/^workspace: CCC cannot tell .*-f/)]);
+    });
+});
+describe.skipIf(process.platform === "win32")("a file that nobody can delete",() => {
+    /** The superuser may delete everything that is not marked. */
+    const isRoot = process.getuid?.() === 0;
+    const hold = (folder: string, isHeld: boolean) => {
+        if (isRoot) execFileSync("chattr",["-R",isHeld ? "+i" : "-i",folder]); else chmodSync(folder,isHeld ? 0o555 : 0o755);
+    };
+    const canHold = () => {
+        if (!isRoot) return true;
+        try { mkdirSync(at("probe")); hold(at("probe"),true); hold(at("probe"),false); return true; } catch { return false; }
+    };
+    it("is named with its place, and goes with the next removal",async context => {
+        if (!canHold()) return context.skip();
+        const source = repository("source"), path = workspace(source,"work");
+        mkdirSync(join(path,"kept")); writeFileSync(join(path,"kept/file"),"x");
+        hold(join(path,"kept"),true);
+        // In a program of its own, as the command does it: what a living one left is still its own business.
+        const errors: string[] = JSON.parse(execFileSync(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",
+            `import { removeWorkspace } from ${JSON.stringify(new URL("../worktree.ts",import.meta.url).href)};
+            console.log(JSON.stringify(removeWorkspace(${JSON.stringify(source)},"work",{force:true}).errors));`],{encoding:"utf8",timeout:commandLimit}).trim().split("\n").at(-1)!);
+        const rest = /(\/\S*\.ccc-worktree-quarantine-[0-9a-f]+[^\s'"]*)/.exec(errors.join("\n"))?.[1];
+        expect(rest,errors.join("\n")).toBeTruthy();
+        expect(existsSync(path)).toBe(false);
+        // The branch can be used again meanwhile.
+        expect(workspace(source,"work")).toBe(path);
+        expect(removeWorkspace(source,"work",{force:true}).errors).toEqual([]);
+        const [folder] = execFileSync("find",[rest!,"-name","kept"],{encoding:"utf8"}).split("\n");
+        hold(folder,false);
+        await settleInterrupted(path,() => {},source,true);
+        expect(existsSync(rest!)).toBe(false);
     });
 });
 describe("the locks",() => {

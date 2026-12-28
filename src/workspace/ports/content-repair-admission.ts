@@ -15,7 +15,7 @@ export type WorkspaceContentRepairReport =
     | { kind: "retry-failure"; name: string; cause: unknown; preserved: string };
 
 export interface WorkspaceContentRepairAdmissionPorts {
-    repairConfirmed(cwd: string, workspacePath: string, name: string, branch: string, confirmed: true): WorktreeRepoResult | null;
+    repairConfirmed(cwd: string, workspacePath: string, name: string, branch: string, confirmed: true): WorktreeRepoResult | null | Promise<WorktreeRepoResult | null>;
     isContentConflict(cause: unknown): cause is WorkspaceContentRepairConflict;
     report(event: WorkspaceContentRepairReport): void;
     confirmConflictRepair(): Promise<boolean>;

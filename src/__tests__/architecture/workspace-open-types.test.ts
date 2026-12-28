@@ -35,8 +35,6 @@ function consumedContracts(ports: WorkspaceOpenPorts) {
     createWorkspaceOpen({ ...ports, assertOwner: async () => undefined });
     // @ts-expect-error captured registration inspection cannot defer its fence
     createWorkspaceOpen({ ...ports, registrationPreflight: async () => null });
-    // @ts-expect-error confirmed native registration recovery is synchronous
-    createWorkspaceOpen({ ...ports, recoverRegistration: async () => ({ repaired: true }) });
     // @ts-expect-error final native workspace readiness cannot defer settlement
     createWorkspaceOpen({ ...ports, assertWorkspace: async () => undefined });
     // @ts-expect-error existing workspace inspection must finish before content mutation
@@ -45,8 +43,6 @@ function consumedContracts(ports: WorkspaceOpenPorts) {
     createWorkspaceOpen({ ...ports, actualBranch: () => "feature/other" });
     // @ts-expect-error differing existing branches are not a workspace refusal outcome
     const branchCollision: WorkspaceOpenOutcome = { kind: "refused", reason: "branch-collision", actualBranch: "feature/other", branch: "feature" };
-    // @ts-expect-error optional initialization must complete before creation
-    createWorkspaceOpen({ ...ports, initSubmodules: async () => undefined });
     // @ts-expect-error reporting is a synchronous presentation effect
     createWorkspaceOpen({ ...ports, report: async () => undefined });
     // @ts-expect-error captured native registration fences are synchronous
