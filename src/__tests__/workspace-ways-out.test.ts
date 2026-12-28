@@ -588,7 +588,7 @@ it("names the program that has a file open, and not a change that nobody made", 
 });
 it("says on Windows that another program keeps a folder, and repeats any other error", () => {
     const fails = (code: string, platform: NodeJS.Platform) => () => moveAside("C:/shop--side","C:/aside",() => { throw Object.assign(new Error(code + ": rename"),{code}); },platform);
-    for (const code of ["EPERM","EBUSY","EACCES"]) expect(fails(code,"win32")).toThrow(/^Another program uses "C:\/shop--side" .* Close that program/);
+    for (const code of ["EPERM","EBUSY","EACCES"]) expect(fails(code,"win32")).toThrow(/^Another program uses C:\/shop--side .* Close that program/);
     expect(fails("ENOSPC","win32")).toThrow("ENOSPC: rename");
     expect(fails("EPERM","linux")).toThrow("EPERM: rename");
 });

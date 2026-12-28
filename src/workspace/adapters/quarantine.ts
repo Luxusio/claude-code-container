@@ -5,7 +5,7 @@ import {
     assertDirectoryIdentity, assertEntryIdentity, captureDirectoryIdentity, type DirectoryIdentity, pathExistsStrict,
 } from "./file-identity.js";
 import { type Move, type Note, noteMove, quarantinePrefix } from "./moves.js";
-import { terminalSafe } from "./terminal-text.js";
+import { terminalSafe, terminalSafeLiteral } from "./terminal-text.js";
 
 export function assertQuarantinedIdentity(
     path: string,
@@ -25,7 +25,7 @@ export function moveAside(path: string, aside: string, rename = renameSync, plat
     try { rename(path, aside); }
     catch (error) {
         if (platform !== "win32" || !["EACCES", "EBUSY", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-        throw new Error(`Another program uses ${terminalSafe(path)} or a file in it. It is complete. `
+        throw new Error(`Another program uses ${terminalSafeLiteral(path)} or a file in it. It is complete. `
             + "Close that program, and terminals that are in this folder, then try again.", { cause: error });
     }
 }
