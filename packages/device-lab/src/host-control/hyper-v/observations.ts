@@ -148,7 +148,7 @@ export function parseHyperVSetupObservation(stdout: string): HyperVSetupObservat
 
 export function parseHyperVBaseImageObservation(stdout: string): HyperVBaseImageObservation | null {
     const parsed = parseMarkedJsonObject(stdout) || parseLastJsonObject(stdout);
-    if (!parsed || parsed.ok !== true || (parsed.profile !== "windows-11" && parsed.profile !== "windows-server" && parsed.profile !== "ubuntu-lts") || typeof parsed.imagePath !== "string" || typeof parsed.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(parsed.sha256) || typeof parsed.sizeBytes !== "number" || !Number.isSafeInteger(parsed.sizeBytes) || parsed.sizeBytes <= 0 || typeof parsed.virtualSizeBytes !== "number" || !Number.isSafeInteger(parsed.virtualSizeBytes) || parsed.virtualSizeBytes < parsed.sizeBytes || (parsed.vhdType !== "Dynamic" && parsed.vhdType !== "Fixed") || (parsed.generation !== 1 && parsed.generation !== 2) || typeof parsed.reused !== "boolean") return null;
+    if (!parsed || parsed.ok !== true || (parsed.profile !== "windows-11" && parsed.profile !== "windows-server" && parsed.profile !== "ubuntu-lts") || typeof parsed.imagePath !== "string" || typeof parsed.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(parsed.sha256) || typeof parsed.sizeBytes !== "number" || !Number.isSafeInteger(parsed.sizeBytes) || parsed.sizeBytes <= 0 || typeof parsed.virtualSizeBytes !== "number" || !Number.isSafeInteger(parsed.virtualSizeBytes) || parsed.virtualSizeBytes <= 0 || (parsed.vhdType !== "Dynamic" && parsed.vhdType !== "Fixed") || (parsed.generation !== 1 && parsed.generation !== 2) || typeof parsed.reused !== "boolean") return null;
     return {
         ok: true,
         profile: parsed.profile,

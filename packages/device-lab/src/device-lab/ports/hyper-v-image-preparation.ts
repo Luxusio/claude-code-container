@@ -59,8 +59,12 @@ export interface HyperVImagePreparationPorts {
     licenseAccepted(setupRoot: string): boolean;
     artifactIdentity(path: string): HyperVAutomaticArtifactIdentity | null;
     assertFileIdentity(path: string, expected: HyperVAutomaticArtifactIdentity, label: string): undefined;
-    cleanupOwnedArtifacts(root: string, owned: Map<string, HyperVAutomaticArtifactIdentity>): undefined;
-    quarantineUncertainArtifact(root: string, path: string, label: string): boolean;
+    /** Records, before the first file is made, that what appears in this folder belongs to this acquisition. */
+    beginAcquisition(root: string): undefined;
+    /** Removes the files of an unfinished acquisition and then its record. Throws, and keeps the record, while a file is still in use. */
+    settleAcquisition(root: string): undefined;
+    /** Staged copies that an interrupted import left behind. */
+    abandonedImports(root: string): string[];
     knownPriorImage(profile: HyperVImageProfile, root: string, deadlineAt: number): Promise<HyperVPriorImage | null>;
     recoverPriorImage(root: string, deadlineAt: number): Promise<void>;
     retirePriorImage(root: string, prior: HyperVPriorImage, deadlineAt: number): Promise<HyperVPriorImageIdentities>;
