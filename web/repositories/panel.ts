@@ -207,9 +207,10 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         choices.replaceChildren();
         open(forkForm);
     }
-    function offer(error: unknown) {
+    /** `asked`: the base that this is an answer about. */
+    function offer(error: unknown, asked: string) {
         const {candidates = [],known} = ((error instanceof RequestError ? error.details : undefined) ?? {}) as {candidates?: Candidate[]; known?: Candidate};
-        choices.replaceChildren(...known ? [act("마지막으로 받은 " + short(known.ref) + " " + known.sha.slice(0,8) + "에서 만들기",() => makeFork(true))] : [],
+        choices.replaceChildren(...known ? [act("마지막으로 받은 " + short(known.ref) + " " + known.sha.slice(0,8) + "에서 만들기",() => makeFork(asked))] : [],
             ...candidates.map(({ref,sha}) => act(short(ref) + " " + sha.slice(0,8) + (ref.startsWith("refs/remotes/") ? " 원격" : " 로컬"),() => {
                 base.control.value = ref;
                 base.field.error();
@@ -217,10 +218,11 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 base.control.focus();
             })));
     }
-    function makeFork(offline = false) {
+    /** `known`: goes on with what was last received of this base, without asking the remote. */
+    function makeFork(known?: string) {
         const repository = forking, {project} = scope;
         if (!repository) return undefined;
-        const from = base.control.value.trim(), name = branch.control.value.trim();
+        const offline = known !== undefined, from = known ?? base.control.value.trim(), name = branch.control.value.trim();
         const params = {project,repository:repository.id,...(from ? {base:from} : {}),...(name ? {branch:name} : {}),...(offline ? {offline} : {})};
         const asks = asker();
         return change(repository.name + (name ? " " + name : "") + " 작업 사본 만들기","작업 사본을 만드는 중입니다.",async send => {
@@ -230,7 +232,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 if (asks()) close();
                 return made.branch + " 브랜치로 만들었습니다. 세션을 시작할 때 이 폴더를 고르세요.";
             } catch (error) {
-                if (asks()) offer(error);
+                if (asks()) offer(error,from);
                 throw error;
             }
         },{repeat:true,at({code,details}) {

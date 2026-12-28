@@ -132,7 +132,8 @@ export type Request =
     | {kind: "fetch"; remote: string}
     /** `unattended`: nobody looks at it. No hook of this repository runs then, because a session can write hooks. The page cannot ask for it. */
     | {kind: "push"; remote: string; target: string; upstream?: boolean; rewrite?: boolean; unattended?: boolean}
-    | {kind: "branch-create"; name: string; from: string; track?: string; switch?: boolean; loose?: boolean}
+    /** `track`: begins at this remote branch and follows it. `follow`: begins at `from` and follows this branch. */
+    | {kind: "branch-create"; name: string; from: string; track?: string; follow?: string; switch?: boolean; loose?: boolean}
     | {kind: "branch-rename"; branch: string; name: string}
     | {kind: "branch-delete"; branch: string; unmerged?: boolean}
     | {kind: "switch"; branch: string; loose?: boolean}
@@ -184,7 +185,7 @@ export interface Preview {
         conflicts?: string[];
         path?: string;
         remoteUrl?: string;
-        /** Files that are lost: ignored ones of a working copy, or edits that Git was told to hide. */
+        /** Files that are lost: staged ones that Git ignores as soon as they are not staged, ignored ones of a working copy, or edits that Git was told to hide. */
         ignored?: string[];
         /** Tags in submodules and clones of a working copy that alone hold commits. */
         tags?: string[];
@@ -194,6 +195,8 @@ export interface Outcome {
     state: "done" | "conflict";
     head?: string;
     branch?: string;
+    /** The branch that a deleted one followed. */
+    upstream?: string;
     checkout?: string;
     /** The commit holds something else than the confirmed index, for example after a hook. */
     altered?: FileChange[];

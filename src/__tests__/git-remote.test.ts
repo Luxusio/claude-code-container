@@ -192,3 +192,19 @@ it.skipIf(process.platform === "win32")("does not publish another branch that th
     expect(await publish()).toMatchObject({branch:"job",base:"main"});
     expect(inBare("log","-1","--format=%s","job")).toBe("2");
 });
+
+it("tells what a deleted branch followed, so that it follows the same when it is made again", async () => {
+    const head = save("1"), upstream = (name: string) => box.git("rev-parse","--abbrev-ref",name + "@{upstream}");
+    await f.go({...push,target:"team"}); await f.go({kind:"fetch",remote:"origin"});
+    box.git("branch","-q","mine","--track","origin/team"); box.git("branch","-q","near","--track","main");
+    box.git("commit","-q","--allow-empty","-m","2"); box.git("branch","-q","alone");
+    // The remote branch went on, but the branch comes back at its own commit.
+    await f.go({...push,target:"team"});
+    for (const [name,ref,short] of [["mine","refs/remotes/origin/team","origin/team"],["near","refs/heads/main","main"]]) {
+        const gone = await f.go({kind:"branch-delete",branch:"refs/heads/" + name});
+        expect(gone).toMatchObject({head,upstream:ref});
+        await f.go({kind:"branch-create",name,from:gone.head!,follow:gone.upstream});
+        expect([box.git("rev-parse",name),upstream(name)]).toEqual([head,short]);
+    }
+    expect((await f.go({kind:"branch-delete",branch:"refs/heads/alone"})).upstream).toBeUndefined();
+});

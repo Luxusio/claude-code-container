@@ -10,6 +10,7 @@ type Part = "conflict" | "unstaged" | "staged";
 type Item = {part: Part; title: string; count: number; open: boolean; act?: {label: string; rows: Row[]}} | Line<Row> & {part: Part};
 /** What is not staged comes first, as the user works from there to the commit below. */
 const parts: [Part,string][] = [["conflict","충돌"],["unstaged","스테이징 안 됨"],["staged","스테이징됨"]];
+const keyOf = (item: Item) => "row" in item ? item.row.id : "folder" in item ? item.part + ":" + item.path : item.part;
 const partOf = ({layer}: Row): Part => layer === "untracked" ? "unstaged" : layer;
 const byPath = (a: Row, b: Row) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
@@ -31,6 +32,8 @@ export class Changes {
     private readonly picked = new Set<string>();
     /** Closed parts, and closed folders with their part in front. */
     private readonly closed = new Set<string>();
+    /** Rows that the user is moving into the stage or out of it. */
+    private readonly moving = new Set<string>();
     private folders = wished();
     private readonly title = h("strong");
     private readonly clear = button("선택 해제",() => {
@@ -80,7 +83,7 @@ export class Changes {
         if (!this.git.full) {
             const rows = [...all].sort(byPath), lines: Line<Row>[] = this.folders ? tree(rows,path => this.closed.has("unstaged:" + path)) : rows.map(row => ({row,depth:0}));
             this.items = lines.map(line => ({part:"unstaged",...line}));
-            return this.list.reset(this.items.length);
+            return this.show();
         }
         this.items = !all.length ? [] : parts.flatMap(([part,title]): Item[] => {
             const rows = all.filter(r => partOf(r) === part).sort(byPath), chosen = rows.filter(r => this.picked.has(r.id));
@@ -90,6 +93,10 @@ export class Changes {
             const lines: Line<Row>[] = !open ? [] : this.folders ? tree(rows,path => this.closed.has(part + ":" + path)) : rows.map(row => ({row,depth:0}));
             return [{part,title,count:rows.length,open,...act},...lines.map(line => ({part,...line}))];
         });
+        this.show();
+    }
+    private show() {
+        this.list.keep(this.items.map(keyOf),key => this.moving.has(key));
         this.list.reset(this.items.length);
     }
     private drawItem(i: number) {
@@ -168,7 +175,7 @@ export class Changes {
         ]);
     }
     private toggle(item: Exclude<Item,{row: Row}>) {
-        const key = "folder" in item ? item.part + ":" + item.path : item.part;
+        const key = keyOf(item);
         if (!this.closed.delete(key)) this.closed.add(key);
         this.draw();
     }
@@ -186,14 +193,14 @@ export class Changes {
         this.git.compare.openRow(row);
     }
     private range(to: number) {
-        const from = this.list.at;
+        const from = this.list.current ?? to;
         for (const item of this.items.slice(Math.min(from,to),Math.max(from,to) + 1)) if ("row" in item) this.picked.add(item.row.id);
         this.list.at = to;
         this.draw();
     }
     private key(event: KeyboardEvent) {
         if (event.target !== this.body) return;
-        const next = this.list.target(event.key), item = this.items[this.list.at], row = item && "row" in item ? item.row : undefined;
+        const next = this.list.target(event.key), {current} = this.list, item = current === undefined ? undefined : this.items[current], row = item && "row" in item ? item.row : undefined;
         if (next !== undefined) {
             if (event.shiftKey) this.range(next);
             this.list.go(next);
@@ -212,7 +219,9 @@ export class Changes {
             const some = usable.filter(r => kind === "unstage" ? r.layer === "staged" && !whole.has(r.path) : r.layer !== "staged");
             return some.length ? [{request:{kind,files:some.map(r => r.id)},seen:Object.fromEntries(some.map(r => [r.id,r.seen]))}] : [];
         });
-        if (steps.length && !await this.git.runAll(steps)) return;
+        for (const {id} of usable) this.moving.add(id);
+        try { if (steps.length && !await this.git.runAll(steps)) return; }
+        finally { for (const {id} of usable) this.moving.delete(id); }
         // What is picked now belongs to another folder.
         if (!here()) return;
         this.picked.clear();

@@ -24,7 +24,7 @@ const request: z.ZodType<Request> = z.discriminatedUnion("kind",[
         amend:flag,rewrite:flag}),
     z.strictObject({kind:z.literal("fetch"),remote:name}),
     z.strictObject({kind:z.literal("push"),remote:name,target:branch,upstream:flag,rewrite:flag}),
-    z.strictObject({kind:z.literal("branch-create"),name:branch,from:sha,track:ref.optional(),switch:flag,loose:flag}),
+    z.strictObject({kind:z.literal("branch-create"),name:branch,from:sha,track:ref.optional(),follow:ref.optional(),switch:flag,loose:flag}),
     z.strictObject({kind:z.literal("branch-rename"),branch:ref,name:branch}),
     z.strictObject({kind:z.literal("branch-delete"),branch:ref,unmerged:flag}),
     z.strictObject({kind:z.literal("switch"),branch:ref,loose:flag}),

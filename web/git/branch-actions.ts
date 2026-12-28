@@ -1,5 +1,5 @@
 import type { Branch, Request, Status, Worktree } from "../../src/git/domain/model";
-import { checkbox, field, input, select, type MenuItem } from "../ui";
+import { checkbox, field, h, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
 
 type MergeMode = "ff" | "no-ff" | "ff-only";
@@ -17,7 +17,12 @@ export class BranchActions {
     /** Works on a remote branch: on the local one of that name, or on a new one that follows it. */
     follow(remote: Branch) {
         const {refs} = this.git.folder, at = refs?.remoteNames.filter(n => remote.name.startsWith(n + "/")).sort((a,b) => b.length - a.length)[0];
-        const name = remote.name.slice((at ?? remote.name.split("/")[0]).length + 1), own = refs?.branches.find(b => b.name === name);
+        const from = at ?? remote.name.split("/")[0], name = remote.name.slice(from.length + 1), other = from + "-" + name;
+        const named = refs?.branches.find(b => b.name === name), elsewhere = named?.upstream && named.upstream !== remote.ref;
+        // The name may belong to the work with another remote, for example in a fork.
+        const own = elsewhere ? refs?.branches.find(b => b.name === other && b.upstream === remote.ref) : named;
+        if (named && elsewhere && !own) return this.create(remote.sha,{name:other,follow:remote.ref,change:true,
+            note:`이 컴퓨터의 ${name} 브랜치는 ${named.upstream!.replace(/^refs\/(heads|remotes)\//,"")}을(를) 따라갑니다. ${remote.name}에서 작업하려면 다른 이름으로 만드세요.`});
         if (own) return own.current ? this.git.message.say("이미 이 브랜치에서 작업 중입니다.") : this.switchTo(own);
         return this.git.ask({title:"로컬 브랜치로 만들어 전환",action:"만들기",quick:true,
             request:() => ({kind:"branch-create",name,from:remote.sha,track:remote.ref,switch:true})});
@@ -36,14 +41,15 @@ export class BranchActions {
                 refresh();
             }})).root]});
     }
-    /** `track`: the remote branch that the new one follows. */
-    create(from: string, {name = "",track,change = false}: {name?: string; track?: string; change?: boolean} = {}) {
+    /** `follow`: the branch that the new one follows. `note`: why the user is asked. */
+    create(from: string, {name = "",follow,change = false,note}: {name?: string; follow?: string; change?: boolean; note?: string} = {}) {
         let wanted = name, go = change;
         return this.git.ask({
             title:"새 브랜치",
             action:"만들기",
-            request:() => wanted.trim() ? {kind:"branch-create",name:wanted.trim(),from,...(track ? {track} : {}),...(go ? {switch:true} : {})} : undefined,
+            request:() => wanted.trim() ? {kind:"branch-create",name:wanted.trim(),from,...(follow ? {follow} : {}),...(go ? {switch:true} : {})} : undefined,
             fields:refresh => [
+                ...(note ? [h("p",{},note)] : []),
                 field("이름",input({value:name,code:true,max:250,oninput(text) {
                     wanted = text;
                     refresh();
@@ -73,8 +79,8 @@ export class BranchActions {
             action:"삭제",
             danger:true,
             request:() => ({kind:"branch-delete",branch:branch.ref}),
-            says:({head = ""}) => ({text:`${branch.name} 브랜치를 삭제했습니다. 마지막 커밋은 ${head}입니다.`,
-                next:{label:"되살리기",run:() => this.create(head,{name:branch.name})}}),
+            says:({head = "",upstream}) => ({text:`${branch.name} 브랜치를 삭제했습니다. 마지막 커밋은 ${head}입니다.`,
+                next:{label:"되살리기",run:() => this.create(head,{name:branch.name,follow:upstream})}}),
         });
     }
     /** `pull`: the state of the folder that this is a pull for. `way`: the user has chosen it already. */

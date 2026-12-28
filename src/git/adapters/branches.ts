@@ -58,15 +58,16 @@ export async function createBranch({repo,now,around}: Context, request: Of<"bran
     const source = request.track ?? request.from;
     const [from,taken,sessions] = await Promise.all([commitOf(repo,source),commitOf(repo,ref),request.switch ? around.sessions() : []]);
     const remotes = (await text(repo,["remote"])).split("\n").filter(Boolean).sort((a,b) => b.length - a.length);
-    const tracked = request.track && short(request.track), remote = remotes.find(r => tracked?.startsWith(r + "/"));
-    if (request.track && !remote) throw new ServerError("invalid","원격 브랜치를 선택하세요.");
+    const followed = request.track ?? request.follow, tracked = followed && short(followed), own = request.follow?.startsWith("refs/heads/");
+    const remote = own ? "." : remotes.find(r => tracked?.startsWith(r + "/"));
+    if (followed && !remote) throw new ServerError("invalid","원격 브랜치를 선택하세요.");
     const reason = !from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.")
         : request.switch ? unfinished(now) ?? await protect(repo,await files(repo,now.head,from)) : undefined;
     const left = request.switch && !reason ? await loose(repo,now,from!) : undefined;
     return plan({from:from ?? "gone",name:taken ?? "free",...(request.switch ? {head:now.head,branch:now.branch,sessions:sessionIds(sessions)} : {})},
         {...left?.facts,target:name,targetSha:from},async () => {
             await must(repo,["branch","--no-track",name,from!],"branch-failed","브랜치를 만들지 못했습니다.");
-            const note = remote && await follow(repo,name,remote,"refs/heads/" + tracked!.slice(remote.length + 1));
+            const note = remote && await follow(repo,name,remote,"refs/heads/" + (own ? tracked! : tracked!.slice(remote.length + 1)));
             return withNote(request.switch ? await switchTo(repo,ref,"브랜치는 만들었지만 전환하지 못했습니다. ") : {state:"done",head:from,branch:name},note);
         },{...reason,...left?.confirm,warnings:request.switch ? [...sessionWarning(sessions),...carried(now)] : []});
 }
@@ -83,8 +84,9 @@ export async function renameBranch({repo}: Context, request: Of<"branch-rename">
 /** The expected commit is part of the deletion, so a branch that moved meanwhile stays. */
 export const dropBranch = (repo: Context["repo"], ref: string, at: string) => write(repo,["update-ref","-d",ref,at]);
 export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-delete">): Promise<Plan> {
-    const [sha,list,links] = await Promise.all([commitOf(repo,branch),around.worktrees(repo),aliases(args => text(repo,args,{limit:32 * 1024 * 1024}))]);
-    const real = links.get(branch);
+    const [sha,list,links,upstream] = await Promise.all([commitOf(repo,branch),around.worktrees(repo),aliases(args => text(repo,args,{limit:32 * 1024 * 1024})),
+        text(repo,["for-each-ref","--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)",branch as `refs/${string}`])]);
+    const real = links.get(branch), followed = upstream.split("\n").map(line => line.split("\t")).find(([ref]) => ref === branch)?.[2];
     // In this format no file tells which name a folder uses, so the real branch decides.
     const unknown = real !== undefined && existsSync(join(repo.commonDir,"reftable"));
     const user = usedBy(list,branch) ?? (unknown ? usedBy(list,real) : undefined);
@@ -99,7 +101,7 @@ export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-
         const written = await dropBranch(repo,branch,sha!);
         if (written.code !== 0) throw refused("branch-failed","브랜치를 지우지 못했습니다.",written);
         await write(repo,["config","--remove-section","branch." + short(branch)]);
-        return {state:"done",head:sha,branch:short(branch)};
+        return {state:"done",head:sha,branch:short(branch),...(followed ? {upstream:followed} : {})};
     },{warnings,...(!sha || !branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : user ? blocked("branch-in-use","작업 사본에서 사용 중이거나 rebase 중인 브랜치입니다: " + user.path) : {}),
         ...(only.total ? {confirm:{field:"unmerged",message:`이 브랜치에만 있는 커밋 ${only.total}개를 더 이상 브랜치로 찾을 수 없게 됩니다.`}} : {})});
 }

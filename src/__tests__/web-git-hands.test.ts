@@ -34,6 +34,7 @@ describe("the comments of a review",() => {
         const place = {version:"커밋 1234abcd \"합계\"",path:"src/a b.ts",line:3,removed:false,code:"    return sum;"};
         const text = requestText([{...place,words:"반올림하세요."},{...place,line:9,removed:true,code:"x".repeat(500),words:"왜 지웠나요?"}]);
         expect(text).toContain("1. 커밋 1234abcd \"합계\" — src/a b.ts 3행\n> return sum;\n반올림하세요.");
+        expect(requestText([{...place,words:"반올림하세요."}],{name:"shop",path:"/w/shop"})).toContain("작업 폴더: shop (/w/shop)\n");
         expect(text).toContain("2. 커밋 1234abcd \"합계\" — src/a b.ts 9행 (지운 줄)\n> " + "x".repeat(200) + "\n왜 지웠나요?");
     });
 });
@@ -59,6 +60,8 @@ describe("what takes an action back",() => {
         expect(back({kind:"switch",branch:"refs/heads/other"})).toEqual({kind:"switch",branch:"refs/heads/main"});
         expect(back({kind:"branch-create",name:"n",from:"a"})).toEqual({kind:"branch-delete",branch:"refs/heads/n"});
         expect(back({kind:"branch-create",name:"n",from:"a",switch:true})).toEqual({kind:"switch",branch:"refs/heads/main"});
+        expect(back({kind:"branch-delete",branch:"refs/heads/n"},undefined,{...done("b","n"),upstream:"refs/remotes/origin/n"}))
+            .toEqual({kind:"branch-create",name:"n",from:"b",follow:"refs/remotes/origin/n"});
         expect(back({kind:"branch-rename",branch:"refs/heads/a/b",name:"c"})).toEqual({kind:"branch-rename",branch:"refs/heads/c",name:"a/b"});
         expect(back({kind:"stash",message:"m",untracked:true},undefined,done("s"))).toEqual({kind:"stash-apply",stash:"s",drop:true});
     });
