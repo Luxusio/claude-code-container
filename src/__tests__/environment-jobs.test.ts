@@ -57,6 +57,13 @@ it("prepares no container that controls Docker, also none that the page kept, un
     expect(native.start).not.toHaveBeenCalled();
 });
 
+it("prepares a container that the page kept if the project folder of today is not in it", async () => {
+    native.container = {state:"running",kept:true,empty:true,claims:[]};
+    native.start.mockReturnValue("ccc-app");
+    await prepare(job,() => {},() => {});
+    expect(native.start).toHaveBeenCalledOnce();
+});
+
 it("runs without the entry point of the command line", () => {
     const entry = fileURLToPath(new URL("../index.ts",import.meta.url));
     const seen = new Set<string>(), open = [fileURLToPath(new URL("../environment/composition/environment-process.ts",import.meta.url))];
