@@ -49,7 +49,7 @@ describe("Clipboard text-write actual public native facade", () => {
             : platform === "linux-wayland" ? ["wl-copy", ["--type", "text/plain;charset=utf-8"]] : ["pbcopy", []];
         expect(native.spawn.mock.calls[0].slice(0, 2)).toEqual(expected);
         const options = native.spawn.mock.calls[0][2]; expect(options).toMatchObject({ stdio: ["pipe", "ignore", "ignore"], windowsHide: true, shell: false });
-        if (platform === "darwin") expect(options.env).toEqual({ ...process.env, LC_CTYPE: "UTF-8" }); else expect(options).not.toHaveProperty("env");
+        if (platform === "darwin") { const env: NodeJS.ProcessEnv = { ...process.env, LC_CTYPE: "UTF-8" }; delete env.LC_ALL; expect(options.env).toEqual(env); } else expect(options).not.toHaveProperty("env");
         expect(child.stdin.end).toHaveBeenCalledWith(Buffer.from(text, "utf8"));
         child.emit("exit", 0); await expect(promise).resolves.toBeUndefined(); expect(vi.getTimerCount()).toBe(0);
     });
