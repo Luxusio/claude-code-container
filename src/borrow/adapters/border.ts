@@ -1,4 +1,4 @@
-import type { ConsoleMessage, Frame, Locator, Page, Request } from "playwright-core";
+import type { Frame, Page, Request } from "playwright-core";
 import { bare, siteOf } from "../domain/index.js";
 import { Elsewhere, Unfit, type May } from "../ports/index.js";
 
@@ -9,13 +9,14 @@ export function placeOf(frame: Frame): string | undefined {
 }
 /** As the text of a page writes the value of a field: alone at the end of a line. */
 const written = (value: string) => [value,"\"" + value.replace(/[\\"]/g,"\\$&") + "\""];
+const unclear = "(lines that may be from a part of another site are left out)";
 /** Shorter ones would also hide words that are none. */
 const surelyNoWord = 4;
 
 /** Whatever of a page leaves for an agent goes through here, so that it only gets what the user agreed to. */
 export function createBorder(may: May) {
-    /** Frames that the look under way leaves out. Another one that goes to a further site spoils that look. */
-    let hidden = new Set<Frame>(), strays = 0;
+    /** A frame that goes to a further site, or could not be asked, spoils the look under way. */
+    let strays = 0;
     const isOpen = (frame: Frame) => { const place = placeOf(frame); return place !== undefined && may(place); };
     /** Throws unless the page is one of the agreed sites. */
     function check(page: Page) {
@@ -28,15 +29,14 @@ export function createBorder(may: May) {
         for (let i = 0; i < 4; i++) {
             check(page);
             const before = strays;
-            hidden = new Set(page.frames().filter(f => f !== page.mainFrame() && !isOpen(f)));
-            const seen = await look(hidden);
+            const seen = await look(new Set(page.frames().filter(f => f !== page.mainFrame() && !isOpen(f))));
             check(page);
             if (strays === before) return seen;
         }
         throw new Unfit("The page keeps loading. Look again in a moment.");
     }
     async function passwords(page: Page, closed: Set<Frame>) {
-        const all = await Promise.all(page.frames().filter(f => !closed.has(f)).map(f => f.locator("input[type=password]").evaluateAll(fields => fields.map(e => (e as HTMLInputElement).value)).catch(() => [])));
+        const all = await Promise.all(page.frames().filter(f => !closed.has(f)).map(f => f.locator("input[type=password]").evaluateAll(fields => fields.map(e => (e as HTMLInputElement).value)).catch(() => { strays++; return []; })));
         return all.flat().map(v => v.replace(/[\u200b\u00ad]/g,"").replace(/\s+/g," ").trim()).filter(Boolean);
     }
     /** Without other sites in it, values of passwords, and what addresses carry. */
@@ -65,23 +65,27 @@ export function createBorder(may: May) {
         }
         return lines.join("\n");
     }
-    /** The places of other sites in the picture. */
-    async function covers(page: Page, closed: Set<Frame>) {
-        const found = await Promise.all(page.frames().filter(f => !closed.has(f)).map(async (frame): Promise<Locator[]> => {
-            const parts = frame.locator("iframe,frame"), inner = await Promise.all((await parts.elementHandles()).map(e => e.contentFrame()));
-            return inner.flatMap((f,i) => !f || closed.has(f) ? [parts.nth(i)] : []);
-        }));
-        return found.flat();
+    /** A picture without what other sites show. They are hidden from the inside, because a page can hold and move them in many ways. */
+    async function picture(closed: Set<Frame>, shoot: () => Promise<Buffer>) {
+        const cover = (on: boolean) => Promise.all([...closed].map(f => f.evaluate(on => {
+            const {style} = document.documentElement;
+            if (on) style.setProperty("display","none","important"); else style.removeProperty("display");
+        },on).catch(() => { if (on && !f.isDetached()) strays++; })));
+        await cover(true);
+        try { return await shoot(); } finally { await cover(false); }
     }
     /** Lines of the log, each with the site it is from. */
     const lines: {site?: string; line: string}[] = [], longestLog = 200;
+    /** Pages that held a part of another site since they were opened. */
+    const mixed = new WeakSet<Page>();
     const note = (site: string | undefined, line: string) => { lines.push({site,line:line.replace(/\bhttps?:\/\/[^\s"'<>]+/g,bare).slice(0,1000)}); if (lines.length > longestLog) lines.shift(); };
     return {
-        check,looking,text,covers,isOpen,note,
-        /** Lines of a part of another site are that site's. */
-        console(page: Page, message: ConsoleMessage) {
-            const from = siteOf(message.location().url), own = placeOf(page.mainFrame());
-            note(from !== undefined && !may(from) && page.frames().some(f => placeOf(f) === from) ? from : own,message.type() + ": " + message.text());
+        check,looking,text,picture,isOpen,note,
+        /** `script`: whose words these are. A page with parts of other sites in it does not say which part wrote a line, so only those of agreed scripts count then. */
+        words(page: Page, script: string | undefined, line: string) {
+            const from = script === undefined ? undefined : siteOf(script);
+            if (mixed.has(page) && (from === undefined || !may(from))) { if (lines.at(-1)?.line !== unclear) note(placeOf(page.mainFrame()),unclear); return; }
+            note(placeOf(page.mainFrame()),line);
         },
         request(page: Page, request: Request, line: string) {
             let site: string | undefined;
@@ -89,7 +93,14 @@ export function createBorder(may: May) {
             note(site,line);
         },
         log:() => lines.flatMap(({site,line}) => site !== undefined && may(site) ? [line] : []),
-        watch(page: Page) { page.on("framenavigated",frame => { if (!hidden.has(frame) && !isOpen(frame)) strays++; }); },
+        watch(page: Page) {
+            page.on("framenavigated",frame => {
+                if (frame === page.mainFrame()) mixed.delete(page);
+                if (isOpen(frame)) return;
+                strays++;
+                if (frame !== page.mainFrame()) mixed.add(page);
+            });
+        },
         /** For the list of tabs. */
         address(page: Page) { const site = placeOf(page.mainFrame()); return site === undefined ? "(empty)" : may(site) ? bare(page.url()) : site; },
     };

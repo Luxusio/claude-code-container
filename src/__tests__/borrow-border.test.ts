@@ -39,6 +39,19 @@ function lending(address: string, patience = 60_000) {
     return {loans,cards,told,async lend(where: string) { const a = loans.borrow(holder,{address:where,reason:"r"},signal); await vi.waitFor(() => { expect(cards.length).toBe(1); }); cards[0].decide(true); return a; }};
 }
 
+const wait = (ms: number) => new Promise(done => { setTimeout(done,ms); });
+/** How many points of a picture are red. The browser itself reads the JPEG. */
+async function redIn(jpeg: Buffer) {
+    const {PNG} = await import("pngjs"), {chromium} = await import("playwright-core"), viewer = await chromium.launch({executablePath:installed,chromiumSandbox:process.getuid?.() !== 0});
+    const page = await viewer.newPage({viewport:{width:1280,height:800}});
+    await page.setContent(`<body style="margin:0"><img src="data:image/jpeg;base64,${jpeg.toString("base64")}">`);
+    const {data} = PNG.sync.read(await page.screenshot());
+    await viewer.close();
+    let red = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 80) red++;
+    return red;
+}
+const box = "<body style='margin:0;background:#f00'>MAILWORD";
 it.skipIf(!installed)("password: plain, placeholder, label with a colon, role, name with quotes", async () => {
     const site = await serve("A");
     pages["A/"] = `<input type=password aria-label="plain" value="SECRET1"><input type=password aria-label="ph" placeholder="암호" value="SECRET2"><label>비밀번호: <input type=password value="SECRET3"></label>
@@ -132,15 +145,7 @@ it.skipIf(!installed)("a part of another site is neither in the text nor in the 
     expect(seen.text).toContain("own part");
     expect(seen.text).toContain("(a part of " + other);
     expect(seen.text).not.toMatch(/senden|TOK9/);
-    const {PNG} = await import("pngjs"), {chromium} = await import("playwright-core"), viewer = await chromium.launch({executablePath:installed,chromiumSandbox:process.getuid?.() !== 0});
-    // The browser itself reads the JPEG, and says how much of it is red.
-    const page = await viewer.newPage({viewport:{width:1280,height:800}});
-    await page.setContent(`<body style="margin:0"><img src="data:image/jpeg;base64,${seen.picture!.toString("base64")}">`);
-    const {data} = PNG.sync.read(await page.screenshot());
-    await viewer.close();
-    let red = 0;
-    for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 80) red++;
-    expect(red).toBe(0);
+    expect(await redIn(seen.picture!)).toBe(0);
     expect(await l.loans.act("s",[{do:"tap",ref:"f1e2"}],"r",signal)).toMatchObject({state:"refused"});
     expect(hits.join()).not.toContain("send");
 });
@@ -165,4 +170,43 @@ it.skipIf(!installed)("a key names what it goes to, never copies or pastes, and 
     for (const text of ["Control+V","Shift+Insert","Meta+c"]) await expect(b.plan([{do:"key",text}])).rejects.toThrow("copied");
     expect(await (await b.plan([{do:"tap",ref:refOf(v,"다음")},{do:"key",text:"Enter"}])).run()).toMatchObject({done:1,stopped:expect.stringContaining("focus")});
     expect(hits.join()).not.toContain("delete");
+});
+it.skipIf(!installed)("the picture has nothing of other sites, however a page holds or moves them", async () => {
+    const other = await serve("MAIL"), a = await serve("A"), l = lending(a), from = other + "/box";
+    pages["MAIL/box"] = box;
+    pages["A/"] = `<h1>app</h1><object data="${from}" type="text/html" width=200 height=100></object><embed src="${from}" type="text/html" width=200 height=100><div id=c></div><dialog id=d><iframe src="${from}"></iframe></dialog>
+        <iframe id=f style="position:absolute;top:400px;width:200px;height:200px" src="${from}"></iframe><script>c.attachShadow({mode:"closed"}).innerHTML='<iframe width=200 height=100 src="${from}"></iframe>';d.showModal();let n=0;(function m(){f.style.left=(n+=90)%900+'px';requestAnimationFrame(m)})()</script>`;
+    await l.lend(a + "/");
+    await wait(500);
+    for (let i = 0; i < 3; i++) {
+        const seen = await l.loans.see("s");
+        expect(seen.state).toBe("open");
+        expect(seen.text).not.toContain("MAILWORD");
+        expect(await redIn(seen.picture!)).toBe(0);
+    }
+});
+it.skipIf(!installed)("the log has the lines of the agreed site only", async () => {
+    const other = await serve("MAIL"), third = await serve("CDN"), a = await serve("A"), l = lending(a);
+    servers[1].removeAllListeners("request").on("request",(_req,res) => { res.setHeader("content-type","text/javascript"); res.end("console.log('SEC1');setTimeout(()=>{throw new Error('SEC2')},50)"); });
+    pages["MAIL/box"] = `<script src="${third}/x.js"></script><script>eval("console.log('SEC3')");setTimeout("console.log('SEC4')",10);new Function("console.log('SEC5')")();new Worker(URL.createObjectURL(new Blob(["console.log('SEC6')"])));console.log("SEC7")</script>`;
+    pages["A/"] = `<h1>app</h1><script>console.log("own line");setTimeout(()=>{throw new Error("own fault")},300)</script><iframe src="${other}/box"></iframe>`;
+    await l.lend(a + "/");
+    await wait(1200);
+    const log = JSON.stringify(l.loans.log("s"));
+    expect(log.match(/SEC\w/g) ?? []).toEqual([]);
+    for (const own of ["own line","own fault","left out"]) expect(log).toContain(own);
+});
+it.skipIf(!installed)("a question of another tab stays with that tab", async () => {
+    const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
+    pages["MAIL/box"] = "<script>setTimeout(()=>confirm('MAILWORD 7'),2500)</script>";
+    pages["A/"] = `<h1>app</h1><a target=_blank rel=opener href="${other}/box">go</a>`;
+    const v = await l.lend(a + "/") as unknown as View, acting = l.loans.act("s",[{do:"tap",ref:refOf(v,"go")}],"r",signal);
+    await vi.waitFor(() => { expect(l.cards.length).toBe(2); });
+    l.cards[1].decide(true);
+    await acting;
+    await l.loans.see("s",1);
+    await wait(3000);
+    const seen = await l.loans.see("s");
+    expect(seen).toMatchObject({state:"refused",why:expect.stringContaining("another tab asks something and waits. See that tab first: 1: " + other)});
+    expect(JSON.stringify(seen)).not.toContain("MAILWORD");
 });

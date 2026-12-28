@@ -51,22 +51,24 @@ const within = <T>(work: Promise<T>, milliseconds: number, why: string) => {
 
 /** Leads one browser window for an agent. Only what is here can be done with it: no scripts, no cookies, no tools for developers. */
 export function lead(context: BrowserContext, may: May, close: () => Promise<void>): Running {
-    let current: Page, dialog: Dialog | undefined, asked: (() => void) | undefined;
+    let current: Page, asked: (() => void) | undefined;
+    /** A page that asks waits for the answer. Another tab may ask meanwhile. */
+    const questions = new Map<Page,Dialog>(), question = () => questions.get(current);
     const border = createBorder(may);
     function watch(page: Page) {
         current = page;
         page.setDefaultTimeout(stepMs);
         border.watch(page);
         const note = (line: string) => { border.note(placeOf(page.mainFrame()),line); };
-        page.on("dialog",d => { dialog = d; asked?.(); });
-        page.on("console",m => { border.console(page,m); });
-        page.on("pageerror",error => { note("exception: " + error.message); });
+        page.on("dialog",d => { questions.set(page,d); if (page === current) asked?.(); });
+        page.on("console",m => { border.words(page,m.location().url,m.type() + ": " + m.text()); });
+        page.on("pageerror",error => { border.words(page,/\bhttps?:\/\/[^\s)]+/.exec(error.stack ?? "")?.[0],"exception: " + error.message); });
         page.on("requestfailed",r => { border.request(page,r,"no answer: " + r.method() + " " + r.url() + " " + (r.failure()?.errorText ?? "")); });
         page.on("response",r => { if (r.status() >= 400) border.request(page,r.request(),r.status() + ": " + r.request().method() + " " + r.url()); });
         // Otherwise a window of the computer opens that nobody closes.
         page.on("filechooser",() => { note("The page asked for a file. CCC cannot give it one yet."); });
         page.on("download",d => { note("The page offered the file " + d.suggestedFilename() + ". It was not saved."); });
-        page.on("close",() => { if (current === page) { dialog = undefined; current = context.pages().at(-1) ?? page; } });
+        page.on("close",() => { questions.delete(page); if (current === page) { current = context.pages().at(-1) ?? page; } });
     }
     for (const page of context.pages()) watch(page);
     context.on("page",watch);
@@ -77,7 +79,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         const asks = new Promise<void>(done => { asked = done; });
         // It ends once the question is answered, or never.
         work.catch(() => undefined);
-        try { if (!dialog) await Promise.race([work,asks]); } finally { asked = undefined; }
+        try { if (!question()) await Promise.race([work,asks]); } finally { asked = undefined; }
     }
     /** A click may lead somewhere. */
     const settle = () => unlessAsked(new Promise(done => { setTimeout(done,150); }).then(() => current.waitForLoadState("load",{timeout:settleMs}).catch(() => undefined)));
@@ -87,7 +89,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     async function see(tab?: number): Promise<View> {
         const pages = context.pages();
         if (tab !== undefined) {
-            if (dialog) throw new Unfit("The page asks something. Answer it first.");
+            if (question()) throw new Unfit("The page asks something. Answer it first.");
             // The numbers are those of the last list, in which the current page came first.
             const wanted = [current,...pages.filter(p => p !== current)][tab];
             if (!wanted) throw new Unfit("There is no such tab.");
@@ -96,13 +98,16 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         }
         const page = current, tabs = pages.length > 1 ? {tabs:[page,...pages.filter(p => p !== page)].map((p,i) => i + ": " + border.address(p))} : {};
         try {
-            if (dialog) { border.check(page); return {address:bare(page.url()),title:"",text:"",dialog:dialog.message(),...tabs}; }
-            const [text,picture,title] = await within(border.looking(page,async closed => {
-                const mask = await border.covers(page,closed);
-                return Promise.all([border.text(page,closed,lookMs),page.screenshot({type:"jpeg",quality:70,scale:"css",timeout:lookMs,mask,maskColor:"#8a8a8e"}),page.title()]);
-            }),lookMs,"The page does not answer.");
+            const asks = questions.get(page);
+            if (asks) { border.check(page); return {address:bare(page.url()),title:"",text:"",dialog:asks.message(),...tabs}; }
+            const [text,picture,title] = await within(border.looking(page,async closed => Promise.all([border.text(page,closed,lookMs),
+                border.picture(closed,() => page.screenshot({type:"jpeg",quality:70,scale:"css",timeout:lookMs})),page.title()])),lookMs,"The page does not answer.");
             return {address:bare(page.url()),title,text:text.length > longest ? text.slice(0,longest) + "\n(cut)" : text,picture,...tabs};
-        } catch (error) { throw error instanceof Elsewhere ? new Elsewhere(error.place,tabs.tabs) : error; }
+        } catch (error) {
+            // Tabs that opened each other can share one program, and that waits for the answer.
+            if (!(error instanceof Elsewhere) && [...questions.keys()].some(p => p !== page)) throw new Unfit("The page does not answer, because another tab asks something and waits. See that tab first: " + tabs.tabs?.filter((_t,i) => i && questions.has([page,...pages.filter(p => p !== page)][i])).join(", "));
+            throw error instanceof Elsewhere ? new Elsewhere(error.place,tabs.tabs) : error;
+        }
     }
     /** What a key would go to. */
     async function focused(): Promise<Spot | null> {
@@ -118,7 +123,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     async function picture(fixed: Fixed[]) {
         const pictures: Buffer[] = [], at = new Map<Fixed,Planned["at"]>();
         // A page that asks something answers nothing else.
-        const {width,height} = dialog ? {width:0,height:0} : await current.evaluate(() => ({width:innerWidth,height:innerHeight}));
+        const {width,height} = question() ? {width:0,height:0} : await current.evaluate(() => ({width:innerWidth,height:innerHeight}));
         for (const one of fixed) if (one.element && one.place?.kind && !at.has(one)) {
             await one.element.scrollIntoViewIfNeeded({timeout:stepMs});
             pictures.push(await shoot());
@@ -134,7 +139,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
                 if (box && (isInside || other === one)) at.set(other,{picture:pictures.length - 1,x:box.x / width * 100,y:box.y / height * 100,width:box.width / width * 100,height:box.height / height * 100});
             }
         }
-        if (!pictures.length && !dialog) pictures.push(await shoot());
+        if (!pictures.length && !question()) pictures.push(await shoot());
         return {pictures,at,size:{width,height}};
     }
     async function carryOut({step,element}: Fixed) {
@@ -146,15 +151,15 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             case "key": return current.keyboard.press(text);
             case "scroll": return current.evaluate(by => { scrollBy({top:by * innerHeight * 0.8,behavior:"instant"}); },text === "up" ? -1 : 1);
             case "back": { await current.goBack({timeout:navigationMs,waitUntil:"domcontentloaded"}); return; }
-            case "answer": { const open = dialog!; dialog = undefined; return text === "yes" ? open.accept() : open.dismiss(); }
+            case "answer": { const open = question()!; questions.delete(current); return text === "yes" ? open.accept() : open.dismiss(); }
         }
     }
     async function plan(steps: Step[]): Promise<Plan> {
         const page = current;
         border.check(page);
-        const address = page.url(), question = dialog?.message();
-        if (question !== undefined && steps[0].do !== "answer") throw new Unfit("The page asks: " + question + " Answer it first, with an answer step.");
-        if (question === undefined && steps[0].do === "answer") throw new Unfit("The page asks nothing.");
+        const address = page.url(), asks = questions.get(page)?.message();
+        if (asks !== undefined && steps[0].do !== "answer") throw new Unfit("The page asks: " + asks + " Answer it first, with an answer step.");
+        if (asks === undefined && steps[0].do === "answer") throw new Unfit("The page asks nothing.");
         const fixed: Fixed[] = [];
         for (const [i,step] of steps.entries()) {
             if (step.do === "key") {
@@ -167,7 +172,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
                 continue;
             }
             if (!step.ref) { fixed.push({step}); continue; }
-            if (question !== undefined) throw new Unfit("The page may change with your answer. Answer first, look, and go on then.");
+            if (asks !== undefined) throw new Unfit("The page may change with your answer. Answer first, look, and go on then.");
             const element = await page.locator("aria-ref=" + step.ref).elementHandle({timeout:1000}).catch(() => null);
             const frame = await element?.ownerFrame();
             if (!element || !frame || !border.isOpen(frame)) throw new Unfit("Step " + (i + 1) + ": the page has no place " + step.ref + " any more. Look again with borrowed_see.");
@@ -176,17 +181,17 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         const {pictures,at,size} = await picture(fixed);
         // A key after other steps goes to where the last of them was.
         for (const one of fixed) if (one.after) { one.element = one.after.element; one.place = one.after.place; const spot = at.get(one.after); if (spot) at.set(one,spot); }
-        const planned = fixed.map((one): Planned => ({do:one.step.do,...(one.place ? {name:one.place.name} : one.step.do === "answer" ? {name:question} : {}),...(one.step.text === undefined ? {} : {text:one.step.text}),...(at.get(one) ? {at:at.get(one)} : {})}));
+        const planned = fixed.map((one): Planned => ({do:one.step.do,...(one.place ? {name:one.place.name} : one.step.do === "answer" ? {name:asks} : {}),...(one.step.text === undefined ? {} : {text:one.step.text}),...(at.get(one) ? {at:at.get(one)} : {})}));
         return {steps:planned,pictures,size,address,async run() {
             const changed = "The page is not the same any more as when you asked. Look again with borrowed_see.";
             const still = async ({element,place}: Fixed, around: boolean) => !element || await element.evaluate(e => e.isConnected).catch(() => false) && isSame(await element.evaluate(describe),place!,around);
             // The user agreed to what they saw, so all of it has to be there still.
             const isThere = async ({step,element}: Fixed) => step.do !== "key" || !element || await focused().then(e => e?.evaluate((a,b) => a === b,element)).catch(() => false) === true;
             border.check(page);
-            if (current !== page || page.url() !== address || dialog?.message() !== question) return {done:0,stopped:changed};
-            if (!dialog) for (const one of fixed) if (!await still(one,true) || !one.after && !await isThere(one)) return {done:0,stopped:changed};
+            if (current !== page || page.url() !== address || questions.get(page)?.message() !== asks) return {done:0,stopped:changed};
+            if (!questions.has(page)) for (const one of fixed) if (!await still(one,true) || !one.after && !await isThere(one)) return {done:0,stopped:changed};
             for (const [done,one] of fixed.entries()) {
-                if (done && dialog) return {done,stopped:"The page asks: " + dialog.message()};
+                if (done && question()) return {done,stopped:"The page asks: " + question()!.message()};
                 if (done && (current !== page || !border.isOpen(page.mainFrame()) || !await still(one,false))) return {done,stopped:changed};
                 if (done && !await isThere(one)) return {done,stopped:"Step " + (done + 1) + ": the focus is somewhere else now, so the key was not pressed. Look again with borrowed_see."};
                 try { await unlessAsked(carryOut(one).catch((error: unknown) => { throw new Unfit((error as Error).message.split("\n")[0]); })); }
@@ -198,7 +203,8 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     }
     return {
         async open(address) {
-            if (dialog) { await dialog.dismiss(); dialog = undefined; }
+            const asks = question();
+            if (asks) { questions.delete(current); await asks.dismiss(); }
             await unlessAsked(current.goto(address,{timeout:navigationMs,waitUntil:"load"}));
         },
         shows:site => current.frames().some(f => placeOf(f) === site),see,plan,log:border.log,close,

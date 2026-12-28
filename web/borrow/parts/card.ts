@@ -25,7 +25,7 @@ const hostOf = (address = "") => URL.canParse(address) ? new URL(address).host :
 /** Whose words these are, because an agent can write anything. */
 const said = (reason: string) => h("p",{},h("span",{class:"ui-quiet"},"AI의 설명: "),reason);
 /** Nothing holds such an agent back, so the user has to know that before they agree. */
-const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"다만 이 AI는 컨테이너 밖에서 실행 중이라, 묻지 않고 이 브라우저를 쓰는 것까지 막지는 못합니다. 컨테이너에서 실행하면 막을 수 있습니다.");
+const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"이 AI는 컨테이너 밖에서 실행 중이라, CCC를 거치지 않고 이 브라우저를 쓰는 길까지는 막지 못합니다. 완전히 막으려면 컨테이너에서 실행하세요.");
 const card = (ask: Ask, ...parts: Child[]) => h("div",{class:"ui-group talk-ask borrow-card",data:{ask:ask.id}},...parts);
 
 /** An agent asks for a signed-in browser, or for a further site in it. */
@@ -33,7 +33,7 @@ export function lendCard(ask: Ask, {decide}: Acts) {
     const {browser,address,reason,more} = ask.about, host = hostOf(address);
     return card(ask,h("div",{class:"talk-why"},h("strong",{},more === "page" ? "AI가 이 페이지를 열어도 될까요?" : more ? host + "도 열게 할까요?" : "로그인해 둔 브라우저를 AI에게 빌려줄까요?"),said(reason)),
         h("div",{class:"talk-why ui-quiet"},h("code",{},address),h("p",{},(browser === host ? "" : "‘" + browser + "’ 브라우저에서 ") + (more === "page" ? "내 계정으로 열립니다." : "AI가 내 계정으로 이 사이트를 봅니다. 다른 페이지를 열거나 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다.")),local(ask.about)),
-        h("div",{class:"ui-row"},button(more === "page" ? "이번만 열기" : "이번만 빌려주기",() => decide(true),{kind:"main"}),button(more === "page" ? "이 프로젝트에는 항상 열기" : "이 프로젝트에는 항상 빌려주기",() => decide(true,{keep:"project"})),button("거절",() => decide(false))));
+        h("div",{class:"ui-row"},button(more === "page" ? "이번만 열기" : "이번만 빌려주기",() => decide(true),{kind:"main"}),button(more === "page" ? "이 주소는 항상 열기" : "이 프로젝트에는 항상 빌려주기",() => decide(true,{keep:"project"})),button("거절",() => decide(false))));
 }
 /** How wide the seen part of a picture is for its height. */
 const wide = 2.2;
@@ -64,7 +64,7 @@ function shot(ask: Ask, index: number, steps: Planned[], numbered: boolean, {pic
 export function actCard(ask: Ask, acts: Acts) {
     const {address,reason,steps:given,pictures} = ask.about, steps = JSON.parse(given) as Planned[], isOne = steps.length === 1, all = steps.map(wordsOf);
     const line = ({line,typed}: ReturnType<typeof wordsOf>) => [h("span",{},line),typed !== undefined && h("pre",{},...marked(typed))];
-    return card(ask,h("div",{class:"talk-why"},h("strong",{},"AI가 " + hostOf(address) + "에서 내 계정으로 이렇게 해도 될까요?"),said(reason)),
+    return card(ask,h("div",{class:"talk-why"},h("strong",{},"AI가 " + hostOf(address) + "에서 내 계정으로 아래 일을 해도 될까요?"),said(reason)),
         ...Array.from({length:Number(pictures)},(_,i) => shot(ask,i,steps,!isOne,acts)),
         isOne ? h("div",{class:"borrow-steps"},...line(all[0])) : h("ol",{class:"borrow-steps"},...all.map(one => h("li",{},...line(one)))),
         h("p",{class:"ui-quiet"},"내 계정에 실제로 반영됩니다."),
