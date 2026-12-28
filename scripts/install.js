@@ -2,7 +2,7 @@
 
 import { createInstallerApplication } from "./install/application.mjs";
 import { errorCode } from "./install/domain.mjs";
-import { constants, existsSync, lstatSync, lchownSync, mkdirSync, mkdtempSync, rmdirSync, realpathSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeFileSync, chmodSync, cpSync, rmSync, readFileSync, readdirSync, openSync, fstatSync, closeSync } from "fs";
+import { accessSync, constants, existsSync, lstatSync, lchownSync, mkdirSync, mkdtempSync, rmdirSync, realpathSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeFileSync, chmodSync, cpSync, rmSync, readFileSync, readdirSync, openSync, fstatSync, closeSync } from "fs";
 import { createHash } from "crypto";
 import { basename, dirname, join, relative, sep, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -19,6 +19,7 @@ const powershellModule = [
 ].find(path => existsSync(path));
 if (!powershellModule) throw new Error("CCC provider runtime is missing; reinstall the complete package.");
 const { canonicalWindowsPowerShellPath, hiddenWindowsPowerShellArgs } = await import(pathToFileURL(powershellModule).href);
+const { withSharedMutationLock } = await import(pathToFileURL(join(dirname(powershellModule), "shared-mutation-lock.mjs")).href);
 const distFile = join(projectRoot, "dist", "index.js");
 const isWindows = process.platform === "win32";
 const runtimeProbeTimeout = 5000;
@@ -117,17 +118,20 @@ function observeUnixLauncherAliases(targetBin) {
     const target = resolve(targetBin), uid = unixInvokingUid();
     const targetStat = lstatSync(target);
     if (!targetStat.isFile() || targetStat.isSymbolicLink()) throw new Error("Published Unix launcher is not a regular file.");
-    const pathCandidates = (process.env.PATH || "").split(":").map(directory => resolve(directory || process.cwd(), "ccc"));
+    const pathCandidates = unixPathCandidates();
     const targetIndex = pathCandidates.findIndex(path => {
         try { return realpathSync(path) === realpathSync(target); } catch { return false; }
     });
-    const candidates = [...new Set([join(dirname(process.execPath), "ccc"), ...pathCandidates])];
     /** @type {UnixLauncherAlias[]} */
     const aliases = [];
-    for (const path of candidates) {
-        if (path.length > 4096 || /[\x00-\x1f\x7f]/.test(path) || path === target) continue;
+    for (const path of unixLauncherCandidates()) {
+        if (path === target) continue;
         let stat;
-        try { stat = lstatSync(path); } catch (cause) { if (errorCode(cause) === "ENOENT") continue; throw cause; }
+        try { stat = lstatSync(path); } catch (cause) {
+            // PATH may name files and folders that nobody here can enter.
+            if (["ENOENT", "ENOTDIR", "EACCES", "ELOOP", "ENAMETOOLONG"].includes(String(errorCode(cause)))) continue;
+            throw cause;
+        }
         let resolved;
         try { resolved = realpathSync(path); } catch { continue; } // Preserve dangling aliases.
         if (resolved === realpathSync(target)) continue;
@@ -163,24 +167,38 @@ function publishUnixLauncherAlias(observation, targetBin) {
             || targetParents.some(parent => !sameUnixEntry(parent.stat, lstatSync(parent.path), true))
             || !sameUnixEntry(target.stat, lstatSync(target.path))) throw new Error("Captured Unix npm launcher or published target changed.");
     }
+    replaceUnixLink(alias.link.path, alias.link.stat, target.path, revalidate);
+    return undefined;
+}
+
+/** Puts a link to `value` in place of the link at `path`. The caller holds the lock of the installation, so what an earlier
+ *  installer left behind here belongs to nobody.
+ *  @param {string} path @param {import('fs').Stats} previous @param {string} value @param {() => void} revalidate */
+function replaceUnixLink(path, previous, value, revalidate) {
     revalidate();
-    const guard = `${alias.link.path}.ccc-install-lock`;
-    mkdirSync(guard, {mode: 0o700});
-    const guardStat = lstatSync(guard), stage = join(guard, "ccc");
+    const guard = `${path}.ccc-install-lock`, stage = join(guard, "ccc");
+    try { mkdirSync(guard, {mode: 0o700}); }
+    catch (cause) {
+        if (errorCode(cause) !== "EEXIST" || !lstatSync(guard).isDirectory()) throw cause;
+        const left = readdirSync(guard);
+        if (left.some(name => name !== "ccc" || !lstatSync(stage).isSymbolicLink())) throw cause;
+        if (left.length) unlinkSync(stage);
+    }
+    const guardStat = lstatSync(guard);
     /** @type {import('fs').Stats | undefined} */
     let stageStat;
     try {
-        symlinkSync(target.path, stage);
+        symlinkSync(value, stage);
         const created = lstatSync(stage);
         stageStat = created;
-        if (created.uid !== alias.link.stat.uid || created.gid !== alias.link.stat.gid) {
-            lchownSync(stage, alias.link.stat.uid, alias.link.stat.gid);
+        if (created.uid !== previous.uid || created.gid !== previous.gid) {
+            lchownSync(stage, previous.uid, previous.gid);
         }
         stageStat = lstatSync(stage);
         revalidate();
         if (!sameUnixEntry(guardStat, lstatSync(guard), true) || !sameUnixEntry(stageStat, lstatSync(stage))
-            || readlinkSync(stage) !== target.path) throw new Error("Owned Unix launcher stage changed.");
-        renameSync(stage, alias.link.path);
+            || readlinkSync(stage) !== value) throw new Error("Owned Unix launcher stage changed.");
+        renameSync(stage, path);
     } finally {
         if (!sameUnixEntry(guardStat, lstatSync(guard), true)) throw new Error(`Unix launcher repair guard changed; retained ${guard}.`);
         if (existsSync(stage)) {
@@ -189,7 +207,58 @@ function publishUnixLauncherAlias(observation, targetBin) {
         }
         rmdirSync(guard);
     }
-    return undefined;
+}
+
+/** Podman keeps the images of every user apart, and CCC never runs as root. So with sudo the image is made for the user who typed it.
+ *  @param {string} runtime @returns {{uid?:number,gid?:number,env?:NodeJS.ProcessEnv}} */
+function runtimeUser(runtime) {
+    const { SUDO_UID: uidText, SUDO_GID: gidText, SUDO_USER: name } = process.env;
+    if (isWindows || runtime !== "podman" || process.getuid?.() !== 0
+        || !/^[1-9]\d*$/.test(uidText ?? "") || !/^(0|[1-9]\d*)$/.test(gidText ?? "")) return {};
+    const uid = Number(uidText), gid = Number(gidText), folder = `/run/user/${uid}`;
+    const home = execFileSync(process.execPath, ["-e", 'delete process.env.HOME; process.stdout.write(require("node:os").homedir())'], { uid, gid, encoding: "utf8" });
+    /** @type {NodeJS.ProcessEnv} */
+    const env = { ...process.env, HOME: home, ...(name ? { USER: name, LOGNAME: name } : {}) };
+    if (existsSync(folder)) env.XDG_RUNTIME_DIR = folder;
+    else delete env.XDG_RUNTIME_DIR;
+    return { uid, gid, env };
+}
+
+/** @param {string} targetBin @returns {{path:string,target:string|null}[]} */
+function restoreUnixLauncherAliases(targetBin) {
+    const target = resolve(targetBin), uid = unixInvokingUid();
+    /** @type {{path:string,target:string|null}[]} */
+    const restored = [];
+    for (const path of unixLauncherCandidates()) {
+        try {
+            const stat = lstatSync(path);
+            // Only the installer writes this link. npm links to its package.
+            if (path === target || !stat.isSymbolicLink() || stat.uid !== uid || readlinkSync(path) !== target) continue;
+            unixAliasParents(path, uid);
+            const revalidate = () => {
+                if (!sameUnixEntry(stat, lstatSync(path)) || readlinkSync(path) !== target) throw new Error("Unix npm launcher changed.");
+            };
+            const entry = join("..", "lib", "node_modules", "claude-code-container", "dist", "index.js");
+            if (existsSync(join(dirname(path), entry))) {
+                replaceUnixLink(path, stat, entry, revalidate);
+                restored.push({path, target: entry});
+            } else {
+                revalidate();
+                unlinkSync(path);
+                restored.push({path, target: null});
+            }
+        } catch { /* A link that cannot be judged stays as it is. */ }
+    }
+    return restored;
+}
+
+/** Where a shell may find `ccc`: next to the Node.js in use, and on PATH. */
+function unixLauncherCandidates() {
+    return [...new Set([join(dirname(process.execPath), "ccc"), ...unixPathCandidates()])]
+        .filter(path => path.length <= 4096 && !/[\x00-\x1f\x7f]/.test(path));
+}
+function unixPathCandidates() {
+    return (process.env.PATH || "").split(":").map(directory => resolve(directory || process.cwd(), "ccc"));
 }
 
 /** @param {readonly string[]} files @param {readonly string[]} directories */
@@ -211,7 +280,8 @@ function hashDirectory(hash, dir) {
     for (const entry of entries) {
         if (["node_modules", "dist", ".git"].includes(entry.name)) continue;
         const fullPath = join(dir, entry.name);
-        hash.update(fullPath);
+        // The same content has the same hash, wherever the folder is.
+        hash.update(relative(projectRoot, fullPath).split(sep).join("/"));
         if (entry.isDirectory()) {
             hashDirectory(hash, fullPath);
         } else if (entry.isFile()) {
@@ -405,6 +475,8 @@ function present(event) {
             console.error(`  sudo npm run ${event.operation}:global`); break;
         case "cli-installed": console.log(`\nCLI installed. Run '${event.command || "ccc"} --help' to verify.`); break;
         case "unix-launcher-alias-updated": console.log(`Updated CCC npm launcher: ${event.path} -> ${event.target}`); break;
+        case "unix-launcher-alias-restored": console.log(`Restored CCC npm launcher: ${event.path}`); break;
+        case "unix-launcher-alias-removed": console.log(`Removed: ${event.path}`); break;
         case "unix-launcher-shadowed": console.warn(`CCC launcher at ${event.path} was preserved because its ownership could not be qualified. Use ${event.target} explicitly; this command still precedes it on PATH.`); break;
         case "image-ready": console.log("Container image ready."); break;
         case "image-partial-success": console.log("Container image build failed; CLI installation succeeded. Retry the image build when the container runtime is available."); break;
@@ -456,11 +528,12 @@ function installerApplication() {
         runtimeAvailable: runtime => spawnSync(runtime, ["--version"], {
             encoding: "utf-8",
             timeout: runtimeProbeTimeout,
+            ...runtimeUser(runtime),
         }).status === 0,
         imageLabel: (runtime, label) => {
             const result = spawnSync(runtime, [
                 "inspect", "ccc", "--format", `{{index .Config.Labels "${label}"}}`,
-            ], { encoding: "utf-8", timeout: runtimeProbeTimeout });
+            ], { encoding: "utf-8", timeout: runtimeProbeTimeout, ...runtimeUser(runtime) });
             return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
         },
         buildContainer: (runtime, hash, includeGithubSecret) => {
@@ -468,7 +541,7 @@ function installerApplication() {
             if (includeGithubSecret) args.push("--secret", "id=github_token,env=GITHUB_TOKEN");
             args.push(".");
             try {
-                const result = spawnSync(runtime, args, { cwd: projectRoot, stdio: "inherit", timeout: imageBuildTimeout });
+                const result = spawnSync(runtime, args, { cwd: projectRoot, stdio: "inherit", timeout: imageBuildTimeout, ...runtimeUser(runtime) });
                 if (result.error) return { status: "failed", cause: result.error };
                 if (result.signal) return { status: "failed", cause: new Error(`${runtime} build terminated by ${result.signal}`) };
                 if (result.status !== 0) return {
@@ -498,7 +571,26 @@ function installerApplication() {
             if (stat.isFile()) return "file";
             return "other";
         },
-        createExclusiveDirectory: path => { mkdirSync(path, { mode: 0o700 }); },
+        withDestinationLock: (file, operation) => {
+            let entered = false;
+            try { withSharedMutationLock(file, () => { entered = true; operation(); }, { waitMs: 0 }); }
+            catch (cause) {
+                if (entered || errorCode(cause) !== "shared-mutation-lock-timeout") throw cause;
+                throw new Error(`Another installation or removal of CCC is running. Wait until it has finished. (${file})`, { cause });
+            }
+            return undefined;
+        },
+        isLeftoverDirectory: path => {
+            const stat = lstatSync(path);
+            return stat.isDirectory() && Date.now() - stat.mtimeMs > 30 * 60 * 1000 && readdirSync(path).length === 0;
+        },
+        listDirectory: path => readdirSync(path),
+        canWrite: directory => {
+            for (let path = directory; ; path = dirname(path)) {
+                try { accessSync(path, constants.W_OK | constants.X_OK); return true; }
+                catch (cause) { if (errorCode(cause) !== "ENOENT" || path === dirname(path)) return false; }
+            }
+        },
         createTemporaryDirectory: prefix => mkdtempSync(prefix),
         removeEmptyDirectory: path => { rmdirSync(path); },
         renamePath: (source, destination) => { renameSync(source, destination); },
@@ -530,7 +622,12 @@ function installerApplication() {
         },
         observeUnixLauncherAliases,
         publishUnixLauncherAlias,
-        writeWindowsLauncher: path => { writeFileSync(path, `@echo off\r\nnode "${distFile}" %*\r\n`); },
+        restoreUnixLauncherAliases,
+        writeWindowsLauncher: path => {
+            const entry = join(dirname(path), "ccc.mjs");
+            writeFileSync(entry, windowsEntryContent(distFile));
+            writeFileSync(path, `@echo off\r\nnode "%~dp0ccc.mjs" %*\r\n`);
+        },
         readUserPath,
         writeUserPath: value => { writeUserPath(value); },
         present,
@@ -555,11 +652,30 @@ export function materializeUnixInstallPayload(sourceRoot, targetDir) {
     return installerApplication().materializeUnixInstallPayload(sourceRoot, targetDir);
 }
 
-/** @param {string} targetDir */
+/** The command shell reads its files in the code page of the console and replaces %names% in them. So the path of the program
+ *  stands in a file for Node.js, as an address of plain letters. `ccc` knows itself by the path that it was started with.
+ *  @param {string} entryPoint */
+export function windowsEntryContent(entryPoint) {
+    return `import { fileURLToPath } from "node:url";\nconst entry = ${JSON.stringify(pathToFileURL(entryPoint).href)};\nprocess.argv[1] = fileURLToPath(entry);\nawait import(entry);\n`;
+}
+
+/** An update of Node.js often removes the one that installed CCC. The one of PATH takes over then.
+ *  @param {string} targetDir */
 export function unixWrapperContent(targetDir) {
     const entryPoint = join(resolve(targetDir), "dist", "index.js");
-    const quotedPaths = [process.execPath, entryPoint].map(path => `'${path.replace(/'/g, "'\\''")}'`);
-    return `#!/bin/sh\nexec ${quotedPaths[0]} ${quotedPaths[1]} "$@"\n`;
+    const [node, entry] = [process.execPath, entryPoint].map(path => `'${path.replace(/'/g, "'\\''")}'`);
+    const suitable = "const [a, b] = process.versions.node.split('.').map(Number); process.exit(a === 24 && b >= 15 || a >= 26 ? 0 : 1)";
+    return `#!/bin/sh
+node=${node}
+if [ ! -x "$node" ]; then
+    given=$node node=$(command -v node)
+    [ -n "$node" ] && "$node" -e "${suitable}" || {
+        printf 'ccc: Node.js is not at %s any more, and PATH has none that fits. Install Node.js 24.15 or later.\\n' "$given" >&2
+        exit 127
+    }
+fi
+exec "$node" ${entry} "$@"
+`;
 }
 
 // Node resolves the module URL through symlinks, including macOS /var aliases.
