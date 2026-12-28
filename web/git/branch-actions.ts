@@ -1,4 +1,4 @@
-import type { Branch, Followed, Request, Status, Worktree } from "../../src/git/domain/model";
+import type { Branch, Followed, RepositorySummary, Request, Status, Worktree } from "../../src/git/domain/model";
 import { checkbox, field, h, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
 import type { SheetOptions } from "./sheet";
@@ -88,15 +88,22 @@ export class BranchActions {
     }
     /** Brings the work of a copy into the folder that it came from. */
     bring(branch: string) {
-        const {app,folder} = this.git, copy = folder.repositories.find(r => r.branch === branch && r.checkout !== folder.checkout);
+        const {app,folder,message} = this.git, {project} = folder.scope, {checkout} = folder, note = h("p",{hidden:true});
+        // What this panel knows of the other folders is older than the copy, or than the work in it.
+        void app.request<{repositories: RepositorySummary[]}>("gitRepositories",{project}).then(({repositories}) => {
+            const copy = repositories.find(r => r.branch === branch && r.checkout !== checkout);
+            if (!copy?.changes) return;
+            note.textContent = `${copy.name} 폴더에서 아직 커밋하지 않은 변경 ${copy.changes}개는 합쳐지지 않습니다. 함께 합치려면 그 폴더에서 먼저 커밋하세요.`;
+            note.hidden = false;
+        }).catch(() => undefined); // It is only a hint: a copy with such changes is not cleaned up.
         return this.merge("refs/heads/" + branch,branch,undefined,undefined,{
-            note:copy?.changes ? `${copy.name} 폴더에서 아직 커밋하지 않은 변경 ${copy.changes}개는 합쳐지지 않습니다. 함께 합치려면 그 폴더에서 먼저 커밋하세요.` : "",
+            note,
             says:() => ({text:`${branch} 브랜치를 합쳤습니다. 작업 사본이 더 필요 없으면 저장소 화면에서 정리하세요.`,
-                next:{label:"저장소 열기",run:() => app.open("repositories",{project:folder.scope.project})}}),
+                next:{label:"저장소 열기",run() { message.clear(); app.open("repositories",{project}); }}}),
         });
     }
     /** `pull`: the state of the folder that this is a pull for. `way`: the user has chosen it already. */
-    merge(source: string, name: string, pull?: Status, way?: string, {note = "",says}: {note?: string; says?: SheetOptions["says"]} = {}) {
+    merge(source: string, name: string, pull?: Status, way?: string, {note,says}: {note?: Node; says?: SheetOptions["says"]} = {}) {
         const ahead = !!pull?.ahead;
         const how = select(pull ? pullWays : mergeWays,{value:way ?? (ahead ? "ff" : undefined)});
         return this.git.ask({
@@ -108,7 +115,7 @@ export class BranchActions {
             request:(): Request => how.value === "rebase" ? {kind:"rebase",onto:source} : {kind:"merge",source,mode:how.value as MergeMode},
             fields:refresh => {
                 how.addEventListener("change",refresh);
-                return [...(note ? [h("p",{},note)] : []),field("방식",how).root];
+                return [...(note ? [note] : []),field("방식",how).root];
             },
             says,
         });
