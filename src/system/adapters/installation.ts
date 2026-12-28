@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { windowsPathEntries } from "@ccc/device-lab/program-search.js";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { fileStamp } from "../../file-identity.js";
 import type { Installation, Readiness } from "../domain/update.js";
@@ -11,6 +12,18 @@ import type { Installation, Readiness } from "../domain/update.js";
 export const lessMemory = "--optimize-for-size";
 /** Starts or asks the server of an installation. Every version keeps this path and its two modes. */
 export const serverProcess = (entry: string) => join(dirname(entry),"system","composition","server-process.js");
+
+/** The program that the `ccc` command starts now. On Windows every installation has a folder of its own, and ccc.mjs names the current one,
+ *  see scripts/install.js. Elsewhere the path stays the same. */
+export function currentEntry(entry: string) {
+    const release = dirname(dirname(entry)), releases = dirname(release);
+    if (basename(releases) !== "releases" || !basename(release).startsWith("release-")) return entry;
+    try {
+        const address = /^const entry = (".*");$/m.exec(readFileSync(join(dirname(releases),"ccc.mjs"),"utf8"));
+        const current = fileURLToPath(z.string().parse(JSON.parse(address![1])));
+        return basename(current) === "index.js" && existsSync(current) ? current : entry;
+    } catch { return entry; }
+}
 
 /** Reads the files next to the running command. Undefined while they are incomplete. */
 export function installation(entry: string): Installation | undefined {
