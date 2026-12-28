@@ -1,14 +1,16 @@
-import { readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { UnsafeFile } from "@ccc/safe-files";
+import { ServerError } from "../../server/adapters/errors.js";
 import { profileClaudeDir, profileCodexDir } from "../../home-layout.js";
 import { claudeLine } from "../domain/claude.js";
 import { codexLine } from "../domain/codex.js";
+import { codexFiles, names } from "./codex-files.js";
 import { transcript, type Transcript } from "./transcript.js";
 
 export interface TalkPlace { runtime: "claude" | "codex"; environment: string; profile: string }
 
-const names = async (folder: string) => { try { return await readdir(folder); } catch { return []; } };
 const exists = async (path: string) => { try { return (await stat(path)).isFile(); } catch { return false; } };
 /** The ID of a conversation is unique, so the folder that Claude made out of the path does not matter. */
 export async function claudeFile(folder: string, id: string) {
@@ -16,38 +18,45 @@ export async function claudeFile(folder: string, id: string) {
     for (const name of all) if (await exists(join(folder,"projects",name,id + ".jsonl"))) return join(folder,"projects",name,id + ".jsonl");
     return undefined;
 }
-/** Codex keeps one folder a day. The newest come first, because a session that is open was used lately. */
-async function codexFile(folder: string, id: string) {
-    async function look(at: string, depth: number): Promise<string | undefined> {
-        for (const name of (await names(at)).sort().reverse()) {
-            if (!depth) { if (name.startsWith("rollout-") && name.endsWith(id + ".jsonl")) return join(at,name); }
-            else if (/^\d+$/.test(name)) { const found = await look(join(at,name),depth - 1); if (found) return found; }
-        }
-        return undefined;
-    }
-    return look(join(folder,"sessions"),3);
-}
 export function folderOf({runtime,environment,profile}: TalkPlace) {
     const name = profile === "default" ? undefined : profile;
     if (environment === "docker") return runtime === "claude" ? profileClaudeDir(name) : profileCodexDir(name);
     return runtime === "claude" ? process.env.CLAUDE_CONFIG_DIR || join(homedir(),".claude") : process.env.CODEX_HOME || join(homedir(),".codex");
 }
+/** Below which folder the files of a place have to lie. Containers write in those of their profiles. */
+export const boundOf = (place: TalkPlace) => place.environment === "docker" ? folderOf(place) : undefined;
+export const isGone = (error: unknown) => ["ENOENT","ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+/** How old the list of files may be in which a conversation is missing. Somebody who waits for its first words asks again all the time. */
+const patience = 1000;
 /** The conversations that somebody looks at. Nothing of them is stored. */
-export function talkFiles(kept = 12) {
+export function talkFiles(kept = 12, codex = codexFiles()) {
     const open = new Map<string,Transcript>();
+    async function find(place: TalkPlace, id: string) {
+        const folder = folderOf(place), bound = boundOf(place);
+        if (place.runtime === "claude") { const path = await claudeFile(folder,id); return path === undefined ? undefined : transcript(path,claudeLine,bound); }
+        // The further files of a long conversation and the compressed ones have other names.
+        const path = (await codex.of(folder,id,patience)).filter(p => p.endsWith("-" + id + ".jsonl")).at(-1);
+        return path === undefined ? undefined : transcript(path,codexLine,bound);
+    }
     return {
         async read(place: TalkPlace, id: string) {
-            let found = open.get(id);
-            if (!found) {
-                const path = await (place.runtime === "claude" ? claudeFile : codexFile)(folderOf(place),id);
+            for (let again = false;; again = true) {
+                const found = open.get(id) ?? await find(place,id);
                 // A CLI writes its file with the first prompt.
-                if (!path) return undefined;
-                found = transcript(path,place.runtime === "claude" ? claudeLine : codexLine);
+                if (!found) return undefined;
+                open.delete(id);
+                open.set(id,found);
+                for (const old of open.keys()) { if (open.size <= kept) break; open.delete(old); }
+                try { return await found.read(); }
+                catch (error) {
+                    if (open.get(id) === found) open.delete(id);
+                    if (error instanceof UnsafeFile) throw new ServerError("not-readable","The file of this conversation is no ordinary file in the folder of its tool. CCC did not open it.");
+                    if (!isGone(error)) throw error;
+                    // Its CLI moved it, for example into the archive, or deleted it.
+                    if (place.runtime === "codex") codex.forget(folderOf(place));
+                    if (again) return undefined;
+                }
             }
-            open.delete(id);
-            open.set(id,found);
-            for (const old of open.keys()) { if (open.size <= kept) break; open.delete(old); }
-            return found.read();
         },
     };
 }
