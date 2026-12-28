@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { deviceNameSlug, newDeviceIdFault } from "../../../packages/device-lab/providers/domain/device-name.mjs";
+import { attachmentDuplicate } from "../../../packages/device-lab/providers/domain/physical-attachment.mjs";
+import { deviceNameSlug, newDeviceFault, newDeviceIdFault } from "../../../packages/device-lab/providers/domain/device-name.mjs";
 import { slug } from "../../../packages/device-lab/providers/context.mjs";
 import { snapshotName } from "../../../packages/device-lab/providers/domain/qemu-owned-data.mjs";
 import { qemuImageImportIdentity } from "../../../packages/device-lab/providers/domain/qemu-image-import.mjs";
@@ -40,5 +41,18 @@ describe("the id chosen for a new device", () => {
     });
     it.each(["", "a:b", "a/b", "개발용", "x".repeat(129)])("%j has a character or length that no id has", id => {
         expect(newDeviceIdFault(id)).toContain("1 to 128 letters");
+    });
+});
+
+describe("a new device beside the ones there are", () => {
+    it("cannot have a needed id, or one that another device has in other letter case", () => {
+        expect(newDeviceFault([{ id: "Work" }], "work")).toBe("Device already exists for this owner: work");
+        expect(newDeviceFault([{ id: "Work" }], "operations")).toContain("Choose another one");
+        expect(newDeviceFault([{ id: "Work" }], "home")).toBeNull();
+    });
+    it("is the rule for attaching a phone without the broker too", () => {
+        expect(attachmentDuplicate([], "devices.json", "serial", "usb")).toContain("Choose another one");
+        expect(attachmentDuplicate([{ id: "Phone" }], "phone", "serial", "usb")).toContain("already exists");
+        expect(attachmentDuplicate([{ id: "Phone" }], "phone-2", "serial", "usb")).toBeNull();
     });
 });
