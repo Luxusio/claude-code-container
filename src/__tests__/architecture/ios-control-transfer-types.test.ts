@@ -21,7 +21,7 @@ export function requiredIosCapabilities(ports:IosSimulatorControlPorts){
 }
 describe("iOS key admission",()=>{
     it("uses explicit key before keyCode and rejects an empty key",()=>{
-        expect(iosControlRequest("mobile_key",{key:"Return",keyCode:13})).toEqual({name:"mobile_key",args:{key:"Return",keyCode:13},payload:{key:"Return"}});
+        expect(iosControlRequest("mobile_key",{key:"Return",keyCode:13})).toEqual({name:"mobile_key",args:{key:"Return",keyCode:13,text:"\n"},payload:{key:"Return"}});
         expect(iosControlRequest("mobile_key",{key:"",keyCode:13})).toEqual({error:"mobile_key requires key or keyCode"});
     });
 });

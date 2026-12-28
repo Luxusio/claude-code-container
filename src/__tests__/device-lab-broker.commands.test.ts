@@ -7795,7 +7795,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             expect(readFileSync(context.logPath, "utf8")).toContain(`xcrun devicectl device install app --device ${udid} ${appPath}\n`);
             expect(readFileSync(context.logPath, "utf8")).toContain(`xcrun devicectl device process launch --device ${udid} com.example.Test\n`);
             expect(appiumRequests).toContainEqual({ method: "GET", path: "/status", body: "" });
-            expect(appiumRequests).toContainEqual({ method: "GET", path: "/session/OWNED-IOS-APP", body: "" });
+            expect(appiumRequests).toContainEqual({ method: "GET", path: "/session/OWNED-IOS-APP/timeouts", body: "" });
             expect(appiumRequests).toContainEqual({ method: "POST", path: "/session/OWNED-IOS-APP/execute/sync", body: JSON.stringify({ script: "mobile: terminateApp", args: [{ bundleId: "com.example.Test" }] }) });
         } finally {
             try {

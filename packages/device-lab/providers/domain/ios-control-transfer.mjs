@@ -1,3 +1,5 @@
+import { iosKeyText } from "./ios-key.mjs";
+
 /** @typedef {{deviceId?:string,x?:number,y?:number,x1?:number,y1?:number,x2?:number,y2?:number,durationMs?:number,text?:string,key?:string|number|null,keyCode?:string|number|null,orientation?:string,localPath?:string,remotePath?:string,bundleId?:string,containerType?:string}} IosControlArgs */
 /** @typedef {"mobile_tap" | "mobile_double_tap" | "mobile_long_press" | "mobile_swipe" | "mobile_drag" | "mobile_type_text" | "mobile_key" | "mobile_home" | "mobile_lock" | "mobile_unlock" | "mobile_set_orientation" | "mobile_rotate_left" | "mobile_rotate_right"} IosControlName */
 /** @typedef {{name:IosControlName,args:IosControlArgs,payload:object}} IosControlCommand */
@@ -14,7 +16,10 @@ export function iosControlRequest(name, args) {
     else if (name === "mobile_key") {
         const key = args.key ?? args.keyCode;
         if (key === undefined || key === null || key === "") return {error:"mobile_key requires key or keyCode"};
+        const typed = iosKeyText(key);
+        if ("error" in typed) return typed;
         payload = {key};
+        args = {...args, text:typed.text};
     }
     else if (name === "mobile_home") payload = {home:true};
     else if (name === "mobile_lock") payload = {locked:true};

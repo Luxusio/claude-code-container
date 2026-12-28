@@ -152,7 +152,7 @@ require('module').syncBuiltinESMExports();`);
             const supported = await context.client.callTool({ name: "key", arguments: { deviceId: "ios-preflight", key: "Return" } });
             expect(supported.isError, text(supported)).not.toBe(true);
             expect(json(supported)).toMatchObject({ key: "Return", provider: "appium-xcuitest" });
-            expect(readFileSync(context.logPath, "utf8")).toContain('"text":"Return","value":["Return"]');
+            expect(readFileSync(context.logPath, "utf8")).toContain('"text":"\\n","value":["\\n"]');
         } finally { await cleanupFakeIosMcpContext(context); }
     });
 });

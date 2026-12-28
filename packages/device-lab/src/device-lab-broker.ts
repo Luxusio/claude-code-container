@@ -47,7 +47,7 @@ import { createBrokerAppiumApplication } from "./device-lab/application/broker-a
 import { deviceShellWord } from "./device-lab/domain/device-shell.js";
 import { parseXctraceDevices } from "./device-lab/domain/xctrace-devices.js";
 import { windowsScriptBytes } from "./windows-script.js";
-import { validateAppiumParams, appiumParamError, brokerOwnedAppiumEndpoint, brokerOwnedAppiumPort, brokerOwnedAppiumRuntime, endableAppiumRuntime, isAppiumAssociation } from "./device-lab/domain/broker-appium.js";
+import { appiumSessionEnded, validateAppiumParams, appiumParamError, brokerOwnedAppiumEndpoint, brokerOwnedAppiumPort, brokerOwnedAppiumRuntime, endableAppiumRuntime, isAppiumAssociation } from "./device-lab/domain/broker-appium.js";
 import { createBrokerOwnerApplication } from "./device-lab/application/broker-owner.js";
 import type { BrokerOwnerRegistration as DeviceBrokerOwnerRegistration } from "./device-lab/domain/broker-owner.js";
 import type { BrokerAuthQuarantine } from "./device-lab/ports/broker-owner.js";
@@ -8270,6 +8270,13 @@ async function defaultBrokerDeviceToolRunner(ownerId: string, parsed: DeviceTool
             },
         };
     }
+    if (normalized.platform === "darwin" && match.backend?.startsWith("ios-") && iosSessionPreparationMs(parsed.tool, match.backend) > 0) {
+        // The provider starts the Appium of the broker, and the first use installs it.
+        const failure = await brokerAppiumApplication(normalized).prepareRuntime();
+        if (failure && !resolveExecutablePath("appium")) {
+            return { status: 502, payload: { ok: false, error: failure.error, detail: failure.detail, tool: parsed.tool, backend: match.backend } };
+        }
+    }
     const script = [
         "import { readFileSync } from 'fs';",
         "const payload = JSON.parse(readFileSync(0, 'utf8') || '{}');",
@@ -11195,8 +11202,8 @@ function brokerAppiumApplication(normalized: NormalizedBrokerOptions) {
             return {ok: response.ok, ready: body?.value?.ready !== false, receipt: new NativeAppiumResponseReceipt(response)};
         },
         inspectSession: async (endpoint, sessionId, timeoutMs) => {
-            const response = await fetchAppiumJson(`${endpoint}/session/${encodeURIComponent(sessionId)}`, {method: "GET", timeoutMs});
-            return {ok: response.ok, receipt: new NativeAppiumResponseReceipt(response)};
+            const response = await fetchAppiumJson(`${endpoint}/session/${encodeURIComponent(sessionId)}/timeouts`, {method: "GET", timeoutMs});
+            return {ok: response.status !== null && !(response.status >= 300 && response.status < 400) && !appiumSessionEnded(response.status, response.body), receipt: new NativeAppiumResponseReceipt(response)};
         },
         createSession: async (endpoint, capabilities, timeoutMs) => {
             const response = await fetchAppiumJson(`${endpoint}/session`, {method: "POST", body: {capabilities: {alwaysMatch: capabilities}}, timeoutMs});
