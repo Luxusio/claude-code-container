@@ -3,6 +3,7 @@ import { dirname, posix } from "node:path";
 import type { BoundNativeSpawnSync, RuntimeName } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
+import { standInForAgent } from "../../container/adapters/ssh-agent-link.js";
 import { windowsDriveSource } from "../../runtime/domain/windows-source.js";
 import { emptyContainer, leftOut } from "./session-folder.js";
 import { CccError } from "../../failure/domain/index.js";
@@ -35,6 +36,12 @@ function goneFolders(mounts: Mount[]): string[] {
         for (let folder = onThisComputer(Source); !existsSync(folder) && folder !== dirname(folder); folder = dirname(folder)) gone.add(folder);
     }
     return [...gone].sort((a, b) => b.length - a.length);
+}
+/** Starts a container also after the login that it was made in, whose SSH agent is gone. */
+function startWithoutAgent(start: () => boolean, mounts: Mount[]): boolean {
+    const agent = mounts.find(({ Destination }) => Destination === "/tmp/ssh-agent.sock")?.Source;
+    const takeAway = process.platform === "linux" && agent && !existsSync(agent) ? standInForAgent(agent, null) : undefined;
+    try { return start(); } finally { takeAway?.(); }
 }
 /** Undefined: only the container has this folder. */
 function hostPlace(folder: string, mounts: Mount[]): string | undefined {
@@ -93,8 +100,9 @@ export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, r
     let paths = left();
     // Without an answer, a container that will be removed in any case may still have work.
     const worthMoving = paths ? paths.length > 0 : force;
-    const gone = worthMoving ? goneFolders(inspect<Mount[]>(spawnSync, container, ".Mounts") ?? []) : [];
-    if (worthMoving && run(["start", container]).ok) {
+    const mounts = worthMoving ? inspect<Mount[]>(spawnSync, container, ".Mounts") ?? [] : [];
+    const gone = goneFolders(mounts);
+    if (worthMoving && startWithoutAgent(() => run(["start", container]).ok, mounts)) {
         const day = new Date().toISOString().slice(0, 10);
         const moved = run(["exec", container, "/bin/sh", "-c", emptyContainer, "ccc-login", `${day}-${container.slice(0, 12)}`], 600_000);
         const stopped = run(["stop", container]);
