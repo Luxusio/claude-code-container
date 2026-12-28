@@ -3,6 +3,7 @@ import { RequestError, type App, type Panel, type PanelModule } from "../app/con
 import { createDrafts } from "../app/drafts";
 import { explain } from "../app/errors";
 import { hasAutomation } from "../app/offered";
+import { withParticle } from "../app/particle";
 import {
     badge, button, checkbox, details, empty, field, form, h, input, loading, notice, row, select, setButton, timeText, type Child, type Tone,
 } from "../ui";
@@ -181,7 +182,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         try { content = await app.request<PackageContent>("pluginFiles",{plugin:id,revision}); }
         catch (error) { return app.failed(error); }
         const {files} = content;
-        await form({title:name + " " + version + "을 파일로 저장",about:id,action:"이 내용으로 저장",wide:true,body:[
+        await form({title:name + " " + withParticle(version,"을","를") + " 파일로 저장",about:id,action:"이 내용으로 저장",wide:true,body:[
             h("p",{},"받는 사람은 아래 파일의 내용을 모두 볼 수 있습니다. CCC에 저장한 설정은 들어가지 않습니다."),
             doubtful(files.filter(f => f.doubtful).map(f => f.path)),
             paths(files.map(f => f.path + " · " + f.size.toLocaleString("ko-KR") + "바이트")),
