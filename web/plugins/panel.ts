@@ -18,6 +18,8 @@ function sourceText({source}: Plugin) {
 }
 /** Where a plugin comes from. What was typed for one place is not kept for another. */
 const originOf = ({source}: Plugin) => source.type + (source.type === "folder" ? source.path : source.type === "git" ? source.url : "");
+/** It waits to be turned on for the first time, so its projects are chosen with it. */
+const isNew = ({waiting}: Plugin) => !!waiting && waiting.from === undefined && !waiting.approved;
 
 export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     let list: List | undefined, visible = false, disposed = false, stopEvents: (() => void) | undefined, sequence = 0;
@@ -48,6 +50,8 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     function accept(next: List) {
         list = next;
         unread.hidden = true;
+        // What was chosen for one installation says nothing about another.
+        for (const id of wanted.keys()) if (!next.plugins.some(e => e.id === id && isNew(e))) wanted.delete(id);
         const known = meanings(next);
         drafts.keep((name,draft) => draft?.meant === known.get(name));
     }
@@ -181,7 +185,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         try { content = await app.request<PackageContent>("pluginFiles",{plugin:id,revision}); }
         catch (error) { return app.failed(error); }
         const {files} = content;
-        await form({title:"파일로 저장: " + name + " " + version,about:id,action:"이 내용으로 저장",wide:true,body:[
+        await form({title:"파일로 저장: " + name + (version && " " + version),about:id,action:"이 내용으로 저장",wide:true,body:[
             h("p",{},"받는 사람은 아래 파일의 내용을 모두 볼 수 있습니다. CCC에 저장한 설정은 들어가지 않습니다."),
             doubtful(files.filter(f => f.doubtful).map(f => f.path)),
             paths(files.map(f => f.path + " · " + f.size.toLocaleString("ko-KR") + "바이트")),
@@ -202,7 +206,8 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         // Without a revision the source itself could not be read. After a return that says nothing about the chosen version.
         const refused = problem.revision !== active && (follow || problem.revision !== undefined);
         const kept = follow ? "새 버전을 불러오지 못해 이전 버전을 계속 사용합니다" : "고른 버전을 불러오지 못해 지금 버전을 계속 사용합니다";
-        const title = state !== "running" ? "실행하지 못했습니다" : refused ? kept : "문제가 있었습니다";
+        const unread = problem.revision === undefined;
+        const title = state !== "running" ? (unread ? "새 버전을 불러오지 못했습니다" : "실행하지 못했습니다") : refused ? kept : unread ? "새 버전을 불러오지 못해 지금 버전을 계속 사용합니다" : "문제가 있었습니다";
         return h("div",{class:"plugin-problem"},notice({kind:"outside",title,text:problem.message + "\n" + timeText(problem.at)}),
             problem.output && details("실패한 버전의 출력",[h("pre",{class:"plugin-output"},problem.output)]));
     }
@@ -210,7 +215,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         return details("버전 " + e.versions.length + "개",e.versions.map(v => {
             const current = v.revision === e.active, note = e.state === "running" ? " (사용 중)" : " (지금 버전)";
             const restore = () => act(e.id,"pluginRestore",{plugin:e.id,revision:v.revision},"이 버전으로 되돌렸습니다.");
-            return row({title:v.version + (current ? note : ""),detail:timeText(v.at) + " · 식별값 " + v.revision.slice(0,8),stacked:true,actions:[
+            return row({title:(v.version || "번호 없는 버전") + (current ? note : ""),detail:timeText(v.at) + " · 식별값 " + v.revision.slice(0,8),stacked:true,actions:[
                 v.ran && !current && button("되돌리기",restore,{busy:off,data:{acts:"restore/" + v.revision}}),
                 v.ran && button("파일로 저장",() => pack(e,v),{kind:"quiet",data:{acts:"pack/" + v.revision}}),
             ]});
@@ -231,15 +236,15 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         removing.classList.add("plugin-away");
         return h("div",{class:"ui-actions"},
             source.type !== "file" && state !== "disabled" && button(git ? "업데이트 확인" : "다시 불러오기",reload,{busy:off || reading}),
-            canStart && button(running ? "끄기" : "켜기",() => act(id,"pluginEnable",{plugin:id,enabled:!running}),{busy:off}),
+            canStart && button(running ? "끄기" : "켜기",() => act(id,"pluginEnable",{plugin:id,enabled:!running}),{busy:off,data:{acts:"switch"}}),
             removing);
     }
     function card(e: Plugin) {
         const {id,state,waiting} = e, off = busy.has(id), reading = busy.has(id + "/reload");
         const [stateText,tone] = state === "failed" && !e.problem ? ["사용 안 함","off"] as const : states[state];
         const current = e.versions.find(v => v.revision === e.active);
-        const offers = current ? gainsText(current) : "", isNew = !!waiting && waiting.from === undefined && !waiting.approved;
-        const projects = isNew ? wanted.get(id) ?? (scope.project && list!.projects.some(p => p.id === scope.project) ? [scope.project] : []) : e.projects;
+        const offers = current ? gainsText(current) : "", first = isNew(e);
+        const projects = first ? wanted.get(id) ?? (scope.project && list!.projects.some(p => p.id === scope.project) ? [scope.project] : []) : e.projects;
         const choose = (next: Projects) => { wanted.set(id,next); cards.delete(id); draw(); };
         const stays = e.source.type === "folder" && !e.follow && state !== "disabled";
         const returned = !e.problem || e.problem.revision === e.active || e.problem.revision === undefined;
@@ -250,8 +255,8 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             e.description && h("p",{},e.description),
             h("p",{class:"ui-quiet"},sourceText(e)),
             review(e,off,{
-                projects,choice:isNew ? projectChoice(list!.projects,projects,off,choose) : undefined,
-                approve:() => act(id,"pluginApprove",{...exact,permissions:waiting!.permissions,...(isNew ? {projects} : {})},
+                projects,choice:first ? projectChoice(list!.projects,projects,off,choose) : undefined,
+                approve:() => act(id,"pluginApprove",{...exact,permissions:waiting!.permissions,...(first ? {projects} : {})},
                     waiting!.from === undefined ? "플러그인을 켰습니다." : "업데이트를 적용했습니다."),
                 decline:() => act(id,"pluginDecline",exact!),
             }),
@@ -261,36 +266,54 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             !waiting && e.doubtful.length > 0 && h("p",{class:"ui-quiet"},"비밀 값이 없는지 확인할 파일: " + e.doubtful.join(", ")),
             offers && h("p",{class:"ui-quiet"},offers),
             state === "running" && hasAutomation() && !!current?.automations.length && button("준비된 자동화 보기",() => app.open("automation",{create:true}),{kind:"quiet"}),
-            current && isPerProject(current) && !isNew && usedIn(e,off),
+            current && isPerProject(current) && !first && usedIn(e,off),
             e.settings.length > 0 && settings(id,e.settings),
             actions(e,off,reading),
             versionList(e,off),
             e.output && details("출력",[h("pre",{class:"plugin-output"},e.output)]));
     }
     function usedIn({id,projects}: Plugin, off: boolean) {
-        const text = projects === "all" ? "모든 프로젝트에서 사용" : projects.length ? "프로젝트 " + projects.length + "개에서 사용" : "사용하는 프로젝트 없음";
+        // One that is archived or gone stands in no list here.
+        const shown = projects === "all" ? 0 : list!.projects.filter(p => projects.includes(p.id)).length;
+        const text = projects === "all" ? "모든 프로젝트에서 사용" : shown ? "프로젝트 " + shown + "개에서 사용" : "사용하는 프로젝트 없음";
         const save = (next: Projects) => act(id,"pluginProjects",{plugin:id,projects:next});
-        return details(text,[projectChoice(list!.projects,projects,off,save),h("p",{class:"ui-quiet"},"바꾸면 새로 여는 세션부터 적용됩니다.")]);
+        const part = details(text,[projectChoice(list!.projects,projects,off,save),h("p",{class:"ui-quiet"},"바꾸면 새로 여는 세션부터 적용됩니다.")]);
+        part.dataset.part = "projects";
+        return part;
     }
     const builtinCard = ({id,version,settings:items}: List["builtin"][number]) => h("article",{class:"plugin-card",data:{id}},
         h("header",{class:"plugin-head"},h("h3",{},id),h("span",{class:"ui-quiet"},version),h("span",{class:"plugin-states"},badge("기본 기능"))),settings(id,items));
 
+    /** A part that opens. Its label can change with what is in it. */
+    const partName = (part: HTMLElement) => part.dataset.part ?? part.parentElement!.className + part.querySelector("summary")!.textContent!.replace(/\d+/g,"");
     /** By its name, or a button by what it acts on. The label only names a button that is the only one of its kind. */
-    const focusName = (element: HTMLElement) => (element as HTMLInputElement).name || element.dataset.acts || element.textContent;
+    const focusName = (element: HTMLElement) => (element as HTMLInputElement).name || element.dataset.acts || (element.matches("summary") ? partName(element.parentElement!) : element.textContent);
+    /** For a control that is gone. The next key must not start at the top of the page. */
+    function hold(title: HTMLElement) {
+        title.tabIndex = -1;
+        title.focus({preventScroll:true});
+    }
     /** What the user opened and where they type survives a new card. */
     function takeOver(old: HTMLElement, fresh: HTMLElement) {
-        const opened = (element: HTMLElement) => [...element.querySelectorAll("details")].map(d => [d.parentElement!.className + d.querySelector("summary")!
-            .textContent!.replace(/\d+/g,""),d] as const);
+        const opened = (element: HTMLElement) => [...element.querySelectorAll("details")].map(d => [partName(d),d] as const);
         const before = new Map(opened(old).map(([name,d]) => [name,d.open]));
         for (const [name,d] of opened(fresh)) d.open = before.get(name) ?? d.open;
+        // Long lists scroll by themselves, and only once they stand in the page.
+        const long = (element: HTMLElement) => [...element.querySelectorAll<HTMLElement>(".plugin-projects,.plugin-files,.plugin-output")].map(e => {
+            const part = e.closest("details");
+            return [e.className + (part ? partName(part) : ""),e] as const;
+        });
+        const places = new Map(long(old).map(([name,e]) => [name,e.scrollTop]));
+        const scroll = () => { for (const [name,e] of long(fresh)) e.scrollTop = places.get(name) ?? 0; };
         const focus = document.activeElement;
-        if (!(focus instanceof HTMLElement) || !old.contains(focus)) return undefined;
+        if (!(focus instanceof HTMLElement) || !old.contains(focus)) return scroll;
         const place = focus instanceof HTMLInputElement && ["text","password"].includes(focus.type) ? focus.selectionStart : null, name = focusName(focus);
         return () => {
+            scroll();
             const same = [...fresh.querySelectorAll<HTMLElement>("input,select,button,summary")].filter(element => focusName(element) === name);
             // Enter on another button with the same label would act on something the user did not choose.
             const again = same.length === 1 ? same[0] : undefined;
-            again?.focus({preventScroll:true});
+            if (again) again.focus({preventScroll:true}); else hold(fresh.querySelector("h3")!);
             if (place !== null) (again as HTMLInputElement | undefined)?.setSelectionRange(place,place);
         };
     }
@@ -300,12 +323,12 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         later = composing;
         if (composing) return;
         const {builtin,plugins} = list, wanted: Node[] = [];
-        let focus: (() => void) | undefined;
+        const after: (() => void)[] = [];
         const add = (id: string, state: unknown, make: () => HTMLElement) => {
             const key = JSON.stringify([state,busy.has(id),busy.has(id + "/reload")]), old = cards.get(id);
             if (old?.key !== key) {
                 const element = make(), shown = old?.element ?? cardList.querySelector<HTMLElement>(`:scope>[data-id="${CSS.escape(id)}"]`);
-                if (shown) focus = takeOver(shown,element) ?? focus;
+                if (shown) after.push(takeOver(shown,element));
                 cards.set(id,{key,element});
             }
             wanted.push(cards.get(id)!.element);
@@ -316,9 +339,12 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         for (const id of cards.keys()) if (!ids.has(id)) cards.delete(id);
         if (!plugins.length) wanted.unshift(empty((hasAutomation() ? "스킬, 도구, 화면, 자동화 단계를" : "스킬, 도구, 화면을") + " 플러그인으로 더할 수 있습니다.",{title:"추가한 플러그인이 없습니다."}));
         // First out, then in: otherwise a card that stays would be moved, and lose the focus.
+        const held = cardList.contains(document.activeElement);
         for (const child of [...cardList.childNodes]) if (!wanted.includes(child)) child.remove();
         for (const [i,element] of wanted.entries()) if (cardList.childNodes[i] !== element) cardList.insertBefore(element,cardList.childNodes[i] ?? null);
-        focus?.();
+        for (const restore of after) restore();
+        // The card with the focus is gone.
+        if (held && !cardList.contains(document.activeElement)) adding.focus({preventScroll:true});
     }
     return {
         setVisible(next) {

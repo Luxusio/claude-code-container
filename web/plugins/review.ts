@@ -64,7 +64,11 @@ export function projectChoice(projects: {id: string; name: string}[], value: Pro
     const each = (box: HTMLElement, name: string) => {
         const control = box.querySelector("input")!;
         control.name = name;
-        control.disabled = busy;
+        // A disabled one would lose the focus.
+        if (busy) {
+            control.setAttribute("aria-disabled","true");
+            control.addEventListener("click",event => { event.preventDefault(); });
+        }
         return box;
     };
     return h("div",{class:"plugin-projects"},each(checkbox("모든 프로젝트",{checked:value === "all",onchange:on => onchange(on ? "all" : [...chosen])}),"project/all"),
@@ -85,13 +89,13 @@ export function review(plugin: Plugin, busy: boolean, {choice,projects,approve,d
     const {files,from,version,commit,revision} = waiting, first = from === undefined;
     const base = versions.find(v => v.revision === waiting.base), running = state === "running" ? versions.find(v => v.revision === active) : undefined;
     const heading = first ? "켜기 전에 확인하세요" : "업데이트가 있습니다";
-    const step = first ? "버전 " + version : from === version ? "버전 " + version + ", 내용만 바뀜" : "버전 " + from + " → " + version;
+    const none = "번호 없음", step = first ? version && "버전 " + version : from === version ? (version && "버전 " + version + ", ") + "내용만 바뀜" : "버전 " + (from || none) + " → " + (version || none);
     const more = [commit && h("p",{class:"ui-quiet"},"커밋 " + commit),h("p",{class:"ui-quiet"},"식별값 " + revision.slice(0,12)),
         files && paths(files.map(fileLine(first)))];
     const blocked = choice && isPerProject(waiting) && projects !== "all" && !projects.length ? "사용할 프로젝트를 고르세요." : "";
     return h("section",{class:"plugin-review",attrs:{"aria-label":plugin.name + " " + heading}},
         h("div",{class:"plugin-head"},h("h4",{},heading),h("span",{class:"ui-quiet"},step)),
-        running && h("p",{},"확인할 때까지 지금 버전(" + running.version + ")을 계속 사용합니다."),
+        running && h("p",{},"확인할 때까지 지금 버전" + (running.version && "(" + running.version + ")") + "을 계속 사용합니다."),
         effects(changes(waiting,base,!!running),"바뀌는 점"),
         effects(abilities(waiting,base),"이 플러그인이 할 수 있는 일"),
         choice && isPerProject(waiting) && h("div",{},h("h4",{},"사용할 프로젝트"),choice),

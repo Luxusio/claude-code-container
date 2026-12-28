@@ -64,6 +64,7 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
             blocked() {
                 const chosen = file.file;
                 if (!chosen) return "패키지 파일을 고르세요.";
+                if (!chosen.size) return "빈 파일입니다. 다른 파일을 고르세요.";
                 return chosen.size > packageLimit ? "패키지 파일은 12MB까지 설치할 수 있습니다." : "";
             },
             submit:() => install(file.file!)},
