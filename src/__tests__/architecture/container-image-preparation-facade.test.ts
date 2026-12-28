@@ -166,10 +166,7 @@ function emittedPreparation(mode: "refusal" | "success") {
                     assert.deepEqual(forbidden, []);
                 }
             }
-            assert.deepEqual(capabilityProbes, [
-                ['--version'], ['info','--format','{{.OperatingSystem}}'],
-                ...(process.platform === 'linux' ? [['info','--format','{{json .SecurityOptions}}']] : []),
-            ]);
+            assert.deepEqual(capabilityProbes, []);
         } else {
             assert.equal(docker.ensureImage(), undefined);
             assert.deepEqual(operations.map(args => args[0]), ['images','pull','tag']);

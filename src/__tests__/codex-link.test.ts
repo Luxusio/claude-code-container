@@ -28,6 +28,7 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
             if (!isText) continue;
             const {id,method,params} = JSON.parse(body.toString());
             if (method === "turn/start") require("node:fs").appendFileSync("turns",params.threadId + "\\n");
+            if (method === "thread/unsubscribe") require("node:fs").appendFileSync("left",params.threadId + "\\n");
             if (id !== undefined && method) say({id,result:method === "thread/read" ? {thread:{id:params.threadId}} : method === "thread/resume" && params.threadId !== "t" ? {thread:{status:{type:"idle"},turns:[]}} : method === "turn/start" ? {turn:{id:"x"}} : answers[method] ?? {}});
             if (method === "thread/resume" && params.threadId === "t") { ${JSON.stringify(asks)}.forEach((ask,i) => say({id:"ask" + i,...ask})); ${JSON.stringify(says)}.forEach(one => say(one)); }
         }
@@ -88,16 +89,16 @@ async function arrivesIn(says: object[]) {
     const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:"ignore",env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
     try {
         await vi.waitFor(() => { expect(existsSync(join(root,"turns"))).toBe(true); },{timeout:20000});
-        return {turns:readFileSync(join(root,"turns"),"utf8").trim(),told};
+        return {turns:readFileSync(join(root,"turns"),"utf8").trim(),told,left:existsSync(join(root,"left")) ? readFileSync(join(root,"left"),"utf8").trim().split("\n") : []};
     } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
 }
 const status = (threadId: string, type: string) => ({method:"thread/status/changed",params:{threadId,status:{type}}});
 
 it("gives a message to the conversation that the user opened last in the terminal", async () => {
-    expect(await arrivesIn([status("t","idle")])).toEqual({turns:"t",told:[]});
-    expect(await arrivesIn([status("t","idle"),status("other","idle")])).toEqual({turns:"other",told:["other"]});
+    expect(await arrivesIn([status("t","idle")])).toEqual({turns:"t",told:[],left:[]});
+    expect(await arrivesIn([status("t","idle"),status("other","idle")])).toMatchObject({turns:"other",told:["other"],left:["t"]});
     // The one before comes to its end meanwhile.
-    expect(await arrivesIn([status("t","active"),status("other","idle"),status("t","active"),status("t","idle")])).toEqual({turns:"other",told:["other"]});
+    expect(await arrivesIn([status("t","active"),status("other","idle"),status("t","active"),status("t","idle")])).toMatchObject({turns:"other",told:["other"],left:["t"]});
     // The user goes on in the first one again.
-    expect(await arrivesIn([status("t","idle"),status("other","idle"),status("t","active"),status("t","idle")])).toEqual({turns:"t",told:["other","t"]});
+    expect(await arrivesIn([status("t","idle"),status("other","idle"),status("t","active"),status("t","idle")])).toMatchObject({turns:"t",told:["other","t"]});
 },90000);

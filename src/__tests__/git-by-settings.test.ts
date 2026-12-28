@@ -151,3 +151,11 @@ describe("a push", () => {
         expect(Math.max(...waits())).toBe(24 * 3600000);
     });
 });
+
+it("writes and reads messages in UTF-8, also if the settings name another encoding for the terminal", async () => {
+    box.git("config","i18n.commitEncoding","euc-kr"); box.git("config","i18n.logOutputEncoding","euc-kr");
+    box.put("a","1\n"); box.git("add","a");
+    const {head} = await f.go({kind:"commit",message:"한글 메시지"});
+    expect(box.git("cat-file","commit",head!)).toMatch(/^(?![^]*\nencoding )[^]*\n\n한글 메시지$/);
+    expect((await f.preview({kind:"uncommit",commit:head!})).facts.commits?.[0].subject).toBe("한글 메시지");
+});

@@ -798,16 +798,59 @@ export function buildNpmWrapperProbe(tool: NpmInstallationDefinition): string {
         + `[ -x "$node_dir/bin/${tool.cmd}" ]; } && { [ "$(cat "$node_dir/${npmToolRecord(tool.cmd)}" 2>/dev/null)" = ready ] || echo unchecked; } || echo ${tool.cmd}`;
 }
 
+/** Tries the tool in the shared volume: READY, BROKEN with the reason, or MISSING, also where Node itself has to be installed first. */
+export function buildNpmCacheProbe(tool: NpmInstallationDefinition): string {
+    return `if [ ! -x /usr/bin/timeout ]; then echo "Tool verification requires timeout" >&2; exit 1; fi
+[ -x ~/.local/bin/mise ] || { echo "mise is unavailable for tool verification" >&2; exit 1; }
+data="\${MISE_DATA_DIR:-$HOME/.local/share/mise}"
+node_installed=false
+for node_binary in "$data"/installs/node/24.*/bin/node; do
+    if [ -x "$node_binary" ]; then node_installed=true; break; fi
+done
+if [ "$node_installed" = false ]; then echo MISSING; exit 0; fi
+node_dir=$(MISE_OFFLINE=1 /usr/bin/timeout -k 1s 3s ~/.local/bin/mise where node@24)
+status=$?
+case "$status" in
+    0) ;;
+    124|137) exit "$status" ;;
+    # mise does not name a Node that is marked as unfinished: it has to be installed first.
+    *) for mark in "$HOME"/.cache/mise/node/24.*/incomplete "$HOME"/.local/state/mise/incomplete-installs/node/24.*/incomplete; do
+        if [ -e "$mark" ]; then echo MISSING; exit 0; fi
+    done
+    exit "$status" ;;
+esac
+if [ ! -x "$node_dir/bin/node" ] || [ ! -x "$node_dir/bin/${tool.cmd}" ]; then echo MISSING; exit 0; fi
+record="$node_dir/${npmToolRecord(tool.cmd)}"
+# Nothing is recorded while an installation holds the lock.
+exec 9>"$data/.ccc-npm.lock"
+locked=true; flock -n -s 9 || locked=false
+if [ "$(cat "$record" 2>/dev/null)" = partial ]; then echo "its installation was not finished" >&2; echo BROKEN; exit 0; fi
+PATH="$node_dir/bin:$PATH" /usr/bin/timeout -k 1s 10s "$node_dir/bin/${tool.cmd}" --version >/dev/null 9>&-
+status=$?
+case "$status" in
+    0) if [ "$locked" = true ]; then echo ready > "$record"; fi; echo READY ;;
+    124) echo "Timed out verifying persisted ${tool.cmd}" >&2; exit "$status" ;;
+    137) echo "Verification of persisted ${tool.cmd} was killed (exit 137)" >&2; exit "$status" ;;
+    *) echo BROKEN ;;
+esac`;
+}
+
 /**
  * The tools of mise lie in the volume of all containers. Which installation is unfinished (state; cache in
  * earlier versions) and the locks (cache) belong beside them, or a download that was cut off here counts as installed elsewhere.
  * Links instead of variables: they also reach running containers and the user's own shells, and what
  * mise trusts, which lies in the same state folder, stays in each container.
  */
-export const SHARE_MISE_RECORDS = `share() {
+export const SHARE_MISE_RECORDS = `whole() { [ -x "$1/bin/node" ] && [ -x "$1/bin/npm" ]; }
+share() {
     volume="$HOME/.local/share/mise/$2"
     mkdir -p "$volume" "\${1%/*}" || return
     [ ! -L "$1" ] || return 0
+    # What was cut off here may have been finished by another container since then.
+    for mark in "$1"/node/*/incomplete; do
+        node_dir="\${mark%/incomplete}" node_dir="$HOME/.local/share/mise/installs/node/\${node_dir##*/}"
+        if whole "$node_dir"; then rm -f "$mark" || return; fi
+    done
     [ ! -d "$1" ] || (cd "$1" && find . -name incomplete -type f -exec cp --parents -t "$volume" {} +) || return
     rm -rf "$1" && ln -sT "$volume" "$1"
 }
@@ -821,7 +864,6 @@ share "$HOME/.local/state/mise/incomplete-installs" .mise-incomplete
  * under its own lock. One that has a mark already may be on its way in another container.
  */
 export const NPM_RUNTIME_INSTALL = `${SHARE_MISE_RECORDS}mise=~/.local/bin/mise
-whole() { [ -x "$1/bin/node" ] && [ -x "$1/bin/npm" ]; }
 installed() { node_dir=$(MISE_OFFLINE=1 "$mise" where node@24 2>/dev/null) && whole "$node_dir"; }
 if installed; then exit 0; fi
 marked=
@@ -832,7 +874,10 @@ for node_dir in "\${MISE_DATA_DIR:-$HOME/.local/share/mise}"/installs/node/24.*;
     mkdir -p "\${old%/*}" "\${new%/*}" && touch "$old" "$new" || exit 1
     marked="$marked $node_dir"
 done
-installed || "$mise" install node@24 || exit $?
+if ! installed; then
+    "$mise" install node@24 || exit $?
+    if installed; then marked="$marked $node_dir"; fi
+fi
 # An earlier mise takes away only its own of the two marks.
 for node_dir in $marked; do
     if whole "$node_dir"; then rm -f "$HOME/.cache/mise/node/\${node_dir##*/}/incomplete" "$HOME/.local/state/mise/incomplete-installs/node/\${node_dir##*/}/incomplete"; fi
@@ -905,29 +950,7 @@ function nativeContainerToolInstallation() {
         probeNpmCache: (containerName: string, tool: NpmInstallationDefinition) => {
             const result = runtimeSpawnSync([
                 "exec", "-w", "/home/ccc", containerName, "sh", "-c",
-                `if [ ! -x /usr/bin/timeout ]; then echo "Tool verification requires timeout" >&2; exit 1; fi
-[ -x ~/.local/bin/mise ] || { echo "mise is unavailable for tool verification" >&2; exit 1; }
-data="\${MISE_DATA_DIR:-$HOME/.local/share/mise}"
-node_installed=false
-for node_binary in "$data"/installs/node/24.*/bin/node; do
-    if [ -x "$node_binary" ]; then node_installed=true; break; fi
-done
-if [ "$node_installed" = false ]; then echo MISSING; exit 0; fi
-node_dir=$(MISE_OFFLINE=1 /usr/bin/timeout -k 1s 3s ~/.local/bin/mise where node@24) || exit $?
-if [ ! -x "$node_dir/bin/node" ] || [ ! -x "$node_dir/bin/${tool.cmd}" ]; then echo MISSING; exit 0; fi
-record="$node_dir/${npmToolRecord(tool.cmd)}"
-# Nothing is recorded while an installation holds the lock.
-exec 9>"$data/.ccc-npm.lock"
-locked=true; flock -n -s 9 || locked=false
-if [ "$(cat "$record" 2>/dev/null)" = partial ]; then echo "its installation was not finished" >&2; echo BROKEN; exit 0; fi
-PATH="$node_dir/bin:$PATH" /usr/bin/timeout -k 1s 10s "$node_dir/bin/${tool.cmd}" --version >/dev/null 9>&-
-status=$?
-case "$status" in
-    0) if [ "$locked" = true ]; then echo ready > "$record"; fi; echo READY ;;
-    124) echo "Timed out verifying persisted ${tool.cmd}" >&2; exit "$status" ;;
-    137) echo "Verification of persisted ${tool.cmd} was killed (exit 137)" >&2; exit "$status" ;;
-    *) echo BROKEN ;;
-esac`,
+                buildNpmCacheProbe(tool),
             ], { encoding: "utf-8", timeout: 20_000 });
             if (result.error || result.status !== 0) return failed(result);
             const state = result.stdout.trim();
@@ -997,7 +1020,7 @@ esac`,
             return { kind: result.status === 0 ? "available" : "missing" };
         },
         installUv: (containerName: string) => {
-            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", "-e", "MISE_VERBOSE=1", containerName, "sh", "-c",
+            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", containerName, "sh", "-c",
                 boundedContainerMutation("~/.local/bin/mise use -g uv@latest")],
                 { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );
@@ -1011,6 +1034,7 @@ esac`,
                 case "npm-repairing": console.error(`${event.command} is installed but does not run${event.reason ? ` (${event.reason})` : ""}. Installing it again...`); break;
                 case "bubblewrap-installing": console.error("Installing bubblewrap for Codex..."); break;
                 case "uv-installing": process.stderr.write("\x1b[2m▸ Installing uv (one-time, ~30-60s)...\x1b[0m\n"); break;
+                case "uv-missing": console.error(`uv could not be installed${event.reason === "timeout" ? " in time" : ""}, so hooks that use it do not run yet. Everything else works. The next start tries again.`); break;
             }
             return undefined;
         },
@@ -1037,7 +1061,6 @@ esac`,
                         "bubblewrap-update": "Codex bubblewrap package index update",
                         "bubblewrap-install": "Codex bubblewrap installation",
                         "bubblewrap-confirmation": "Codex bubblewrap readiness check after installation",
-                        "uv-install": "Container uv installation",
                     };
                     throw new Error(`${operations[failure.mutation]} ${failure.reason === "timeout" ? "timed out" : "failed"}${diagnostic}`);
                 }

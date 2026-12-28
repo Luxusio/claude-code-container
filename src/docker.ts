@@ -47,6 +47,7 @@ import type { ImageTagOutcome } from "./container/ports/container-image-preparat
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
+import { sameFile } from "./file-identity.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
@@ -95,7 +96,7 @@ import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
 import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
 import { separateFolder } from "./account/adapters/profile-settings.js";
-import { toolBinds } from "./credentials/adapters/tool-folders.js";
+import { toolBind } from "./credentials/adapters/tool-folders.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 import { gitSshCommand } from "./credentials/adapters/ssh-material.js";
@@ -115,6 +116,7 @@ import { createNativeContainerRunContractPorts } from "./container/adapters/cont
 import type { StoppedMountPreflight } from "./container/ports/container-mount-verification.js";
 import {
     assertBindMountSourceIdentity,
+    assertBindSourcesCanBeProved,
     bindMountSourceIdentityDigest,
     bindSourceIsTrustedFilesystemAlias,
     canonicalHostPath,
@@ -124,7 +126,6 @@ import {
     normalizedHostPath,
     projectPathIdentityMatches,
     proveStoppedContainerProjectBindSource,
-    sameFileIdentity,
     type BindMountSourceIdentity,
     type InspectedContainerMount,
     type RequiredContainerMount,
@@ -189,7 +190,7 @@ type PreparedDeviceLabMountSources = {
 function sourceIdentity(
     path: string,
     kind: MountSourceIdentity["kind"],
-    stat: { dev?: number | bigint; ino?: number | bigint },
+    stat: { dev?: bigint; ino?: bigint },
 ): MountSourceIdentity {
     if (stat.dev === undefined || stat.ino === undefined) {
         throw new Error(`filesystem identity is unavailable for mount source: ${path}`);
@@ -219,7 +220,7 @@ function assertStableDirectory(path: string, label: string): MountSourceIdentity
         throw new Error(`${label} must not traverse symbolic links: ${path}`);
     }
     const after = lstatSync(path, { bigint: true });
-    if (after.isSymbolicLink() || !after.isDirectory() || !sameFileIdentity(before, after)) {
+    if (after.isSymbolicLink() || !after.isDirectory() || !sameFile(before, after)) {
         throw new Error(`${label} changed while it was being validated: ${path}`);
     }
     return sourceIdentity(canonical, "directory", after);
@@ -258,7 +259,7 @@ function stableRegularFile(path: string, label: string): MountSourceIdentity | u
         const opened = fstatSync(fd, { bigint: true });
         const after = lstatSync(path, { bigint: true });
         if (!opened.isFile() || after.isSymbolicLink() || !after.isFile()
-            || !sameFileIdentity(before, opened) || !sameFileIdentity(opened, after)) {
+            || !sameFile(before, opened) || !sameFile(opened, after)) {
             throw new Error(`${label} changed while it was being validated: ${path}`);
         }
         identity = sourceIdentity(canonical, "file", opened);
@@ -917,18 +918,26 @@ const CONTAINER_RUNTIME_REPAIR_HINTS: Record<ContainerRuntimeRepairCategory, str
     "podman-service": "Please start the Podman service (`sudo systemctl start podman.socket`) and try again.",
 };
 
-export function ensureDockerRunning(): void {
+/** What is wrong with the engine and what to do about it. Undefined if it answers. */
+export function engineTrouble(): { problem: string; help: string } | undefined {
     let said = "";
     const result = createContainerRuntimeReadiness({
         isRunning: () => { const answer = askEngine(); said = answer.said; return answer.runs; },
         runtimeInfo: () => getRuntimeInfo(),
     }).run();
-    if (result.kind === "ready") return;
+    if (result.kind === "ready") return undefined;
 
-    const advice = containerEngineAdvice(said), problem = `${result.runtime} ${advice ? "cannot be reached" : "is not running"}.`;
-    console.error(`Error: ${problem}`);
-    console.error(advice ?? CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory]);
-    throw new ContainerEngineUnavailableError(problem);
+    const advice = containerEngineAdvice(said);
+    return { problem: `${result.runtime} ${advice ? "cannot be reached" : "is not running"}.`,
+        help: advice ?? CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory] };
+}
+
+export function ensureDockerRunning(): void {
+    const trouble = engineTrouble();
+    if (!trouble) return;
+    console.error(`Error: ${trouble.problem}`);
+    console.error(trouble.help);
+    throw new ContainerEngineUnavailableError(trouble.problem);
 }
 
 /** The engine takes the filter for a pattern, and a profile name may contain a dot. */
@@ -1710,7 +1719,7 @@ function startProjectContainerLocked(
     ensureDirs: () => void,
     options: ProjectContainerStartOptions = {},
 ): string {
-    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, onReady, onStarted, onBeforeMutation } = options;
+    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, assertReplacementApproved, onReady, onStarted, onBeforeMutation } = options;
     const initiallyRunningContainerId = options.expectedRunningId;
     if (bindGuard.root !== resolve(cccHome())) throw new Error("Container startup requires the current CCC home's bind-publication guard.");
     const { identity, imageId, existingContainerId } = prepared;
@@ -1787,9 +1796,7 @@ function startProjectContainerLocked(
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed(fullPath);
-    const credentialMounts = getAllCredentialMounts().flatMap((mount) => {
-        return toolBinds(mount, ensureCredentialHostDir(mount, profile), profile);
-    });
+    const credentialMounts = getAllCredentialMounts().map((mount) => toolBind(mount, ensureCredentialHostDir(mount, profile), profile));
     const gitIdentityMounts = getHostGitIdentityMounts();
     const labRunner = buildContainerVmRunConfig(containerName);
     const filesystemBind = (
@@ -1815,11 +1822,7 @@ function startProjectContainerLocked(
     const requiredMounts: RequiredContainerMount[] = [
         ...projectBinds,
         filesystemBind(getClaudeJsonFile(profile), "/home/ccc/.claude.json", false),
-        ...credentialMounts.map((mount) => ({
-            ...filesystemBind(mount.hostPath, mount.containerPath, false, mount.optional ? "optional" : "additive"),
-            // Another file in its place is no reason to make a container anew. Only here do paths tell enough.
-            ...(mount.replaced && ownPaths && !runtimeInfo.dockerDesktop ? { sourceProof: { kind: "path" as const, canonical: false } } : {}),
-        })),
+        ...credentialMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, false)),
         ...gitIdentityMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, true)),
         filesystemBind(deviceLabStateHostDir, "/home/ccc/.ccc/devices", true),
         {
@@ -1829,11 +1832,7 @@ function startProjectContainerLocked(
             type: "tmpfs",
             presence: "additive",
         },
-        filesystemBind(
-            currentDeviceLabOwnerRoot,
-            `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}`,
-            true,
-        ),
+        { ...filesystemBind(currentDeviceLabOwnerRoot, `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}`, true), earlierWritable: true },
         filesystemBind(preparedDeviceLabSources.containerRoot.path, CONTAINER_DEVICES_CONTAINER_DIR, false),
         {
             hostPath: "tmpfs",
@@ -1908,7 +1907,7 @@ function startProjectContainerLocked(
     ];
     // Before any container has them, also one that runs already.
     recordContainerFolders([...requiredMounts.flatMap(mount => mount.sourceProof?.kind === "filesystem" && !mount.readonly ? [mount.hostPath] : []),
-        ...allowedFolders(fullPath).flatMap(folder => folder.readonly ? [] : [folder.path])]);
+        ...allowedFolders(fullPath).flatMap(folder => folder.readonly || !isSameFolder(folder, fullPath) ? [] : [folder.path])]);
     let foldersLater = false;
     const attachAll = (id: string) => {
         const opened = allowedFolders(fullPath).flatMap((folder): AttachedFolder[] => {
@@ -1999,6 +1998,7 @@ function startProjectContainerLocked(
     if (previousDestinations.has("/run/ccc/clipboard.port") && clipboardPortFile) {
         verificationMounts.push(filesystemBind(clipboardPortFile, "/run/ccc/clipboard.port", true, "core"));
     }
+    const assertNewContainerCanBeChecked = () => assertBindSourcesCanBeProved(requiredOf(!managerSocket && canAttachFolders(imageId)));
     let mutationIntentPublished = false;
     const beforeMutation = () => {
         if (existingContainerId !== undefined) {
@@ -2108,7 +2108,7 @@ function startProjectContainerLocked(
         finish: (id) => { finish(id, restartedByInvocation); },
     }, {
         startCli: cli,
-        beforeStop: beforeMutation,
+        beforeStop: () => { assertNewContainerCanBeChecked(); beforeMutation(); },
         beforeStart: () => {
             if (existingContainerId === undefined) prepareRetainedState(); else assertRetainedTarget(false);
             pointAgent();
@@ -2121,7 +2121,7 @@ function startProjectContainerLocked(
             restartedByInvocation = true;
             publishStarted(id);
         },
-        beforeRemove: prepareRetainedState,
+        beforeRemove: () => { assertNewContainerCanBeChecked(); prepareRetainedState(); },
         requiredMountDestinations: () => verificationMounts.map(mount => mount.containerPath),
         projectPath: fullPath,
         profile,
@@ -2140,6 +2140,7 @@ function startProjectContainerLocked(
             managedProjectPath: fullPath,
             initiallyRunningContainerId,
             replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
+            assertReplacementApproved,
             onRecreate,
         });
     } finally { takeStandInAway?.(); }

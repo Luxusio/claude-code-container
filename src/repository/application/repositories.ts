@@ -302,6 +302,9 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             const known = store.read().repositories.find(r => r.key === remote.key);
             if (known && places.exists(known.common)) return {repository:known,fresh:false};
             if (known && store.read().copies.some(c => c.repository === known.id)) checked(known);
+            const here = git.link(directory);
+            const moved = here.kind === "repository" && store.read().repositories.find(r => r.kind === "managed" && r.common === here.common && r.key !== remote.key);
+            if (moved) throw new RepositoryError("address-changed","The repository from this address was moved to " + moved.url + ". Add it with that address.",{url:moved.url});
             const fresh = !places.exists(directory);
             if (fresh) await places.publish(directory,async partial => {
                 const {defaultBranch} = await git.clone(remote.url,partial);
@@ -317,6 +320,21 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 return {repository:{...value},fresh};
             });
         });
+    }
+    /** The server moved the repository, or the user wants another way to it. Nothing changes unless the new address has the same history. */
+    function moveOrigin(repository: Repository, address: string) {
+        const remote = parseRemote(address);
+        return exclusive("clone-" + places.digest(remote.key),() => guarded(repository,async () => {
+            const isTaken = store.read().repositories.some(r => r.id !== repository.id && r.key === remote.key);
+            if (isTaken) throw new RepositoryError("address-taken","CCC already has another original of the repository at " + remote.url + ".");
+            if (!await git.serves(repository.common,remote.url)) throw new RepositoryError("address-other","Another repository is at " + remote.url + ".");
+            const {defaultBranch} = await git.refresh(repository.common,remote.url);
+            await git.setOrigin(repository.common,remote.url);
+            store.update(records => {
+                const known = records.repositories.find(r => r.id === repository.id);
+                if (known) Object.assign(known,{key:remote.key,url:remote.url,name:remote.name,defaultBranch});
+            });
+        }));
     }
     /** The copy that sessions of this project share. Another project keeps its own. */
     function connectShared(request: string, project: string, asked: Repository, fresh = false) {
@@ -478,6 +496,13 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 return {repository:repository.id,name:repository.name,checkout:await connectShared(requestId,project,repository,fresh)};
             },again);
         },
+        /** Repeatable. For all projects that use this original. */
+        async readdress(project: string, id: string, url: string) {
+            const repository = checked(membersOf(project,id)[0].repository!);
+            if (repository.kind !== "managed") throw new RepositoryError("not-ours","CCC changes the address only of repositories it cloned. Change this one with Git.");
+            await moveOrigin(repository,url);
+            for (const {id:other} of projects.list(true)) if (observe(other).some(m => m.repository?.id === id)) ports.changed(other);
+        },
         /** Where finished work of a copy is merged on this computer. If no folder has the branch, `create` adds one.
          *  Without it that is refused with the place, because the new folder keeps the user from switching to the branch elsewhere. */
         async target({requestId,project,checkout,create}: {requestId: string; project: string; checkout: string; create?: boolean}) {
@@ -512,9 +537,9 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             return {checkout:copyOf(id)!.checkout!};
         },
         /** The answer says what became of the branch. */
-        clean({requestId,project,copy,head,contents,deletesBranch}: {requestId: string; project: string; copy: string} & Omit<Agreed,"missing">) {
-            return operations.run(requestId,JSON.stringify(["repositories.clean",project,copy,head,contents,deletesBranch]),
-                async () => clean(ownCopy(project,copy),{head,contents,deletesBranch}),
+        clean({requestId,project,copy,head,contents,deletesBranch,missing}: {requestId: string; project: string; copy: string} & Agreed) {
+            return operations.run(requestId,JSON.stringify(["repositories.clean",project,copy,head,contents,deletesBranch,missing]),
+                async () => clean(ownCopy(project,copy),{head,contents,deletesBranch,missing}),
                 // The copy is recorded until its removal is complete.
                 async () => copyOf(copy) ? "not-done" : {result:{removed:"",branch:"unknown" as const}});
         },

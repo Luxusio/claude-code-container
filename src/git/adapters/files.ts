@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { realPath } from "../../project/adapters/folders.js";
+import { isElsewhere, realPath } from "../../real-path.js";
 import { RepositoryError, type GitLink } from "../../repository/domain/index.js";
 
 export const digest = (...parts: (string | Buffer)[]) => {
@@ -31,6 +31,8 @@ export function text(path: string, limit = 65536) {
 }
 export const line = (path: string) => text(path).replace(/\r?\n$/,"");
 export const real = (path: string) => { try { return realPath(path); } catch { return undefined; } };
+/** The real place that a file of Git in `folder` names for the working tree at `tree`. Both may lie on the same network folder. */
+export const named = (folder: string, name: string, tree = folder) => isElsewhere(name,tree) ? undefined : real(resolve(folder,name));
 /** Reads the links between a folder and its Git directory. They are compared and never repaired. */
 export function readLink(path: string): GitLink {
     const marker = join(path,".git");
@@ -40,15 +42,15 @@ export function readLink(path: string): GitLink {
     if (stat.isDirectory()) return existsSync(join(marker,"HEAD")) ? {kind:"repository",common:realPath(marker),directory:realPath(marker)} : {kind:"none"};
     let target: string | undefined;
     try { target = /^gitdir: (.+)$/.exec(line(marker))?.[1]; } catch { /* reported as broken */ }
-    const directory = target && real(resolve(path,target));
+    const directory = target && named(path,target);
     if (!directory) return {kind:"broken",reason:"source-missing"};
     try {
         // A submodule has a Git directory of its own, without a shared one.
         if (!existsSync(join(directory,"commondir"))) return existsSync(join(directory,"HEAD"))
             ? {kind:"repository",common:directory,directory} : {kind:"broken",reason:"source-missing"};
-        const common = real(resolve(directory,line(join(directory,"commondir"))));
+        const common = named(directory,line(join(directory,"commondir")),path);
         if (!common) return {kind:"broken",reason:"source-missing"};
-        const back = real(resolve(directory,line(join(directory,"gitdir"))));
+        const back = named(directory,line(join(directory,"gitdir")),path);
         return back && back === real(marker) ? {kind:"worktree",common,directory} : {kind:"broken",reason:"path-mismatch"};
     } catch { return {kind:"broken",reason:"path-mismatch"}; }
 }
@@ -62,12 +64,14 @@ export function within(folder: string, path: string) {
 }
 /** Whether a Git directory may name `common` as the shared one. Git also believes a main one that names any other folder. */
 export const isOwnDirectory = (directory: string, common: string) => directory === common || dirname(directory) === real(join(common,"worktrees"));
+/** Git writes paths with these on Windows too, and runs commands there with its own shell, which wants them. */
+export const slashes = (path: string) => process.platform === "win32" ? path.replaceAll("\\","/") : path;
 /** Git before 2.48 writes the place of private settings into the folder of a new working copy. This puts in the real one. */
 export function correctMarker(path: string, common: string) {
     const marker = join(path,".git"), target = resolve(path,line(marker).replace(/^gitdir: /,"")), directory = real(join(common,"worktrees",basename(target)));
     if (!directory || directory === target) return;
     // Git hides this file on Windows, and there a hidden file can be written but not created anew.
-    const text = Buffer.from("gitdir: " + directory + "\n");
+    const text = Buffer.from("gitdir: " + slashes(directory) + "\n");
     writeFileSync(marker,text,{flag:"r+"});
     truncateSync(marker,text.length);
 }

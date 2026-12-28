@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withFiles } from "../../talk/domain/files.js";
 import { ThreadError, type Threads } from "../application/index.js";
-import { insideRule, limits, localTime } from "../domain/index.js";
+import { localTime } from "../adapters/local-time.js";
+import { insideRule, limits } from "../domain/index.js";
 
 const line = (max: number) => z.string().trim().min(1).max(max);
 /** Without a report nobody could tell the main session that the work is done. */

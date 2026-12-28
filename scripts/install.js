@@ -34,8 +34,10 @@ function getInstallDir() {
 }
 
 /** @typedef {import('./install/ports.mjs').UnixLauncherAlias} UnixLauncherAlias */
-/** @typedef {{path:string, stat:import('fs').Stats}} UnixPathReceipt */
-/** @typedef {{link:UnixPathReceipt, value:string, parents:UnixPathReceipt[], files:{path:string,stat:import('fs').Stats,hash:string}[]}} UnixNpmAliasReceipt */
+/** The number of a file can be larger than an ordinary number holds, and two files would then look like one. */
+const exactly = /** @type {const} */ ({bigint: true});
+/** @typedef {{path:string, stat:import('fs').BigIntStats}} UnixPathReceipt */
+/** @typedef {{link:UnixPathReceipt, value:string, parents:UnixPathReceipt[], files:{path:string,stat:import('fs').BigIntStats,hash:string}[]}} UnixNpmAliasReceipt */
 /** @type {WeakMap<UnixLauncherAlias, {alias:UnixNpmAliasReceipt,target:UnixPathReceipt,targetParents:UnixPathReceipt[],uid:number}>} */
 const unixLauncherAliasReceipts = new WeakMap();
 
@@ -50,12 +52,12 @@ function unixInvokingUid() {
     return Number(value);
 }
 
-/** @param {import('fs').Stats} before @param {import('fs').Stats} after @param {boolean} [directory] */
+/** @param {import('fs').BigIntStats} before @param {import('fs').BigIntStats} after @param {boolean} [directory] */
 function sameUnixEntry(before, after, directory = false) {
     return before.dev === after.dev && before.ino === after.ino && before.uid === after.uid
         && before.gid === after.gid && before.mode === after.mode
         && (directory || before.nlink === after.nlink && before.size === after.size
-            && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs);
+            && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs);
 }
 
 /** @param {string} path @param {number} uid */
@@ -63,9 +65,9 @@ function unixAliasParents(path, uid) {
     /** @type {UnixPathReceipt[]} */
     const parents = [];
     for (let parent = dirname(path);;) {
-        const stat = lstatSync(parent);
-        if (!stat.isDirectory() || stat.isSymbolicLink() || ![0, uid].includes(stat.uid)
-            || ((stat.mode & 0o022) !== 0 && !(stat.uid === 0 && (stat.mode & 0o1000) !== 0))) {
+        const stat = lstatSync(parent, exactly);
+        if (!stat.isDirectory() || stat.isSymbolicLink() || ![0, uid].includes(Number(stat.uid))
+            || ((stat.mode & 0o022n) !== 0n && !(stat.uid === 0n && (stat.mode & 0o1000n) !== 0n))) {
             throw new Error("Unix launcher parent is not a qualified physical directory.");
         }
         parents.push({path: parent, stat});
@@ -79,13 +81,13 @@ function unixAliasParents(path, uid) {
 function readUnixAliasFile(path, uid, maxBytes, executable = false) {
     const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-        const stat = fstatSync(descriptor);
-        if (!stat.isFile() || ![0, uid].includes(stat.uid) || stat.nlink !== 1 || stat.size < 1
-            || stat.size > maxBytes || (stat.mode & 0o6022) !== 0 || executable && (stat.mode & 0o100) === 0) {
+        const stat = fstatSync(descriptor, exactly);
+        if (!stat.isFile() || ![0, uid].includes(Number(stat.uid)) || stat.nlink !== 1n || stat.size < 1n
+            || stat.size > maxBytes || (stat.mode & 0o6022n) !== 0n || executable && (stat.mode & 0o100n) === 0n) {
             throw new Error("Unix launcher package file is not qualified.");
         }
         const bytes = readFileSync(descriptor);
-        if (!sameUnixEntry(stat, fstatSync(descriptor)) || !sameUnixEntry(stat, lstatSync(path))) {
+        if (!sameUnixEntry(stat, fstatSync(descriptor, exactly)) || !sameUnixEntry(stat, lstatSync(path, exactly))) {
             throw new Error("Unix launcher package file changed during observation.");
         }
         return {path, stat, bytes, hash: createHash("sha256").update(bytes).digest("hex")};
@@ -94,8 +96,8 @@ function readUnixAliasFile(path, uid, maxBytes, executable = false) {
 
 /** @param {string} path @param {number} uid @returns {UnixNpmAliasReceipt} */
 function captureUnixNpmAlias(path, uid) {
-    const stat = lstatSync(path);
-    if (!stat.isSymbolicLink() || stat.uid !== uid || stat.nlink !== 1) throw new Error("Not an invoking-user npm symlink.");
+    const stat = lstatSync(path, exactly);
+    if (!stat.isSymbolicLink() || stat.uid !== BigInt(uid) || stat.nlink !== 1n) throw new Error("Not an invoking-user npm symlink.");
     const value = readlinkSync(path), entry = realpathSync(path), root = dirname(dirname(entry));
     if (entry !== join(root, "dist", "index.js") || basename(root) !== "claude-code-container"
         || basename(dirname(root)) !== "node_modules") throw new Error("Not the exact CCC npm entry.");
@@ -105,8 +107,8 @@ function captureUnixNpmAlias(path, uid) {
     if (metadata.name !== "claude-code-container" || !metadata.bin || typeof metadata.bin !== "object"
         || !["dist/index.js", "./dist/index.js"].includes(metadata.bin.ccc)) throw new Error("Not the declared CCC npm launcher.");
     const executable = readUnixAliasFile(entry, uid, 8 * 1024 * 1024, true);
-    if (!sameUnixEntry(stat, lstatSync(path)) || readlinkSync(path) !== value
-        || parents.some(parent => !sameUnixEntry(parent.stat, lstatSync(parent.path), true))) {
+    if (!sameUnixEntry(stat, lstatSync(path, exactly)) || readlinkSync(path) !== value
+        || parents.some(parent => !sameUnixEntry(parent.stat, lstatSync(parent.path, exactly), true))) {
         throw new Error("Unix npm launcher identity changed during observation.");
     }
     return {link: {path, stat}, value, parents, files: [manifest, executable]};
@@ -115,7 +117,7 @@ function captureUnixNpmAlias(path, uid) {
 /** @param {string} targetBin @returns {UnixLauncherAlias[]} */
 function observeUnixLauncherAliases(targetBin) {
     const target = resolve(targetBin), uid = unixInvokingUid();
-    const targetStat = lstatSync(target);
+    const targetStat = lstatSync(target, exactly);
     if (!targetStat.isFile() || targetStat.isSymbolicLink()) throw new Error("Published Unix launcher is not a regular file.");
     const pathCandidates = unixPathCandidates();
     const targetIndex = pathCandidates.findIndex(path => {
@@ -126,7 +128,7 @@ function observeUnixLauncherAliases(targetBin) {
     for (const path of unixLauncherCandidates()) {
         if (path === target) continue;
         let stat;
-        try { stat = lstatSync(path); } catch (cause) {
+        try { stat = lstatSync(path, exactly); } catch (cause) {
             // PATH may name files and folders that nobody here can enter.
             if (["ENOENT", "ENOTDIR", "EACCES", "ELOOP", "ENAMETOOLONG"].includes(String(errorCode(cause)))) continue;
             throw cause;
@@ -162,9 +164,9 @@ function publishUnixLauncherAlias(observation, targetBin) {
         if (!sameUnixEntry(alias.link.stat, current.link.stat) || current.value !== alias.value
             || current.files.some((file, index) => file.path !== alias.files[index].path
                 || file.hash !== alias.files[index].hash || !sameUnixEntry(file.stat, alias.files[index].stat))
-            || alias.parents.some(parent => !sameUnixEntry(parent.stat, lstatSync(parent.path), true))
-            || targetParents.some(parent => !sameUnixEntry(parent.stat, lstatSync(parent.path), true))
-            || !sameUnixEntry(target.stat, lstatSync(target.path))) throw new Error("Captured Unix npm launcher or published target changed.");
+            || alias.parents.some(parent => !sameUnixEntry(parent.stat, lstatSync(parent.path, exactly), true))
+            || targetParents.some(parent => !sameUnixEntry(parent.stat, lstatSync(parent.path, exactly), true))
+            || !sameUnixEntry(target.stat, lstatSync(target.path, exactly))) throw new Error("Captured Unix npm launcher or published target changed.");
     }
     const record = unixAliasRecord(target.path);
     writeFileSync(record, `${JSON.stringify([...new Set([...recordedUnixAliases(target.path), alias.link.path])])}\n`, { mode: 0o644 });
@@ -174,7 +176,7 @@ function publishUnixLauncherAlias(observation, targetBin) {
 
 /** Puts a link to `value` in place of the link at `path`. The caller holds the lock of the installation, so what an earlier
  *  installer left behind here belongs to nobody.
- *  @param {string} path @param {import('fs').Stats} previous @param {string} value @param {() => void} revalidate */
+ *  @param {string} path @param {import('fs').BigIntStats} previous @param {string} value @param {() => void} revalidate */
 function replaceUnixLink(path, previous, value, revalidate) {
     revalidate();
     const guard = `${path}.ccc-install-lock`, stage = join(guard, "ccc");
@@ -185,25 +187,25 @@ function replaceUnixLink(path, previous, value, revalidate) {
         if (left.some(name => name !== "ccc" || !lstatSync(stage).isSymbolicLink())) throw cause;
         if (left.length) unlinkSync(stage);
     }
-    const guardStat = lstatSync(guard);
-    /** @type {import('fs').Stats | undefined} */
+    const guardStat = lstatSync(guard, exactly);
+    /** @type {import('fs').BigIntStats | undefined} */
     let stageStat;
     try {
         symlinkSync(value, stage);
-        const created = lstatSync(stage);
+        const created = lstatSync(stage, exactly);
         stageStat = created;
         if (created.uid !== previous.uid || created.gid !== previous.gid) {
-            lchownSync(stage, previous.uid, previous.gid);
+            lchownSync(stage, Number(previous.uid), Number(previous.gid));
         }
-        stageStat = lstatSync(stage);
+        stageStat = lstatSync(stage, exactly);
         revalidate();
-        if (!sameUnixEntry(guardStat, lstatSync(guard), true) || !sameUnixEntry(stageStat, lstatSync(stage))
+        if (!sameUnixEntry(guardStat, lstatSync(guard, exactly), true) || !sameUnixEntry(stageStat, lstatSync(stage, exactly))
             || readlinkSync(stage) !== value) throw new Error("Owned Unix launcher stage changed.");
         renameSync(stage, path);
     } finally {
-        if (!sameUnixEntry(guardStat, lstatSync(guard), true)) throw new Error(`Unix launcher repair guard changed; retained ${guard}.`);
+        if (!sameUnixEntry(guardStat, lstatSync(guard, exactly), true)) throw new Error(`Unix launcher repair guard changed; retained ${guard}.`);
         if (existsSync(stage)) {
-            if (!stageStat || !sameUnixEntry(stageStat, lstatSync(stage))) throw new Error(`Unix launcher repair stage changed; retained ${guard}.`);
+            if (!stageStat || !sameUnixEntry(stageStat, lstatSync(stage, exactly))) throw new Error(`Unix launcher repair stage changed; retained ${guard}.`);
             unlinkSync(stage);
         }
         rmdirSync(guard);
@@ -243,11 +245,11 @@ function restoreUnixLauncherAliases(targetBin) {
     const restored = [];
     for (const path of recordedUnixAliases(targetBin)) {
         try {
-            const stat = lstatSync(path);
-            if (path === target || !stat.isSymbolicLink() || stat.uid !== uid || readlinkSync(path) !== target) continue;
+            const stat = lstatSync(path, exactly);
+            if (path === target || !stat.isSymbolicLink() || stat.uid !== BigInt(uid) || readlinkSync(path) !== target) continue;
             unixAliasParents(path, uid);
             const revalidate = () => {
-                if (!sameUnixEntry(stat, lstatSync(path)) || readlinkSync(path) !== target) throw new Error("Unix npm launcher changed.");
+                if (!sameUnixEntry(stat, lstatSync(path, exactly)) || readlinkSync(path) !== target) throw new Error("Unix npm launcher changed.");
             };
             const entry = join("..", "lib", "node_modules", "claude-code-container", "dist", "index.js");
             if (existsSync(join(dirname(path), entry))) {
@@ -342,25 +344,25 @@ function nativeFailureDetail(cause) {
 
 /** @param {number} uid @param {number} gid */
 function recoverSourceBuildOwnership(uid, gid) {
-    /** @typedef {{path: string, stat: import("fs").Stats}} Entry */
+    /** @typedef {{path: string, stat: import("fs").BigIntStats}} Entry */
     /** @type {Entry[][]} */
     const repairs = [];
     /** @param {Entry} entry @param {Entry[]} ancestors @param {boolean} recursive */
     function scan(entry, ancestors, recursive) {
         const { path, stat } = entry;
         if (stat.isSymbolicLink()) return;
-        if (stat.uid === 0 && ((!stat.isDirectory() && !stat.isFile())
-            || (stat.mode & 0o6000) !== 0 || (stat.isFile() && stat.nlink > 1))) {
+        if (stat.uid === 0n && ((!stat.isDirectory() && !stat.isFile())
+            || (stat.mode & 0o6000n) !== 0n || (stat.isFile() && stat.nlink > 1n))) {
             throw new Error(`Cannot recover source build ownership: unsafe root-owned entry ${JSON.stringify(path)}.`);
         }
         if (recursive && stat.isDirectory()) {
             for (const name of readdirSync(path)) {
                 const child = join(path, name);
-                scan({ path: child, stat: lstatSync(child) }, [...ancestors, entry], true);
+                scan({ path: child, stat: lstatSync(child, exactly) }, [...ancestors, entry], true);
             }
         }
         // Children precede parents so earlier repairs do not invalidate ancestor observations.
-        if (stat.uid === 0) repairs.push([...ancestors, entry]);
+        if (stat.uid === 0n) repairs.push([...ancestors, entry]);
     }
     for (const parts of [["dist"], ["packages", "hyper-v", "dist"], ["packages", "device-lab", "dist"], ["node_modules", "@ccc"]]) {
         /** @type {Entry[]} */
@@ -370,7 +372,7 @@ function recoverSourceBuildOwnership(uid, gid) {
             path = join(path, part);
             let stat;
             try {
-                stat = lstatSync(path);
+                stat = lstatSync(path, exactly);
             } catch (cause) {
                 if (cause && typeof cause === "object" && "code" in cause && cause.code === "ENOENT") break;
                 throw cause;
@@ -388,7 +390,7 @@ function recoverSourceBuildOwnership(uid, gid) {
     try {
         for (const chain of repairs) {
             for (const { path, stat } of chain) {
-                const current = lstatSync(path);
+                const current = lstatSync(path, exactly);
                 if (current.dev !== stat.dev || current.ino !== stat.ino || current.mode !== stat.mode
                     || current.uid !== stat.uid || current.gid !== stat.gid || current.nlink !== stat.nlink) {
                     throw new Error(`Source build ownership entry changed after preflight: ${JSON.stringify(path)}.`);

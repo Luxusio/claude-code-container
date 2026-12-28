@@ -69,15 +69,37 @@ describe("runtime capability native facade", () => {
         expect(createNativeRuntimeCapabilitiesObservations(() => null).observeVersion("docker")).toBe(expected);
     });
     it.each([
-        [0, " Docker Desktop ", "desktop"], [0, "Ubuntu", "other"], [0, " ", "unavailable"],
-        [1, "Docker Desktop", "unavailable"], [null, "Docker Desktop", "unavailable"], [0, undefined, "unavailable"],
+        [0, " Docker Desktop ", "desktop"], [0, "Ubuntu", "other"],
     ] as const)("decodes native Docker OS status=%s output=%s", (status, stdout, expected) => {
         native.spawn.mockReturnValue(result(status, stdout));
         expect(createNativeRuntimeCapabilitiesObservations(() => null).observeDockerOperatingSystem()).toBe(expected);
     });
+    it.each([[0, " "], [0, undefined], [1, "Docker Desktop"], [1, '["rootless"]'], [null, "true"]] as const)("takes a failed answer for no fact: status=%s output=%s", (status, stdout) => {
+        native.spawn.mockReturnValue({ ...result(status, stdout), stderr: "request returned 500 Internal Server Error\nmore" });
+        const observations = createNativeRuntimeCapabilitiesObservations(() => null);
+        for (const [runtime, observe] of [["docker", observations.observeDockerOperatingSystem], ["docker", observations.observeDockerSecurityOptions],
+            ["podman", observations.observePodmanRemote], ["podman", observations.observePodmanRootless]] as const) {
+            expect(observe).toThrow(expect.objectContaining({ name: "ContainerEngineUnavailableError",
+                message: expect.stringMatching(new RegExp(`^${runtime} does not answer \\(request returned 500 Internal Server Error\\), so nothing was started or changed\\. .+ then try again\\. To see its own answer: ${runtime} info\\.$`)) as string }));
+        }
+    });
+    it("knows the program and its engine also while the engine is off, but guesses nothing about it", () => {
+        const implementation = native.spawn.getMockImplementation()!; let off = true;
+        native.spawn.mockImplementation((command: string, args: string[]) => off && args.includes("info") ? result(1, "") : implementation(command, args));
+        expect(runtime.getRuntimeInvocation().transport).toMatchObject({ host: "unix:///selected.sock" });
+        expect(runtime.runtimeCli()).toBe("docker");
+        expect(() => runtime.isContainerHostRemote()).toThrow("docker does not answer");
+        native.contextHost = "unix:///selected.sock"; off = false;
+        expect(runtime.isContainerHostRemote()).toBe(false);
+    });
+    it.each(["docker", "podman"])("says that the chosen program %s is missing", name => {
+        runtime._resetRuntimeCacheForTest(); vi.stubEnv("CCC_RUNTIME", name);
+        native.access.mockImplementation(() => { throw Error("missing"); });
+        expect(() => runtime.runtimeCli()).toThrow(expect.objectContaining({ name: "ContainerEngineUnavailableError",
+            message: expect.stringContaining(`The program ${name} was not found on PATH. Install it`) as string }));
+    });
     it.each([
         [0, " TRUE ", true, true], [0, "false", false, false], [0, "unknown", false, null],
-        [1, "true", false, null], [null, "true", false, null], [0, null, false, null],
     ] as const)("decodes native Podman booleans status=%s output=%s", (status, stdout, remote, rootless) => {
         native.spawn.mockReturnValue(result(status, stdout));
         const observations = createNativeRuntimeCapabilitiesObservations(() => null);
@@ -85,7 +107,7 @@ describe("runtime capability native facade", () => {
     });
     it.each([
         [0, '["name=rootless"]', true], [0, '"rootless"', false], [0, '{"rootless":true}', false],
-        [0, "ROOTLESS", true], [0, "[]", false], [1, '["rootless"]', false], [0, null, false],
+        [0, "ROOTLESS", true], [0, "[]", false], [0, "null", false],
     ] as const)("decodes Docker security JSON and malformed fallback status=%s output=%s", (status, stdout, expected) => {
         native.spawn.mockReturnValue(result(status, stdout));
         expect(createNativeRuntimeCapabilitiesObservations(() => null).observeDockerSecurityOptions()).toBe(expected);
@@ -181,7 +203,7 @@ describe("runtime capability native facade", () => {
         expect(runtime.getRuntimeInfo()).toMatchObject({ runtime: "docker", version: "27.1.1" });
         expect(native.spawn.mock.calls.filter(call => call[1].includes("context"))).toHaveLength(2);
     });
-    it.each(["Docker Desktop", "Ubuntu", ""])("Windows native OS '%s' retains selected pipe qualification", operatingSystem => {
+    it.each(["Docker Desktop", "Ubuntu"])("Windows native OS '%s' retains selected pipe qualification", operatingSystem => {
         pinWindowsCaptureEnvironment(); vi.stubEnv("DOCKER_HOST", "npipe:////./pipe/dockerDesktopLinuxEngine");
         const implementation = native.spawn.getMockImplementation()!;
         native.spawn.mockImplementation((command: string, args: string[]) => args.at(-1) === "{{.OperatingSystem}}" ? result(0, operatingSystem) : implementation(command, args));
@@ -196,6 +218,8 @@ describe("runtime capability native facade", () => {
     });
     it.each([false, true])("preserves WSL kernel observation, mirrored=%s", mirrored => {
         vi.stubEnv("WSL_DISTRO_NAME", "Ubuntu"); native.exists.mockReturnValue(mirrored);
+        const implementation = native.spawn.getMockImplementation()!;
+        native.spawn.mockImplementation((command: string, args: string[]) => args.at(-1) === "{{.OperatingSystem}}" ? result(0, "Rancher Desktop WSL Distribution") : implementation(command, args));
         expect(runtime.getRuntimeInfo().remote).toBe(!mirrored); expect(native.exists).toHaveBeenCalledExactlyOnceWith("/sys/class/net/loopback0");
     });
 

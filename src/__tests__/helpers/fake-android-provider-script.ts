@@ -183,7 +183,7 @@ cp.spawnSync = function(command, args = [], options = {}) {
     // the exact AVD liveness probe; process identity probes remain native.
     const avdProbe = ${JSON.stringify(backendEmulatorInventory)};
     const probeArgs = args[0] === '-WindowStyle' && args[1] === 'Hidden' ? args.slice(2) : args;
-    if (command === '/bin/ps' && args.length === 2 && args[0] === '-eo' && args[1] === 'args=') {
+    if (command === '/bin/ps' && args.join(' ') === '-ww -eo args=') {
         fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'android-avd-liveness process-query\n');
         if (fs.existsSync(path.join(process.env.HOME, 'fake-android-avd-query-fail'))) return { status: 17, signal: null, pid: 0, stdout: '', stderr: 'injected AVD process query failure', output: [null, '', 'injected AVD process query failure'] };
     }
@@ -218,9 +218,10 @@ cp.spawn = function(command, args = [], options = {}) {
     const run = script.match(/^Shell\.Run "(.*)", 0, (?:True|False)\r?$/m);
     if (!run) throw new Error('invalid fake Android launcher');
     const line = run[1].replace(/""/g, '"');
-    const prefix = '%ComSpec% /d /s /c "', suffix = ' >NUL 2>NUL"';
-    if (!line.startsWith(prefix) || !line.endsWith(suffix)) throw new Error('invalid fake Android launcher command');
-    const words = [...line.slice(prefix.length, -suffix.length).matchAll(/"((?:\^.|[^"])*)"|(\S+)/g)]
+    // What the emulator says goes nowhere or into a file.
+    const prefix = '%ComSpec% /d /s /c "', suffix = / >(?:NUL 2>NUL|(?:"[^"]*"|\S+) 2>&1)"$/.exec(line);
+    if (!line.startsWith(prefix) || !suffix) throw new Error('invalid fake Android launcher command');
+    const words = [...line.slice(prefix.length, suffix.index).matchAll(/"((?:\^.|[^"])*)"|(\S+)/g)]
         .map(match => (match[1] ?? match[2]).replace(/\^(.)/g, '$1'));
     if (words.shift() !== path.join(${JSON.stringify(binDir)}, 'emulator')) throw new Error('foreign fake Android launcher');
     return androidSpawn(path.join(${JSON.stringify(binDir)}, 'emulator'), words, options);

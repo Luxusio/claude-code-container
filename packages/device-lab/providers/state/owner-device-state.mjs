@@ -1,5 +1,6 @@
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "fs";
+import { closeSync, constants as fsConstants, openSync, readSync } from "fs";
 import { createOwnerStateContent } from "../application/owner-state-content.mjs";
+import { sameOpenedFile, statOfOpened, statOfPath } from "../adapters/state/file-identity.mjs";
 
 export const OWNER_DEVICE_STATE_FILE_LIMIT_BYTES = 256 * 1024;
 export const OWNER_DEVICE_ID_PATTERN = /^(?!\.\.?$)[A-Za-z0-9._-]{1,128}$/;
@@ -14,14 +15,6 @@ export class OwnerDeviceStateError extends Error {
 
 function stateError(code, cause) {
     return new OwnerDeviceStateError(code, cause === undefined ? undefined : { cause });
-}
-
-function sameOpenedFile(opened, path) {
-    if (!opened.isFile() || !path.isFile() || path.isSymbolicLink()) return false;
-    if (opened.nlink !== 1 || path.nlink !== 1) return false;
-    if (opened.dev !== 0 && path.dev !== 0 && opened.dev !== path.dev) return false;
-    if (opened.ino !== 0 && path.ino !== 0 && opened.ino !== path.ino) return false;
-    return true;
 }
 
 function readBounded(descriptor, limitBytes) {
@@ -47,8 +40,8 @@ export function readOwnerDeviceStateFile(file, limitBytes = OWNER_DEVICE_STATE_F
     try {
         const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
         descriptor = openSync(file, fsConstants.O_RDONLY | noFollow | (fsConstants.O_NONBLOCK ?? 0));
-        const opened = fstatSync(descriptor);
-        const path = lstatSync(file);
+        const opened = statOfOpened(descriptor);
+        const path = statOfPath(file);
         if (!sameOpenedFile(opened, path)) throw stateError("owner-devices-state-invalid");
         if (opened.size > limitBytes) throw stateError("owner-devices-file-too-large");
         return ownerStateContent.read(() => readBounded(descriptor, limitBytes));

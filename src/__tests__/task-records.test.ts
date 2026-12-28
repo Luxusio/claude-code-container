@@ -30,6 +30,8 @@ async function server(folder = "/nowhere") {
     const starts: {requestId: string; prompt: {text: string}}[] = [];
     const sessions: Listed[] = [], services: FeatureContext["services"] = {}, events = createEvents(Date.now,e => { throw e; }), report = vi.fn();
     let readable = true;
+    /** What happens elsewhere while a new session starts. */
+    const meanwhile: {act?: () => Promise<unknown>} = {};
     const host = coordinator(() => () => {},20000,undefined,{tasks:{tools:(server,session) => services.tasks!.tools(server,project,session),
         briefing:(session,first) => services.tasks!.briefing(project,session,first)}});
     hosts.push(host);
@@ -40,13 +42,14 @@ async function server(folder = "/nowhere") {
         sessions:{list:async () => { if (!readable) throw new Error("no owner"); return {sessions}; },
             start:async (request: typeof starts[number]) => {
                 starts.push(request);
+                await meanwhile.act?.();
                 const id = "given-" + request.requestId;
                 if (!sessions.some(s => s.id === id)) sessions.push({id,state:"running"});
                 return {id};
             }}} as unknown as FeatureContext);
     const call = async <T>(name: string, input: object) => { const a = feature.actions![name]; return await a.run(a.input.parse(input) as never) as T; };
     const post = async (key: string, path: string, body: object) => (await fetch(url + path,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify(body)})).json();
-    return {host,sessions,starts,report,events,call,unreadable() { readable = false; },
+    return {host,sessions,starts,meanwhile,report,events,call,unreadable() { readable = false; },
         list:async () => (await call<{tasks: Row[]}>("taskList",{project})).tasks,
         async agent(provider: "claude" | "codex" = "claude", parent?: string) {
             const {id,key} = host.open(provider);
@@ -224,7 +227,8 @@ it("gives a task to the tool the user usually works with", async () => {
 it("offers a task that was opened again to a new session, once the earlier one has ended", () => {
     const at = (state: "todo" | "doing", session?: string) => ({shown:{state},session});
     expect([mayGive(at("todo"),false),mayGive(at("todo","s1"),false),mayGive(at("todo","s1"),true),mayGive(at("doing","s1"),false),
-        mayGive({shown:{state:"attention",why:"ended"},session:"s1"},false),mayGive({shown:{state:"attention",why:"blocked"},session:"s1"},false)]).toEqual([true,true,false,false,true,false]);
+        mayGive({shown:{state:"attention",why:"ended"},session:"s1"},false),mayGive({shown:{state:"attention",why:"blocked"},session:"s1"},false),
+        mayGive({shown:{state:"attention",why:"blocked"},session:"s1"},true)]).toEqual([true,true,false,false,true,true,false]);
 });
 
 it("gives a task to one session, however often it is pressed, and to another one after that has ended", async () => {
@@ -241,6 +245,20 @@ it("gives a task to one session, however often it is pressed, and to another one
     expect(new Set(s.starts.map(r => r.requestId)).size).toBe(1);
     s.sessions.length = 0;
     expect((await give(now.revision)).task.session).not.toBe(first.task.session);
+});
+
+it("keeps what the user or another session did with a task while its new session was starting", async () => {
+    const s = await server(), other = await s.agent();
+    for (const act of [(t: Row) => s.call("taskChange",{project,id:t.id,revision:t.revision,state:"done"}),
+        (t: Row) => other.use("task_update",{id:t.id,revision:t.revision,state:"doing"})]) {
+        const {task} = await s.call<{task: Row}>("taskAdd",{project,title:"정리",requestId:randomUUID()});
+        s.meanwhile.act = () => act(task);
+        await expect(s.call("taskGive",{project,id:task.id,revision:task.revision})).rejects.toMatchObject({code:"changed"});
+        delete s.meanwhile.act;
+        const now = (await s.list()).find(t => t.id === task.id)!;
+        expect(now.session?.startsWith("given-") ?? false).toBe(false);
+        expect(now.state).not.toBe("todo");
+    }
 });
 
 it("keeps the reason of a task that waits while something else of it changes", async () => {

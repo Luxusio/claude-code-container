@@ -1,6 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClipboardServer } from "../clipboard-server.js";
@@ -19,18 +22,18 @@ function png(width: number, height: number): Buffer {
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part("IHDR", head), part("IDAT", deflateSync(rows)), part("IEND", Buffer.alloc(0))]);
 }
 
-type Copied = "picture" | "png" | "beside text" | "files" | "text";
+type Copied = "picture" | "png" | "beside text" | "files" | "beside its icon" | "text";
 const windows = {
     platform: "windows" as const,
     copy: (what: Copied, values: string[]) => ["powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", Buffer.from([
         "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Windows.Forms, System.Drawing",
         `$values = @([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(values.join("\n")).toString("base64")}')).Split([char]10))`,
         "$data = New-Object System.Windows.Forms.DataObject",
-        { picture: "$data.SetImage([System.Drawing.Image]::FromFile($values[0]))",
+        ({ picture: "$data.SetImage([System.Drawing.Image]::FromFile($values[0]))",
           png: "$data.SetData('PNG', $false, [System.IO.MemoryStream]::new([System.IO.File]::ReadAllBytes($values[0])))",
           "beside text": "$data.SetImage([System.Drawing.Image]::FromFile($values[0])); $data.SetText('caption')",
           files: "$list = New-Object System.Collections.Specialized.StringCollection; $list.AddRange([string[]]$values); $data.SetFileDropList($list)",
-          text: "$data.SetText($values[0])" }[what],
+          text: "$data.SetText($values[0])" } as Partial<Record<Copied, string>>)[what] ?? "throw",
         "[System.Windows.Forms.Clipboard]::SetDataObject($data, $true, 20, 100)",
     ].join("\n"), "utf16le").toString("base64")]] as const,
 };
@@ -41,15 +44,31 @@ const mac = {
         ${{ picture: "board.writeObjects($([$.NSImage.alloc.initWithContentsOfFile(values[0])]))",
             png: `board.setDataForType(file(), "public.png")`,
             "beside text": `board.setDataForType(file(), "public.png"); board.setStringForType("caption", "public.utf8-plain-text")`,
-            // Finder names a file by its number.
-            files: "board.writeObjects($(values.map((path, i) => i ? $.NSURL.fileURLWithPath(path) : $.NSURL.fileURLWithPath(path).fileReferenceURL)))",
+            // Finder names a file by its number. An address that is written as an object is only handed over later, when this program has ended.
+            files: `board.writeObjects($(values.map((path, i) => { const item = $.NSPasteboardItem.alloc.init, url = $.NSURL.fileURLWithPath(path);
+                item.setStringForType((i ? url : url.fileReferenceURL).absoluteString, "public.file-url"); return item; })))`,
+            // The last value is the picture of the icon.
+            "beside its icon": `const item = $.NSPasteboardItem.alloc.init;
+                item.setStringForType($.NSURL.fileURLWithPath(values[0]).fileReferenceURL.absoluteString, "public.file-url");
+                item.setDataForType($.NSImage.alloc.initWithContentsOfFile(values[1]).TIFFRepresentation, "public.tiff");
+                board.writeObjects($([item]))`,
             text: `board.setStringForType(values[0], "public.utf8-plain-text")` }[what]}`]] as const,
 };
 
+/** What the server compiles for itself on a Mac, and reads the clipboard with from then on. */
+function installHelper() {
+    const source = fileURLToPath(new URL("../../scripts/clipboard-helper-darwin.m", import.meta.url));
+    const binary = join(homedir(), ".ccc", "run", "bin", `clipboard-helper-darwin-${createHash("sha256").update(readFileSync(source)).digest("hex").slice(0, 16)}`);
+    mkdirSync(dirname(binary), { recursive: true, mode: 0o700 });
+    execFileSync("cc", ["-framework", "AppKit", "-framework", "Foundation", "-O2", "-o", binary, source]);
+    chmodSync(binary, 0o700);
+    return binary;
+}
+
 // It changes the clipboard, so not on the computer of a developer.
-describe.runIf(process.env.CI && (process.platform === "win32" || process.platform === "darwin"))("the real clipboard", () => {
+describe.runIf(process.env.CI && (process.platform === "win32" || process.platform === "darwin")).each(process.platform === "darwin" ? ["programs of the system", "helper"] : ["PowerShell"])("the real clipboard, read with: %s", way => {
     const system = process.platform === "win32" ? windows : mac;
-    let folder = "", server: ReturnType<typeof createClipboardServer>, port = 0;
+    let folder = "", helper = "", server: ReturnType<typeof createClipboardServer>, port = 0;
     const file = (name: string, content: Buffer | string) => { const path = join(folder, name); writeFileSync(path, content); return path; };
     const ask = (what: string) => fetch(`http://127.0.0.1:${port}/clipboard/${what}`, { headers: { Authorization: "Bearer secret" } });
     const copy = async (what: Copied, ...values: string[]) => {
@@ -64,6 +83,7 @@ describe.runIf(process.env.CI && (process.platform === "win32" || process.platfo
     };
     beforeAll(async () => {
         folder = mkdtempSync(join(tmpdir(), "ccc clipboard 한글 "));
+        if (way === "helper") helper = installHelper();
         server = createClipboardServer("secret", system.platform);
         port = await server.start("127.0.0.1");
         await copy("text", "something");
@@ -73,6 +93,7 @@ describe.runIf(process.env.CI && (process.platform === "win32" || process.platfo
     afterAll(async () => {
         server.server.closeAllConnections();
         await new Promise(done => server.server.close(done));
+        if (helper) rmSync(helper);
         rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
     });
 
@@ -86,6 +107,13 @@ describe.runIf(process.env.CI && (process.platform === "win32" || process.platfo
         expect(await picture()).toBe("23x11");
         await copy("files", file("photo.webp", "RIFF....WEBP"));
         expect(await picture()).toBe("RIFF....WEBP");
+    }, 60_000);
+    it.runIf(process.platform === "darwin")("gives the picture of a copied file, not the icon that comes with it", async () => {
+        const icon = file("icon.png", png(32, 32));
+        await copy("beside its icon", file("picture.png", png(21, 14)), icon);
+        expect(await picture()).toBe("21x14");
+        await copy("beside its icon", file("note.txt", "no picture"), icon);
+        expect(await picture()).toBe(204);
     }, 60_000);
     it("gives the first picture of several copied files", async () => {
         await copy("files", file("note.txt", "no picture"), file("first.png", png(13, 7)), file("second.png", png(5, 3)));

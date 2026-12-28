@@ -46,6 +46,8 @@ export const common: Record<string,Words> = {
 };
 /** Who failed, by the start of the code. */
 export const titlesByCode: [start: string, title: string][] = [["offline","서버 연결이 끊겼습니다"]];
+/** Why a folder cannot be read, as short as a list needs it. */
+export const stateByCode: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음","folder-away":"드라이브 응답 없음"};
 export const steps: Record<string,Next | ((details: Record<string,unknown>) => Next | undefined)> = {};
 /** The same request would only fail again until something else has changed, or would do harm. */
 export const useless = new Set<string>();

@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { RepositoryError } from "../../repository/domain/index.js";
-import { clear, line, readLink, real, text, within } from "./files.js";
-import { notAllowed, type Setting } from "./settings.js";
+import { notAllowed } from "./allowed.js";
+import { clear, line, named, readLink, real, text, within } from "./files.js";
+import type { Setting } from "./settings.js";
 
 /** Folders of the shared Git directory that are not looked through to the end, and how far. Git writes the files below only under names
  *  of its own and never opens one that is there. Below 0 not even the folder itself counts: Git only reads what is in there, and many
@@ -62,10 +63,10 @@ export function askedLinks(strays: Stray[]) {
 const plain = (value: string) => value.trim().replace(/\\(.)|"/g,(_,sign: string | undefined) => sign === undefined ? "" : ({n:"\n",t:"\t",b:"\b"} as Record<string,string>)[sign] ?? sign);
 /** Whether this Git directory says itself that it belongs to the folder: Git writes that for a working copy and for a submodule. */
 function namesBack(path: string, directory: string) {
-    try { if (real(resolve(directory,line(join(directory,"gitdir")))) === join(path,".git")) return true; } catch { /* no working copy */ }
+    try { if (named(directory,line(join(directory,"gitdir")),path) === join(path,".git")) return true; } catch { /* no working copy */ }
     // With `extensions.worktreeConfig`, as for a sparse checkout, it is in the second file.
     return ["config","config.worktree"].some(name => {
-        try { return [...text(join(directory,name),1024 * 1024).matchAll(/^[ \t]*worktree[ \t]*=[ \t]*(.*)$/gm)].some(([,value]) => real(resolve(directory,plain(value))) === path); } catch { return false; }
+        try { return [...text(join(directory,name),1024 * 1024).matchAll(/^[ \t]*worktree[ \t]*=[ \t]*(.*)$/gm)].some(([,value]) => named(directory,plain(value),path) === path); } catch { return false; }
     });
 }
 /**

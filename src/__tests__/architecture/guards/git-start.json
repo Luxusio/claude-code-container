@@ -1,6 +1,8 @@
 {
+  "src/git/adapters/question.ts": {
+    "ask": 1
+  },
   "src/git/adapters/run.ts": {
-    "ask": 1,
     "change": 1
   },
   "src/git/presentation/feature.ts": {

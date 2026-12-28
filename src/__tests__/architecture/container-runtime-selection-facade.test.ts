@@ -161,9 +161,7 @@ describe("container runtime selection compatibility facade", () => {
     it.each([1, 127, null])("podman status %s falls back to docker only on exact zero success", status => {
         probe.mockReturnValueOnce(response(status));
         expect(runtime.runtimeCli()).toBe("docker");
-        expect(calls().slice(0, 3)).toEqual([
-            ["podman", versionArgs], ["docker", versionArgs], ["docker", versionArgs],
-        ]);
+        expect(calls()).toEqual([["podman", versionArgs], ["docker", versionArgs]]);
     });
 
     it("no available runtime fails after exactly the two ordered availability effects", () => {
