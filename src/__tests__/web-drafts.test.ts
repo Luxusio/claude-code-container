@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { createIntent, createStep } from "../../web/app/change.js";
 import { RequestError } from "../../web/app/contract.js";
-import { continued, createTexts } from "../../web/app/drafts.js";
+import { continued, createDrafts, createTexts } from "../../web/app/drafts.js";
 
 it("keeps a draft with its thing, and joins two when both turn out to be one thing", () => {
     const moved = vi.fn(), drafts = createTexts("a",moved);
@@ -17,6 +17,16 @@ it("keeps a draft with its thing, and joins two when both turn out to be one thi
     expect(drafts.written(id => id !== "d")).toBe(false);
     drafts.forget("d");
     expect(drafts.written()).toBe(false);
+    drafts.end();
+});
+it("gives everybody who holds a draft the joined one, whichever of the two they had", () => {
+    const drafts = createDrafts<{words: string[]}>({fresh:() => ({words:[]}),written:d => d.words.length > 0,join:(a,b) => ({words:[...a.words,...b.words]})});
+    const [first,second,third] = ["a","b","c"].map(id => { drafts.of(id).words.push(id); return drafts.hold(id); });
+    drafts.move("a","b");
+    drafts.move("b","c");
+    first().words.push("late");
+    expect([first(),second(),third()].every(d => d === drafts.of("c"))).toBe(true);
+    expect(drafts.of("c").words).toEqual(["a","b","c","late"]);
     drafts.end();
 });
 it("takes the drafts of every open panel along when another session goes on, and of no closed one", () => {
