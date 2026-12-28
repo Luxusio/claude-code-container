@@ -1,16 +1,36 @@
-import type { App, Send } from "../app/contract";
+import { limits } from "../../src/task/domain/index.js";
+import { RequestError, type App, type Send } from "../app/contract";
 import { failure } from "../app/failure";
 import { field, form, input, textarea } from "../ui";
 import type { TaskRow } from "./words";
 
 /** One step in each line. A line that stays the same is the same step. */
 export const lines = (text: string) => text.split("\n").map(line => line.trim()).filter(Boolean);
+/** The field itself says what is wrong. */
+const said = new Error("The field says it.");
+/** The steps of a task, for the dialogs that write them. */
+export function stepsField(control: HTMLTextAreaElement, hint: string) {
+    const shown = field("단계",control,{hint});
+    control.addEventListener("input",() => shown.error());
+    return {root:shown.root,
+        read() {
+            const all = lines(control.value), long = all.find(line => line.length > limits.title);
+            if (all.length > limits.steps) shown.error(`단계는 ${limits.steps}개까지 적을 수 있습니다. 지금은 ${all.length}개입니다.`);
+            else if (long) shown.error(`한 단계는 ${limits.title}자까지 적을 수 있습니다: ` + long.slice(0,40) + "…");
+            else return all;
+            control.focus();
+            throw said;
+        },
+        failed:(app: App, error: unknown, why?: string) => error === said ? undefined : failure(app,error,{why})};
+}
 
 /** What the user does with one task. `during` belongs to the reader that shows it. */
-export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Promise<R>): Promise<R>; refresh(): Promise<boolean>}) {
+export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Promise<R>): Promise<R>; refresh(): Promise<boolean>},
+    /** Whether this task is still what the user looks at. The page cannot tell, because the place of a task is not its project. */
+    shown: (t: TaskRow) => boolean = () => true) {
     const about = (t: TaskRow) => "작업 ‘" + t.title + "’", at = (t: TaskRow) => ({project:t.project,id:t.id,revision:t.revision});
     async function run(t: TaskRow, done: string, change: (send: Send) => Promise<unknown>) {
-        try { await app.change({about:about(t),of:{project:t.project},done:() => done,run:send => during(() => change(send))}); return true; }
+        try { await app.change({about:about(t),of:{project:t.project},shown:() => shown(t),done:() => done,run:send => during(() => change(send))}); return true; }
         catch (error) { app.failed(error,{check:refresh}); return false; }
     }
     return {
@@ -20,15 +40,35 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
             return await app.confirm({title:"작업을 삭제할까요?",text:"‘" + t.title + "’과 그 기록을 삭제합니다. 세션과 파일은 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})
                 && run(t,"삭제했습니다.",send => send("taskRemove",at(t)));
         },
-        async edit(t: TaskRow) {
-            const title = input({value:t.title,max:200}), steps = textarea({value:t.steps.map(s => s.title).join("\n"),rows:6});
+        async edit(first: TaskRow) {
+            let t = first, merged: string | undefined;
+            const title = input({value:t.title,max:limits.title}), steps = textarea({value:t.steps.map(s => s.title).join("\n"),rows:6}), shown = stepsField(steps,"한 줄에 하나씩 적습니다.");
             title.required = true;
-            await form({title:"작업 수정",action:"저장",body:[field("제목",title).root,field("단계",steps,{hint:"한 줄에 하나씩 적습니다."}).root],failed:error => failure(app,error),async submit() {
-                const left = [...t.steps], wanted = lines(steps.value).map(line => {
+            /** The agent reports while the user writes. What they wrote stays, and what is new since then comes to it. */
+            async function takeOver() {
+                const {task} = await app.request<{task?: TaskRow}>("taskRead",{project:t.project,id:t.id});
+                if (!task) throw new RequestError("not-found","이 작업은 그 사이 삭제되었습니다.",undefined,{kind:"state"});
+                const before = new Set(t.steps.map(s => s.title)), there = lines(steps.value), added = task.steps.map(s => s.title).filter(s => !before.has(s) && !there.includes(s));
+                if (title.value === t.title) title.value = task.title;
+                if (added.length) steps.value = [...there,...added].join("\n");
+                t = task;
+            }
+            await form({title:"작업 수정",action:"저장",body:[field("제목",title).root,shown.root],failed:error => shown.failed(app,error,merged),async submit() {
+                merged = undefined;
+                const left = [...t.steps], wanted = shown.read().map(line => {
                     const at = left.findIndex(s => s.title === line), same = at < 0 ? undefined : left.splice(at,1)[0];
                     return same ? {id:same.id,title:line,done:same.done} : {title:line};
                 });
-                await app.change({about:about(t),of:{project:t.project},done:() => "저장했습니다.",run:send => during(() => send("taskChange",{...at(t),title:title.value,steps:wanted}))});
+                try {
+                    // The dialog is in front, so it says what went wrong.
+                    await app.change({about:about(t),of:{project:t.project},shown:() => true,done:() => "저장했습니다.",run:send => during(() => send("taskChange",{...at(t),title:title.value,steps:wanted}))});
+                }
+                catch (error) {
+                    if (!(error instanceof RequestError) || error.code !== "changed") throw error;
+                    await takeOver();
+                    merged = "그 사이 작업이 바뀌어 새 내용을 합쳤습니다. 쓰던 글은 그대로입니다. 확인하고 다시 저장하세요.";
+                    throw error;
+                }
             }});
         },
     };

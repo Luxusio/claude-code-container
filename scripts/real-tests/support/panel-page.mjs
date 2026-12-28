@@ -12,6 +12,7 @@ import { createHost } from "./web/app/host";
 import { setPage } from "./web/app/page";
 import { panels } from "./web/app/panels";
 import { createTalk } from "./web/talk/view";
+import { homes } from "./web/home/homes";
 import { createProjectTalk } from "./web/threads/view";
 import { h } from "./web/ui/element";
 
@@ -39,7 +40,8 @@ const app = {request:send,say,failed:fail,confirm:async question => { said.push(
 const connection = {reachable:async () => true,online:() => true,onChange(listener) { connected.add(listener); return () => connected.delete(listener); },
     file:(project,name,blob,signal) => send("file",{project,name},signal)};
 let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};
-const store = {rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
+let shownHome = {elsewhere:[]};
+const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
     session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => "read",
     load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => undefined,on:() => () => undefined,options:() => state.options};
 setPage({app,store,connection,terminal:{client:"c"},newSession() {},open:panel => opened.push([panel]),failed:fail});
@@ -53,6 +55,8 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     fail(number,how) { const call = calls.find(c => c.number === number); call.open = false; call.failed(how); },
     tell(type,event = {}) { for (const {types,handle} of [...listeners]) if (types.some(t => t === type || t.endsWith("*") && type.startsWith(t.slice(0,-1)))) handle([{sequence:1,at:Date.now(),type,...event}],false); },
     async panel(id,scope) { host = createHost(panels.find(p => p.id === id),root,app,scope); host.setVisible(true); await host.ready; },
+    /** The menu of the page above the panel asks for this. */
+    edit:() => homes().edit(),
     scope:scope => host.setScope(scope), visible:on => host.setVisible(on), close:() => host.dispose(), dirty:() => (host ?? talk).dirty(),
     /** The conversation of a session is a part of the session screen and no panel. */
     talk() { talk = createTalk(app,{terminal() {},changed() {}}); root.append(talk.root); },
@@ -79,7 +83,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","scope","visible","close","dirty","talk","talkOf","threads"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","scope","visible","close","dirty","talk","talkOf","threads"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */

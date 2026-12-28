@@ -7,7 +7,7 @@ import { runtimes } from "../app/labels";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { input, textarea } from "../ui/atoms/input";
 import { h } from "../ui/element";
-import { draw as drawEntry, result, type Acts, type Around } from "./entry";
+import { draw as drawEntry, result, holdAsked, isAsked, type Acts, type Around } from "./entry";
 import { joined, missedText, statusText, type Conversation, type Entry, type Going, type Page } from "./model";
 
 const numbered = new RegExp(" · (?:" + Object.values(runtimes).join("|") + ") \\d+$");
@@ -82,12 +82,18 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     const acts: Acts = {
         open:({project,session}) => app.select({project,session}),
         again:entry => say(entry.id,entry.text),
-        answer:(question,answer) => act("답 보내기",send => send("assistantAnswer",{question,answer})),
-        decide:(offer,accept,text) => act("답 보내기",send => send("assistantOffer",{offer,accept,...(accept && text ? {text} : {})})),
+        answer:(question,answer) => act("답 보내기",async send => { await send("assistantAnswer",{question,answer}); answered(question,answer); }),
+        decide:(offer,accept,text) => act("답 보내기",async send => { await send("assistantOffer",{offer,accept,...(accept && text ? {text} : {})}); answered(offer,accept ? "yes" : "no"); }),
         automation:rule => { app.open("automation",{automation:rule}); },
         resume:() => act("계속하기",send => send("assistantResume")),
         terminal() { const session = reader.value()?.status.session; if (session) app.select(session); },
     };
+    /** Only the newest page is read again. What was found or loaded before it learns the answer here. */
+    function answered(id: string, answer: string) {
+        const told = (entries: Entry[]) => entries.map(e => e.id === id ? {...e,answer} as Entry : e);
+        known = told(known);
+        if (found) found = {...found,entries:told(found.entries)};
+    }
     async function act(about: string, run: (send: Send) => Promise<unknown>) {
         if (busy) return;
         busy = true;
@@ -164,8 +170,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const place = entry.kind === "work" || entry.kind === "report" ? entry : undefined, sent = sending.get(entry.id);
         // Which CLI it is and its number are of no use here.
         const name = place && (app.sessionName?.(place.project,place.session)?.replace(numbered,"") ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [e.text.split("\n")[0].slice(0,80)] : [])[0]);
-        // An offer keeps what is typed there while other entries come.
-        return {isLast:isLast && entry.kind !== "offer",busy:busy && entry.kind !== "user",...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
+        // What is typed in a question or an offer stays while other entries come.
+        return {isLast:isLast && !isAsked(entry),busy:busy && entry.kind !== "user" && !isAsked(entry),...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
     }
     /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
     function draw(toEnd = false) {
@@ -193,7 +199,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const put = (id: string, key: string, make: () => HTMLElement) => {
             if (cards.get(id)?.key !== key) cards.set(id,{key,element:make()});
             used.add(id);
-            wanted.push(cards.get(id)!.element);
+            const {element} = cards.get(id)!;
+            holdAsked(element,busy);
+            wanted.push(element);
         };
         const mark = (id: string, text: string) => put(id,text,() => h("div",{class:"talk-mark"},text));
         if (found) {
@@ -251,7 +259,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     }
     return {...reading.panel({
         setVisible(next) { visible = next; if (!next) came = undefined; },
-        dirty:() => !!field.value.trim() || [...sending.values()].some(s => s.failed !== undefined),
+        dirty:() => !!field.value.trim() || [...log.querySelectorAll<HTMLTextAreaElement>(".talk-other textarea")].some(t => !!t.value.trim()) || [...sending.values()].some(s => s.failed !== undefined),
         dispose() { clearTimeout(typed); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
     }),setAside};
 }

@@ -9,7 +9,8 @@ import { homes as shared, type Home } from "./homes";
 import { elsewhere } from "./order";
 import { readJobs } from "./work";
 
-interface Count { needs: number; doing: number }
+/** `needs`: the notices that wait for the user. */
+interface Count { needs: string[]; doing: number }
 
 /** The name of the home in the header. It leads to the others and says what waits there. */
 export function mountSwitch(app: App) {
@@ -28,21 +29,21 @@ export function mountSwitch(app: App) {
     const reader = reading.reader({of:() => homes.all().length > 1 ? homes.all().map(h => [h.id,h.doc.home]) : undefined,place:problem,waiting:"",every:30000,
         events:["inbox.changed","task.changed","session.*","automation.run"],
         async read(_all,signal) {
-            const [jobs,{notices}] = await Promise.all([readJobs(app,signal),app.request<{notices: {attention: boolean; project?: string}[]}>("inboxList",{},signal)]);
+            const [jobs,{notices}] = await Promise.all([readJobs(app,signal),app.request<{notices: {id: string; attention: boolean; project?: string}[]}>("inboxList",{},signal)]);
             const docs = homes.all().map(h => h.doc);
             return homes.all().map(home => {
                 const not = elsewhere(own(home),docs), here = (project?: string) => project === undefined || !not.includes(project);
-                return [home.id,{needs:notices.filter(n => n.attention && here(n.project)).length,doing:jobs.filter(j => here(j.project)).length}] as const;
+                return [home.id,{needs:notices.filter(n => n.attention && here(n.project)).map(n => n.id),doing:jobs.filter(j => here(j.project)).length}] as const;
             });
         },
         draw(found) { counts = new Map(found); draw(); }});
     const panel = reading.panel({});
 
     function draw() {
-        const home = homes.current(), needs = Math.max(0,...[...counts].filter(([id]) => id !== home?.id).map(([,c]) => c.needs));
+        const home = homes.current();
         setButton(name,{label:(home && !home.builtin && home.doc.title) || "홈"});
         // What belongs to every home is already here.
-        const mine = home ? counts.get(home.id)?.needs ?? 0 : 0, more = needs > mine;
+        const mine = new Set(home && counts.get(home.id)?.needs), more = [...counts.values()].some(c => c.needs.some(id => !mine.has(id)));
         others.hidden = !more;
         plus.hidden = !homes.additions();
         setButton(others,{label:"다른 홈에 확인 필요"});
@@ -51,7 +52,7 @@ export function mountSwitch(app: App) {
     function items(): MenuItem[] {
         const blocked = homes.locked() ? during : "";
         const all = homes.all(), chosen = homes.current();
-        const said = (id: string) => { const c = counts.get(id); return c ? [c.needs && `확인 필요 ${c.needs}개`,c.doing && `진행 중 ${c.doing}개`].filter(Boolean).join(" · ") || "진행 중인 일 없음" : undefined; };
+        const said = (id: string) => { const c = counts.get(id); return c ? [c.needs.length && `확인 필요 ${c.needs.length}개`,c.doing && `진행 중 ${c.doing}개`].filter(Boolean).join(" · ") || "진행 중인 일 없음" : undefined; };
         return [...all.map((home): MenuItem => ({label:home.doc.title ?? home.id,detail:said(home.id),checked:home === chosen,blocked:home === chosen ? "" : blocked,data:{home:home.id},run() { homes.use(home.id); app.open("home"); }})),
             {label:"새 홈",icon:"plus",apart:all.length > 0,blocked,data:{action:"new-home"},async run() {
                 try { await (await import("./setup")).newHome(app); } catch (error) { app.failed(error); }

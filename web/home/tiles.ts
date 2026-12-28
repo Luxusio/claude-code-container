@@ -42,6 +42,8 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     const tiles = new Map<string,Shown>();
     let applets: Applet[] = [];
     let catalog: Catalog | undefined, talking = false, visible = false, opened = "", draft: DashboardDocument | undefined, looked = "";
+    /** The user wants to arrange a page that is still being read. */
+    let asked = false;
     let assistant: ReturnType<typeof mountAssistant> | undefined;
     const talk = h("section",{class:"tiles-talk",data:{part:"assistant"}}), board = h("div",{class:"tiles-board"});
     const page = h("div",{class:"tiles"},problem,talk,board);
@@ -108,9 +110,14 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         }
         if (!applet) return root => { root.replaceChildren(h("div",{class:"tile-invite"},h("p",{},"삭제된 앱입니다."),button("위젯 빼기",take))); return {setVisible() {},dispose() { root.replaceChildren(); }}; };
         const {mountApplet} = await import("../applet/widget");
+        const cleared = (doc: DashboardDocument) => doc.widgets.filter(w => w.type === widgetType && appletOf(w) === applet.id)
+            .reduce((left,w) => withoutTile(left,tilesOf(left,partsOf(left),sizeOf),widgetTile(w.id)),doc);
         async function remove() {
             if (!await app.confirm({title:"앱을 삭제할까요?",text:"‘" + applet!.name + "’ 앱을 모든 홈에서 삭제합니다. 되돌릴 수 없습니다. 홈에서만 빼려면 홈 편집에서 빼세요.",action:"삭제",danger:true})) return;
-            try { await app.change({about:"앱 ‘" + applet!.name + "’",done:() => "삭제했습니다.",async run(send) { await send("appletRemove",{id:applet!.id}); await homes.save(send,without); }}); }
+            try { await app.change({about:"앱 ‘" + applet!.name + "’",done:() => "삭제했습니다.",async run(send) { 
+                await send("appletRemove",{id:applet!.id});
+                for (const home of homes.all()) if (shownApplets(home.doc).has(applet!.id)) await homes.save(send,cleared,home.id);
+            }}); }
             catch (error) { app.failed(error); }
             draw();
         }
@@ -178,7 +185,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         for (const [i,{id,size}] of list.entries()) {
             const entry = doc?.widgets.find(w => w.id === widgetOf(id)), kind = entry ? kindOf(entry) : partKinds[id];
             const key = entry ? JSON.stringify([homes.current()?.id,{...entry,rect:0},catalog!.widgets.find(w => w.id === entry.type),
-                typeof entry.automationId === "string" && catalog!.automations.find(a => a.id === entry.automationId),catalog!.projects,entry.type === widgetType && plain(applets.find(a => a.id === appletOf(entry)))]) : "";
+                typeof entry.automationId === "string" && catalog!.automations.find(a => a.id === entry.automationId),entry.type !== widgetType && catalog!.projects,entry.type === widgetType && plain(applets.find(a => a.id === appletOf(entry)))]) : "";
             let tile = tiles.get(id);
             if (tile && tile.key !== key) { remove(tile); tile = undefined; }
             if (!tile) tiles.set(id,tile = make(id,key,kind,entry ? widget(entry,catalog!) : parts[id],entry));
@@ -214,7 +221,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             if (issues?.available) issues.available = await issuesConnected(app,signal);
             return {catalog,applets,doc:own()};
         },
-        draw(now) { if (now) { ({catalog,applets} = now); draw(); } }});
+        draw(now) { if (now) { ({catalog,applets} = now); draw(); if (asked) void edit(); } }});
 
     /** Another tile. While the user arranges the page it waits with everything else for 완료. */
     async function put(change: (doc: DashboardDocument) => DashboardDocument, id: (doc: DashboardDocument) => string) {
@@ -259,7 +266,9 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         draw();
     });
     async function edit() {
-        if (draft || !catalog) return;
+        if (draft) return;
+        if (!catalog) { asked = true; return; }
+        asked = false;
         homes.lock(true);
         turn(false);
         talk.inert = true;

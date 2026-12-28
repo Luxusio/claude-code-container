@@ -47,27 +47,31 @@ function work(entry: Entry & {kind: "work" | "report"}, {name = "세션",project
     return h("div",{},row({title:name,tone,state:label,open,data:{report:entry.session},detail:[text,entry.text].filter(Boolean).join(" · "),...(entry.text ? {tip:entry.text} : {})}),
         !!entry.evidence?.length && details(`확인한 방법 ${entry.evidence.length}개`,[h("ul",{},...entry.evidence.map(e => h("li",{},e)))]));
 }
+/** What the user can write in stays while something else is sent, so its buttons are changed where they are. */
+const sends = {sends:""};
+export const isAsked = (entry: Entry) => (entry.kind === "question" || entry.kind === "offer") && entry.answer === undefined;
+export function holdAsked(card: HTMLElement, busy: boolean) { for (const b of card.querySelectorAll<HTMLButtonElement>("[data-sends]")) setButton(b,{busy}); }
 function question(entry: Entry & {kind: "question"}, {busy}: Around, acts: Acts) {
     if (entry.answer !== undefined) return h("div",{class:"ui-group talk-ask"},h("strong",{},entry.text),quiet("내 결정: " + entry.answer));
     const [first,...rest] = entry.choices, choose = (choice: string) => () => acts.answer(entry.id,choice);
     const field = textarea({rows:1,max:8192,label:"다른 답",placeholder:"답",oninput(value) { setButton(send,{blocked:value.trim() ? "" : "답을 먼저 입력하세요."}); }});
-    const send = button("답 보내기",() => acts.answer(entry.id,field.value.trim()),{busy,blocked:"답을 먼저 입력하세요."});
+    const send = button("답 보내기",() => acts.answer(entry.id,field.value.trim()),{busy,blocked:"답을 먼저 입력하세요.",data:sends});
     const free = h("div",{class:"talk-other",hidden:!!first},field,send);
     const other = button("다르게",() => { free.hidden = false; other.hidden = true; field.focus(); });
     return h("div",{class:"ui-group talk-ask",data:{question:entry.id}},h("strong",{},entry.text),
         // The agent names first what it recommends.
-        !!first && h("div",{class:"ui-actions"},button(first,choose(first),{kind:"main",busy}),...rest.map(c => button(c,choose(c),{busy})),other),free);
+        !!first && h("div",{class:"ui-actions"},button(first,choose(first),{kind:"main",busy,data:sends}),...rest.map(c => button(c,choose(c),{busy,data:sends})),other),free);
 }
 function offer(entry: Entry & {kind: "offer"}, {busy}: Around, acts: Acts) {
     const {id,text,before,answer} = entry, earlier = details(`지난 부탁 ${before.length}개`,[h("ul",{class:"talk-before"},...before.map(b => h("li",{},time(b.at)," ",b.text)))]);
     if (answer) return h("div",{class:"ui-group talk-ask"},h("strong",{},answer === "yes" ? "자동화로 만들기로 했습니다" : "자동화로 만들지 않기로 했습니다"),
         quiet(answer === "yes" ? text : "이 일은 다시 권하지 않습니다."));
     const wish = textarea({rows:2,max:500,label:"자동으로 할 일",value:text,oninput(value) { setButton(make,{blocked:value.trim() ? "" : "자동으로 할 일을 입력하세요."}); }});
-    const make = button("자동화로 만들기",() => acts.decide(id,true,wish.value.trim()),{kind:"main",busy}), shown = h("p",{class:"talk-wish"},text);
+    const make = button("자동화로 만들기",() => acts.decide(id,true,wish.value.trim()),{kind:"main",busy,data:sends}), shown = h("p",{class:"talk-wish"},text);
     wish.hidden = true;
     const edit = button("고치기",() => { wish.hidden = false; shown.hidden = edit.hidden = true; wish.focus(); });
     return h("div",{class:"ui-group talk-ask",data:{offer:id}},h("strong",{},`비슷한 일을 ${before.length}번 부탁하셨습니다. 자동화로 만들어 둘까요?`),shown,wish,
-        h("div",{class:"ui-actions"},make,edit,button("괜찮습니다",() => acts.decide(id,false),{busy})),quiet("만들면 바로 켜지고, 언제든 끌 수 있습니다."),earlier);
+        h("div",{class:"ui-actions"},make,edit,button("괜찮습니다",() => acts.decide(id,false),{busy,data:sends})),quiet("만들면 바로 켜지고, 언제든 끌 수 있습니다."),earlier);
 }
 function automation({rule,text}: Entry & {kind: "automation"}, {on}: Around, acts: Acts) {
     return row({title:text,data:{automation:rule},...(on === undefined ? {} : {open:() => acts.automation(rule),state:on ? "켜짐" : "꺼짐",tone:on ? "good" as const : "off" as const}),

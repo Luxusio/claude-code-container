@@ -3,7 +3,7 @@ import { RequestError, type App, type Change, type Send } from "./contract";
 import { markTold } from "./errors";
 
 /** Whether it may have been done although no answer says so. Asking again with the same id is safe then, and with another one it is not. */
-export const mayBeDone = (error: unknown) => !(error instanceof RequestError) || error.kind === "unsure" || error.uncertain || error.code === "aborted";
+export const mayBeDone = (error: unknown) => !(error instanceof RequestError) || error.kind === "unsure" || error.uncertain || error.code === "unconfirmed" || error.code === "aborted";
 /** The page could not reach the server, so this attempt says nothing about an earlier one. */
 const notSent = (error: unknown) => error instanceof RequestError && error.code === "offline";
 
