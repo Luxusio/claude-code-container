@@ -9,6 +9,7 @@ import { runtimeFacts, type TalkRuntime } from "../../agent/domain/index.js";
 import type { Provider } from "../../agent/domain/session.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { linkedCodexVariable, preparedContainerVariable } from "../../environment/domain/environment.js";
+import { askedVariable } from "../../terminal/domain/asked.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
@@ -159,7 +160,8 @@ export function agentCommand(request: AgentCommand): Command {
     const login = account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own;
     const joined: Record<string,string> = container === undefined ? {} : {[preparedContainerVariable]:container};
     const linked: Record<string,string> = provider === "codex" && mode === "pty" ? {[linkedCodexVariable]:codexLink(profile)} : {};
-    return fitting({...command,cwd,mode,env:{...login,...command.env,...joined,...linked}},true);
+    const asked: Record<string,string> = mode === "pipe" ? {[askedVariable]:"1"} : {};
+    return fitting({...command,cwd,mode,env:{...login,...command.env,...joined,...linked,...asked}},true);
 }
 
 interface AgentStartPorts {
