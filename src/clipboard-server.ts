@@ -1417,19 +1417,25 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                     rejectOpen(413);
                     return;
                 }
+                let waiting: string | undefined;
                 try {
                     const target = parseHostOpenUrl(await readClipboardUpload(req, MAX_HOST_OPEN_URL_BYTES));
                     if (!target) { rejectOpen(400); return; }
                     // The port has to be open before the browser can come back to it.
                     const signIn = await signIns.expect(target).catch(() => undefined);
                     if (signIn === "unreachable") { rejectOpen(409); return; }
+                    waiting = signIn?.id;
                     const opening = openHostUrl(target, plat);
                     if (!opening) { rejectOpen(501); return; }
                     if (!await opening) { rejectOpen(502); return; }
+                    if (res.destroyed) return;
                     res.writeHead(204, signIn ? { "X-CCC-Sign-In": signIn.id } : {});
                     res.end();
+                    waiting = undefined;
                 } catch (error) {
                     rejectOpen(error instanceof ClipboardUploadError ? error.status : 502);
+                } finally {
+                    if (waiting) signIns.end(waiting);
                 }
                 return;
             }

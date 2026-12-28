@@ -234,6 +234,38 @@ describe("a sign-in that comes back to a port of the container", () => {
         expect((await ask(path)).status).toBe(410);
     });
 
+    const isFree = (own: number) => new Promise<boolean>(done => { const link = connect(own, "127.0.0.1"); link.once("connect", () => { link.destroy(); done(false); }).once("error", () => done(true)); });
+    const signIn = (own: number) => JSON.stringify({url: `https://login.invalid/a?redirect_uri=${encodeURIComponent(`http://localhost:${own}/callback`)}`});
+    const child = () => Object.assign(new EventEmitter(), {unref: vi.fn(), kill: vi.fn(), stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough()});
+
+    it.each([["unsupported", 501], ["darwin", 502]] as const)("keeps no port when the browser cannot be opened (%s)", async (platform, status) => {
+        await start(platform); const own = await freePort();
+        native.spawn.mockImplementation(() => { const opener = child(); queueMicrotask(() => {opener.emit("spawn"); opener.emit("exit", 1); opener.emit("close", 1);}); return opener; });
+        expect(await ask("/host/open-url", "POST", signIn(own))).toMatchObject({status, id: undefined});
+        expect(await isFree(own)).toBe(true);
+    });
+
+    it("keeps no port for one who went away before the browser was open", async () => {
+        await start(); const own = await freePort(), opener = child(), body = signIn(own);
+        native.spawn.mockReturnValue(opener);
+        const gone = request({hostname: "127.0.0.1", port, path: "/host/open-url", method: "POST", headers: {Authorization: `Bearer ${token}`, "Content-Type": "application/json"}});
+        gone.once("error", () => {}); gone.end(body);
+        await vi.waitFor(() => expect(native.spawn).toHaveBeenCalled());
+        expect(await isFree(own)).toBe(false);
+        gone.destroy(); await new Promise(done => setTimeout(done, 100));
+        opener.emit("spawn"); opener.emit("exit", 0); opener.emit("close", 0);
+        await vi.waitFor(async () => expect(await isFree(own)).toBe(true));
+    });
+
+    it("says so when too many sign-ins wait already", async () => {
+        await start();
+        const ports = await Promise.all(Array.from({length: 5}, freePort));
+        for (const own of ports.slice(0, 4)) expect((await ask("/host/open-url", "POST", signIn(own))).status).toBe(204);
+        native.spawn.mockClear();
+        expect((await ask("/host/open-url", "POST", signIn(ports[4]))).status).toBe(409);
+        expect(native.spawn).not.toHaveBeenCalled();
+    });
+
     it("gives no ID for a page that does not come back here", async () => {
         await start();
         expect(await ask("/host/open-url", "POST", JSON.stringify({url: literalUrl}))).toMatchObject({status: 204, id: undefined});
