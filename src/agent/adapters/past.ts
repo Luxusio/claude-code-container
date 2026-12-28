@@ -10,6 +10,11 @@ export type { PastConversation } from "./past-files.js";
 
 /** Claude takes up to 100 pictures with a prompt. One line this long is enough for several. */
 const longestPrompt = 64 * 1024 * 1024;
+/** From the model: a command gave it work then, unlike `/login`. What the CLI answers by itself carries another name. */
+function isAnswer(line: Record<string,unknown>) {
+    const model = object.safeParse(line.message).data?.model;
+    return line.type === "assistant" && !line.isSidechain && typeof model === "string" && model !== "<synthetic>";
+}
 async function claudeHead(place: Place, path: string): Promise<Head> {
     let length = 4 * chunk, text = await beginning(place,path,length), all = lines(text);
     const promptsOf = () => all.filter(l => l.type === "user" && !l.isMeta && !l.isSidechain).map(l => object.safeParse(l.message).data?.content);
@@ -19,7 +24,7 @@ async function claudeHead(place: Place, path: string): Promise<Head> {
     const cwd = all.find(l => typeof l.cwd === "string")?.cwd as string | undefined;
     // `claude -p` works for a program, not for the user.
     if (all.some(l => l.entrypoint === "sdk-cli")) return {settled:true};
-    if (cwd === undefined || prompts.every(isCommand)) return {settled:false};
+    if (cwd === undefined || prompts.every(isCommand) && !(prompts.length && all.some(isAnswer))) return {settled:false};
     // An app can put what was said before into the conversation as its own words.
     const title = firstName([...prompts,...all.filter(l => l.type === "user" && l.isMeta).flatMap(l => quoted(object.safeParse(l.message).data?.content))]);
     return {found:{cwd,id:basename(path,".jsonl"),title},settled:title !== undefined};
@@ -96,7 +101,7 @@ async function codexCopies(place: Place, folder: string) {
     try {
         const found = copies.parse(JSON.parse(await whole(place,path)));
         return new Map(found.records.flatMap(({source_path:from,imported_thread_id:id}) => {
-            const original = /([^\\/]+)\.jsonl$/.exec(from)?.[1];
+            const original = /(?<![^\\/])([^\\/]+)\.jsonl$/.exec(from)?.[1];
             return original === undefined ? [] : [[id,original] as const];
         }));
     } catch { return new Map<string,string>(); } // it copied none

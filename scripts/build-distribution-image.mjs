@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,7 +23,9 @@ export function buildDistributionImage(args) {
     }
     let result;
     try {
-        result = spawnSync(runtime, ["build", "-t", "ccc", "-f", recipePath, payloadRoot], {
+        // Without the version of its CCC the image would count as one of a developer, and no update would ever replace it.
+        const { version } = JSON.parse(readFileSync(join(payloadRoot, "package.json"), "utf8"));
+        result = spawnSync(runtime, ["build", "-t", "ccc", "--label", `cli.version=${version}`, "-f", recipePath, payloadRoot], {
             cwd: payloadRoot, stdio: "inherit", shell: false,
             timeout: DISTRIBUTION_IMAGE_BUILD_TIMEOUT_MS,
         });

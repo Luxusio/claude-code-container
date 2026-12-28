@@ -71,3 +71,36 @@ it("keeps the size of the page that was chosen in a menu when it is loaded again
     items.find(i => i.accelerator === "Cmd+0")!.click!();
     expect(page.getZoomLevel()).toBe(0);
 });
+it("keeps the top row free of the buttons of macOS in every size of the page",async () => {
+    on("darwin");
+    const {window:w,page} = window(), styles = new Map<string,string>(), places: {x: number; y: number}[] = [];
+    let last = 0;
+    Object.assign(page,{insertCSS:async (css: string) => { styles.set(String(++last),css); return String(last); },removeInsertedCSS:async (key: string) => { styles.delete(key); }});
+    Object.assign(w,{setWindowButtonPosition:(place: {x: number; y: number}) => { places.push(place); }});
+    const [{shownPage},{joinTitleBar}] = await Promise.all([load("page"),load("chrome")]), bar = joinTitleBar(w,shownPage(page));
+    /** Of the header without a side bar, in points of the screen. */
+    const room = () => [...styles.values()].flatMap(css => [...css.matchAll(/compact>main>header\{padding-left:([\d.]+)px/g)]).map(m => Math.round(Number(m[1]) * page.getZoomFactor()));
+    page.emit("did-navigate",{},"http://127.0.0.1/");
+    expect(room()).toEqual([86]);
+    for (const level of [-3,5,0]) {
+        page.setZoomLevel(level);
+        bar.zoomed();
+        await new Promise(done => setTimeout(done));
+        expect(room()).toEqual([86]);
+        // The buttons are 14 high, the row 45.
+        const {y} = places.at(-1)!;
+        expect(y > 0 && y + 14 < 45 * page.getZoomFactor()).toBe(true);
+    }
+    expect(places.at(-1)).toEqual({x:18,y:17});
+});
+it("brings the window back each time the page asks for it, as with a click on a notice",async () => {
+    const {window:w,page} = window(), show = vi.fn(), {shownPage,followFocus} = await load("page"), place: {focus(): void} = {focus() { /* Chromium leaves a minimized window where it is */ }};
+    Object.assign(page,{executeJavaScript:(script: string) => new Function("window","return " + script)(place) as Promise<unknown>});
+    followFocus(w.webContents,shownPage(page),show);
+    page.emit("did-navigate",{},"http://127.0.0.1/");
+    for (const times of [1,2]) {
+        place.focus();
+        await new Promise(done => setTimeout(done));
+        expect(show).toHaveBeenCalledTimes(times);
+    }
+});

@@ -3,7 +3,7 @@ import { closeSync, fstatSync, openSync, readFileSync, renameSync, rmSync, write
 import { basename, dirname, join, posix, win32 } from "node:path";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, capturePathIdentity,
-    type DirectoryIdentity, type FileIdentity, observedRealpath,
+    type DirectoryIdentity, type FileIdentity, hasSpellings, observedRealpath,
 } from "./file-identity.js";
 import { assertStableGitLinkSnapshot, isValidWorktree, stableGitLinkSnapshot } from "./git-links.js";
 
@@ -63,8 +63,8 @@ export function normalizeWorktreeGitLink(
     validatedContent?: string,
 ): { portableGitDirectory: string; publication: WorktreeMetadataPublication } {
     const portableGitDirectory = portableWorktreeGitDirectory(
-        process.platform === "win32" ? observedRealpath(dirname(gitFile)) : dirname(gitFile),
-        process.platform === "win32" ? observedRealpath(resolvedGitDirectory) : resolvedGitDirectory,
+        hasSpellings ? observedRealpath(dirname(gitFile)) : dirname(gitFile),
+        hasSpellings ? observedRealpath(resolvedGitDirectory) : resolvedGitDirectory,
     );
     const expectedContent = `gitdir: ${portableGitDirectory}\n`;
     const publication = normalizeWorktreeMetadataFile(

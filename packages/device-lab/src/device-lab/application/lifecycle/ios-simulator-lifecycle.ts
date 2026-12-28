@@ -1,5 +1,5 @@
 import {reached, simulatorMachineState} from "../../../../providers/domain/lifecycle/machine-state.mjs";
-import {brokerIosBootTimeoutMs, brokerIosRecord, brokerIosCommandSucceeded, brokerIosCreateCommand} from "../../domain/lifecycle/ios-simulator-lifecycle.js";
+import {brokerIosBootTimeoutMs, brokerIosRecord, brokerIosCommandSucceeded, brokerIosCreateCommand, brokerIosField} from "../../domain/lifecycle/ios-simulator-lifecycle.js";
 import type {BrokerIosLifecycleRequest, BrokerIosLifecycleInput, BrokerIosLifecycleResponse, BrokerIosProviderResult, BrokerIosPlannedCommand, BrokerIosRollback, BrokerIosShutdownSettlement, BrokerIosShutdownState } from "../../domain/lifecycle/ios-simulator-lifecycle.js";
 import type {BrokerIosSimulatorLifecyclePorts} from "../../ports/lifecycle/ios-simulator-lifecycle.js";
 
@@ -142,5 +142,15 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
         const device = success ? publication?.device : shutdown ? expected : plan?.device;
         return {kind: publication && !publication.matched ? "state-conflict" : success ? "completed" : "operation-failed", plan, device, execution, success, publication, ...(simulatorBoot ? {simulatorBoot} : {}), ...(retryExecution ? {retryExecution} : {}), ...(auxiliary ? {auxiliary: auxiliary.result} : {}), ...(shutdown ? {shutdown, mutatesHost: true, recoveryRequired: !shutdown.ok} : {}) };
     }
-    return {create, start: existing, stop: existing, delete: existing, createRecord, planCreate, planExisting};
+    /** Dropping the record of a running simulator would leave nobody to turn it off. */
+    async function remove(input: BrokerIosLifecycleInput<Effect>): Promise<BrokerIosLifecycleResponse<Effect>> {
+        const {ownerId,parsed,plan,expectedDevice} = input;
+        const found = brokerIosField(expectedDevice,"status") === "stopped" ? null : await ports.verifyOwnedTarget(ownerId,expectedDevice);
+        if (!found?.ok || !found.state || found.state === "Shutdown") return existing(input);
+        if (!parsed.force) return parsed.deleteSimulator === true ? existing(input) : {kind: "refused", error: "ios-simulator-active", missing: ["stopped simulator, or force"], plan: plan || null};
+        const stopping = {...parsed, command: "device_stop"};
+        const stopped = await existing({...input, parsed: stopping, plan: {...plan, providerCommand: ports.prepareExisting({parsed: stopping, target: found.target})}});
+        return stopped.kind === "completed" ? existing({...input, expectedDevice: structuredClone(stopped.device)}) : stopped;
+    }
+    return {create, start: existing, stop: existing, delete: remove, createRecord, planCreate, planExisting};
 }

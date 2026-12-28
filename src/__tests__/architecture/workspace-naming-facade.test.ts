@@ -10,6 +10,8 @@ import { gitArguments } from "../helpers/git-arguments.js";
 const root = path.resolve("/ccc-workspace-naming-fixture");
 const workspace = path.join(root, "a--b--c");
 const sources = [path.join(root, "a"), path.join(root, "a--b")];
+/** Without one, the workspace would be an empty folder, which has nothing to repair. */
+const file = path.join(workspace, "notes.txt");
 const missing = () => Object.assign(new Error("fixture missing"), { code: "ENOENT" });
 function capture(operation: () => unknown): unknown { try { return operation(); } catch (error) { return error; } }
 
@@ -28,6 +30,7 @@ function fixture() {
         if (selected === workspace || sources.includes(selected) || sources.some(source => selected === path.join(source, ".git"))) {
             return { isDirectory: () => true, isFile: () => false, isSymbolicLink: () => false, dev: 1n, ino: 2n };
         }
+        if (selected === file) return { isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false };
         throw missing();
     });
     native.readdir.mockImplementation((selected: string) => {
@@ -35,7 +38,7 @@ function fixture() {
         const count = (scans.get(selected) ?? 0) + 1; scans.set(selected, count);
         events.push(`scan:${path.basename(selected)}:${count}`);
         if (selected === state.failSource && count === state.failScan) throw state.failure;
-        return [];
+        return selected === workspace ? [path.basename(file)] : [];
     });
     native.spawn.mockImplementation((command: string, given: string[], options: { cwd: string }) => {
         const args = gitArguments(given);

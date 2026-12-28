@@ -69,14 +69,14 @@ export const lines = (text: string) => text.split("\n").map(parsed).filter(line 
 
 const content = z.union([z.string(),z.array(z.object({text:z.string().optional()}))]);
 /** What a person wrote in a chat that Claude answers from. The message that the CLI gets wraps it, and quotes of others stand beside it. */
-const wrapped = /<message\b[^>]*\sfrom="human"[^>]*>([\s\S]*?)<\/message>|<cited\b[^>]*\sauthor="user"[^>]*>([\s\S]*?)<\/cited>/g;
+const wrapped = /<(message|cited)\b([^<>]*)>/g, byUser: Record<string,RegExp> = {message:/\sfrom="human"/,cited:/\sauthor="user"/};
 const marks: Record<string,string> = {lt:"<",gt:">",quot:'"',amp:"&"};
 const plain = (text: string) => text.replace(/&(lt|gt|quot|amp);/g,(_,name: string) => marks[name]);
 /** Codex lists attached files above the words of the user. */
-const request = /^\s*# [\s\S]*?^## My request for Codex:\s*$/m;
+const request = /^## My request for Codex:[ \t\r]*$/m;
 /** The parts of a prompt that can be words of the user, the likeliest first. */
 function words(text: string): string[] {
-    if (/^\s*#/.test(text)) { const found = request.exec(text); return found ? [text.slice(found.index + found[0].length)] : []; }
+    if (/^\s*#/.test(text)) { const found = /^\s*# /.test(text) ? request.exec(text) : undefined; return found ? [text.slice(found.index + found[0].length)] : []; }
     if (!/^\s*</.test(text)) return [text];
     const said = quoted(text);
     // What an app adds stands in whole tags above the prompt.
@@ -85,7 +85,20 @@ function words(text: string): string[] {
     return /^\s*</.test(rest) ? said : [...said,rest];
 }
 /** The quoted words of the user in something that no user sent. */
-export const quoted = (value: unknown) => typeof value === "string" ? [...value.matchAll(wrapped)].map(([,message,cited]) => plain(message ?? cited)) : [];
+export function quoted(value: unknown) {
+    const found: string[] = [], unended = new Set<string>();
+    if (typeof value !== "string") return found;
+    let at = 0;
+    for (const {0:tag,1:name,2:attributes,index} of value.matchAll(wrapped)) {
+        if (index < at || unended.has(name) || !byUser[name].test(attributes)) continue;
+        const from = index + tag.length, close = `</${name}>`, to = value.indexOf(close,from);
+        // The rest of a text that was cut is not looked through again for each tag in it.
+        if (to < 0) { unended.add(name); continue; }
+        found.push(plain(value.slice(from,to)));
+        at = to + close.length;
+    }
+    return found;
+}
 /** The user only gave commands to the CLI itself, such as `/login`. */
 export const isCommand = (value: unknown) => typeof value === "string" && /^\s*<(?:command-|local-command-)/.test(value);
 /** The first line of a prompt that can be a name. What a CLI adds by itself begins with a tag or a heading. */

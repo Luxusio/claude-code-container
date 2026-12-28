@@ -268,6 +268,7 @@ export function renderBrokerMacosBoot(boot: BrokerMacosBoot, command: ProviderCo
 }
 function androidBootFailure(boot: Extract<BrokerAndroidBoot<NativeBrokerExecutionReceipt>, { ok: false }>): ProviderCommandResult {
     if (boot.reason === "probe-unavailable") return renderBrokerLifecycleObservation(boot.error);
+    if (boot.reason === "process-exited") return { mode: "detached", provider: "emulator", status: null, error: boot.error };
     const last: Partial<ProviderCommandResult> = boot.last ? renderBrokerLifecycleObservation(boot.last) : {};
     return { ...last, mode: "exec", provider: "adb", status: last.status ?? null, signal: last.signal,
         stdout: last.stdout, stderr: last.stderr, error: `Timed out waiting for Android emulator ${boot.serial} to boot` };

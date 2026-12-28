@@ -1,21 +1,33 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
+import { cccHome } from "../../home-layout.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { LoginItem } from "../ports/system.js";
 import { lessMemory, nodeProgram, serverProcess } from "./installation.js";
 
+/** Where Docker or Podman is, and which of them the user chose. */
+const ofContainers = ["CCC_RUNTIME","CCC_RUNTIME_SOCKET","CCC_DOCKER_SOCKET","DOCKER_CONTEXT","DOCKER_HOST","DOCKER_CONFIG","DOCKER_TLS","DOCKER_TLS_VERIFY","DOCKER_CERT_PATH",
+    "DOCKER_API_VERSION","CONTAINER_HOST","CONTAINER_CONNECTION","CONTAINER_SSHKEY"];
+/** Where the CLIs keep their conversations and settings. */
+const ofTools = ["CLAUDE_CONFIG_DIR","CODEX_HOME","GEMINI_CLI_HOME","OPENCODE_DB","XDG_CONFIG_HOME","XDG_DATA_HOME"];
+const copied = ["PATH","LANG",...ofContainers,...ofTools];
+/** A session of CCC gives its programs the folder of its account. A server that was started in there must not keep that one for ever. */
+const isOwn = (path: string) => { const way = relative(cccHome(),path); return way === "" || !way.startsWith("..") && !isAbsolute(way); };
 const label = "claude-code-container.server";
 const program = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/;
 const unescape = (text: string) => text.replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&");
 const escape = (text: string) => text.replace(/[&<>]/g,c => ({"&":"&amp;","<":"&lt;",">":"&gt;"})[c]!);
 
+/** launchd adds to it whatever a server says that it started. */
+export const loginLog = () => join(featureDirectory("system"),"login.log");
+
 function launchAgent(entry: string, environment: NodeJS.ProcessEnv) {
     const text = (value: string) => "<string>" + escape(value) + "</string>";
     // launchd offers only the system programs. Without the user's PATH no installed CLI would be found.
-    // Nothing else is copied, because the environment may hold keys.
-    const kept = Object.entries({PATH:environment.PATH,LANG:environment.LANG}).filter((e): e is [string,string] => !!e[1]);
+    // Nothing else is copied than what names a place, because the environment may hold keys.
+    const kept = copied.flatMap(name => { const value = environment[name]; return value && !(ofTools.includes(name) && isOwn(value)) ? [[name,value] as const] : []; });
     return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -24,7 +36,7 @@ function launchAgent(entry: string, environment: NodeJS.ProcessEnv) {
 <key>EnvironmentVariables</key><dict>${kept.map(([key,value]) => "<key>" + key + "</key>" + text(value)).join("")}</dict>
 <key>WorkingDirectory</key>${text(homedir())}
 <key>RunAtLoad</key><true/>
-<key>StandardErrorPath</key>${text(join(featureDirectory("system"),"login.log"))}
+<key>StandardErrorPath</key>${text(loginLog())}
 </dict></plist>
 `;
 }

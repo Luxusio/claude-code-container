@@ -41,22 +41,25 @@ export function createContainerToolInstallation<ProbeHandle, Evidence>(ports: Co
         if (wrapper.kind === "failed") return ports.fail({ kind: "npm-wrapper-failed", reason: wrapper.reason }, wrapper.evidence);
         if (wrapper.kind === "present") return;
         let cached = ports.probeNpmCache(target, tool);
-        if (cached.kind === "broken") {
-            // The volume belongs to every container: left as it is, no project could use the tool any more.
-            ports.report({ kind: "npm-repairing", command: tool.cmd, reason: cached.reason });
-            requireMutation(ports.installNpm(target, tool, "repair"), "npm-install", tool.cmd);
+        // A slow first start is no reason to refuse a tool that has its launcher or was just installed. The next session looks again.
+        const patient = wrapper.kind === "unchecked" || cached.kind === "missing";
+        if (cached.kind === "broken" || cached.kind === "missing") {
+            if (cached.kind === "broken") {
+                // The volume belongs to every container: left as it is, no project could use the tool any more.
+                ports.report({ kind: "npm-repairing", command: tool.cmd, reason: cached.reason });
+            } else {
+                ports.report({ kind: "npm-installing", command: tool.cmd });
+                requireMutation(ports.installNpmRuntime(target), "npm-runtime", tool.cmd);
+            }
+            requireMutation(ports.installNpm(target, tool, "install"), "npm-install", tool.cmd);
             cached = ports.probeNpmCache(target, tool);
             if (cached.kind === "broken") return ports.fail({ kind: "npm-still-broken", command: tool.cmd, detail: cached.reason }, cached.evidence);
+            if (cached.kind === "missing") return ports.fail({ kind: "npm-still-broken", command: tool.cmd, detail: "" });
         }
-        if (cached.kind === "failed") {
+        if (cached.kind === "failed" && !patient) {
             return ports.fail({ kind: "mutation-failed", mutation: "npm-cache", reason: cached.reason, command: tool.cmd }, cached.evidence);
         }
         if (cached.kind === "invalid") return ports.fail({ kind: "npm-cache-invalid", command: tool.cmd });
-        if (cached.kind === "missing") {
-            ports.report({ kind: "npm-installing", command: tool.cmd });
-            requireMutation(ports.installNpmRuntime(target), "npm-runtime", tool.cmd);
-            requireMutation(ports.installNpm(target, tool, "install"), "npm-install", tool.cmd);
-        }
         requireMutation(ports.writeNpmWrapper(target, tool), "npm-wrapper", tool.cmd);
     }
 

@@ -2,7 +2,7 @@ import { blockedReasons } from "../../account/domain/index.js";
 import { callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
 import { allSteps, scope, type StepDefinition } from "../domain/rule.js";
-import { admissible, asks, causes, failureOf, isAfter, isUntouched, next, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
+import { admissible, asks, causes, failureOf, isAfter, isUntouched, next, reasons, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
 import { holds, resolve } from "../domain/template.js";
 import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/engine.js";
 import { accepted, completed } from "./input.js";
@@ -29,7 +29,15 @@ const output = (value: unknown): Json => {
     return JSON.parse(text) as Json;
 };
 /** A plugin may give back anything. Undefined: it says nothing about what happened. */
-const outcome = (value: unknown): StepOutcome | undefined => isObject(value) && (!("wait" in value) || isObject(value.wait)) ? value as unknown as StepOutcome : undefined;
+const outcome = (value: unknown): StepOutcome | undefined => isObject(value) && (!("wait" in value) || isWait(value.wait)) ? value as unknown as StepOutcome : undefined;
+/** Whether something can end this wait: a time, an event or an answer that the user can give. */
+function isWait(value: unknown) {
+    if (!isObject(value)) return false;
+    const {reason,choices,fixed,until} = value, offered = Array.isArray(choices) ? choices : [];
+    if (!reasons.some(r => r === reason) || until !== undefined && !Number.isFinite(until)) return false;
+    if (choices !== undefined && (!Array.isArray(choices) || !offered.every(c => isObject(c) && typeof c.id === "string" && c.id))) return false;
+    return offered.length > 0 || reason !== "approval" && reason !== "unconfirmed" && !(reason === "answer" && fixed);
+}
 /** Something was written already. Failing or looking it up again would not make its result smaller. */
 function written(value: unknown): {output: Json; note?: string} {
     try { return {output:output(value)}; } catch { /* keep the small parts, such as IDs and addresses */ }
@@ -103,7 +111,7 @@ export function createEngine(ports: EnginePorts) {
         const missed = looks && count > 0 && (count > heard.length || heard.slice(-count).some(concerns => concerns(awaited)));
         const inRow = missed ? (hurried.get(key) ?? 0) + 1 : 0;
         if (missed) hurried.set(key,inRow); else hurried.delete(key);
-        const usual = given.until ?? (looks ? ports.now() + lookAgain : undefined);
+        const usual = given.until ?? (asks({...given,id:""}) ? undefined : ports.now() + lookAgain);
         // The first time it looks again at once. A step may cause such events itself, so it then looks less and less often, but no event is lost.
         const until = inRow > 1 ? Math.min(usual ?? Infinity,ports.now() + Math.min(lookAgain,hurryAgain * 2 ** (inRow - 2))) : usual;
         const changedNothing = Object.values(before.activities).every(a => a.path === path || a.state === "skipped" || isControl(a.operation) || a.operation === "code"

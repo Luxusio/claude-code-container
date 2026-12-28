@@ -83,6 +83,14 @@ describe("the work in a workspace",() => {
         writeFileSync(join(path,".env"),"mine\n");
         expect(await workInWorkspace(source,path,localSessionsIn)).toEqual([expect.stringMatching(/^workspace: It contains ignored files \(.*\.env/)]);
     });
+    it("is named completely, not only the first of it",async () => {
+        const source = repository("source"), path = workspace(source,"work");
+        writeFileSync(join(path,".gitignore"),".env\n"); writeFileSync(join(path,".env"),"mine\n");
+        git(path,"checkout","-q","--detach"); git(path,"commit","-q","--allow-empty","-m","only here"); git(path,"worktree","lock",path);
+        const found = await workInWorkspace(source,path,localSessionsIn);
+        for (const part of ["locked","not committed","exist nowhere else",".env"]) expect(found.filter(text => text.includes(part)),part).toHaveLength(1);
+        expect(found).toHaveLength(4);
+    });
     it("looks at each repository of a workspace once, whether or not a repository is around them",async () => {
         for (const kind of ["around","folder"]) {
             const source = kind === "around" ? repository(kind) : at(kind);

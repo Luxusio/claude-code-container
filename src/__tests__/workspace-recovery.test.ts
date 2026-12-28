@@ -188,3 +188,20 @@ it.each([["the note of Git",{}],["the checkout",{HEAD:"0".repeat(40)}],["the hea
         }
     }
 });
+
+it("keeps an edit that was made after a kill, unless the user had agreed to lose it", async () => {
+    for (const force of [false,true]) {
+        const [folder] = await killedAt("remove",/ worktree remove /,async name => {
+            const source = await opened(name);
+            // Git refuses, so the kill finds the folder whole.
+            git(source,"worktree","lock",source + "--feature");
+            return [source,"feature",force];
+        });
+        const moved = join(dirname(folder),strays(folder)[0],"work--feature");
+        git(folder,"worktree","unlock",moved);
+        writeFileSync(join(moved,"a.txt"),"mine\n");
+        await inside(folder + "--feature");
+        expect(existsSync(folder + "--feature") && readFileSync(join(folder + "--feature","a.txt"),"utf8")).toBe(!force && "mine\n");
+        expect(notes()).toEqual([]);
+    }
+});

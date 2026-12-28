@@ -5,6 +5,7 @@ import { restoreIsolatedNetwork } from "../adapters/isolated-network.js";
 import { PROGRESS_STDIO } from "../../progress-output.js";
 import { rescueWork } from "../../credentials/adapters/kept-work.js";
 import type { ContainerExistingLifecyclePorts } from "../ports/container-existing-lifecycle.js";
+import { CccError } from "../../failure/domain/index.js";
 
 type NativeLifecyclePorts = "start" | "stop" | "remove" | "reportContractMismatch"
     | "reportContractMatch" | "reportRestart" | "reportRecreation" | "reportDeferred"
@@ -40,7 +41,7 @@ export function createNativeContainerExistingLifecycle(
             if (!started.error && started.status !== 0 && context.explainStartFailure) {
                 started = runner.spawnSync(["start", id], { stdio: ["ignore", "ignore", "pipe"], timeout: 30_000, killSignal: "SIGKILL" });
                 const advice = started.error || started.status === 0 ? undefined : context.explainStartFailure(id, String(started.stderr ?? ""));
-                if (advice) throw new Error(advice);
+                if (advice) throw new CccError("container", advice);
             }
             if (started.error || started.status !== 0) {
                 throw new Error("Stopped container could not be restarted; automatic replacement was refused.", { cause: started.error ?? new Error((started.stderr ?? "").toString() || `Runtime exited with status ${started.status}`) });

@@ -13,8 +13,8 @@ export const createFileFeature: FeatureFactory = ({projects}) => {
     return {actions:{
         fileList:reading(z.strictObject({...place,folder:z.string().max(4096)}),input => listFolder(root(input),input.folder)),
         fileRead:reading(z.strictObject({...place,path,known:revision.optional()}),input => readText(root(input),input.path,input.known)),
-        /** `revision`: null creates a file that must not exist. */
-        fileWrite:action(z.strictObject({...place,path:typed(path,"파일 이름을 입력하세요."),text:z.string(),revision:revision.nullable()}),
-            input => writeText(root(input),input.path,input.text,input.revision)),
+        /** `revision`: null creates a file that must not exist, with the permissions `mode`. */
+        fileWrite:action(z.strictObject({...place,path:typed(path,"파일 이름을 입력하세요."),text:z.string(),revision:revision.nullable(),mode:z.int().min(0).max(0o777).optional()}),
+            input => writeText(root(input),input.path,input.text,input.revision,input.mode)),
     }};
 };

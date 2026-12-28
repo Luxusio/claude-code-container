@@ -4,7 +4,7 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 
 | Action | Input | Answer |
 | --- | --- | --- |
-| `projectList` | `archived?` | Projects with checkouts and `state`: ready, missing, replaced |
+| `projectList` | `archived?` | Projects with checkouts and `state`: ready, missing, replaced, or away while the drive does not answer |
 | `projectOpen` | `path, name?` | The project of this folder, created if needed. `name` is for a new one only |
 | `projectCreate` | `name` | A project with a new empty folder of this name in `~/.ccc/projects`. A name that is taken gets a number. `name-invalid` if it cannot be a folder name |
 | `folderReveal` | `project, checkout?` | Shows a connected folder in the file manager of this computer. Never a path from the page. `folder-not-shown` without such a program |

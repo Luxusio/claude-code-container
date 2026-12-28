@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import type { ZodType } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { featureDirectory, persistentDirectory } from "../../feature-directory.js";
-import { readPrivateJson } from "../../private-json.js";
+import { readPrivateJson, remembered } from "../../private-json.js";
 import { ServerError } from "./errors.js";
 
 export { featureDirectory, persistentDirectory };
@@ -15,6 +15,18 @@ const backupName = /\.json\.v\d+$/;
 export const backupsKeptMs = 30 * 86400000;
 /** Call it before a file of an earlier `version` is replaced. If it throws, the file must stay as it is. */
 export const keepBackup = (file: string, version: number, value: unknown, options?: {keepLeftovers?: boolean}) => writeJsonFileAtomically(backup(file,version),value,options);
+const converted = new Set<string>();
+/** The same for a file that is written as a whole, before each writing. Files without a number are of version 1. */
+export function keepEarlier(file: string, version: number) {
+    // No earlier version writes it while this server runs.
+    if (converted.has(file)) return;
+    const found = readPrivateJson(file);
+    if (found.kind === "value") {
+        const earlier = (found.value as {version?: unknown} | null)?.version ?? 1;
+        if (typeof earlier === "number" && earlier < version) keepBackup(file,earlier,found.value);
+    }
+    converted.add(file);
+}
 /** At every start of the server, also for files that are gone themselves. */
 export function removeOldBackups(now: number, report: (error: unknown) => void) {
     const root = persistentDirectory();
@@ -73,6 +85,8 @@ export function jsonStore<T>(options: JsonStoreOptions<T>) {
     return {
         path,
         read:() => load().content,
+        /** The same for who only looks, again and again. Nobody can change what it gives. */
+        look:remembered(path,() => load().content),
         /** The file and its backups. */
         remove() {
             rmSync(path(),{force:true});

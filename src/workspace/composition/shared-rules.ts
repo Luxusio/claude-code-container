@@ -4,6 +4,7 @@ import { whileRemoving, withRepositoryLock } from "../../git/adapters/lock.js";
 import { nativeGit } from "../../repository/adapters/git.js";
 import { heldWork } from "../../repository/application/held-work.js";
 import { RepositoryError, workObjections } from "../../repository/domain/index.js";
+import { lostAlsoWithForce } from "./removal.js";
 import { terminalSafeLiteral, workspaceRepositoryNames } from "../../worktree.js";
 
 // What `ccc @branch` and `ccc @branch rm` share with the panels of the page: the lock of a repository, the notice that a
@@ -27,19 +28,19 @@ export function withSourceLocks<T>(sourcePath: string, work: () => Promise<T>): 
 }
 
 const list = (names: string[]) => names.length ? ` (${names.slice(0,5).map(terminalSafeLiteral).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""})` : "";
-/** Why the work in one working tree has to stay, or undefined. */
-async function refusal(path: string, except: string[]): Promise<string | undefined> {
+/** Everything that keeps one working tree. */
+async function refusals(path: string, except: string[]): Promise<string[]> {
     const links = readLink(path);
-    if (links.kind !== "worktree") return undefined;
-    const {facts,rest} = await heldWork(nativeGit,path,links,{except}), [objection] = workObjections(facts);
-    if (objection) {
+    if (links.kind !== "worktree") return [];
+    const {facts,rest} = await heldWork(nativeGit,path,links,{except});
+    const found = workObjections(facts).map(objection => {
         const names = {"submodule-work":facts.submoduleWork,"used-elsewhere":facts.users,"not-readable":facts.unreadable,nested:facts.nested,dirty:rest.hidden}[objection.code] ?? [];
         // Git keeps a locked worktree even then.
         return objection.message + list(names) + (objection.code === "locked" ? "" : " Or use -f to delete it.");
-    }
-    if (rest.lost.length) return "It holds commits that exist nowhere else" + list(rest.lost) + ". Push them, or use -f to delete them.";
-    if (rest.ignored.length) return "It contains ignored files" + list(rest.ignored) + ". Copy what you want to keep, then use -f to delete it.";
-    return undefined;
+    });
+    if (rest.lost.length) found.push("It holds commits that exist nowhere else" + list(rest.lost) + ". Push them, or use -f to delete them.");
+    if (rest.ignored.length) found.push("It contains ignored files" + list(rest.ignored) + ". Copy what you want to keep, then use -f to delete it.");
+    return found;
 }
 /** Titles of the sessions that work in a folder. */
 type SessionsIn = (folder: string) => string[];
@@ -57,14 +58,14 @@ export async function workInWorkspace(sourcePath: string, workspacePath: string,
     for (const name of ["",...own]) {
         const below = name ? own.filter(other => other.startsWith(name + "/")).map(other => other.slice(name.length + 1)) : own;
         try {
-            const reason = await refusal(join(workspacePath,name),below);
-            if (reason) found.push((name || "workspace") + ": " + reason);
+            for (const reason of await refusals(join(workspacePath,name),below)) found.push((name || "workspace") + ": " + reason);
         } catch (error) {
             if (!(error instanceof RepositoryError)) throw error;
             found.push((name || "workspace") + ": " + error.message + " Or use -f to delete it.");
         }
     }
-    return found;
+    // So that nobody uses -f in vain, or takes it for the way to delete these as well.
+    return [...found,...lostAlsoWithForce(sourcePath,workspacePath).refusals];
 }
 /** Runs a removal under the locks. `remove` gets what speaks against it, asked again for every removal. */
 export const withSharedRemoval = <T>(sourcePath: string, workspacePath: string, force: boolean, sessionsIn: SessionsIn, remove: (refusals: string[]) => T): Promise<T> =>

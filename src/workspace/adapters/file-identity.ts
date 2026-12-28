@@ -12,11 +12,20 @@ export type FileIdentity = {
     ino: string;
 };
 
+// Windows and macOS open a folder under other spellings of its name too: in another letter case, by its short name, or
+// with accents and Hangul syllables put together or taken apart. Finder takes them apart and Git writes them together.
+const windows = process.platform === "win32", mac = process.platform === "darwin";
+/** Whether one folder can have several spellings here, so that a path of Git and one of the user need the observed one. */
+export const hasSpellings = windows || mac;
+const folded = (path: string) => windows ? path.toLowerCase() : mac ? path.normalize("NFC") : path;
+/** Whether two paths or names are the same text, as far as that is certain without a look at the disk. */
+export const sameSpelling = (left: string, right: string): boolean => folded(left) === folded(right);
+
 // Use one observed spelling before computing containment and relative links.
 // Direct ownership comparisons still require their separate no-link/object
 // proof; native canonical spelling alone does not establish that authority.
 export function observedRealpath(path: string): string {
-    return process.platform === "win32" ? realpathSync.native(path) : realpathSync(path);
+    return hasSpellings ? realpathSync.native(path) : realpathSync(path);
 }
 
 export function captureDirectoryIdentity(path: string): DirectoryIdentity {
@@ -110,22 +119,25 @@ export function pathExistsStrict(path: string): boolean {
 
 export function sameObservedPath(left: string, right: string): boolean {
     try {
-        return realpathSync(left) === realpathSync(right)
-            || sameWindowsCanonicalObject(left, right);
+        return sameRealObject(left, right);
     } catch {
-        const resolvedLeft = resolve(left);
-        const resolvedRight = resolve(right);
-        return process.platform === "win32"
-            ? resolvedLeft.toLowerCase() === resolvedRight.toLowerCase()
-            : resolvedLeft === resolvedRight;
+        return sameSpelling(resolve(left), resolve(right));
     }
+}
+
+function sameRealObject(left: string, right: string): boolean {
+    const realLeft = realpathSync(left);
+    const realRight = realpathSync(right);
+    return realLeft === realRight || sameCanonicalObject(left, right)
+        // Temporary folders of macOS lie behind a link.
+        || mac && sameCanonicalObject(realLeft, realRight);
 }
 
 // Node's JS realpath can retain an 8.3 spelling that Git expands. Native
 // canonical spelling is useful only after excluding link aliases throughout
 // both paths, and confirming the existing object by device, inode and type.
-export function sameWindowsCanonicalObject(left: string, right: string): boolean {
-    if (process.platform !== "win32") return false;
+export function sameCanonicalObject(left: string, right: string): boolean {
+    if (!hasSpellings) return false;
     try {
         for (const path of [left, right]) {
             let current = resolve(path);
@@ -136,8 +148,8 @@ export function sameWindowsCanonicalObject(left: string, right: string): boolean
                 current = parent;
             }
         }
-        if (realpathSync.native(left).toLowerCase()
-            !== realpathSync.native(right).toLowerCase()) return false;
+        const [nativeLeft, nativeRight] = [left, right].map(path => realpathSync.native(path).normalize("NFC").toLowerCase());
+        if (nativeLeft !== nativeRight) return false;
         const observedLeft = lstatSync(left, { bigint: true });
         const observedRight = lstatSync(right, { bigint: true });
         return observedLeft.ino !== 0n
@@ -152,8 +164,7 @@ export function sameWindowsCanonicalObject(left: string, right: string): boolean
 
 export function sameExistingObject(left: string, right: string): boolean {
     try {
-        if (realpathSync(left) === realpathSync(right)) return true;
-        return sameWindowsCanonicalObject(left, right);
+        return sameRealObject(left, right);
     } catch {
         return false;
     }
@@ -165,10 +176,7 @@ export function sameExistingObject(left: string, right: string): boolean {
 export function sameDirectExistingObject(left: string, right: string): boolean {
     const resolvedLeft = resolve(left);
     const resolvedRight = resolve(right);
-    const sameSpelling = process.platform === "win32"
-        ? resolvedLeft.toLowerCase() === resolvedRight.toLowerCase()
-        : resolvedLeft === resolvedRight;
-    return (sameSpelling || sameWindowsCanonicalObject(left, right))
+    return (sameSpelling(resolvedLeft, resolvedRight) || sameCanonicalObject(left, right))
         && sameExistingObject(left, right);
 }
 

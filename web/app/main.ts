@@ -3,7 +3,7 @@ import { createChange } from "./change";
 import { tabClient } from "./client";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
-import { explain, setBuild } from "./errors";
+import { explain, placeOfNext, setBuild } from "./errors";
 // One by one: the list of all parts would bring every part into the first view. The styles that all parts share come with the page.
 import "../ui/atoms/atoms.css";
 import "../ui/molecules/molecules.css";
@@ -91,7 +91,7 @@ const app: App = {
                 // The message can lie in a dialog, and the place where the user can do something is behind it.
                 if (!leaveDialog(made)) return;
                 close();
-                app.open(next.panel,next.scope ?? scope);
+                app.open(next.panel,placeOfNext(next,scope));
             }},
         });
         const close = toast(made,{stay:true,key:shown.incident ?? shown.kind + shown.text});
@@ -179,7 +179,7 @@ document.body.append(sidebar.root,h("main",{},header,
 const pageScopes = new Map<string,Scope>();
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
-let chosen = 0, dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
+let chosen = "", dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
 /** In a narrow window the side bar covers what the user has just chosen. */
 const uncover = () => { document.body.classList.remove("menu"); };
 function openTool(id: string, scope?: Scope) {
@@ -241,9 +241,11 @@ function drawStart(shown: boolean) {
     }).catch(error => { started = false; failed(error); }); // the next drawing tries again
 }
 function draw() {
-    if (chosen !== store.visits()) uncover();
-    chosen = store.visits();
-    const view = store.view(), asked = "page" in view ? view.page : undefined;
+    const view = store.view(), choice = JSON.stringify([store.visits(),view]);
+    // Going back is no visit, but shows something else too.
+    if (chosen !== choice) uncover();
+    chosen = choice;
+    const asked = "page" in view ? view.page : undefined;
     const known = store.known(), empty = known && store.projects().every(p => p.archived || p.loose && store.known(p.id) && !store.sessions(p.id).length), fresh = store.isFresh();
     // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
     const starting = empty && asked === "home" && (!attention || fresh);

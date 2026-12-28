@@ -40,23 +40,6 @@ export function managedProviderResource(device) {
     );
 }
 
-/** @param {MacosVmDevice} device
- * @returns {Array<{kind: string, id?: string, instance: string}>} */
-export function snapshotProviderInstances(device) {
-    return (Array.isArray(device.snapshots) ? device.snapshots : [])
-        .filter((snapshot) => snapshot.provider === "tart" && snapshot.providerInstance)
-        .map((snapshot) => ({ kind: "snapshot", id: snapshot.id, instance: /** @type {string} */ (snapshot.providerInstance) }));
-}
-
-/** @param {MacosVmDevice} device
- * @returns {Array<{kind: string, id?: string, instance: string}>} */
-export function restoreRecoveryProviderInstances(device) {
-    const recovery = device.restoreRecovery;
-    if (!recovery?.candidateProviderInstance) return [];
-    return [recovery.candidateProviderInstance, ...(recovery.supersededCandidateProviderInstances || [])]
-        .map((instance) => ({ kind: "restore-recovery", instance }));
-}
-
 
 /** @param {{provider?: string, image?: string | null}} options */
 export function usesDefaultTartMacosCredentials({ provider, image }) {

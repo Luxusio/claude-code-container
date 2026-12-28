@@ -3,8 +3,13 @@ import { TerminalReplay } from "../domain/replay.js";
 import { maxRunning, recovered, TerminalError, type SessionRecord, type SessionReferences } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 
+/** Without the archived ones, which stay until the user removes them. */
 const maxRetained = 16;
 const maxTotal = 64;
+/** Of all projects, also archived. The file that lists them holds 4096. */
+const maxRecords = 2000;
+/** Archived sessions whose output stays in memory. The records of the others stay without it, as after a restart. */
+const maxOutputs = 64;
 /** A holder that was silent for longer is taken for a closed window, unless it is known to be open. */
 const silence = 20000;
 
@@ -31,6 +36,8 @@ interface Session {
     status: ProgramStatus;
     /** What its program says now, and since when. Kept in memory only: it ends with the program. */
     program?: {state: ProgramState; since: number};
+    /** When the user took it out of the archive. Its end can be long ago by then. Kept in memory only, like the output. */
+    returnedAt?: number;
     /** An earlier owner held it. Output is kept in memory only, so it ended with that owner. */
     outputLost?: boolean;
     readers: Set<() => void>;
@@ -56,6 +63,8 @@ function writable(s: Session, client: string, lease?: number) {
 const alreadyEnded = () => new TerminalError("exited","This request already opened a session, which has ended or was removed. Start a new one instead.");
 /** When it ended. A record of an earlier version does not tell, so its start stands in. */
 const endOf = ({record}: Session) => record.endedAt ?? record.createdAt;
+/** Since when it is one of the ended ones in the list. */
+const listedSince = (s: Session) => Math.max(endOf(s),s.returnedAt ?? 0);
 function active(s: Session) {
     if (!s.shell || s.ending) throw new TerminalError("exited","The shell has exited.");
     return s.shell;
@@ -90,6 +99,15 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         sessions.delete(record.id);
         removed.add(record.id);
     }
+    /** Archived sessions have no other limit than the user, but the memory has one. */
+    function forgetOutputs() {
+        const kept = [...sessions.values()].filter(s => s.record.completed && !s.shell && !s.ending && !s.outputLost).sort((a,b) => endOf(b) - endOf(a));
+        for (const s of kept.slice(maxOutputs)) {
+            s.replay = new TerminalReplay();
+            s.outputLost = true;
+            wake(s);
+        }
+    }
     function get(project: string, id: string) {
         const session = sessions.get(id);
         // Do not reveal whether the ID exists in another project.
@@ -107,6 +125,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             s.shell = undefined;
             if (confirmed) markEnded(s.record,"exited");
             else s.record.state = "unknown";
+            forgetOutputs();
             wake(s);
             host.changed();
             if (!confirmed) throw new TerminalError("unconfirmed","CCC could not confirm that this session ended. It stays in the list.");
@@ -172,10 +191,11 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             if (own.filter(s => s.shell).length >= maxRunning || all.filter(s => s.shell).length >= maxTotal)
                 throw new TerminalError("limit","Stop an open terminal first.");
             // A process that may still run stays listed until the user ends it, and an archived session until the user removes it.
-            const removable = own.filter(s => !s.shell && s.record.state !== "unknown" && !s.record.completed);
-            const longestEnded = removable.sort((a,b) => endOf(a) - endOf(b))[0];
-            const evicted = own.length >= maxRetained ? longestEnded : undefined;
-            if (own.length >= maxRetained && !evicted) throw new TerminalError("history-full","Remove archived or unconfirmed sessions first. CCC keeps " + maxRetained + " per project.");
+            const longestEnded = (list: Session[]) => list.filter(s => !s.shell && s.record.state !== "unknown" && !s.record.completed).sort((a,b) => listedSince(a) - listedSince(b))[0];
+            const isFull = own.filter(s => !s.record.completed).length >= maxRetained, tooMany = all.length >= maxRecords;
+            const evicted = isFull ? longestEnded(own) : tooMany ? longestEnded(all) : undefined;
+            if ((isFull || tooMany) && !evicted) throw new TerminalError("history-full","Remove unconfirmed or archived sessions first. CCC keeps "
+                + (isFull ? maxRetained + " per project that are not archived." : maxRecords + " in total."));
             const numbers = own.map(s => Number(s.record.title.split(" ").pop())).filter(n => n > 0);
             const s: Session = {owner:client, heard:host.now(), lease:1, sequence:0, replay:new TerminalReplay(size,at => host.screen(at,command.mode === "pipe")), status:new ProgramStatus(), readers:new Set(),
                 record:{id:request.id ?? host.id(), project, title:request.label + " " + (Math.max(0,...numbers) + 1), mode:command.mode, refs,
@@ -200,6 +220,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 s.shell = undefined;
                 // Ending the owner is not the user ending the session.
                 markEnded(s.record,disposed ? "lost" : "exited");
+                forgetOutputs();
                 wake(s);
                 if (sessions.get(s.record.id) === s) host.changed();
             });
@@ -310,7 +331,9 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         /** The user's judgement about the work. Independent of the process. */
         complete(project: string, id: string, completed: boolean) {
             const s = get(project,id);
+            if (s.record.completed && !completed) s.returnedAt = host.now();
             s.record.completed = completed;
+            forgetOutputs();
             host.changed();
             return describe(s);
         },

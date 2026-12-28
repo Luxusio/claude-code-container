@@ -815,7 +815,7 @@ describe("native owned broker launch", () => {
             const result = await f.ports.launchOwnedBroker(ownerId, launch);
             expect(result.kind).toBe("started");
             expect(f.spawn).toHaveBeenCalledWith(launch.command, launch.args, expect.objectContaining({
-                detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", f.descriptor(), f.descriptor()],
+                detached: true, windowsHide: true, stdio: ["ignore", f.descriptor(), f.descriptor()],
             }));
             expect(() => fs.fstatSync(f.descriptor())).toThrow(expect.objectContaining({ code: "EBADF" }));
             fs.writeFileSync(marker, "the parent has closed its descriptor");

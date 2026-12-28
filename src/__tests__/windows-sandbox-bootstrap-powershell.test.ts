@@ -165,8 +165,35 @@ describe.skipIf(!available)("recordings of the generated helper", () => {
             for (const type of ["record_stop", "record_status"]) {
                 expect(ask(type, type, "finished")).toMatchObject({ ok: true, recording: { sessionId: "finished", active: false, archivePath } });
             }
+            // The helper of an earlier run left pictures, but no archive. They are packed once and do not stay.
+            for (const type of ["record_stop", "record_status"]) {
+                const frames = join(f.downloads, `${type}-frames`);
+                mkdirSync(frames); writeFileSync(join(frames, "frame-000000.png"), "picture");
+                expect(ask(`left-${type}`, type, type)).toMatchObject({ ok: true, recording: { sessionId: type, active: false, archivePath: join(f.downloads, `${type}.zip`) } });
+                expect(existsSync(join(f.downloads, `${type}.zip`))).toBe(true);
+                expect(existsSync(frames)).toBe(false);
+            }
             expect(ask("unfinished-stop", "record_stop", "unfinished")).toMatchObject({ ok: false, error: "No recording active: unfinished" });
             expect(ask("unfinished-status", "record_status", "unfinished").recording).toBeNull();
+        } finally { rmSync(f.root, { recursive: true, force: true }); }
+    });
+});
+
+describe.skipIf(!available)("a recording nobody waits for", () => {
+    it.each([[true, false], [false, true]])("taken back: %s, recorded: %s", (takenBack, recorded) => {
+        const f = fixture();
+        const outbox = join(f.root, "outbox"), request = join(f.root, "one-shot.json"), frames = join(f.downloads, "late-frames");
+        const lines = windowsHelperScript({ guestInboxDir: join(f.root, "inbox"), guestOutboxDir: outbox, guestUploadsDir: join(f.root, "uploads"), guestDownloadsDir: f.downloads });
+        // The host gives up while the recorder is being started.
+        const started = "$Recordings[$SessionId] = @{";
+        expect(lines).toContain(started);
+        writeFileSync(f.script, mark + lines.replace(started, () => `${takenBack ? "Remove-Item -LiteralPath $TakenPath; " : ""}${started}`));
+        try {
+            writeFileSync(request, JSON.stringify({ id: "late", type: "record_start", sessionId: "late" }));
+            expect(execute(f.script, ["-OnceRequestPath", request]).status).toBe(0);
+            expect(existsSync(join(outbox, "late.json"))).toBe(recorded);
+            expect(existsSync(frames)).toBe(recorded);
+            expect(existsSync(`${request}.done`)).toBe(false);
         } finally { rmSync(f.root, { recursive: true, force: true }); }
     });
 });
@@ -176,8 +203,8 @@ it("publishes a recording archive only when it is complete, and looks for it whe
     expect(helper).toContain("CreateFromDirectory($SourcePath, $PartialPath,");
     expect(helper).toContain("Move-Item -Force -LiteralPath $PartialPath -Destination $DestinationPath");
     const part = (from: string, to: string) => helper.slice(helper.indexOf(from), helper.indexOf(to, helper.indexOf(from)));
-    expect(part("'record_stop' {", "default {")).toContain('} elseif (-not (Test-Path -LiteralPath $ArchivePath)) { throw "No recording active: $SessionId" }');
-    expect(part("'record_status' {", "'record_stop' {")).toContain("(Test-Path -LiteralPath $ArchivePath)");
+    expect(part("'record_stop' {", "default {")).toContain('if (-not $ArchivePath) { throw "No recording active: $SessionId" }');
+    expect(part("'record_status' {", "'record_stop' {")).toContain("Save-CccRecording $SessionId");
 });
 
 it("keeps both generated programs compatible with the single-instance contract", () => {

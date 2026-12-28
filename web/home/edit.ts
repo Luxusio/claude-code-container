@@ -55,7 +55,7 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
     const center = () => now().main === "work" ? "work" : "assistant";
     const fixed = (id: string) => id === "assistant" || id === center();
     async function settings(id: string) {
-        const entry = doc.widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog);
+        const entry = doc.widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog,chosen.id);
         if (next) change(updateWidget(doc,id,next));
     }
     function additions(): MenuItem[] {

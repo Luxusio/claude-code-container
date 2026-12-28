@@ -1,3 +1,4 @@
+import { sameDeviceFolder } from "../domain/device-name.mjs";
 /** @typedef {import('../ports/owner-device-repository.mjs').OwnerDeviceRecord} OwnerDeviceRecord */
 /** @typedef {import('../ports/owner-device-repository.mjs').OwnerDeviceRepositoryPorts} OwnerDeviceRepositoryPorts */
 
@@ -86,7 +87,8 @@ export function createOwnerDeviceRepository(ports) {
                 const values = fields.map((field) => record[field]);
                 if (values.some((value) => value === null || value === undefined || value === "")) continue;
                 const existing = devices.find((candidate) => candidate && typeof candidate === "object"
-                    && fields.every((field, index) => candidate[field] === values[index]));
+                    && fields.every((field, index) => candidate[field] === values[index]
+                        || field === "id" && sameDeviceFolder(candidate.id, values[index])));
                 if (existing) {
                     const field = fields.join("+");
                     const value = fields.length === 1 ? values[0]

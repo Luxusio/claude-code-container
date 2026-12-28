@@ -78,7 +78,7 @@ import type { CleanupBackend, CleanupStopEffect, CleanupDeviceResult } from "../
 
 function consumedCleanupCapabilities<Backend extends CleanupBackend>(ports: DeviceAdminAllProjectCleanupPorts<Backend>): void {
     const effects: readonly CleanupStopEffect[] = [
-        { kind: "android-emulator-stop", emulator: true, device: { id: "owned", serial: "emulator-5554" } },
+        { kind: "android-emulator-stop", emulator: true, ownerId: "trusted-owner", device: { id: "owned", serial: "emulator-5554" } },
         { kind: "android-recording-stop", emulator: false, ownerId: "trusted-owner", device: { id: "owned", serial: "physical" } },
         { kind: "ios-simulator-stop", ownerId: "trusted-owner", device: { id: "owned", udid: "simulator" } },
         { kind: "macos-instance-stop", ownerId: "trusted-owner", device: { id: "owned", provider: "tart", providerInstance: "instance" } },

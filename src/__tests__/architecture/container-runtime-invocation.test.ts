@@ -506,9 +506,11 @@ describe("native Podman capture", () => {
     it("normalizes legacy scalar image-store/mount-program options and older absent storage fields", () => {
         native.spawnSync.mockReturnValueOnce(successful(podmanInfo(false, { graphOptions: { "overlay.mount_program": "/fixture/bin/fuse-overlayfs", "overlay.imagestore": "/fixture/images/legacy" } })));
         const legacy = captureNativeRuntimeInvocation("podman", { env: captureEnvironment(), cwd: "/fixture/work", platform: "linux" });
-        expect(legacy.transport).toMatchObject({ storageOptions: ["overlay.imagestore=/fixture/images/legacy", "overlay.mount_program=/fixture/bin/fuse-overlayfs"], transientStore: false });
+        expect(legacy.transport).toMatchObject({ storageOptions: ["overlay.imagestore=/fixture/images/legacy", "overlay.mount_program=/fixture/bin/fuse-overlayfs"], transientStore: null });
+        // Podman 4.3 refuses every command with an option that it does not know.
+        expect(compileNativeRuntimeInvocation(legacy, ["ps"]).args.join(" ")).not.toContain("--transient-store");
         native.spawnSync.mockReturnValueOnce(successful(podmanInfo(false)));
-        expect(captureNativeRuntimeInvocation("podman", { env: captureEnvironment(), cwd: "/fixture/work", platform: "linux" }).transport).toMatchObject({ storageOptions: [], transientStore: false });
+        expect(captureNativeRuntimeInvocation("podman", { env: captureEnvironment(), cwd: "/fixture/work", platform: "linux" }).transport).toMatchObject({ storageOptions: [], transientStore: null });
     });
 
     it("selects connection metadata ahead of HOST and SSHKEY, retaining machine and TLS references", () => {

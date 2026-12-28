@@ -1428,6 +1428,7 @@ function distributionCommandFixture() {
     const script = join(payload, "scripts/build-distribution-image.mjs");
     writeFileSync(script, readFileSync(resolve("scripts/build-distribution-image.mjs"), "utf8"));
     writeFileSync(join(payload, "Dockerfile.distribution"), readFileSync(resolve("Dockerfile.distribution"), "utf8"));
+    writeFileSync(join(payload, "package.json"), '{"version":"3.2.1"}');
     const capture = join(f.root, "runtime-capture.json");
     const module = `import {writeFileSync} from 'node:fs'; export function spawnSync(runtime,args,options){
         writeFileSync(process.env.FIXTURE_CAPTURE,JSON.stringify({runtime,args,options}));
@@ -1453,10 +1454,10 @@ function distributionCommandFixture() {
 }
 
 describe("explicit distribution image recovery command", () => {
-    it.each(["docker", "podman"])("uses actual payload URL and separate %s argv without caller cwd", runtime => {
+    it.each(["docker", "podman"])("uses actual payload URL, the version of the payload and separate %s argv without caller cwd", runtime => {
         const f = distributionCommandFixture(); const result = f.run(["--runtime", runtime]);
         expect(result.status, result.stderr).toBe(0);
-        expect(result.capture).toEqual({ runtime, args: ["build", "-t", "ccc", "-f", join(f.payload, "Dockerfile.distribution"), f.payload], options: { cwd: f.payload, stdio: "inherit", shell: false, timeout: 1200000 } });
+        expect(result.capture).toEqual({ runtime, args: ["build", "-t", "ccc", "--label", "cli.version=3.2.1", "-f", join(f.payload, "Dockerfile.distribution"), f.payload], options: { cwd: f.payload, stdio: "inherit", shell: false, timeout: 1200000 } });
         expect(result.stdout).toContain("CCC distribution image built (tag: ccc).");
     });
     it.each([[], ["--runtime"], ["--runtime", "other"], ["--runtime", "docker", "--label", "extra"]].map(args => ({ args })))("rejects invalid required runtime arguments before effects: $args", ({ args }) => {

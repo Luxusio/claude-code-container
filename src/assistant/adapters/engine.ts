@@ -5,14 +5,14 @@ import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { Place } from "../domain/index.js";
 
-type Context = Pick<FeatureContext,"projects" | "sessions" | "report">;
+type Context = Pick<FeatureContext,"projects" | "sessions" | "services" | "report">;
 const title = "메인 에이전트", client = randomUUID();
 /** The conversation of an earlier CLI cannot be opened. A new one gets it from CCC. */
 const cannotContinue = new Set(["conversation-unknown","conversation-gone","conversation-unverified","conversation-open","other-account","not-found","unsupported"]);
 export const codeOf = (error: unknown) => error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "internal";
 
 /** Claude Code of the user, unchanged and with their own login, in a terminal of CCC. Its folder is empty and private: it reads and writes no files. */
-export function claudeEngine({projects,sessions,report}: Context, instructions: string) {
+export function claudeEngine({projects,sessions,services,report}: Context, instructions: string) {
     /** The project that holds its terminal. */
     function home() {
         const folder = join(featureDirectory("assistant"),"folder");
@@ -25,11 +25,16 @@ export function claudeEngine({projects,sessions,report}: Context, instructions: 
             ...(resumeOf ? {resumeOf} : {})});
         return {project,session:id};
     }
+    /** Claude removes old conversations by itself, and does not open one that it no longer has. */
+    async function isKept({session}: Place) {
+        const id = services.accounts?.conversationsOf?.([session]).get(session);
+        return id === undefined || await services.talk?.isKept(id) !== false;
+    }
     return {
         home,
         async open(earlier: Place | undefined) {
             const project = home();
-            if (earlier?.project === project) try { return {place:await start(project,earlier.session),continued:true}; }
+            if (earlier?.project === project && await isKept(earlier)) try { return {place:await start(project,earlier.session),continued:true}; }
             catch (error) { if (!cannotContinue.has(codeOf(error))) throw error; }
             return {place:await start(project),continued:false};
         },

@@ -74,7 +74,7 @@ describe("preparation-free public contract", () => {
         const probe = implicitBrokerProbeOptions(normalized);
         expect(probe).toMatchObject({ brokerProbeTimeoutMs: 1000 });
         expect({ ...normalized, ...probe }).toMatchObject({ timeoutMs: 1, brokerProbeTimeoutMs: 1000 });
-        expect(implicitBrokerProbeOptions(args)?.timeoutMs).toBe(1);
+        expect(implicitBrokerProbeOptions(args)).toMatchObject({ brokerProbeTimeoutMs: 1 });
         expect(args).not.toHaveProperty("brokerProbeTimeoutMs");
         expect(toolInputError(name, { ...args, brokerProbeTimeoutMs: 1 })).toContain("internal option");
     });

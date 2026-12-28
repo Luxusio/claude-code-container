@@ -35,7 +35,7 @@ except Exception:
 }
 
 # The host answers with an ID if this is a sign-in that comes back to a port of this container.
-answer=$(printf '%s' "$body" | curl -s --connect-timeout 3 --max-time 10 \
+answer=$(printf '%s' "$body" | curl -s --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 \
     -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" \
     -H "Content-Type: application/json;charset=utf-8" \
     --data-binary @- -o /dev/null -w '%{http_code} %header{x-ccc-sign-in}' \

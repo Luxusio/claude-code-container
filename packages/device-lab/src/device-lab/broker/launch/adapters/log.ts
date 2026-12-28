@@ -1,5 +1,5 @@
 import { randomBytes } from "crypto";
-import { closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync } from "fs";
+import { closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, unlinkSync } from "fs";
 import { join } from "path";
 
 function deviceBrokerLogDirectoryChain(root: string): string[] {
@@ -30,8 +30,24 @@ function ensureDeviceBrokerLogDirectory(root: string): void {
     }
 }
 
+const KEPT_LOGS = 20, KEPT_LOG_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Removes logs that are neither among the newest nor were written to for a month. A broker without an answer for so long has ended. */
+function removeOldLogs(root: string): void {
+    const directory = join(root, "broker", "logs");
+    try {
+        const names = readdirSync(directory).filter(name => /^host-broker-\d{1,16}-[0-9a-f]{16}\.log$/.test(name))
+            .sort((one, other) => Number(other.split("-")[2]) - Number(one.split("-")[2]));
+        for (const name of names.slice(KEPT_LOGS)) {
+            const path = join(directory, name), found = lstatSync(path);
+            if (found.isFile() && Date.now() - found.mtimeMs > KEPT_LOG_MS) unlinkSync(path);
+        }
+    } catch { /* they are removed at the next start */ }
+}
+
 export function createHostBrokerLogFile(root: string) {
     ensureDeviceBrokerLogDirectory(root);
+    removeOldLogs(root);
     const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
     for (let attempt = 0; attempt < 8; attempt += 1) {
         const path = join(root, "broker", "logs", `host-broker-${Date.now()}-${randomBytes(8).toString("hex")}.log`);
@@ -47,8 +63,7 @@ export function createHostBrokerLogFile(root: string) {
             }
             try { fchmodSync(descriptor, 0o600); } catch { /* best effort on non-POSIX filesystems */ }
             return { path, descriptor, discardEmpty() {
-                // Only the launch that created this file can retire it. Never scan
-                // the directory or guess a process lifetime from a log's age.
+                // Only the launch that created this file can retire it this early.
                 try {
                     if (!opened.ino || !opened.dev || !opened.birthtimeMs) return;
                     if (!deviceBrokerLogDirectoryChain(root).every(dir => lstatSync(dir).isDirectory())) return;

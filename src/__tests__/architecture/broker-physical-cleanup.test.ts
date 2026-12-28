@@ -491,6 +491,26 @@ describe("broker owner cleanup", () => {
         });
     });
 
+    it.each([
+        ["windows", "windows-sandbox", { active: true, provider: "windows-helper-frame-archive", sessionId: "recording-1" }, 0],
+        ["macos", "macos-vm", { active: true, provider: "ssh-screencapture-video", pid: 22, remotePath: "/tmp/video.mov" }, 1],
+    ])("keeps the video of a %s machine first, and gives it up with force", async (stateKey, backend, recording, signals) => {
+        const ports = cleanupPorts(), initial = { id: "machine", status: "running", recording };
+        ports.read = () => [initial];
+        const signalRecording = vi.fn(() => ({ ok: true, ended: true, receipt: { attempted: true, ok: true } }));
+        ports.signalRecording = signalRecording;
+        const app = createBrokerOwnerCleanupApplication(ports), target = { backend, stateKey, deviceId: "machine" };
+        const effects = { terminateAppium: async () => { throw new Error("no Appium here"); }, signalRecording: async () => signalRecording() };
+        for (const stop of [(force: boolean) => app.auxiliary("owner", { ...target, force }, initial), (force: boolean) => app.auxiliaryAsync("owner", { ...target, force }, initial, effects)]) {
+            signalRecording.mockClear();
+            expect(await stop(false)).toMatchObject({ committed: false, device: { recording },
+                result: { ok: false, recording: { cleared: false, signal: { reason: "recording-not-fetched", remedy: expect.stringContaining("device_record_video_stop") } } } });
+            expect(signalRecording).not.toHaveBeenCalled();
+            expect(await stop(true)).toMatchObject({ committed: true, device: { recording: null }, result: { ok: true, recording: { cleared: true } } });
+            expect(signalRecording).toHaveBeenCalledTimes(signals);
+        }
+    });
+
     it("restores an exactly released physical lease only when owner publication throws", async () => {
         const ports = cleanupPorts(), device = { id: "phone", status: "attached", serial: "usb" };
         ports.stateKeys = ["android-device"]; ports.read = () => [device];

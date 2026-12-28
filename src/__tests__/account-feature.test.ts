@@ -150,7 +150,7 @@ it("shows what a CLI told about its limits until the reset, and holds only autom
     // Not an address, so it is not shown.
     service.reported!({runtime:"codex"},windows,"<b>");
     expect(await list()).toMatchObject({accounts:[{blocked:{reason:"limit",retryAt:reset},usage:{state:"ready",windows}}],real:[{email:"me@example.com"}]});
-    expect(await service.usageOf!(account)).toEqual({state:"ready",windows});
+    expect(await service.usageOf!(account)).toEqual({state:"ready",windows,checkedAt:expect.any(Number)});
     expect(await service.usageAt!({profile:"work",runtime:"codex"})).toMatchObject({label:"me@example.com",state:"ready",windows});
     expect(await service.usageAt!({profile:"work",runtime:"claude"})).toBeUndefined();
     expect(await service.capacity("work","codex")).toEqual({available:false,reason:"limit",retryAt:reset});
@@ -187,6 +187,17 @@ it("says that Antigravity tells no usage, and shares its login among profiles th
     logins.antigravity("apart");
     await apply(connect("other","antigravity","apart"));
     expect((await list()).accounts.map((a: {alias: string}) => a.alias)).toEqual(["google","other"]);
+});
+
+it("knows a sign-in of Antigravity in a container where this computer has none", async () => {
+    createProfile("one"); createProfile("two");
+    logins.antigravityInside("one");
+    await apply(connect("inside","antigravity","one"));
+    expect(await request("accountPreview",{change:connect("x","antigravity","two")})).toMatchObject({body:{code:"account-login"}});
+    // The empty file at which Docker puts the one of this computer is no login.
+    const token = join(home,".ccc/tools/two/home/.gemini/antigravity-cli/antigravity-oauth-token");
+    mkdirSync(dirname(token),{recursive:true}); writeFileSync(token,"");
+    expect(await request("accountPreview",{change:connect("x","antigravity","two")})).toMatchObject({body:{code:"account-login"}});
 });
 
 /** Connections of a CCC that lent logins to profiles. */
