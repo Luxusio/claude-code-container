@@ -521,7 +521,7 @@ describe("settings and files that a session in a container can write", () => {
     it("never run a hook that the settings name when branches and folders are made or removed", async () => {
         const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p"), q = project(projects,"q"), work = repository("work"), ran = at("RAN-hook");
         const trap = (folder: string) => {
-            git(folder,"config","hook.x.command",`touch ${ran.replaceAll("\\","/")}; true`);
+            git(folder,"config","hook.x.command",`touch ${quoted(ran)}; true`);
             for (const event of ["reference-transaction","post-checkout","post-index-change","pre-auto-gc","post-commit"]) git(folder,"config","--add","hook.x.event",event);
         };
         const managed = await add(repositories,p,url);

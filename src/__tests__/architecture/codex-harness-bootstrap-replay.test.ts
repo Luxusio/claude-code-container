@@ -95,7 +95,8 @@ function execute(options: Options = {}) {
     return { ...f, result, calls, stages };
 }
 
-describe("current Codex Harness Python bootstrap", () => {
+// The script only ever runs in a container.
+describe.skipIf(process.platform === "win32")("current Codex Harness Python bootstrap", () => {
     beforeEach(({ skip }) => { if (!python.executable) skip(python.reason); });
     it("accepts an enabled registration with the exact hook trust digest without installing", () => {
         const f = execute();

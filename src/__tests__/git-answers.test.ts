@@ -1,9 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { describeCheckout, hasBranch } from "../integration/adapters/checkout.js";
+import { read } from "../git/adapters/run.js";
 import { nativeGit } from "../repository/adapters/git.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
+import { standIn } from "./helpers/programs.js";
 
 // "There is none" and "Git could not look" are two answers.
 let box: GitSandbox;
@@ -64,4 +66,12 @@ it("does not say that a repository has no address or a commit is not merged if G
     expect(await code(nativeGit.ancestor(common,"1".repeat(40),second))).toBe("git-failed");
     writeFileSync(join(common,"config"),"[broken\n");
     expect(await code(nativeGit.origin(common))).toBe("git-failed");
+});
+
+it("does not take what Git said before its time was up for the whole answer", async () => {
+    const slow = join(box.home,"slow");
+    mkdirSync(slow);
+    standIn(slow,"git","echo refs/heads/one; exec sleep 5");
+    vi.stubEnv("PATH",slow + delimiter + process.env.PATH);
+    expect(await code(read({cwd:box.home},["remote"],{timeout:500}))).toBe("git-slow");
 });
