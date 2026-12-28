@@ -98,7 +98,7 @@ describe("public managed macOS creation", () => {
         fixture.calls.length = 0;
         const clicked = await call("click", { deviceId, x: 1, y: 2 });
         expect(clicked.isError, clicked.content[0].text).not.toBe(true);
-        expect(fixture.calls.map(({ command, args }) => command === "/fixture/scp" ? "install" : args.at(-1)!.includes(" click ") ? "click" : "check")).toEqual(["click", "install", "check", "click"]);
+        expect(fixture.calls.filter(({ args }) => args[0] !== "ip").map(({ command, args }) => command === "/fixture/scp" ? "install" : args.at(-1)!.includes(" click ") ? "click" : "check")).toEqual(["click", "install", "check", "click"]);
     });
 
     it.each([{}, { image: "" }, { image: "  " }, { image: "base", provider: "vz" }, { image: "base", provider: "utmctl" }])("rejects unusable creation before effects: %j", async options => {

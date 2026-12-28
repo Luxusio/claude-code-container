@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { getWorkspacePath, isWorktreeWorkspace, listWorkspaces } from "../worktree.js";
+import { assertWorkspaceReady, getWorkspacePath, getWorktreeGitMounts, isWorktreeWorkspace, listWorkspaces } from "../worktree.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
 import { open, remove } from "./helpers/workspace-commands.js";
 
@@ -238,11 +238,59 @@ describe("other working trees of the same repositories", () => {
         const source = repository("work"), {path} = await open(source,"feature");
         git(path,"worktree","add","-q",join(path,"hotfix"),"-b","hotfix");
         await open(source,"feature");
+        expect(getWorktreeGitMounts(path).length).toBeGreaterThan(0);
         const {errors} = await remove(source,"feature");
         expect(errors.join()).not.toBe("");
         expect(git(join(path,"hotfix"),"symbolic-ref","--short","HEAD")).toBe("hotfix");
         expect((await remove(source,"feature",true)).errors).toEqual([]);
         expect(existsSync(path)).toBe(false);
+        expect(registered(source)).toBe(1);
+    });
+    it.each([
+        ["files",(tree: string) => { writeFileSync(join(tree,"mine.txt"),"mine\n"); },"not committed"],
+        ["a commit without a branch",(tree: string) => { git(tree,"checkout","-q","--detach"); git(tree,"commit","-q","--allow-empty","-m","mine"); },"is on no branch"],
+        ["a lock",(tree: string) => { git(tree,"worktree","lock",tree); },"worktree unlock"],
+    ])("in a workspace are not deleted with %s, also with -f", async (_name,change,why) => {
+        for (const place of ["hotfix","deep/below/hotfix","inner/hotfix","inner--own"]) {
+            const name = "round-" + place.replaceAll("/","-") + "/work", source = repository(name);
+            repository(name + "/inner");
+            const {path} = await open(source,"feature"), tree = join(path,place);
+            if (place === "inner--own") await open(join(path,"inner"),"own");
+            else git(place.startsWith("inner") ? join(path,"inner") : path,"worktree","add","-q",tree,"-b","hotfix");
+            change(tree);
+            await open(source,"feature");
+            const {errors} = await remove(source,"feature",true);
+            expect(errors.join(),place).toContain(why);
+            expect(existsSync(join(tree,"a.txt"))).toBe(true);
+            expect(existsSync(join(path,"inner/a.txt"))).toBe(true);
+            // The named command is the way on.
+            paste(/(git -C .*)$/.exec(errors[0])![1]);
+            expect((await remove(source,"feature",true)).errors,place).toEqual([]);
+            expect(existsSync(path)).toBe(false);
+        }
+    });
+    it("beside each other whose repository is elsewhere count as one", async () => {
+        const folder = at("work"), bare = join(at(),"store.git");
+        mkdirSync(folder);
+        git(at(),"clone","-q","--bare",repository("origin"),bare);
+        git(bare,"worktree","add","-q",join(folder,"zeta"),"main");
+        git(bare,"worktree","add","-q",join(folder,"alpha"),"-b","alpha");
+        const {path} = await open(folder,"feature");
+        expect(readdirSync(path)).toEqual(["zeta"]);
+        await open(folder,"feature");
+        git(path + "/zeta","worktree","add","-q",join(path,"another"),"-b","another");
+        await open(folder,"feature");
+        expect((await remove(folder,"feature",true)).errors.join()).toContain("another");
+        git(path + "/zeta","worktree","remove",join(path,"another"));
+        expect((await remove(folder,"feature",true)).errors).toEqual([]);
+        expect(existsSync(path)).toBe(false);
+    });
+    it("in a copied folder have no link to the original beside them", async () => {
+        const folder = several("work"), deep = repository("work/docs/repository");
+        git(deep,"worktree","add","-q",join(folder,"docs/tree"),"-b","side");
+        const {path} = await open(folder,"feature");
+        expect(readdirSync(join(path,"docs/tree"))).toEqual(["a.txt"]);
+        expect((await remove(folder,"feature")).errors).toEqual([]);
     });
     it("in a copied folder become plain files", async () => {
         const folder = several("work"), other = repository("other"), place = join(folder,"docs/tree");
@@ -303,4 +351,21 @@ it("still has a registration that it said to have preserved after the next comma
     const kept = /Preserved the previous Git worktree registration for .* at "?(.*?)"?\. If/.exec(said.join(""))![1];
     await open(folder,"feature");
     expect(existsSync(join(kept,"HEAD"))).toBe(true);
+});
+
+it("opens a workspace in which somebody added a submodule", async () => {
+    const library = repository("library"), folder = repository("work"), {path} = await open(folder,"feature");
+    git(path,"-c","protocol.file.allow=always","submodule","--quiet","add",library,"lib");
+    expect(() => { assertWorkspaceReady(path,undefined,undefined,{allowTrackedGitlinks:true}); }).not.toThrow();
+    await open(folder,"feature");
+});
+
+it("deletes a workspace by either name if its repositories are on both", async () => {
+    const folder = repository("work"); repository("work/inner");
+    for (const branch of ["feature/a","feature-a"]) {
+        const {path} = await open(folder,"feature/a");
+        git(join(path,"inner"),"checkout","-q","-B","feature-a");
+        expect((await remove(folder,branch,true)).errors).toEqual([]);
+        expect(existsSync(path)).toBe(false);
+    }
 });

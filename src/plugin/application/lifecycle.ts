@@ -213,6 +213,14 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
     }
     /** The source can be read again. Problems of a certain version stay. */
     const readable = (plugin: Installed) => { if (plugin.problem && !plugin.problem.revision) delete plugin.problem; };
+    /** Whether a container can write in the connected folder of this plugin, or could since it was connected. Keeps a yes. */
+    async function exposed(id: string): Promise<boolean> {
+        const {source,contained} = need(id);
+        if (source.type !== "folder" || contained) return contained === true;
+        const found = await ports.contained(source.path);
+        if (found && find(id)) store.update(state => { const e = state.plugins.find(e => e.id === id); if (e) e.contained = true; });
+        return found !== false; // Without an answer the user decides.
+    }
     /** Stores a candidate. `needsReview` says whether the user has to see it before it runs. */
     async function offer({source,files,omitted}: Content, expected?: string) {
         const manifest = ports.parse(files), id = manifest.name;
@@ -235,7 +243,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 if (saved) Object.assign(saved,{at:ports.now(),source,omitted,doubtful});
                 else e.versions.push({revision,manifest,at:ports.now(),approved:false,ran:false,contributions:[],source,omitted,doubtful});
             });
-            const contained = source.type === "folder" && await ports.contained(source.path);
+            const contained = await exposed(id);
             const plugin = need(id), version = needVersion(plugin,revision);
             if (plugin.active === revision && plugin.enabled && registry.has(id)) {
                 change(id,e => { delete e.waiting; delete e.wanted; delete e.problem; });
@@ -419,6 +427,10 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             const host = serving.get(id);
             // Registered as `<plugin>/<trigger>`.
             if (host) attach(id,host,registry.of(id).map(r => ({kind:r.kind,id:r.id.slice(id.length + 1)})));
+        },
+        /** Something new works in a container. Its session may be gone when a folder is read the next time. */
+        async lookAround() {
+            for (const {id} of store.read().plugins) if (find(id)) await exposed(id);
         },
         /** Registers from the last known descriptions first, so nothing is missing while processes start. */
         async start(running: (session: string) => boolean) {

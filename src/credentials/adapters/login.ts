@@ -3,6 +3,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { profileClaudeDir, profileClaudeJsonFile, profileCodexDir } from "../../home-layout.js";
+import { readBelow } from "@ccc/safe-files";
 import { readProfileJson } from "./private-file.js";
 
 // Every CLI signs in, renews and keeps its login itself, on this computer and in each profile.
@@ -42,15 +43,22 @@ export function claudeLogin(profile: string): OwnLogin | undefined {
     // The record can be missing before the first interactive run.
     return recordOf(() => readProfileJson(profileClaudeJsonFile(profile),2 ** 24)) ?? {stable:false,identity:digest("claude profile " + profile)};
 }
-/** The settings of this profile make its Claude work without a login: with a key, a program that gives one, or another service. */
-export function claudeWithoutLogin(profile: string): boolean {
+const keyed = (env: object = {}) => Object.entries(env).some(([name,value]) => present(value) && name !== "CLAUDE_CONFIG_DIR" && redirected.claude.test(name));
+/** The settings of this profile, or what a session gets from CCC, make its Claude work without a login: with a key, a program that gives one, or another service. */
+export function claudeWithoutLogin(profile: string, env: NodeJS.ProcessEnv = process.env): boolean {
+    if (keyed(env)) return true;
     try {
-        const {env,apiKeyHelper} = readProfileJson(join(profileClaudeDir(profile),"settings.json"),2 ** 24) as {env?: Record<string,unknown>; apiKeyHelper?: unknown};
-        return present(apiKeyHelper) || Object.entries(env ?? {}).some(([name,value]) => present(value) && name !== "CLAUDE_CONFIG_DIR" && redirected.claude.test(name));
+        const {env:own,apiKeyHelper} = readProfileJson(join(profileClaudeDir(profile),"settings.json"),2 ** 24) as {env?: Record<string,unknown>; apiKeyHelper?: unknown};
+        return present(apiKeyHelper) || keyed(own);
     } catch { return false; }
 }
 export const codexLogin = (profile: string): OwnLogin | undefined =>
     isFile(join(profileCodexDir(profile),"auth.json")) ? {stable:true,identity:placeIdentity("codex",profile)} : undefined;
+/** The settings of this profile, which its container can write. Undefined if there are none that CCC can read. */
+export function codexSettings(profile: string): string | undefined {
+    try { return readBelow(profileCodexDir(profile),"config.toml",2 ** 24).toString("utf8"); }
+    catch { return undefined; }
+}
 /** When the login at this place was last written, by a sign-in or a renewal. Undefined for a place without one. */
 export function codexLoginAt(identity: string, profiles: readonly string[]): number | undefined {
     const profile = profiles.find(name => placeIdentity("codex",name) === identity);

@@ -56,6 +56,8 @@ function fixture(entries: string[] = [], contents: Record<string, string> = {}) 
     const unfinished: string[] = [];
     const left = new Map<string, readonly LeftDuty[]>();
     const leftStops: string[] = [];
+    const leftFailures: [string, string, boolean][] = [];
+    const clock = { now: 1000 };
     const cleanups: SessionClaimObservationSnapshot[] = [];
     const batches: Array<readonly number[]> = [];
     const observations = new Map<number, ProcessStartObservation>();
@@ -155,6 +157,8 @@ function fixture(entries: string[] = [], contents: Record<string, string> = {}) 
                 read: prefix => left.get(prefix) ?? [],
                 write(prefix, value) { expect(held).toBe(true); if (value.length) left.set(prefix, value); else left.delete(prefix); return undefined; },
                 settle(value) { expect(held).toBe(true); leftStops.push(value.containerId); return undefined; },
+                reportFailure(duty, error, givenUp) { leftFailures.push([duty.containerId, (error as Error).message, givenUp]); return undefined; },
+                now: () => clock.now,
             },
             projectId() { return "project"; },
             cleanup(snapshot) {
@@ -192,7 +196,7 @@ function fixture(entries: string[] = [], contents: Record<string, string> = {}) 
     const recover = () => inGuard(() => app.recoverPredecessorsInHeldLifecycleLock("project"));
     const dead = (pid: number) => observations.set(pid, { status: "missing" });
     const alive = (pid: number, token: string) => observations.set(pid, { status: "found", token });
-    return { app, ports, trace, names, records, receipts, snapshots, writes, removals, unfinished, left, leftStops, cleanups, batches,
+    return { app, ports, trace, names, records, receipts, snapshots, writes, removals, unfinished, left, leftStops, leftFailures, clock, cleanups, batches,
         observations, attach, install, inGuard, recover, dead, alive, isHeld: () => held };
 }
 
@@ -649,8 +653,18 @@ describe("obligation transfer retains a responsible successor", () => {
             f.alive(8, "owner-start"); f.alive(peer.observation.guardian.pid, "guardian-start");
             end(); f.dead(8);
             f.ports.responsibility!.leftDuties.settle = () => { throw new Error("engine gone"); };
-            expect(() => f.app.settleLeftDuties("project")).toThrow("engine gone");
+            f.app.settleLeftDuties("project");
+            expect(f.leftFailures).toEqual([[fullId, "engine gone", false]]);
             expect(f.left.size).toBe(1);
+        });
+        it("tries for a day what fails, and gives it up then", () => {
+            const f = fixture(), hour = 3600_000;
+            f.left.set("project", [{ containerId: fullId, runtimeInvocation: invocation(), projectPath: "/project" }]);
+            f.ports.responsibility!.leftDuties.settle = () => { throw new Error("engine gone"); };
+            for (const at of [0, 23 * hour, 24 * hour]) { f.clock.now = 1000 + at; f.app.settleLeftDuties("project"); }
+            f.app.settleLeftDuties("project");
+            expect(f.leftFailures.map(([, , givenUp]) => givenUp)).toEqual([false, false, true]);
+            expect(f.left.size).toBe(0);
         });
         it("keeps one duty for each container and engine, and does the others when one fails", () => {
             const f = fixture();
@@ -659,9 +673,10 @@ describe("obligation transfer retains a responsible successor", () => {
             f.left.set("project", all);
             const { settle } = f.ports.responsibility!.leftDuties;
             f.ports.responsibility!.leftDuties.settle = one => { if (one === all[1]) throw new Error("engine gone"); return settle(one); };
-            expect(() => f.app.settleLeftDuties("project")).toThrow("engine gone");
+            f.app.settleLeftDuties("project");
             expect(f.leftStops).toEqual([fullId, differentId]);
-            expect(f.left.get("project")).toEqual([all[1]]);
+            expect(f.leftFailures).toEqual([[fullId, "engine gone", false]]);
+            expect(f.left.get("project")).toEqual([{ ...all[1], failedSince: f.clock.now }]);
         });
         it("keeps its own duty when only the guardian of the other one lives", () => {
             const { f, peer, end } = beside();

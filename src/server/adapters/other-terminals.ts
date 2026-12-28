@@ -5,7 +5,7 @@ import { internal, readClaim } from "../../environment/adapters/container.js";
 import { locksDir } from "../../home-layout.js";
 import { sessionLockLiveness } from "../../session-lock-liveness.js";
 import { createSessionLockLiveness } from "../../session/application/session-lock-liveness.js";
-import { sessionClaimPrefix, sessionLockClaimsForProjectFamily } from "../../session/domain/session-claims.js";
+import { claimToken, sessionClaimPrefix, sessionLockClaimsForProjectFamily } from "../../session/domain/session-claims.js";
 import { sessionLockOwner, type ProcessStartObservation, type SessionLockLiveness } from "../../session/domain/session-lock.js";
 import { createSessionClaimsStore } from "../../session/adapters/session-claims-store.js";
 import { getProjectId } from "../../utils.js";
@@ -27,7 +27,8 @@ export async function claimLiveness(content: string, platform = process.platform
     if (!exists(pid)) observation = {status:"missing"};
     else if (startToken || platform === "win32") {
         const token = await (platform === "darwin" && !startToken?.startsWith("utc:") ? wordedStart : startOf)(pid).catch(() => null);
-        observation = token ? {status:"found",token} : exists(pid) ? {status:"present"} : {status:"missing"};
+        // A claim names the start in its own way.
+        observation = token ? {status:"found",token:token === startToken ? token : claimToken(token)!} : exists(pid) ? {status:"present"} : {status:"missing"};
     }
     return createSessionLockLiveness({getPlatform:() => platform,observeProcessStart:() => observation,observeLegacyProcess:legacy})(content);
 }

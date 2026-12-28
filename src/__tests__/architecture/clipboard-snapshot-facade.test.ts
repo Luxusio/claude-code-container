@@ -116,7 +116,7 @@ describe("Clipboard snapshot actual public facade composition", () => {
     });
     it("returns 503 for failed Darwin legacy capture and recovers without caching empty data", async () => {
         native.platform = "darwin"; let failed = true;
-        native.ask.mockImplementation((command, args) => command === "pngpaste" || args.join().includes("furl") ? { status: 1, stdout: Buffer.alloc(0) }
+        native.ask.mockImplementation((command, args) => command === "pngpaste" || args.join().includes("file-url") ? { status: 1, stdout: Buffer.alloc(0) }
             : { status: command === "pbpaste" && failed ? 1 : 0, stdout: Buffer.from(command === "pbpaste" ? "recovered text" : "") });
         mod.createClipboardServer("secret", "darwin");
         const unavailable = await request(0, "/clipboard/text"); expect(unavailable.status).toBe(503); expect(unavailable.body).toBe("Clipboard read unavailable");

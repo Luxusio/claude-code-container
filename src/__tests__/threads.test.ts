@@ -176,8 +176,7 @@ it("starts no more threads than the user allows, and lets the user start as many
 
 it("wakes the main conversation for news until its turns are used up, and again after the user wrote there", () => {
     const t = withMain(), wake = (id: string, from = "ccc") => t.wakes(project,"main",[{id,from}]);
-    expect(wake("m0")).toBe(true); expect(wake("m0")).toBe(true); expect(wake("m0")).toBe(false);
-    for (let i = 2; i < automaticTurns; i++) expect(wake("m" + i)).toBe(true);
+    for (let i = 0; i < automaticTurns; i++) expect(wake("m" + i)).toBe(true);
     expect(wake("last")).toBe(false);
     byUser.set("main",now + 1); expect(wake("last")).toBe(true);
     t.stop(project,true); expect(wake("more")).toBe(false); expect(wake("answer","operator")).toBe(true);
@@ -368,6 +367,15 @@ it("says nothing about old work of an earlier version whose session is gone, and
     await news(t); now += 10 * day; await news(t); expect(told).not.toHaveBeenCalled();
     expect(threadStore(project).read().notes.filter(n => n.work).map(n => n.key)).toEqual(["talk1"]);
     done("new1"); await news(t); expect(told).toHaveBeenCalledOnce(); expect(lastNews()).toContain("고쳤습니다");
+});
+
+it("goes on with old work of an earlier version whose session was opened again under another ID", async () => {
+    const t = withMain(); await work1(t); const path = threadStore(project).path(), {content} = JSON.parse(readFileSync(path,"utf8")) as {content: object};
+    const {session: own,at} = threadStore(project).read().notes[0].work!;
+    writeFileSync(path,JSON.stringify({version:1,content:{...content,notes:[{key:own,work:{session:own,at}}]}}));
+    replace(own,"new2"); await news(t);
+    expect(threadStore(project).read().notes).toMatchObject([{work:{session:"new2",moved:now}}]); expect(threadStore(project).read().notes[0].work).not.toHaveProperty("old");
+    done("new2"); await news(t); expect(told).toHaveBeenCalledOnce(); expect(lastNews()).toContain("고쳤습니다");
 });
 
 it("makes room with a thread that the user went on in, and says that its work ended without a report", async () => {

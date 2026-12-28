@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { join } from "node:path";
 import type { StepContext } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { allowFolder } from "../folder-access.js";
 import { copySample, edit, serverWith, until, writePlugin } from "./helpers/plugins.js";
 import { alive, gone, temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -182,6 +183,39 @@ it("asks before it runs a change that a program in a container could have made",
     expect((await who(s)).version).toBe("b");
     await s.call("pluginApprove",{plugin:"test.one",revision:waiting.revision,permissions:waiting.permissions});
     expect((await who(s)).version).toBe("c");
+});
+
+it("still asks when the session in the container is gone and the server has started again", async () => {
+    const live: {id: string; state: string; refs?: object}[] = [];
+    let s = server({},live);
+    const folder = writePlugin(join(home,"work/one"),reporter("a")), opened = writePlugin(join(home,"apart/two"),reporter("a"),{name:"test.two"});
+    mkdirSync(join(home,"other"));
+    const [{checkout},{checkout:other}] = [join(home,"work"),join(home,"other")].map(path => s.projects.open(path));
+    const inContainer = (id: string, at: string) => ({id,state:"running",refs:{runtime:"claude",environment:"docker",checkouts:[at]}});
+    await s.connect(folder); await s.connect(opened);
+    const kept = () => (JSON.parse(readFileSync(join(home,".ccc/server/plugins/state.json"),"utf8")) as {content: {plugins: {id: string; contained?: true}[]}}).content.plugins.filter(p => p.contained).map(p => p.id);
+    live.push(inContainer("s1",checkout.id));
+    s.events.publish({type:"session.started",session:"s1"});
+    await until(() => kept().includes("test.one"),"kept for the project");
+    expect(kept()).toEqual(["test.one"]);
+    // A folder that the user opened for the container of another project.
+    live.push(inContainer("s2",other.id));
+    allowFolder(other.path,{path:join(home,"apart"),readonly:true,at:1});
+    s.events.publish({type:"environment.chosen",project:"x"});
+    allowFolder(other.path,{path:join(home,"apart"),at:2});
+    s.events.publish({type:"environment.chosen",project:"x"});
+    await until(() => kept().length === 2,"kept for the opened folder");
+    await s.feature.stop?.();
+    live.length = 0;
+    for (const path of [folder,opened]) edit(join(path,"main.mjs"),() => reporter("b"));
+    s = server({},live);
+    await s.feature.start?.();
+    for (const id of ["test.one","test.two"]) {
+        await until(async () => (await s.find(id)).waiting,"review");
+        await s.call("pluginReload",{plugin:id});
+        expect((await s.find(id)).waiting).toBeDefined();
+        expect((await who(s,id)).version).toBe("a");
+    }
 });
 
 it("a session keeps hearing the version it started with, also after a restart, and that version ends with it", async () => {
