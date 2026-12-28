@@ -88,9 +88,11 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
     });
     async function apply() {
         const used: Record<Kind,string[]> = {dashboard:taken("dashboard"),layout:taken("layout")};
+        // A copy gets an ID that nothing else has, also nothing that comes later in the file.
+        for (const i of items) if (i.use.value === "use") used[i.kind].push(i.doc.id);
         const documents = items.filter(i => i.use.value !== "skip").map(i => {
             const copy = i.use.value === "copy", doc = copy ? duplicate<LayoutDocument | DashboardDocument>(i.doc,used[i.kind]) : i.doc;
-            used[i.kind].push(doc.id);
+            if (copy) used[i.kind].push(doc.id);
             return {kind:i.kind,doc,revision:copy ? 0 : i.revision};
         });
         const params = {documents,...(useGeneral ? {general:{change:incoming,expected:current}} : {})};

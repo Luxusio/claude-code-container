@@ -158,7 +158,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }};
     }
     const only = (list: List, profile = "default") => list.profiles.length < 2 && list.profiles.includes(profile);
-    const renew = new Map<HTMLElement,string>();
+    const preparing = createIntent(), renew = new Map<HTMLElement,string>();
     /** Fills an element only if what it shows changed. An open list would close otherwise. */
     function update(element: HTMLElement, about: unknown, fill: () => void) {
         const next = JSON.stringify(about);
@@ -196,6 +196,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(engine,[engineCode,project],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
             {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,run:() => repair(project!)}} : {})})] : []));
         const {id,state:step} = state?.operation ?? {};
+        if (id && step !== "running") preparing.ended(id);
         update(problem,[!!lists.value(),projects.length,id,step,now?.state,now?.reason],() => problem.replaceChildren(...problems()));
         update(nothing,!!lists.value() && !projects.length,() => nothing.replaceChildren(...lists.value() && !projects.length ? [h("p",{class:"ui-quiet"},"먼저 프로젝트를 추가하세요.")] : []));
         box.hidden = !projects.length || !step && (trouble || here === "local" && now?.state === "none" && profile === undefined);
@@ -350,7 +351,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // Not awaited: the button that opened the question is not busy while the user reads.
         void askEnd(signal,purpose,named(place,at.profile),shown,send,look,states,at);
     }
-    const preparing = createIntent();
     async function start() {
         const at = target(), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);
         const shown = () => JSON.stringify(target()) === JSON.stringify(at), about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";

@@ -51,8 +51,12 @@ function work(entry: Entry & {kind: "work" | "report"}, {name = "세션",project
 const sends = {sends:""};
 export const isAsked = (entry: Entry) => (entry.kind === "question" || entry.kind === "offer") && entry.answer === undefined;
 export function holdAsked(card: HTMLElement, busy: boolean) { for (const b of card.querySelectorAll<HTMLButtonElement>("[data-sends]")) setButton(b,{busy}); }
+/** The answer of the user, which the agent may not have got. */
+const lost = (entry: Entry & {kind: "question" | "offer"}, busy: boolean, send: () => unknown) => entry.reach === "unsure"
+    && h("div",{class:"talk-note"},quiet("전달됐는지 확인하지 못했습니다."),button("다시 보내기",send,{kind:"quiet",busy,data:sends}));
 function question(entry: Entry & {kind: "question"}, {busy}: Around, acts: Acts) {
-    if (entry.answer !== undefined) return h("div",{class:"ui-group talk-ask"},h("strong",{},entry.text),quiet("내 결정: " + entry.answer));
+    if (entry.answer !== undefined) return h("div",{class:"ui-group talk-ask"},h("strong",{},entry.text),quiet("내 결정: " + entry.answer),
+        lost(entry,busy,() => acts.answer(entry.id,entry.answer!)));
     const [first,...rest] = entry.choices, choose = (choice: string) => () => acts.answer(entry.id,choice);
     const field = textarea({rows:1,max:8192,label:"다른 답",placeholder:"답",oninput(value) { setButton(send,{blocked:value.trim() ? "" : "답을 먼저 입력하세요."}); }});
     const send = button("답 보내기",() => acts.answer(entry.id,field.value.trim()),{busy,blocked:"답을 먼저 입력하세요.",data:sends});
@@ -65,7 +69,7 @@ function question(entry: Entry & {kind: "question"}, {busy}: Around, acts: Acts)
 function offer(entry: Entry & {kind: "offer"}, {busy}: Around, acts: Acts) {
     const {id,text,before,answer} = entry, earlier = details(`지난 부탁 ${before.length}개`,[h("ul",{class:"talk-before"},...before.map(b => h("li",{},time(b.at)," ",b.text)))]);
     if (answer) return h("div",{class:"ui-group talk-ask"},h("strong",{},answer === "yes" ? "자동화로 만들기로 했습니다" : "자동화로 만들지 않기로 했습니다"),
-        quiet(answer === "yes" ? text : "이 일은 다시 권하지 않습니다."));
+        quiet(answer === "yes" ? text : "이 일은 다시 권하지 않습니다."),lost(entry,busy,() => acts.decide(id,answer === "yes",text)));
     const wish = textarea({rows:2,max:500,label:"자동으로 할 일",value:text,oninput(value) { setButton(make,{blocked:value.trim() ? "" : "자동으로 할 일을 입력하세요."}); }});
     const make = button("자동화로 만들기",() => acts.decide(id,true,wish.value.trim()),{kind:"main",busy,data:sends}), shown = h("p",{class:"talk-wish"},text);
     wish.hidden = true;

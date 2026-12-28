@@ -1,5 +1,6 @@
 import "./panel.css";
 import { questions } from "../accounts/parts/question";
+import { createIntent } from "../app/change";
 import type { App, PanelModule, Scope, Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading, notice, toast } from "../ui";
@@ -23,7 +24,7 @@ import type { Skill } from "./skills";
 import { startView } from "./start";
 import { readWish, type Wish } from "./wish";
 import { webhookPart } from "./webhook";
-import { answered, begin, blank, edited, giveUp, leftBehind, type Opened, type View, type Work } from "./work";
+import { answered, begin, blank, edited, found, giveUp, leftBehind, type Opened, type View, type Work } from "./work";
 
 export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let visible = false, disposed = false, turn = 0, stale = true;
@@ -66,8 +67,31 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
 
     function drawOrigin() {
         const w = work, rule = w?.rule;
-        origin.replaceChildren(w && rule && madeByAgent(rule,{off:() => actions.enable(w,rule),remove:() => actions.remove(w,rule),
+        origin.replaceChildren(w?.theirs ? notice({kind:"state",title:"다른 곳에서 이 자동화를 바꿨습니다",text:"아직 저장하지 않은 내 변경이 있습니다. 어느 내용을 쓸지 고르세요."},
+            {next:[{label:"저장된 내용으로 바꾸기",run:() => leave(() => { if (w.theirs && onScreen(w)) replace(w.theirs); })},{label:"내 내용으로 저장",run() {
+                if (!w.theirs) return;
+                w.rule = w.theirs;
+                w.theirs = undefined;
+                drawHead();
+                return actions.save(w);
+            }}]}) : "",w && rule && madeByAgent(rule,{off:() => actions.enable(w,rule),remove:() => actions.remove(w,rule),
             undo:() => leave(() => { void actions.undo(w,rule); })}) || "",rule && newerOf(rule,prepared,use) || "");
+    }
+    const replace = (rule: RuleDetail) => openWork({rule,name:rule.name,project:rule.project,draft:structuredClone(rule.definition ?? blank()),problems:rule.problems},view);
+    /** What is open may have been stopped or changed elsewhere: by CCC, an agent or another window. */
+    async function reread() {
+        const w = work, id = w?.rule?.id;
+        if (!w || !id || opening) return;
+        await actions.settled(id);
+        if (!onScreen(w)) return;
+        const rule = await app.request<RuleDetail>("automationRead",{rule:id}).catch(() => undefined);
+        // Without an answer everything stays. Newer than this is what the user has done meanwhile.
+        if (!rule || !onScreen(w) || rule.revision < w.rule!.revision) return;
+        await actions.settled(id);
+        if (!onScreen(w) || rule.revision < w.rule!.revision) return;
+        const now = found(w,rule);
+        if (now === "newer") replace(rule);
+        else if (now !== "same") drawHead(true);
     }
     /** Makes a copy of an automation that a plugin carries. */
     function use(item: PreparedAutomation) {
@@ -140,11 +164,12 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         alone({...view,draw() { view.draw(); all(); }});
         view.focus();
     }
+    const settingUp = createIntent();
     /** An agent makes the rule. Whoever wants none gets a first version from the words alone. */
     function openSetup(text: string) {
         const wish = readWish(text,projects,zone);
         alone(setupView({text,project:wish.project ?? project ?? (projects.length === 1 ? projects[0].id : undefined),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
-            {app,projects,made(rule) { close(); void open(rule); },again:openStart,alone:text => { void make(wish,text); }}));
+            {app,starting:settingUp,projects,made(rule) { close(); void open(rule); },again:openStart,back:toList,alone:text => { void make(wish,text); }}));
     }
     /** Something before there is a rule, over the whole width. */
     function alone(view: NonNullable<typeof asking> & {root: HTMLElement}) {
@@ -195,7 +220,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         drawList();
         head.draw();
     }
-    function openWork(value: Opened) {
+    function openWork(value: Opened, at: View = "blocks") {
         question.end();
         const before = work?.rule && work.rule.id === value.rule?.id ? work : undefined;
         if (!before) ended(work);
@@ -204,7 +229,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         importing = false;
         asking?.dispose?.();
         asking = undefined;
-        view = "blocks";
+        view = at;
         run = undefined;
         turn++;
         layOut();
@@ -289,7 +314,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Another project offers other values. Until they are there nothing may be typed into the form that they replace. */
     function moved(w: Work) {
         body.inert = view === "edit";
-        void loadChoices().then(() => { if (work === w && w.project === choicesOf && view === "edit") void draw(); });
+        editor?.follow?.();
+        void loadChoices().then(() => {
+            if (work !== w || w.project !== choicesOf) return;
+            if (view === "edit") void draw(); else if (view === "blocks") editor?.renew?.();
+        });
     }
     function openImport() {
         close();
@@ -322,7 +351,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 lacks:() => w.draft.trigger.type.startsWith("issue.") && ground.connections === 0 ? "연결 필요: 설정의 연동에서 이슈 서비스를 연결하세요" : undefined,
                 ran:() => rules.find(r => r.id === w.rule?.id)?.last !== undefined,skills:async project => (await app.request<{skills: Skill[]}>("pluginSkills",project ? {project} : {})).skills,
                 moved,open:panel => app.open(panel),advanced:() => { void turnTo("edit"); },history:() => choose("runs"),preview:() => { void turnTo("preview"); },
-                keep:w => actions.save(w),apply:w => actions.apply(w),attempt:w => actions.attempt(w),failed});
+                keep:w => actions.keep(w),apply:w => actions.apply(w),attempt:w => actions.attempt(w),failed});
             return body.replaceChildren(shown.root,webhook.root);
         }
         body.replaceChildren(webhook.root,catalog ? form : loading(undefined,"form"));
@@ -366,6 +395,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             await loadChoices();
             unread = undefined;
             drawList();
+            void reread();
             // Never replace a form that somebody is typing in. Only one that waited for its contents is drawn.
             if (asking) return asking.draw();
             // With nothing to list the first question says better what this is for.
@@ -381,6 +411,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 unread = told;
                 return drawList();
             }
+            // Where a question stands alone, the list is away and what is written there stays.
+            if (asking) return origin.replaceChildren(told);
             side.replaceChildren(told);
             body.replaceChildren();
         }
@@ -402,7 +434,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Another page leads to a new rule, one rule or one run. */
     function asked({automation,run:wanted,create:fresh,list:every}: Scope) {
         if (fresh) void create();
-        else if (every) { if (work) toList(); }
+        else if (every) { if (work || importing || run !== undefined || asking && rules.length) toList(); }
         else if (wanted) void leave(() => { close(); show("main"); choose("runs",wanted); });
         else if (automation && (opening?.id ?? work?.rule?.id) !== automation) void leave(() => { void open(automation); });
     }

@@ -108,7 +108,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
                 : !told.length && !t.result ? [h("p",{class:"ui-quiet"},"에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
         steps.hidden = !t.steps.length;
         steps.replaceChildren(h("h3",{},"단계",h("span",{},t.steps.filter(s => s.done).length + "/" + t.steps.length)),...t.steps.map(s => {
-            const box = checkbox(s.title,{checked:ticks.get(s.id) ?? s.done});
+            const box = checkbox(s.title,{checked:ticks.get(t.id + s.id) ?? s.done});
             atOnce(box.querySelector("input")!,done => tick(t,s.id,done)).dataset.key = "step-" + s.id;
             return box;
         }));
@@ -128,11 +128,14 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
     const ticks = new Map<string,boolean>();
     let turn: Promise<unknown> = Promise.resolve();
     function tick(first: Opened, step: string, done: boolean) {
-        ticks.set(step,done);
+        const key = first.id + step;
+        ticks.set(key,done);
         const mine = turn.then(async () => {
             const known = found.value()?.task, t = known?.id === first.id ? known : first;
             const saved = await actions.change(t,{steps:t.steps.map(({id,title,done:was}) => ({id,title,done:id === step ? done : was}))},"바꿨습니다.");
-            if (ticks.get(step) === done) ticks.delete(step);
+            if (ticks.get(key) === done) ticks.delete(key);
+            // The list was drawn anew with the tick meanwhile, and may never have got it.
+            draw(found.value());
             return saved;
         });
         turn = mine;

@@ -116,7 +116,11 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         return new Promise<boolean>((done,failed) => {
             let tried = false;
             const box = h("div",{class:"thread-prepare"}), end = (run: () => void) => { container.end(); box.remove(); run(); };
-            const container = createContainer(app,of.name,() => place,() => place,{changed({state}) { if (tried && state === "ready") end(() => { done(false); }); },local:() => { end(() => { done(true); }); }});
+            const container = createContainer(app,of.name,() => place,() => place,{changed({state}) {
+                if (tried && state === "ready") end(() => { done(false); });
+                // They have asked for another look, and it would only have to be prepared.
+                else if (tried && state === "prepare") go();
+            },local:() => { end(() => { done(true); }); }});
             box.append(container.root,button("보내지 않기",() => { end(() => { failed(new Error("컨테이너를 준비하지 않았습니다.")); }); },{kind:"quiet"}));
             box.dataset.fixed = String(!canMove);
             box.dataset.project = shownFor;
@@ -124,7 +128,11 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             showPrepared();
             container.show(true);
             // A state that lasts says on the screen why, and what the user can do about it.
-            void container.ensure().then(() => { if (box.parentNode) end(() => { done(false); }); },() => { tried = true; });
+            function go() {
+                tried = false;
+                void container.ensure().then(() => { if (box.parentNode) end(() => { done(false); }); },() => { tried = true; });
+            }
+            go();
         });
     }
     /** The user goes on in a conversation. The answer names the session that shows it from now on. */

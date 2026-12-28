@@ -170,13 +170,19 @@ export function createStore(connection: Connection, events: Events, failed: (err
             const checkout = refs?.cwdRef ?? projects.find(p => p.id === project)?.checkouts[0]?.id;
             return {project,...(checkout ? {checkout} : {}),...(session ? {session} : {})};
         },
-        show(next: View) {
+        /** `instead`: nobody chose this. It takes the place of the address that led here, so that going back does not come here again. */
+        show(next: View, instead = false) {
             visits++;
             view = next;
             // The address is what counts: after it changes, the event for that comes only later.
             // Going back to an empty one would only choose a place again.
-            if (isFresh()) history.replaceState(null,"",format(view));
+            if (instead || isFresh()) history.replaceState(null,"",format(view));
             else if (format(parse(location.hash)) !== format(view)) history.pushState(null,"",format(view));
+            changed();
+        },
+        /** A project that the server has just made, so that work in it does not wait for the list. */
+        put(project: Project) {
+            projects = projects.some(p => p.id === project.id) ? projects.map(p => p.id === project.id ? project : p) : [...projects,project];
             changed();
         },
         add(session: Session) {

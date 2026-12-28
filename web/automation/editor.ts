@@ -312,6 +312,12 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         return section("실행 방식",[h("div",{class:"auto-fields"},limit.root,
             h("div",{class:"auto-switch"},told,h("small",{class:"ui-quiet"},"실행이 끝나면 알림에 남깁니다. 실패와 질문은 항상 알립니다.")))]);
     }
+    /** Values that whoever made the rule left to be changed. */
+    function named() {
+        const {settings = []} = d;
+        return section("설정값",[h("div",{class:"auto-fields"},...settings.map(s => valueField(s.name,{title:s.title,type:typeof s.value},s.value,[],
+            v => { s.value = (v ?? (typeof s.value === "number" ? 0 : "")) as typeof s.value; })))],{hint:"단계와 조건이 함께 쓰는 값입니다."});
+    }
     function draw() {
         for (const item of open.splice(0)) item.dispose();
         const scroller = root.parentElement, scroll = scroller?.scrollTop ?? 0;
@@ -324,6 +330,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         root.replaceChildren(...[
             room(),
             start,
+            ...(d.settings?.length ? [named()] : []),
             ...d.steps.map(card),
             h("div",{class:"auto-add"},select(steps,{label:"단계 추가",onchange:add})),
             ...(d.failed ? [notice({kind:"state",title:`실패하면 실행할 단계가 ${d.failed.length}개 있습니다`,text:"‘블록’ 화면에서 고칠 수 있습니다."})] : []),

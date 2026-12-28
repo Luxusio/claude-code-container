@@ -8,7 +8,7 @@ import { checking, containerOf, unusable, type Container, type Ready } from "./p
 import { button, h, leaveDialog } from "../ui";
 import { undecided } from "./start";
 
-interface Preparation { action: string; state: string; phase: string; code?: string }
+interface Preparation { id: string; action: string; state: string; phase: string; code?: string }
 const working: Record<string,string> = {prepare:"컨테이너를 준비하는 중입니다.",stop:"컨테이너를 중지하는 중입니다.",replace:"컨테이너를 교체하는 중입니다."};
 /** Why a start does not go on, if the state below the choice says it already. */
 export const said = new Error("The state of the container says why.");
@@ -112,13 +112,21 @@ export function createContainer(app: App, name: string, target: () => {project: 
         // It is shown here exactly as long as `ask` takes the answer.
         const mine = turn;
         const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => mine === turn,done:() => undefined,
-            run:send => preparing.run(params,requestId => send("environmentPrepare",{...params,requestId}))});
+            async run(send) {
+                // An earlier press may have come through without an answer, and its preparation may have ended since then.
+                if (preparing.open()) {
+                    const {operation} = await progress(params);
+                    if (operation && operation.state !== "running") preparing.ended(operation.id);
+                }
+                return preparing.run(params,requestId => send("environmentPrepare",{...params,requestId}));
+            }});
         void ask(asked,follow);
     }
+    const progress = (at: object) => app.request<{operation: Preparation | null}>("environmentOperation",at);
     /** Reads the saved progress. The work itself goes on without this dialog. */
     function follow() {
         clearTimeout(timer);
-        void ask(app.request<{operation: Preparation | null}>("environmentOperation",target()),({operation}) => {
+        void ask(progress(target()),({operation}) => {
             if (operation?.state === "running") {
                 const phase = phases[operation.phase] ?? operation.phase;
                 const text = (working[operation.action] ?? working.prepare) + " " + phase + ". 이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.";

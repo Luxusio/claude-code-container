@@ -45,6 +45,8 @@ export function ruleActions(ports: ActionPorts) {
     const running = new Map<Work,{done: Promise<void>; used: number}>();
     /** Rules that are being created. Until the answer nobody knows which one of the list it is. It is none of `others`. */
     const creating = new Set<{others: string[]; done: Promise<unknown>}>();
+    /** What was changed while a request ran is saved after it. */
+    const later = new Set<Work>();
     const free = (w: Work) => onScreen(w) && running.get(w)?.used === ports.used();
 
     /** One click, one request. While an earlier one about this Work runs, the user hears that this click did nothing. */
@@ -70,6 +72,8 @@ export function ruleActions(ports: ActionPorts) {
             running.delete(w);
             end();
             if (onScreen(w)) head.wait(false);
+            // Whoever left it has decided about the rest.
+            if (later.delete(w) && onScreen(w) && content(w) !== w.saved) void keep(w);
         }
     }
     /** Nothing is saved or tried without all that was typed. */
@@ -202,8 +206,15 @@ export function ruleActions(ports: ActionPorts) {
         if (onScreen(w)) ports.replaced(id);
         return {there:"되돌렸습니다.",here:"되돌렸습니다."};
     }
+    /** Saves by itself what the user did. Nobody pressed anything, so nobody is told to press again. */
+    const keep = (w: Work) => running.has(w) ? void later.add(w) : keeping(w);
     /** With a complete draft only. */
     const whole = (act: (w: Work, send: Send) => Promise<End | undefined>) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send));
+    const keeping = whole(async (w,send) => {
+        w.sent = snapshot(w).text;
+        await save(w,send);
+        return {there:"저장했습니다."};
+    });
     return {
         refused,
         /** Ends when it is known of every Work whether it is this rule. */
@@ -215,10 +226,7 @@ export function ruleActions(ports: ActionPorts) {
         async settled(rule: string) {
             await Promise.all([...running].filter(([w]) => w.rule?.id === rule).map(([,{done}]) => done));
         },
-        save:whole(async (w,send) => {
-            await save(w,send);
-            return {there:"저장했습니다."};
-        }),
+        keep,save:keeping,
         apply:whole(apply),
         attempt:whole(attempt),
         start:(w: Work, rule: RuleDetail) => once(w,send => start(w,rule,send)),

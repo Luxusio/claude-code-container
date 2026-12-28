@@ -14,6 +14,8 @@ export interface Intent {
     run<T>(meaning: unknown, send: (requestId: string) => Promise<T>): Promise<T>;
     /** Whether the last attempt left it open. */
     open(): boolean;
+    /** The server shows that what it began with this id has ended, so pressing again is a new wish. */
+    ended(id: string): void;
 }
 /** `stays`: after which failures the same is asked for with the same id. The server says "uncertain" about an id whose first attempt nobody
  *  can clear up any more. It has told the user, and would answer that for ever. */
@@ -21,6 +23,7 @@ export function createIntent(stays = (error: unknown) => mayBeDone(error) && (er
     let last: {id: string; key: string} | undefined;
     return {
         open:() => last !== undefined,
+        ended(id) { if (last?.id === id) last = undefined; },
         async run(meaning,send) {
             const key = JSON.stringify(meaning), known = last?.key === key ? last : undefined, mine = known ?? {id:crypto.randomUUID(),key};
             last = mine;
@@ -36,6 +39,8 @@ export function createIntent(stays = (error: unknown) => mayBeDone(error) && (er
         },
     };
 }
+/** What to say when something runs after a press. `again`: an earlier one was left open, and there is one run for both. */
+export const startedText = (again: boolean) => again ? "시작했습니다. 앞서 누른 것과 합쳐 한 번만 실행합니다. 더 실행하려면 다시 누르세요." : "시작했습니다.";
 /** The same for a list, in which every thing has wishes of its own. */
 export function createIntents() {
     const all = new Map<string,Intent>();

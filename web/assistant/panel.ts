@@ -171,7 +171,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         // Which CLI it is and its number are of no use here.
         const name = place && (app.sessionName?.(place.project,place.session)?.replace(numbered,"") ?? known.flatMap(e => e.kind === "work" && e.session === place.session ? [e.text.split("\n")[0].slice(0,80)] : [])[0]);
         // What is typed in a question or an offer stays while other entries come.
-        return {isLast:isLast && !isAsked(entry),busy:busy && entry.kind !== "user" && !isAsked(entry),...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
+        return {isLast:(isLast || entry.id === reader.value()?.status.notice) && !isAsked(entry) && entry.kind !== "offer",busy:busy && entry.kind !== "user" && !isAsked(entry),...(entry.kind === "automation" ? {on:on[entry.rule]} : {}),...(sent ? {sending:sent.failed === undefined ? "now" : {failed:sent.failed}} : {}),...(place ? {name,project:names.get(place.project),going:going[place.session]} : {})};
     }
     /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
     function draw(toEnd = false) {

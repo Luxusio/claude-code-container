@@ -30,6 +30,10 @@ export interface Work {
     unclear?: true;
     /** What the server was asked to create, while nobody knows whether it did. It answers the same request again with the rule of the first one. */
     asked?: Asked;
+    /** What was sent last to be saved, for when its answer is lost. */
+    sent?: string;
+    /** The rule as somebody else changed it, while the user has changes of their own. Whose is kept, the user decides. */
+    theirs?: RuleDetail;
     /** Of the webhook. The server says it only once, so it stays until the rule is left. */
     secret?: {text: string; shown: boolean};
 }
@@ -55,6 +59,29 @@ export function answered(w: Work, rule: RuleDetail, sent: string) {
     w.rule = rule;
     w.problems = rule.problems;
     w.saved = sent;
+}
+/** The same, however the parts of an object are ordered. */
+const plain = (value: unknown): unknown => Array.isArray(value) ? value.map(plain) : typeof value === "object" && value !== null
+    ? Object.fromEntries(Object.entries(value).filter(([,v]) => v !== undefined).sort(([a],[b]) => a < b ? -1 : 1).map(([k,v]) => [k,plain(v)])) : value;
+const same = (a: unknown, b: unknown) => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+/** The server says what the rule is now, and nobody asked for a change. `moved`: only its state is another one. `newer`: its content is
+ *  too, and the user has nothing to lose. `both`: they have, so it waits in `theirs`. */
+export function found(w: Work, rule: RuleDetail): "same" | "moved" | "newer" | "both" {
+    const before = w.rule!, of = ({name,project,definition}: RuleDetail) => [name,project,definition];
+    if (same(before,rule)) return "same";
+    if (same(of(before),of(rule))) {
+        w.rule = rule;
+        w.problems = rule.problems;
+        return "moved";
+    }
+    // The answer to the own change was lost.
+    if (w.sent !== undefined && same(JSON.parse(w.sent),of(rule).map(v => v ?? null))) {
+        answered(w,rule,w.sent);
+        return "moved";
+    }
+    if (!edited(w)) return "newer";
+    w.theirs = rule;
+    return "both";
 }
 /** A new rule that nobody has put anything into is no loss. */
 const untouched = (w: Work) => !w.rule && !w.draft.steps.length && content(w) === w.first;

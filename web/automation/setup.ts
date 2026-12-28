@@ -1,4 +1,4 @@
-import { createIntent } from "../app/change";
+import type { Intent } from "../app/change";
 import { RequestError, type App } from "../app/contract";
 import { button, h, notice, select, working } from "../ui";
 
@@ -6,17 +6,21 @@ export interface Asked { text: string; /** Unknown if the sentence names none an
 interface State { state?: "running" | "completed" | "failed" | "cancelled" | "unknown"; waiting?: boolean; answer?: string; reason?: string; rule?: string }
 export interface SetupPorts {
     app: App;
+    /** Outlives this view, so that the same sentence stays the same request when the user comes back to it. */
+    starting: Intent;
     projects: {id: string; name: string}[];
     /** The agent has set up this rule and is done. */
     made(rule: string): void;
     /** Goes back to the question, with what the user wrote. */
     again(text: string): void;
+    /** Leads to the other automations. The agent goes on. */
+    back(): void;
     /** Makes a first version without an agent. */
     alone(text: string): void;
 }
 /** An agent sets up what the user asked for in one sentence. It works in an ordinary session, so leaving this view ends nothing. */
-export function setupView({text,project,runtime}: Asked, {app,projects,made,again,alone}: SetupPorts) {
-    const starting = createIntent(), title = h("h2"), body = h("div",{attrs:{role:"status"}});
+export function setupView({text,project,runtime}: Asked, {app,starting,projects,made,again,back,alone}: SetupPorts) {
+    const title = h("h2"), body = h("div",{attrs:{role:"status"}});
     let session: string | undefined, gone = false, reading = false, stale = false;
     const seeSession = () => session !== undefined && button("세션 보기",() => app.select({project,session}));
     const offers = () => h("div",{class:"auto-actions"},button("문장 고치기",() => again(text)),button("AI 없이 만들기",() => alone(text),{kind:"quiet"}),seeSession());
@@ -53,7 +57,7 @@ export function setupView({text,project,runtime}: Asked, {app,projects,made,agai
         draw({});
         try {
             const {value} = await app.change({about:"새 자동화",shown:() => !gone,done:() => "AI가 만들고 있습니다. 끝나면 자동화 목록에 나타납니다.",
-                run:send => starting.run("",requestId => send<{session: string}>("automationSetup",{requestId,project,text,runtime}))});
+                run:send => starting.run({project,text,runtime},requestId => send<{session: string}>("automationSetup",{requestId,project,text,runtime}))});
             ({session} = value);
             draw({});
             await look();
@@ -73,6 +77,6 @@ export function setupView({text,project,runtime}: Asked, {app,projects,made,agai
     if (project !== undefined) void start();
     else if (projects.length) ask();
     else { title.textContent = "새 자동화"; body.replaceChildren(notice({kind:"state",text:"먼저 프로젝트를 추가하세요. 자동화는 프로젝트 안에서 일합니다."}),offers()); }
-    return {root:h("div",{class:"auto-start"},title,h("blockquote",{class:"auto-said"},text),body),
+    return {root:h("div",{class:"auto-start"},button("← 자동화 목록",back,{kind:"quiet"}),title,h("blockquote",{class:"auto-said"},text),body),
         draw() { /* It reads its own state. */ },dirty:() => false,dispose};
 }

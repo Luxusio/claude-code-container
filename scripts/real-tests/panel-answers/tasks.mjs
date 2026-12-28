@@ -22,6 +22,10 @@ export const parts = {
         const ids = (await t.calls("taskAdd")).map(c => c.params.requestId);
         assert.equal(ids.length,2);
         assert.equal(ids[0],ids[1]);
+        await t.page.getByLabel("제목").fill("다른 작업");
+        await t.page.getByRole("button",{name:"추가",exact:true}).click();
+        await t.settle();
+        assert.notEqual((await t.calls("taskAdd"))[2].params.requestId,ids[0],"another content is another task");
     },
     async "the end of a message to one task clears nothing that is written for another"(t) {
         await begin(t,[task(1,{session:"s"}),task(2,{session:"s"})]);
@@ -48,6 +52,34 @@ export const parts = {
         assert.equal((await t.calls("taskChange")).length,1);
         assert.equal(await box.isChecked(),false);
         assert.equal((await t.failures()).length,1,"it is said once, by the page of the task");
+    },
+    async "a step that is refused because the agent changed the task is not shown as done"(t) {
+        await begin(t,[task(1)]);
+        await t.on("taskChange",{held:true});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByLabel("하나").click();
+        const asked = await t.open("taskChange");
+        await t.on("taskRead",{answer:{task:task(1,{revision:2,title:"새 제목"})}});
+        await t.on("taskList",{answer:{tasks:[task(1,{revision:2,title:"새 제목"})]}});
+        await t.fail(asked.number,{code:"changed"});
+        await t.page.getByRole("heading",{name:"새 제목"}).waitFor();
+        await t.settle();
+        assert.equal(await t.page.getByLabel("하나").isChecked(),false);
+    },
+    async "of two quick ticks only the one that was saved is shown as done"(t) {
+        await begin(t,[task(1)]);
+        await t.on("taskChange",{held:true});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByLabel("하나").click();
+        await t.page.getByLabel("둘").click();
+        const now = task(1,{revision:2,steps:task(1).steps.map(s => ({...s,done:s.id === "s1"}))});
+        await t.on("taskRead",{answer:{task:now}});
+        await t.on("taskList",{answer:{tasks:[now]}});
+        await t.answer((await t.open("taskChange")).number,{});
+        await t.settle();
+        await t.fail((await t.open("taskChange")).number,{});
+        await t.settle();
+        assert.deepEqual([await t.page.getByLabel("하나").isChecked(),await t.page.getByLabel("둘").isChecked()],[true,false]);
     },
     async "steps that are ticked one after the other are all saved, each on top of the one before"(t) {
         await begin(t,[task(1)]);

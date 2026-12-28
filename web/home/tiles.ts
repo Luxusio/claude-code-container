@@ -3,7 +3,7 @@ import "./tiles.css";
 import "./icons";
 import { addWidget, updateWidget, type DashboardDocument, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelEntry, PanelModule, Send } from "../app/contract";
-import { appletKind, appletOf, applets as readApplets, shownApplets, widgetType, type Applet } from "../applet/model";
+import { appletKind, appletOf, applets as readApplets, createSave, shownApplets, widgetType, type Applet } from "../applet/model";
 import type { Making } from "../applet/make";
 import { keepPut } from "../app/dom";
 import { createHost, type Host } from "../app/host";
@@ -123,8 +123,9 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         }
         async function edit() {
             const {editApplet} = await import("../applet/edit"), {name,icon,action,project,runtime,work,inputs,id,revision} = applet!;
+            const saving = createSave({id,revision});
             await editApplet(app,{name,icon,...(action ? {action} : {}),project,runtime,work,inputs},{title:"앱 설정",action:"저장",open:true,
-                save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",run:send => send("appletSave",{id,revision,draft})})});
+                save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",run:send => saving(send,draft)})});
         }
         return (root,app,_scope,tell) => mountApplet(root,app,applet,{open:() => open(id),covers:sessions => cover(id,sessions),edit:() => void edit(),remove:() => void remove(),tell});
     }
