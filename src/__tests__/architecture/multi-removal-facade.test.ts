@@ -83,7 +83,7 @@ describe("multi removal facade retains native ownership", () => {
         init(join(destination, "beta", "module")); git(join(destination, "beta"), "update-index", "--add", "--cacheinfo", `160000,${git(join(destination, "beta", "module"), "rev-parse", "HEAD")},module`); git(join(destination, "beta"), "commit", "-m", "module");
         expect(spawnSync("git", ["worktree", "remove", join(destination, "beta")], { cwd: beta, encoding: "utf8" }).stderr).toContain("submodules");
         expect(removeWorkspace(source, branch)).toEqual({ removed: [], errors: ["beta: contains submodules, use --force to delete it"] });
-        expect(removeWorkspace(source, branch, { force: true })).toEqual({ removed: [], errors: [expect.stringMatching(/^beta\/module: .*nowhere else/)] });
+        expect(removeWorkspace(source, branch, { force: true })).toEqual({ removed: [], errors: [expect.stringMatching(/^beta[\\/]module: .*nowhere else/)] });
         const elsewhere = join(source, "beta-module.git"); git(source, "clone", "-q", "--bare", join(destination, "beta", "module"), elsewhere);
         git(join(destination, "beta", "module"), "remote", "add", "origin", elsewhere); git(join(destination, "beta", "module"), "fetch", "-q", "origin");
         expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);

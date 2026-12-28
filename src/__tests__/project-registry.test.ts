@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { driveWatch, drives } from "../project/adapters/drives.js";
@@ -269,7 +269,7 @@ it("does not wait for a drive that is gone, never calls its folders missing, and
         expect(projects.whereIs(all[1].checkouts[0],[])).toBeUndefined();
         // It still belongs to its repository.
         expect(projects.shown()[1].checkouts[0].origin).toBe("/origin");
-        expect([watch.isAway("/network/src"),watch.isAway("/networks")]).toEqual([true,false]);
+        expect([watch.isAway("/network" + sep + "src"),watch.isAway("/networks")]).toEqual([true,false]);
         expect(touched).not.toContain("/network");
         // It is asked once, so it holds one thread and not one for each look.
         await vi.advanceTimersByTimeAsync(5000);
