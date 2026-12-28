@@ -7,6 +7,7 @@ import { resolve, join } from "path";
 import { createInterface } from "readline";
 import { once } from "events";
 import {createHash} from "crypto";
+import { hasImlib, otherFormats, sizeOfPng } from "./helpers/clipboard-image-formats.js";
 import {createSlackSizedClipboardImageFixture, slackClipboardImageMinimums} from "./helpers/clipboard-image-fixture.js";
 
 const script = resolve("scripts/ccc-x11-bridge");
@@ -256,6 +257,19 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         await cycle();
         expect(hostText).toEqual(local);
         expect(posts).toEqual([local]);
+    });
+
+    it.skipIf(!hasImlib)("offers a picture of another format as a real PNG", async () => {
+        await startControl();
+        for (const [name, copied] of Object.entries(otherFormats)) {
+            hostImage = copied;
+            expect(await cycle()).toBe("DONE:0");
+            const offered = await read("image/png");
+            expect(sizeOfPng(offered), name).toEqual([9, 5]);
+            expect(await cycle()).toBe("DONE:0");
+            expect(await read("image/png")).toEqual(offered);
+        }
+        expect(posts).toEqual([]);
     });
 
     it("serves the new PNG to repeated paste readers without a text transition or a mounted record", async () => {
