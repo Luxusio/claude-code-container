@@ -374,6 +374,15 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("says that a
     expect([box.git("rev-parse","HEAD"),box.git("diff","--cached","--name-only")]).toEqual([before,"a"]);
     expect(await f.run(request,ids,randomUUID())).toMatchObject({state:"done"});
 });
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("leads from a refusal of Git to the reason that Git gives", async () => {
+    const from = save("a","1\n"), heads = join(box.root,".git/refs/heads");
+    chmodSync(heads,0o555);
+    try {
+        const error = await f.go({kind:"branch-create",name:"new",from}).catch(error => error as Error & {details: {output: string}});
+        expect(String(error)).toMatch(/브랜치를 만들지 못했습니다\. 아래에 나온 이유를 해결한 뒤 다시 시도하세요\.$/);
+        expect((error as {details: {output: string}}).details.output).toContain("new.lock");
+    } finally { chmodSync(heads,0o755); }
+});
 it.each(["log","rev-parse"])("does not call a commit failed because Git gave no answer after it (%s)", async question => {
     const start = save("a","1\n");
     box.put("a","2\n");
