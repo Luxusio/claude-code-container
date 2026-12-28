@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readLink } from "../git/adapters/files.js";
-import { treeOf } from "../git/adapters/origins.js";
+import { treeOf, treesOf } from "../git/adapters/origins.js";
 import { maybeUnfinished } from "../inbox/adapters/conflicts.js";
 import { isElsewhere, namedPlace } from "../real-path.js";
 import { renamePatiently } from "../server/adapters/patient-rename.js";
@@ -13,13 +13,16 @@ import { readShown } from "../talk/adapters/shown.js";
 import { taskImages } from "../task/adapters/images.js";
 import { nativeTerminalHost } from "../terminal/adapters/node-pty.js";
 import { localShell } from "../terminal/adapters/shell.js";
-import { gitLinkKind } from "../workspace/adapters/git-links.js";
+import { gitLinkKind, managementGitdirBackpointer } from "../workspace/adapters/git-links.js";
 import { captureNestedRepositoryIdentity } from "../workspace/adapters/repository-identity.js";
 
 /** A folder named `nas` stands for one on another computer, so that every system can check who asks before it opens a path. */
 vi.mock("../real-path.js",async original => {
     const real = await original<typeof import("../real-path.js")>(), isElsewhere = (path: string, folder: string, onWindows?: boolean) => /[\\/]nas[\\/]/.test(path) || real.isElsewhere(path,folder,onWindows);
-    return {...real,isElsewhere,namedPlace(folder: string, name: string) { return real.namedPlace(folder,isElsewhere(name,folder) ? "missing" : name); }};
+    return {...real,isElsewhere,namedPlace(folder: string, name: string, tree = folder) {
+        if (isElsewhere(name,tree)) throw Object.assign(new Error("another computer"),{code:"ENOENT"});
+        return real.namedPlace(folder,name,tree);
+    }};
 });
 
 const windows = process.platform === "win32";
@@ -82,6 +85,10 @@ it("knows by the text alone which path leads to another computer", () => {
     // A project that lies on a network folder itself names its own places there.
     expect([other("//NAS1/share/app/.git","\\\\nas1\\share\\tree"),other("//nas1/other/app","\\\\nas1\\share\\tree")]).toEqual([false,true]);
     expect(isElsewhere("//nas1/share/x","/work",false)).toBe(false);
+    // The second way of Windows to write a full path means the same places.
+    for (const path of ["\\\\?\\C:\\x","//?/d:/x","\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home","//?/UNC/wsl$/Ubuntu/home"]) expect(other(path),path).toBe(false);
+    for (const path of ["\\\\?\\UNC\\nas1\\share\\x","//?/UNC/wsl$/../nas1/share","//?/UNC//nas1/share"]) expect(other(path),path).toBe(true);
+    for (const [path,folder] of [["\\\\?\\UNC\\nas1\\share\\x","\\\\nas1\\share\\tree"],["//nas1/share/x","\\\\?\\UNC\\nas1\\share\\tree"]]) expect(other(path,folder),path).toBe(false);
 });
 
 it("opens no place on another computer that a file or a session in a project names", async () => {
@@ -95,6 +102,22 @@ it("opens no place on another computer that a file or a session in a project nam
     expect(maybeUnfinished(tree)).toBe(true); // Git decides, and that asks for the links first
     expect(() => gitLinkKind(link)).toThrow("does not exist here");
     expect(() => captureNestedRepositoryIdentity(tree)).toThrow();
+    // The other files of Git name places too: the shared folder, the working tree, and a list of all of them.
+    const app = join(home,"app"), own = join(app,".git","worktrees","tree"), far = join(home,"nas","far"), registered = join(own,"gitdir");
+    for (const path of [own,far]) mkdirSync(path,{recursive:true});
+    for (const [path,text] of [[link,"gitdir: " + own],[join(own,"commondir"),"../.."],[registered,link],[join(own,"HEAD"),"ref: refs/heads/work"],[join(app,".git","HEAD"),"ref: refs/heads/main"]]) writeFileSync(path,text + "\n");
+    expect(treesOf(app)).toEqual([tree]);
+    expect(captureNestedRepositoryIdentity(tree).commonDirectory.realpath).toBe(join(app,".git"));
+    expect(managementGitdirBackpointer(registered,tree)).toBe(link);
+    writeFileSync(join(own,"commondir"),join(main,".git"));
+    expect(() => captureNestedRepositoryIdentity(tree)).toThrow();
+    expect(() => gitLinkKind(link)).toThrow(expect.objectContaining({cause:expect.objectContaining({code:"ENOENT"})}));
+    writeFileSync(join(own,"commondir"),"../..");
+    writeFileSync(join(far,".git"),"gitdir: " + own);
+    writeFileSync(registered,join(far,".git"));
+    expect(treesOf(app)).toEqual([]);
+    expect(() => managementGitdirBackpointer(registered,tree)).toThrow("another computer");
+    expect(() => gitLinkKind(link)).toThrow(expect.objectContaining({cause:expect.objectContaining({recordedGitPath:join(far,".git")})}));
     await expect(readShown({folders:[{root:home}]},picture,home)).rejects.toThrow("no such file");
     expect(() => taskImages.copy("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",[{root:home}],picture)).toThrow("no such file");
     expect(namedPlace(tree,"../x")).toBe(join(home,"x"));
