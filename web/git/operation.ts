@@ -23,7 +23,7 @@ export class Operation {
             [button("내용 보기…",() => void this.askTrust())]);
         // Going on or back while Git still works would start a second one on the same files.
         if (status.running) return this.show("Git 실행 중",
-            (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다.");
+            (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 훅이 있으면 시간이 걸릴 수 있습니다. 끝나면 자동으로 다시 표시합니다.");
         const {kept} = status;
         if (kept && !o && !status.conflicts) return this.show("적용하지 않은 결과",
             "CCC가 꺼진 동안 저장소가 바뀌어서 Git이 하던 작업의 결과를 적용하지 않았습니다. "

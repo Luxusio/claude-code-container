@@ -72,7 +72,9 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
             giveBack();
             done(value);
         });
-        box.querySelector<HTMLElement>("[autofocus],input:not([hidden]),.ui-select,textarea")?.focus();
+        box.querySelector<HTMLElement>("[autofocus],input:not([hidden]),.ui-select,textarea")?.focus({preventScroll:true});
+        // The browser has scrolled to the button with the focus, and below a long text the title and the question would be out of sight.
+        box.scrollTop = 0;
     });
 }
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something. */
