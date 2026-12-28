@@ -95,6 +95,10 @@ it("hides ~/.gitconfig from the files to lose only where CCC writes it again", (
     expect(changedFiles(diff,[],["/home/ccc/.gitconfig"])).toEqual({total:1,moved:false,groups:[{path:"/tmp",count:1}]});
 });
 
+it("does not list the links that CCC makes for mise", () => {
+    expect(changedFiles(["C /home","A /home/ccc/.cache/mise","A /home/ccc/.local/state/mise/incomplete-installs","A /home/ccc/.cache/other"].join("\n"),[]).total).toBe(1);
+});
+
 it("keeps one operation per container and never forgets a running one", () => {
     const all: Operation[] = [];
     const make = (container: string, state: Operation["state"]): Operation => ({id:container + state,container,project:"p",checkout:"c",profile:"default",action:"stop",state,phase:"waiting",at:1,updated:1});
