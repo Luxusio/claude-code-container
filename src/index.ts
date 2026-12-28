@@ -254,7 +254,7 @@ function showStatus(): void {
             "--filter",
             "name=^ccc-",
             "--format",
-            "{{.Names}}\t{{.Status}}",
+            "{{.Names}}\t{{.Status}}\t{{.Label \"ccc.project.path\"}}",
         ],
         { encoding: "utf-8" },
     );
@@ -266,14 +266,15 @@ function showStatus(): void {
         console.log("  (none)");
     } else {
         containers.forEach((c) => {
-            const [name, ...statusParts] = c.split("\t");
-            const statusStr = statusParts.join("\t");
+            const [name, statusStr, folder = ""] = c.split("\t");
             // Parse profile from container name: ccc-{projectId}--p--{profile}
             const profileMatch = name.match(/--p--(.+)$/);
             const profileSuffix = profileMatch ? `  (profile: ${profileMatch[1]})` : "";
             // Determine running/stopped label
             const runningLabel = statusStr.toLowerCase().startsWith("up") ? "running" : "stopped";
             console.log(`  ${name}  ${runningLabel}${profileSuffix}`);
+            // Letters that Docker does not allow are missing in the name.
+            if (folder) console.log(`      ${terminalSafeLiteral(folder)}`);
         });
     }
 
@@ -1302,7 +1303,8 @@ export function runCli(): Promise<void> {
     if (place !== process.cwd()) process.chdir(place);
     return main().catch((err) => {
         try { cleanupSession(); } catch (cleanupError) {
-            console.error(`[ccc] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+            // Often the same failure once more.
+            if (!(cleanupError instanceof Error && err instanceof Error && cleanupError.message === err.message)) console.error(`[ccc] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
         }
         console.error(formatContainerStartupError(err, Boolean(process.env.DEBUG)));
         process.exit(1);
