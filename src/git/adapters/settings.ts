@@ -75,10 +75,10 @@ const partsOf = (key: string) => /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [
 const hidden = "•••";
 /** An address without its login and without the values of its query. */
 const openAddress = (value: string) => value.replace(/(:\/\/)[^/?#]*@/g,"$1" + hidden + "@").replace(/^[^/?#:@]*:[^/?#]*@/,hidden + "@")
-    .replace(/([?&][^=&#]*=)[^&#]+/g,"$1" + hidden);
+    .replace(/([?&][^?=&#]*=)[^&#]+/g,"$1" + hidden);
 /** Only plain words of an address or of a printed text are left out of a command, so that no part of a program can hide there. */
 const openCommand = (value: string) => value.replace(/(:\/\/)[\w.~%:+=-]+@/g,"$1" + hidden + "@")
-    .replace(/(\b(?:echo|printf)\b[^;&|`$()<>\n]*?password=)[^\s"'\\;&|`$()<>]+/g,"$1" + hidden);
+    .replace(/(\b(?:echo|printf)\b(?:(?!\b(?:echo|printf)\b)[^;&|`$()<>\n])*?password=)[^\s"'\\;&|`$()<>]+/g,"$1" + hidden);
 const openKey = (key: string) => {
     const [,section,sub,name] = partsOf(key);
     return sub === undefined ? key : [section,openAddress(sub),name].join(".");

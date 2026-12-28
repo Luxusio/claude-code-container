@@ -65,7 +65,7 @@ function namesBack(path: string, directory: string) {
     try { if (real(resolve(directory,line(join(directory,"gitdir")))) === join(path,".git")) return true; } catch { /* no working copy */ }
     // With `extensions.worktreeConfig`, as for a sparse checkout, it is in the second file.
     return ["config","config.worktree"].some(name => {
-        try { return [...text(join(directory,name),1024 * 1024).matchAll(/^\s*worktree\s*=\s*(.*)$/gm)].some(([,value]) => real(resolve(directory,plain(value))) === path); } catch { return false; }
+        try { return [...text(join(directory,name),1024 * 1024).matchAll(/^[ \t]*worktree[ \t]*=[ \t]*(.*)$/gm)].some(([,value]) => real(resolve(directory,plain(value))) === path); } catch { return false; }
     });
 }
 /**
