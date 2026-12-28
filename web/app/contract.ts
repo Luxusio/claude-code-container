@@ -14,6 +14,8 @@ export interface Scope {
     run?: string;
     /** Only for the tasks: the one that is meant. */
     task?: string;
+    /** Only for Git: the local branch that the user wants to merge into the one of this folder. */
+    merge?: string;
     /** Only for `install`: the tool whose command is missing. */
     tool?: string;
     /** Only for the automations: starts with a new rule. */

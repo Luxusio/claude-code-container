@@ -71,6 +71,8 @@ it("leaves what a container sets up for this computer to the user", async () => 
         expect(reachesComputer(definition({steps:[{id:"a",type,input:{}}]})),type).toBe(true);
         expect(reachesComputer(definition({failed:[{id:"a",type:"code",input:{},code:"",grants:[type]}]})),type).toBe(true);
     }
+    // Reading the clock and the own earlier events reaches nothing.
+    for (const type of ["time.check","events.count","events.since"]) expect(reachesComputer(definition({steps:[{id:"a",type,input:{}}]})),type).toBe(false);
     const push = await call("automation_save",{words,name:"올리기",definition:definition({steps:[{id:"a",type:"git.push",input:{}}]})});
     expect(push).toMatchObject({on:false,waits});
     automations.rules.activate(push.id,read(push.id).revision);

@@ -8,7 +8,7 @@ import { createThreads, type ListedSession, type PastTalk } from "../thread/appl
 import { automaticTurns, limits, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { TalkEntry } from "../talk/domain/entry.js";
-import { howToReport } from "../talk/domain/orders.js";
+import { howToReport } from "../board/domain/index.js";
 import { createThreadFeature } from "../thread/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -554,7 +554,7 @@ it("looks after a server start at the work that the last one wanted to look at l
 },10_000);
 
 it("shows the user what a thread was asked, without what CCC adds for the agent", async () => {
-    const {howToReport,orderIn} = await import("../talk/domain/orders.js"), {withFiles} = await import("../talk/domain/files.js"), {wordsOf} = await import("../thread/domain/index.js");
+    const {howToReport,orderIn} = await import("../board/domain/index.js"), {withFiles} = await import("../talk/domain/files.js"), {wordsOf} = await import("../thread/domain/index.js");
     expect(orderIn("고쳐 줘" + howToReport.main)).toEqual({text:"고쳐 줘",from:"main"}); expect(orderIn("고쳐 줘")).toEqual({text:"고쳐 줘"});
     expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,[]))],unanswered:true}).said).toBe("고쳐 줘");
 });

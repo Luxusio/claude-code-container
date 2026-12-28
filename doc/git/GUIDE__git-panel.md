@@ -174,9 +174,11 @@ A deleted branch comes back at its commit, but without its settings, such as the
   proves nothing, because everybody who commits the same index gets the same. If Git fails and HEAD has moved, the answer
   is `unconfirmed`. No message of a reflog is read for this.
 - A submodule whose folder is at an older commit than the recorded one is `behind`, as after a Pull of somebody's update. Staging
-  everything leaves it out, because that would undo the update. Its own button still stages it.
+  everything leaves it out, because that would undo the update. Its own button still stages it. A folder with a commit of its
+  own, or one that was set back from the recorded commit on purpose, is not `behind`.
 - A disk or setting without executable bits or links does not tell what a file is, so a resolved conflict keeps what one side has.
 - Push goes to `branch.<name>.pushRemote` or `remote.pushDefault` if that names a remote (`pushRemote`). Pull stays with the followed one.
+  An automation sends to `origin`, where the merge request is made, or without one to the followed or only remote.
 - Fetch ends after 2 minutes without a word of Git, Push after 15. Neither has a limit while data flows. The question to the
   remote before a push waits 5 minutes, because it can lead to a sign-in in the browser. Without a person it waits one.
 - `truncated` says that the list of changes ends at a limit (`src/git/domain/limits.ts`). `unlisted` counts changes whose name is not
@@ -301,8 +303,8 @@ connects follow the same rule, because Git on this computer would send the user'
   directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. A hook runs at its real place, among the real
   files and with the variables that Git itself gives (`hook-start.ts`). CCC never moves or deletes a file for it. The text of a shell
   script comes from the private folder, with the real path as `$0`. Any other hook, and every file next to a hook, is the real one and is
-  compared with the allowed content right before the start. If one has changed, a hook that can stop Git stops it, and the next
-  try asks about the new content. One that runs after Git's work is left out, and the answer names it. Filters,
+  compared with the allowed content right before the start. If one has changed or is new, a hook that can stop Git stops it, and the next
+  try asks about the new content. One that runs after Git has changed something is left out, and the answer names it. Filters,
   merge drivers, credential helpers and signature programs get no variables that lead to the private folders, so they can work in
   another repository. Only Git LFS keeps them, because it reads settings that name programs. Edits inside of submodules are not looked for, because Git would start itself
   there with other settings. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of

@@ -218,7 +218,9 @@ export class Changes {
     private async stageAll(wanted: (row: Row) => boolean) {
         const here = this.git.choices.now("folder"), done = new Set<string>();
         for (let more = true; more;) {
-            const rows = this.git.folder.status?.changes.filter(r => wanted(r) && !done.has(r.id)) ?? [];
+            // The panel can be hidden by now, and then it reads nothing for itself.
+            const now = done.size && !this.git.folder.visible ? await this.git.folder.now().catch(error => { this.git.failed(error); return undefined; }) : this.git.folder.status;
+            const rows = now?.changes.filter(r => wanted(r) && !done.has(r.id)) ?? [];
             if (!rows.length || !await this.stage(rows) || !here()) return;
             for (const {id} of rows) done.add(id);
             more = (["staged","unstaged","untracked"] as const).some(layer => rows.filter(r => r.layer === layer).length >= rowLimit);

@@ -27,7 +27,7 @@ export interface NestedWorkspaceRepairPorts<A extends WorkspaceRepairAuthority> 
     removeDirectoryByQuarantine(path: string, identity: A["DirectoryIdentity"], base: string, allowGitLinks: boolean): void;
     withPinnedNestedRepository<T>(identity: A["NestedRepositoryIdentity"], operation: () => T): T;
     captureMissingWorktreeRegistrationFence(source: string, destination: string, branch: string): A["MissingWorktreeRegistrationFence"] | null;
-    managementGitdirBackpointer(path: string): string;
+    managementGitdirBackpointer(path: string, tree: string): string;
     staleDestinationNameMatches(recordedGitFile: string, expectedGitFile: string, destination: string): boolean;
     sameDirectExistingObject(left: string, right: string): boolean;
     quarantineMissingWorktreeRegistration(source: string, destination: string, fence: A["MissingWorktreeRegistrationFence"], preserve?: boolean, checkout?: string): A["QuarantinedMissingWorktreeRegistration"];

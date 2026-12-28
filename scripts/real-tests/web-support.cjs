@@ -232,8 +232,8 @@ async function sandbox(run, {without = [],...extra} = {}) {
         async owns(page, where) {
             const owned = page.locator(where + " .stage[data-owner=true]"), claim = page.locator(where + " [data-action=claim]:visible");
             await owned.or(claim).first().waitFor();
-            if (await claim.count()) await t.claim(page,where);
-            await owned.waitFor();
+            // The window also takes it by itself once whoever had it is gone, and then the button is gone too.
+            await until(async () => await owned.count() || (await claim.click({timeout:1000}).catch(() => undefined),false),"this window has the input");
         },
         async claim(page, where) {
             await page.locator(where + " [data-action=claim]").click();

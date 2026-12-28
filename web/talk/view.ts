@@ -1,9 +1,9 @@
 import { mention } from "../../src/talk/domain/find.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
 import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
-import { orderIn } from "../../src/talk/domain/orders.js";
+import { orderIn } from "../../src/board/domain/handed.js";
 import { isPicture, nameOf, withFiles, filesIn } from "../../src/talk/domain/files.js";
-import type { App } from "../app/contract";
+import type { App, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { createDrafts, joinTexts } from "../app/drafts";
 import { explain, type Next } from "../app/errors";
@@ -21,7 +21,7 @@ import { textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
-import { askCard } from "./ask";
+import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
 import { parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
@@ -40,6 +40,8 @@ export interface Source { title: string; say(id: string, text: string): Promise<
 /** Where something goes that the user says: the conversation in which they said it, whatever they look at when it is sent. */
 interface Target { mine: Room; of: {project: string; session?: string}; open?: Opening }
 const stateOf = ({own,answer}: Room) => pending(own.values(),answer ?? {said:[],entered:[]});
+/** Something of the user is only here: it was never sent, or never arrived. */
+const isLeft = (r: Room) => isWritten(r) || stateOf(r).some(o => o.state === "failed");
 const waitMs = 15_000;
 /** What tells a file from all others, in the path of any of its copies. */
 const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
@@ -60,7 +62,7 @@ type Moved = (from: string, to: string) => void;
  *  project, a thread beside that, and a session by itself. */
 function createRooms() {
     const views = new Set<Moved>(), rooms = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
-        written:r => isWritten(r) || stateOf(r).some(o => o.state === "failed"),
+        written:isLeft,
         // What is on its way finds both of them.
         join(a,b) {
             for (const [id,own] of a.own) b.own.set(id,own);
@@ -70,7 +72,10 @@ function createRooms() {
         },
         kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
         moved(from,to) { for (const moved of views) moved(from,to); }});
-    const pins = createDrafts<Pin[]>({fresh:() => [],written:all => all.some(p => p.text.trim()),join:(a,b) => [...a,...b]});
+    const pins = createDrafts<Pin[]>({fresh:() => [],written:all => all.some(p => p.text.trim()),
+        // The viewer writes into the list that it was given.
+        join(a,b) { b.unshift(...a); return b; },
+        kept:{name:"pins",out(all) { const some = all.filter(p => p.text.trim()).map(p => ({...p})); return some.length ? some : undefined; },in:value => value as Pin[]}});
     /** By session: the conversation that it shows, if the page has another key for that. A session that goes on with it takes this along. */
     const names = createDrafts<{key: string}>({fresh:() => ({key:""}),written:() => false,join:(_,b) => b});
     const keyOfSession = (session: string) => names.known(session)?.key ?? session;
@@ -108,8 +113,10 @@ export interface Opening {
     ways?: readonly {label: string; title?: string; run(): unknown}[];
     /** Beside the button that sends. */
     tools?: HTMLElement;
-    /** Answers with the session that got the words. */
-    say(id: string, text: string): Promise<string>;
+    /** Which one a new session would use now. */
+    tool?: string;
+    /** `send`: of the change that this is a part of, which also tells the end. Answers with the session that got the words. */
+    say(id: string, text: string, send: Send, tool?: string): Promise<string>;
 }
 
 /** The conversation of one session, as its CLI keeps it, and the place to go on with it. */
@@ -151,6 +158,17 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Where the shown session works, for what helps after a failure. */
     const place = () => session ? scopeOf(session) : opening && {project:opening.project};
 
+    /** What CCC itself asks. No terminal shows that, so it stands above the terminal while the user looks at that. */
+    const own = h("div",{class:"talk-above",hidden:true}), ownCards = new Map<string,HTMLElement>();
+    const cardOf = (ask: NonNullable<Answer["asks"]>[number]) => askCard(ask,{terminal:acts.terminal,decide:(allow,answers) => act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})});
+    function drawOwn() {
+        const open = session && root.hidden ? room().answer?.asks?.filter(a => a.own) ?? [] : [];
+        for (const id of ownCards.keys()) if (!open.some(a => a.id === id)) ownCards.delete(id);
+        for (const ask of open) if (!ownCards.has(ask.id)) ownCards.set(ask.id,cardOf(ask));
+        own.hidden = !open.length;
+        if (own.children.length !== open.length || open.some((a,i) => own.children[i] !== ownCards.get(a.id))) own.replaceChildren(...open.map(a => ownCards.get(a.id)!));
+    }
+
     /** One question after the other, each answered when something is new. */
     async function follow(of: Session) {
         const own = asking = new AbortController(), {signal} = own;
@@ -171,6 +189,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 rooms.save();
                 pause = 1000;
                 draw();
+                drawOwn();
                 acts.changed();
             } catch (error) {
                 if (signal.aborted) return;
@@ -184,7 +203,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     async function act(about: string, action: string, params: object, {of}: Target = target()) {
         // Nothing of it reached a session.
         if (of.session === undefined) return true;
-        try { await app.change({about,of,done:() => undefined,run:send => send(action,{...of,...params})}); return true; }
+        try { await app.change({about,of,done:() => undefined,run:send => action === "talkAnswer" ? answerAsk(app,send,{...of,...params}) : send(action,{...of,...params})}); return true; }
         catch (error) { app.failed(error); return false; }
     }
     /** Whether nothing can be said now. Not while the conversation is still being read. */
@@ -256,15 +275,15 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string, {mine,of,open}: Target) {
-        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {})};
+    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine.own.get(id)?.tool ?? open?.tool) {
+        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,tool} : {})};
         mine.own.set(id,own);
         rooms.save();
         draw(room() === mine);
         let failure: ReturnType<typeof explain>;
         try {
             const {value} = await app.change<unknown>({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine,done:() => undefined,async run(send) {
-                try { return await (open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})); }
+                try { return await (open ? open.say(id,text,send,tool) : send("talkSay",{...of,requestId:id,text})); }
                 // Read here, because a failure that the page has told elsewhere has no words any more.
                 catch (error) { failure = explain(error); throw error; }
             }});
@@ -282,7 +301,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         }
         draw();
     }
-    const sayNew = (text: string, to: Target) => say(crypto.randomUUID(),text,to);
+    const sayNew = (text: string, to: Target, tool?: string) => say(crypto.randomUUID(),text,to,tool);
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
     async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target) {
         if (of.session !== undefined) try {
@@ -298,7 +317,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
     async function repeat(own: ReturnType<typeof pending>[number], to: Target) {
         if (own.state === "failed") return say(own.id,own.text,to);
-        if (await takeBack(own,to)) await sayNew(own.text,to);
+        if (await takeBack(own,to)) await sayNew(own.text,to,own.tool);
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
@@ -324,13 +343,15 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Pictures that stand together, each a button that opens it. */
     function inRow(all: Seen[], from?: string) {
         return all.map(({path,pins},at) => {
+            // What an earlier page wrote about it is there then before the picture is opened.
+            drafts.known(keyOf(path));
             const place = bare({class:"talk-picture",tip:nameOf(path) + "\n크게 보고 코멘트 남기기",ariaLabel:nameOf(path) + " 크게 보기" + (pins.length ? ", 코멘트 " + pins.length + "개" : ""),disabled:true,onclick:() => void open()},nameOf(path));
             async function open() {
                 const urls = await Promise.all(all.map(p => urlOf(p.path))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
                 openPictures(app,there.map(p => {
                     const key = keyOf(p.path), draft = drafts.of(key);
                     return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft};
-                }),there.findIndex(p => p.path === path),receiver(from));
+                }),there.findIndex(p => p.path === path),receiver(from),drafts.save);
             }
             sizes?.observe(place);
             void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:""}),...pins.map((p,i) => pinMark(p,i + 1))); } });
@@ -431,7 +452,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? ["보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
         });
-        for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => askCard(ask,{terminal:acts.terminal,decide:(allow,answers) => act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})}));
+        for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
         if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? "아직 나눈 대화가 없습니다"));
         stuck ||= toEnd || !log.childElementCount;
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
@@ -504,11 +525,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (session && wanted) void follow(session);
     }
     return {
-        root,
+        root,own,
         /** Its CLI has listened to the page, so nothing keeps the user in the terminal. While a server starts again the view stays as it is. */
         listens:(id: string) => rooms.known(keyOfSession(id))?.listened === true,
-        /** Whether something waits in its message box. */
-        written(id: string) { const mine = rooms.known(keyOfSession(id)); return !!mine && isWritten(mine); },
+        /** Whether something that the user wrote there would be lost with it. */
+        written(id: string) { const mine = rooms.known(keyOfSession(id)); return !!mine && isLeft(mine); },
         known:(id: string) => !!rooms.known(keyOfSession(id))?.answer?.entries?.length,
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
             if (next && as) conversations.shows(next.id,as.key);
@@ -530,6 +551,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 refresh();
             }
             sync();
+            drawOwn();
             if (other) back = room().at;
             if (next || as) draw(back === undefined && (appears || other));
             if (focus && shown && !compose.hidden) field.focus();

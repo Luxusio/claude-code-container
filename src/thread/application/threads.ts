@@ -1,9 +1,9 @@
 import type { Ask, Decision as Answer } from "../../agent/application/index.js";
 import { answerTo, isAnswer, mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
-import { forUserOnly, meaningOf, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
+import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import { finder, orderIn, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
+import { finder, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
 import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
     type Decision, type Reach, type State, type Thread, type ThreadState, type Wish, type Words, type Work } from "../domain/index.js";
 
@@ -21,7 +21,7 @@ export interface ListedSession {
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; folder?: string; checkouts?: string[]};
 }
 /** `checkout` is missing while its folder is not connected. `folder`: it is not the main one of the project. */
-export interface PastTalk { id: string; at: number; title?: string; runtime: string; environment: "local" | "docker"; profile: string; checkout?: string; project?: string; folder?: PlacedFolder; app?: true; open?: true; archived?: true }
+export interface PastTalk { id: string; at: number; title?: string; runtime: string; environment: "local" | "docker"; profile: string; checkout?: string; project?: string; folder?: PlacedFolder; app?: true; unopenable?: true; open?: true; archived?: true }
 interface Reached {
     prompted(id: string): number | undefined;
     /** When the user wrote in it last. */
@@ -158,7 +158,7 @@ export function createThreads(ports: Ports) {
             const known = noteOf(state,[talk.id]), said = words.get(talk.id)?.words, {runtime,environment,profile,checkout} = talk;
             const done = known?.done && talk.at <= known.done.at ? known.done.is : now() - talk.at > quietMs;
             threads.push({id:talk.id,title:talk.title ?? "",tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},...(talk.project === undefined ? {} : {project:talk.project}),...(talk.folder ? {folder:talk.folder} : {}),
-                ...(known?.byMain ? {byMain:true} : {}),...(talk.app ? {app:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
+                ...(known?.byMain ? {byMain:true} : {}),...(talk.app ? {app:true} : {}),...(talk.unopenable ? {unopenable:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
         }
         const kept = main ? undefined : past.talks.find(t => t.id === mainTalk && !t.archived);
         return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : kept ? {main:{talk:kept,tool:kept.runtime,runs:false as const}} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete,older:past.older === true};
@@ -470,6 +470,7 @@ export function createThreads(ports: Ports) {
         const repeated = thread.work?.order === message ? isAsked ? "received" : registryOf()?.reached(message) : undefined;
         if (repeated !== undefined && repeated !== "undeliverable") return {thread:thread.id,state:"sent before"};
         if (thread.app) throw new ThreadError("unsupported","Only the desktop app of this tool opens this conversation. Start a new thread, and give it what it needs to know from thread_read.");
+        if (thread.unopenable) throw new ThreadError("unsupported","The tool in the container no longer has this conversation, so nothing can go on there. Start a new thread, and give it what it needs to know from thread_read.");
         if (thread.runs && from?.closed !== undefined) throw new ThreadError("conflict","The user is closing this thread right now, so nothing was sent. Tell the user what you wanted from it, and ask whether it should go on.");
         if (thread.closed && !reopen && !isAllowed) throw new ThreadError("conflict","The user closed this thread, so nothing was sent. If they want it to go on, or said so already, send it again with `reopen`. Otherwise tell them what you wanted from it, and ask.");
         if (isAsked && thread.runs && !thread.asked) throw new ThreadError("conflict","The user has this conversation open in a terminal, so nothing was sent. Ask the user to go on there or to end that session first.");

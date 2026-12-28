@@ -628,7 +628,7 @@ describe("actual CLI workspace removal composition", () => {
     });
 
     it("deletes nothing while the shared look finds work, and asks nothing with -f", async () => {
-        fixture.removalRefusals = ["workspace: This folder has changes that are not committed. Or use -f to delete it."];
+        fixture.removalRefusals = ["workspace: This folder has changes that are not committed. Commit them first, or use -f to delete them."];
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()).toContain("stderr:  error: " + fixture.removalRefusals[0]);
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();
@@ -677,7 +677,7 @@ describe("actual CLI workspace removal composition", () => {
         await expect(run(["@feature", "rm", "-f"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()[0]).toBe("stderr:Error: Nested repository is not owned by the workspace source");
         expect(outwardTrace()[1]).toContain("-f does not lift this");
-        expect(outwardTrace()[1]).toContain("run `ccc @<branch>` in the source folder");
+        expect(outwardTrace()[1]).toMatch(/run `ccc ("?)@<branch>\1` in the source folder/);
         expect(fixture.removalReady).not.toHaveBeenCalled();
         expect(fixture.removalRunner).not.toHaveBeenCalled();
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();

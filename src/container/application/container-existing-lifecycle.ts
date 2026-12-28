@@ -31,7 +31,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             if (request.initiallyRunningContainerId === pinnedContainerId || initialIdentity.running) return;
             const currentIdentity = ports.identity(pinnedContainerId);
             if (!currentIdentity || currentIdentity.containerId !== pinnedContainerId || currentIdentity.running) return;
-            request.assertReplacementApproved?.({ containerId: pinnedContainerId, running: false, reason });
+            request.assertReplacementApproved({ containerId: pinnedContainerId, running: false, reason });
             // Ordinary removal retains the stopped-path fence against an external start.
             ports.reportRecreation(reason);
             ports.remove(pinnedContainerId);
@@ -54,7 +54,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             ports.assertProjectSources();
             ports.assertDeviceSources();
             ports.assertFilesystemSources();
-            request.assertReplacementApproved?.({ containerId: expectedContainerId, running: true, reason });
+            request.assertReplacementApproved({ containerId: expectedContainerId, running: true, reason });
             ports.reportRecreation(reason);
             ports.stop(expectedContainerId);
             const stopped = ports.managedIdentity(expectedContainerId, managedProjectPath);

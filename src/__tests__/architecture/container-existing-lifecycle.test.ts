@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createContainerExistingLifecycle } from "../../container/application/container-existing-lifecycle.js";
+import { agreed, type Asked } from "../helpers/agreed-replacement.js";
 import type { ContainerExistingLifecyclePorts, ContainerReplacementRequest } from "../../container/ports/container-existing-lifecycle.js";
 
 function fixture() {
@@ -32,7 +33,7 @@ function fixture() {
         throwUnsafeDefer: reason => { trace.push(`unsafe:${reason}`); throw new Error(`unsafe:${reason}`); },
         finish: id => effect("finish", id),
     };
-    return { trace, state, ports, app: createContainerExistingLifecycle(ports) };
+    return { trace, state, ports, app: agreed(createContainerExistingLifecycle(ports)) };
 }
 const pre = ["list:name", "project", "device", "filesystem", "contract:id", "project", "device", "filesystem"];
 const join = ["live:id", "mcp:id", "ssh:id", "git:id", "matches", "finish:id"];
@@ -402,7 +403,7 @@ describe("identity-fenced replacement callbacks", () => {
         expect(calls).toBe(2); expect(f.trace).toEqual(["identity:name", "identity:id", "recreate:reason", "remove:id", "identity:id", "recreate:reason", "remove:id"]);
     });
     it("does not query unused managed context during stopped replacement", () => {
-        const f = fixture(); const request: ContainerReplacementRequest = { ...replacement, replacementGuard: guard, managedProjectPath: "/first" };
+        const f = fixture(); const request: Asked<ContainerReplacementRequest> = { ...replacement, replacementGuard: guard, managedProjectPath: "/first" };
         f.ports.managedIdentity = () => { throw new Error("managed probe called"); };
         request.replacementGuard = operation => { operation(); request.managedProjectPath = "/second"; operation(); return true; };
         expect(f.app.replace(request)).toBe(true);
@@ -425,7 +426,7 @@ describe("identity-fenced replacement callbacks", () => {
     });
     it.each(["remove", "callback", "guard"])("propagates %s failure with only already-performed effects", mode => {
         const f = fixture(); const failure = { failure: mode };
-        const request: ContainerReplacementRequest = { ...replacement, replacementGuard: guard, onRecreate: () => { f.trace.push("callback"); if (mode === "callback") throw failure; } };
+        const request: Asked<ContainerReplacementRequest> = { ...replacement, replacementGuard: guard, onRecreate: () => { f.trace.push("callback"); if (mode === "callback") throw failure; } };
         if (mode === "remove") f.ports.remove = () => { f.trace.push("remove:id"); throw failure; };
         if (mode === "guard") request.replacementGuard = operation => { operation(); throw failure; };
         try { f.app.replace(request); throw new Error("unexpected success"); } catch (error) { expect(error).toBe(failure); }
