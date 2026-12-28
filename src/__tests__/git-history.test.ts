@@ -273,7 +273,9 @@ it("switches, merges and shows commits in a clone without the content of old fil
     box.put("a",lines); box.git("add","."); box.git("commit","-qm","base");
     box.git("switch","-qc","side"); box.git("mv","a","b"); box.put("b",lines + "more\n"); box.git("commit","-qam","moved");
     const moved = box.git("rev-parse","HEAD");
-    box.git("switch","-q","main"); box.git("config","uploadpack.allowFilter","true");
+    box.git("switch","-q","main");
+    // On a Mac, Git misses this one in the repository itself if its path has a letter such as "홍".
+    box.git("config","--global","uploadpack.allowFilter","true");
     const all = join(box.home,"all"), part = join(box.home,"part");
     renameSync(join(box.root,".git"),all);
     execFileSync("git",["clone","-q","--filter=blob:none","file://" + all,part],{stdio:"pipe"});
