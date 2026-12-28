@@ -42,7 +42,7 @@ case "$1" in
   context) printf '{"Name":"default","Endpoints":{"docker":{"Host":"%s"}}}\\n' "$DOCKER_HOST";;
   ps) echo ${id};;
   inspect) printf '{"Id":"${id}","State":{"Running":%s},"Config":{"Labels":${JSON.stringify(labels)}},"Mounts":[]}\\n' $running;;
-  stop) echo "$host" >> "${home}/stopped";;
+  stop) [ "$host" != unix:///gone ] || exit 1; echo "$host" >> "${home}/stopped";;
   info) [ ! -e "${home}/silent" ] || exit 1; echo Linux;;
 esac
 `,{mode:0o755});
@@ -235,4 +235,16 @@ it.skipIf(process.platform === "win32")("stops the containers of two engines aft
     expect(stops()).toBe(0);
     expect(await preparing.end()).toEqual({code:0,text:""});
     expect(readFileSync(join(home,"stopped"),"utf8").trim().split("\n")).toEqual(hosts);
+});
+
+it.skipIf(process.platform === "win32")("lets later sessions end without an error although an earlier container cannot be stopped",async () => {
+    const preparing = await session("preparing","claude","unnamed");
+    vi.stubEnv("DOCKER_HOST","unix:///gone");
+    const gone = await session("gone","command");
+    expect(await gone.end()).toEqual({code:0,text:""});
+    const warned = {code:0,text:expect.stringMatching(/container a{12} of an earlier session could not be stopped[^]*--host unix:\/\/\/gone stop a{12}/)};
+    expect(await preparing.end()).toEqual(warned);
+    vi.stubEnv("DOCKER_HOST","unix:///one");
+    expect(await (await session("next","command")).end()).toEqual(warned);
+    expect(stops()).toBe(1);
 });
