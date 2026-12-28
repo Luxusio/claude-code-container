@@ -35,10 +35,10 @@ interface Answered {
     /** The message as the server wrote it. */
     original?: string;
 }
-/** The project that a request is for, with the folder and the profile if it names them. */
+/** The project that a request is for, with the session, the folder and the profile if it names them. */
 export function aboutOf(params: object): Scope | undefined {
-    const {project,checkout,profile} = params as Record<string,unknown>;
-    return typeof project !== "string" ? undefined : {project,...(typeof checkout === "string" ? {checkout} : {}),...(typeof profile === "string" ? {profile} : {})};
+    const {project,session,checkout,profile} = params as Record<string,unknown>;
+    return typeof project !== "string" ? undefined : {project,...(typeof session === "string" ? {session} : {}),...(typeof checkout === "string" ? {checkout} : {}),...(typeof profile === "string" ? {profile} : {})};
 }
 /** A request that was refused or got no answer. `web/app/errors.ts` turns it into words.
  *  `message` is shown where the page has no text of its own for the code, unless the server wrote another `original`. */

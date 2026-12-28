@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import "../../web/files/texts.js";
-import { explain, hasText, register, setBuild } from "../../web/app/errors.js";
+import { explain, hasText, placeOfNext, register, setBuild } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 // Registers its texts.
 import "../../web/repositories/panel.js";
@@ -16,6 +16,13 @@ import "../../web/sessions/resume.js";
 const secret = "ghp_VerySecretToken1234567890";
 const failure = (code: string, more: ConstructorParameters<typeof RequestError>[3] = {}, details?: unknown) => new RequestError(code,"",details,more);
 
+it("takes no folder of one project into another one", () => {
+    const next = {label:"",panel:"environments",scope:{project:"a",checkout:"tree",profile:"work"}};
+    expect(placeOfNext(next,{project:"b"})).toEqual({project:"b"});
+    expect(placeOfNext(next,{project:"a",checkout:"main"})).toEqual({project:"a",checkout:"main",profile:"work"});
+    expect(placeOfNext(next)).toEqual(next.scope);
+    expect(placeOfNext({label:"",panel:"install",scope:{tool:"codex"}},{project:"b"})).toEqual({project:"b",tool:"codex"});
+});
 it("shows nothing for what the user cancelled", () => {
     expect(explain(failure("aborted"))).toBeUndefined();
     expect(explain(new DOMException("x","AbortError"))).toBeUndefined();

@@ -26,7 +26,7 @@ function download(name: string, content: unknown) {
 }
 
 interface Incoming {
-    kind: Kind; doc: LayoutDocument | DashboardDocument; id: string; exists: boolean; revision: number; changes: Change[]; problems: Problem[];
+    kind: Kind; doc: LayoutDocument | DashboardDocument; used: boolean; id: string; exists: boolean; revision: number; changes: Change[]; problems: Problem[];
 }
 interface Review { general: {current: Settings; incoming: Given}; documents: Incoming[] }
 
@@ -94,12 +94,12 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
         const documents = items.filter(i => i.use.value !== "skip").map(i => {
             const copy = i.use.value === "copy", doc = copy ? duplicate<LayoutDocument | DashboardDocument>(i.doc,used[i.kind]) : i.doc;
             if (copy) used[i.kind].push(doc.id);
-            return {kind:i.kind,doc,revision:copy ? 0 : i.revision};
+            return {kind:i.kind,doc,revision:copy ? 0 : i.revision,...(i.used && !copy ? {used:true} : {})};
         });
         const params = {documents,...(useGeneral ? {general:{change:incoming,expected:current}} : {})};
         // The end is told below wherever the user is.
         const {value} = await app.change({about:"설정 파일 가져오기",done:() => undefined,run:send => send<{chosen: Kind[]}>("settingsApply",params)});
-        waiting = documents.some(d => d.kind === "layout" && !d.revision) && !value.chosen.includes("layout");
+        waiting = items.some(i => i.kind === "layout" && (i.use.value === "copy" || i.use.value === "use" && !i.exists)) && !value.chosen.includes("layout");
     }
     const shown = (i: typeof items[number]) => section((i.kind === "dashboard" ? "대시보드 " : "화면 배치 ") + i.name,[
         i.same && h("p",{class:"ui-quiet"},"저장된 것과 같습니다."),i.changes.length > 0 && changeList(i.changes),problemList(i.problems),
