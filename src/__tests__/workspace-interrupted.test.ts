@@ -10,13 +10,15 @@ const module = new URL("./helpers/workspace-commands.ts",import.meta.url);
 
 /** Commands of Git that change nothing, and the private copies of settings. To be killed after them is the same as after the step before. */
 const idle = /^spawnSync git .* (rev-parse|worktree list|config --(list|get|file \S+ --get)\S*|ls-files|status|cat-file|show-ref|for-each-ref|check-ignore|diff\S*|symbolic-ref (-q|--quiet|--short)) ?|ccc-git-view-/;
-/** Kills the operation after steps that change something, each time in a place of its own. An ordinary run takes one of five. EVERY_STEP=1 takes all. */
+/** Processes start much slower on Windows. */
+const share = process.platform === "win32" ? 15 : 5;
+/** Kills the operation after steps that change something, each time in a place of its own. An ordinary run takes only a share. EVERY_STEP=1 takes all. */
 async function killed(prepare: () => Promise<string>, operation: (place: string) => Operation, check: (place: string) => Promise<void>) {
     const {steps,error} = await killedAfter(0,operation(await prepare()));
     if (error) throw error;
     const changing = steps.flatMap((step,index) => idle.test(step) ? [] : [index + 1]);
     expect(changing.length).toBeGreaterThan(5);
-    const waiting = process.env.EVERY_STEP ? changing : changing.filter((_,index) => index % 5 === changing.length % 5);
+    const waiting = process.env.EVERY_STEP ? changing : changing.filter((_,index) => index % share === changing.length % share);
     await Promise.all(Array.from({length:4},async () => {
         for (let after; (after = waiting.shift()) !== undefined;) {
             const place = await prepare(), ended = await killedAfter(after,operation(place));

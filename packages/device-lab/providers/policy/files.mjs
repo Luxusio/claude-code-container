@@ -32,9 +32,32 @@ export const SECRET_CONTENT_PATTERNS = [
     { label: "aws-access-key-id", re: /\bAKIA[0-9A-Z]{16}\b/ },
     { label: "github-token", re: /\bgh[pousr]_[A-Za-z0-9_]{36,}\b/ },
     { label: "slack-token", re: /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/ },
-    // `token = request.headers.authorization` is code that names a value, not the value.
-    { label: "secret-assignment", re: /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|private[_-]?key)\b\s*[:=]\s*(?!(?:[A-Za-z_$]+\.)+[A-Za-z_$]+(?:[\s;,()[\]]|$))["']?[A-Za-z0-9_./+=:@-]{12,}/i },
 ];
+const SECRET_ASSIGNMENT = /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|private[_-]?key)\b(\s*[:=]\s*)(["']?)([A-Za-z0-9_./+=:@-]{12,})/gi;
+/** A name of the program, such as passwordSchema or process.env.TOKEN. */
+const CODE_NAME = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
+
+/** Whether the text gives a secret its value. Code that only hands a named value on does not. @param {string} text */
+function assignsSecret(text) {
+    for (const match of text.matchAll(SECRET_ASSIGNMENT)) {
+        const [whole, sign, quote, value] = match;
+        if (quote || !CODE_NAME.test(value)) return true;
+        // KEY=value or key: value alone on its line, as in a settings file, is a literal without quotes.
+        const before = text.slice(text.lastIndexOf("\n", match.index - 1) + 1, match.index);
+        const after = text.slice(match.index + whole.length).split(/\r?\n/, 1)[0];
+        if (!/^\s*(?:export\s+)?$/.test(before) || after.trim() !== "") continue;
+        if (/\d/.test(value) || (sign === "=" && !value.includes("."))) return true;
+    }
+    return false;
+}
+
+/** @param {string} name the name of a file without its folder */
+export function isSecretFileName(name) { return SECRET_FILE_RE.test(name); }
+
+/** The kind of secret that the text holds, or null. @param {string} text @returns {string|null} */
+export function secretContentPattern(text) {
+    return SECRET_CONTENT_PATTERNS.find(({ re }) => re.test(text))?.label ?? (assignsSecret(text) ? "secret-assignment" : null);
+}
 
 /** @param {string} error @param {string} path @param {FilePolicyDetails} [extra] @returns {FilePolicyFailure} */
 function fail(error, path, extra = {}) {
@@ -51,7 +74,7 @@ function boundedPath(value, label) {
 /** @param {string} path @param {string} label @returns {FilePolicyGuardResult} */
 function rejectSecretName(path, label) {
     const name = basename(path);
-    if (SECRET_FILE_RE.test(name)) return fail(`${label}-secret-looking-file`, path);
+    if (isSecretFileName(name)) return fail(`${label}-secret-looking-file`, path);
     return { ok: true };
 }
 
@@ -63,12 +86,8 @@ function rejectSecretContent(path, label) {
     } catch (error) {
         return fail(`${label}-content-scan-failed`, path, { detail: errorProperty(error, "message") });
     }
-    for (const pattern of SECRET_CONTENT_PATTERNS) {
-        if (pattern.re.test(text)) {
-            return fail(`${label}-secret-content`, path, { pattern: pattern.label });
-        }
-    }
-    return { ok: true };
+    const pattern = secretContentPattern(text);
+    return pattern ? fail(`${label}-secret-content`, path, { pattern }) : { ok: true };
 }
 
 /** Links like /tmp and /var of macOS: only the administrator can make or change them, so they lead where they always do.

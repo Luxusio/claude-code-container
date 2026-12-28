@@ -12,7 +12,7 @@ import {
     withSanitizedGitRepositoryEnvironment,
 } from "./repository-identity.js";
 import { repositoryAroundWorkspace, warnUnreachableNestedRepository } from "./repository-notices.js";
-import { scanDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
+import { scanDirectory, scanSourceDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
 import { terminalSafe } from "./terminal-text.js";
 
 export function assertWorkspaceReady(
@@ -91,7 +91,7 @@ function workspaceWorktreeRepairPlan(
                         sourcePath,
                         { strict: true, allowRegisteredWorktrees: true },
                     )
-                    : scanDirectory(sourcePath, { strict: true });
+                    : scanSourceDirectory(sourcePath);
                 for (const entry of entries) {
                     if (entry.isGitRepo) consider(entry.path, join(workspacePath, entry.name));
                 }

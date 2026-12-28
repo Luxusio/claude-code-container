@@ -2,7 +2,7 @@ import { nodeProviderFixturePreloadSource } from "./node-provider-fixture.js";
 import { deviceLabTestHomeEnvironment } from "./device-lab-test-environment.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, lstatSync, existsSync, openSync, closeSync, fstatSync, readSync, constants as fsConstants } from "fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync, lstatSync, existsSync, openSync, closeSync, fstatSync, readSync, constants as fsConstants } from "fs";
 import { createHash, randomUUID } from "crypto";
 import { pathToFileURL } from "url";
 import { inspectProcessIdentity, readProcessIdentity } from "@ccc/device-lab/providers/state/process-identity.mjs";
@@ -429,13 +429,13 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (req.method === 'GET' && sessionId && req.url === '/session/' + sessionId) {
+  if (req.method === 'GET' && sessionId && req.url === '/session/' + sessionId + '/timeouts') {
     if (fs.existsSync(stalePath)) {
       fs.unlinkSync(stalePath);
-      send(res, 404, {value: {error: 'stale'}});
+      send(res, 404, {value: {error: 'invalid session id'}});
       return;
     }
-    return send(res, 200, {value: {sessionId}});
+    return send(res, 200, {value: {implicit: 0}});
   }
   if (req.method === 'GET' && sessionId && req.url === '/session/' + sessionId + '/source') {
     if (fs.existsSync(stalePath + '-source-fail')) {
@@ -501,7 +501,10 @@ server.listen(port, '127.0.0.1', () => diagnostic('listening'));
         chmodSync(appiumPath, 0o755);
 
         // The original final loop overwrote xcodebuild's version branch.
-        for (const name of ["appium-xcuitest-driver", "xcodebuild"]) {
+        // Where "appium driver install xcuitest" puts the driver. It has no program.
+        mkdirSync(join(homeDir, ".appium/node_modules/appium-xcuitest-driver"), { recursive: true });
+        writeFileSync(join(homeDir, ".appium/node_modules/appium-xcuitest-driver/package.json"), "{}");
+        for (const name of ["xcodebuild"]) {
             const toolPath = join(binDir, name);
             writeFileSync(toolPath, `#!${process.execPath}
 require('node:fs').appendFileSync(process.env.FAKE_IOS_LOG, ${JSON.stringify(name)} + ' ' + process.argv.slice(2).join(' ') + '\\n');

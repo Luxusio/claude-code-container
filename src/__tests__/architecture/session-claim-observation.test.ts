@@ -205,14 +205,20 @@ describe("private native guardian evidence store", () => {
         expect(readdirSync(root).sort()).toEqual(["project--whole.lock", "project--young.lock"]);
     });
 
-    it("remembers a container that was left running until it is cleared", () => {
-        const { leftContainer } = createSessionClaimsStore({ directory: () => root, platform: () => process.platform });
-        const left = { containerId: fullId, runtimeInvocation: fixture().begin().runtimeInvocation };
-        expect(leftContainer.read("project")).toBeUndefined();
-        leftContainer.write("project", left);
-        expect(leftContainer.read("project")).toEqual(left);
-        leftContainer.clear("project"); leftContainer.clear("project");
-        expect(leftContainer.read("project")).toBeUndefined();
+    it("remembers what ended sessions left until it is done, and reads what is whole of a damaged list", () => {
+        const { leftDuties } = createSessionClaimsStore({ directory: () => root, platform: () => process.platform });
+        const one = { containerId: fullId, runtimeInvocation: fixture().begin().runtimeInvocation, projectPath: "/project" };
+        const duties = [one, { ...one, containerId: "c".repeat(64), profile: "work" }];
+        expect(leftDuties.read("project")).toEqual([]);
+        leftDuties.write("project", duties);
+        expect(leftDuties.read("project")).toEqual(duties);
+        const file = join(root, readdirSync(root).find(name => name.startsWith("project.left"))!);
+        writeFileSync(file, JSON.stringify([null, { ...one, containerId: "short" }, one]));
+        expect(leftDuties.read("project")).toEqual([one]);
+        writeFileSync(file, "{");
+        expect(leftDuties.read("project")).toEqual([]);
+        leftDuties.write("project", []); leftDuties.write("project", []);
+        expect(readdirSync(root).filter(name => name.startsWith("project.left"))).toEqual([]);
     });
 
     it("refuses a stale current receipt instead of removing a same-byte main successor", () => {

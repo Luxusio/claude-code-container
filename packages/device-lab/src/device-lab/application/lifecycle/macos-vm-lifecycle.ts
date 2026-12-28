@@ -204,6 +204,13 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
                     }
                 } else helperPreparation = {ok: true, skipped: true, helper: {status: "skipped-missing-ssh", provisioning: {status: "skipped-missing-ssh"}}};
                 if (helperPreparation.ok && !(remainingMs() > 0)) helperPreparation = {...helperPreparation, ok: false, error: "macos-helper-readiness-timeout", helper: {...helperPreparation.helper, status: "failed"}};
+                // Nobody waited for the guest, so it may not answer yet. The helper is then installed by the first use.
+                if (parsed.waitForBoot === false && !helperPreparation.ok && remainingMs() > 0) {
+                    const {error: reason, ...prepared} = helperPreparation;
+                    const provisioning = prepared.helper.provisioning;
+                    helperPreparation = {...prepared, ok: true, skipped: true, helper: {...prepared.helper, status: "pending",
+                        provisioning: {...(provisioning && typeof provisioning === "object" ? provisioning : {}), status: "pending", ...(reason ? {reason} : {})}}};
+                }
                 success = helperPreparation.ok;
             }
         }

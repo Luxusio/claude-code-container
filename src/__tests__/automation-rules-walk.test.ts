@@ -13,11 +13,11 @@ const content = (way: Way, n: number): Definition => ({trigger:{type:"manual",se
     way === "code" ? {id:"a",type:"code",input:{},code:"export default " + n,grants:[]} : way === "trust" ? {id:"a",type:"session.start",input:{}} : {id:"a",type:"note",input:{}}]});
 
 function world(): World {
-    let file: Rule[] = [], clock = 0, trust = false, rules: Rules;
+    let file: Rule[] = [], clock = 0, trust = false, archived = false, back = 0, rules: Rules;
     const boot = () => { rules = createRules({
         store:{read:() => structuredClone(file),update(change) { const next = structuredClone(file), result = change(next); file = next; return structuredClone(result); }},
         catalog:{operation:id => ({id,title:id,effect:"read",input:{type:"object"},output:{type:"object"}}),trigger:() => ({output:{}}) as never},
-        codeError:() => undefined,hash:text => text,uuid:text => text,now:() => ++clock,maxQueued:9,untrusted:() => trust ? undefined : "app"}); };
+        codeError:() => undefined,hash:text => text,uuid:text => text,now:() => ++clock,maxQueued:9,untrusted:() => trust ? undefined : "app",archived:() => new Set(archived ? [place] : [])}); };
     boot();
     const {id} = rules!.create("one",{name:"n0",project:place,draft:content("plain",0)});
     const read = () => rules.read(id);
@@ -40,6 +40,13 @@ function world(): World {
             () => ["the user reads the code",() => rules.review(id,rules.unread(read(),rules.definitionOf(read())!).map(u => u.hash))],
             (draw): Step => { const on = !!draw(2); return ["the user switches to " + on,() => { expect(rules.enable(id,on).enabled).toBe(on); }]; },
             (draw): Step => { trust = !!draw(2); return ["trust is " + trust,() => undefined]; },
+            (draw): Step => { const next = !!draw(2); return ["archived is " + next,() => {
+                const {revision,enabled} = read(), was = archived;
+                archived = next;
+                rules.rest();
+                if (was && !next && enabled) back = clock;
+                expect(read().revision).toBe(revision);
+            }]; },
             () => ["CCC stops it",() => { rules.stop(id,"too often"); expect(read()).toMatchObject({enabled:false,stopped:"too often"}); }],
             () => ["the server starts again",boot],
             ...agents.map((session,n) => (draw: Draw): Step | undefined => {
@@ -74,6 +81,9 @@ function world(): World {
             if (own) expect(rule.draft).toEqual(own);
             // Code runs only after the user has read it.
             const active = activeVersion(rule);
+            // What came while the project was archived does not count, and nothing comes meanwhile.
+            if (rule.enabled) expect(rule.since).toBeGreaterThanOrEqual(back);
+            expect(rules.matches({id:"e",type:"heard",data:{}},() => [],() => 0,id).matched).toHaveLength(rule.enabled && !archived ? 1 : 0);
             if (active) expect(rules.unread(rule,active.definition)).toEqual([]);
             expect(rule.by?.session).toBe(undo?.session);
         },

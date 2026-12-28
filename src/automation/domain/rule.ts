@@ -65,6 +65,8 @@ export interface Rule {
     by?: {session: string; words: string; at: number; before?: {active?: number; enabled: boolean; name: string; draft?: Definition}; wrote?: true};
     /** Why CCC turned it off by itself. */
     stopped?: string;
+    /** Its project is archived, so nothing starts it by itself. What comes meanwhile does not count later. */
+    resting?: true;
     origin?: Origin;
     deleted?: boolean;
 }

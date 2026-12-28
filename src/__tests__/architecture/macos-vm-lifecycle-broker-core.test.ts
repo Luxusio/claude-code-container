@@ -530,6 +530,14 @@ describe("broker macOS guest helper admission", () => {
         expect(preparations).toBe(1);
         expect(f.trace.filter(step => /^(probe|sleep)/.test(step))).toEqual([]);
     });
+
+    it("counts a machine as started when nobody waits for its guest, which does not answer yet", async () => {
+        const f = fixture({ ...device(), ssh: { host: "192.0.2.80", user: "guest", keyPath: "/owned/key" } });
+        f.ports.provisionGuestHelper = () => ({ ok: false, skipped: false, error: "macos-helper-scp-failed", helper: { status: "failed", provisioning: { status: "failed", provider: "scp" } } });
+        expect(await createBrokerMacosVmLifecycle(f.ports).start(f.input("device_start", { waitForBoot: false }))).toMatchObject({
+            kind: "completed", success: true, device: { status: "running", helper: { status: "pending", provisioning: { status: "pending", provider: "scp", reason: "macos-helper-scp-failed" } } },
+        });
+    });
 });
 
 describe("broker macOS canonical stop and finite create effects", () => {

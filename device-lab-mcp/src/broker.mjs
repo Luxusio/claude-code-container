@@ -2626,7 +2626,8 @@ export async function observeMobileSessionStatus(args) { return brokerObservatio
 /** @param {unknown} value */
 function decodeClipboardText(value) {
     if (typeof value !== 'string') return value;
-    const normalized = value.trim();
+    // The clipboard of an Android device comes in lines of 76 characters.
+    const normalized = value.replace(/\s+/g, '');
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized) || normalized.length % 4 === 1) return value;
     try {
         const decoded = Buffer.from(normalized,'base64').toString('utf8');
@@ -2659,6 +2660,7 @@ export async function executeMobileEffect(args, effect) {
     }
     case 'type-text': frame=post('/keys',{text:effect.text,value:[...effect.text]}); break;
     case 'send-key': frame=post('/keys',{text:effect.key,value:[effect.key]}); break;
+    case 'send-key-name': frame=shell('input',['keyevent',effect.key]); break;
     case 'send-key-code': frame=keycode(effect.keyCode); break;
     case 'back': frame=post('/back',{}); break;
     case 'home': frame=android ? keycode(3) : post('/execute/sync',{script:'mobile: pressButton',args:[{name:'home'}]}); break;

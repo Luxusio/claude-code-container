@@ -19,7 +19,7 @@ import { createWaitBudget } from "../wait-budget.mjs";
 import { createHash, randomUUID } from "crypto";
 import { join } from "path";
 import { androidDiscovery, appiumDiscovery, performAndroidAppEffect, presentAndroidAppOutcome, androidEnvironmentObservation, presentAndroidEnvironmentOutcome, observeAndroidScreenshot } from "./android.mjs";
-import { deviceShell, run, runBuffer, runWithTimeout } from "../commands.mjs";
+import { androidDoubleTap, androidTypeText, deviceShell, run, runBuffer, runWithTimeout } from "../commands.mjs";
 import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult } from "../responses.mjs";
@@ -416,8 +416,9 @@ const androidControlTransferPorts = {
         return { kind: "ready", target };
     },
     tap: (target, point) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "tap", String(point.x), String(point.y)]))),
+    doubleTap: (target, point) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, androidDoubleTap(point)))),
     swipe: (target, swipe) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "swipe", String(swipe.x1), String(swipe.y1), String(swipe.x2), String(swipe.y2), String(swipe.durationMs)]))),
-    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, deviceShell("input", "text", String(text).replace(/\s/g, "%s"))))),
+    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, androidTypeText(String(text))))),
     key: (target, key) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(key)]))),
     navigate: (target, navigation) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(androidNavigationKey(navigation))]))),
     disableAutoRotation: target => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "settings", "put", "system", "accelerometer_rotation", "0"]))),

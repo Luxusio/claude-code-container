@@ -519,8 +519,8 @@ describe("macOS current native facade", () => {
         commands.timed.mockImplementation(command => command === "/fixture/scp" && fails
             ? { status: 255, stdout: "", stderr: "Connection refused" } : { status: 0, stdout: "ready", stderr: "" });
         const { pending } = await f.begin({ waitForBoot: false });
-        if (fails) expect(failurePayload(await pending)).toMatchObject({ error: "macos-helper-scp-failed" });
-        else expect(payload(await pending).device).toMatchObject({ status: "running", bootReady: false });
+        // The machine runs, whether its guest answers yet or not.
+        expect(payload(await pending).device).toMatchObject({ status: "running", bootReady: false });
         expect(commands.timed.mock.calls.map(([command, , timeout]) => [command, timeout])).toEqual([["/fixture/tart", 800], ["/fixture/scp", 800], ...fails ? [] : [["/fixture/ssh", 800]]]);
         expect(vi.getTimerCount()).toBe(0);
     });

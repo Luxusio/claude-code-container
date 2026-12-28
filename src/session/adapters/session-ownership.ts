@@ -8,7 +8,7 @@ import type { NativeSessionFileReceipt } from "../ports/session-claim-observatio
 export { validateNativeRuntimeInvocation as decodeNativeSessionRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
 
 export function captureNativeSessionFile(path: string, maximumBytes: number): NativeSessionFileReceipt {
-    if (!Number.isSafeInteger(maximumBytes) || maximumBytes <= 0 || maximumBytes > 65536) {
+    if (!Number.isSafeInteger(maximumBytes) || maximumBytes <= 0 || maximumBytes > 1048576) {
         throw new TypeError("Invalid session file byte limit.");
     }
     const named = lstatSync(path, { bigint: true });

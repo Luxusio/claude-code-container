@@ -45,10 +45,11 @@ async function connect(address, onEvent, onClose) {
         if (message.error) answer?.reject(new Error(message.error.message)); else answer?.resolve(message.result);
     });
     return {
-        send(method, params = {}) {
+        /** @param {string} method @param {object} [params] @param {boolean} [limited] whether an answer has to come soon */
+        send(method, params = {}, limited = true) {
             const id = ++last, { promise, resolve, reject } = Promise.withResolvers();
             if (socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("web-page-closed"));
-            const timer = setTimeout(() => { waiting.delete(id); reject(new Error("web-browser-silent")); }, ANSWER_MS);
+            const timer = limited ? setTimeout(() => { waiting.delete(id); reject(new Error("web-browser-silent")); }, ANSWER_MS) : undefined;
             const settle = done => value => { clearTimeout(timer); done(value); };
             waiting.set(id, { resolve: settle(resolve), reject: settle(reject) });
             socket.send(JSON.stringify({ id, method, params }));
@@ -62,7 +63,7 @@ async function connect(address, onEvent, onClose) {
 export function createWebLiveSource(port, page) {
     let client, latest = null, modifiers = 0, buttons = 0, click = { at: 0, x: 0, y: 0, button: "", count: 0 };
     /** Resolves when the page asks something. An input that causes a question is not answered before the question is. */
-    let asked = Promise.withResolvers();
+    let asked = Promise.withResolvers(), asking = false;
     const mouse = (type, input, more) => client.send("Input.dispatchMouseEvent", { type, x: input.x, y: input.y, modifiers, buttons, ...more });
     async function perform(input) {
         if (input.type === "text") return client.send("Input.insertText", { text: input.text });
@@ -75,7 +76,8 @@ export function createWebLiveSource(port, page) {
             return client.send("Input.dispatchKeyEvent", input.down ? { type: text ? "keyDown" : "rawKeyDown", ...rest, ...text && { text } } : { type: "keyUp", ...rest });
         }
         if (input.type === "wheel") return mouse("mouseWheel", input, { deltaX: input.dx * WHEEL_STEP, deltaY: input.dy * WHEEL_STEP });
-        if (input.type === "move") return mouse("mouseMoved", input, {});
+        // Without the button that is held down, the page selects and drags nothing.
+        if (input.type === "move") return mouse("mouseMoved", input, { button: Object.keys(BUTTON_BITS).find(name => buttons & BUTTON_BITS[name]) ?? "none" });
         if (input.type === "press") {
             const now = performance.now(), again = click.button === input.button && now - click.at < DOUBLE_CLICK_MS
                 && Math.hypot(click.x - input.x, click.y - input.y) <= DOUBLE_CLICK_DISTANCE;
@@ -95,14 +97,18 @@ export function createWebLiveSource(port, page) {
                     first.resolve(latest.screen);
                     signals.changed();
                 } else if (method === "Page.javascriptDialogOpening") {
+                    asking = true;
                     signals.asks({ kind: params.type, message: params.message, value: params.defaultPrompt ?? "" });
                     asked.resolve();
                 } else if (method === "Page.javascriptDialogClosed") {
+                    asking = false;
                     asked = Promise.withResolvers();
                     signals.asks(null);
                 } else if (method === "Inspector.targetCrashed") signals.ended("page-crashed");
             }, () => { first.reject(new Error("web-page-closed")); signals.ended("page-closed"); });
-            await client.send("Page.enable");
+            // A page that already asks something answers this only after the question. Until then it still sends pictures.
+            asked.resolve();
+            client.send("Page.enable", {}, false).then(() => { if (!asking) asked = Promise.withResolvers(); }, () => undefined);
             await client.send("Page.startScreencast", { format: "jpeg", quality: 80 });
             const timer = setTimeout(() => first.reject(new Error("web-picture-missing")), ANSWER_MS);
             try { return await first.promise; } finally { clearTimeout(timer); }
@@ -124,7 +130,11 @@ export function createWebLiveSource(port, page) {
         async resize({ width, height }) { await client.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false }); },
         async inspect(x, y) {
             let found;
-            try { found = await client.send("DOM.getNodeForLocation", { x, y, includeUserAgentShadowDOM: false }); } catch { return null; }
+            try {
+                // It counts from the start of the page, not from the part on the screen.
+                const { cssVisualViewport: view } = await client.send("Page.getLayoutMetrics");
+                found = await client.send("DOM.getNodeForLocation", { x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false });
+            } catch { return null; }
             const { nodes } = await client.send("Accessibility.getPartialAXTree", { backendNodeId: found.backendNodeId, fetchRelatives: true });
             const { frameTree } = await client.send("Page.getFrameTree");
             const named = nodes.find(node => !node.ignored && node.name?.value);
@@ -144,6 +154,14 @@ async function sessionOf(pid) {
     return "";
 }
 
+/** The browser writes its port into its folder. With a fixed port it may have no such file, and with its usual folder it names none. */
+async function devTools(folder, words) {
+    const fixed = Number(words.find(word => word.startsWith("--remote-debugging-port="))?.split("=")[1]);
+    if (fixed) return { port: fixed, address: (await (await fetch(`http://127.0.0.1:${fixed}/json/version`, { signal: AbortSignal.timeout(ANSWER_MS) })).json()).webSocketDebuggerUrl };
+    const [line, path] = (await readFile(`${folder}/DevToolsActivePort`, "utf8")).split("\n");
+    return { port: Number(line), address: `ws://127.0.0.1:${Number(line)}${path}` };
+}
+
 /** The pages of every browser of this container that has a DevTools port. Read from the running programs, not from known folders. */
 export async function listWebScreens() {
     const screens = [];
@@ -152,10 +170,10 @@ export async function listWebScreens() {
             const words = (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0");
             if (words.some(word => word.startsWith("--type=")) || !words.some(word => word.startsWith("--remote-debugging-port="))) continue;
             const folder = words.find(word => word.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length);
-            if (!folder || !/chrom/i.test(await readlink(`/proc/${pid}/exe`))) continue;
-            const [line, path] = (await readFile(`${folder}/DevToolsActivePort`, "utf8")).split("\n"), port = Number(line);
+            if (!/chrom/i.test(await readlink(`/proc/${pid}/exe`))) continue;
+            const { port, address } = await devTools(folder, words);
             const session = await sessionOf(pid);
-            const browser = await connect(`ws://127.0.0.1:${port}${path}`, () => undefined, () => undefined);
+            const browser = await connect(address, () => undefined, () => undefined);
             // Not from /json/list: that address changes signs such as & in a title.
             let targets;
             try { targets = (await browser.send("Target.getTargets")).targetInfos; } finally { browser.close(); }

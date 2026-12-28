@@ -15,14 +15,6 @@ function consumedDirectLeaseCapabilities<Timer>(ports: PhysicalLeasePorts<Timer>
         const error: string | undefined = claim.error;
         void [conflict, error];
     }
-    const residue = application.releaseResidue("android-device", { hardwareId: "serial", deviceId: "owned-device" }, { requireLockAbsent: true });
-    if (residue.ok) {
-        const removed: boolean = residue.authoritativeLockRemoved;
-        void removed;
-    } else {
-        const error: string = residue.error;
-        void error;
-    }
     const mutation = application.releaseWithMutation("android-device", "serial", "owned-device", { claimNonce: "operation" }, () => ({ ok: true, restored: true, rollback: () => undefined }));
     if (mutation.ok) {
         const restored: boolean = mutation.mutation.restored;

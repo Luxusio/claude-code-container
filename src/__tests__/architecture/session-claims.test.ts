@@ -11,7 +11,7 @@ import type { ProcessStartObservation, SessionLockLiveness } from "../../session
 import { sessionLockOwner } from "../../session/domain/session-lock.js";
 import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../runtime/ports/container-runtime-invocation.js";
 import type { SessionClaimObservationSnapshot } from "../../session/ports/session-claim-observation.js";
-import type { LeftContainer, SessionClaimsPorts } from "../../session/ports/session-claims.js";
+import type { LeftDuty, SessionClaimsPorts } from "../../session/ports/session-claims.js";
 import type { SessionOwnershipReceipt } from "../../session/ports/session-ownership.js";
 
 const current = "project--current.lock";
@@ -54,7 +54,7 @@ function fixture(entries: string[] = [], contents: Record<string, string> = {}) 
     const writes: Array<[string, string]> = [];
     const removals: string[] = [];
     const unfinished: string[] = [];
-    const left = new Map<string, LeftContainer>();
+    const left = new Map<string, readonly LeftDuty[]>();
     const leftStops: string[] = [];
     const cleanups: SessionClaimObservationSnapshot[] = [];
     const batches: Array<readonly number[]> = [];
@@ -151,11 +151,10 @@ function fixture(entries: string[] = [], contents: Record<string, string> = {}) 
                 unfinished.push(name);
                 return undefined;
             },
-            leftContainer: {
-                read: prefix => left.get(prefix),
-                write(prefix, value) { expect(held).toBe(true); left.set(prefix, value); return undefined; },
-                clear(prefix) { expect(held).toBe(true); left.delete(prefix); return undefined; },
-                stop(value) { expect(held).toBe(true); leftStops.push(value.containerId); return undefined; },
+            leftDuties: {
+                read: prefix => left.get(prefix) ?? [],
+                write(prefix, value) { expect(held).toBe(true); if (value.length) left.set(prefix, value); else left.delete(prefix); return undefined; },
+                settle(value) { expect(held).toBe(true); leftStops.push(value.containerId); return undefined; },
             },
             projectId() { return "project"; },
             cleanup(snapshot) {
@@ -383,7 +382,7 @@ describe("guarded stale session reset", () => {
         expect(f.recover()).toEqual([]);
         expect(f.cleanups).toEqual([]);
         expect(f.left.size).toBe(notes);
-        f.app.stopLeftContainer("project");
+        f.app.settleLeftDuties("project");
         expect(f.leftStops).toEqual(cleanupEnabled ? [fullId] : []);
     });
 
@@ -625,12 +624,12 @@ describe("obligation transfer retains a responsible successor", () => {
             f.alive(8, "owner-start"); f.alive(peer.observation.guardian.pid, "guardian-start");
             expect(end()).toEqual({ sharedDeviceCleanupBlocked: true, exactContainerStopBlocked: true, responsibilityTransferred: true });
             expect(f.names).toEqual([other]);
-            expect(f.left.get("project")?.containerId).toBe(fullId);
-            f.app.stopLeftContainer("project");
+            expect(f.left.get("project")).toMatchObject([{ containerId: fullId, projectPath: "/project" }]);
+            f.app.settleLeftDuties("project");
             expect(f.leftStops).toEqual([]);
             f.dead(8);
-            f.app.stopLeftContainer("project");
-            f.app.stopLeftContainer("project");
+            f.app.settleLeftDuties("project");
+            f.app.settleLeftDuties("project");
             expect(f.leftStops).toEqual([fullId]);
             expect(f.left.size).toBe(0);
         });
@@ -641,7 +640,7 @@ describe("obligation transfer retains a responsible successor", () => {
             const ready = f.attach(other);
             f.inGuard(() => f.app.retireOwnedClaimInHeldLifecycleLock(ready.receipt, ready.observation.binding, ready.runtimeInvocation,
                 { containerId: fullId, cleanupEnabled: true, containerStopped: true, responsibilityTransferred: false }));
-            f.app.stopLeftContainer("project");
+            f.app.settleLeftDuties("project");
             expect(f.leftStops).toEqual([]);
             expect(f.left.size).toBe(0);
         });
@@ -649,9 +648,20 @@ describe("obligation transfer retains a responsible successor", () => {
             const { f, peer, end } = beside();
             f.alive(8, "owner-start"); f.alive(peer.observation.guardian.pid, "guardian-start");
             end(); f.dead(8);
-            f.ports.responsibility!.leftContainer.stop = () => { throw new Error("engine gone"); };
-            expect(() => f.app.stopLeftContainer("project")).toThrow("engine gone");
+            f.ports.responsibility!.leftDuties.settle = () => { throw new Error("engine gone"); };
+            expect(() => f.app.settleLeftDuties("project")).toThrow("engine gone");
             expect(f.left.size).toBe(1);
+        });
+        it("keeps one duty for each container and engine, and does the others when one fails", () => {
+            const f = fixture();
+            const duty = (containerId: string, host?: string): LeftDuty => ({ containerId, runtimeInvocation: invocation(host), projectPath: "/project" });
+            const all = [duty(fullId), duty(fullId, "unix:///other.sock"), duty(differentId)];
+            f.left.set("project", all);
+            const { settle } = f.ports.responsibility!.leftDuties;
+            f.ports.responsibility!.leftDuties.settle = one => { if (one === all[1]) throw new Error("engine gone"); return settle(one); };
+            expect(() => f.app.settleLeftDuties("project")).toThrow("engine gone");
+            expect(f.leftStops).toEqual([fullId, differentId]);
+            expect(f.left.get("project")).toEqual([all[1]]);
         });
         it("keeps its own duty when only the guardian of the other one lives", () => {
             const { f, peer, end } = beside();
@@ -669,7 +679,7 @@ describe("obligation transfer retains a responsible successor", () => {
                 expect(end).toThrow(/session-cleanup-responsibility-incomplete/);
                 f.alive(8, "owner-start");
                 expect(end()).toMatchObject({ responsibilityTransferred: true });
-                expect(f.left.get("project")?.containerId).toBe(fullId);
+                expect(f.left.get("project")).toMatchObject([{ containerId: fullId, projectPath: "/project" }]);
             }
         });
     });

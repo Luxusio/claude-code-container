@@ -286,7 +286,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS real-device fl
         expect(healthyReuse.isError, JSON.stringify(healthyReuse)).not.toBe(true);
         const readyReuseLog = readFileSync(logPath, "utf-8").slice(beforeReadyReuse);
         expect((readyReuseLog.match(/appium-http GET \/status\n/g) || []).length).toBe(1);
-        expect((readyReuseLog.match(/appium-http GET \/session\/IOS-SESSION-1\n/g) || []).length).toBe(1);
+        expect((readyReuseLog.match(/appium-http GET \/session\/IOS-SESSION-1\/timeouts\n/g) || []).length).toBe(1);
         expect(readyReuseLog).not.toContain("appium-http POST /session");
 
         const externalReuse = await exerciseStaleExternalIosSession(context, "ios-device", "ios-device-real-iphone");
@@ -294,7 +294,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS real-device fl
         const externalRequests = externalReuse.log.split("\n").filter((line) => line.startsWith("appium-http "));
         expect(externalRequests).toEqual([
             "appium-http GET /status",
-            `appium-http GET /session/${externalReuse.previousSessionId}`,
+            `appium-http GET /session/${externalReuse.previousSessionId}/timeouts`,
             "appium-http POST /session",
             "appium-http GET /session/IOS-SESSION-2/source",
         ]);

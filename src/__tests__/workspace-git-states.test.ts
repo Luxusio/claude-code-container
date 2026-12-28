@@ -11,6 +11,7 @@ import {
     listWorkspaces, needsSubmoduleSetup, removeWorkspace, createWorkspace,
 } from "../worktree.js";
 import { noteCreation } from "../workspace/adapters/moves.js";
+import { pasteableArgument as pasted } from "../workspace/adapters/terminal-text.js";
 import { settleInterrupted } from "../workspace/composition/recovery.js";
 import { open } from "./helpers/workspace-commands.js";
 
@@ -60,7 +61,7 @@ describe("the branch of a workspace", () => {
         const source = kind === "one" ? repository(join(folder,"one")) : several();
         const {path} = await open(source,"topic"), checkout = kind === "one" ? path : join(path,"app");
         git(checkout,"switch","--quiet","--detach");
-        expect(() => removeWorkspace(source,"topic")).toThrow(`git -C ${checkout} switch topic`);
+        expect(() => removeWorkspace(source,"topic")).toThrow(`git -C ${pasted(checkout)} switch topic`);
         expect(listWorkspaces(source)).toEqual([{branch:"topic",path,current:"HEAD"}]);
         expect(removeWorkspace(source,"topic",{force:true}).errors).toEqual([]);
         expect(existsSync(path)).toBe(false);
@@ -72,7 +73,7 @@ describe("the branch of a workspace", () => {
         writeFileSync(join(source,"file.txt"),"main\n"); git(source,"commit","--quiet","-am","main");
         writeFileSync(join(path,"file.txt"),"topic\n"); git(path,"commit","--quiet","-am","topic");
         expect(spawnSync("git",["rebase","main"],{cwd:path}).status).not.toBe(0);
-        expect(() => removeWorkspace(source,"topic")).toThrow(`git -C ${path} rebase --abort`);
+        expect(() => removeWorkspace(source,"topic")).toThrow(`git -C ${pasted(path)} rebase --abort`);
         expect(removeWorkspace(source,"topic",{force:true}).errors).toEqual([]);
         expect(existsSync(path)).toBe(false);
     });
@@ -80,7 +81,7 @@ describe("the branch of a workspace", () => {
         const source = repository(join(folder,"one")), {path} = await open(source,"topic");
         git(path,"switch","--quiet","-c","other");
         expect(listWorkspaces(source)).toEqual([{branch:"topic",path,current:"other"}]);
-        expect(() => removeWorkspace(source,"topic")).toThrow(`git -C ${path} switch topic`);
+        expect(() => removeWorkspace(source,"topic")).toThrow(`git -C ${pasted(path)} switch topic`);
     });
     it("is not read from a repository around the workspaces", async () => {
         const around = repository(folder), source = join(around,"several");
@@ -132,7 +133,7 @@ describe("a workspace", () => {
         expect((await open(source,"topic")).path).toBe(path);
         getWorktreeGitMounts(path,true);
         // One that is made new would lack the files.
-        expect(() => createWorkspace(source,"second")).toThrow(`git -C ${source} submodule update --init -- libs/inner`);
+        expect(() => createWorkspace(source,"second")).toThrow(`git -C ${pasted(source)} submodule update --init -- libs/inner`);
         expect(existsSync(getWorkspacePath(source,"second"))).toBe(false);
         expect(removeWorkspace(source,"topic").errors).toEqual([]);
         expect(existsSync(path)).toBe(false);
@@ -165,7 +166,7 @@ describe("a workspace", () => {
         renameSync(join(source,"lib"),join(source,"lib2"));
         expect(() => removeWorkspace(source,"topic",{force:true})).toThrow("its old name");
         git(join(source,"lib2"),"worktree","repair",join(path,"lib"));
-        expect(() => removeWorkspace(source,"topic",{force:true})).toThrow(`git --git-dir ${join(source,"lib2",".git")} worktree remove ${join(path,"lib")}`);
+        expect(() => removeWorkspace(source,"topic",{force:true})).toThrow(/git --git-dir .*lib2.*\.git"? worktree remove .*lib/);
         git(source,"--git-dir",join(source,"lib2",".git"),"worktree","remove",join(path,"lib"));
         expect(removeWorkspace(source,"topic",{force:true}).errors).toEqual([]);
         expect(existsSync(path)).toBe(false);

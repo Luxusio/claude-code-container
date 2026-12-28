@@ -5,7 +5,7 @@ export type ClipboardMarkerObservation =
     | { kind: "unavailable" };
 
 export type ClipboardCaptureObservation<Bytes> =
-    | { kind: "captured"; snapshot: CapturedClipboardSnapshot<Bytes>; fileReferences: string[]; textImagePaths: string[] }
+    | { kind: "captured"; snapshot: CapturedClipboardSnapshot<Bytes>; fileReferences: string[] }
     | { kind: "unavailable" };
 
 export interface ClipboardSnapshotPorts<Bytes extends ClipboardBytes> {

@@ -25,6 +25,6 @@ export function clock({value = "",label,oninput}: {value?: string; label?: strin
     }});
     made.classList.add("ui-clock");
     made.addEventListener("change",() => { tell(timeOf(made.value)); made.value = last; });
-    suggest(made,() => halves,{all:true});
+    suggest(made,() => halves,{all:true,near:timeOf});
     return made;
 }

@@ -191,6 +191,8 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                                 expectedStartupContainerId = containerId;
                                 invocationStartedContainers.add(containerId);
                                 ports.recordSessionOwnStartInHeldLifecycleLock(containerId);
+                                // From here on another session knows that the setup is due, also if this one is stopped.
+                                ports.containerSetup(containerId).begin();
                             },
                             bindGuard,
                             onBeforeMutation: () => {
@@ -224,7 +226,13 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 // Skip heavy setup if an earlier session finished it for this run of the
                 // container. A session that was stopped in between leaves no record.
                 const setup = ports.containerSetup(readyContainerName);
-                if (!setup.complete) {
+                // A session of an earlier version set the container up without a record. While others work in it, nothing is installed
+                // under their hands: the setup waits for a start without them.
+                const leave = setup.state === "unknown" && !invocationStartedContainers.has(readyContainerName)
+                    && ports.sessionClaims(sessionContainerPrefix, sessionLockFile).some(claim => claim !== ports.lockName(sessionLockFile));
+                const needsSetup = setup.state !== "complete" && !leave;
+                if (needsSetup) {
+                    setup.begin();
                     // Setup steps. spawnSync blocks the event loop so wrapping in Promise.all
                     // doesn't actually parallelize — run each step with its own progress line
                     // so the user can see exactly where time is being spent.
@@ -255,10 +263,9 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     }
                 }
 
-                if (!setup.complete) {
+                if (needsSetup) {
                     ports.report({ kind: "progress", phase: "mise" });
-                    ports.installProjectTools(readyContainerName, projectMountPath);
-                    setup.finish(readyContainerName);
+                    if (ports.installProjectTools(readyContainerName, projectMountPath) !== false) setup.finish(readyContainerName);
                 }
 
                 // This is deliberately the final restart-capable readiness step. A

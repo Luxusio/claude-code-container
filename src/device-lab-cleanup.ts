@@ -9,17 +9,19 @@ import { MACHINE_STOP_LIMIT_MS, VIRTUAL_MACHINE_LEFT_RUNNING, windowsSandboxClai
 import type { OwnedCleanupRuntime, CleanupDeviceResult, CleanupStopEffect, CleanupStopEffectsResult } from "./device-admin/domain/device-admin-cleanup.js";
 export { shouldCleanupDevice } from "./device-admin/domain/device-admin-cleanup.js";
 // Cohesive native cleanup authority. Legacy admin imports and reexports shared bindings.
-import { existsSync, readdirSync, unlinkSync } from "fs";
+import { unlinkSync } from "fs";
 import { createHash } from "crypto";
 import { homedir } from "os";
 import { dirname, join } from "path";
 import { spawnSync } from "child_process";
 import { isDeepStrictEqual } from "util";
+import { deviceProgram } from "@ccc/device-lab/program-search.js";
 import { deviceLabOwnerBasis, deviceLabOwnerId as canonicalDeviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
 import { inspectDeviceRuntimeProcessIdentity, recordedDeviceRuntimeProcessEnded, signalDeviceRuntimeProcess } from "@ccc/device-lab/device-lab-process-identity.js";
 import { assertOwnerDeviceStateWritable, readOwnerDeviceStateFile } from "@ccc/device-lab/device-lab-owner-state.js";
 import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePhysicalLease } from "@ccc/device-lab/device-lab-ownership-state.js";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { forgetCreationsOf } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import { reached, sandboxMachineState, simulatorMachineState, tartListArguments, tartMachineState, type MachineState } from "@ccc/device-lab/providers/domain/lifecycle/machine-state.mjs";
 import { instanceOwned } from "@ccc/device-lab/providers/domain/owned-instance.mjs";
 import { resolveOwnedIosSimulator } from "@ccc/device-lab/device-lab/domain/ios-simulator-target.js";
@@ -110,6 +112,11 @@ function ownerDeviceOperationLockFile(ownerId: string, stateKey: string, deviceI
     return join(dirname(ownerDevicesFile(ownerId, stateKey)), "operations", `${key}.lock`);
 }
 
+/** For a caller that holds the operation of the device and is about to remove its record. */
+export function forgetOwnerDeviceCreations(ownerId: string, stateKey: string, record: DeviceRecord): void {
+    forgetCreationsOf(join(dirname(ownerDevicesFile(ownerId, stateKey)), "operations"), record);
+}
+
 export function withAdminOwnerDeviceOperation<T>(ownerId: string, stateKey: string, deviceId: string, operation: () => T): T {
     return withSharedMutationLock(ownerDeviceOperationLockFile(ownerId, stateKey, deviceId), operation, {
         waitMs: 30000,
@@ -147,68 +154,7 @@ export function transitionOwnerDeviceRecord(
     return { found, matched, currentDevice };
 }
 
-export function commandPath(command: string): string | null {
-    const result = process.platform === "win32"
-        ? spawnSync("where", [command], { encoding: "utf-8", env: process.env, windowsHide: true })
-        : spawnSync("/bin/sh", ["-c", `command -v ${command}`], {
-            encoding: "utf-8",
-            env: process.env,
-            windowsHide: true,
-        });
-    if (result.status !== 0) return androidSdkToolPath(command);
-    const firstPath = (result.stdout || "")
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find(Boolean);
-    return firstPath || androidSdkToolPath(command);
-}
-
-function androidSdkToolPath(command: string): string | null {
-    const executableNames = process.platform === "win32" && !/\.(exe|bat|cmd)$/i.test(command)
-        ? [command, `${command}.exe`, `${command}.bat`, `${command}.cmd`]
-        : [command];
-    for (const sdk of androidSdkCandidates()) {
-        const subdirs = androidToolSubdirs(sdk, command);
-        for (const subdir of subdirs) {
-            for (const executable of executableNames) {
-                const candidate = join(sdk, subdir, executable);
-                if (existsSync(candidate)) return candidate;
-            }
-        }
-    }
-    return null;
-}
-
-function androidSdkCandidates(): string[] {
-    return [
-        process.env.ANDROID_HOME,
-        process.env.ANDROID_SDK_ROOT,
-        process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Android", "Sdk") : null,
-        process.env.APPDATA ? join(process.env.APPDATA, "Android", "Sdk") : null,
-        join(homedir(), "AppData", "Local", "Android", "Sdk"),
-        join(homedir(), "Android", "Sdk"),
-        join(homedir(), "Library", "Android", "sdk"),
-        "/opt/android-sdk",
-        "/usr/local/android-sdk",
-    ].filter((candidate): candidate is string => Boolean(candidate));
-}
-
-function androidToolSubdirs(sdk: string, command: string): string[] {
-    if (command === "adb") return ["platform-tools"];
-    if (command === "emulator") return ["emulator"];
-    if (command === "avdmanager") {
-        const versioned: string[] = [];
-        try {
-            for (const entry of readdirSync(join(sdk, "cmdline-tools"), { withFileTypes: true })) {
-                if (entry.isDirectory()) versioned.push(`cmdline-tools/${entry.name}/bin`);
-            }
-        } catch {
-            // Android command-line tools are optional.
-        }
-        return ["cmdline-tools/latest/bin", ...versioned, "cmdline-tools/bin", "tools/bin"];
-    }
-    return [];
-}
+export function commandPath(command: string): string | null { return deviceProgram(command); }
 
 export function runCommand(command: string | null, args: string[], timeoutMs?: number, input?: string): CommandResult | null {
     if (!command) return null;

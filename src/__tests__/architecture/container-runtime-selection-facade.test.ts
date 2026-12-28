@@ -150,7 +150,11 @@ describe("container runtime selection compatibility facade", () => {
             ["podman", ["info", "--format", "{{.Host.Security.Rootless}}"]],
         ]);
         // Every call hides its console on Windows, those before the capture too.
-        for (const call of probe.mock.calls) expect({ windowsHide: true, ...normalizeNativeRuntimeCall(call)[2] as object }).toEqual(probeOptions);
+        for (const call of probe.mock.calls) {
+            const [, argv, options] = normalizeNativeRuntimeCall(call);
+            // What the engine is is asked for longer.
+            expect({ windowsHide: true, ...options as object }).toEqual((argv as string[])[0] === "info" ? { ...probeOptions, timeout: 30_000 } : probeOptions);
+        }
         expect(capture).toHaveBeenCalledExactlyOnceWith("podman");
     });
 

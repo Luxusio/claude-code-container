@@ -64,6 +64,7 @@ function win(p: Partial<Win> = {}): Win {
         disposeUpload: unexpected,
         click: unexpected,
         doubleClick: unexpected,
+        supportsKey: () => true,
         key: unexpected,
         type: unexpected,
         scroll: unexpected,

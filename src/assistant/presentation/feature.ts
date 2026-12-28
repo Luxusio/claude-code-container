@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SessionWork } from "../../board/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -10,8 +10,10 @@ import { automaticTurns, instructions, limits, repeatLimits, type Entry, type Pl
 import { registerMainTools } from "./tools.js";
 
 const text = typed(z.string().trim().min(1).max(limits.text),"한 번에 1자부터 " + limits.text + "자까지 보낼 수 있습니다.");
+/** The same parts always give the same entry. */
+const entryOf = (parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0,32);
 const entry = z.string().max(100), size = z.int().min(1).max(limits.page).default(40);
-const ended = z.object({answer:z.string(),reason:z.string().max(40)}), given = z.object({ids:z.array(entry).max(1000)});
+const ended = z.object({answer:z.string(),reason:z.string().max(40),turn:z.string().max(200).optional()}), given = z.object({ids:z.array(entry).max(1000)});
 const noticeOf = (question: string) => "assistant:" + question;
 /** What can change how the work of a session goes. */
 const facts = new Set(["task.changed","agent.activity","session.ended","session.started","inbox.changed","delegate.changed","message.changed"]);
@@ -47,7 +49,7 @@ export const createAssistantFeature: FeatureFactory = context => {
             if (path === "next") return assistant.cli.next(session,z.object({busy:z.boolean()}).parse(data).busy,signal);
             if (path === "entered") assistant.cli.entered(given.parse(data).ids);
             else if (path === "refused") assistant.cli.refused(given.parse(data).ids);
-            else if (path === "ended") { const {answer,reason} = ended.parse(data); assistant.cli.ended(answer,reason); }
+            else if (path === "ended") { const {answer,reason,turn} = ended.parse(data); assistant.cli.ended(answer,reason,turn === undefined ? undefined : part => entryOf([session,turn,part])); }
         },
     };
     /** How the work goes now belongs to every entry about it. */

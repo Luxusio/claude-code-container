@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { join } from "path";
 import { ownerStateDir, readOwnerDevices, withOwnerDeviceOperation } from "./device-store.mjs";
-import { forgetRecordedCreations, noteCreation, settleCreations } from "../adapters/state/unfinished-creations.mjs";
+import { forgetCreationsOf, forgetRecordedCreations, noteCreation, settleCreations } from "../adapters/state/unfinished-creations.mjs";
 
 const creating = new AsyncLocalStorage();
 
@@ -14,6 +14,12 @@ export async function withDeviceCreation(backend, deviceId, remove, operation) {
     const result = await creating.run({ directory, deviceId }, operation);
     forgetRecordedCreations(directory, deviceId, records);
     return result;
+}
+
+/** Called right before a deletion that holds the operation of its device. */
+export function forgetDeviceCreation(backend, deviceId) {
+    const record = readOwnerDevices(backend).find(device => device.id === deviceId);
+    if (record) forgetCreationsOf(join(ownerStateDir(backend), "operations"), record);
 }
 
 /** Called right before the AVD, simulator or VM is made. Without an answer nothing is noted. */

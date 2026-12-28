@@ -33,7 +33,8 @@ const handed = (s: TreeSession) => s.origin === "automation" && s.state === "exi
 export const archived = (s: TreeSession) => s.completed === true || s.closed !== undefined || left(s) || handed(s) || (s.source === "external" && s.state === "exited");
 /** The user archived it. It stands with everything archived in the settings, not on the left. */
 export const put = (s: TreeSession | undefined) => s?.completed === true;
-const live = (s: TreeSession) => s.state === "running" || s.state === "unknown";
+/** The program of one that the user has closed goes on for a moment, but it is over for them. */
+const live = (s: TreeSession) => (s.state === "running" || s.state === "unknown") && s.closed === undefined;
 /** Archiving a session says that the user does not want to be asked. */
 export const waits = (s: TreeSession) => s.state === "running" && !archived(s) && s.activity?.state === "waiting";
 const helpers = (s: TreeSession) => s.state === "running" ? s.subagents?.filter(a => a.state === "running").length ?? 0 : 0;
@@ -73,6 +74,8 @@ export function relations<S extends TreeSession>(sessions: S[]) {
         return {running:all.filter(live).length + helpers(s),waiting:all.filter(waits).length};
     }
     return {known,listed,below,above,work,
+        /** What only its terminal tool shows. */
+        shells:(id: string) => (children.get(id) ?? []).filter(c => inTool(c) && !listed(c) && live(c)),
         /** The cards of a session. */
         cards:(s: S) => waitingFirst((children.get(s.id) ?? []).filter(c => !inTool(c)).map(c => ({c,waits:waits(c) || work(c).waiting > 0}))).map(p => p.c),
         /** Whether other sessions belong to it, or its agent has helpers. */

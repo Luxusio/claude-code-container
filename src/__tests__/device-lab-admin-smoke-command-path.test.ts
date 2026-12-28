@@ -27,19 +27,8 @@ describe("deviceLabSmoke command discovery", () => {
         vi.stubEnv("ANDROID_SDK_ROOT", "");
         setPlatform("win32");
         spawnSyncMock.mockReset();
-        spawnSyncMock.mockImplementation((command, args) => {
-            if (command === "where") {
-                const tool = Array.isArray(args) ? args[0] : undefined;
-                if (tool === "wsb") {
-                    return {
-                        status: 0,
-                        stdout: "C:\\Tools\\wsb.exe\r\nC:\\Other\\wsb.exe\r\n",
-                    } as ReturnType<typeof spawnSync>;
-                }
-                return { status: 1 } as ReturnType<typeof spawnSync>;
-            }
-            return { status: 0, stdout: "ok\n", stderr: "" } as ReturnType<typeof spawnSync>;
-        });
+        vi.stubEnv("PATH", "");
+        spawnSyncMock.mockReturnValue({ status: 0, stdout: "ok\n", stderr: "" } as ReturnType<typeof spawnSync>);
     });
 
     afterEach(() => {
@@ -51,14 +40,19 @@ describe("deviceLabSmoke command discovery", () => {
         tempRoot = null;
     });
 
-    it("uses a CRLF-trimmed Windows where path for real-provider smoke commands", () => {
+    it("finds the programs of the Microsoft Store when they are not on PATH", () => {
+        tempRoot = join(tmpdir(), `ccc-windows-apps-${Date.now()}`);
+        const apps = join(tempRoot, "Microsoft", "WindowsApps"), wsb = join(apps, "wsb.exe");
+        mkdirSync(apps, { recursive: true });
+        writeFileSync(wsb, "");
+        process.env.LOCALAPPDATA = tempRoot;
         const smoke = deviceLabSmoke("/project/windows-smoke", 100, undefined, { mode: "real-provider" });
         const windows = smoke.results.find((result) => result.backend === "windows-sandbox");
 
         expect(windows).toEqual(expect.objectContaining({ status: "PASS" }));
-        expect(windows?.commands?.[0].command).toBe("C:\\Tools\\wsb.exe --help");
+        expect(windows?.commands?.[0].command).toBe(`${wsb} --help`);
         expect(spawnSyncMock).toHaveBeenCalledWith(
-            "C:\\Tools\\wsb.exe",
+            wsb,
             ["--help"],
             expect.objectContaining({ timeout: 100, windowsHide: true }),
         );
@@ -77,11 +71,6 @@ describe("deviceLabSmoke command discovery", () => {
         writeFileSync(join(sdk, "emulator", "emulator.exe"), "");
         writeFileSync(join(sdk, "cmdline-tools", "13.0", "bin", "avdmanager.bat"), "");
         process.env.LOCALAPPDATA = tempRoot;
-        spawnSyncMock.mockImplementation((command, args) => {
-            if (command === "where") return { status: 1 } as ReturnType<typeof spawnSync>;
-            return { status: 0, stdout: "ok\n", stderr: "" } as ReturnType<typeof spawnSync>;
-        });
-
         const smoke = deviceLabSmoke("/project/android-sdk-smoke", 100, undefined, { mode: "real-provider" });
         const android = smoke.results.find((result) => result.backend === "android-emulator");
         const physical = smoke.results.find((result) => result.backend === "android-device");

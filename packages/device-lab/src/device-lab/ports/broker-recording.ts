@@ -18,7 +18,7 @@ export interface BrokerRecordingPorts {
     launchIosRecording(udid: string, localPath: string, label: string): Promise<BrokerRecordingExecution>;
     stopAndroidRecording(context: BrokerRecordingArtifactContext, serial: string): Promise<BrokerRecordingExecution>;
     /** Minutes for a long video on a slow connection. */
-    pullAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string, localPath: string): Promise<BrokerRecordingExecution>;
+    pullAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string, localPath: string, timeoutMs: number): Promise<BrokerRecordingExecution>;
     recordedFile(context: BrokerRecordingArtifactContext, serial: string, remotePath: string): Promise<RecordedFile>;
     removeAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string): Promise<BrokerRecordingExecution>;
     signal(recording: Record<string, unknown>, signal: "SIGINT", context?: BrokerRecordingArtifactContext): BrokerRecordingSignal;

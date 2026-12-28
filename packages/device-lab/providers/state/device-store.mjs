@@ -1,20 +1,18 @@
 import { createHash } from "crypto";
 import { AsyncLocalStorage } from "async_hooks";
-import { existsSync, mkdirSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
 import { ownerId } from "../context.mjs";
 import { createOwnerDeviceRepository } from "../application/owner-device-repository.mjs";
-import { createFileOwnerDeviceRepositoryPorts } from "../adapters/state/owner-device-repository.mjs";
+import { createFileOwnerDeviceRepositoryPorts, ownDeviceFolder, recordedDevicesFile } from "../adapters/state/owner-device-repository.mjs";
 import { readOwnerDeviceStateFile } from "./owner-device-state.mjs";
 import { withSharedMutationLockAsync } from "./shared-mutation-lock.mjs";
 
 const ownerDeviceOperationContext = new AsyncLocalStorage();
 
 /** Only a container has this folder. What the host keeps is there to be read, and what the container keeps itself is here. */
-function containerStateRoot() {
-    const root = join(homedir(), ".ccc/own-devices");
-    return existsSync(root) ? root : null;
+function containerStateDir(backend) {
+    return ownDeviceFolder(join(homedir(), ".ccc/own-devices"), backend);
 }
 
 function hostStateDir(backend) {
@@ -22,12 +20,7 @@ function hostStateDir(backend) {
 }
 
 export function ownerStateDir(backend) {
-    const container = containerStateRoot();
-    if (!container) return hostStateDir(backend);
-    const own = join(container, backend);
-    // The host may have records of a backend that this container has not used yet.
-    mkdirSync(own, { recursive: true, mode: 0o700 });
-    return own;
+    return containerStateDir(backend) ?? hostStateDir(backend);
 }
 
 export function ownerStateFile(backend) {
@@ -36,8 +29,7 @@ export function ownerStateFile(backend) {
 
 /** Until a container writes its own records it goes on from those the host keeps. */
 function recordedStateFile(backend) {
-    const own = ownerStateFile(backend);
-    return existsSync(own) ? own : join(hostStateDir(backend), "devices.json");
+    return recordedDevicesFile(ownerStateFile(backend), join(hostStateDir(backend), "devices.json"));
 }
 
 export function ownerStateMutationLockFile(backend) {
@@ -109,7 +101,7 @@ export function readOwnerDevices(backend) {
 /** The records of the container and those of the host. */
 export function knownOwnerDevices(backend) {
     const own = readOwnerDevices(backend);
-    const host = containerStateRoot() ? readOwnerDeviceStateFile(join(hostStateDir(backend), "devices.json")) : [];
+    const host = containerStateDir(backend) ? readOwnerDeviceStateFile(join(hostStateDir(backend), "devices.json")) : [];
     return [...own, ...host.filter(device => !own.some(known => known.id === device.id))];
 }
 

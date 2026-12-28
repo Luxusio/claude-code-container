@@ -21,14 +21,16 @@ export function observeContainerSetup(containerId: string): ContainerSetupRecord
     const file = before && join(dirname(locksDir()), "setup", before.name);
     let known: string | undefined;
     try { if (file) known = readFileSync(file, "utf-8"); } catch { /* Not finished, or not readable: the setup runs again and does no harm. */ }
+    const write = (content: string) => {
+        try {
+            mkdirSync(dirname(file!), { recursive: true, mode: 0o700 });
+            writeFileSync(file!, content, { mode: 0o600 });
+        } catch { /* The next session sets the container up again. */ }
+    };
+    const begun = `${before?.run}\tbegun`;
     return {
-        complete: before !== null && known === before.run,
-        finish(id) {
-            if (!file || currentRun(id)?.run !== before.run) return;
-            try {
-                mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-                writeFileSync(file, before.run, { mode: 0o600 });
-            } catch { /* The next session sets the container up again. */ }
-        },
+        state: before === null ? "unknown" : known === before.run ? "complete" : known === begun ? "begun" : "unknown",
+        begin() { if (file) write(begun); },
+        finish(id) { if (file && currentRun(id)?.run === before.run) write(before.run); },
     };
 }

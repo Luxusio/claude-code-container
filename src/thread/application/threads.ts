@@ -4,7 +4,7 @@ import { forUserOnly, meaningOf, standingOf, startup, type Seen, type Standing }
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
-import { automaticTurns, briefing, catchUp, contradicted, drop, give, inWords, isBehind, isOver, know, limits, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
+import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
     type Reach, type State, type Thread, type ThreadState, type Words, type Work } from "../domain/index.js";
 
 export class ThreadError extends CccError {
@@ -116,7 +116,9 @@ export function createThreads(ports: Ports) {
         }
         const chosen = [...groups].flatMap(([key,all]) => {
             const best = all.sort((a,b) => Number(runs(b)) - Number(runs(a)) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
-            return best.completed || best.closed !== undefined && !runs(best) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
+            // A main conversation that ended before anything was said, for example at the sign-in. There is nothing to go on with.
+            const isEmpty = !runs(best) && nameOf(best) === mainTitle && !talks.has(best.id);
+            return best.completed || isEmpty || best.closed !== undefined && !runs(best) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
         });
         const listedNow = new Set(all.map(s => s.id)), behind = chosen.filter(c => isBehind(state,c,listedNow));
         if (behind.length) state = store(project).update(s => { for (const place of behind) catchUp(s,place,listedNow,now()); return structuredClone(s); });
@@ -186,6 +188,8 @@ export function createThreads(ports: Ports) {
         const isIdle = t.runs && standing.state === "doing" && order !== "queued" && t.state !== "working" && !own?.askedByUser(session);
         const since = !isIdle ? undefined : (activity?.state === "ready" || activity?.state === "idle") && activity.since > (work.moved ?? work.at) ? activity.since : work.moved;
         if (since !== undefined && now() - since < quiet) return {wait:true};
+        // The end of its program is no news if the main session knows how its work ended.
+        if (work.rested && isOver(work)) return undefined;
         if (since !== undefined || work.rested && standing.state === "ended") {
             await fill([t]);
             return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : "ended its turn without a report on its task",text:t.words?.answer};
@@ -200,6 +204,7 @@ export function createThreads(ports: Ports) {
         const {main,threads,sessions,incomplete} = await look(project), registry = ports.registry(project);
         if (!main?.session || !main.runs || !registry) return;
         const to = main.session, notes = () => store(project).read().notes;
+        if (notes().some(n => n.work?.old)) store(project).update(s => { dropGone(s,new Set(threads.flatMap(t => t.session ?? []))); });
         if (notes().some(n => n.work?.news)) store(project).update(s => { settle(s,to.id,id => registry.reached(id)); });
         /** Counts as told once its CLI took the message, see `settle`. */
         async function tell(session: string, {id,title}: {id: string; title: string}, {meaning,what,text}: {meaning: string; what: string; text?: string}, evidence: readonly string[] = [], files: string[] = []) {
@@ -436,8 +441,8 @@ export function createThreads(ports: Ports) {
             const idle = threads.filter(t => {
                 const {work} = t;
                 return t.byMain && t.runs && (t.state === "resting" || t.state === "done") && takesMessages(t.tool) && (t.project ?? project) === place && now() - t.at > quiet
-                    // What it did is told first, and without a conversation nothing could go on.
-                    && t.id !== t.session && (!work || owesNothing(work));
+                    // What it did is told first, unless the user went on in it themself. Without a conversation nothing could go on.
+                    && t.id !== t.session && (!work || owesNothing(work) || work.told !== undefined && ports.registry(t.project ?? project)?.askedByUser(t.session!) === true);
             });
             for (const t of idle.reverse()) if (await ports.rest(place,t.session!)) {
                 store(project).update(s => { rest(s,t.session!); });

@@ -1,3 +1,4 @@
+import { appiumSessionEnded, wdaLocalPort } from "@ccc/device-lab/device-lab/domain/broker-appium.js";
 import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { IOS_APPIUM_SESSION_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
@@ -20,14 +21,15 @@ import { createHash, randomUUID } from "crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "fs";
 import { constants, tmpdir } from "os";
 import { dirname, isAbsolute, join, normalize, relative, sep } from "path";
-import { commandPath, localBinPath, run, runWithInput, runWithTimeout } from "../commands.mjs";
+import { appiumInstallation } from "../adapters/appium-installation.mjs";
+import { commandPath, run, runWithInput, runWithTimeout } from "../commands.mjs";
 import { ownerId, slug } from "../context.mjs";
 import { validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult, truncateDiagnosticText } from "../responses.mjs";
 import { screenshotFileResult } from "../screenshot-file.mjs";
 import { claimIosDevice, findIosDevice, readIosDevices, transitionIosDevice, updateIosDevice } from "../state/ios-state.mjs";
 import { ownerStateDir, withOwnerDeviceOperation } from "../state/device-store.mjs";
-import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
+import { forgetDeviceCreation, noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { simulatorOfCreation } from "../domain/lifecycle/unfinished-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
@@ -79,8 +81,7 @@ export function iosDiscovery() { return deviceObservation.discovery(); }
 
 /** @param {import("../ports/device-observation.mjs").IosFacts & {xcodebuild?: string | null}} [ios] */
 export function iosAppiumDiscovery(ios = iosDiscovery()) {
-    const appium = localBinPath("appium") || commandPath("appium");
-    const xcuitestDriver = localBinPath("appium-xcuitest-driver") || commandPath("appium-xcuitest-driver");
+    const { appium, driver: xcuitestDriver } = appiumInstallation("appium-xcuitest-driver");
     const xcodebuild = Object.hasOwn(ios, "xcodebuild") ? ios.xcodebuild : commandPath("xcodebuild");
     const missing = [...ios.missing];
     if (!appium) missing.push("appium");
@@ -166,7 +167,7 @@ function boundedIosAppiumErrorText(text, maxBytes = IOS_APPIUM_ERROR_TEXT_LIMIT_
 function iosAppiumHttpError(status, text) {
     const prefix = `HTTP ${status}: `;
     const remaining = IOS_APPIUM_ERROR_TEXT_LIMIT_BYTES - Buffer.byteLength(prefix, "utf8");
-    return new Error(`${prefix}${boundedIosAppiumErrorText(text, remaining)}`);
+    return Object.assign(new Error(`${prefix}${boundedIosAppiumErrorText(text, remaining)}`), { appiumStatus: status, appiumText: text });
 }
 
 async function readBoundedIosAppiumResponse(response) {
@@ -238,14 +239,18 @@ export async function performIosAppiumEffect(effect) {
     const sessionUrl = "sessionId" in effect ? `${effect.serverUrl}/session/${effect.sessionId}` : `${effect.serverUrl}/session`;
     const url = effect.kind === "server-status" ? `${effect.serverUrl}/status`
         : effect.kind === "source" || effect.kind === "screenshot" ? `${sessionUrl}/${effect.kind}`
-        : effect.kind === "active-app" ? `${sessionUrl}/execute/sync` : sessionUrl;
+        : effect.kind === "active-app" ? `${sessionUrl}/execute/sync`
+        : effect.kind === "session-status" ? `${sessionUrl}/timeouts` : sessionUrl;
     const options = effect.kind === "create-session" ? { method: "POST", body: JSON.stringify({ capabilities: { alwaysMatch: {
         platformName: "iOS", "appium:automationName": "XCUITest", "appium:deviceName": effect.deviceName,
-        "appium:udid": effect.target, ...(effect.physical ? { "appium:realDevice": true } : {}),
+        "appium:udid": effect.target, "appium:wdaLocalPort": wdaLocalPort(effect.serverUrl) ?? undefined, ...(effect.physical ? { "appium:realDevice": true } : {}),
     } } }), timeoutMs: IOS_APPIUM_SESSION_TIMEOUT_MS } : effect.kind === "active-app" ? { method: "POST", body: JSON.stringify({ script: "mobile: activeAppInfo", args: [] }), timeoutMs: effect.timeoutMs }
         : { method: effect.kind === "delete-session" ? "DELETE" : "GET", timeoutMs: "timeoutMs" in effect && effect.timeoutMs !== undefined ? effect.timeoutMs
             : effect.kind === "server-status" || effect.kind === "session-status" ? IOS_APPIUM_STATUS_TIMEOUT_MS : undefined };
-    const response = await fetchIosAppiumJson(url, options);
+    const response = await fetchIosAppiumJson(url, options).catch(error => {
+        if (effect.kind === "session-status" && typeof error?.appiumStatus === "number" && !appiumSessionEnded(error.appiumStatus, error.appiumText)) return undefined;
+        throw error;
+    });
     const value = response?.value ?? response;
     const result = effect.kind === "create-session" ? { sessionId: typeof value?.sessionId === "string" && value.sessionId ? value.sessionId : typeof response?.sessionId === "string" && response.sessionId ? response.sessionId : null }
         : effect.kind === "source" ? { source: response?.value ?? response?.source ?? response }
@@ -453,6 +458,7 @@ async function handleIosToolUnlocked(name, args) {
             return presentIosNativeOutcome(await iosSimulatorLifecycle.create(args));
 
         case "device_delete":
+            forgetDeviceCreation("ios", args.deviceId);
             return presentIosNativeOutcome(await iosSimulatorLifecycle.delete(args));
 
 
@@ -743,12 +749,12 @@ const controlTransfer = createIosControlTransfer({
     disposeStage: stage => { stage.cleanup(); },
 });
 
-/** @param {string|null} executable @param {number} port
+/** @param {import("../adapters/appium-installation.mjs").AppiumInstallation|null} installation @param {number} port
  * @returns {import('../ports/ios-observation-access.mjs').IosAccessChild} */
-function spawnObservationAppium(executable, port) {
+function spawnObservationAppium(installation, port) {
     // Appium has no password, and listens on every network without an address.
-    const child = spawn(executable, ["server", "--address", "127.0.0.1", "--port", String(port), "--base-path", "/"], {
-        detached: true, stdio: "ignore", env: process.env, windowsHide: true,
+    const child = spawn(installation?.program, [...(installation?.args || []), "server", "--address", "127.0.0.1", "--port", String(port), "--base-path", "/"], {
+        detached: true, stdio: "ignore", env: process.env, cwd: installation?.cwd, windowsHide: true,
     });
     return {
         pid: child.pid,
@@ -850,7 +856,7 @@ function simctlFailureObservation(stderr) {
 /** @param {string|null} [initialXcrun] */
 function createObservationAccess(initialXcrun = null) {
     let xcrun = initialXcrun;
-    /** @type {string|null} */
+    /** @type {import("../adapters/appium-installation.mjs").AppiumInstallation|null} */
     let appium = null;
     /** @type {import('../ports/ios-observation-access.mjs').IosObservationAccessPorts<import('../ports/ios-observation-access.mjs').IosAccessDevice, import('../responses.mjs').IosAccessNativeResult>} */
     const observationPorts = {
@@ -864,7 +870,7 @@ function createObservationAccess(initialXcrun = null) {
         appiumDiscovery: discovery => {
             const observed = iosAppiumDiscovery(/** @type {ReturnType<typeof iosDiscovery>|undefined} */ (discovery));
             xcrun = observed.xcrun;
-            appium = observed.appium;
+            appium = appiumInstallation("appium-xcuitest-driver");
             return observed;
         },
         backend: discovery => iosBackend(/** @type {ReturnType<typeof iosDiscovery>} */ (discovery)),
