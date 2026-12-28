@@ -80,6 +80,7 @@ export function connectionsView(host: Host): View {
         const place = builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings};
         for (const f of fields.values()) f.error();
         const entered = builtin ? {token:d.secret} : {secrets:d.secrets}, secret = builtin ? d.secret !== "" : Object.keys(d.secrets).length > 0;
+        const written = () => JSON.stringify({...d,id:undefined}), sent = written();
         const done = await host.carryOut(named(d),"연결을 저장했습니다.",async send => {
             const {id,baseUrl,place:lead} = await send<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});
             // Trying again changes this connection and adds no second one.
@@ -88,7 +89,8 @@ export function connectionsView(host: Host): View {
             return true;
         }).catch(refused);
         if (!done) return;
-        if (draft === d) edit(undefined);
+        // What was typed meanwhile is not saved yet.
+        if (draft === d && written() === sent) edit(undefined);
         await host.reload();
     }
     function builtinFields(d: Draft, kind: BuiltinKind) {
@@ -147,12 +149,13 @@ export function connectionsView(host: Host): View {
         if (draft?.id === c.id) edit(undefined);
         await host.reload();
     }
+    const sure = () => host.confirm({title:"저장하지 않은 변경",text:"쓰던 연결을 저장하지 않았습니다. 버리고 다른 연결을 고칠까요?",action:"버리기",danger:true});
     function item(c: Connection) {
         const place = h("div",{class:"ig-wide ig-problem"}), added = isAdded(c.kind), what = added ? "비밀값" : "토큰";
         const [tone,text] = status(c), stored = added ? c.saved!.length > 0 : c.token;
         const check = () => host.act(() => test(c),{place,again:check});
         const {id,kind,name,baseUrl} = c;
-        const correct = () => edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []});
+        const correct = async () => { if (!touched || await sure()) edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []}); };
         return h("div",{class:"ig-item"},
             h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),badge(text,tone)),
             h("div",{class:"ui-actions"},button("연결 확인",check,{blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),

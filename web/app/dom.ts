@@ -12,4 +12,9 @@ export function keepPut(parent: Element, element: Element, before: Node | null =
     if (move && parent.isConnected && element.isConnected) move.call(parent,element,before);
     else parent.insertBefore(element,before);
 }
+/** Puts these elements in this order and takes out the others. One that has its place is not touched, so it keeps the focus and what is being typed. */
+export function arrange(parent: Element, wanted: Element[]) {
+    for (const element of [...parent.children]) if (!wanted.includes(element)) element.remove();
+    for (const [i,element] of wanted.entries()) if (parent.children[i] !== element) keepPut(parent,element,parent.children[i] ?? null);
+}
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
