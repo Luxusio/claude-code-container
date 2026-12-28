@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { devicesCliAsync, setupHyperVHost, spawnableWindowsExecutablePath } from "../device-lab-admin.js";
+import { devicesCliAsync, setupHyperVHost } from "../device-lab-admin.js";
+import { spawnableWindowsExecutablePath } from "@ccc/device-lab/windows-system-powershell.js";
 import { hyperVSetupCommand } from "@ccc/device-lab/host-control/hyper-v/index.js";
 import {
     HYPER_V_IMAGE_CATALOG,
