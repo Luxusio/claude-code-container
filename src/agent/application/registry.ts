@@ -1,5 +1,5 @@
 import type { AgentHost, Finish, Gate, TerminalRequest, WorkPlace } from "../ports/host.js";
-import { afterAbsence, askedWithout, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
+import { afterAbsence, askedAfter, askedWithout, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
 import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, reporter, type Delivered } from "../domain/message.js";
 import {
@@ -402,13 +402,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (event === "StopFailure" && unreported(s)) question(s,"failed");
             tell(s);
         },
-        /** The user has decided what its CLI asked about the use of a tool. `key`: which one. A CLI that does not say it is only believed if it asked one thing.
+        /** The user has decided what its CLI asked about the use of a tool. `key`: which one, if the CLI says it.
          *  Without this it would seem to wait until that tool has ended. */
         answered(caller: string, key?: string) {
             const s = find(caller), open = asked.get(caller);
             if (!s || s.activity?.state !== "waiting") return;
-            const left = open?.tools.filter(t => key === undefined ? open.tools.length > 1 : t.key !== key) ?? [];
-            if (left.length) return void asked.set(caller,{since:open!.since,tools:left});
+            const left = open && askedAfter(open,key);
+            if (left) return void asked.set(caller,left);
             asked.delete(caller);
             s.activity = {state:"working",since:host.now()};
             tell(s);

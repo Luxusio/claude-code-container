@@ -1,5 +1,4 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { onlyWords } from "../../slash-words.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
@@ -7,8 +6,9 @@ import { startWork } from "../../server/presentation/start-work.js";
 import type { Assistant } from "../application/index.js";
 import { AssistantError } from "../application/index.js";
 import { limits, repeatLimits, times, type Repeat } from "../domain/index.js";
+import { nobody } from "../../terminal/domain/session.js";
 
-const client = randomUUID(), listed = 40;
+const client = nobody, listed = 40;
 /** Without a report nobody could tell the user that the work is done. */
 const howToReport = "\n\n(From the user's main agent in CCC. Before you begin, add a task for this work with task_add. When it is done, report it with task_update: result and evidence. If only the user can help, set it to blocked with the reason.)";
 const line = (max: number) => z.string().trim().min(1).max(max);

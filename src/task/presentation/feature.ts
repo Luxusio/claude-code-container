@@ -9,6 +9,7 @@ import { taskStore } from "../adapters/store.js";
 import { createTasks, type ShownTask } from "../application/index.js";
 import { limits, type Task } from "../domain/index.js";
 import { registerTaskTools } from "./tools.js";
+import { nobody } from "../../terminal/domain/session.js";
 
 const user = {kind:"user"} as const;
 const title = typed(z.string().trim().min(1).max(limits.title),"제목은 1자 이상 " + limits.title + "자까지 쓸 수 있습니다.");
@@ -27,7 +28,7 @@ export const workText = ({id,title,steps}: Pick<Task,"id" | "title" | "steps">) 
 (The user gave you this task from their list in CCC. It is task ${id}, so add no new one: report on it with task_update, and set its steps if it has none. When it is done, give a result and evidence. If only the user can help, set it to blocked with the reason.)`;
 
 export const createTaskFeature: FeatureFactory = context => {
-    const {events,projects,sessions,report} = context, client = randomUUID();
+    const {events,projects,sessions,report} = context, client = nobody;
     async function foldersOf(project: string, session: string) {
         const refs = (await sessions.list(project)).sessions.find(s => s.id === session)?.refs, own = projects.list(true).find(p => p.id === project)?.checkouts ?? [];
         if (!refs || !("cwdRef" in refs)) return [];

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { clear, within } from "./files.js";
+import { clear, slashes, within } from "./files.js";
 import type { Setting, Settings } from "./settings.js";
 
 /** Every hook that Git looks for by name while it works here. */
@@ -141,14 +141,10 @@ export const commandsOf = ({own,list,others}: Hooks): Setting[] => own ? [] : [.
 export const isHook = ([key]: Setting) => key.startsWith("hooks/") && !key.includes(":");
 
 export const quoted = (value: string) => "'" + value.replaceAll("'","'\\''") + "'";
-/** Git on Windows runs these lines with its own shell, which wants slashes. */
-export const slashes = (path: string) => windows ? path.replaceAll("\\","/") : path;
 /** The folders that a hook must not see, because they are gone after the change, and what stands in their place. */
 export interface Surroundings { place: string; common: string; directory: string; cwd: string;
     /** Stands for `directory`, and Git keeps the branch and what it does there (stopped.ts). */
-    state?: string;
-    /** A folder of programs that come before those of the user (hook-git.ts). */
-    first?: string }
+    state?: string }
 /** What Git sets for the programs that it starts, and what leads to the private folders. Without them a program finds the repository by its folder. */
 const variables = ["GIT_DIR","GIT_WORK_TREE","GIT_COMMON_DIR"];
 /** With these Git goes on with the settings of the user from one file (frozen.ts). Others get them as they were. */
@@ -158,11 +154,11 @@ const itsOwn = () => Object.keys(userFile("")).map(name => process.env[name] ===
 export const apart = (line: string) => ["unset " + variables.join(" "),...itsOwn(),line].join("; ");
 /** What says where a repository is, besides the folders of its state. */
 export const pointers = ["HEAD","ORIG_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","REBASE_HEAD","MERGE_HEAD"];
-/** What Git starts instead of the hook: it runs `program` with the variables that Git itself would give. */
-export function starter(program: string, {place,common,directory,cwd,state,first}: Surroundings, shell?: string) {
+/** What Git starts instead of a program: `line` runs that one with the variables that Git itself would give, and begins with what it is given. */
+export function starter(line: (start: string) => string, {place,common,directory,cwd,state}: Surroundings) {
     const at = quoted(slashes(place)), to = quoted(slashes(common)), its = quoted(slashes(directory)), main = directory === common && basename(common) === ".git" ? quoted(slashes(dirname(common))) : undefined;
-    const line = [...(shell ? [shell] : []),quoted(slashes(program)),'"$@"'].join(" "), private_ = state && quoted(slashes(state));
-    return ["#!/bin/sh","unset GIT_COMMON_DIR " + Object.keys(alsoInside("")).join(" "),...(state ? itsOwn() : []),...(first ? [`PATH=${quoted(first)}:$PATH; export PATH`] : []),
+    const private_ = state && quoted(slashes(state));
+    return ["#!/bin/sh","unset GIT_COMMON_DIR " + Object.keys(alsoInside("")).join(" "),...(state ? itsOwn() : []),
         ...(private_ ? [`case $GIT_DIR in ${private_}) GIT_DIR=${its};; esac`,`case $GIT_INDEX_FILE in ${private_}/index) GIT_INDEX_FILE=${its}/index;; esac`] : []),
         // The path from the top of the working copy, as Git gives it there. In another repository it then names the one of that.
         ...(main && dirname(common) === cwd ? [`case $GIT_INDEX_FILE in ${its}/index) GIT_INDEX_FILE=.git/index;; esac`] : []),
@@ -180,12 +176,12 @@ export function starter(program: string, {place,common,directory,cwd,state,first
             `for name in ${pointers.join(" ")}; do from=${private_}/$name; to=${its}/$name; next=$to.${basename(place)}; shown=${at}/shown-$name`,
             '    if [ -e "$from" ]; then cat "$from" >> "$shown"; else echo gone >> "$shown"; fi',
             '    if [ ! -e "$from" ]; then rm -f "$to"; elif [ ! -L "$from" ]; then cp "$from" "$next" && mv -f "$next" "$to"; fi',
-            "done",line,"code=$?",
+            "done",line(""),"code=$?",
             `for name in ${pointers.join(" ")}; do from=${its}/$name; to=${private_}/$name; shown=${at}/shown-$name`,
             '    if [ -e "$from" ]; then cat "$from" >> "$shown"; else echo gone >> "$shown"; fi',
             '    if [ ! -e "$from" ]; then rm -f "$to"; elif [ ! -L "$to" ]; then cp "$from" "$to.ccc" && mv -f "$to.ccc" "$to"; fi',"done",
             // With `core.splitIndex` a Git that the program starts writes the index in two files, and the second one gets a new name.
-            `for from in ${its}/sharedindex.*; do to=${private_}/\${from##*/}; if [ -e "$from" ] && [ ! -e "$to" ]; then ln -s "$from" "$to"; fi; done`,"exit $code"] : ["exec " + line]),""].join("\n");
+            `for from in ${its}/sharedindex.*; do to=${private_}/\${from##*/}; if [ -e "$from" ] && [ ! -e "$to" ]; then ln -s "$from" "$to"; fi; done`,"exit $code"] : [line("exec ")]),""].join("\n");
 }
 /** For Git and for one that it starts inside of a submodule, whose own hooks nobody has looked at. */
 export const alsoInside = (folder: string) => ({GIT_CONFIG_COUNT:"1",GIT_CONFIG_KEY_0:"core.hooksPath",GIT_CONFIG_VALUE_0:folder});

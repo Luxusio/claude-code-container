@@ -298,12 +298,11 @@ connects follow the same rule, because Git on this computer would send the user'
 - Reading and changing use a copy of the settings from the moment of the check, so a command that is added later has no effect.
   A change gets a private folder of its own in `~/.ccc/server/git-changes` (`frozen.ts`), which Git takes for the shared Git
   directory: the allowed settings and the allowed content of the hooks are in there, everything else leads to the real
-  directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. Hooks and the
-  files next to them run from a copy in which they find each other, with the project around them as links (`hook-tree.ts`), and
-  they get the variables that Git itself gives. What a hook writes into a file reaches the real one at once.
-  A file that it makes, or puts in the place of another one, on the way up from its own folder is put into the real folder once Git has
-  ended, if nobody else has changed that one: it can be missing in the commit, and the answer names it. Except on Windows the hook
-  finds a `git` of CCC first (`hook-git.ts`), which starts the usual one in the real folder. Filters,
+  directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. A hook runs at its real place, among the real
+  files and with the variables that Git itself gives (`hook-start.ts`). CCC never moves or deletes a file for it. The text of a shell
+  script comes from the private folder, with the real path as `$0`. Any other hook, and every file next to a hook, is the real one and is
+  compared with the allowed content right before the start. If one has changed, a hook that can stop Git stops it, and the next
+  try asks about the new content. One that runs after Git's work is left out, and the answer names it. Filters,
   merge drivers, credential helpers and signature programs get no variables that lead to the private folders, so they can work in
   another repository. Only Git LFS keeps them, because it reads settings that name programs. Edits inside of submodules are not looked for, because Git would start itself
   there with other settings. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of

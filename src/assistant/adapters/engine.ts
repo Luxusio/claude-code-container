@@ -3,11 +3,11 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
-import { claudeFile, folderOf } from "../../talk/adapters/files.js";
 import type { Place } from "../domain/index.js";
+import { nobody } from "../../terminal/domain/session.js";
 
 type Context = Pick<FeatureContext,"projects" | "sessions" | "services" | "report">;
-const title = "메인 에이전트", client = randomUUID();
+const title = "메인 에이전트", client = nobody;
 /** The conversation of an earlier CLI cannot be opened. A new one gets it from CCC. */
 const cannotContinue = new Set(["conversation-unknown","conversation-gone","conversation-unverified","conversation-open","other-account","not-found","unsupported"]);
 export const codeOf = (error: unknown) => error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "internal";
@@ -29,7 +29,7 @@ export function claudeEngine({projects,sessions,services,report}: Context, instr
     /** Claude removes old conversations by itself, and does not open one that it no longer has. */
     async function isKept({session}: Place) {
         const id = services.accounts?.conversationsOf?.([session]).get(session);
-        return id === undefined || await claudeFile(folderOf({runtime:"claude",environment:"local",profile:"default"}),id) !== undefined;
+        return id === undefined || await services.talk?.isKept(id) !== false;
     }
     return {
         home,

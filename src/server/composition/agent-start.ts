@@ -9,6 +9,7 @@ import { runtimeFacts, type TalkRuntime } from "../../agent/domain/index.js";
 import type { Provider } from "../../agent/domain/session.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { linkedCodexVariable, preparedContainerVariable } from "../../environment/domain/environment.js";
+import { askedVariable } from "../../terminal/domain/asked.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
@@ -85,13 +86,13 @@ export async function toolCommand({entry,container}: Pick<AgentStartPorts,"entry
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
 export const agentContainer = async (cwd: string, profile: string, find: FindContainer = preparedContainer) =>
     (await find(cwd,cwd,profile === "default" ? undefined : profile)).containerId;
-/** The first input as an argument that its CLI can only take for words. A list or a title may begin with a dash, which would name an option. */
+/** The first input as an argument that its CLI can only take for words. A list or a title may begin with a dash, which would name an option, and a single word can be the name of a command, like "doctor". */
 function firstInput(provider: Provider, {text,mode,reports}: Prompt): string {
     // Antigravity takes a first input only for work that ends with its answer.
     const refused = provider === "antigravity" && mode === "terminal";
     if (refused || text.includes("\0") || !text.trim() || text.length > maximumPrompt + (reports ? longestAssigned : 0))
         throw new ServerError("unsupported","This CLI cannot start with this input.");
-    return text.startsWith("-") ? "\n" + text : text;
+    return /^(-|\w+$)/.test(text.trimEnd()) ? "\n" + text : text;
 }
 /** Windows accepts so many characters for a program and all its arguments, with the end of the text. */
 const longestWindowsCommand = 32766;
@@ -159,7 +160,8 @@ export function agentCommand(request: AgentCommand): Command {
     const login = account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own;
     const joined: Record<string,string> = container === undefined ? {} : {[preparedContainerVariable]:container};
     const linked: Record<string,string> = provider === "codex" && mode === "pty" ? {[linkedCodexVariable]:codexLink(profile)} : {};
-    return fitting({...command,cwd,mode,env:{...login,...command.env,...joined,...linked}},true);
+    const asked: Record<string,string> = mode === "pipe" ? {[askedVariable]:"1"} : {};
+    return fitting({...command,cwd,mode,env:{...login,...command.env,...joined,...linked,...asked}},true);
 }
 
 interface AgentStartPorts {

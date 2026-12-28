@@ -42,8 +42,8 @@ export interface BrokerAndroidEmulatorLifecyclePorts<Effect, Receipt> {
     readonly livePorts: () => BrokerAndroidLivePorts | PromiseLike<BrokerAndroidLivePorts>;
     readonly liveAvds: () => BrokerAndroidLiveAvds | PromiseLike<BrokerAndroidLiveAvds>;
     readonly avdProcesses: (name: string, timeoutMs?: number, registeredName?: boolean) => BrokerAndroidAvdProcesses | PromiseLike<BrokerAndroidAvdProcesses>;
-    /** Ends the emulator processes of the AVD without asking them. */
-    readonly endAvdProcesses: (name: string, options: {timeoutMs: number; outputLimit: number}) => BrokerAndroidProviderResult<Receipt> | PromiseLike<BrokerAndroidProviderResult<Receipt>>;
+    /** Ends the emulator of the AVD that was started at this serial, without asking it. */
+    readonly endAvdProcesses: (name: string, serial: string, options: {timeoutMs: number; outputLimit: number}) => BrokerAndroidProviderResult<Receipt> | PromiseLike<BrokerAndroidProviderResult<Receipt>>;
     /** The last that the emulator launched here wrote, or "". */
     readonly launchOutput: () => string;
     readonly ownedAvdName: (name: string, ownerId: string) => boolean;

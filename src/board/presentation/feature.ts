@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
@@ -7,12 +6,13 @@ import { requestId } from "../adapters/platform.js";
 import { startStore } from "../adapters/store.js";
 import { createStarts } from "../application/index.js";
 import { reviewText, type Opened, type SessionWork } from "../domain/index.js";
+import { nobody } from "../../terminal/domain/session.js";
 
 const connection = z.string().max(200), issueKey = z.string().min(1).max(300);
 
 /** Lists of issues whose rows start an automation and show how its work goes. */
 export const createBoardFeature: FeatureFactory = context => {
-    const {services,events,report} = context, client = randomUUID();
+    const {services,events,report} = context, client = nobody;
     const automations = () => {
         const found = services.automations;
         if (!found?.look || !found.made || !found.rules) throw new ServerError("unavailable","자동화 기능을 사용할 수 없습니다.");

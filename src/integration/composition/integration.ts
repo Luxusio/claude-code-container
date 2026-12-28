@@ -16,6 +16,7 @@ import { checkMapping, decide, fieldsOf, hostOf, IntegrationError, isPlugin, iss
     type BuiltinKind, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout,
     type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
+import { nobody } from "../../terminal/domain/session.js";
 
 /** What the page gets of a connection. Built field by field: a new field of `Connection` stays inside until somebody adds it here. */
 export interface ConnectionView extends Pick<Connection,"id" | "kind" | "name" | "baseUrl" | "place" | "email" | "settings"> {
@@ -48,7 +49,7 @@ export interface IssueWatch { connection(): Connection; /** In the language of t
 export function createIntegration(context: FeatureContext, options: IntegrationOptions = {}) {
     const {projects,sessions,services,events,operations,report} = context;
     const settings = settingsStore(), records = recordStore(), secrets = secretStore();
-    const client = randomUUID(), ending = new AbortController();
+    const client = nobody, ending = new AbortController();
     /** Everything that uses a connection as it is now. Ends when its address or token changes. */
     const lives = new Map<string,AbortController>(), cache = new Map<string,{of: string; service: Service}>();
     function life(id: string) {

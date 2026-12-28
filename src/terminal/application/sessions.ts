@@ -1,6 +1,6 @@
 import { ProgramStatus, reportAnswer, type ProgramState } from "../domain/program-status.js";
 import { TerminalReplay } from "../domain/replay.js";
-import { maxRunning, recovered, TerminalError, type SessionRecord, type SessionReferences } from "../domain/session.js";
+import { maxRunning, nobody, recovered, TerminalError, type SessionRecord, type SessionReferences } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 
 /** Without the archived ones, which stay until the user removes them. */
@@ -197,8 +197,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             if ((isFull || tooMany) && !evicted) throw new TerminalError("history-full","Remove unconfirmed or archived sessions first. CCC keeps "
                 + (isFull ? maxRetained + " per project that are not archived." : maxRecords + " in total."));
             const numbers = own.map(s => Number(s.record.title.split(" ").pop())).filter(n => n > 0);
-            // Whoever starts it may be no window. It holds the input once it asks for its terminal.
-            const s: Session = {owner:client, heard:0, lease:1, sequence:0, replay:new TerminalReplay(size,at => host.screen(at,command.mode === "pipe")), status:new ProgramStatus(), readers:new Set(),
+            const s: Session = {owner:client === nobody ? "" : client, heard:host.now(), lease:1, sequence:0, replay:new TerminalReplay(size,at => host.screen(at,command.mode === "pipe")), status:new ProgramStatus(), readers:new Set(),
                 record:{id:request.id ?? host.id(), project, title:request.label + " " + (Math.max(0,...numbers) + 1), mode:command.mode, refs,
                     cwd:command.cwd, cols:size.cols, rows:size.rows, pid:0, createdAt:host.now(), state:"running", completed:false,
                     ...(request.requestId ? {requestId:request.requestId} : {}), ...(command.cleanup ? {cleanup:command.cleanup} : {})}};

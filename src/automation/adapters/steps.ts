@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/plugin-sdk";
 import { blockedBy, blockedText, type Blocked } from "../../account/domain/index.js";
 import { maximumFields, notKnown, type Field, type SkillCall } from "../../agent/domain/assignment.js";
@@ -10,9 +9,10 @@ import type { ContributionService } from "../../server/presentation/services.js"
 import { refusal, retryPause } from "../domain/refusal.js";
 import { trustText } from "../domain/rule.js";
 import type { Operation, StepCall, StepOutcome } from "../ports/engine.js";
+import { nobody } from "../../terminal/domain/session.js";
 
 export const builtin = "automation";
-const uuid = {type:"string",format:"uuid"}, folder = {...uuid,title:"작업 폴더","x-ccc-choices":"checkouts"}, client = randomUUID();
+const uuid = {type:"string",format:"uuid"}, folder = {...uuid,title:"작업 폴더","x-ccc-choices":"checkouts"}, client = nobody;
 interface Place { checkout?: string; checkouts?: string[]; environment: "local" | "docker"; profile?: string; account?: string }
 interface Start extends Place { runtime: "shell" | "claude" | "codex" | "antigravity"; prompt?: string }
 interface Job extends Place { runtime: "claude" | "codex" | "antigravity"; prompt: string; minutes?: number; fields?: Field[]; skill?: { plugin?: string; skill: string }; fresh?: boolean }

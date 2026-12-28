@@ -10,7 +10,7 @@ import { firstQuestion, saysSomething, sessionEnd } from "../server/adapters/job
 import { fateOfStart, openTerminal, ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { Hold } from "../terminal/application/hold.js";
-import { TerminalError } from "../terminal/domain/session.js";
+import { nobody, TerminalError } from "../terminal/domain/session.js";
 import { launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
 const local = it.skipIf(process.platform === "win32");
@@ -124,7 +124,7 @@ local("prints only the reason of a refused agent command", () => {
 });
 
 local("gives the input of a session that a server started to the first window that asks, also while the start is watched", async () => {
-    const client = connect(), {id} = await open(client,{...request(),command:{...localShell(home),file:"/bin/sh",args:["-c","sleep 30"]}}), first = randomUUID();
+    const client = connect(), {id} = await open(client,{...request(),client:nobody,command:{...localShell(home),file:"/bin/sh",args:["-c","sleep 30"]}}), first = randomUUID();
     let starting = true;
     const watched = firstQuestion(client,{project,id},() => starting);
     await new Promise(done => setTimeout(done,300));

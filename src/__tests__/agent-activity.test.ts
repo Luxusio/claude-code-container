@@ -9,6 +9,7 @@ import { unixHooks } from "../agent/adapters/hook-command.js";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { coordinator, parseCoordinator, type Continuity, type LimitWindow, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
 import type { AgentFact } from "../agent/ports/host.js";
+import { askedAfter, stillAsked } from "../agent/domain/activity.js";
 import { runHook, type HookCommand } from "./helpers/hook-command.js";
 import { startsManyProcesses } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -93,6 +94,15 @@ it("waits as long as a tool asks, whatever ends beside it", async () => {
     await says("PermissionRequest",{tool_name:"AskUserQuestion",tool_input:{questions:[]}});
     await says("PostToolUse",{tool_name:"AskUserQuestion",tool_input:{questions:[],answers:{a:"b"}}}); expect(state(id)).toBe("working");
 },20000);
+
+it("follows answers that do not say what they are about", () => {
+    const asked = {since:1,tools:[{key:"a"},{key:"b"}]}, one = askedAfter(asked,undefined)!;
+    expect(askedAfter(one,undefined)).toBeUndefined(); expect(askedAfter(asked,"a")?.tools).toEqual([{key:"b"}]);
+    // The tool of the first answer ends, and the other question still waits.
+    const left = stillAsked(one,{key:"a"},2)!; expect(left.tools).toEqual([{key:"b"}]); expect(askedAfter(left,undefined)).toBeUndefined();
+    // Something else that runs beside them changes nothing.
+    expect(stillAsked(one,{key:"c",took:9},2)).toEqual(one);
+});
 
 it("works again as soon as the user has decided on the page, and waits on while another tool asks", async () => {
     const {host,url,state,id,key,says} = await openClaude(), first = {tool_name:"Bash",tool_input:{command:"rm x"}}, second = {tool_name:"Bash",tool_input:{command:"rm y"}};

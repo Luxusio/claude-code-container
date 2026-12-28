@@ -46,7 +46,7 @@ async function changeOnce(send: Send, call: object): Promise<unknown> {
 export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}: Choice, first: Scope): Panel {
     let scope = first, isLeaving = false, visible = false, disposed = false, loading = false, again = false, ready = false, typed = false, asking = false, running = 0, asked = 0;
     let current: Opened | undefined, frame: HTMLIFrameElement | undefined, slow = 0, stopEvents: (() => void) | undefined;
-    let lifetime = new AbortController(), recent: number[] = [];
+    let lifetime = new AbortController(), looking = new AbortController(), recent: number[] = [];
     const answers = new Map<number,() => void>();
 
     const post = (message: object) => {
@@ -65,7 +65,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         if (asking) throw new Refused(refusedCode,"다른 링크를 열지 묻고 있습니다. 답한 뒤 다시 시도하세요.");
         asking = true;
         try {
-            if (!await app.confirm({title:"링크를 열까요?",text:title + " 화면이 열려는 주소입니다.\n" + url.href,action:"열기",signal})) throw new Refused(refusedCode,"사용자가 열지 않았습니다.");
+            if (!await app.confirm({title:"링크를 열까요?",text:title + " 화면이 열려는 주소입니다.\n" + url.href,action:"열기",
+                sudden:document.activeElement !== frame,signal:AbortSignal.any([signal,looking.signal])})) throw new Refused(refusedCode,"사용자가 열지 않았습니다.");
         } finally { asking = false; }
         window.open(url,"_blank","noopener,noreferrer");
         return {};
@@ -255,7 +256,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             visible = next;
             stopEvents?.();
             stopEvents = undefined;
-            if (!visible) return;
+            if (!visible) return looking.abort();
+            looking = new AbortController();
             stopEvents = app.onEvents(["plugin.state","plugin.changed"],(events,gap) => {
                 if (gap) return void (stopped ? renew() : load());
                 if (events.some(e => e.type === "plugin.changed" && (e.data?.plugin === undefined || e.data.plugin === plugin))) void renew();

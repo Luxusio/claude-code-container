@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getContainerName } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
@@ -18,6 +17,7 @@ import { folderRequests } from "./folders.js";
 import { createEnvironments } from "../application/environments.js";
 import { isRepairable } from "../domain/engine-causes.js";
 import { repairText } from "../domain/repair.js";
+import { nobody } from "../../terminal/domain/session.js";
 
 const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 const target = {project:z.uuid(),checkout:z.uuid().optional(),profile:profile.optional()};
@@ -27,11 +27,11 @@ const choice = z.strictObject({environment:z.string().min(1).max(200),profile:pr
 
 export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory => context => {
     const {projects,sessions,events,operations,report} = context;
-    const processes = worker(launcher), store = operationStore(), client = randomUUID();
+    const processes = worker(launcher), store = operationStore(), client = nobody;
     const environments = createEnvironments({
         settings:settingsStore(),operations:store,
         projects:() => projects.list(true).map(p => p.id),
-        roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready" || c.state === "away").map(c => c.path)),
+        roots:archived => projects.list(archived).flatMap(p => p.checkouts.filter(c => c.state === "ready" || c.state === "away").map(c => c.path)),
         inside,
         whereIs:(folder,place) => projects.whereIs(folder,[place]),
         connected:(project,checkout) => projects.list(true).some(p => p.id === project && p.checkouts.some(c => c.id === checkout)),

@@ -161,16 +161,32 @@ describe("opening again what ended with the computer",() => {
         all = [early];
         losses.look();
         await list(project);
-        now += 86400000; all = [early,late];
+        now += 3600000; all = [early,late];
         await list(project);
-        now += 86400000; losses.look();
+        now += 3600000; losses.look();
         await run();
         expect(started.mock.calls.map(([r]) => r.requestId)).toEqual([early.id]);
+    });
+    it("opens nothing days later, also of a project that it could read only after its start",async () => {
+        const old = lost(), report = vi.fn(), start = vi.fn(), restored = restoredSessions();
+        for (const first of [true,false]) {
+            let now = 1000000;
+            const list = async () => { losses.lost(project,[old.id]); return {sessions:[old]}; };
+            const losses = lossesWhileRunning({sessions:{list} as never,restored,report,now:() => now});
+            restored.untried(old.id);
+            losses.begin({booted:7,unread:new Set([project]),first});
+            losses.look();
+            expect(Object.keys(restored.all())).toEqual(first ? [old.id] : []);
+            now += 86400000; losses.look();
+            expect(restored.all()[old.id]).toEqual({project,at:first ? 1000000 : now});
+        }
+        await restoreSessions({projects:() => [project],sessions:{list:async () => ({sessions:[old]}),start} as never,restored,client,enabled:() => true,closing:() => false,report,booted:async () => 7});
+        expect(start).not.toHaveBeenCalled();
     });
     it("opens nothing that an earlier version showed as lost, also if a project could not be read at the first start",async () => {
         const report = vi.fn(), finished = vi.fn();
         await restoreSessions({projects:() => [project],sessions:{list:async () => { throw new Error("x"); }} as never,restored:restoredSessions(),client,enabled:() => true,closing:() => false,report,finished,booted:async () => 7});
-        expect([finished.mock.calls,report.mock.calls.length]).toEqual([[[{booted:7,unread:new Set()}]],1]);
+        expect([finished.mock.calls,report.mock.calls.length]).toEqual([[[{booted:7,unread:new Set([project]),first:true}]],1]);
     });
     it("tries each only once",async () => {
         const all = [lost()];

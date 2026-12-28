@@ -49,6 +49,12 @@ describe("the text of an agent", () => {
         ["[목록[0]](https://example.com/a)",["목록[0]","https://example.com/a"]],
         ["[한국](https://example.com/한국)은",["한국","https://example.com/한국"]],
         ["<https://example.com/한국>은",same("https://example.com/한국")],
+        ["https://ko.wikipedia.org/wiki/대한민국 참고",same("https://ko.wikipedia.org/wiki/대한민국")],
+        ["https://ko.wikipedia.org/wiki/수원_(도시)#역사, 그리고",same("https://ko.wikipedia.org/wiki/수원_(도시)#역사")],
+        ["https://example.com/문서2탄/a-나.html를",same("https://example.com/문서2탄/a-나.html")],
+        ["https://example.com/?q=서울&b=2로",same("https://example.com/?q=서울&b=2")],
+        ["https://www.한글.한국/a에서",same("https://www.한글.한국/a")],
+        ["https://example.com/a(참고)",same("https://example.com/a")],
     ])("ends an address where it ends: %s",(text,link) => { expect(links(text)).toEqual([link]); });
 
     it("names a file without the marks around it, and leaves what is no file", () => {
@@ -73,11 +79,13 @@ describe("the text of an agent", () => {
     it("shows bold text over two lines and around code, and leaves other stars", () => {
         expect(texts("**두 줄에\n걸친 말**은","strong")).toEqual(["두 줄에\n걸친 말"]);
         expect(texts("**`src/**/*.ts` 전부** 끝","strong")).toEqual(["src/**/*.ts 전부"]);
+        for (const code of ["f(**a)\ng(**b)","2**3\n4**5","f(x,**a)\ng(x,**b)","f(**a) + g(**b)"]) expect(texts(code,"strong")).toEqual([]);
+        expect(texts("f(**a)는 **굵게** 하고 **10**개, (**말**)","strong")).toEqual(["굵게","10","말"]);
         expect(texts("**/*.ts\n**/*.js","p")).toEqual(["**/*.ts\n**/*.js"]);
     });
     it("is read in a moment, whatever stands in it", () => {
         const at = performance.now();
-        for (const part of ["**a ","[a","[[a](","[a](","[a](b","`a","https://","https://(","<https://a","**`","` `` "]) markdown(part.repeat(10_000));
+        for (const part of ["**a ","[a","[[a](","[a](","[a](b","`a","https://","https://(","https://가","/가a","_(가","https://a.","<https://a","**`","` `` "]) markdown(part.repeat(10_000));
         expect(performance.now() - at).toBeLessThan(5000);
     });
 });

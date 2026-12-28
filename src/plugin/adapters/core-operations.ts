@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
 import type { Operations } from "@ccc/plugin-sdk";
 import { z } from "zod";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { PluginError, operations, type Plugin } from "../domain/index.js";
+import { nobody } from "../../terminal/domain/session.js";
 
 const project = {project:z.uuid()};
 /** An environment or runtime of a plugin. */
@@ -51,7 +51,7 @@ export function checkRequest(manifest: Plugin, operation: string, input: unknown
 /** Carries out requests of plugin code and pages. The permission is checked here, on every call. */
 export function coreOperations(context: Pick<FeatureContext,"projects" | "sessions" | "services">,
     call: (project: string, plugin: string, tool: string, input: Record<string,unknown>) => Promise<unknown>) {
-    const {projects,sessions,services} = context, client = randomUUID();
+    const {projects,sessions,services} = context, client = nobody;
     const absent = (): never => { throw new PluginError("unavailable","이 기능은 지금 사용할 수 없습니다."); };
     const known = (id: string) => { if (!projects.list(true).some(p => p.id === id)) throw new PluginError("not-found","연결된 프로젝트가 아닙니다."); };
     const run: {[K in keyof Input]: (plugin: string, input: Input[K]) => Operations[K]["output"] | Promise<Operations[K]["output"]>} = {

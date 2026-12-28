@@ -22,7 +22,7 @@ import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { parts, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { parts, beganOtherwise, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -31,6 +31,8 @@ import { files as fileInput } from "../ui/atoms/file";
 
 /** A file that the user gives along. `path`: where the agent finds it, once it is there. */
 interface Given { id: string; name: string; path?: string; failed?: string; next?: Next; url?: string; stop: AbortController }
+/** Something waits in the message box. */
+const isWritten = ({draft,files}: Room) => !!draft.trim() || files.length > 0;
 /** What one session has here. It stays while the user looks at another one. */
 interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading. Missing: at the end. */ at?: number; /** Of its session. */ project?: string }
 export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
@@ -70,7 +72,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined}) {
     const rooms = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
-        written:r => !!r.draft.trim() || r.files.length > 0 || stateOf(r).some(o => o.state === "failed"),
+        written:r => isWritten(r) || stateOf(r).some(o => o.state === "failed"),
         // What is on its way finds both of them.
         join(a,b) {
             for (const [id,own] of a.own) b.own.set(id,own);
@@ -85,7 +87,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         }});
     const cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
     const drafts = createDrafts<Pin[]>({fresh:() => [],written:pins => pins.some(p => p.text.trim()),join:(a,b) => [...a,...b]});
-    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, asking: AbortController | undefined;
+    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
     const files = h("div",{class:"talk-files",hidden:true});
@@ -119,6 +121,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
                 for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
+                for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
                 for (const own of mine.own.values()) if (own.sent && !left.has(own.id)) mine.own.delete(own.id);
                 pause = 1000;
@@ -139,12 +142,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         try { await app.change({about,of,done:() => undefined,run:send => send(action,{...of,...params})}); return true; }
         catch (error) { app.failed(error); return false; }
     }
+    /** Whether nothing can be said now. Not while the conversation is still being read. */
+    function shutTo(is: boolean) { if (is !== shut) { shut = is; ready(); } }
     function ready() {
         // The paths of the files go with the words.
         const {files:given} = room(), long = tooLong(withFiles(field.value.trim(),given.flatMap(f => f.path ? [f.path] : [])),32_000);
         setText(over,long);
         over.hidden = !long;
-        setButton(submit,{blocked:given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
+        setButton(submit,{blocked:shut ? "지금은 이 대화에 보낼 수 없습니다. 쓰던 글은 그대로 둡니다." : given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
     }
     /** Files of the project for what is typed after an `@`. */
     let asked = 0;
@@ -209,13 +214,18 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {})};
         mine.own.set(id,own);
         draw(room() === mine);
+        let failure: ReturnType<typeof explain>;
         try {
-            await app.change({about:"세션에 보낸 말",of,shown:() => !root.hidden && room() === mine,done:() => undefined,run:send => open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})});
+            await app.change({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine,done:() => undefined,async run(send) {
+                try { return await (open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})); }
+                // Read here, because a failure that the page has told elsewhere has no words any more.
+                catch (error) { failure = explain(error); throw error; }
+            }});
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
             setTimeout(() => { own.sent = true; draw(); },open ? 60_000 : 1500);
         } catch (error) {
-            const {text:why = "",next} = explain(error) ?? {};
+            const {text:why = "",next} = failure ?? {};
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
             Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다." : "보내지 못했습니다. " + why,next});
         }
@@ -269,7 +279,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft};
                 }),there.findIndex(p => p.path === path),receiver(from));
             }
-            void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:"",onload:toLast}),...pins.map((p,i) => pinMark(p,i + 1))); } });
+            sizes?.observe(place);
+            void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:""}),...pins.map((p,i) => pinMark(p,i + 1))); } });
             return place;
         });
     }
@@ -298,7 +309,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that. */
     let stuck = true, top = 0;
-    const toLast = () => { if (stuck) log.scrollTop = log.scrollHeight; };
+    function toLast() {
+        if (stuck) log.scrollTop = log.scrollHeight;
+        // With less in it the page moves up by itself. Its event comes later, perhaps when a picture is there again, and must not look like the user.
+        top = log.scrollTop;
+    }
+    // A picture that grows leaves the size of the page as it is, so both are watched.
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(toLast);
+    sizes?.observe(log);
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
     let back: number | undefined;
@@ -308,7 +326,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>();
         // What a session showed stays while no session does.
         const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
-        if (!now) { if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
+        if (!now) { shutTo(false); if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
         const put = (id: string, key: string, build: () => HTMLElement) => {
             if (cards.get(id)?.key !== key) {
                 const isOpen = cards.get(id)?.element.querySelector("details")?.open, element = h("article",{class:"talk-entry talk-turn",data:{entry:id}},build());
@@ -332,6 +350,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // Until a closed session ends, only the user can take that back. What was typed stays for then.
         const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && session?.closed === undefined : now.listens && takes;
         takesWords = canSay;
+        shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
         const waits = session?.activity?.state === "waiting", begins = runs && !now.asks?.length && (waits || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
         for (const own of pending(mine.own.values(),now)) put("own:" + own.id,own.state + canSay + begins + waits + (own.failed ?? ""),() => {
@@ -355,7 +374,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             ? doing?.kind === "step" && doing.state === "running" ? [verbOf(doing.tool),doing.about].filter(Boolean).join(" · ") : "생각하는 중" : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
-        compose.hidden = !canSay;
+        // What was typed stays in sight, also if it cannot be sent now.
+        compose.hidden = !canSay && !isWritten(mine);
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
         typeThere.hidden = !!opening;
         if (opening?.cannot) setText(why,opening.cannot);
@@ -371,7 +391,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
     }
     log.addEventListener("scroll",() => { if (isAtEnd()) stuck = true; else if (log.scrollTop < top) stuck = false; top = log.scrollTop; });
-    if (typeof ResizeObserver !== "undefined") new ResizeObserver(toLast).observe(log);
     field.addEventListener("paste",event => {
         const all = [...event.clipboardData?.files ?? []];
         // Office programs add a picture of copied text, and the text is what the user wants then.
@@ -413,6 +432,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         root,
         /** Its CLI has listened to the page, so nothing keeps the user in the terminal. While a server starts again the view stays as it is. */
         listens:(id: string) => rooms.known(id)?.listened === true,
+        /** Whether something waits in its message box. */
+        written(id: string) { const mine = rooms.known(id); return !!mine && isWritten(mine); },
         known:(id: string) => !!rooms.known(id)?.answer?.entries?.length,
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
             const other = (as?.key ?? next?.id) !== (opening?.key ?? session?.id), appears = root.hidden && shown;

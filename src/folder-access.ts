@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, parse, relative } from "node:path";
+import { isAbsolute, join, parse, relative } from "node:path";
 import { folderMark, isMarked, type FolderMark } from "./container/adapters/folder-mark.js";
 import { cccHome, readCccConfig, updateCccConfig } from "./home-layout.js";
 import { getProjectId } from "./utils.js";
@@ -71,6 +71,15 @@ export function takeFolder(project: string, path: string) {
 export const forgetFolder = (project: string, path: string) => { move(project,path); };
 
 const holds = (outer: string, inner: string) => { const way = relative(outer,inner); return way === "" || !way.startsWith("..") && !isAbsolute(way); };
+/** The real path, or the path itself for a folder that is not there. */
+const realOf = (path: string) => { try { return realpathSync.native(path); } catch { return path; } };
+/** Whether a container with this folder as its project could write everywhere in the home folder or in the settings of CCC. */
+export function tooWideForProject(path: string): boolean {
+    const real = realOf(path), settings = realOf(cccHome());
+    // CCC makes folders for projects there itself.
+    if (["sessions","projects"].some(name => real !== join(settings,name) && holds(join(settings,name),real))) return false;
+    return holds(real,realOf(homedir())) || holds(real,settings) || holds(settings,real);
+}
 /** The real folder behind a path that an agent asks for, or why it cannot be opened at all. */
 export function openableFolder(path: string, project: string): {path: string} | {refused: "not-absolute" | "missing" | "too-wide" | "settings" | "own"} {
     if (!isAbsolute(path)) return {refused:"not-absolute"};
@@ -80,9 +89,8 @@ export function openableFolder(path: string, project: string): {path: string} | 
         if (!statSync(real).isDirectory()) return {refused:"missing"};
     } catch { return {refused:"missing"}; }
     // Whoever can write the settings of CCC could allow itself everything else.
-    let settings = cccHome();
-    try { settings = realpathSync.native(settings); } catch { /* not made yet */ }
-    if (parse(real).root === real || holds(real,homedir())) return {refused:"too-wide"};
+    const settings = realOf(cccHome());
+    if (parse(real).root === real || holds(real,realOf(homedir()))) return {refused:"too-wide"};
     if (holds(real,settings) || holds(settings,real)) return {refused:"settings"};
     return holds(project,real) ? {refused:"own"} : {path:real};
 }
