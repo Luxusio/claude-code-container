@@ -222,6 +222,8 @@ function clean(home) {
     Object.assign(env,{HOME:home,GIT_CONFIG_GLOBAL:join(home,".gitconfig"),LANG:"ko_KR.UTF-8",TZ:"Asia/Seoul",USER:process.env.USER ?? process.env.USERNAME ?? "day"});
     if (windows) {
         Object.assign(env,{USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
+        // Codex asks Windows itself for the folder of the user, whatever USERPROFILE says.
+        env.CODEX_HOME = join(home,".codex");
         for (const folder of [env.APPDATA,env.LOCALAPPDATA]) mkdirSync(folder,{recursive:true});
     }
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김하루\n\temail = day@example.com\n");

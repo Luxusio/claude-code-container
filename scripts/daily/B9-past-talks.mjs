@@ -7,7 +7,9 @@ await task("B9","지난 대화 이어하기",async t => {
     t.settleClaude(project); t.settleCodex(project);
     for (const [tool,words] of [["claude","결제 오류를 찾아 줘"],["codex","장바구니 시험을 써 줘"]]) await t.step("a talk with " + tool + " in a terminal, without CCC",async () => {
         const terminal = t.terminal(project,{cols:120});
-        terminal.enter(tool); await terminal.sees(tool === "claude" ? /❯/ : /›/); await page_(1500);
+        terminal.enter(tool); const [prompt] = await terminal.sees(tool === "claude" ? /❯|Make auto mode your default/ : /›/); await page_(1500);
+        // Claude offers its auto mode first.
+        if (prompt.startsWith("Make")) { terminal.type("\x1b"); await page_(1000); }
         terminal.type(words); await page_(500); terminal.enter(); await terminal.sees("답: " + words);
         await page_(500); terminal.interrupt(); await page_(300); terminal.interrupt(); await page_(1500); terminal.close();
     });

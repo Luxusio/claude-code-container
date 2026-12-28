@@ -16,7 +16,7 @@ await task("F1","닫고 다시 열기",async t => {
         await page.getByText("가게 shop").first().click();
         const main = page.getByRole("region",{name:"메인 대화"}), text = "컨테이너를 준비하는 동안 보낸 말";
         await main.getByLabel("세션에 할 말").click(); await page.keyboard.insertText(text); await page.keyboard.press("Enter");
-        await main.getByText("보내는 중",{exact:true}).waitFor(); url = page.url(); await page.close(); await new Promise(done => setTimeout(done,1000));
+        await main.getByText("보내는 중",{exact:true}).waitFor(); url = page.url(); await page.waitForTimeout(500); await page.close(); await new Promise(done => setTimeout(done,1000));
         page = await open(url); await main_().getByText(text,{exact:true}).waitFor(); await main_().getByRole("button",{name:"다시 보내기"}).waitFor(); await t.picture(page,"0-unsent");
         await main_().getByRole("button",{name:"지우기"}).click(); await main_().getByText(text,{exact:true}).waitFor({state:"detached"});
         await page.reload(); await main_().getByLabel("세션에 할 말").waitFor(); assert.equal(await main_().getByText(text,{exact:true}).count(),0,"what was removed stays away");

@@ -6,6 +6,7 @@ import { isPicture, nameOf, withFiles, filesIn } from "../../src/talk/domain/fil
 import type { App, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { createDrafts, joinTexts } from "../app/drafts";
+import { settled } from "../app/written";
 import { explain, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { runtimes, sessionState } from "../app/labels";
@@ -280,6 +281,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         mine.own.set(id,own);
         rooms.save();
         draw(room() === mine);
+        // If the page ends now, the next one must not offer the words as if they had never been sent.
+        await settled();
         let failure: ReturnType<typeof explain>;
         try {
             const {value} = await app.change<unknown>({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine,done:() => undefined,async run(send) {

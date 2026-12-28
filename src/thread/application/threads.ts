@@ -362,12 +362,12 @@ export function createThreads(ports: Ports) {
             const talk = await ports.kept.read(placeOf({session}),conversation);
             return !talk || finder(talk.entries)(text,session.createdAt ?? 0);
         },
-        /** After a start of the server: asks again what nobody has answered. */
+        /** After a start of the server: asks again what nobody has answered. Where nobody can be asked yet, the question stays for the next start. */
         async askAgain(project: string) {
             const wishes = store(project).read().wishes ?? [];
             if (!wishes.length) return;
             const {sessions} = await look(project);
-            for (const wish of wishes) { const own = sessions.find(s => s.id === wish.by); if (!own || !runs(own) || !question(project,own,wish)) forget(project,wish.card); }
+            for (const wish of wishes) { const own = sessions.find(s => s.id === wish.by); if (own && runs(own)) question(project,own,wish); else forget(project,wish.card); }
         },
         /** What the page needs to go on in a thread itself. */
         thread:find,

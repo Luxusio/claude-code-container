@@ -283,7 +283,8 @@ it("asks the user on a card before a main conversation in a container gives work
     await t.message(project,"main","here","둘","m2"); expect((await answer({allow:false}))[1]).toContain("does not want"); expect(instructed).toHaveBeenCalledTimes(1);
     // The next server asks again, but not for a session that has ended.
     await t.message(project,"main","here","셋","m3"); session("gone",{refs:inside}); await t.message(project,"gone","here","넷","m4"); sessions.at(-1)!.state = "exited"; cards.clear();
-    const next = createThreads(ports()); await next.askAgain(project); expect([...cards.values()].map(c => c.ask.about.text)).toEqual(["셋"]); expect(threadStore(project).read().wishes).toHaveLength(1);
+    // Its agent was told that it hears the decision, so the question waits until somebody can be asked.
+    const next = createThreads(ports()); canAsk = false; await next.askAgain(project); expect(threadStore(project).read().wishes).toHaveLength(1); canAsk = true; await next.askAgain(project); expect([...cards.values()].map(c => c.ask.about.text)).toEqual(["셋"]); expect(threadStore(project).read().wishes).toHaveLength(1);
     await answer({allow:true,answers:{for:"always"}}); expect(left).toHaveBeenCalledExactlyOnceWith("main","local"); expect(instructed).toHaveBeenLastCalledWith("here","셋","m3");
     await expect(next.message(project,"main","here","다섯","m5")).resolves.toMatchObject({state:"sent"}); expect(cards.size).toBe(0);
 });

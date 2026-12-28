@@ -72,12 +72,13 @@ it("keeps a message in sight that did not arrive because its thread is gone", as
     view.dispose();
 });
 it("still says at a message why it was refused when the user looked at another project meanwhile", async () => {
-    let refuse = (_error: Error) => { /* set when it is sent */ };
+    let refuse: ((error: Error) => void) | undefined;
     const {root,row,view,failed,project} = await projectPage([thread({talk:kept})],{send:() => new Promise((_done,no) => { refuse = no; })});
     row.press();
     const open = write(root,"보낸 글");
     view.show({...project,id:"other"} as never,false);
-    refuse(new RequestError("limit","자리가 없습니다."));
+    await vi.waitFor(() => { expect(refuse).toBeDefined(); });
+    refuse!(new RequestError("limit","자리가 없습니다."));
     await vi.waitFor(() => { expect(failed).toHaveBeenCalledTimes(1); },2000);
     view.show(project as never,false);
     await vi.waitFor(() => { expect(open.textContent).toContain("보내지 못했습니다. 자리가 없습니다."); });

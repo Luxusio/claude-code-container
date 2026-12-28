@@ -44,7 +44,7 @@ function threadCard(ask: Ask, {decide}: Acts) {
     all.push(button("이번만 허락",() => { void answer(true); },{kind:"main"}),button("이 대화에서 계속 허락",() => { void answer(true,{for:"always"}); }),button("거절",() => { void answer(false); }));
     return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("div",{class:"talk-why"},h("strong",{},"‘" + thread + "’ 스레드에 이 일을 맡길까요?"),
         h("p",{class:"ui-quiet"},"이 스레드는 컨테이너의 보호 없이 이 컴퓨터에서 바로 일합니다.")),h("div",{class:"talk-arg"},h("pre",{},...marked(text))),
-        h("p",{class:"ui-quiet"},"계속 허락하면 이 대화의 AI가 다시 묻지 않고 이 컴퓨터에서 일을 시킬 수 있습니다. ⋯ > 메시지 > 만들기 권한에서 거둘 수 있습니다."),h("div",{class:"ui-row"},...all));
+        h("p",{class:"ui-quiet"},"계속 허락하면 이 대화의 AI가 다시 묻지 않고 이 컴퓨터에서 일을 시키고 새 세션도 열 수 있습니다. ⋯ > 메시지 > 만들기 권한에서 거둘 수 있습니다."),h("div",{class:"ui-row"},...all));
 }
 /** What the CLI wants to know. Its terminal shows the same, and the first answer counts. */
 export function askCard(ask: Ask, acts: Acts) {
