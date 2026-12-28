@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Args } from "./process.js";
-import { plantHooks } from "./hook-tree.js";
+import { plantHooks, type Kept } from "./hook-tree.js";
 import { alsoInside, apart, contentWith, noHooks, quoted, slashes, starter, userFile, type Hooks } from "./hooks.js";
 import { fillPlace, lastValue, noteAdded, noteProcess, ownPrograms, temporaryPlace, userSettings, visible, writeSettings, type Setting, type Settings } from "./settings.js";
 import { bringBack, goesOn, holdState, keepApart, MovedOn, withCommands } from "./stopped.js";
@@ -20,7 +20,7 @@ export interface Frozen { place: string; env: NodeJS.ProcessEnv;
     /** What Git said, with the names that the user knows. */
     said(words: string): string;
     /** Everything that Git has written is in its place after this. */
-    done(): void }
+    done(): Kept | undefined }
 
 const contents = new WeakMap<Hooks,Map<string,Buffer>>();
 /** The allowed content of every hook and of its neighbours, from before the first change. A hook may replace itself or another one after that. */
@@ -119,7 +119,7 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
                     }
                     throw new ServerError("unconfirmed","Git은 끝났지만 결과를 .git 폴더에 옮기지 못했습니다. 디스크 공간과 폴더 권한을 확인한 뒤 CCC를 다시 시작하면 이어서 옮깁니다: " + gitDir,undefined,{cause:error});
                 }
-                try { planted?.keep(); }
+                try { return planted?.keep(); }
                 catch (error) { throw new ServerError("unconfirmed","Git은 끝났지만 훅이 자기 폴더에서 바꾼 파일을 제자리에 옮기지 못했습니다. 훅 폴더의 권한과 디스크 공간을 확인하세요.",undefined,{cause:error}); }
                 finally { clear(); }
             }};
