@@ -38,8 +38,6 @@ jobs:
       - name: The app
         run: npm ci --prefix desktop && node desktop/node_modules/electron/install.js && node desktop/build/build.mjs --built --test-installer
       - run: node scripts/daily/run.mjs $IDS
-      - if: runner.os == 'Windows' && !cancelled()
-        run: node desktop/test/installer.mjs
       - name: Pictures
         if: always()
         run: |
