@@ -22,11 +22,16 @@ const state = z.object({
         work:z.array(z.object({id:z.string(),session:z.string(),request:z.string(),text:z.string(),at:z.number()}))})).optional(),
     /** The user stopped it. Nothing goes on by itself until they write again. */
     stopped:z.boolean().optional(),
+    /** Entries of the present turn, and those that got no answer. */
+    turn:z.array(z.string()).optional(),
+    lost:z.array(z.string()).optional(),
+    /** The note that the user can still act on. */
+    notice:z.string().optional(),
     /** Its CLI has not been given the conversation yet. */
     fresh:z.boolean().optional(),
 });
 export type AssistantState = z.infer<typeof state>;
-export const assistantState = (turns: number) => jsonStore<AssistantState>({file:"assistant/state.json",version:1,schema:state,initial:() => ({turns,works:[]})});
+export const assistantState = (turns: number) => jsonStore<AssistantState>({file:"assistant/state.json",version:2,schema:state,initial:() => ({turns,works:[]}),migrate:content => content});
 
 /** The conversation, one line for each entry. A later line with the same ID replaces the earlier one, so an answer costs one line and
  *  a crash can cut off no more than the last one. */
@@ -52,7 +57,10 @@ export function conversationLog(report: (error: unknown) => void) {
         /** Stored before anybody hears about it. */
         put(entry: Entry) {
             const all = read(), path = file(), isNew = !existsSync(path);
-            appendFileSync(path,(torn ? "\n" : "") + JSON.stringify(entry) + "\n",{mode:0o600,flush:true});
+            const line = (torn ? "\n" : "") + JSON.stringify(entry) + "\n";
+            // Until it is complete, the file may end in the middle of it.
+            torn = true;
+            appendFileSync(path,line,{mode:0o600,flush:true});
             torn = false;
             if (isNew && process.platform !== "win32") chmodSync(path,0o600);
             all.set(entry.id,entry);

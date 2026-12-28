@@ -1,10 +1,10 @@
 import { forUserOnly, meaningOf as meaning, standingOf as progressNow, startup, type Seen } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
-import { automaticTurns, handover, isDue, isOfUser, limits, mayOffer, missed, nextPrompt, pageOf, repeat, repeatLimits, requestOf, search, type Asked, type Entry, type Place, type Reach, type Repeat } from "../domain/index.js";
+import { handover, isDue, isOfUser, limits, mayOffer, missed, nextPrompt, nextTurns, pageOf, repeat, repeatLimits, requestOf, search, type Asked, type Entry, type Place, type Reach, type Repeat, type TurnEvent, type Turns } from "../domain/index.js";
 
 /** `linked`: CCC can wake its CLI. `at`: when the main agent started it. */
 type Work = Place & {linked?: boolean; at?: number; told?: string};
-interface State { agreed?: number; engine?: Place; turns: number; seen?: string; works: Work[]; stopped?: boolean; fresh?: boolean; repeats?: Repeat[] }
+interface State extends Turns { agreed?: number; engine?: Place; seen?: string; works: Work[]; fresh?: boolean; repeats?: Repeat[] }
 interface Ports {
     log: {entries(): Entry[]; find(id: string): Entry | undefined; put(entry: Entry): void};
     state: {read(): State; update<R>(change: (state: State) => R): R};
@@ -32,7 +32,7 @@ interface Ports {
 /** What the CLI is asked to do next. */
 export type Order = {op: "prompt"; ids: string[]; text: string; asUser: boolean} | {op: "stop"} | {op: "none"};
 /** `setup`: the CLI runs but does not answer CCC, because it asks something in its own terminal: to trust a folder or to sign in. */
-export interface Status { state: "off" | "starting" | "setup" | "idle" | "thinking"; doing?: Doing; session?: Place; turns: number; stopped: boolean }
+export interface Status { state: "off" | "starting" | "setup" | "idle" | "thinking"; doing?: Doing; session?: Place; turns: number; stopped: boolean; /** The entry of the conversation that waits for the user to go on or to try again. */ notice?: string }
 export type Doing = "looking" | "starting" | "writing" | "asking";
 export class AssistantError extends CccError {
     constructor(code: "invalid" | "not-found" | "limit" | "not-agreed" | "conflict", message: string) { super(code,message); this.name = "AssistantError"; }
@@ -46,6 +46,8 @@ export function createAssistant(ports: Ports) {
     const {log,state,engine,now,id,changed,report} = ports;
     /** The CLI as this server sees it. A new server learns it again from the next request of the CLI. */
     let link: {session: string; heard: number; busy: boolean; doing?: Doing; /** The present turn: when it began, and what the user had asked for. */ since?: number; request?: string; /** Shown after its answer. */ offer?: () => void} | undefined;
+    /** The session that this server started and that has not asked for anything yet. */
+    let silent: string | undefined;
     let opened = 0, opening: Promise<void> | undefined, following: Promise<void> | undefined, again = false, wantsStop = false;
     const listeners = new Set<() => void>();
     const wake = () => { for (const l of [...listeners]) l(); };
@@ -53,18 +55,33 @@ export function createAssistant(ports: Ports) {
     const add = (content: Entry extends infer E ? E extends Entry ? Omit<E,"id" | "at"> : never : never, own = id()) => put({...content,id:own,at:now()} as Entry);
     const mark = (entry: Entry, reach: Reach) => { if ("reach" in entry && entry.reach !== reach) put({...entry,reach} as Entry); };
     const linked = () => link && now() - link.heard < silence;
+    const turned = (event: TurnEvent) => state.update(s => {
+        const {turns,stopped,turn,lost,notice,...rest} = s;
+        for (const key of Object.keys(s)) delete s[key as keyof State];
+        Object.assign(s,rest,nextTurns({turns,stopped,turn,lost,notice},event));
+    });
+    const isWaiting = (id: string) => { const e = log.find(id); return !!e && "reach" in e && e.reach === "waiting"; };
+    /** Something is there that the CLI would get now. */
+    function wanted() {
+        const {agreed,stopped,turns} = state.read(), next = agreed === undefined ? undefined : nextPrompt(log.entries());
+        return !!next && (next.asUser || !stopped && turns > 0);
+    }
 
     function ensure() {
         return opening ??= (async () => {
             const earlier = state.read().engine;
-            if (linked() || earlier && await engine.runs(earlier) !== false) return;
+            // Heard a moment ago is not alive: only the terminal knows.
+            if (earlier && await engine.runs(earlier) !== false) return;
+            lose(false);
             opened = now();
             link = undefined;
             changed();
             const {place,continued} = await engine.open(earlier);
+            silent = place.session;
             state.update(s => { s.engine = place; if (continued) delete s.fresh; else s.fresh = true; });
             // What the earlier CLI did not begin with goes to this one, except the words of the user: they may have been acted on.
             settle();
+            turned({type:"opened"});
             if (!continued && earlier) add({kind:"system",what:"fresh"});
             changed();
         })().catch(error => {
@@ -73,9 +90,22 @@ export function createAssistant(ports: Ports) {
             // Every start of the server tries again. The same failure is said once, not once for each try.
             const code = ports.codeOf(error), last = log.entries().at(-1);
             add({kind:"system",what:"failed",code},last?.kind === "system" && last.what === "failed" && last.code === code ? last.id : undefined);
+            turned({type:"unopened",notice:log.entries().at(-1)!.id});
         }).finally(() => { opening = undefined; });
     }
-    function settle() { for (const e of log.entries()) if ("reach" in e && e.reach === "handed") mark(e,e.kind === "user" ? "unsure" : "waiting"); }
+    /** The words of the user may have been acted on. Reports only inform, so they can come twice. */
+    const back = (e: Entry) => mark(e,isOfUser(e) ? "unsure" : "waiting");
+    const handed = () => log.entries().filter(e => "reach" in e && e.reach === "handed");
+    function settle() { handed().forEach(back); }
+    /** The CLI is gone or idle, so what it had gets no answer from it any more. Says so, unless all of it comes again by itself. */
+    function lose(stop: boolean) {
+        const ids = [...new Set([...state.read().turn ?? [],...handed().map(e => e.id)])];
+        if (!ids.length) return;
+        settle();
+        const lost = ids.filter(e => log.find(e) && !isWaiting(e));
+        if (stop || lost.length) fail(lost,stop); else turned({type:"returned"});
+    }
+    function fail(lost: string[], stop: boolean) { turned({type:"failed",lost,stop,notice:add({kind:"system",what:"failed"}).id}); }
 
     /** The next order, if there is one now. */
     function order(): Order | undefined {
@@ -84,15 +114,14 @@ export function createAssistant(ports: Ports) {
         const entries = log.entries(), prompt = nextPrompt(entries);
         if (!prompt) return undefined;
         if (!prompt.asUser) {
-            const {turns,stopped} = state.read();
+            const {turns,stopped,notice} = state.read(), told = notice === undefined ? undefined : log.find(notice);
             if (stopped) return undefined;
             if (turns <= 0) {
-                const last = entries.filter(e => e.kind === "system" && e.what === "turns" || isOfUser(e)).at(-1);
-                if (last?.kind !== "system") add({kind:"system",what:"turns"});
+                if (told?.kind !== "system" || told.what !== "turns") turned({type:"exhausted",notice:add({kind:"system",what:"turns"}).id});
                 return undefined;
             }
-            state.update(s => { s.turns--; });
         }
+        turned({type:"given",ids:prompt.ids,asUser:prompt.asUser});
         // Stored before the CLI gets it. Otherwise a crash would hand it over twice without anybody knowing.
         for (const e of prompt.ids) mark(log.find(e)!,"handed");
         if (link) Object.assign(link,{busy:true,since:now(),request:prompt.asUser ? requestOf(log.find(prompt.ids[0])) : undefined});
@@ -116,10 +145,11 @@ export function createAssistant(ports: Ports) {
     const cli = {
         async next(session: string, busy: boolean, signal: AbortSignal) {
             const isNew = link?.session !== session || !linked(), own = link?.session === session ? link! : link = {session,heard:0,busy};
+            silent = undefined;
             own.heard = now();
             own.busy = busy;
-            // An idle CLI has nothing of what was handed over and never entered.
-            if (isNew && !busy) settle();
+            // An idle CLI works on nothing, whatever this server or the one before believed.
+            if (isNew && !busy) lose(false);
             if (isNew) changed();
             try { return await next(signal); }
             finally { own.heard = now(); }
@@ -127,37 +157,38 @@ export function createAssistant(ports: Ports) {
         entered(ids: string[]) { reached(ids,"read"); },
         /** It did not enter, so nothing was done with it. */
         refused(ids: string[]) {
-            for (const e of ids) { const found = log.find(e); if (found) mark(found,found.kind === "user" ? "unsure" : "waiting"); }
+            const known = ids.flatMap(e => log.find(e) ?? []);
+            known.forEach(back);
             if (link) link.busy = false;
-            state.update(s => { s.stopped = true; });
-            add({kind:"system",what:"failed"});
+            fail(known.filter(isOfUser).map(e => e.id),true);
         },
         ended(answer: string, reason: string) {
-            reached(log.entries().filter(e => "reach" in e && e.reach === "handed").map(e => e.id),"read");
+            reached(handed().map(e => e.id),"read");
             if (link?.since !== undefined) for (const {rule,name} of ports.made(link.session,link.since)) add({kind:"automation",rule,text:name});
             const offer = link?.offer;
             if (link) { link.busy = false; delete link.doing; delete link.since; delete link.request; delete link.offer; }
             if (answer.trim()) add({kind:"answer",text:answer.slice(0,limits.answer)});
-            if (reason === "error" || reason === "refusal") {
-                // The same failure would come back with every report.
-                state.update(s => { s.stopped = true; });
-                add({kind:"system",what:"failed"});
-            }
+            // The same failure would come back with every report.
+            if (reason === "error" || reason === "refusal") fail(state.read().turn ?? [],true);
+            else turned(reason === "aborted" ? {type:"aborted",answer:!!answer.trim()} : {type:"answered"});
             offer?.();
             changed();
             wake();
         },
     };
 
-    /** The CLI ended in the middle of a turn, so its answer never comes. */
+    /** Notices that the CLI ended. In the middle of a turn, its answer never comes. */
     async function broke() {
-        const own = state.read().engine;
-        if (!link?.busy || opening || own?.session !== link.session || await engine.runs(own) !== false || !link?.busy) return;
+        const own = state.read().engine, before = link;
+        if (opening || !own || before && before.session !== own.session || !before && !state.read().turn && !handed().length && !wanted()) return;
+        if (await engine.runs(own) !== false || opening || link !== before || state.read().engine?.session !== own.session) return;
         link = undefined;
         opened = 0;
-        settle();
-        state.update(s => { s.stopped = true; });
-        add({kind:"system",what:"failed"});
+        // One that ended under the eyes of this server would do it again with the next report. After a restart of the computer nothing is wrong with it.
+        lose(!!before?.busy);
+        changed();
+        // One that ended before it asked for anything would do it again. Any other had worked, so a new one may take what waits.
+        if (silent !== own.session && wanted()) void ensure();
     }
     /** Compares what the sessions do now with what the conversation said last. */
     async function look() {
@@ -185,7 +216,7 @@ export function createAssistant(ports: Ports) {
             if (again) { again = false; follow(); }
         });
     }
-    function saidByUser() { state.update(s => { s.turns = automaticTurns; delete s.stopped; }); }
+    const saidByUser = () => turned({type:"said"});
     /** What a session said before it was asked is no answer. Asked first, so that only what changes afterwards is told. */
     async function standing(place: Place): Promise<Work> {
         const {project,session} = place, [seen] = await ports.work([{project,session}]);
@@ -303,23 +334,22 @@ export function createAssistant(ports: Ports) {
         /** The user lets it go on by itself after it stopped. */
         resume() {
             // After a failure this asks for the answer that never came. The user knows that, so it is no secret repetition.
-            const all = log.entries(), unanswered = all.slice(all.map(e => e.kind).lastIndexOf("answer") + 1);
-            if (all.at(-1)?.kind === "system") for (const e of unanswered) if (isOfUser(e) || e.kind === "report" && !(e.state === "attention" && forUserOnly.has(e.why))) mark(e,"waiting");
+            for (const id of state.read().lost ?? []) { const e = log.find(id); if (e) mark(e,"waiting"); }
             saidByUser();
             changed();
             wake();
-            if (log.entries().some(e => "reach" in e && e.reach === "waiting")) void ensure();
+            if (wanted()) void ensure();
         },
         stop() {
-            state.update(s => { s.stopped = true; });
+            turned({type:"halted",notice:add({kind:"system",what:"stopped"}).id});
             if (link?.busy) { wantsStop = true; wake(); }
-            add({kind:"system",what:"stopped"});
         },
         async room() {
             const works = state.read().works, busy = (await ports.work(works)).filter((w,i) => w.runs !== false && progressNow(works[i],w,now()).state !== "done").length;
             if (busy >= maximumWorking) throw new AssistantError("limit","Already " + maximumWorking + " sessions work for you. Wait until CCC reports that one is done.");
         },
         noted,standing,
+        /** CCC wakes it for a message. Of other sessions nobody knows here whether it does. */
         wakes:(session: string) => state.read().works.some(w => w.session === session && w.linked),
         /** The user looked at the conversation up to this entry. */
         seen(last: string) {
@@ -327,7 +357,7 @@ export function createAssistant(ports: Ports) {
             if (at > before) state.update(s => { s.seen = last; });
         },
         async status(): Promise<Status> {
-            const {engine:session,turns,stopped = false} = state.read(), rest = {...(session ? {session} : {}),turns,stopped};
+            const {engine:session,turns,stopped = false,notice} = state.read(), rest = {...(session ? {session} : {}),turns,stopped,...(notice === undefined ? {} : {notice})};
             if (linked()) return {...rest,state:link!.busy ? "thinking" : "idle",...(link!.busy && link!.doing ? {doing:link!.doing} : {})};
             if (opening || opened && now() - opened < patience) return {...rest,state:"starting"};
             return {...rest,state:session && await engine.runs(session) !== false ? "setup" : "off"};
@@ -348,7 +378,12 @@ export function createAssistant(ports: Ports) {
             return (await ports.work(works)).filter((w,i) => w.runs === true && progressNow(works[i],w,now()).state === "doing").length;
         },
         /** Continues after a restart of CCC what was left open. */
-        start() { follow(); ports.later(startup + 1000,follow); if (state.read().agreed !== undefined && !state.read().stopped && log.entries().some(e => "reach" in e && e.reach === "waiting")) void ensure(); },
+        start() {
+            // First what the computer took with it, then what waits.
+            follow();
+            void following?.then(() => { if (wanted()) void ensure(); });
+            ports.later(startup + 1000,follow);
+        },
     };
 }
 export type Assistant = ReturnType<typeof createAssistant>;

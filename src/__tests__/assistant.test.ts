@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativeArguments } from "../agent/adapters/native.js";
@@ -215,6 +215,65 @@ it("says when the CLI ends in the middle of a turn, and asks again only when the
     a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(2));
     expect(await turn(a,"다시 답합니다")).toMatchObject({ids:order.ids,asUser:true});
     a.resume(); expect(await ask(a)).toEqual({op:"none"});
+});
+
+it("can be tried again after a failure, also when a session has reported since", async () => {
+    const a = await begin(), order = await handed(a);
+    a.cli.entered(order.ids); a.noted(place,"started","일","work:1"); a.cli.ended("여기까지","error");
+    const notice = talk(a).at(-1)!;
+    expect(notice).toMatchObject({kind:"system",what:"failed"});
+    work.set("s1",done(place)); a.follow();
+    await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"report"}));
+    expect(await a.status()).toMatchObject({stopped:true,notice:notice.id});
+    a.resume(); expect((await a.status()).notice).toBeUndefined();
+    expect(await turn(a,"다 했습니다")).toMatchObject({ids:order.ids});
+    expect((await turn(a,"보고도 봄")).text).toContain("고쳤습니다");
+});
+
+it("says each time that the automatic turns are used up", async () => {
+    const a = await begin(); await turn(a,"네"); a.noted(place,"started","일","work:1");
+    for (const round of [1,2]) {
+        assistantState(0).update(s => { s.turns = 0; });
+        work.set("s1",done(place,"t" + round)); a.follow();
+        await vi.waitFor(async () => { await ask(a); expect(talk(a).filter(e => e.kind === "system")).toHaveLength(round); });
+        await ask(a); expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"turns"});
+        a.resume(); await turn(a,"이어서 봄");
+    }
+});
+
+it("does not send an answer of the user again and again when the CLI refuses it", async () => {
+    const a = await begin(); await turn(a,"물어볼게요");
+    const id = a.ask("어느 쪽?",[]); a.answer(id,"왼쪽");
+    a.cli.refused((await handed(a)).ids);
+    expect(await ask(a)).toEqual({op:"none"}); expect(talk(a).filter(e => e.kind === "system")).toHaveLength(1);
+    a.resume(); expect(await handed(a)).toMatchObject({ids:[id]});
+});
+
+it("opens a new CLI at once for a message after an idle one ended", async () => {
+    const a = await begin(); await turn(a,"네");
+    alive.clear();
+    a.say(randomUUID(),"하나 더"); await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(await turn(a,"네")).toMatchObject({text:"하나 더"});
+});
+
+it("says after a restart of the computer what got no answer", async () => {
+    const a = await begin(), {ids} = await handed(a);
+    alive.clear();
+    const next = start(); next.start();
+    await vi.waitFor(() => expect(talk(next)).toMatchObject([{id:ids[0],reach:"unsure"},{kind:"system",what:"failed"}]));
+    next.resume(); await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(await turn(next,"네")).toMatchObject({ids});
+});
+
+it("keeps the next entry after one that was stored only in part", () => {
+    const log = conversationLog(report), file = join(home,".ccc/server/assistant/conversation.jsonl"), entry = (id: string) => ({id,at:1,kind:"answer" as const,text:id});
+    log.put(entry("1"));
+    // The disk fails, and part of the line is there.
+    renameSync(file,file + ".x"); mkdirSync(file);
+    expect(() => log.put(entry("2"))).toThrow();
+    rmSync(file,{recursive:true}); renameSync(file + ".x",file); appendFileSync(file,'{"id":"2","ki');
+    log.put(entry("3"));
+    expect(conversationLog(() => undefined).entries().map(e => e.id)).toEqual(["1","3"]);
 });
 
 const dayMs = 86400000;
