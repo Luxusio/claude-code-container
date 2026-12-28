@@ -57,7 +57,7 @@ await task("B8","세션 정리",async t => {
     await t.also("a closed session can be taken back, and one that is not goes on later",async () => {
         await row("가격 고치기").click({button:"right"}); await look("row menu"); await page.locator("[popover]:popover-open").getByText("닫기",{exact:true}).click(); await delay(1500); await look("closed");
         await page.getByRole("button",{name:"되살리기"}).first().click(); await delay(1500); await look("reopened");
-        await act("닫기"); await delay(33000); await list(); await look("after 30 s");
+        await act("닫기"); await delay(33000); await list(); await look("after 30 s"); assert.equal(await row("가격 고치기").count(),1,"a closed talk stays in the list");
         const find = page.getByRole("searchbox",{name:"검색",exact:true});
         await find.fill("가격"); await delay(700); await look("ended search");
         await page.locator(".tree").getByText("지난 세션").click(); await page.locator(".tree").getByText("가격 고치기").first().click(); await delay(1500); await look("ended");

@@ -51,6 +51,8 @@ await task("F2","갑자기 꺼진 컴퓨터",async t => {
         if (await side.getByRole("button",{name:"스레드 목록"}).isVisible()) await side.getByRole("button",{name:"스레드 목록"}).click();
         await row(name).click(); await side.getByText("답: " + name,{exact:true}).waitFor(); await delay(1500); await look("open " + name);
         assert.equal(await side.getByText(cut,{exact:true}).count(),1,"what the user had said last stands there once");
+        await side.getByText("프로그램이 꺼져 하던 일이 여기서 끊겼습니다").first().waitFor({timeout:5000}); assert.equal(await side.getByRole("button",{name:"이어서 하기"}).count(),1);
+        assert.equal(await side.getByText("No response requested.").count(),0);
         await beside.click(); await page.keyboard.insertText("이어서 하자"); await page.keyboard.press("Enter");
         await side.getByText("답: 이어서 하자",{exact:true}).waitFor({timeout:30000}); await look("on " + name);
     });
