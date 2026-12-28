@@ -4270,9 +4270,11 @@ describe("docker.ts module exports", () => {
             toolFolders.own = join(homedir(), ".ccc/tools/default/home/.gemini");
             toolFolders.copyToolSettings.mockClear(); toolFolders.noteShared.mockClear();
             mockReplacementRuntime(contract, { identityRunning: !asks });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; }), said = vi.spyOn(console, "error").mockImplementation(() => undefined);
-            try { startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }); } finally { toolFolders.own = undefined; }
+            const approve = vi.fn(), guard = vi.fn((replace: () => void) => { replace(); return true; }), said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            try { startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: approve }); } finally { toolFolders.own = undefined; }
             expect(guard).toHaveBeenCalledTimes(asks ? 1 : 0);
+            // The user is told that the sign-ins do not come along.
+            expect(approve.mock.calls).toEqual(asks ? [[expect.objectContaining({ sharedTools: true })]] : []);
             // Nothing is copied for one that keeps the shared folder, so that this is not used up before it is made anew.
             expect(toolFolders.copyToolSettings).toHaveBeenCalledTimes(asks ? 1 : 0);
             expect(toolFolders.noteShared).toHaveBeenCalledTimes(asks ? 0 : 1);

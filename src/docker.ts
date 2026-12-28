@@ -2151,7 +2151,7 @@ function startProjectContainerLocked(
             managedProjectPath: fullPath,
             initiallyRunningContainerId,
             replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
-            assertReplacementApproved,
+            assertReplacementApproved: replacement => { assertReplacementApproved?.(sharedTools.length ? { ...replacement, sharedTools: true } : replacement); },
             onRecreate,
         });
     } finally { takeStandInAway?.(); }
