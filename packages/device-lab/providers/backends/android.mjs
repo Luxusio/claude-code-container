@@ -312,17 +312,11 @@ function observeAndroidEmulatorStop(discovery, device, budget) {
     const output = String(inventory.stdout || "");
     const lines = output.split(/\r?\n/);
     if (lines.shift() !== "List of devices attached" || !output.endsWith("\n")) return { kind: "unavailable", reason: "inventory-invalid" };
-    let serialPresent = false;
-    const seen = new Set();
-    for (const line of lines) {
-        if (!line.trim()) continue;
-        const match = /^(\S+)\s+(device|offline|unauthorized|recovery|sideload|bootloader|host|connecting|authorizing)(?:\s+[^\r\n]*)?$/.exec(line);
-        if (!match || seen.has(match[1])) return { kind: "unavailable", reason: "inventory-invalid" };
-        seen.add(match[1]);
-        if (match[1] !== serial) continue;
-        if (match[2] !== "device") return { kind: "unavailable", reason: "target-unavailable" };
-        serialPresent = true;
-    }
+    // The lines of other devices say nothing about this one, whatever adb writes there.
+    const states = lines.map(line => line.trim().split(/\s+/)).filter(([name]) => name === serial).map(([, state]) => state);
+    if (states.length > 1) return { kind: "unavailable", reason: "inventory-invalid" };
+    if (states.length === 1 && states[0] !== "device") return { kind: "unavailable", reason: "target-unavailable" };
+    const serialPresent = states.length === 1;
     if (serialPresent) {
         const identity = verifyAndroidStopIdentity(discovery, serial, device.avdName, budget);
         if (!identity.ok) return { kind: "unavailable", reason: identity.reason };
