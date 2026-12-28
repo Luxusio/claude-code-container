@@ -4,6 +4,7 @@ import { button, checkbox, details, field, h, iconButton, input, notice, section
 import { comparisons, compatible, sources, type Catalog, type Choices, type Definition, type Json, type JsonObject, type Problem, type Schema,
     type Source } from "./model";
 import { isPluginList, pick } from "./names";
+import { keepPlace } from "./focus";
 import { schedule } from "./schedule";
 import { known as knownBy, wording, type Wording } from "./blocks";
 import { basis, basisOf, fixedNames, group, offered, written } from "./values";
@@ -315,10 +316,14 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
     function draw() {
         for (const item of open.splice(0)) item.dispose();
         const scroller = root.parentElement, scroll = scroller?.scrollTop ?? 0;
-        const active = document.activeElement, focused = active && root.contains(active) ? active.getAttribute("aria-label") : null;
+        // The keyboard stays where it was, for example to move a step twice.
+        const back = keepPlace(root);
         told = [];
         names.clear();
-        if (ports.only) return root.replaceChildren(...(ports.only === "trigger" ? [trigger()] : single(ports.only).filter(n => !!n)));
+        if (ports.only) {
+            root.replaceChildren(...(ports.only === "trigger" ? [trigger()] : single(ports.only).filter(n => !!n)));
+            return back();
+        }
         const start = section("시작",[trigger(),details("이벤트 조건",tests(d,sources(d,0,catalog)),!!d.when)]);
         const steps = [{value:"",label:"단계 추가…"},...catalog.operations.map(o => ({value:o.id,label:o.title})),{value:"code",label:"TypeScript 코드"}];
         root.replaceChildren(...[
@@ -332,8 +337,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         ]);
         tell();
         if (scroller) scroller.scrollTop = scroll;
-        // The keyboard stays where it was, for example to move a step twice.
-        if (focused) root.querySelector<HTMLElement>(`[aria-label="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+        back();
     }
     draw();
     return {

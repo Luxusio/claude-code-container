@@ -153,4 +153,71 @@ export const parts = {
         const {params} = await t.open("automationSave").catch(async () => (await t.calls("automationSave")).at(-1));
         assert.deepEqual((params.draft ?? params.definition ?? JSON.parse(params.source)).steps[0].when[0].to,["bug","feature","task"]);
     },
+    async "what is wrong with the whole automation stands under its start while every block is closed"(t) {
+        await begin(t,{read:rule({problems:[{text:"요일을 하나 이상 선택하세요."}]})});
+        await t.page.getByText("요일을 하나 이상 선택하세요.").waitFor();
+    },
+    async "the keyboard keeps its place when a block goes away, a form changes and the rule is switched off"(t) {
+        const days = {type:"schedule",settings:{zone:"UTC",time:"09:00",days:[1],missed:"once"}}, steps = [...definition.steps,{...definition.steps[0],id:"other",title:"또 쉬기"}];
+        await begin(t,{read:rule({definition:{...definition,trigger:days,steps}})});
+        await t.on("automationSave",{answer:"=>({...asked,id:'r',revision:4,enabled:true,active:1,problems:[],unread:[],definition:asked.draft})"});
+        const {page} = t, at = () => page.evaluate(() => { const e = document.activeElement; return e === document.body ? "" : e.getAttribute("aria-label") ?? (e.labels?.[0] ?? e).textContent; });
+        await page.getByRole("button",{name:"잠깐 쉬기 메뉴"}).click();
+        await page.getByRole("menuitem",{name:"지우기"}).click();
+        await t.settle();
+        assert.match(await at(),/또 쉬기/);
+        await page.locator('[data-block="when"] .auto-face').click();
+        await page.getByRole("combobox",{name:"주기"}).click();
+        await page.getByRole("option",{name:"일정한 간격"}).click();
+        assert.equal(await at(),"주기");
+        await page.getByRole("spinbutton",{name:"간격(분)"}).fill("");
+        assert.match(await page.locator('[data-block="when"] .auto-face').innerText(),/간격을 적으세요/);
+        await page.getByRole("button",{name:"확인"}).click();
+        await t.settle();
+        await t.on("automationEnable",{answer:rule({revision:5,enabled:false})});
+        await page.getByRole("switch",{name:"켜짐"}).press("Space");
+        await page.getByText("꺼짐",{exact:true}).waitFor();
+        await t.settle();
+        assert.equal(await at(),"켜기");
+        await page.getByRole("button",{name:"고급",exact:true}).press("Enter");
+        await t.settle();
+        assert.equal(await at(),"화면 편집");
+    },
+    async "the keyboard keeps its place in the dialog of a condition, and an old complaint goes with the change"(t) {
+        await begin(t,{answers:{automationCatalog:{...catalog,triggers:[{id:"manual",title:"직접",output:{type:"object",properties:{word:{...text,title:"낱말"}}}}]}}});
+        const {page} = t, dialog = page.getByRole("dialog"), focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+        await page.locator('[data-block="when"] .auto-face').click();
+        await page.getByRole("button",{name:"조건 추가"}).click();
+        await dialog.getByRole("button",{name:"확인"}).click();
+        await dialog.getByText("비교할 기준을 적으세요.").waitFor();
+        await dialog.getByRole("combobox",{name:"어떠하면"}).click();
+        await page.getByRole("option",{name:"값이 없으면"}).click();
+        assert.equal(await focused(),"어떠하면");
+        assert.equal(await dialog.getByText("비교할 기준을 적으세요.").count(),0);
+    },
+    async "a condition for the start offers the values of the start that was just chosen"(t) {
+        const triggers = [{id:"manual",title:"직접",output:{}},{id:"mail/new",title:"새 편지",output:{type:"object",properties:{subject:{...text,title:"제목"}}}}];
+        await begin(t,{answers:{automationCatalog:{...catalog,triggers}}});
+        const {page} = t, dialog = page.getByRole("dialog"), ask = () => page.getByRole("button",{name:"조건 추가"}).click();
+        await page.locator('[data-block="when"] .auto-face').click();
+        await ask();
+        await dialog.getByText("이렇게 시작할 때는 비교할 값이 없습니다.").waitFor();
+        await dialog.getByRole("button",{name:"취소"}).click();
+        await page.getByRole("combobox",{name:"시작 조건"}).click();
+        await page.getByRole("option",{name:"새 편지"}).click();
+        await ask();
+        assert.match(await dialog.getByRole("combobox",{name:"무엇이"}).innerText(),/제목/);
+    },
+    async "another name is saved when the field is left, and nobody is asked about it on the way out"(t) {
+        await begin(t);
+        await t.on("automationSave",{held:true});
+        await name(t).fill("저녁 정리");
+        await t.page.getByRole("button",{name:"← 자동화 목록"}).click();
+        const {number,params} = await t.open("automationSave");
+        assert.equal(params.name,"저녁 정리");
+        assert.equal(await t.page.getByRole("dialog").count(),0);
+        await t.answer(number,rule({revision:4,name:"저녁 정리",draft:definition}));
+        await t.page.getByText("전체 실행 기록").waitFor();
+        assert.equal(await t.page.getByRole("dialog").count(),0);
+    },
 };

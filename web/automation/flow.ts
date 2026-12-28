@@ -5,6 +5,7 @@ import * as blocks from "./blocks";
 import type { Group, Place } from "./blocks";
 import { detailOf, face, groupTitle, lacking, lookOf, offers, pictureOf, startPicture } from "./blockview";
 import { askCondition } from "./condition";
+import { keepPlace } from "./focus";
 import { insertAt, problemNotices, visualEditor } from "./editor";
 import { job, titleOf, type Catalog, type Choices, type Definition, type JsonObject, type Problem, type StepDefinition } from "./model";
 import { placeName, placeOptions } from "./places";
@@ -36,6 +37,8 @@ export interface FlowPorts {
     failed(error: unknown): void;
 }
 const placeText = (environment: string) => environment === "docker" ? "Docker 컨테이너에서 실행" : "이 컴퓨터에서 실행, 내 권한 전체";
+/** The button that turns it on says this in the words of the blocks. */
+const noSteps = "단계를 하나 이상 추가하세요.";
 const dragged = "application/x-ccc-block";
 
 /** What the first field of an agent's block is called, also where it is said to be empty. */
@@ -67,7 +70,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     /** What is said already as `채울 것` is not repeated, and nothing is wrong yet with what is being written. */
     function tell() {
         const all = [...d().steps,...d().failed ?? []];
-        for (const {host,own} of rooms) host.replaceChildren(...problemNotices(merged(problems.filter(p => own(p) && p.step !== open
+        for (const {host,own} of rooms) host.replaceChildren(...problemNotices(merged(problems.filter(p => own(p) && (p.step === undefined || p.step !== open)
             && !(p.step && p.text.endsWith(": 값이 필요합니다.") && lacking(all.find(s => s.id === p.step)!,catalog).length)))).filter((n): n is HTMLDivElement => !!n));
     }
     /** One thing is open at a time. Closing it keeps what was changed. */
@@ -300,12 +303,13 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
                 old = next;
                 root.querySelector('[data-block="when"] .auto-face')?.replaceChildren(...shown(ports.lacks() ?? ""));
             }});
-            const values = blocks.known(d(),d().steps[0],"steps",catalog).filter(s => !s.path.startsWith("steps."));
             return [host,only && h("p",{class:"ui-quiet"},"이 조건에 맞을 때만 시작합니다: " + only),h("div",{class:"ui-actions"},button(only ? "조건 고치기" : "조건 추가",async () => {
-                const next = await askCondition("어떤 때만 시작할까요?",{from:values,words:lookOf(d(),values,catalog,skills).words,...(when?.length ? {now:{when}} : {}),about:w,advanced:ports.advanced});
+                // Another start may have been chosen since this was drawn, and it brings other values.
+                const values = blocks.known(d(),d().steps[0],"steps",catalog).filter(s => !s.path.startsWith("steps.")), {when} = d();
+                const next = await askCondition("어떤 때만 시작할까요?",{none:"이렇게 시작할 때는 비교할 값이 없습니다. 다른 시작 조건을 고르거나, 블록을 추가한 뒤 그 앞에 조건을 두세요.",from:values,words:lookOf(d(),values,catalog,skills).words,...(when?.length ? {now:{when}} : {}),about:w,advanced:ports.advanced});
                 if (next?.when && !gone) { d().when = next.when; draw(); }
             },{kind:"quiet",icon:only ? "edit" : "plus"}),only && button("조건 없애기",() => { delete d().when; draw(); },{kind:"quiet"}))];
-        }),room(p => !p.step));
+        }),room(p => !p.step && p.text !== noSteps));
     }
     /** Who does it and where. One answer for the whole automation. */
     function crew() {
@@ -332,6 +336,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     const part = (title: string, ...content: Child[]) => { const heading = h("h3",{id:newId()},title); return h("section",{attrs:{"aria-labelledby":heading.id}},heading,...content); };
     function draw() {
         if (gone) return;
+        const back = keepPlace(root);
         form?.dispose();
         form = undefined;
         rooms = [];
@@ -341,6 +346,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             part("실패하면",...(failed ?? []).map(s => block(s,"failed")),!failed && h("p",{class:"ui-quiet"},"CCC 알림으로 알려 줍니다. 더 할 일이 있으면 블록을 추가하세요."),adder("failed")));
         tell();
         actions();
+        back();
     }
     /** What the buttons were drawn for. The bar outlives this rule, so it cannot tell. */
     let drawn = "";
@@ -367,10 +373,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         /** For new values to choose from. */
         renew() {
             // The card with the project offers what belongs to it. Nothing is typed there.
-            if (open !== "crew") { if (!open) draw(); return; }
-            const fields = () => [...root.querySelectorAll<HTMLElement>("button,input")], at = fields().indexOf(document.activeElement as HTMLElement);
-            draw();
-            fields()[at]?.focus();
+            if (!open || open === "crew") draw();
         },
         dispose() { gone = true; form?.dispose(); },
     };
