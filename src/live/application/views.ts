@@ -4,10 +4,10 @@ import type { LiveLink, LivePorts } from "../ports/live.js";
 /** A page that asks for nothing during this time is gone. Then its screen is let go, with every key and button that it held. */
 const patience = 15_000;
 const startTime = 30_000;
-/** A screen waits until its pictures are shown. More than this lies there only when what sends it does not wait. */
+/** A screen waits until its pictures are shown. More than this lies there only when what sends it does not wait. What it says counts too. */
 const most = {items:1000,letters:128 * 1024 * 1024};
 type Loose = {event: {type: string} & Record<string,unknown>} | {picture: Record<string,unknown> & {data: string}; frame: number};
-interface View { name: string; link: LiveLink; items: (Loose & {number: number})[]; last: number; /** Of the pictures that wait. */ letters: number; ended: boolean; wake: Set<() => void>; rest?: () => void }
+interface View { name: string; link: LiveLink; items: (Loose & {number: number; letters: number})[]; last: number; /** Of all that waits. */ letters: number; ended: boolean; wake: Set<() => void>; rest?: () => void }
 
 /** The screens that people look at now. They live in this server only: a page that lost one opens it again. */
 export function createLiveViews<Place extends object>(ports: LivePorts<Place>) {
@@ -16,8 +16,9 @@ export function createLiveViews<Place extends object>(ports: LivePorts<Place>) {
     function add(view: View, item: Loose) {
         if (view.ended) return;
         if ("event" in item && item.event.type === "ended") view.ended = true;
-        view.items.push({...item,number:++view.last});
-        if ("picture" in item) view.letters += item.picture.data.length;
+        const letters = "picture" in item ? item.picture.data.length : JSON.stringify(item.event).length;
+        view.items.push({...item,letters,number:++view.last});
+        view.letters += letters;
         for (const wake of [...view.wake]) wake();
         if (!view.ended && (view.items.length > most.items || view.letters > most.letters)) close(view,"lost");
     }
@@ -67,9 +68,8 @@ export function createLiveViews<Place extends object>(ports: LivePorts<Place>) {
             const view = find(id);
             while (view.items.length && view.items[0].number <= after) {
                 const item = view.items.shift()!;
-                if (!("frame" in item)) continue;
-                view.letters -= item.picture.data.length;
-                view.link.send({type:"shown",frame:item.frame});
+                view.letters -= item.letters;
+                if ("frame" in item) view.link.send({type:"shown",frame:item.frame});
             }
             if (!view.items.length && !view.ended) {
                 view.rest?.();

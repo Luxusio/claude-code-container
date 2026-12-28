@@ -22,6 +22,7 @@ export class Points {
         let told = false;
         const recorded = await form({
             title:"이 대화의 Git 상태 기록",
+            about:session,
             action:"기록",
             body:[h("p",{},"이 세션이 쓰는 폴더의 현재 커밋, 브랜치, 변경 여부와 서브모듈 커밋을 적어 둡니다."),
                 tinted("warn","파일 내용은 저장하지 않습니다. 커밋하지 않은 변경은 이 기록으로 되돌릴 수 없습니다."),

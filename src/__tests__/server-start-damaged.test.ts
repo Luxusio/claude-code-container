@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,4 +33,19 @@ local.each(["closed","restored","archive-later","names"])("starts although the l
         server.kill("SIGTERM");
         await gone(server.pid!);
     }
+},60000);
+
+local("ends what the user has closed also if the end is asked for twice",async () => {
+    mkdirSync(join(home,"app"));
+    const program = fileURLToPath(new URL("../system/composition/server-process.ts",import.meta.url)), state = join(home,".ccc/server/state/server.json");
+    const server = spawn(process.execPath,["--import",import.meta.resolve("tsx"),program,"serve"],{cwd:home,env:{...process.env,HOME:home,CCC_PROFILE:""},stdio:"ignore"});
+    try {
+        await vi.waitFor(() => { expect(existsSync(state)).toBe(true); },{timeout:30000,interval:200});
+        server.kill("SIGHUP");
+        await new Promise(done => setTimeout(done,20));
+        server.kill("SIGHUP");
+        const [code,signal] = await once(server,"exit") as [number | null,string | null];
+        // It took back its address itself and was not cut off.
+        expect([code,signal,existsSync(state)]).toEqual([0,null,false]);
+    } finally { server.kill("SIGKILL"); await gone(server.pid!); }
 },60000);

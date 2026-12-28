@@ -80,7 +80,7 @@ const name = input({value:"feature/"}), nameField = field("새 브랜치",name,{
 const tabPanel = h("div",{class:"ui-empty"},"변경"), views = tabs("Git 화면",
     [{id:"changes",label:"변경",count:3},{id:"history",label:"기록"},{id:"branches",label:"브랜치"}],{panel:tabPanel,onselect:id => { tabPanel.textContent = id; }});
 const opener = iconButton("more","프로젝트 메뉴");
-const askName = () => form({title:"브랜치 만들기",action:"만들기",body:[nameField.root],
+const askName = () => form({title:"브랜치 만들기",about:"",action:"만들기",body:[nameField.root],
     failed:error => notice({kind:"outside",title:"Git이 작업을 끝내지 못했습니다",text:String((error as {text: string}).text)}),
     opened:main => { name.oninput = () => { nameField.error(""); main({blocked:name.value ? "" : "브랜치 이름을 입력하세요."}); }; },
     async submit() { await wait(700); if (/\s/.test(name.value)) nameField.error("공백은 쓸 수 없습니다."); throw Object.assign(new Error("example"),

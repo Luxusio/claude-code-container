@@ -5,6 +5,11 @@ import { dirname, join } from "node:path";
 
 export const isThere = (path: string) => existsSync(path);
 export const namesIn = (folder: string) => readdirSync(folder);
+/** Whether nothing is at a path, or only a folder without anything in it. Then nothing there can be damaged or lost. */
+export function isMissingOrEmpty(path: string): boolean {
+    const found = lstatSync(path, { throwIfNoEntry: false });
+    return found === undefined || found.isDirectory() && readdirSync(path).length === 0;
+}
 export const makeFolder = (path: string): undefined => { mkdirSync(path); };
 export const makeFolderAround = (path: string): undefined => { mkdirSync(dirname(path), { recursive: true }); };
 export const removeEmptyFolder = (path: string): undefined => { rmdirSync(path); };

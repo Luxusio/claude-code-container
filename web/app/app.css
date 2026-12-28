@@ -6,6 +6,8 @@ button,input,textarea{font:inherit;color:inherit;border:0;background:none;min-wi
 button{padding:6px 9px;cursor:pointer;border-radius:var(--radius);display:flex;align-items:center;gap:8px;text-align:left}
 button:hover{background:var(--hover)}button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+/* No controls. They have the focus so that keys reach what they show. */
+:is(.content,.page,.dash-root):focus{outline:none}
 ::placeholder{color:var(--muted);opacity:1}
 .glyph{width:16px;height:16px;flex:none}
 h1,h2,h3,p{margin:0}h2{font-size:var(--size-title)}h3{font-size:var(--size);font-weight:550}
@@ -71,4 +73,4 @@ body:not(.compact)>main{background:var(--bg);border-radius:var(--radius-dialog) 
 @media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}body.compact>main{grid-area:1/1}body.compact>footer{padding:0 12px;border:0;background:none}}
 @media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}body>main{grid-area:1/1}body>footer{padding:0 12px;border:0;background:none}main>header [data-tip="사이드바"]{display:flex}main>header [data-tip="사이드바 접기"]{display:none}
 body>aside{display:none;position:fixed;inset:0 auto 0 0;z-index:30;width:min(290px,86vw);box-shadow:var(--shadow-side)}body.menu>aside{display:flex}}
-@media(max-width:560px){main>header{gap:3px;padding:0 6px}main>header small{display:none}body>footer .line span{display:none}}
+@media(max-width:560px){main>header{gap:3px;padding:0 6px}main>header small{display:none}}

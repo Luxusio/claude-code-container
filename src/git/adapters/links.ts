@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { clear, within } from "./files.js";
+import { RepositoryError } from "../../repository/domain/index.js";
+import { clear, line, readLink, real, text, within } from "./files.js";
 import { notAllowed, type Setting } from "./settings.js";
 
 /** Folders of the shared Git directory that are not looked through to the end, and how far. Git writes the files below only under names
@@ -55,6 +56,27 @@ export function straysIn({commonDir:common,gitDir}: Directories): Stray[] {
 export function askedLinks(strays: Stray[]) {
     const settings = strays.map(permission);
     return strays.every(({to}) => to !== undefined) ? {settings,lines:settings.map(([,shown]) => "링크 " + shown)} : undefined;
+}
+
+/** Whether this Git directory says itself that it belongs to the folder: Git writes that for a working copy and for a submodule. */
+function namesBack(path: string, directory: string) {
+    try { if (real(resolve(directory,line(join(directory,"gitdir")))) === join(path,".git")) return true; } catch { /* no working copy */ }
+    try { return [...text(join(directory,"config"),1024 * 1024).matchAll(/^\s*worktree\s*=\s*"?(.*?)"?\s*$/gm)].some(([,to]) => real(resolve(directory,to)) === path); } catch { return false; }
+}
+/**
+ * A `.git` that leads to a Git directory elsewhere, which does not know this folder. Whoever can write in the folder can name any
+ * repository of this computer there. Both are real paths. Empty once the user has allowed exactly this.
+ */
+export const unaskedPlace = (path: string, directory: string, common: string): Setting[] => within(path,directory) || namesBack(path,directory) ? []
+    : notAllowed(common,[["\0place",clear(join(path,".git") + " → " + directory),createHash("sha256").update(path + "\0" + directory).digest("hex")]]);
+/** The links of a working tree, checked in both directions. */
+export function linked(path: string) {
+    const link = readLink(path), at = real(path);
+    if (link.kind === "none" || link.kind === "broken" || !at) throw new RepositoryError("links-broken","The Git links of this folder do not match its path.");
+    if (unaskedPlace(at,link.directory,link.common).length) throw new RepositoryError("not-permitted",lstatSync(join(at,".git")).isSymbolicLink()
+        ? "The .git of this folder is a link to a repository elsewhere. Replace it with a file that says `gitdir: " + link.directory + "`, then open the Git panel to allow it: " + at
+        : "The .git file of this folder names a repository elsewhere. Open the folder in the Git panel to read and allow that: " + at + " → " + link.directory);
+    return link;
 }
 
 declare const looked: unique symbol;
