@@ -56,7 +56,7 @@ import { ownProcessStartToken } from "./device-lab/adapters/own-process.js";
 import { createBrokerRequestQueue } from "./device-lab/application/broker-request-queue.js";
 import { brokerRequestLanes } from "./device-lab/domain/broker-request-lanes.js";
 import { bootLimitMs, BOOT_MAXIMUM_MS, deviceStopLimitMs, operationLimitMs, operationProcessLimitMs, OPERATION_USUAL_MS, TRANSFER_USUAL_MS } from "../providers/domain/operation-limits.mjs";
-import { IOS_SIMULATOR_INVENTORY_LIMIT_BYTES, iosSimulatorOwnerRefusal, resolveOwnedIosSimulator } from "./device-lab/domain/ios-simulator-target.js";
+import { brokerIosSimulatorPrefix, IOS_SIMULATOR_INVENTORY_LIMIT_BYTES, iosSimulatorOwnerRefusal, resolveOwnedIosSimulator, simulatorsOfInventory } from "./device-lab/domain/ios-simulator-target.js";
 import { createBrokerIosSimulatorLifecycle, createBrokerIosRecord, rollbackBrokerIosCreate } from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
 import { createBrokerMacosVmLifecycle, createBrokerMacosRecord, rollbackBrokerMacosCreate } from "./device-lab/application/lifecycle/macos-vm-lifecycle.js";
 import { brokerIosReplacement, brokerIosUniqueFields } from "./device-lab/domain/lifecycle/ios-simulator-lifecycle.js";
@@ -7640,6 +7640,11 @@ async function resolveBrokerOwnedIosSimulatorTarget(ownerId: string, device: unk
     const inventory = await runBudgetedProviderCommand(normalized, request.command, request.options);
     return resolveOwnedIosSimulator(ownerId, device, inventory, commandSucceeded(inventory));
 }
+async function listedIosSimulators(normalized: NormalizedBrokerOptions) {
+    const request = iosSimulatorInventory(normalized);
+    const inventory = await runBudgetedProviderCommand(normalized, request.command, request.options);
+    return commandSucceeded(inventory) ? simulatorsOfInventory(inventory.stdout)?.simulators ?? null : null;
+}
 /** Recordings are still prepared without a pause between the check and the launch. */
 function resolveIosRecordingTarget(ownerId: string, device: unknown, normalized: NormalizedBrokerOptions) {
     const refusal = iosSimulatorOwnerRefusal(ownerId, device);
@@ -7647,21 +7652,6 @@ function resolveIosRecordingTarget(ownerId: string, device: unknown, normalized:
     const request = iosSimulatorInventory(normalized);
     const inventory = normalized.commandRunner(request.command, request.options);
     return resolveOwnedIosSimulator(ownerId, device, inventory, commandSucceeded(inventory));
-}
-
-/** All simulators of the computer, or null if they cannot be read. */
-async function listedIosSimulators(normalized: NormalizedBrokerOptions): Promise<Record<string, unknown>[] | null> {
-    const request = iosSimulatorInventory(normalized);
-    const inventory = await runBudgetedProviderCommand(normalized, request.command, request.options);
-    if (!commandSucceeded(inventory)) return null;
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(inventory.stdout || "{}");
-    } catch {
-        return null;
-    }
-    const devices = cleanupRecord(parsed) && cleanupRecord(parsed.devices) ? parsed.devices : {};
-    return Object.values(devices).flatMap(group => Array.isArray(group) ? group : []).filter(cleanupRecord);
 }
 
 /** Only a simulator has to be looked up on the computer before its command is known. */
@@ -10446,9 +10436,9 @@ async function removeUnfinishedBrokerDevice(ownerId: string, stateKey: string, {
     const run = async (provider: string, args: string[]) => runBudgetedProviderCommand(normalized,
         { mode: "exec", provider, executable: executableFor(provider, normalized), args }, { timeoutMs: normalized.commandTimeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT });
     if (stateKey === "ios") {
-        const simulators = await listedIosSimulators(normalized);
-        if (!simulators || !made.name.startsWith(`ccc-${ownerId}-`)) return false;
-        const found = simulatorOfCreation({ deviceId, made }, simulators, records);
+        const listed = await listedIosSimulators(normalized);
+        if (!listed || !made.name.startsWith(brokerIosSimulatorPrefix(ownerId))) return false;
+        const found = simulatorOfCreation({ deviceId, made }, listed, records);
         return found.kind === "absent" || found.kind === "made" && commandSucceeded(await run("xcrun", ["simctl", "delete", found.udid]));
     }
     const listed = await run("tart", tartListArguments());
@@ -10466,8 +10456,8 @@ async function brokerCreationTarget(stateKey: string, device: unknown, normalize
     if (stateKey === "ios") {
         const name = field(device, "simulatorName");
         if (!name) return null;
-        const simulators = await listedIosSimulators(normalized);
-        const before = simulators?.filter(simulator => simulator.name === name).map(simulator => String(simulator.udid));
+        const listed = await listedIosSimulators(normalized);
+        const before = listed?.filter(simulator => simulator.name === name).map(simulator => String(simulator.udid));
         return { name, nameWasFree: before?.length === 0, ...(before ? { before } : {}) };
     }
     const name = field(device, "providerInstance");

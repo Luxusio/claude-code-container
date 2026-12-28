@@ -201,8 +201,8 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
                     return {kind: "stopped", ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions,
                         ...(missing
                             ? {warning: "recording-file-missing" as const, detail: `There is no video: ${remotePath} is not on the device. A new recording can be started.`}
-                            : {warning: "recording-file-left-on-device" as const, detail: `The video could not be fetched and stays on the device as ${remotePath}. A new recording can be started.`}),
-                        recording: {...stoppedRecording, artifactCopyPending: false, ...(missing ? {artifactLost: true} : {}), localPath: null}, device: transition.device};
+                            : {warning: "recording-file-left-on-device" as const, detail: `The video could not be fetched and stays on the device as ${remotePath}.${partial ? ` A part of it was copied to ${localPath}.` : ""} A new recording can be started.`}),
+                        recording: {...stoppedRecording, artifactCopyPending: false, ...(missing ? {artifactLost: true} : {}), localPath: partial ? localPath : null}, device: transition.device};
                 }
                 if (!artifactCopy.ok) {
                     return {kind: "stopped-with-copy-failure", error: "recording-artifact-copy-failed", remedy: RECORDING_COPY_REMEDY, ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions, recording: stoppedRecording, device: retained.device,

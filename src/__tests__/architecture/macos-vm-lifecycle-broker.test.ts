@@ -239,7 +239,7 @@ describe("authenticated macOS broker lifecycle", () => {
             expect((await first).status).toBe(200);
             const result = await queued;
             expect(result).toMatchObject({ status: 504, body: { ok: false, error: "macos-tart-create-budget-exhausted" } });
-            expect(runner).toHaveBeenCalledTimes(1);
+            expect(acted(runner)).toHaveLength(1);
             expect(devices()).toEqual([original, expect.objectContaining({ name: "Held clone" })]);
         } finally {
             release();
