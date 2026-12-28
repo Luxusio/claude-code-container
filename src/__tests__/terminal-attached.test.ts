@@ -1,5 +1,9 @@
 // A session in the user's own terminal beside the page: who types, what an answer that got lost means, and how it ends.
+import headless from "@xterm/headless";
 import { expect, it, vi } from "vitest";
+import { endProcess } from "../terminal/application/ending.js";
+import { lastingAbsence } from "../terminal/domain/absence.js";
+import { headlessScreen } from "../terminal/adapters/screen.js";
 import { typedCommand } from "../server/composition/typed-session.js";
 import { attached, type HeldSession, type Reading } from "../terminal/application/attached.js";
 import { isAutomatic } from "../terminal/domain/automatic.js";
@@ -14,7 +18,7 @@ function setup(more: Partial<HeldSession> = {}) {
     const session: HeldSession = {
         read:vi.fn(() => new Promise<Reading>((done,fail) => { answers.push(r => { if (r instanceof Error) fail(r); else done(r); }); })),
         claim:vi.fn(async () => ({lease:++lease})),
-        input:vi.fn(async (data: string) => { typed.push(data); }),
+        input:vi.fn(async (data: string) => { typed.push(data); return {}; }),
         fence:vi.fn(async () => ({})),
         resize:vi.fn(async () => undefined),
         result:async () => ({state:"exited" as const,exitCode:7}),
@@ -56,7 +60,7 @@ it("takes the input back only for a key, and brings its size along", async () =>
 it("types again what another window had pushed away, and never what may have arrived", async () => {
     const results = [refused("stale-lease"),undefined,refused("unconfirmed"),refused("unconfirmed"),undefined];
     const sent: string[] = [];
-    const {follow,session} = setup({input:vi.fn(async (data: string) => { sent.push(data); const e = results.shift(); if (e) throw e; }),
+    const {follow,session} = setup({input:vi.fn(async (data: string) => { sent.push(data); const e = results.shift(); if (e) throw e; return {}; }),
         fence:vi.fn<HeldSession["fence"]>().mockResolvedValueOnce({lease:8,arrived:true}).mockResolvedValueOnce({lease:9,arrived:false})});
     follow.type("a");
     await vi.waitFor(() => expect(sent).toEqual(["a","a"]));
@@ -108,4 +112,96 @@ it("runs the typed command again and adds the link of the server before the word
     expect(args.join(" ")).toContain(":5/mcp");
     expect(env).toMatchObject({A:"b",CCC_AGENT_KEY:"k"});
     expect(typedCommand({...typed,runtime:"shell",tool:"shell",words:[]},"/a",{port:5,key:"k"})).toMatchObject({args:["--x","/ccc.js","--env","A=1","shell"],env:{A:"b"}});
+});
+
+it("does not believe an answer from before an input about how much was typed", async () => {
+    const {follow,session,say} = setup();
+    await say(quiet());
+    follow.type("a");
+    follow.type("b");
+    await vi.waitFor(() => expect(session.input).toHaveBeenLastCalledWith("b",1,2));
+    // It was on its way while both were typed.
+    await say(quiet({data:"x",cursor:1,sequence:0}));
+    follow.type("c");
+    await vi.waitFor(() => expect(session.input).toHaveBeenLastCalledWith("c",1,3));
+    await say(quiet({data:"y",cursor:2,sequence:3}));
+    await say(quiet({data:"z",cursor:3,sequence:7}));
+    follow.type("d");
+    await vi.waitFor(() => expect(session.input).toHaveBeenLastCalledWith("d",1,8));
+});
+
+it("types again what the terminal took for something it had already", async () => {
+    const typed: string[] = [], refusals = [async () => ({duplicate:true}),async () => { throw new TerminalError("input-order",""); }];
+    const {follow,session} = setup({input:vi.fn(async (data: string) => { const refuse = refusals.shift(); if (refuse) return refuse(); typed.push(data); return {}; })});
+    follow.type("a");
+    await vi.waitFor(() => expect(typed).toEqual(["a"]));
+    expect(session.claim).toHaveBeenCalledTimes(2);
+});
+
+it("says that a program may still run if nobody can tell", async () => {
+    const silent = setup({read:async () => { throw refused("undelivered"); }});
+    expect(await silent.follow.outcome).toMatchObject({kind:"unknown"});
+    expect(await setup({result:async () => ({state:"unknown"})}).last(quiet({exited:true}))).toEqual({kind:"unknown"});
+    expect(await setup({result:async () => { throw refused("unconfirmed"); }}).last(quiet({exited:true}))).toMatchObject({kind:"unknown"});
+    // The owner is gone. What it left behind says what became of the program.
+    const absent = new TerminalError("owner-absent","");
+    expect(await setup({result:async () => ({state:"unknown"})}).last(absent)).toEqual({kind:"unknown"});
+    expect(await setup({result:async () => ({state:"lost"})}).last(absent)).toEqual({kind:"lost"});
+    expect(await setup({result:async () => ({state:"exited",exitCode:3})}).last(absent)).toEqual({kind:"ended",code:3});
+});
+
+it("shows a picture as a new terminal would, whatever was switched on before", async () => {
+    const program = headlessScreen({cols:20,rows:6},false);
+    program.write("one\r\ntwo\r\n\x1b[31mthree\x1b[0m");
+    const picture = await program.picture(), {say,shown} = setup();
+    await say(quiet({picture,cursor:1,gap:true}));
+    const draw = async (before: string) => {
+        const term = new headless.Terminal({cols:20,rows:6,allowProposedApi:true});
+        await new Promise<void>(done => term.write(before + shown.join("") + "\r\nfour\r\nfive\r\nsix\r\nseven",done));
+        const {active} = term.buffer;
+        return {modes:{...term.modes},type:active.type,x:active.cursorX,y:active.cursorY,lines:Array.from({length:6},(_,i) => active.getLine(active.baseY + i)?.translateToString(true))};
+    };
+    const fresh = await draw("");
+    expect(fresh.lines).toContain("three");
+    expect(await draw("\x1b[?1049h\x1b[2;4r\x1b[?6h\x1b[?1h\x1b=\x1b[4h\x1b[?7l\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?25l\x1b(0\x1b[7mold")).toEqual(fresh);
+    program.dispose();
+});
+
+it("reads many answers at once in no time, also if the end is cut off", () => {
+    const answers = Array.from({length:60},(_,i) => `\x1b]4;${i};rgb:ffff/ffff/ffff\x07`).join(""), began = performance.now();
+    expect(isAutomatic(answers)).toBe(true);
+    expect(isAutomatic(answers + "\x1b]4;61;rgb:ff")).toBe(false);
+    expect(isAutomatic(answers + "x")).toBe(false);
+    expect(performance.now() - began).toBeLessThan(1000);
+});
+
+it("knows the commands of each tool, and that Codex names a profile with -p", () => {
+    const opens: [string,string[]][] = [["codex",["-p","work"]],["codex",["-p","exec"]],["codex",["--search","resume","--last"]],["codex",["fix the exec call"]],["codex",["--","exec"]],
+        ["claude",["fix it"]],["claude",["attach","x"]],["claude",["--model","opus"]],["claude",["--","-p"]],["opencode",["."]],["gemini",["-i","hi"]]];
+    const ends: [string,string[]][] = [["claude",["mcp","list"]],["claude",["update"]],["codex",["mcp","list"]],["codex",["--search","exec","x"]],["codex",["-p","work","exec","x"]],
+        ["codex",["login"]],["codex",["-V"]],["opencode",["models"]],["gemini",["-p","hi"]],["agy",["update"]]];
+    expect(opens.filter(([tool,words]) => !staysOpen(tool,words))).toEqual([]);
+    expect(ends.filter(([tool,words]) => staysOpen(tool,words))).toEqual([]);
+});
+
+function dying(more: {asked: number; ends?: number; replaced?: boolean}) {
+    let time = 0, asked = 0, killed: number | undefined;
+    const run = endProcess({
+        exited:() => time >= (more.ends ?? Infinity) || killed !== undefined && time >= killed + 30,
+        replaced:async () => { asked++; time += more.asked; return more.replaced === true; },
+        jobGone:() => true, hangUp:() => undefined, kill:() => { killed = time; }, killJob:() => undefined,
+        now:() => time, pause:async ms => { time += ms; },
+    },1000);
+    return run.then(done => ({done,asked,time,killed}));
+}
+it("asks at most once who has the number of a process while it waits for its end", async () => {
+    expect(await dying({asked:5000,ends:200})).toEqual({done:true,asked:0,time:200,killed:undefined});
+    expect(await dying({asked:3000})).toMatchObject({done:true,asked:1,killed:4000});
+    // Another program has it by now. It is not ours to end.
+    expect(await dying({asked:100,replaced:true})).toMatchObject({done:true,asked:1,killed:undefined});
+});
+
+it("takes only an absence that lasts for one", () => {
+    const gone = lastingAbsence(60);
+    expect([gone(true,0),gone(true,59),gone(false,60),gone(true,61),gone(true,120),gone(true,121)]).toEqual([false,false,false,false,false,true]);
 });
