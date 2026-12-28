@@ -87,7 +87,7 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
             void sessionEnd(owner,project,session,() => agents.registry.confirm(session)).then(end => {
                 if (end && !closing) agents.close(session,end.known ? "closed" : "unknown");
             }).catch(report);
-            void firstQuestion(owner,{project,id:session,client},() => !closing && agents.registry.isStarting(session))
+            void firstQuestion(owner,{project,id:session},() => !closing && agents.registry.isStarting(session))
                 .then(asks => { if (asks) agents.registry.held(session); }).catch(report);
         };
         hosts.set(project,{coordinator:agents,get port() { return address.port; },address,root,watch,project});

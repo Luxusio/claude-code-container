@@ -123,11 +123,23 @@ local("prints only the reason of a refused agent command", () => {
     expect(stderr.trim()).toBe("[ccc] Run ccc agent serve first in the same project.");
 });
 
+local("gives the input of a session that a server started to the first window that asks, also while the start is watched", async () => {
+    const client = connect(), {id} = await open(client,{...request(),command:{...localShell(home),file:"/bin/sh",args:["-c","sleep 30"]}}), first = randomUUID();
+    let starting = true;
+    const watched = firstQuestion(client,{project,id},() => starting);
+    await new Promise(done => setTimeout(done,300));
+    await expect(client.call("claim",{project,id,client:first,open:[first]})).resolves.toMatchObject({lease:2});
+    // From then on it holds it.
+    await expect(client.call("claim",{project,id,client:randomUUID(),open:[]})).rejects.toMatchObject({code:"not-owner"});
+    starting = false;
+    await watched;
+});
+
 local("tells a CLI that asks before it begins from one that begins, ends or only prepares", async () => {
     const client = connect(), keys = "printf '\\033[?2004h'; ";
     const follow = async (script: string, isStarting = () => true) => {
         const {id} = await open(client,{...request(),command:{...localShell(home),file:"/bin/sh",args:["-c",script]}});
-        return firstQuestion(client,{project,id,client:me},isStarting,1500);
+        return firstQuestion(client,{project,id},isStarting,1500);
     };
     let reported = false;
     const [asks,pictured,moves,ends,prepares,begins] = await Promise.all([

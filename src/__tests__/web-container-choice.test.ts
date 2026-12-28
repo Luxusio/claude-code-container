@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createChange } from "../../web/app/change.js";
 import { RequestError, type App } from "../../web/app/contract.js";
 import { createContainer } from "../../web/sessions/container.js";
+import { lacksContainer } from "../../web/sessions/place.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(standInPage);
@@ -51,6 +52,24 @@ it.each([
     await settle();
     expect(form.failed).toHaveBeenCalledOnce();
     expect(form.failed.mock.lastCall).toMatchObject([{code:"engine-unavailable"},{about:"컨테이너 준비 (프로젝트 project a):"}]);
+});
+
+it("offers this computer to a message that Docker keeps from starting, whatever is wrong with Docker", () => {
+    expect(["environment-not-ready","engine-missing","engine-unavailable","engine-unsupported","engine-forbidden","engine-colima"].filter(c => !lacksContainer(c))).toEqual([]);
+    expect(["unconfirmed","conversation-open",undefined].filter(lacksContainer)).toEqual([]);
+});
+
+it("says what follows on the preparation in the words of its place", async () => {
+    const words = async (more: object) => {
+        const request = async (action: string) => action === "environmentReady" ? {ready:false,reason:"busy"} : {operation:{id:"o",action:"prepare",state:"running",phase:"image"}};
+        const container = createContainer({request,change:vi.fn(),open:vi.fn()} as unknown as App,"app",() => ({project:"a",checkout:"c",profile:"default"}),() => ({project:"a"}),{changed:vi.fn(),...more});
+        container.show(true);
+        await settle();
+        container.end();
+        return inPage(container.root).textContent;
+    };
+    expect(await words({})).toContain("이 창을 닫으면");
+    expect(await words({after:"준비되면 보냅니다."})).toMatch(/준비되면 보냅니다\.$/);
 });
 
 it.each([["engine-missing",true],["engine-unavailable",true],["engine-forbidden",true],["engine-unsupported",false]])("offers an agent where one can get Docker to work: %s",async (code,offered) => {

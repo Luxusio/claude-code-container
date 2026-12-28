@@ -67,7 +67,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
 
 /** The middle of the session screen: the terminal of a session, or the main conversation of a project. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1, from: Element | null = null;
+    let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1, from: Element | null = null, talked: string | undefined;
     const {store} = page();
     const surface = createSurface(app,() => draw());
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
@@ -151,9 +151,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 h("p",{class:"ui-quiet session-id"},"세션 ID " + s.id));
         } else {
             const isTalk = showsTalk(s);
+            // The conversation has taken the place of the terminal of the same session, and with it the keyboard.
+            const here = chosen || isTalk && talked === "terminal " + s.id && !worksElsewhere(root,from);
+            talked = (isTalk ? "talk " : "terminal ") + s.id;
             // Only what is on screen can take the focus.
             for (const node of surface.nodes) node.classList.toggle("behind",isTalk);
-            talk.show(talks(s) ? s : undefined,isTalk,chosen);
+            talk.show(talks(s) ? s : undefined,isTalk,here);
             surface.show(isTalk ? undefined : s,chosen);
             offer(isTalk ? {session:s.id,other:"terminal"} : talk.listens(s.id) || talk.known(s.id) ? {session:s.id,other:"talk"} : undefined);
         }

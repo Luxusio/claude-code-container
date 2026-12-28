@@ -387,6 +387,21 @@ it("shows a CLI that asks something before its first prompt as waiting, until it
     expect([state(id),host.registry.isStarting(id)]).toEqual(["working",false]);
 });
 
+it("counts the questions before the first prompt as answered once the CLI listens", async () => {
+    const {host,url,state} = await serve(), {id,key} = host.open("claude",undefined,"local",undefined,{},{origin:"user",starting:true});
+    host.registry.held(id);
+    expect(state(id)).toBe("waiting");
+    const stop = new AbortController(), next = () => fetch(url + "/link/next",{method:"POST",headers:{Authorization:"Bearer " + key,"Content-Type":"application/json"},body:"{\"busy\":false}",signal:stop.signal}).catch(() => undefined);
+    void next();
+    await expect.poll(() => state(id)).toBeUndefined();
+    // One that it asks later is not answered by listening on.
+    host.registry.held(id);
+    void next();
+    await expect.poll(() => host.said.read(id).listens).toBe(true);
+    expect(state(id)).toBe("waiting");
+    stop.abort();
+});
+
 it("leaves something of a limit that is almost used up", async () => {
     const heard: LimitWindow[][] = [], {host,url} = await serve({limits:(_session,windows) => void heard.push(windows)}), {key} = host.open("claude");
     for (const used_percentage of [99.9,99.99,100]) expect((await fetch(url + "/limits",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({five_hour:{used_percentage}})})).ok).toBe(true);

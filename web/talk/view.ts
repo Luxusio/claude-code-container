@@ -210,14 +210,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         mine.own.set(id,own);
         draw(room() === mine);
         try {
-            await app.change({about:"세션에 보낸 말",of,done:() => undefined,run:send => open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})});
+            await app.change({about:"세션에 보낸 말",of,shown:() => !root.hidden && room() === mine,done:() => undefined,run:send => open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})});
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
             setTimeout(() => { own.sent = true; draw(); },open ? 60_000 : 1500);
         } catch (error) {
             const {text:why = "",next} = explain(error) ?? {};
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
-            Object.assign(own,{failed:"보내지 못했습니다. " + why,next});
+            Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다." : "보내지 못했습니다. " + why,next});
         }
         draw();
     }

@@ -100,6 +100,8 @@ it("gives the input to a window that asks by itself only if the holder is gone",
     const {id} = manager.start({project:"p",client:"old",size:{cols:80,rows:24},label:"Shell",refs,command:{file:"/bin/sh",args:[],cwd:"/",env:{},mode:"pty"}});
     const ask = (client: string, open: string[]) => manager.claim("p",id,client,open);
     const refused = expect.objectContaining({code:"not-owner"});
+    // Whoever started it holds it from its first reading on. A server that starts one never reads.
+    await manager.read("p",id,0,"old");
     now += 19999;
     expect(() => ask("new",["new"])).toThrow(refused);
     // Typing, and reading alone, both show that the window is there.

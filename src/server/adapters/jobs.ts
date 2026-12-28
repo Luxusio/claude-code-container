@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { finalText } from "../../agent/adapters/native.js";
 import type { Provider } from "../../agent/domain/session.js";
 import type { Finish } from "../../agent/ports/host.js";
@@ -47,11 +48,13 @@ const controls = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|\x1b?$)|\[[0-?]*[ -\/]*(?:
 /** Whether something was written that can be read. The sign-in screen of Codex moves a picture of symbols for as long as it is open. */
 export const saysSomething = (output: string) => /[\p{L}\p{N}]/u.test(output.replace(controls,""));
 /** Follows a CLI that has its first prompt until it begins. True: it reads keys, says nothing more and has not begun, so it asks the user something. */
-export async function firstQuestion(owner: OwnerClient, session: {project: string; id: string; client: string}, isStarting: () => boolean, quiet = silence): Promise<boolean> {
+export async function firstQuestion(owner: OwnerClient, session: {project: string; id: string}, isStarting: () => boolean, quiet = silence): Promise<boolean> {
+    // It is no window. Under the name of whoever started the session it would keep the input from the user.
+    const client = randomUUID();
     let after = 0, reads = false, rest = "", part = "", since = Date.now();
     while (isStarting()) {
         try {
-            const {data,cursor,exited} = await owner.call("read",{...session,after,wait:Math.max(0,Math.min(1000,quiet - (Date.now() - since)))});
+            const {data,cursor,exited} = await owner.call("read",{...session,client,after,wait:Math.max(0,Math.min(1000,quiet - (Date.now() - since)))});
             if (exited) return false;
             if (cursor !== after) {
                 const text = rest + data, last = [...text.matchAll(readsKeys)].at(-1);

@@ -315,7 +315,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
         for (let isFirst = true;; isFirst = false) {
             // The words of the user go before what other sessions sent.
+            const isNew = isFirst && !signal.aborted && !said.read(id).listens;
             const own = signal.aborted ? undefined : said.asked(id, busy);
+            if (isNew) registry.listens(id);
             // Between two turns nothing is asked. Only just now the CLI said that it is: later it may have begun a turn by itself, whose question stays.
             if (!busy && isFirst && !signal.aborted) asks.settle(id, ask => ask.agent === undefined || !helps(id, ask.agent));
             if (own) return own;
