@@ -9973,6 +9973,208 @@
     "heard"
    ],
    "type": "object"
+  },
+  "3": {
+   "properties": {
+    "decisions": {
+     "items": {
+      "properties": {
+       "at": {
+        "type": "number"
+       },
+       "by": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "id": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "over": {
+        "const": true,
+        "type": "boolean"
+       },
+       "text": {
+        "maxLength": 500,
+        "type": "string"
+       },
+       "topic": {
+        "maxLength": 60,
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "topic",
+       "text",
+       "by",
+       "at"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "filled": {
+     "type": "number"
+    },
+    "heard": {
+     "additionalProperties": {
+      "maxLength": 200,
+      "type": "string"
+     },
+     "propertyNames": {
+      "maxLength": 200,
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "main": {
+     "properties": {
+      "conversation": {
+       "maxLength": 200,
+       "type": "string"
+      },
+      "session": {
+       "maxLength": 200,
+       "type": "string"
+      },
+      "since": {
+       "type": "number"
+      },
+      "tool": {
+       "maxLength": 40,
+       "type": "string"
+      }
+     },
+     "required": [
+      "session",
+      "tool",
+      "since"
+     ],
+     "type": "object"
+    },
+    "most": {
+     "maximum": 8,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "notes": {
+     "items": {
+      "properties": {
+       "byMain": {
+        "const": true,
+        "type": "boolean"
+       },
+       "done": {
+        "properties": {
+         "at": {
+          "type": "number"
+         },
+         "is": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "is",
+         "at"
+        ],
+        "type": "object"
+       },
+       "key": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "request": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "work": {
+        "properties": {
+         "at": {
+          "type": "number"
+         },
+         "before": {
+          "maxLength": 2000,
+          "type": "string"
+         },
+         "moved": {
+          "type": "number"
+         },
+         "news": {
+          "properties": {
+           "id": {
+            "maxLength": 200,
+            "type": "string"
+           },
+           "meaning": {
+            "maxLength": 1000,
+            "type": "string"
+           },
+           "to": {
+            "maxLength": 200,
+            "type": "string"
+           }
+          },
+          "required": [
+           "id",
+           "to",
+           "meaning"
+          ],
+          "type": "object"
+         },
+         "old": {
+          "const": true,
+          "type": "boolean"
+         },
+         "order": {
+          "maxLength": 200,
+          "type": "string"
+         },
+         "rested": {
+          "const": true,
+          "type": "boolean"
+         },
+         "session": {
+          "maxLength": 200,
+          "type": "string"
+         },
+         "told": {
+          "maxLength": 1000,
+          "type": "string"
+         }
+        },
+        "required": [
+         "session",
+         "at"
+        ],
+        "type": "object"
+       }
+      },
+      "required": [
+       "key"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "stopped": {
+     "const": true,
+     "type": "boolean"
+    },
+    "turns": {
+     "maximum": 9007199254740991,
+     "minimum": -9007199254740991,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "turns",
+    "most",
+    "notes",
+    "decisions",
+    "heard"
+   ],
+   "type": "object"
   }
  },
  "tools/chosen.json": {
@@ -10146,35 +10348,6 @@
      "type": "object"
     }
    ]
-  }
- },
- "tools/chosen.json": {
-  "1": {
-   "additionalProperties": false,
-   "properties": {
-    "files": {
-     "additionalProperties": {
-      "maxLength": 4096,
-      "minLength": 1,
-      "type": "string"
-     },
-     "propertyNames": {
-      "enum": [
-       "claude",
-       "codex",
-       "gemini",
-       "antigravity",
-       "opencode"
-      ],
-      "type": "string"
-     },
-     "type": "object"
-    }
-   },
-   "required": [
-    "files"
-   ],
-   "type": "object"
   }
  }
 }
