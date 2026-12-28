@@ -20,6 +20,8 @@ import { pointState, pointStore } from "../adapters/points.js";
 import { allow, noRepository, openRepository, operation, publicStatus, repositoryAbove, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
 import { changing, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
 import { askedLinks, straysIn } from "../adapters/links.js";
+import { digest } from "../adapters/files.js";
+import { forgetResult, keptResult } from "../adapters/settings.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
 import { createQueue } from "../application/queue.js";
@@ -141,7 +143,8 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const last = stamps.get(id);
         stamps.set(id,{common:repo.common,stamp:now.stamp});
         if (last && last.stamp !== now.stamp) events.publish({type:"git.changed",project,data:{checkout:id,repository:repo.common,outside:true}});
-        return known === now.stamp ? {unchanged:true} : publicStatus(now);
+        const kept = keptResult(repo.gitDir), stamp = kept ? digest(now.stamp,kept.id) : now.stamp;
+        return known === stamp ? {unchanged:true} : {...publicStatus(now),stamp,...(kept ? {kept} : {})};
     }
     async function gitRepositories({project}: In<"gitRepositories">): Promise<{repositories: RepositorySummary[]}> {
         const found = projects.list(true).find(p => p.id === project), used = await active(project).then(({map}) => map,() => new Map<string,unknown[]>());
@@ -306,6 +309,11 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     agree();
                 } else allow(repo,input.id);
                 events.publish({type:"git.changed",project:input.project});
+            }),
+            gitKeptForget:action(schemas.gitKeptForget,async ({id,project,checkout}) => {
+                const {repo} = await locate({project,checkout});
+                forgetResult(repo.gitDir,id);
+                events.publish({type:"git.changed",project});
             }),
             gitCancel:action(schemas.gitCancel,({requestId}) => { const stop = stops.get(requestId); stop?.abort(); return {stopped:stop !== undefined}; }),
             gitConflict:question(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),

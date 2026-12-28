@@ -1,16 +1,16 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
-import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync, recordedDeviceRuntimeStartEnded } from "@ccc/device-lab/device-lab-process-identity.js";
 import { nativeFolders } from "../../project/adapters/folders.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
 import { correctMarker, digest, fileState, line, readLink, text, within } from "./files.js";
 import { apart, isHook } from "./hooks.js";
 import { read, text as answer } from "./run.js";
-import { bringBack } from "./stopped.js";
+import { bringBack, forget, keepApart, keptOf, MovedOn } from "./stopped.js";
 
 /**
  * Anything that can write in a repository, for example a session in a container, can name programs in its settings, and
@@ -263,19 +263,61 @@ export function fillPlace(place: string, common: string, files: PrivateFiles, mo
 export function noteAdded(place: string, args: readonly string[], common: string) {
     if (args[0] === "worktree" && args[1] === "add") writeFileSync(join(place,"adds"),JSON.stringify({path:args.at(-2),common}));
 }
-const isRunning = (pid: number) => probeDeviceRuntimeProcessLiveness(pid) !== "exited";
+/** Notes in `place` that this process works with it. The number is in the name, so the note is there at once and never half written. */
+export function noteProcess(place: string, pid: number) {
+    const note = join(place,"process-" + pid);
+    writeFileSync(note,"");
+    // Tells it from a later process with this number. Nothing waits for the answer.
+    void readStableProcessStartAsync(pid).then(started => {
+        if (!started || !existsSync(note)) return;
+        writeFileSync(join(place,"started"),started);
+        renameSync(join(place,"started"),note);
+    }).catch(() => undefined);
+}
+/** Looking up when a process has started is slow on Windows. */
+const asked = new Map<string,{ended: boolean; at: number}>(), askedFor = 10000;
+/** Whether the process has ended, also if another one has its number by now. */
+function hasEnded(pid: number, started: string) {
+    if (pid === process.pid) return false;
+    if (probeDeviceRuntimeProcessLiveness(pid) === "exited") return true;
+    if (!started) return false;
+    const key = pid + " " + started, last = asked.get(key);
+    if (last && (last.ended || performance.now() - last.at < askedFor)) return last.ended;
+    const ended = recordedDeviceRuntimeStartEnded(pid,started);
+    asked.set(key,{ended,at:performance.now()});
+    return ended;
+}
+/** What an interrupted Git had done in this Git directory, if somebody has gone on there meanwhile. */
+export const keptResult = (directory: string) => keptOf(featureDirectory("git-changes"),directory);
+export function forgetResult(directory: string, id: string) {
+    if (keptResult(directory)?.id === id) forget(featureDirectory("git-changes"),id);
+}
 /** Removes the settings that a killed process left behind: they can hold a login. Answers false as long as its Git still works. */
 export function clearPlaces(folder: string) {
     let isDone = true;
     for (const name of readdirSync(folder)) {
         const pid = Number(/^ccc-git-(?:view|copy|change|merge)-(\d+)-/.exec(name)?.[1]);
-        if (!pid || isRunning(pid)) continue;
-        // Git goes on without the server that started it.
-        let git = 0;
-        try { git = Number(text(join(folder,name,"pid"))); } catch { /* Git had not begun, or this is of another kind. */ }
-        if (git && isRunning(git)) { isDone = false; continue; }
+        if (!pid || pid === process.pid) continue;
+        const processes = new Map([[pid,""]]);
+        try {
+            for (const note of readdirSync(join(folder,name))) {
+                const found = /^process-(\d+)$/.exec(note);
+                if (found) processes.set(Number(found[1]),text(join(folder,name,note)));
+            }
+        } catch { continue; /* It belongs to somebody else, or is just gone. */ }
+        // Git goes on without the server that started it. Until both have ended, there can be something to bring back.
+        if (![...processes].every(([number,started]) => hasEnded(number,started))) {
+            isDone = false;
+            continue;
+        }
         // What Git has done since then is only in here.
-        try { bringBack(join(folder,name)); } catch { isDone = false; continue; }
+        try { bringBack(join(folder,name)); }
+        catch (error) {
+            // Another try would find the same. The user hears of it (`keptOf`).
+            if (error instanceof MovedOn) try { keepApart(join(folder,name)); continue; } catch { /* Tried again later. */ }
+            isDone = false;
+            continue;
+        }
         try {
             const {path,common} = z.object({path:z.string(),common:z.string()}).parse(JSON.parse(text(join(folder,name,"adds"))));
             // Only if it still names this place.
@@ -292,7 +334,9 @@ const clearOnce = (folder: string) => { if (!cleared.has(folder) && clearPlaces(
 export function temporaryPlace(kind: "view" | "copy" | "change" | "merge") {
     const folder = kind === "change" ? featureDirectory("git-changes") : tmpdir();
     clearOnce(folder);
-    return mkdtempSync(join(folder,`ccc-git-${kind}-${process.pid}-`));
+    const place = mkdtempSync(join(folder,`ccc-git-${kind}-${process.pid}-`));
+    if (kind === "change") noteProcess(place,process.pid);
+    return place;
 }
 
 /** What may stand in a private copy. The rest is an alias, names a file whose content is in the list already, would let the repository

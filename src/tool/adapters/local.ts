@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, extname, join } from "node:path";
+import { delimiter, extname, join, normalize } from "node:path";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
@@ -36,18 +36,19 @@ const inPath = (command: string, env: Record<string,string>) => inFolders(comman
 
 /** Version managers put their programs into PATH only in a shell that loads their profile, and choose by folder. Each is asked by its own command. */
 const managers: {command: string; ask(command: string): string[]}[] = [{command:"mise",ask:command => ["which",command]}];
+async function askManager({command,ask}: typeof managers[number], wanted: string, folder: string) {
+    const env = terminalEnvironment(folder), [manager] = inPath(command,env), program = manager === undefined ? undefined : behind(manager);
+    if (!program) return {where:"",files:[]};
+    const where = [command,...ask(wanted)].join(" ");
+    try {
+        const said = (await output(program,ask(wanted),folder,10_000)).trim().split(/\r?\n/)[0], named = said && normalize(said);
+        // On Windows it names the file without its ending.
+        return {where,files:named ? extname(named) || !windows ? [named] : namesOf(named,env,true).filter(f => existsSync(f)) : []};
+    } catch (error) { return {where,files:[],why:(error as Error).message}; }
+}
 const places: Ports["places"] = [
     {source:"path",ask:async (tool,folder) => ({where:"PATH",files:inPath(commandOf(tool),terminalEnvironment(folder))})},
-    ...managers.map(({command,ask}): Ports["places"][number] => ({source:"manager",async ask(tool,folder) {
-        const env = terminalEnvironment(folder), [manager] = inPath(command,env), program = manager === undefined ? undefined : behind(manager);
-        if (!program) return {where:"",files:[]};
-        const where = [command,...ask(commandOf(tool))].join(" ");
-        try {
-            const named = (await output(program,ask(commandOf(tool)),folder,10_000)).trim().split(/\r?\n/)[0];
-            // On Windows it names the file without its ending.
-            return {where,files:named ? extname(named) || !windows ? [named] : namesOf(named,env,true).filter(f => existsSync(f)) : []};
-        } catch (error) { return {where,files:[],why:(error as Error).message}; }
-    }})),
+    ...managers.map((manager): Ports["places"][number] => ({source:"manager",ask:(tool,folder) => askManager(manager,commandOf(tool),folder)})),
     {source:"official",async ask(tool,folder) {
         const env = terminalEnvironment(folder), at = officialFolder(tool,homedir(),env,windows);
         return at === undefined ? {where:"",files:[]} : {where:join(at,commandOf(tool)),files:inFolders(commandOf(tool),env,windows,[at])};
@@ -59,6 +60,12 @@ export const localTools = createFinder({places,behind,home:homedir(),
     identity(file) { try { const s = statSync(file); return s.isFile() ? [s.dev,s.ino,s.size,s.mtimeMs].join() : undefined; } catch { return undefined; } },
     // The stand-ins of tests are no real tools, and note every start.
     version:async (program,folder) => process.env.CCC_PROGRAM_FOLDERS === "given" ? undefined : versionIn(await output(program,["--version"],folder,15_000))});
+
+/** Who gives npm to a shell in the folder of the user. Some makers offer their tool only there. */
+export async function npmBy(): Promise<"path" | "mise" | null> {
+    if (inPath("npm",terminalEnvironment(homedir())).length) return "path";
+    return (await askManager(managers[0],"npm",homedir())).files.length ? "mise" : null;
+}
 
 /** What starts a tool in a folder. Refuses before a session exists, and says where CCC looked. */
 export async function startOf(tool: Tool, folder: string): Promise<Program> {

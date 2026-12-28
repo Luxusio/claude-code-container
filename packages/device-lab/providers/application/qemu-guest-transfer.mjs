@@ -42,18 +42,11 @@ export function createQemuGuestTransferApplication(ports) {
         if (!plan.ok) {
             return plan;
         }
-        const { workspaceDir, insideLab } = ports.workspacePathFacts(loaded.lab);
-        if (!insideLab) {
-            return {
-                ok: false, error: "workspace-destination-outside-lab"
-            };
-        }
         /** @type {import("../ports/qemu-guest-transfer.mjs").QemuGuestTransport} */
         const transport = {
             action: "push",
             labId: loaded.lab.id,
             sourcePath,
-            stagedPath: workspaceDir,
             guestPath: guest.guestPath,
             files: plan.files.length,
             bytes: plan.totalBytes,
@@ -79,55 +72,33 @@ export function createQemuGuestTransferApplication(ports) {
                 ...preflight, transport, policy
             };
         }
-        const copied = ports.copyPlan(plan, workspaceDir, args.replace !== false);
-        if (!copied.ok) {
-            return copied;
-        }
-        const result = publicGuestTransferResult(runner({
-            ...transport, stagedPath: copied.destinationPath
-        }), guest.allowedGuestRoots);
+        // A folder of its own. The copy that workspace sync made stays as it is.
+        const stagedPath = ports.pushStage(loaded.lab);
+        let copied, answer;
+        try {
+            copied = ports.copyPlan(plan, stagedPath, true);
+            if (!copied.ok) return copied;
+            answer = runner({ ...transport, stagedPath });
+        } finally { ports.removeDirectory(stagedPath); }
+        const result = publicGuestTransferResult(answer, guest.allowedGuestRoots);
         if (result === null) {
-            ports.removeDirectory(copied.destinationPath);
             return {
-                ok: false, error: "guest-transport-unavailable", reason: "no-bounded-guest-transport-runner-configured", transport: {
-                    ...transport, stagedPath: copied.destinationPath
-                }, policy, cleanedStagedPath: true
+                ok: false, error: "guest-transport-unavailable", reason: "no-bounded-guest-transport-runner-configured", transport, policy
             };
         }
-        if (!guestTransferSucceeded(result)) {
-            ports.removeDirectory(copied.destinationPath);
-            const failedAt = ports.clock();
-            const lab = recordOperation(loaded.lab, {
-                type: "guest_push_failed",
-                sourcePath,
-                stagedPath: copied.destinationPath,
-                guestPath: guest.guestPath,
-                files: copied.files,
-                bytes: copied.bytes,
-                completedAt: failedAt,
-                error: "guest-push-failed"
-            });
-            return {
-                ok: false, error: "guest-push-failed", lab: publicLab(lab), result, transport: {
-                    ...transport, stagedPath: copied.destinationPath
-                }, policy, cleanedStagedPath: true
-            };
-        }
-        const completedAt = ports.clock();
+        const succeeded = guestTransferSucceeded(result);
         const lab = recordOperation(loaded.lab, {
-            type: "guest_push",
+            type: succeeded ? "guest_push" : "guest_push_failed",
             sourcePath,
-            stagedPath: copied.destinationPath,
             guestPath: guest.guestPath,
             files: copied.files,
             bytes: copied.bytes,
-            completedAt
+            completedAt: ports.clock(),
+            ...(succeeded ? {} : { error: "guest-push-failed" })
         });
-        return {
-            ok: true, ownerId: ports.ownerId(), lab: publicLab(lab), result, transport: {
-                ...transport, stagedPath: copied.destinationPath
-            }, policy, ...skippedFiles(plan)
-        };
+        return succeeded
+            ? { ok: true, ownerId: ports.ownerId(), lab: publicLab(lab), result, transport, policy, ...skippedFiles(plan) }
+            : { ok: false, error: "guest-push-failed", lab: publicLab(lab), result, transport, policy };
     }
     /** @param {import("../ports/qemu-guest-transfer.mjs").QemuGuestTransferArgs} [args] */
     function pull(args = {}) {

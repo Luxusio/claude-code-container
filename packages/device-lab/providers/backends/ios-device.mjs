@@ -12,6 +12,7 @@ import { createPhysicalStopApplication } from "../application/physical-stop.mjs"
 import { createWaitBudget } from "../wait-budget.mjs";
 import { createHash, randomUUID } from "crypto";
 import { spawn } from "child_process";
+import { parseXctraceDevices } from "@ccc/device-lab/device-lab/domain/xctrace-devices.js";
 import { commandPath, run, runWithTimeout } from "../commands.mjs";
 import { ownerId, slug } from "../context.mjs";
 import { fail, jsonResult, textResult, truncateDiagnosticText } from "../responses.mjs";
@@ -76,29 +77,6 @@ function now() {
     return new Date().toISOString();
 }
 
-function iosRealStateConflict(deviceId, operation, transition) {
-    return textResult(false, JSON.stringify({
-        ok: false,
-        error: "owner-device-state-conflict",
-        backend: "ios-device",
-        deviceId,
-        operation,
-        found: transition.found,
-    }));
-}
-
-function claimIosRealLifecycle(deviceId, device, operation) {
-    return physicalStop.claimLifecycle(deviceId, device, operation);
-}
-
-function currentIosRealLifecycleDevice(deviceId, lifecycle) {
-    return physicalStop.currentLifecycleDevice(deviceId, lifecycle);
-}
-
-function abortIosRealLifecycle(deviceId, lifecycle, original, actual = {}) {
-    return physicalStop.abortLifecycle(deviceId, lifecycle, original, actual);
-}
-
 function refreshIosRealDeviceLease(device, waitBudget) {
     if (!device?.id || !device?.udid || !device?.leaseClaimId || !device?.leaseClaimNonce) {
         return { ok: false, error: "iOS physical device lease metadata is incomplete; clear stale owner metadata and attach the device again" };
@@ -121,25 +99,6 @@ function iosRealDeviceId(nameOrUdid) {
 function appiumPortForDevice(id) {
     const hash = createHash("sha256").update(`${ownerId()}:ios-device:${id}`).digest();
     return 32000 + (hash.readUInt16BE(0) % 6000);
-}
-
-function parseXctraceDevices(text) {
-    return String(text || "")
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => line && !line.endsWith(":") && !line.includes("Simulator"))
-        .map((line) => {
-            const matches = [...line.matchAll(/\(([^()]*)\)/g)].map((match) => match[1]);
-            const udid = matches.find((value) => /^[A-Fa-f0-9-]{8,}$/.test(value));
-            if (!udid) return null;
-            const version = matches.find((value) => value !== udid && /\d/.test(value)) || null;
-            const name = line.split(" (")[0].trim();
-            if (!/\b(iPhone|iPad|iPod)\b/i.test(name)) return null;
-            const markers = matches.filter((value) => value !== udid && value !== version);
-            const connection = markers.some((value) => /^(network|wifi|wi-fi)$/i.test(value.trim())) ? "wifi" : "usb";
-            return { name, udid, version, connection, raw: line };
-        })
-        .filter((device) => device !== null);
 }
 
 /** @param {import("../ports/ios-wireless.mjs").IosWirelessDiscovery} [discovery]
@@ -172,10 +131,6 @@ async function waitForOwnedRuntimeExit(runtime, timeoutMs = 3000) {
     } while (Date.now() <= deadline);
     const finalObservation = inspectRecordedRuntime(runtime?.processIdentity, runtime?.pid);
     return finalObservation.status === "exited";
-}
-
-function stopVolatileProcesses(device) {
-    return physicalStop.cleanup(device);
 }
 
 async function terminateOwnedAppiumProcess(appium, label, timeoutMs = 1000) {

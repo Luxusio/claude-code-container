@@ -70,6 +70,14 @@ it("calls a file or folder missing that another program deletes while it is read
     expect(() => listFolder(root,"conf/deep")).toThrow(expect.objectContaining({code:"file-missing"}));
 });
 
+it("calls a folder missing that was deleted and made again while it is read, and shows an empty one as empty", () => {
+    between.list = () => { rmSync(join(root,"conf/deep"),{recursive:true}); mkdirSync(join(root,"conf/deep")); };
+    if (process.platform !== "win32") expect(() => listFolder(root,"conf/deep")).toThrow(expect.objectContaining({code:"file-missing"}));
+    between.list = undefined;
+    rmSync(join(root,"conf/deep"),{recursive:true}); mkdirSync(join(root,"conf/deep"));
+    expect(listFolder(root,"conf/deep").entries).toEqual([]);
+});
+
 it.each(["create","access","rename"] as const)("calls the file missing if its folder is deleted while it is saved: %s", step => {
     const {revision} = readText(root,"conf/deep/rc");
     between[step] = () => rmSync(join(root,"conf/deep"),{recursive:true});

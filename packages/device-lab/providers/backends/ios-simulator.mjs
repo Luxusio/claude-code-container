@@ -1,3 +1,4 @@
+import { wdaLocalPort } from "@ccc/device-lab/device-lab/domain/broker-appium.js";
 import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { IOS_APPIUM_SESSION_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
@@ -27,7 +28,7 @@ import { fail, jsonResult, textResult, truncateDiagnosticText } from "../respons
 import { screenshotFileResult } from "../screenshot-file.mjs";
 import { claimIosDevice, findIosDevice, readIosDevices, transitionIosDevice, updateIosDevice } from "../state/ios-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
-import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
+import { forgetDeviceCreation, noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { simulatorOfCreation } from "../domain/lifecycle/unfinished-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
@@ -241,7 +242,7 @@ export async function performIosAppiumEffect(effect) {
         : effect.kind === "active-app" ? `${sessionUrl}/execute/sync` : sessionUrl;
     const options = effect.kind === "create-session" ? { method: "POST", body: JSON.stringify({ capabilities: { alwaysMatch: {
         platformName: "iOS", "appium:automationName": "XCUITest", "appium:deviceName": effect.deviceName,
-        "appium:udid": effect.target, ...(effect.physical ? { "appium:realDevice": true } : {}),
+        "appium:udid": effect.target, "appium:wdaLocalPort": wdaLocalPort(effect.serverUrl) ?? undefined, ...(effect.physical ? { "appium:realDevice": true } : {}),
     } } }), timeoutMs: IOS_APPIUM_SESSION_TIMEOUT_MS } : effect.kind === "active-app" ? { method: "POST", body: JSON.stringify({ script: "mobile: activeAppInfo", args: [] }), timeoutMs: effect.timeoutMs }
         : { method: effect.kind === "delete-session" ? "DELETE" : "GET", timeoutMs: "timeoutMs" in effect && effect.timeoutMs !== undefined ? effect.timeoutMs
             : effect.kind === "server-status" || effect.kind === "session-status" ? IOS_APPIUM_STATUS_TIMEOUT_MS : undefined };
@@ -453,6 +454,7 @@ async function handleIosToolUnlocked(name, args) {
             return presentIosNativeOutcome(await iosSimulatorLifecycle.create(args));
 
         case "device_delete":
+            forgetDeviceCreation("ios", args.deviceId);
             return presentIosNativeOutcome(await iosSimulatorLifecycle.delete(args));
 
 

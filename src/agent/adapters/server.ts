@@ -145,6 +145,10 @@ export interface Surroundings {
 }
 
 const saveRetryMs = 2000;
+/** Refused only for now. */
+const passing = new Set(["unavailable","busy","locked","held"]);
+/** The same request would be refused again. Anything else, such as a full disk, may pass, so whoever asks may try again. */
+const isRefusal = (error: unknown) => error instanceof z.ZodError || error instanceof SyntaxError || error instanceof CccError && (error.kind === "input" || error.kind === "state") && !passing.has(error.code);
 /** How long a linked CLI waits for an answer without one. Shorter than its own limit. */
 const linkMs = 20000;
 
@@ -338,7 +342,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             req.setEncoding("utf8");
             for await (const chunk of req) {
                 body += chunk;
-                if (body.length > bodyLimit) throw new Error("Request too large");
+                if (body.length > bodyLimit) return void res.writeHead(400).end("Invalid or unavailable operation");
             }
             const data = JSON.parse(body);
             if (caller && pluginName) {
@@ -494,7 +498,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             }
             res.writeHead(403).end();
         } catch (error) {
-            if (!res.headersSent) res.writeHead(400);
+            if (!res.headersSent) res.writeHead(isRefusal(error) ? 400 : 503);
             res.end(error instanceof CccError ? error.message : "Invalid or unavailable operation");
         }
     });

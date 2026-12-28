@@ -11,7 +11,7 @@ const several = (name: string) => { for (const part of ["front","back"]) reposit
 const refusal = (work: Promise<unknown>) => work.then(() => { throw new Error("It was not refused."); },(error: Error) => error.message);
 const registered = (folder: string) => git(folder,"worktree","list","--porcelain").match(/^worktree /gm)?.length;
 /** Runs a command that a message names, as the user would paste it. */
-const paste = (command: string) => { git(at(),...command.replace(/^git /,"").split(" ").map(word => word.replace(/^"|"$/g,""))); };
+const paste = (command: string) => { git(at(),...command.replace(/^git /,"").match(/"[^"]*"|'[^']*'|\S+/g)!.map(word => word.replace(/^(["'])(.*)\1$/,"$2"))); };
 
 it.each([false,true])("makes and deletes a workspace with links beside the repositories, force %j", async force => {
     const folder = several("work"), workspace = getWorkspacePath(folder,"feature");
@@ -145,6 +145,39 @@ describe("commits that only the workspace knows", () => {
         paste(/`(git -C .*?)`/.exec(await refusal(remove(folder,"feature")))![1]);
         expect((await remove(folder,"feature")).errors).toEqual([]);
         expect(existsSync(workspace)).toBe(false);
+    });
+    it.each(["","inner"])("are named when their branch was deleted in the workspace itself (%s)", async inner => {
+        const folder = repository("work"), workspace = getWorkspacePath(folder,"feature");
+        if (inner) repository("work/" + inner);
+        await open(folder,"feature");
+        const place = join(workspace,inner);
+        git(place,"commit","-q","--allow-empty","-m","mine");
+        const mine = git(place,"rev-parse","HEAD");
+        git(place,"update-ref","-d","refs/heads/feature");
+        expect(await refusal(remove(folder,"feature"))).toContain(mine);
+        paste((await deleted(folder))!);
+        expect(git(join(folder,inner),"rev-parse","feature")).toBe(mine);
+    });
+    it("are named in a submodule", async () => {
+        const library = repository("library"), folder = repository("work");
+        git(library,"commit","-q","--allow-empty","-m","of the library");
+        git(folder,"-c","protocol.file.allow=always","submodule","--quiet","add",library,"lib"); git(folder,"commit","-qm","lib");
+        await open(folder,"feature");
+        const place = join(getWorkspacePath(folder,"feature"),"lib");
+        git(place,"commit","-q","--allow-empty","-m","mine");
+        const mine = git(place,"rev-parse","HEAD");
+        git(place,"update-ref","-d","refs/heads/feature");
+        expect(await refusal(remove(folder,"feature"))).toContain(mine);
+        paste((await deleted(folder))!);
+        expect(git(join(folder,"lib"),"rev-parse","feature")).toBe(mine);
+    });
+    it.each(["refs/worktree/mine","refs/bisect/bad"])("are named when only %s has them, which goes with the workspace", async ref => {
+        const {folder,workspace,commit} = await committed();
+        git(workspace,"checkout","-q","--detach");
+        const mine = commit();
+        git(workspace,"update-ref",ref,mine);
+        paste((await deleted(folder))!);
+        expect(git(folder,"for-each-ref","--contains",mine)).toContain("refs/heads/");
     });
     it("are named when no branch was checked out", async () => {
         const {folder,workspace,commit} = await committed();

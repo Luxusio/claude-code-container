@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { win32 } from "node:path";
+import { delimiter, isAbsolute, join, win32 } from "node:path";
 
 /**
  * How CCC finds the programs of this computer: in PATH, the same on every system. Every process of CCC imports this first, because
@@ -72,4 +72,60 @@ export function hostProgram(name: string): string {
     }
     // Not remembered: it may be installed later. The start fails with ENOENT, as for any missing program.
     return name;
+}
+
+/** Whether this file can be started. A folder of the same name can not, although it passes the test for "executable". */
+export function isProgramFile(file: string): boolean {
+    try {
+        if (process.platform !== "win32") accessSync(file,constants.X_OK);
+        return statSync(file).isFile();
+    } catch (error) {
+        // The programs of the Microsoft Store in WindowsApps are links that only Windows can look behind.
+        return process.platform === "win32" && !["ENOENT","ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") && existsSync(file);
+    }
+}
+/** The names that a program has as a file. The file without an ending is on Windows a script for another system. */
+function fileNames(name: string): string[] {
+    if (process.platform !== "win32" || /\.(?:com|exe|bat|cmd)$/i.test(name)) return [name];
+    // In PATHEXT, a dot alone stands for no ending.
+    return (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").toLowerCase().split(";").filter(ending => [".com",".exe",".bat",".cmd","."].includes(ending))
+        .map(ending => ending === "." ? name : name + ending);
+}
+function inFolders(folders: string[], name: string): string | null {
+    for (const folder of folders) for (const file of fileNames(name)) if (isProgramFile(join(folder,file))) return join(folder,file);
+    return null;
+}
+/** The file of a program in PATH, or null. Nobody is asked for it: `where` answers in the code page of the console, which garbles names. */
+export function programFile(name: string, path: string = process.env.PATH ?? ""): string | null {
+    if (!/^[A-Za-z0-9][\w.+-]*$/.test(name)) return null;
+    return inFolders(process.platform === "win32" ? windowsProgramFolders(path) : path.split(delimiter).filter(folder => isAbsolute(folder)),name);
+}
+
+/** Where the Android SDK is, as its own tools and Android Studio place it. */
+export function androidSdkFolders(): string[] {
+    const {ANDROID_HOME,ANDROID_SDK_ROOT,LOCALAPPDATA,APPDATA} = process.env;
+    return [...new Set([ANDROID_HOME,ANDROID_SDK_ROOT,LOCALAPPDATA && join(LOCALAPPDATA,"Android","Sdk"),APPDATA && join(APPDATA,"Android","Sdk"),
+        join(homedir(),"AppData","Local","Android","Sdk"),join(homedir(),"Android","Sdk"),join(homedir(),"Library","Android","sdk"),
+        "/opt/android-sdk","/usr/local/android-sdk"].filter((folder): folder is string => Boolean(folder)))];
+}
+function androidToolFolders(sdk: string, name: string): string[] {
+    if (name === "adb") return [join(sdk,"platform-tools")];
+    if (name === "emulator") return [join(sdk,"emulator")];
+    if (name !== "avdmanager" && name !== "sdkmanager") return [];
+    let versions: string[] = [];
+    try { versions = readdirSync(join(sdk,"cmdline-tools"),{withFileTypes:true}).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch { /* the command line tools are optional */ }
+    return [...new Set([join(sdk,"cmdline-tools","latest","bin"),...versions.map(version => join(sdk,"cmdline-tools",version,"bin")),
+        join(sdk,"cmdline-tools","bin"),join(sdk,"tools","bin")])];
+}
+/** The file of a tool for devices: in PATH, or where its own installer puts it. */
+export function deviceProgram(name: string): string | null {
+    const found = programFile(name);
+    if (found) return found;
+    if (process.platform === "win32") {
+        const local = [process.env.LOCALAPPDATA,process.env.USERPROFILE && join(process.env.USERPROFILE,"AppData","Local"),join(homedir(),"AppData","Local")];
+        const alias = inFolders(local.filter(Boolean).map(folder => join(folder!,"Microsoft","WindowsApps")),name);
+        if (alias) return alias;
+    }
+    const tool = name.replace(/\.(?:exe|bat|cmd)$/i,"");
+    return inFolders(androidSdkFolders().flatMap(sdk => androidToolFolders(sdk,tool)),name);
 }

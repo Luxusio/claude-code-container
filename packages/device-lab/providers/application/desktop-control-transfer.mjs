@@ -93,6 +93,7 @@ async function windows(ports, name, args) {
     }
     if (name === 'device_key') {
         if (!key) return refused('device_key requires key');
+        if (!ports.supportsKey(key)) return refused(`Windows Sandbox cannot press this key: ${key}. Use a name such as Enter, F5 or Ctrl+C, and device_type for text.`);
         return observed(name, args, await ports.key(target, key, args.helperTimeoutMs));
     }
     if (name === 'device_type') {

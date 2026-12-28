@@ -19,6 +19,8 @@ function world(): World {
     const project = "p" + randomUUID().slice(0,8), most = 3, threads: Thread[] = [], letters = new Map<string,{to: string; text: string; state: Reach}>(), errors: unknown[] = [];
     let now = 1e12, later: {at: number; run: () => void}[] = [], sessions: ListedSession[] = [], number = 0;
     const talks = new Map<string,string>();
+    /** Sessions whose last turn the user began. What becomes of the work there, the user sees. */
+    const byUser = new Set<string>();
     const open = (title: string, talk: string, more: Partial<ListedSession> = {}) => {
         const made: ListedSession = {id:"s" + ++number,title,source:"ccc",state:"running",createdAt:now,refs:{runtime:"claude",environment:"local",profile:"default"},...more};
         sessions.push(made); talks.set(made.id,talk);
@@ -30,7 +32,7 @@ function world(): World {
         list:() => Promise.resolve(sessions),past:() => Promise.resolve({talks:[],incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
         kept:{read:() => Promise.resolve({entries:[],more:false})},asks:() => [],shown:() => [],hand:(_,_from,text) => Promise.resolve(text),
         work:(_,all) => Promise.resolve(all.map(s => ({session:s.id,project,asks:false,runs:s.state === "running",begun:true,tasks:threads.find(t => t.session.id === s.id)?.tasks ?? []}))),
-        registry:() => ({prompted:() => undefined,askedByUser:() => false,mayLeaveTo:() => true,instruct:(to,text,id) => { post(to,text,id); },tell:(to,text,id) => { post(to,text,id); },reached:id => letters.get(id)?.state,notifications:() => []}),
+        registry:() => ({prompted:() => undefined,askedByUser:id => byUser.has(id),mayLeaveTo:() => true,instruct:(to,text,id) => { post(to,text,id); },tell:(to,text,id) => { post(to,text,id); },reached:id => letters.get(id)?.state,notifications:() => []}),
         begin:({title}) => { const talk = "t" + (threads.length + 1), session = open(title,talk); threads.push({title,talk,session,tasks:[],owed:false,facts:0,taken:0}); return Promise.resolve(session.id); },
         rest:(_,id) => { const s = sessions.find(s => s.id === id)!; s.state = "exited"; lose(id); return Promise.resolve(true); },
         ask:() => Promise.reject(new Error("not here")),
@@ -62,10 +64,11 @@ function world(): World {
         steps:[
             draw => { const title = "T" + draw(1000) + "-" + threads.length; return ["start " + title,async () => { const {thread} = await service.start(project,{title,task:"x",tool:"claude",requestId:randomUUID()}); gives(threads.find(t => t.session.id === thread)!); }]; },
             draw => { const t = of(draw,threads.filter(t => !t.closed)); return t && ["more for " + t.title,async () => { await service.message(project,t.talk,"more",randomUUID()); gives(t); }]; },
-            draw => { const t = of(draw); return t && [t.title + " takes its messages and works",() => { for (const l of letters.values()) if (l.to === t.session.id && l.state === "queued") l.state = "received"; now += 1; t.session.activity = at("working"); service.notice(project); }]; },
+            draw => { const t = of(draw); return t && [t.title + " takes its messages and works",() => { for (const l of letters.values()) if (l.to === t.session.id && l.state === "queued") l.state = "received"; byUser.delete(t.session.id); now += 1; t.session.activity = at("working"); service.notice(project); }]; },
             draw => { const t = of(draw,live().filter(t => t.session.activity?.state === "working")); return t && [t.title + " reports",() => { now += 1; t.tasks = [{id:"t",title:"x",steps:[],result:"r" + now,shown:{state:"done"}}]; t.session.activity = at("ready"); happened(t); }]; },
             draw => { const t = of(draw,live().filter(t => t.session.activity?.state === "working")); return t && [t.title + " stops without a word",() => { now += 1; t.session.activity = at("ready"); happened(t); }]; },
             draw => { const t = of(draw,live().filter(t => t.session.activity?.state === "working")); return t && [t.title + " is stuck",() => { now += 1; t.tasks = [{id:"t",title:"x",steps:[],reason:"why " + now,shown:{state:"attention",why:"blocked"}}]; t.session.activity = at("ready"); happened(t); }]; },
+            draw => { const t = of(draw); return t && ["user goes on in " + t.title,() => { now += 1; byUser.add(t.session.id); t.session.activity = at("ready"); happened(t); }]; },
             draw => { const t = of(draw); return t && ["user looks at " + t.title,() => { if (t.session.activity?.state === "ready") t.session.activity = at("idle"); }]; },
             draw => { const t = of(draw); return t && ["user closes " + t.title,() => { t.closed = true; t.session.state = "exited"; t.session.closed = now; lose(t.session.id); happened(t); }]; },
             draw => { const t = of(draw); return t && [t.title + " is restored",() => { const old = t.session; old.state = "lost"; lose(old.id); sessions = sessions.filter(s => s !== old); t.session = open(t.title,t.talk,{restored:old.id}); happened(t); }]; },
@@ -80,11 +83,11 @@ function world(): World {
                 // Every open CLI takes what waits for it some time, and ends its turn.
                 for (const t of live()) {
                     const waits = [...letters.values()].filter(l => l.to === t.session.id && l.state === "queued");
-                    for (const l of waits) l.state = "received";
+                    for (const l of waits) { l.state = "received"; byUser.delete(t.session.id); }
                     if (waits.length || !t.session.activity && t.session.restored === undefined) { now += 1; t.session.activity = at("ready"); t.facts++; }
                 }
                 for (let i = 0; i < 8; i++) { await pass(70_000); take(); service.notice(project); }
-                for (const t of threads) if (t.owed && (t.closed || t.session.activity?.state !== "working")) throw new Error("Nobody told what became of the work of " + t.title);
+                for (const t of threads) if (t.owed && !(t.session.state === "running" && byUser.has(t.session.id)) && (t.closed || t.session.activity?.state !== "working")) throw new Error("Nobody told what became of the work of " + t.title);
             }],
         ],
         check() {
@@ -93,7 +96,7 @@ function world(): World {
             const sessionsWithWork = state.notes.flatMap(n => n.work ? [n.work.session] : []);
             expect(new Set(sessionsWithWork).size).toBe(sessionsWithWork.length);
             expect(new Set(state.notes.map(n => n.key)).size).toBe(state.notes.length);
-            for (const t of threads) if (t.taken > t.facts * 2 + 1) throw new Error(t.title + " was told " + t.taken + " times, but only " + t.facts + " things happened");
+            for (const t of threads) if (t.taken > t.facts + 1) throw new Error(t.title + " was told " + t.taken + " times, but only " + t.facts + " things happened");
         },
         refused:error => error instanceof ThreadError,
     };
