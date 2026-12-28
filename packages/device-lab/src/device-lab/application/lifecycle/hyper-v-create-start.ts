@@ -1,7 +1,7 @@
 import type {HyperVWindowsGuestBootDiagnostic} from '@ccc/hyper-v/index.js';
 import type {HyperVVmObservation,HyperVGuestReadyObservation,HyperVGuestReadinessFailureDetail,HyperVLinuxGuestReadyTrace,HyperVGuestReadinessObservation} from '../../domain/lifecycle/hyper-v-create-start.js';
 import type {HyperVPublication} from '../../domain/lifecycle/hyper-v-stop-delete.js';
-import {hyperVCreateUniqueFields,hyperVDeviceDefinition,hyperVCreateField,hyperVCreateNumber,hyperVLinuxGuestReadyTraceFailureCode,hyperVLinuxGuestSignalDeadlineAt,hyperVLinuxGuestSignalTimedOut,compareHyperVLinuxEd25519HostKeyFingerprint} from '../../domain/lifecycle/hyper-v-create-start.js';
+import {hyperVCreateUniqueFields,hyperVDeviceDefinition,hyperVCreateField,hyperVCreateNumber,hyperVLinuxGuestReadyTraceFailureCode,hyperVLinuxGuestSignalTimedOut,compareHyperVLinuxEd25519HostKeyFingerprint} from '../../domain/lifecycle/hyper-v-create-start.js';
 import type { SnapshotJournal } from '../../domain/lifecycle/hyper-v-snapshots.js';
 import { hyperVSelectedDevice } from '../../domain/lifecycle/hyper-v-stop-delete.js';
 import { hyperVCreateRecord, hyperVQuotaResource, hyperVQuotaProjection, type HyperVQuotaUsage, type HyperVLifecycleOutcome } from '../../domain/lifecycle/hyper-v-create-start.js';
@@ -13,6 +13,8 @@ async function defaultSwitchName(ports: Pick<VmCreationPorts, "getVMSwitches">):
     const found = await ports.getVMSwitches({ kind: "id", id: HYPER_V_DEFAULT_SWITCH_ID });
     return found.find((candidate) => candidate.id.toLowerCase() === HYPER_V_DEFAULT_SWITCH_ID)?.name ?? HYPER_V_DEFAULT_SWITCH_NAME;
 }
+const DEFAULT_SWITCH_REMEDY = `A new Linux machine gets its first address from the Hyper-V switch "${HYPER_V_DEFAULT_SWITCH_NAME}", which this computer does not have. Create a switch of that name whose network assigns addresses, then create the device again.`;
+const FORCED_REBOOT_REMEDY = "The guest did not shut down by itself. Reboot the device with force to restart it at once; unsaved work in the guest is lost.";
 class ReadinessRetry extends Error {
     constructor(readonly reason: string) { super(reason); }
 }
@@ -709,6 +711,33 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                 projected,
                 quota,};
     }
+    /**
+     * A creation that was cut off has a machine, a disk and an address, but no record that a person could delete.
+     * All creations of this computer take turns, so one that is found unsettled here is not under way.
+     */
+    async function undoInterruptedCreations(ownerId: string, deadlineAt: number): Promise<void> {
+        try {
+            for (const { backend, deviceId } of ports.unsettledCreations(ownerId)) {
+                if (hyperVSelectedDevice(ports.read(ownerId, backend), deviceId)) ports.creationSettled(ownerId, backend, deviceId);
+                // What cannot be undone now keeps its mark for the next time.
+                else await recoverCreateResidue(ownerId, backend, deviceId, deadlineAt);
+            }
+        } catch { /* The devices could not be read. The creation itself says so. */ }
+    }
+    /** Asked before the image, which takes long to prepare and would be of no use. */
+    async function missingDefaultSwitch(ownerId: string, parsed: HyperVLifecycleRequest, deadlineAt: number): Promise<HyperVLifecycleOutcome<Connection,Receipt> | null> {
+        const powershell = ports.connection('powershell');
+        if (parsed.backend !== 'linux-vm' || parsed.dryRun || parsed.create?.networking === false || !powershell) return null;
+        try {
+            const switches = ports.creationEffects(ports.createSession(powershell, deadlineAt));
+            const name = await defaultSwitchName(switches);
+            if ((await switches.getVMSwitches({ kind: 'name', name: switches.switchName(name) })).length > 0) return null;
+        } catch {
+            return null; // Unknown. The creation looks again.
+        }
+        return { kind:'admission-refused',reason:'provider-unavailable',journalDisposition:'clear',recoveryDisposition:'already-handled',error: 'hyper-v-bootstrap-dhcp-switch-unavailable',
+            ownerId, backend: parsed.backend, deviceId: parsed.deviceId, remedy: DEFAULT_SWITCH_REMEDY};
+    }
     async function invoke(ownerId: string, params: unknown, parsed: HyperVCreateStartRequest, deadlineAt = Number.POSITIVE_INFINITY, cleanupDeadlineAt = deadlineAt): Promise<HyperVLifecycleOutcome<Connection,Receipt>> {
         ports.assertDeadline(deadlineAt);
         if(parsed.dryRun&&parsed.command!=="device_create")return execute(ownerId,parsed,params,deadlineAt,cleanupDeadlineAt);
@@ -736,7 +765,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                     const snapshotReconciliation = await ports.repairSnapshots(ownerId, parsed.backend, parsed.deviceId, current, powershell, deadlineAt);
                     if (snapshotReconciliation.ok) ports.assertDeadline(deadlineAt);
                     if (!snapshotReconciliation.ok) {
-                        return { kind:'operation-failed',reason:snapshotReconciliation.reason,journalDisposition:'retain',recoveryDisposition:'required',error: snapshotReconciliation.error, ownerId, backend: parsed.backend, deviceId: parsed.deviceId, ...(snapshotReconciliation.detail ? { detail: snapshotReconciliation.detail } : {})};
+                        return { kind:'operation-failed',reason:snapshotReconciliation.reason,journalDisposition:'retain',recoveryDisposition:'required',error: snapshotReconciliation.error, ownerId, backend: parsed.backend, deviceId: parsed.deviceId, ...(snapshotReconciliation.detail ? { detail: snapshotReconciliation.detail } : {}), ...(snapshotReconciliation.remedy ? { remedy: snapshotReconciliation.remedy } : {})};
                     }
                 }
             }
@@ -760,6 +789,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
         const preImportQuotaFailure = checkQuota(ownerId, parsed);
         if (preImportQuotaFailure)
             return preImportQuotaFailure;
+        if (!parsed.dryRun) await undoInterruptedCreations(ownerId, deadlineAt);
         let existing: unknown[];
         try {
             existing = ports.read(ownerId, parsed.stateKey);
@@ -781,6 +811,8 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
         } catch (error) {
             return { kind:'admission-refused',reason:'conflict',journalDisposition:'clear',recoveryDisposition:'already-handled',error: "hyper-v-create-residue-state-invalid", ownerId, backend: parsed.backend, deviceId: parsed.deviceId, detail: ports.boundedErrorCode(error, "hyper-v-create-residue-state-invalid")};
         }
+        const switchFailure = await missingDefaultSwitch(ownerId, parsed, deadlineAt);
+        if (switchFailure) return switchFailure;
         const siblingBackend = parsed.backend === "windows-vm" ? "linux-vm" : "windows-vm";
         if (ports.read(ownerId, siblingBackend).some((candidate) => hyperVCreateRecord(candidate) && candidate.id === parsed.deviceId)) {
             return { kind:'admission-refused',reason:'conflict',journalDisposition:'clear',recoveryDisposition:'already-handled',error: "hyper-v-device-id-conflict", ownerId, backend: parsed.backend, conflictingBackend: siblingBackend, deviceId: parsed.deviceId};
@@ -1381,6 +1413,8 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                         existing: claim.existing,
                         rollback,};
             }
+            try { ports.creationSettled(ownerId, parsed.backend, parsed.deviceId); }
+            catch { /* The next creation sees the record of the device and settles it. */ }
         }
         return {
             kind:'created',journalDisposition:'clear',recoveryDisposition:'already-handled',plan:planned,...(planFacts),
@@ -1473,7 +1507,9 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
             const readinessTimeoutMilliseconds = Math.floor(Math.max(0, Math.min(timeoutMs, hyperVDeadlineAt - ports.now() - 15000)));
             const readiness = await waitHyperVWindowsGuestReadiness({
                 timeoutMilliseconds: readinessTimeoutMilliseconds,
-                noProgressTimeoutMilliseconds: Math.min(ports.windowsNoProgressTimeout, readinessTimeoutMilliseconds),
+                // A caller who says how long to wait knows that this computer is slow.
+                ...(Number.isFinite(parsed.bootTimeoutMs) ? {}
+                    : { noProgressTimeoutMilliseconds: Math.min(ports.windowsNoProgressTimeout, readinessTimeoutMilliseconds) }),
                 identity: {
                     selector: { kind: "id", id: hyperVCreateField(device, "vmId") || "" },
                     expectedName: hyperVCreateField(device, "vmName") || "",
@@ -1517,7 +1553,6 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
         else {
             const readinessStartedAt = ports.now();
             const deadline = Math.min(ports.now() + timeoutMs, hyperVDeadlineAt);
-            const guestSignalDeadline = hyperVLinuxGuestSignalDeadlineAt(readinessStartedAt);
             let attempts = 0;
             let bootstrapProbeAttempts = 0;
             let bootstrapProbeSuccesses = 0;
@@ -1659,7 +1694,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                         continue;
                     if (ports.now() < deadline)
                         await ports.sleep(Math.min(2000,Math.max(0,deadline-ports.now())));
-                } while (ports.now() < deadline && (guestSignalObserved || ports.now() < guestSignalDeadline));
+                } while (ports.now() < deadline);
                 success = Boolean(hyperVGuestReadyExecution?.ready);
                 if (!success && hyperVLinuxGuestSignalTimedOut(readinessStartedAt, ports.now(), guestSignalObserved)) {
                     hyperVGuestReadyExecution = ports.readinessFailure("linux-vm", "hyper-v-guest-boot-signal-timeout", {
@@ -2085,9 +2120,11 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
     if (publication && !publication.matched) return {kind:'operation-failed',reason:'conflict',journalDisposition:'clear',recoveryDisposition:'required',
         ...observed,error:'owner-device-state-conflict',ownerId,backend:parsed.backend,deviceId:parsed.deviceId,found:publication.found,
         ...(!success ? {providerFailure:hyperVGuestReadyExecution ? 'hyper-v-guest-not-ready' : 'provider-command-failed'} : {})};
+    const failureDetail = hyperVGuestReadyExecution ? hyperVGuestReadyFailureCode || 'guest-not-ready' : ports.diagnosticCode(execution,'hyper-v-provider-command-failed') || 'hyper-v-provider-command-failed';
     if (!success) return {kind:'operation-failed',reason:'provider-failed',journalDisposition:'retain',recoveryDisposition:'required',...observed,
         error:hyperVGuestReadyExecution ? 'hyper-v-guest-not-ready' : 'provider-command-failed',
-        detail:hyperVGuestReadyExecution ? hyperVGuestReadyFailureCode || 'guest-not-ready' : ports.diagnosticCode(execution,'hyper-v-provider-command-failed') || 'hyper-v-provider-command-failed'};
+        detail:failureDetail,
+        ...(failureDetail === 'hyper-v-reboot-shutdown-failed' ? {remedy: FORCED_REBOOT_REMEDY} : {})};
     return {kind:parsed.command === 'device_reboot' ? 'rebooted' : 'started',journalDisposition:'clear',recoveryDisposition:'already-handled',...observed};
     }
     async function executeParsed(owner: string, params: unknown, deadline: number, cleanupDeadline: number, admittedDeviceId: string): Promise<HyperVLifecycleOutcome<Connection,Receipt>> {

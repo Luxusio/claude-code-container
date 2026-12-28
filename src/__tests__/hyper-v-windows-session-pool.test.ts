@@ -375,12 +375,12 @@ describe("broker Hyper-V session pool", () => {
         // that nothing ran, a child emitting one long un-newlined run before announcing would have
         // every later request re-issued. Lost evidence now forces the conservative answer instead.
         const result = await runStub(
-            `#!/bin/sh\nawk 'BEGIN { printf "%01048576d", 0 }'\nsleep 0.2\n`,
+            `#!/bin/sh\nhead -c 9437184 /dev/zero | tr '\\0' 0\nsleep 0.2\n`,
             8000,
         );
         // The exact code, not merely "not never-ran": a caller that outran its own budget would
         // report session-timeout, which also satisfies not-never-ran while testing nothing.
-        // One MiB crosses the 512 KiB buffer limit. No ready marker is emitted, so this result
+        // Nine MiB cross the limit of a console picture. No ready marker is emitted, so this result
         // must come from the lost-evidence latch rather than a later readiness announcement.
         expect(result.error).toBe("hyper-v-windows-session-exited");
     });

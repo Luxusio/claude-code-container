@@ -109,7 +109,10 @@ export interface HyperVCreateStartPorts<Session,Connection,Receipt,ProvisionMedi
  parse(params:unknown,admittedDeviceId?:string):{ok:true;request:HyperVCreateStartRequest}|{ok:false;failure:HyperVLifecycleOutcome<Connection,Receipt>};
  resolveImage(owner:string,request:HyperVLifecycleRequest,params:unknown,deadline:number):Promise<HyperVImageResolution>;
  allocateNetwork(owner:string,id:string,incarnation:string,deadline:number):Promise<import('../../domain/hyper-v-network-trust.js').HyperVNetworkAllocationResult>;
+ /** Marks the creation as unsettled until `creationSettled`. */
  writeIncarnation(owner:string,backend:string,id:string,incarnation:string):undefined;
+ creationSettled(owner:string,backend:string,id:string):undefined;
+ unsettledCreations(owner:string):readonly {backend:string;deviceId:string}[];
  newIncarnation():string;
  deadlineError(error:unknown):string|null;
  imageProfile(value:unknown):HyperVImageProfile|null;

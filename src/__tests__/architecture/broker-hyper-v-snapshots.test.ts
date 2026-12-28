@@ -567,19 +567,18 @@ describe("broker Hyper-V snapshot policy", () => {
         expect(f.state.journal).toBeNull();
     });
 
-    it("does not publish a restored Linux guest when a successful SSH command has no readiness observation", async () => {
+    it("records a restored Linux guest as not ready when a successful SSH command has no readiness observation", async () => {
         const f = linuxRestoreFixture();
         const receipt = Object.freeze({ nativeEvidence: "successful SSH without a marker", mode: "exec", provider: "hyper-v-ssh", status: 0, stdout: "unqualified native output" });
         const execution: SnapshotExecution<Receipt> = { ok: true, receipt };
         vi.mocked(f.ports.sshReady).mockResolvedValue({ ready: false, execution });
-        expect(await f.invoke("device_snapshot_restore", { snapshotId: checkpointId })).toMatchObject({ kind: "refused", reason: "provider-failed", journalDisposition: "retain", error: "hyper-v-linux-guest-provider-failed" });
+        expect(await f.invoke("device_snapshot_restore", { snapshotId: checkpointId })).toMatchObject({ kind: "refused", reason: "provider-failed", journalDisposition: "clear", error: "hyper-v-linux-guest-provider-failed" });
         expect(f.ports.restore).toHaveBeenCalledWith(powershell, expect.objectContaining({ snapshotId: checkpointId }),
             { force: false, startAfterRestore: true, deadlineAt: 240000 });
         expect(f.ports.sshReady).toHaveBeenCalledTimes(60);
         expect(f.state.now).toBe(120000);
-        expect(f.ports.publish).not.toHaveBeenCalled();
-        expect(f.state.journal?.tool).toBe("device_snapshot_restore");
-        expect(f.state.current).toBe(f.device);
+        expect(f.state.journal).toBeNull();
+        expect(f.state.current).toMatchObject({ activeSnapshotId: checkpointId, status: "running", bootReady: false, guestNetworkReady: false });
         expect(execution.receipt).toBe(receipt);
         expect(receipt).toEqual({ nativeEvidence: "successful SSH without a marker", mode: "exec", provider: "hyper-v-ssh", status: 0, stdout: "unqualified native output" });
     });
@@ -1053,7 +1052,7 @@ describe("broker Hyper-V snapshot policy", () => {
         expect(f.state.journal?.tool).toBe("device_snapshot_delete");
     });
 
-    it("gives restored Linux readiness only the operation remainder and rejects a late ready response", async () => {
+    it("gives restored Linux readiness only the operation remainder and records a late ready response as not ready", async () => {
         const f = linuxRestoreFixture();
         vi.mocked(f.ports.restore).mockImplementation(async (_connection, target, options) => {
             expect(options.deadlineAt).toBe(5000);
@@ -1067,11 +1066,10 @@ describe("broker Hyper-V snapshot policy", () => {
             f.state.now = 5000;
             return { ready: true, execution: { ok: true } };
         });
-        await expect(f.invoke("device_snapshot_restore", { snapshotId: checkpointId },
-            { operationDeadlineAt: 5000, cleanupDeadlineAt: 8000 })).rejects.toBeInstanceOf(HyperVOperationDeadlineError);
-        expect(f.ports.publish).not.toHaveBeenCalled();
-        expect(f.ports.clearJournal).not.toHaveBeenCalled();
-        expect(f.state.journal?.tool).toBe("device_snapshot_restore");
+        expect(await f.invoke("device_snapshot_restore", { snapshotId: checkpointId },
+            { operationDeadlineAt: 5000, cleanupDeadlineAt: 8000 })).toMatchObject({ error: "hyper-v-linux-guest-provider-failed" });
+        expect(f.state.current).toMatchObject({ activeSnapshotId: checkpointId, bootReady: false });
+        expect(f.state.journal).toBeNull();
     });
 
     it("preserves a failed SSH execution returned after the restore operation deadline", async () => {
@@ -1088,15 +1086,11 @@ describe("broker Hyper-V snapshot policy", () => {
         const outcome = await f.invoke("device_snapshot_restore", { snapshotId: checkpointId },
             { operationDeadlineAt: 5000, cleanupDeadlineAt: 8000 });
         expect(outcome).toMatchObject({ kind: "refused", reason: "provider-failed",
-            error: "hyper-v-linux-guest-provider-failed", journalDisposition: "retain" });
+            error: "hyper-v-linux-guest-provider-failed", journalDisposition: "clear" });
         expect(outcome.execution).toBe(execution);
         expect(journal).toMatchObject({ operationId: "operation", tool: "device_snapshot_restore", snapshotId: checkpointId });
-        expect(f.state.journal).toBe(journal);
-        expect(f.state.current).toBe(f.device);
-        expect(f.ports.publish).not.toHaveBeenCalled();
-        expect(f.ports.clearJournal).not.toHaveBeenCalled();
-        expect(f.ports.mergeRepair).not.toHaveBeenCalled();
-        expect(f.ports.removeRepairJournal).not.toHaveBeenCalled();
+        expect(f.state.journal).toBeNull();
+        expect(f.state.current).toMatchObject({ activeSnapshotId: checkpointId, status: "running", bootReady: false });
     });
 
     it("preserves a genuine SSH rejection received after the restore operation deadline", async () => {
@@ -1129,11 +1123,64 @@ describe("broker Hyper-V snapshot policy", () => {
         const sleeps: number[] = [];
         f.ports.sleep = async milliseconds => { sleeps.push(milliseconds); f.state.now += milliseconds; };
         await expect(f.invoke("device_snapshot_restore", { snapshotId: checkpointId },
-            { operationDeadlineAt: 5000, cleanupDeadlineAt: 8000 })).rejects.toBeInstanceOf(HyperVOperationDeadlineError);
+            { operationDeadlineAt: 5000, cleanupDeadlineAt: 8000 })).resolves.toMatchObject({ error: "hyper-v-linux-guest-provider-failed" });
         expect(sleeps).toEqual([500]);
         expect(f.state.now).toBe(5000);
         expect(f.ports.sshReady).toHaveBeenCalledOnce();
-        expect(f.ports.publish).not.toHaveBeenCalled();
-        expect(f.state.journal?.tool).toBe("device_snapshot_restore");
+        expect(f.state.journal).toBeNull();
+    });
+
+    it("takes over the checkpoint that an interrupted create made before its ID was known", async () => {
+        const f = fixture();
+        f.state.journal = { ...f.journal("device_snapshot_create"), snapshotId: undefined };
+        f.observation.snapshots = [{ snapshotId: checkpointId, snapshotName: providerName }];
+        expect(await f.repair()).toMatchObject({ ok: true, reconciled: true });
+        expect(f.state.current).toMatchObject({ snapshots: [{ id: checkpointId, name: "baseline" }] });
+        expect(f.state.journal).toBeNull();
+    });
+
+    it("gives an interrupted create without a checkpoint two minutes, then frees the device", async () => {
+        const f = fixture();
+        f.state.journal = { ...f.journal("device_snapshot_create"), snapshotId: undefined };
+        vi.mocked(f.ports.repairPolicy).mockImplementation(async (_connection, target) => ({ checkpointPolicy: target.expectedCheckpointPolicy, candidateCount: 0 }));
+        expect(await f.repair()).toMatchObject({ ok: false, error: "hyper-v-snapshot-create-outcome-indeterminate" });
+        expect(f.state.journal).not.toBeNull();
+        f.ports.timestamp = () => "2026-10-11T00:02:01.000Z";
+        expect(await f.repair()).toMatchObject({ ok: true, reconciled: true });
+        expect(f.state.journal).toBeNull();
+    });
+
+    it("frees the device at once when Windows refused the checkpoint", async () => {
+        const f = fixture();
+        vi.mocked(f.ports.repairPolicy).mockImplementation(async (_connection, target) => ({ checkpointPolicy: target.expectedCheckpointPolicy, candidateCount: 0 }));
+        vi.mocked(f.ports.create).mockRejectedValue(new Error("native-command-failed"));
+        vi.mocked(f.ports.providerErrorCode).mockReturnValue("native-command-failed");
+        expect(await f.invoke("device_snapshot_create", { snapshotName: "baseline" })).toMatchObject({ error: "hyper-v-snapshot-provider-failed" });
+        expect(f.state.journal).toBeNull();
+    });
+
+    it("finishes an interrupted restore that is asked for again by name, and lists the snapshots until then", async () => {
+        const f = fixture();
+        f.device.snapshots = [tracked];
+        f.observation.snapshots = [{ snapshotId: checkpointId, snapshotName: providerName }];
+        f.state.journal = f.journal("device_snapshot_restore");
+        expect(await f.repair()).toMatchObject({ ok: false, error: "hyper-v-snapshot-restore-outcome-indeterminate", remedy: expect.stringContaining(checkpointId) });
+        expect(await f.invoke("device_snapshot_list")).toMatchObject({ kind: "listed", snapshots: [tracked] });
+        expect(f.state.journal).not.toBeNull();
+        expect(await f.invoke("device_snapshot_restore", { snapshotName: "baseline" })).toMatchObject({ kind: "restored" });
+        expect(f.state.journal).toBeNull();
+    });
+
+    it("leaves the machine off after the restore of a snapshot from before its first start", async () => {
+        const f = linuxRestoreFixture();
+        f.device.snapshots = [];
+        await f.invoke("device_snapshot_create", { snapshotName: "baseline" });
+        expect(f.state.current).toMatchObject({ snapshots: [{ name: "baseline", guestNetworkReady: false }] });
+        const g = linuxRestoreFixture();
+        Object.assign(g.device, { bootReady: true, guestNetworkReady: true, snapshots: f.state.current.snapshots });
+        expect(await g.invoke("device_snapshot_restore", { snapshotName: "baseline" })).toMatchObject({ kind: "restored" });
+        expect(g.ports.restore).toHaveBeenCalledWith(powershell, expect.anything(), expect.objectContaining({ startAfterRestore: false }));
+        expect(g.ports.sshReady).not.toHaveBeenCalled();
+        expect(g.state.current).toMatchObject({ status: "stopped", bootReady: false, guestNetworkReady: false });
     });
 });

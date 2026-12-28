@@ -3056,7 +3056,7 @@ describe("device-lab Hyper-V broker", () => {
             expect(rebooted.status, JSON.stringify(await rebooted.clone().json())).toBe(200);
             expect(await rebooted.json()).toEqual(expect.objectContaining({ result: expect.objectContaining({ device: expect.objectContaining({ status: "running", bootReady: true }), boot: expect.objectContaining({ provider: "hyper-v-ssh", ready: true }) }) }));
             expect(guiProvisionCalls).toBe(1);
-            expect(rebootForces.at(-1)).toBe(false);
+            expect(rebootForces).toEqual([]);
             expect(bootstrapNetworkCleanups).toBe(2);
             const bootstrapCalls = commandRunner.mock.calls.map(([command]) => ({
                 operation: hyperVWindowsOperationRequest(command)?.operation,
@@ -3260,9 +3260,9 @@ describe("device-lab Hyper-V broker", () => {
             expect(existsSync(snapshotJournalPath)).toBe(true);
             writeFileSync(snapshotJournalPath, JSON.stringify(stagedCreateJournal));
             const unknownIdRepair = await invoke({ backend: "linux-vm", command: "device_status", deviceId });
-            expect(unknownIdRepair.status).toBe(409);
-            expect(await unknownIdRepair.json()).toEqual(expect.objectContaining({ error: "hyper-v-snapshot-create-outcome-indeterminate" }));
-            expect(existsSync(snapshotJournalPath)).toBe(true);
+            expect(unknownIdRepair.status).toBe(200);
+            expect(existsSync(snapshotJournalPath)).toBe(false);
+            expect(readSnapshotDevice()).toMatchObject({ snapshots: [{ id: createdSnapshotId, name: "baseline" }] });
             writeFileSync(snapshotJournalPath, JSON.stringify({ ...stagedCreateJournal, snapshotId: createdSnapshotId }));
             expect((await invoke({ backend: "linux-vm", command: "device_status", deviceId })).status).toBe(200);
             expect(existsSync(snapshotJournalPath)).toBe(false);

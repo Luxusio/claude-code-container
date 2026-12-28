@@ -148,14 +148,24 @@ export async function executeDeviceLabHyperVPower(
         return failure("hyper-v-reboot-invalid-state");
     }
 
+    // A clean shutdown and a start. Restart-VM resets the machine without telling the guest, so only force uses it.
+    if (options.operation === "reboot" && current.state === "Running" && options.force !== true) {
+        try {
+            if (!remaining(options)) return failure("hyper-v-lifecycle-timeout");
+            await client.stopVM({ ...expectation, mode: "shutdown", force: true });
+        } catch (cause) {
+            const code = errorCode(cause, options, "hyper-v-reboot-shutdown-failed");
+            return failure(code === "hyper-v-vm-ownership-mismatch" ? code : "hyper-v-reboot-shutdown-failed");
+        }
+    }
     const mutation = options.operation === "start" && current.state !== "Running"
         ? () => client.startVM(expectation)
         : options.operation === "stop" && current.state !== "Off"
         ? () => client.stopVM({ ...expectation, mode: options.force ? "turn-off" as const : "shutdown" as const, force: true })
-        : options.operation === "reboot" && current.state === "Off"
+        : options.operation === "reboot" && (current.state === "Off" || options.force !== true)
         ? () => client.startVM(expectation)
-        : options.operation === "reboot" && current.state === "Running"
-        ? () => client.restartVM({ ...expectation, force: options.force === true })
+        : options.operation === "reboot"
+        ? () => client.restartVM({ ...expectation, force: true })
         : null;
     if (mutation) {
         try {
@@ -163,7 +173,7 @@ export async function executeDeviceLabHyperVPower(
             await mutation();
         } catch (cause) {
             const fallback = options.operation === "reboot"
-                ? current.state === "Off" ? "hyper-v-reboot-start-failed" : "hyper-v-reboot-command-failed"
+                ? current.state === "Off" || options.force !== true ? "hyper-v-reboot-start-failed" : "hyper-v-reboot-command-failed"
                 : options.operation === "start" ? "hyper-v-start-command-failed" : "hyper-v-stop-command-failed";
             return failure(errorCode(cause, options, fallback));
         }

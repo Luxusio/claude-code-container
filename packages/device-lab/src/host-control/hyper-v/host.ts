@@ -1,3 +1,4 @@
+import { HYPER_V_DEFAULT_SWITCH_ID, HYPER_V_DEFAULT_SWITCH_NAME } from "../../device-lab/domain/lifecycle/hyper-v-default-switch.js";
 import {
     type HyperVProviderCommand,
     type HyperVRebootOptions,
@@ -78,6 +79,8 @@ export function hyperVReadinessCommand(executable: string): HyperVProviderComman
         "}",
         "$LinuxImageMissing = @()",
         "if (-not $QemuImgAvailable) { $LinuxImageMissing += 'hyper-v-qemu-img-unavailable' } elseif (-not $QemuImgTrusted) { $LinuxImageMissing += 'hyper-v-qemu-img-untrusted' }",
+        // A new Linux guest gets its first address there. Only what was really looked at counts as missing.
+        `if ($ManagementAccess) { try { if (@(Get-VMSwitch -ErrorAction Stop | Where-Object { [string]$_.Id -eq '${HYPER_V_DEFAULT_SWITCH_ID}' -or [string]$_.Name -ceq '${HYPER_V_DEFAULT_SWITCH_NAME}' }).Count -eq 0) { $LinuxImageMissing += 'hyper-v-bootstrap-dhcp-switch-unavailable' } } catch { } }`,
         "$RebootPending = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')",
         "$Missing = @()",
         "if (-not $ModuleAvailable) { $Missing += 'hyper-v-powershell-module' }",

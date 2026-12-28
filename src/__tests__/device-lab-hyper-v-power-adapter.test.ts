@@ -93,7 +93,7 @@ describe("Device Lab typed Hyper-V power", () => {
         expect(off.requests.map((request) => request.operation)).toEqual(["Get-VM", "Get-VM"]);
     });
 
-    it("reboots Running with one Restart-VM, starts Off only when allowed, and refuses other states", async () => {
+    it("reboots Running by force with one Restart-VM, starts Off only when allowed, and refuses other states", async () => {
         const running = harness("Running");
         expect((await executeDeviceLabHyperVPower({ ...running.options, operation: "reboot", force: true })).ok).toBe(true);
         expect(running.requests.map((request) => request.operation)).toEqual(["Get-VM", "Restart-VM", "Get-VM"]);
@@ -109,6 +109,20 @@ describe("Device Lab typed Hyper-V power", () => {
         const paused = harness("Paused");
         expect(await executeDeviceLabHyperVPower({ ...paused.options, operation: "reboot", startIfStopped: true }))
             .toEqual({ ok: false, code: "hyper-v-reboot-invalid-state" });
+    });
+
+    it("shuts the guest down and starts it again without force, and never resets it by itself", async () => {
+        const running = harness("Running");
+        expect((await executeDeviceLabHyperVPower({ ...running.options, operation: "reboot" })).ok).toBe(true);
+        expect(running.requests.map((request) => request.operation)).toEqual(["Get-VM", "Stop-VM", "Start-VM", "Get-VM"]);
+        expect(running.requests[1]).toEqual(expect.objectContaining({ mode: "shutdown" }));
+        const silent = harness("Running", "Running", { failOperation: "Stop-VM" });
+        expect(await executeDeviceLabHyperVPower({ ...silent.options, operation: "reboot" }))
+            .toEqual({ ok: false, code: "hyper-v-reboot-shutdown-failed" });
+        expect(silent.requests.map((request) => request.operation)).toEqual(["Get-VM", "Stop-VM"]);
+        const stays = harness("Running", "Off", { failOperation: "Start-VM" });
+        expect(await executeDeviceLabHyperVPower({ ...stays.options, operation: "reboot" }))
+            .toEqual({ ok: false, code: "hyper-v-reboot-start-failed" });
     });
 
     it("fails closed on wrong identity before mutation and on changed identity after mutation", async () => {
