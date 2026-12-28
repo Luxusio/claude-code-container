@@ -13,7 +13,7 @@ import { Compare } from "./compare";
 import { Detail } from "./detail";
 import { Drag } from "./drag";
 import { PluginActions } from "./plugin-actions";
-import { Folder, maybeDone, type Step } from "./folder";
+import { Folder, isCancelled, maybeDone, type Step } from "./folder";
 import type { Git, Tab } from "./git";
 import { History } from "./history";
 import { createMenu } from "./menu";
@@ -195,7 +195,10 @@ class GitPanel implements Panel, Git {
         this.history.graph.redraw();
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
-    failed(error: unknown) { this.message.fail(error); }
+    failed(error: unknown) {
+        // The user wanted it to end.
+        if (isCancelled(error)) this.message.say(error.original); else this.message.fail(error);
+    }
     private readonly start = {label:"변경 기록 시작",run:() => this.begin()};
     /** A repository inside of another one hides the outer one from every command in this folder, also from those of the agents. */
     private async apart() {
@@ -259,7 +262,7 @@ class GitPanel implements Panel, Git {
         } catch (error) {
             // The user wanted it to end.
             const cancelled = "가져오기를 취소했습니다.";
-            if (here() && error instanceof RequestError && error.code === "cancelled") this.message.say(more(cancelled) ?? cancelled);
+            if (here() && isCancelled(error)) this.message.say(more(cancelled) ?? cancelled);
             else this.message.fail(error,{why:why(error)});
             return false;
         } finally { await this.folder.poll(); }
@@ -271,7 +274,12 @@ class GitPanel implements Panel, Git {
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
-            preview:(request,signal) => app.request<Preview>("gitPreview",{project,checkout,request},signal),
+            preview:(request,signal) => {
+                const requestId = signal && crypto.randomUUID();
+                // Else Git would still wait for the remote, perhaps with a question to sign in.
+                signal?.addEventListener("abort",() => void app.request("gitCancel",{project,requestId}).catch(() => undefined),{once:true});
+                return app.request<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {})},signal);
+            },
             run:async (request,seen) => {
                 // The folder that was looked at is not connected any more, and the panel went on to another one.
                 if (folder.checkout !== checkout) throw new RequestError("changed","확인한 폴더가 더 이상 연결되어 있지 않습니다. 저장소를 다시 선택하세요.");
