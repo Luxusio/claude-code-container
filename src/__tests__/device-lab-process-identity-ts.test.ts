@@ -125,15 +125,16 @@ describe("broker device runtime process identity", () => {
 
     it("uses the acquired Windows process handle as the canonical start-token source", () => {
         const script = windowsProcessIdentityScriptForTest(321);
-        expect(script).toMatch(/^\[Console\]::OutputEncoding = \[Text.UTF8Encoding\]::new\(\$false\); /);
+        expect(script).toMatch(/^\$env:PSModulePath = \[Environment\]::SystemDirectory \+ '\\WindowsPowerShell\\v1\.0\\Modules'; \[Console\]::OutputEncoding = \[Text.UTF8Encoding\]::new\(\$false\); /);
         expect(script).toContain("$H = Get-Process -Id 321");
         expect(script).toContain("$S = try { $H.StartTime.ToUniversalTime().ToString('o') } catch { $null }; $R = @{ startToken = $S;");
         expect(script).toContain("commandLine = [string]$P.CommandLine");
         expect(script).not.toContain("startToken = $P.CreationDate");
     });
 
-    it.runIf(process.platform === "win32")("takes a service that now has the number of a recorded process for another one", async () => {
-        const service = Number(childProcess.execFileSync("powershell.exe", ["-NoProfile", "-Command", "@(Get-CimInstance Win32_Process -Filter \"Name='svchost.exe'\" | Where-Object { -not $_.CommandLine })[0].ProcessId"], { encoding: "utf8", windowsHide: true }));
+    it.runIf(process.platform === "win32")("takes a program of the system that now has the number of a recorded process for another one", async () => {
+        // An administrator sees the command line of most services, but nobody sees that of csrss.
+        const service = Number(childProcess.execFileSync("powershell.exe", ["-NoProfile", "-Command", "@(Get-CimInstance Win32_Process -Filter \"Name='svchost.exe' or Name='csrss.exe'\" | Where-Object { -not $_.CommandLine })[0].ProcessId"], { encoding: "utf8", windowsHide: true }));
         expect(service).toBeGreaterThan(0);
         const listed = readDeviceRuntimeProcessIdentity(service)!, record = { pid: service, startToken: "windows:2026-01-01T00:00:00.0000000Z", commandHash: "0".repeat(64) };
         expect(inspectDeviceRuntimeProcessIdentity(record, service).status).toBe("mismatch");

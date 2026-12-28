@@ -1,6 +1,8 @@
 import ts from "typescript";
-import { it } from "vitest";
-import { hold, nodes, sources, type Found } from "./guard.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { hold, nodes, repository, sources, type Found } from "./guard.js";
 
 const home = new Set([
     "packages/device-lab/providers/state/process-identity.mjs",
@@ -39,4 +41,13 @@ it("asks one place whether a process still runs", () => {
         files,
         *find(tree) { yield* liveness(tree); yield* comparedTokens(tree); yield* abandonedLocks(tree); },
     });
+});
+
+it("lets PowerShell read only the modules of the system before it looks at a process", () => {
+    // The others are not asked while something waits: the window of Windows Sandbox, the installer and measurements.
+    const others = /windows-sandbox\.mjs$|^desktop\/|^scripts\/durability\//;
+    const asking = [...home, ...files].filter(file => !others.test(file) && !/__tests__|\.test\./.test(file)
+        && /Get-CimInstance Win32_Process|Get-Process -Id \$\{/.test(readFileSync(join(repository, file), "utf8")));
+    expect(asking.length).toBeGreaterThan(5);
+    expect(asking.filter(file => !/windowsSystemModulesOnly|\$env:PSModulePath = /.test(readFileSync(join(repository, file), "utf8")))).toEqual([]);
 });

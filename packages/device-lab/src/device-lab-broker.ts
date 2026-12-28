@@ -104,7 +104,7 @@ import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceL
 import { isBrokerServeCommand } from "../providers/domain/broker-command.mjs";
 import { macosTartSizeArguments } from "../providers/domain/macos-vm-size.mjs";
 import { isAndroidWifiSerial } from "../providers/domain/android-wireless.mjs";
-import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts, processAnswerMs } from "../providers/domain/process-identity.mjs";
+import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts, processAnswerMs, windowsSystemModulesOnly } from "../providers/domain/process-identity.mjs";
 import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, deviceRuntimeStartTokenAgrees, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
 import { copyFileAtomically, withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, canonicalWindowsSystemExecutablePath, canonicalWindowsSystemExecutablePathAsync, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken, terminateWindowsProcessByStartTokenAsync, windowsHandleBoundTerminationScript, windowsStartTokenExpression } from "./windows-system-powershell.js";
@@ -4929,7 +4929,7 @@ async function androidAvdProcessState(avdName: string, normalized: NormalizedBro
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { [string]$_.CommandLine }",
+                windowsSystemModulesOnly + "; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { [string]$_.CommandLine }",
             ],
         }
         : {
@@ -6131,6 +6131,7 @@ export async function terminateBrokerSpawnedProcessTreeAsync(
 
 function windowsBrokerPortProcessProbeScript(pid: number): string {
     return [
+        windowsSystemModulesOnly,
         "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)",
         `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"`,
         `$h = Get-Process -Id ${pid} -ErrorAction SilentlyContinue`,
@@ -8471,7 +8472,7 @@ function processIdentity(pid, remainingMs) {
 }
 
 function windowsProcessIdentityArgs(pid) {
-    const script = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = " + pid + "' -ErrorAction SilentlyContinue; $H = Get-Process -Id " + pid + " -ErrorAction SilentlyContinue; if ($P -and $H) { [pscustomobject]@{ startToken = ${windowsStartTokenExpression("$H")}; commandLine = [string]$P.CommandLine } | ConvertTo-Json -Compress }";
+    const script = ${JSON.stringify(`${windowsSystemModulesOnly}; `)} + "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = " + pid + "' -ErrorAction SilentlyContinue; $H = Get-Process -Id " + pid + " -ErrorAction SilentlyContinue; if ($P -and $H) { [pscustomobject]@{ startToken = ${windowsStartTokenExpression("$H")}; commandLine = [string]$P.CommandLine } | ConvertTo-Json -Compress }";
     return ["-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-Command", script];
 }
 

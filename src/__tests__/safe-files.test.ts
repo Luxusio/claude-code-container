@@ -153,8 +153,9 @@ it.skipIf(windows).each(ways)("neither reads nor writes elsewhere while a progra
     const before = process.cwd();
     try {
         as(way);
-        const got: Record<string,Set<string>> = {}, end = Date.now() + 2500;
-        for (let n = 0; Date.now() < end; n++) {
+        const got: Record<string,Set<string>> = {}, start = Date.now(), seen = () => Object.values(got).every(words => words.size);
+        // On a busy computer it takes longer until each one has met the folder once.
+        for (let n = 0; Date.now() < start + 2500 || !seen() && Date.now() < start + 15_000; n++) {
             for (const name of ["readBelow","readFileNow","readFile"] as const) {
                 try { (got[name] ??= new Set()).add(String(await readers[name]("swapped/file"))); } catch { /* it is away right now */ }
             }

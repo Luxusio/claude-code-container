@@ -114,7 +114,7 @@ describe("pictures", () => {
         put(join(folder,"a.png"),png); put(join(outside,"b.png"),png); link(outside,join(folder,"linked"));
         expect(taskImages.copy(project,[{root:folder}],"a.png")).toMatch(/\.png$/);
         expect(() => taskImages.copy(project,[{root:folder}],"linked/b.png")).toThrow("no such file");
-        truncateSync(put(join(folder,"huge.png"),png),2 ** 40);
+        truncateSync(put(join(folder,"huge.png"),png),windows ? 2 ** 31 : 2 ** 40); // Windows sets the space aside at once
         expect(() => taskImages.copy(project,[{root:folder}],"huge.png")).toThrow("at most");
         if (windows) return;
         pipe(join(folder,"pipe.png"));

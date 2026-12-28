@@ -18,7 +18,7 @@ import { createSessions, type SessionPorts, type StartSession } from "../server/
 import { nativeProjects } from "../project/composition/native.js";
 import { Hold } from "../terminal/application/hold.js";
 import { client } from "./helpers/repository-client.js";
-import { at, calls, git, gitScript, id, photograph, real as realGit, refusal, repository, until, useRepositoryHome } from "./helpers/repository-home.js";
+import { at, calls, git, id, photograph, real as realGit, refusal, repository, until, useRepositoryHome } from "./helpers/repository-home.js";
 
 useRepositoryHome();
 
@@ -80,7 +80,7 @@ function gitPanel({projects,events}: ReturnType<typeof client>, sessions: object
     return {look,run,remove:async (path: string) => run(await look(path))};
 }
 /** Replaces the Git process of a removal. `$last` is the folder. */
-const breaking = (script: string) => writeFileSync(gitScript(),`#!/bin/sh\nfor last; do :; done\ncase " $* " in *" worktree remove "*) ${script};; esac\nexec "${realGit}" "$@"\n`);
+const breaking = (script: string) => writeFileSync(at("bin/git"),`#!/bin/sh\nfor last; do :; done\ncase " $* " in *" worktree remove "*) ${script};; esac\nexec "${realGit}" "$@"\n`);
 /** Lets Git begin a removal and go on only when the returned function is called, however long the checks between take. */
 function heldRemoval() {
     // It also ends with the home of a test that failed.
