@@ -347,6 +347,10 @@ it.skipIf(process.platform === "win32")("keeps who may enter a copied folder", a
     expect((await remove(folder,"feature")).errors).toEqual([]);
 });
 
+it("has nothing to say against deleting a workspace that is not there", async () => {
+    expect(await workInWorkspace(repository("work"),at("work--feature"),() => [])).toEqual([]);
+});
+
 it("deletes the workspace of another branch only by the name of that branch", async () => {
     const folder = repository("work"), {path} = await open(folder,"feature-a");
     expect(getWorkspacePath(folder,"feature/a")).toBe(path);

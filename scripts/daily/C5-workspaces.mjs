@@ -68,11 +68,13 @@ await task("C5","작업 공간",async t => {
         assert.equal(t.git(project,"log","-1","--format=%s","새-메뉴"),"적어 둔 것");
         asBefore();
     });
+    // PowerShell takes a bare @side for a variable.
+    const side = t.windows ? '"@side"' : "@side", all = t.windows ? '"@"' : "@";
     const terminal = t.terminal(project), there = join(t.home,"가게 shop--side");
     // Without Docker the workspace is made all the same, and the command says what is missing.
     const engine = (await terminal.run("docker image inspect -f ok ccc")).code === 0;
     await t.step("ccc @branch makes a workspace" + (engine ? " and works in it" : ", and says what it needs to work in it"),async () => {
-        const made = await terminal.run(engine ? "ccc @side touch made-inside" : "ccc @side",180000);
+        const made = await terminal.run("ccc " + side + (engine ? " touch made-inside" : ""),180000);
         assert.equal(t.git(there,"branch","--show-current"),"side");
         if (engine) assert.equal(existsSync(join(there,"made-inside")),true,made.text);
         else {
@@ -82,13 +84,13 @@ await task("C5","작업 공간",async t => {
             writeFileSync(join(there,"made-inside"),"");
         }
         asBefore();
-        assert.match((await terminal.run("ccc @")).text,/@side/);
+        assert.match((await terminal.run("ccc " + all)).text,/@side/);
     });
     await t.step("ccc @branch rm keeps work, and ccc @branch rm -f deletes the workspace alone",async () => {
-        const refused = await terminal.run("ccc @side rm");
+        const refused = await terminal.run("ccc " + side + " rm");
         assert.match(refused.text,/not committed\. Commit them first, or use -f/);
         assert.equal(existsSync(join(there,"made-inside")),true);
-        const removed = await terminal.run("ccc @side rm -f");
+        const removed = await terminal.run("ccc " + side + " rm -f");
         assert.match(removed.text,/Workspace removed/);
         assert.equal(existsSync(there),false);
         assert.match(t.git(project,"branch","--list","side"),/side/);

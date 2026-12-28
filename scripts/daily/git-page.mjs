@@ -18,7 +18,8 @@ export async function gitOf(page, name) {
             await git.done();
             // While another change runs, the page asks to wait.
             await git.rest();
-            await git.row(branch).dblclick();
+            // The list may still show it as the one in use, and then a double click does nothing.
+            await git.row(branch).filter({hasNotText:"●"}).dblclick();
             if (dirty) await git.press("전환").click();
         },
         /** The files that are not committed, beside the history. */
