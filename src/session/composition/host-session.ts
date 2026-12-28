@@ -11,6 +11,7 @@ import { createSessionAcquisition } from "../application/session-acquisition.js"
 import { createSessionPublicationCoordinator } from "../application/session-publication-coordinator.js";
 import type { SessionAcquisitionPorts, SessionAcquisitionRequest, SessionAcquisitionResult } from "../ports/session-acquisition.js";
 import { getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
+import { namedContainerWait } from "../../runtime/domain/container-change-wait.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
 import type { SessionOwnershipHandle, SessionOwnershipReceipt } from "../ports/session-ownership.js";
 import { createNativeSessionClaimObservationStore } from "../adapters/session-claim-observation.js";
@@ -33,33 +34,41 @@ function projectFamilyLifecycleLock(projectId: string): string {
     return join(locksDir(), `${projectId}.project-family-lifecycle.guard`);
 }
 
+function waitedFor<T>(lock: string, work: (lock: string) => T): T {
+    try { return work(lock); } catch (error) { throw namedContainerWait(error, lock); }
+}
+
+async function waitedForAsync<T>(lock: string, work: (lock: string) => Promise<T>): Promise<T> {
+    try { return await work(lock); } catch (error) { throw namedContainerWait(error, lock); }
+}
+
 function ensureLocksDirectory(): void {
     ensureNativeSessionClaimsDirectory();
 }
 
 export function withContainerLifecycleLock<T>(containerPrefix: string, operation: () => T): T {
     ensureLocksDirectory();
-    return withSharedMutationLock(containerLifecycleLock(containerPrefix), operation, { waitMs: 180_000 });
+    return waitedFor(containerLifecycleLock(containerPrefix), lock => withSharedMutationLock(lock, operation, { waitMs: 180_000 }));
 }
 
 export function withProjectFamilyLifecycleLock<T>(projectId: string, operation: () => T): T {
     ensureLocksDirectory();
-    return withSharedMutationLock(projectFamilyLifecycleLock(projectId), operation, { waitMs: 180_000 });
+    return waitedFor(projectFamilyLifecycleLock(projectId), lock => withSharedMutationLock(lock, operation, { waitMs: 180_000 }));
 }
 
 export async function withProjectFamilyLifecycleLockAsync<T>(projectId: string, operation: () => Promise<T> | T): Promise<T> {
     ensureLocksDirectory();
-    return withSharedMutationLockAsync(projectFamilyLifecycleLock(projectId), operation, { waitMs: 180_000 });
+    return waitedForAsync(projectFamilyLifecycleLock(projectId), lock => withSharedMutationLockAsync(lock, operation, { waitMs: 180_000 }));
 }
 
 export async function withContainerLifecycleLockAsync<T>(containerPrefix: string, operation: () => Promise<T> | T, waitMs = 180_000): Promise<T> {
     ensureLocksDirectory();
-    return withSharedMutationLockAsync(containerLifecycleLock(containerPrefix), operation, { waitMs });
+    return waitedForAsync(containerLifecycleLock(containerPrefix), lock => withSharedMutationLockAsync(lock, operation, { waitMs }));
 }
 
 export async function withContainerSetupLockAsync<T>(containerPrefix: string, operation: () => Promise<T> | T): Promise<T> {
     ensureLocksDirectory();
-    return withSharedMutationLockAsync(containerSetupLock(containerPrefix), operation, { waitMs: 900_000 });
+    return waitedForAsync(containerSetupLock(containerPrefix), lock => withSharedMutationLockAsync(lock, operation, { waitMs: 900_000 }));
 }
 
 const sessionClaims = createNativeSessionClaims((prefix, operation) =>

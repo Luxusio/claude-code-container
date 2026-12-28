@@ -24,6 +24,7 @@ import { homedir } from "os";
 import { basename, dirname, join, posix, resolve } from "path";
 import { fileURLToPath } from "url";
 import { MANAGED_CONTAINER_NAME_PATTERN, labStateVolumeName } from "./container/domain/managed-names.js";
+import { keepEarlierAgentPath, pointSshAgentLink } from "./container/adapters/ssh-agent-link.js";
 import { ContainerSilentError } from "./container/domain/container-silent.js";
 import { createContainerSessionHandoff } from "./container/application/container-session-handoff.js";
 import { createContainerLaunchArguments } from "./container/application/container-launch-arguments.js";
@@ -1665,6 +1666,8 @@ interface ProjectContainerStartOptions extends Partial<Omit<ContainerStartOption
         presence?: RequiredContainerMount["presence"];
     }>;
 }
+/** The agent of the person, as Docker Desktop offers it to containers on a Mac. */
+const DESKTOP_AGENT = "/run/host-services/ssh-auth.sock";
 type ProjectContainerStartup = (projectPath: string, ensureDirs: () => void, options?: ProjectContainerStartOptions) => string;
 
 function startProjectContainerLocked(
@@ -1736,13 +1739,17 @@ function startProjectContainerLocked(
     let sshAgentSocket: string | null = null;
     if (process.platform === "darwin") {
         if (runtimeInfo.runtime === "docker" && runtimeInfo.dockerDesktop) {
-            sshAgentSocket = "/run/host-services/ssh-auth.sock";
+            sshAgentSocket = DESKTOP_AGENT;
         }
     } else if (process.platform !== "win32") {
         // The agent of Windows listens at a named pipe, which no container can open.
         const hostSock = process.env.SSH_AUTH_SOCK;
         if (hostSock && existsSync(hostSock)) sshAgentSocket = hostSock;
     }
+    // Only an engine that sees the files of this computer follows a link on it.
+    const agentLink = process.platform === "linux" && !runtimeInfo.dockerDesktop && !isContainerHostRemote()
+        && process.env.container !== CONTAINER_ENV_VALUE;
+    if (agentLink) sshAgentSocket = pointSshAgentLink(containerName, sshAgentSocket);
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed(fullPath);
@@ -1832,7 +1839,8 @@ function startProjectContainerLocked(
                 containerPath: "/tmp/ssh-agent.sock",
                 readonly: false,
                 type: "bind" as const,
-                presence: "additive" as const,
+                // An agent is no reason to make a container anew.
+                presence: "optional" as const,
                 perLogin: process.platform !== "darwin",
                 sourceProof: { kind: "path" as const, canonical: false },
             }]
@@ -1915,6 +1923,16 @@ function startProjectContainerLocked(
         ? previousContainer.Mounts.map(mount => mount?.Destination) : []);
     if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
         throw new ContainerSocketAccessError(fullPath, cli, profile);
+    }
+    // Nor is the other agent path that a container was made with, as long as it can start with it.
+    const agentIndex = verificationMounts.findIndex(mount => mount.containerPath === "/tmp/ssh-agent.sock");
+    const agentPath = (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
+        ?.find(mount => mount?.Destination === "/tmp/ssh-agent.sock")?.Source;
+    if (typeof agentPath === "string" && agentPath !== verificationMounts[agentIndex].hostPath
+        && (process.platform === "darwin" ? agentPath === DESKTOP_AGENT
+            : agentLink && ((previousContainer?.State as { Running?: boolean } | undefined)?.Running || keepEarlierAgentPath(agentPath, sshAgentSocket!)))) {
+        verificationMounts[agentIndex] = { hostPath: agentPath, containerPath: "/tmp/ssh-agent.sock", readonly: false, type: "bind",
+            presence: "optional", perLogin: true, sourceProof: { kind: "path", canonical: false } };
     }
     if (previousDestinations.has(CLIPBOARD_FILES_CONTAINER_DIR)) {
         verificationMounts.push(filesystemBind(clipboardFilesDir(), CLIPBOARD_FILES_CONTAINER_DIR, false, "core"));

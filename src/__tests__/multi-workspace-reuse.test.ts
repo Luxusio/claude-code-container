@@ -156,7 +156,7 @@ describe.skipIf(process.platform === "win32")("multi workspace registry discover
         const source = multiSource();
         const branch = "feature/reuse";
         const workspace = getWorkspacePath(source, branch);
-        const created = cli(source, ["runtime", `@${branch}`]);
+        const created = cli(source, [`@${branch}`, "true"]);
         expect(created.output).toContain(`Workspace created: ${workspace}`);
         expect(created.status, created.output).toBe(1); // intentional runtime-discovery fence
         expect(created.output).toContain("No container runtime found");

@@ -1,3 +1,4 @@
+import { namedContainerWait } from "../domain/container-change-wait.js";
 import { createHash, randomBytes } from "crypto";
 import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync } from "fs";
 import type { BigIntStats } from "fs";
@@ -253,23 +254,29 @@ function enter(home: string | RuntimeBindHomePreparation, callback: (guard: Runt
 
 export function withRuntimeBindGuard<T>(home: string | RuntimeBindHomePreparation, operation: (guard: RuntimeBindGuard) => T, options: { waitMs?: number } = {}): T {
     const entry = enter(home, operation);
-    return withSharedMutationLock(join(entry.root.path, "codex-state.lock"), () => {
-        const current = entry.run();
-        try {
-            const result = current.result as T;
-            if (result !== null && (typeof result === "object" || typeof result === "function") && "then" in result) return refuse();
-            return result;
-        } finally { current.state.active = false; }
-    }, { waitMs: options.waitMs ?? 600_000 });
+    const lock = join(entry.root.path, "codex-state.lock");
+    try {
+        return withSharedMutationLock(lock, () => {
+            const current = entry.run();
+            try {
+                const result = current.result as T;
+                if (result !== null && (typeof result === "object" || typeof result === "function") && "then" in result) return refuse();
+                return result;
+            } finally { current.state.active = false; }
+        }, { waitMs: options.waitMs ?? 600_000 });
+    } catch (error) { throw namedContainerWait(error, lock); }
 }
 
 export async function withRuntimeBindGuardAsync<T>(home: string | RuntimeBindHomePreparation, operation: (guard: RuntimeBindGuard) => Promise<T> | T, options: { waitMs?: number } = {}): Promise<T> {
     const entry = enter(home, operation);
-    return withSharedMutationLockAsync(join(entry.root.path, "codex-state.lock"), async () => {
-        const current = entry.run();
-        try { return await current.result as T; }
-        finally { current.state.active = false; }
-    }, { waitMs: options.waitMs ?? 600_000 });
+    const lock = join(entry.root.path, "codex-state.lock");
+    try {
+        return await withSharedMutationLockAsync(lock, async () => {
+            const current = entry.run();
+            try { return await current.result as T; }
+            finally { current.state.active = false; }
+        }, { waitMs: options.waitMs ?? 600_000 });
+    } catch (error) { throw namedContainerWait(error, lock); }
 }
 
 export function readRuntimeBindAuthority(guard: RuntimeBindGuard): RuntimeBindAuthoritySnapshot {

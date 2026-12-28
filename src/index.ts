@@ -868,6 +868,10 @@ function migrateHostHomeLayout(preparation?: RuntimeBindHomePreparation): void {
             hasContainerMounts: () => hasLegacyHomeLayoutContainerMounts(guard),
         }), { waitMs: 10_000 });
     } catch (error) {
+        if ((error as { code?: string }).code === "shared-mutation-lock-timeout") {
+            console.error("ccc: Another ccc is creating or changing a container, so the older folders in ~/.ccc were not moved this time. They keep working.");
+            return;
+        }
         console.error(`ccc: ~/.ccc layout migration skipped (${(error as Error).message}); the old paths keep working.`);
     }
 }
