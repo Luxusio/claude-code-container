@@ -7,9 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     claimPhysicalLease,
     heartbeatPhysicalLease,
-    prunePhysicalLeases,
     readPhysicalLeases,
-    releaseOwnedPhysicalLeaseResidue,
     releasePhysicalLease,
     releasePhysicalLeaseWithMutation,
     startPhysicalLeaseHeartbeat,
@@ -129,39 +127,6 @@ describe("device-lab MCP direct physical lease store", () => {
         expect(readPhysicalLeases("android-device")).toEqual([]);
     });
 
-    it("releases exact current-owner residue when its authoritative lock is missing", () => {
-        const aggregateFile = aggregatePath("android-device");
-        const lease = {
-            backend: "android-device",
-            hardwareId: "USB-ORPHAN",
-            ownerId: ownerId(),
-            deviceId: "android-device-real-e2e-orphan",
-            claimId: "orphan-claim",
-            claimNonce: "orphan-nonce",
-            expiresAt: "2020-01-01T00:00:00.000Z",
-        };
-        mkdirSync(join(homedir(), ".ccc/devices/physical-leases"), { recursive: true });
-        writeFileSync(aggregateFile, JSON.stringify({ leases: [lease] }));
-
-        expect(releaseOwnedPhysicalLeaseResidue("android-device", lease, { requireExpired: true })).toEqual(expect.objectContaining({
-            ok: true,
-            authoritativeLockRemoved: false,
-        }));
-        expect(readPhysicalLeases("android-device")).toEqual([]);
-    });
-
-    it("refuses to recover a fresh current-owner lease", () => {
-        const claimed = claimPhysicalLease("android-device", "USB-ACTIVE", "android-device-real-e2e-active", {
-            claimNonce: "active-generation",
-        });
-        expect(releaseOwnedPhysicalLeaseResidue("android-device", claimed.lease, { requireExpired: true })).toEqual(expect.objectContaining({
-            ok: false,
-            error: "physical-lease-residue-active",
-        }));
-        expect(existsSync(lockPath("android-device", "USB-ACTIVE"))).toBe(true);
-        expect(readPhysicalLeases("android-device")).toHaveLength(1);
-    });
-
     it("does not synthesize a legacy aggregate while heartbeating a broker-owned lock", () => {
         const hardwareId = "USB-BROKER";
         const deviceId = "android-device-real-e2e-broker";
@@ -220,73 +185,6 @@ describe("device-lab MCP direct physical lease store", () => {
             claimNonce: brokerLease.claimNonce,
         })).toEqual(expect.objectContaining({ ok: true, heartbeat: true }));
         expect(readPhysicalLeases("android-device")).toEqual([staleAggregate]);
-    });
-
-    it("removes a fresh aggregate orphan only when its authoritative lock is absent", () => {
-        const aggregateFile = aggregatePath("android-device");
-        const lease = {
-            backend: "android-device",
-            hardwareId: "USB-FRESH-ORPHAN",
-            ownerId: ownerId(),
-            deviceId: "android-device-real-e2e-fresh-orphan",
-            claimId: "fresh-orphan-claim",
-            claimNonce: "fresh-orphan-generation",
-            expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        };
-        mkdirSync(join(homedir(), ".ccc/devices/physical-leases"), { recursive: true });
-        writeFileSync(aggregateFile, JSON.stringify({ leases: [lease] }));
-
-        expect(releaseOwnedPhysicalLeaseResidue("android-device", lease, { requireLockAbsent: true })).toEqual(expect.objectContaining({
-            ok: true,
-            authoritativeLockRemoved: false,
-        }));
-        expect(readPhysicalLeases("android-device")).toEqual([]);
-
-        const claimed = claimPhysicalLease("android-device", "USB-AUTHORITATIVE", "android-device-real-e2e-authoritative", {
-            claimNonce: "authoritative-generation",
-        });
-        expect(releaseOwnedPhysicalLeaseResidue("android-device", claimed.lease, { requireLockAbsent: true })).toEqual(expect.objectContaining({
-            ok: false,
-            error: "physical-lease-residue-authoritative-lock-present",
-        }));
-    });
-
-    it("fails closed when a residue aggregate conflicts with an authoritative lock", () => {
-        const claimed = claimPhysicalLease("android-device", "USB-CONFLICT", "current-device", {
-            claimNonce: "current-generation",
-        });
-        const aggregateFile = aggregatePath("android-device");
-        const stale = {
-            ...claimed.lease,
-            deviceId: "android-device-real-e2e-stale",
-            claimId: "stale-claim",
-            claimNonce: "stale-generation",
-        };
-        writeFileSync(aggregateFile, JSON.stringify({ leases: [stale] }));
-
-        expect(releaseOwnedPhysicalLeaseResidue("android-device", stale)).toEqual(expect.objectContaining({
-            ok: false,
-            error: "physical-lease-residue-lock-conflict",
-        }));
-        expect(JSON.parse(readFileSync(lockPath("android-device", "USB-CONFLICT"), "utf8"))).toEqual(claimed.lease);
-        expect(readPhysicalLeases("android-device")).toEqual([stale]);
-    });
-
-    it("does not treat a generation-bearing successor lock as legacy residue", () => {
-        const claimed = claimPhysicalLease("android-device", "USB-LEGACY", "android-device-real-e2e-legacy", {
-            claimNonce: "successor-generation",
-        });
-        const legacy = { ...claimed.lease };
-        delete legacy.claimId;
-        delete legacy.claimNonce;
-        writeFileSync(aggregatePath("android-device"), JSON.stringify({ leases: [legacy] }));
-
-        expect(releaseOwnedPhysicalLeaseResidue("android-device", legacy)).toEqual(expect.objectContaining({
-            ok: false,
-            error: "physical-lease-residue-lock-conflict",
-        }));
-        expect(JSON.parse(readFileSync(lockPath("android-device", "USB-LEGACY"), "utf8"))).toEqual(claimed.lease);
-        expect(readPhysicalLeases("android-device")).toEqual([legacy]);
     });
 
     it("fences same-owner attach operations and token-bound lease mutations", () => {
@@ -524,36 +422,6 @@ describe("device-lab MCP direct physical lease store", () => {
         expect(existsSync(lockPath("android-device", "USB-DETACH-ROLLBACK"))).toBe(true);
     });
 
-    it("preserves expired lease state when prune aggregate persistence fails", async () => {
-        const hardwareId = "USB-PRUNE-FAIL";
-        const aggregateFile = aggregatePath("android-device");
-        const expiredLease = {
-            backend: "android-device",
-            hardwareId,
-            ownerId: ownerId(),
-            deviceId: "android-prune-fail",
-            updatedAt: "2000-01-01T00:00:00.000Z",
-            ttlMs: 60000,
-            expiresAt: "2000-01-01T00:01:00.000Z",
-        };
-        mkdirSync(join(homedir(), ".ccc/devices/physical-leases/android-device/locks"), { recursive: true });
-        writeFileSync(aggregateFile, JSON.stringify({ leases: [expiredLease] }));
-        writeFileSync(lockPath("android-device", hardwareId), JSON.stringify(expiredLease));
-        const priorAggregate = readFileSync(aggregateFile, "utf8");
-        const priorLock = readFileSync(lockPath("android-device", hardwareId), "utf8");
-
-        await withInjectedAtomicWriteFailure(
-            (file) => file === aggregateFile,
-            (store) => {
-                expect(() => store.prunePhysicalLeases("android-device"))
-                    .toThrow("injected-physical-lease-write-failure");
-            },
-        );
-
-        expect(readFileSync(aggregateFile, "utf8")).toBe(priorAggregate);
-        expect(readFileSync(lockPath("android-device", hardwareId), "utf8")).toBe(priorLock);
-    });
-
     it("rolls back the aggregate when authoritative lock persistence fails", async () => {
         const hardwareId = "USB-LOCK-WRITE-FAIL";
         const aggregateFile = aggregatePath("android-device");
@@ -636,38 +504,6 @@ describe("device-lab MCP direct physical lease store", () => {
         }));
     });
 
-    it("keeps active foreign locks when pruning stale owner aggregate entries", () => {
-        const hardwareId = "RECOVERED-BY-FOREIGN";
-        const staleOwnerLease = {
-            backend: "ios-device",
-            hardwareId,
-            ownerId: ownerId(),
-            deviceId: "old-owner-device",
-            updatedAt: "2000-01-01T00:00:00.000Z",
-            ttlMs: 60000,
-            expiresAt: "2000-01-01T00:01:00.000Z",
-        };
-        const activeForeignLock = {
-            backend: "ios-device",
-            hardwareId,
-            ownerId: "foreign-owner",
-            deviceId: "foreign-active-device",
-            updatedAt: new Date().toISOString(),
-            ttlMs: 60000,
-            expiresAt: new Date(Date.now() + 60000).toISOString(),
-        };
-        mkdirSync(join(homedir(), ".ccc/devices/physical-leases/ios-device/locks"), { recursive: true });
-        writeFileSync(lockPath("ios-device", hardwareId), JSON.stringify(activeForeignLock));
-        writeFileSync(join(homedir(), ".ccc/devices/physical-leases/ios-device.json"), JSON.stringify({ leases: [staleOwnerLease] }));
-
-        expect(prunePhysicalLeases("ios-device")).toEqual([]);
-        expect(JSON.parse(readFileSync(lockPath("ios-device", hardwareId), "utf8"))).toEqual(expect.objectContaining({
-            ownerId: "foreign-owner",
-            deviceId: "foreign-active-device",
-        }));
-        expect(readPhysicalLeases("ios-device")).toEqual([]);
-    });
-
     it("can keep direct-provider attach leases alive with a managed heartbeat timer", () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date("2026-06-16T00:00:00.000Z"));
@@ -700,7 +536,7 @@ describe("device-lab MCP direct physical lease store", () => {
         expect(readdirSync(join(homedir(), ".ccc/devices/physical-leases")).filter((name) => name.includes("mutation.lock"))).toEqual([]);
     });
 
-    it("heartbeats reject foreign leases and renew an expired own one, and prune removes expired owner aggregate locks", () => {
+    it("heartbeats reject foreign leases and renew an expired own one", () => {
         const ownExpired = "OWN-EXPIRED";
         const foreign = "FOREIGN";
         mkdirSync(join(homedir(), ".ccc/devices/physical-leases/ios-device/locks"), { recursive: true });
@@ -733,13 +569,5 @@ describe("device-lab MCP direct physical lease store", () => {
             ok: true,
             lease: expect.objectContaining({ ownerId: ownerId(), deviceId: "ios-expired" }),
         }));
-
-        writeFileSync(lockPath("ios-device", ownExpired), JSON.stringify(expiredLease));
-        writeFileSync(join(homedir(), ".ccc/devices/physical-leases/ios-device.json"), JSON.stringify({ leases: [expiredLease] }));
-        expect(prunePhysicalLeases("ios-device")).toEqual([
-            expect.objectContaining({ hardwareId: ownExpired, expired: true }),
-        ]);
-        expect(existsSync(lockPath("ios-device", ownExpired))).toBe(false);
-        expect(readPhysicalLeases("ios-device")).toEqual([]);
     });
 });

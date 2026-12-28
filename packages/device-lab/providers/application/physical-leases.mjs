@@ -1,4 +1,4 @@
-import { normalizedPhysicalTtl,physicalLeaseTtl,physicalLeaseExpiry,physicalHeartbeatInterval,physicalHeartbeatKey,samePhysicalState,samePhysicalLeaseIdentity,replacePhysicalAggregate,removePhysicalAggregate } from '../domain/physical-leases.mjs';
+import { normalizedPhysicalTtl,physicalLeaseTtl,physicalLeaseExpiry,physicalHeartbeatInterval,physicalHeartbeatKey,samePhysicalState,samePhysicalLeaseIdentity,replacePhysicalAggregate } from '../domain/physical-leases.mjs';
 /** @typedef {import('../ports/physical-leases.mjs').PhysicalLease} Lease */
 /** @typedef {import('../ports/physical-leases.mjs').PhysicalLeaseOptions} Options */
 /** @typedef {import('../ports/physical-leases.mjs').PhysicalLeaseTransaction} Transaction */
@@ -8,8 +8,6 @@ export function createPhysicalLeases(ports) {
     const timers = new Map();
     /** @param {Lease} lease */
     function expired(lease) { return physicalLeaseExpiry(lease) <= ports.now(); }
-    /** @param {Lease} lease */
-    function expiry(lease) { return typeof lease.expiresAt === 'string' && !Number.isNaN(Date.parse(lease.expiresAt)) ? lease.expiresAt : ports.iso(physicalLeaseExpiry(lease)); }
     /** @param {Lease} lease @param {number} [ttlMs] @param {string} [now] */
     function refreshed(lease,ttlMs = physicalLeaseTtl(lease),now = ports.timestamp()) {
         return {...lease,ttlMs,heartbeatAt:now,updatedAt:now,expiresAt:ports.iso(Date.parse(now)+ttlMs)};
@@ -40,26 +38,6 @@ export function createPhysicalLeases(ports) {
     }
     /** @param {string} backend */
     function read(backend) { return ports.read(backend); }
-    /** @param {string} backend */
-    function prune(backend) {
-        const owner = ports.owner(), leases = read(backend);
-        /** @type {Array<Lease & {expired:true,expiresAt:string}>} */
-        const pruned = [];
-        if (leases.length > 0) ports.ensure(backend);
-        for (const lease of leases) {
-            if (lease.ownerId !== owner || !expired(lease)) continue;
-            transaction(backend,lease.hardwareId,state => {
-                const current = state.lease;
-                if (current?.ownerId === owner && expired(current)) {
-                    commit(state,null,replacePhysicalAggregate(state.leases,lease.hardwareId,null));
-                    pruned.push({...current,expired:true,expiresAt:expiry(current)});
-                } else if (!current) commit(state,current,replacePhysicalAggregate(state.leases,lease.hardwareId,null));
-                else if (current.ownerId !== owner) commit(state,current,removePhysicalAggregate(state.leases,owner,lease.hardwareId,lease.deviceId));
-                else commit(state,current,replacePhysicalAggregate(state.leases,lease.hardwareId,current));
-            });
-        }
-        return pruned;
-    }
     /** @param {string} backend @param {string} hardwareId @param {string|null|undefined} deviceId @param {Options} [options]
      * @returns {import('../ports/physical-leases.mjs').PhysicalLeaseResult} */
     function claim(backend,hardwareId,deviceId,options = {}) {
@@ -140,26 +118,6 @@ export function createPhysicalLeases(ports) {
         if (released) stopHeartbeat(backend,hardwareId,deviceId);
         return released;
     }
-    /** @param {string} backend @param {Partial<Lease>|null|undefined} expected @param {Options} [options]
-     * @returns {import('../ports/physical-leases.mjs').PhysicalLeaseResidueResult} */
-    function releaseResidue(backend,expected,options = {}) {
-        const owner = ports.owner(), hardwareId = expected?.hardwareId, deviceId = expected?.deviceId;
-        if (!expected || typeof hardwareId !== 'string' || !hardwareId || typeof deviceId !== 'string' || !deviceId) return {ok:false,error:'physical-lease-residue-identity-required'};
-        /** @param {Lease} lease */
-        const matchesExpected = lease => lease.ownerId === owner && lease.hardwareId === hardwareId && lease.deviceId === deviceId && lease.claimId === expected.claimId && lease.claimNonce === expected.claimNonce;
-        const released = transaction(backend,hardwareId,/** @returns {import('../ports/physical-leases.mjs').PhysicalLeaseResidueResult} */ state => {
-            const hardware = state.leases.filter(candidate => candidate.hardwareId === hardwareId), matches = state.leases.filter(matchesExpected);
-            if (matches.length === 0) return {ok:false,error:'physical-lease-residue-not-found'};
-            if (matches.length !== 1 || hardware.length !== 1) return {ok:false,error:'physical-lease-residue-ambiguous'};
-            if (options.requireLockAbsent === true && state.lease) return {ok:false,error:'physical-lease-residue-authoritative-lock-present',lease:state.lease};
-            if (options.requireExpired === true && !expired(matches[0])) return {ok:false,error:'physical-lease-residue-active',lease:matches[0]};
-            if (state.lease && !matchesExpected(state.lease)) return {ok:false,error:'physical-lease-residue-lock-conflict',lease:state.lease};
-            commit(state,null,state.leases.filter(candidate => candidate !== matches[0]));
-            return {ok:true,lease:matches[0],authoritativeLockRemoved:Boolean(state.lease)};
-        });
-        if (released.ok) stopHeartbeat(backend,hardwareId,deviceId);
-        return released;
-    }
     /** @template {import('../ports/physical-leases.mjs').PhysicalLeaseMutation} Mutation
      * @param {string} backend @param {string} hardwareId @param {string|null|undefined} deviceId @param {Options} options
      * @param {(lease:Lease)=>Mutation|null|undefined} mutation
@@ -188,5 +146,5 @@ export function createPhysicalLeases(ports) {
         if (released.ok) stopHeartbeat(backend,hardwareId,deviceId);
         return released;
     }
-    return {read,prune,claim,heartbeat,startHeartbeat,stopHeartbeat,release,releaseResidue,releaseWithMutation};
+    return {read,claim,heartbeat,startHeartbeat,stopHeartbeat,release,releaseWithMutation};
 }
