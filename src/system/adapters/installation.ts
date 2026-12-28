@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { windowsPathEntries } from "@ccc/device-lab/program-search.js";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { Installation, Readiness } from "../domain/update.js";
@@ -23,7 +24,7 @@ export function installation(entry: string): Installation | undefined {
 
 /** The Node.js that runs this server, by a path that survives its next update if PATH has one. */
 export function nodeProgram(path = process.env.PATH ?? "", current = process.execPath) {
-    const found = path.split(delimiter).filter(isAbsolute).map(folder => join(folder,process.platform === "win32" ? "node.exe" : "node")).filter(existsSync);
+    const found = (process.platform === "win32" ? windowsPathEntries(path) : path.split(delimiter)).filter(isAbsolute).map(folder => join(folder,process.platform === "win32" ? "node.exe" : "node")).filter(existsSync);
     const real = existsSync(current) ? realpathSync(current) : undefined;
     return found.find(file => !real || realpathSync(file) === real) ?? current;
 }

@@ -349,6 +349,7 @@ export function releaseWindowsSandboxLockForOwner(ownerId: string, backend: Back
     });
 }
 
+/** One that still runs ends with its device. On Windows it can be a tree of programs, which only the broker ends as a whole. */
 function brokerOwnedAppiumCleanupBlock(device: DeviceRecord): string | null {
     const appium = device.appium;
     if (!appium || typeof appium !== "object" || Array.isArray(appium)) return null;
@@ -359,7 +360,8 @@ function brokerOwnedAppiumCleanupBlock(device: DeviceRecord): string | null {
         || typeof metadata.runtimeId !== "string") return null;
     const observation = inspectDeviceRuntimeProcessIdentity(metadata.processIdentity, metadata.serverPid);
     if (recordedDeviceRuntimeProcessEnded(metadata.processIdentity, observation)) return null;
-    return observation.status === "match" ? "appium-runtime-active" : "appium-runtime-identity-unavailable";
+    if (observation.status !== "match") return "appium-runtime-identity-unavailable";
+    return process.platform === "win32" ? "appium-runtime-active" : null;
 }
 
 

@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, extname, join, normalize } from "node:path";
+import { dirname, extname, join, normalize } from "node:path";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
-import { behind, inFolders, namesOf } from "../../server/adapters/program.js";
+import { behind, inFolders, inPath as filesInPath, namesOf } from "../../server/adapters/program.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { createFinder, type Ports } from "../application/finder.js";
 import { officialFolder } from "./official.js";
@@ -32,7 +32,7 @@ function output({file,args}: Program, more: string[], folder: string, patience: 
         child.stdin?.end();
     });
 }
-const inPath = (command: string, env: Record<string,string>) => inFolders(command,env,windows,(env.PATH ?? "").split(windows ? ";" : delimiter));
+const inPath = (command: string, env: Record<string,string>) => filesInPath(command,env,windows);
 
 /** npm installs a script that asks PATH for Node.js. A version manager has both, but neither in PATH. */
 function withNode(file: string): Program | undefined {
