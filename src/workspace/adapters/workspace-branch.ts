@@ -1,4 +1,4 @@
-import { workspaceMark } from "../domain/workspace-command.js";
+import { workspaceMark } from "./workspace-command.js";
 import { basename, dirname, join } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import { iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";

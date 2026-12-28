@@ -1,4 +1,4 @@
-import { workspaceMark } from "../domain/workspace-command.js";
+import { workspaceMark } from "./workspace-command.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceEntry } from "../domain/source-entry.js";

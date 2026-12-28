@@ -1,4 +1,4 @@
-import { workspaceMark } from "../domain/workspace-command.js";
+import { workspaceMark } from "../adapters/workspace-command.js";
 import type { WorkspaceRemovalProgress, WorkspaceStrandedRegistration } from "../domain/removal-result.js";
 
 export function workspaceRemovalAdvice(

@@ -1,4 +1,4 @@
-import { workspaceMark } from "../workspace/domain/workspace-command.js";
+import { workspaceMark } from "../workspace/adapters/workspace-command.js";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";

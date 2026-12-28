@@ -3,7 +3,7 @@ import { canonicalProjectPath, projectPathsEquivalent, projectIdentityPath, hash
 import { getContainerName } from '../docker.js'
 import { MISE_VOLUME_NAME, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, EXCLUDE_ENV_KEYS } from '../utils.js'
 import { runWorktreeLifecycleOperation } from '../workspace/composition/worktree-lifecycle.js'
-import { workspaceMark } from '../workspace/domain/workspace-command.js'
+import { workspaceMark } from '../workspace/adapters/workspace-command.js'
 import { main, parseArgs, workspaceRemovalFailureNote, informationalCommand, unknownArgument, buildToolInvocation, withWorkspaceRemovalLifecycleLock, removeWorkspaceContainerByIdentity, removeManagedWorkspaceContainerByIdentity, removeWorkspaceContainers, listWorkspaceContainerNames, prepareWorkspaceContainerRemovalPlan, removePreparedWorkspaceContainers, workspaceRemovalCompleted, workspaceRemovalAdvice, removeWorkspaceThenContainers, strandedBranchNotice } from '../index.js'
 import { getDefaultTool, getToolByName } from '../tool-registry.js'
 import { attachContainerExecClipboardImage, resolveContainerExecTools } from '../container/application/container-exec.js'

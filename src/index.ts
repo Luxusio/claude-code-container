@@ -21,7 +21,7 @@ import { runWorktreeLifecycleOperation } from "./workspace/composition/worktree-
 import * as workspaceCliRemoval from "./workspace/application/cli-removal.js";
 import * as workspaceRemovalPresentation from "./workspace/presentation/workspace-removal-presentation.js";
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
-import { workspaceMark } from "./workspace/domain/workspace-command.js";
+import { workspaceMark } from "./workspace/adapters/workspace-command.js";
 import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join, relative, resolve } from "path";

@@ -1,4 +1,4 @@
-import { workspaceMark } from "../domain/workspace-command.js";
+import { workspaceMark } from "./workspace-command.js";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";

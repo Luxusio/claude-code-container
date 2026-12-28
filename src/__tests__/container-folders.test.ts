@@ -7,7 +7,7 @@ import { beginContainerFolders, hadContainer, recordContainerFolders } from "../
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const engine = vi.hoisted(() => ({spawn:vi.fn()}));
-vi.mock("../container-runtime.js",async original => ({...await original<typeof import("../container-runtime.js")>(),runtimeCli:() => "docker",runtimeSpawnSync:engine.spawn}));
+vi.mock("../container-runtime.js",async original => ({...await original<typeof import("../container-runtime.js")>(),runtimeCli:() => "docker",isContainerHostRemote:() => false,runtimeSpawnSync:engine.spawn}));
 
 let home: string;
 const file = () => join(home,".ccc/server/containers/folders.json");

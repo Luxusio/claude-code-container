@@ -1,4 +1,4 @@
-import { workspaceMark } from "../workspace/domain/workspace-command.js";
+import { workspaceMark } from "../workspace/adapters/workspace-command.js";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { gitFixturePath, isolateGitFixture, overwriteGitFixtureFile } from "./helpers/git-fixture.js";
 import { directorySymlink } from "./helpers/file-symlink-fixture.js";
