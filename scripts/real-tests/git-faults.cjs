@@ -149,7 +149,7 @@ sandbox(async t => {
             put("c.txt","x\n<<<<<<< HEAD\nMAIN\n=======\nOTHER\n>>>>>>> side\nz\n");
             await v.notice.getByText("다른 곳에서 바뀌었습니다").waitFor();
             await v.row("c.txt").click();
-            await v.notice.locator("pre",{hasText:"by hand, longer"}).waitFor();
+            await v.panel.locator(".git-returned pre",{hasText:"by hand, longer"}).waitFor();
             // An edit that waits for its file does not speak for another one.
             await field.fill("again\n");
             put("a.txt","top 1\n" + lines.join("\n") + "\n");

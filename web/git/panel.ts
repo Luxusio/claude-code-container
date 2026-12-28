@@ -114,7 +114,10 @@ class GitPanel implements Panel, Git {
                 this.history.drawStashes();
                 this.drawBar();
             },
-            same:() => this.look(false),
+            same:() => {
+                this.compare.conflicts.keep(this.folder.status!.changes);
+                return this.look(false);
+            },
             readable:() => this.message.done("state"),
             failed:error => {
                 if (error instanceof RequestError && error.code === "not-a-repository" && insideOf(error)) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${insideOf(error)} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,
@@ -150,7 +153,7 @@ class GitPanel implements Panel, Git {
         root.dataset.level = this.full ? "full" : "simple";
         root.prepend(this.plainBar,h("div",{class:"git-bar"},h("div",{class:"git-place"},this.folders,this.branch),
             h("div",{class:"git-acts"},this.undoButton,...this.remotes.buttons,this.branchButton,this.stashButton,this.popButton,this.distance,h("span",{class:"git-space"}),this.pointButton,
-                this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.tabs.root,this.main,this.review.root);
+                this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.message.returned,this.tabs.root,this.main,this.review.root);
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
         const topics = ["git.changed","project.changed","repository.changed","plugin.changed","session.started","session.ended"];

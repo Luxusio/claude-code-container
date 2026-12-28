@@ -35,6 +35,8 @@ export interface Reading {
 /** The one line of the panel that says how the last action went. */
 export class Message {
     readonly root = h("div",{class:"git-notice",hidden:true});
+    /** Words of the user that went into no file. They stay until the user closes them, whatever else is said and whichever folder is shown. */
+    readonly returned = h("div",{class:"git-returned",hidden:true});
     /** The reading that the shown failure is about. */
     private about = "";
     /** Reads that again. */
@@ -64,6 +66,17 @@ export class Message {
         this.show({kind,text},{next},output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined);
         this.about = about;
         this.choice = () => true;
+    }
+    /** Hands back what the user wrote, with the reason. This is the last place that has it. */
+    giveBack(text: string, words: string) {
+        // It was said that this edit cannot be saved, and now it is here.
+        this.done("edit");
+        const one = h("div",{},notice({kind:"state",text},{close:() => {
+            one.remove();
+            this.returned.hidden = !this.returned.childElementCount;
+        }}),h("pre",{class:"git-output",tabIndex:0},words));
+        this.returned.prepend(one);
+        this.returned.hidden = false;
     }
     /** Says what is running. Returns the end of that, for a result that is not shown here. */
     progress(text: string) {
