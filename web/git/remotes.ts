@@ -40,6 +40,11 @@ export class Remotes {
         return {follows:!!remote,remote:remote ?? (names.includes("origin") ? "origin" : names[0]),
             branch:remote ? up.slice(remote.length + 1) : this.git.folder.status?.branch ?? ""};
     }
+    /** Where a push goes. The user can have told Git to send to another remote than the one that a branch follows, such as an own copy of the project. */
+    private get place() {
+        const {target} = this, {pushRemote,branch = ""} = this.git.folder.status ?? {};
+        return !pushRemote || pushRemote === target.remote ? target : {follows:false,remote:pushRemote,branch};
+    }
     private async cancel() {
         const {app,folder} = this.git, {project} = folder.scope;
         const stop = async (send: Send, requestId: string) => {
@@ -94,11 +99,11 @@ export class Remotes {
     }
     private push() {
         // What the user sees now. A branch that an agent turns to meanwhile is another one, with another place on the remote.
-        const status = this.git.folder.status!, {target} = this;
+        const status = this.git.folder.status!, target = this.place;
         // Git lets a new branch follow the one that it began at. Whether the work belongs there is for the user to say.
         if (target.follows && target.branch !== status.branch) return this.send(status,{...target,branch:status.branch},`${status.branch} 브랜치는 이름이 다른 ${status.upstream}을(를) 따라갑니다. 보낼 원격 브랜치를 확인하세요.`);
         // Both sides have commits of their own. Usually the user wants to have both, and only after an amend or a rebase the own ones instead.
-        if (!status.ahead || !status.behind) return this.send(status,target);
+        if (!target.follows || !status.ahead || !status.behind) return this.send(status,target);
         const way = select([{value:"pull",label:"Pull로 받아 합친 뒤 다시 Push (권장)"},{value:"replace",label:`원격의 커밋 ${status.behind}개를 지우고 내 커밋으로 바꾸기`}]);
         const {remote,branch} = target, here = this.git.choices.now("folder");
         return form({title:"원격에 새 커밋이 있습니다",action:"계속",body:[h("p",{},`${remote}/${branch}에 내 브랜치에 없는 커밋이 ${status.behind}개 있습니다.`),field("방법",way).root],
@@ -113,7 +118,7 @@ export class Remotes {
         let follow = !upstream || !!note;
         return this.git.ask({
             // A branch that is new there gets its name from the user.
-            quick:!!upstream && upstream === remote + "/" + branch,
+            quick:!!upstream && (upstream === remote + "/" + branch || status.pushRemote === remote && refs!.remotes.some(known => known.name === remote + "/" + branch)),
             says:() => ({text:ahead() ? `커밋 ${ahead()}개를 ${where.value}/${target.value.trim()}에 보냈습니다.` : `${where.value}/${target.value.trim()}에 보냈습니다.`}),
             title:"Push",
             action:"Push",
