@@ -144,7 +144,10 @@ await task("B5","글 붙여넣기",async t => {
         await t.sees(page,"ready");
         await delay(200);
         await paste(value,terminalKey);
-        await until(() => existsSync(to),"the end of the paste",10000);
+        const from = Date.now();
+        // The console of Windows hands on a long text slowly, in every terminal.
+        await until(() => existsSync(to),"the end of the paste",name in long ? 60000 : 10000);
+        if (name in long) console.log("     " + name + " arrived in " + (Date.now() - from) / 1000 + " s");
         await t.sees(page,"taken");
         const bytes = readFileSync(to,"utf8");
         rmSync(to);

@@ -88,7 +88,7 @@ export async function task(id, title, run, options = {}) {
     // A Unix socket path is limited to about 100 bytes. Windows users have a Korean name and a space in it often enough.
     const base = realpathSync.native(mkdtempSync(join(options.on ?? (windows ? tmpdir() : "/tmp"),"ccc-d-"))), home = join(base,options.home ?? (windows ? "홍 길동" : "u"));
     mkdirSync(home,{recursive:true});
-    const models = {claude:await claude.model(options.claude),codex:await codex.model()};
+    const models = {claude:await claude.model(options.claude),codex:await codex.model(options.codex)};
     const env = clean(home);
     Object.assign(env,claude.environment(models.claude.port));
     mkdirSync(join(home,".codex"));
@@ -217,7 +217,9 @@ export async function task(id, title, run, options = {}) {
                 // The file is gone before the program is, and what still belongs to it would end with its window.
                 const {identity,pid:known} = json(join(more?.env?.HOME ?? home,".ccc/server/state/server.json")) ?? {}, pid = identity?.pid ?? known, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends");
                 // The program around the server ends a moment later. Until the shell is back, closing the window would end the sessions with it.
-                await terminal.run("echo back"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
+                // Windows can throw away what is typed in that moment.
+                for (let left = 10; ; left--) try { await terminal.run("echo back",5000); break; } catch (error) { if (!left) throw error; }
+                 console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
                 if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(faults(terminal.screen()))) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
@@ -293,6 +295,8 @@ export async function task(id, title, run, options = {}) {
         },
         /** What runs of CCC and of its sessions. The terminals of the task itself are the user's. */
         running() { const mine = new Set([...terminals].map(terminal => terminal.pid)); return ownedBy(home,prefix,...own).filter(({pid}) => !mine.has(pid)); },
+        /** Those of the AI tools too, which are not named after this home. */
+        programs:() => running(home,tools),
         /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */
         after(work) { cleaning.push(work); },
     };
