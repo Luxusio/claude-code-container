@@ -47,7 +47,7 @@ await task("F3","절전과 네트워크 끊김",async t => {
         await once("보내자마자 끊김");
     });
     await t.also("a shell takes what was typed while everything slept, once",async () => {
-        await t.session(page,"가게 shop","shell"); await t.sees(page,t.windows ? "shop>" : "$"); const screen = page.locator('[data-panel="session"] .term-screen:not([hidden])'); await screen.click(); await delay(500);
+        await t.session(page,"가게 shop","shell"); await t.sees(page,t.windows ? "shop>" : /[$%] *$/m); const screen = page.locator('[data-panel="session"] .term-screen:not([hidden])'); await screen.click(); await delay(500);
         await sleep(12000,async () => { await page.keyboard.type("echo one >> typed.txt"); await page.keyboard.press("Enter"); await delay(8000); await t.picture(page,"shell asleep"); });
         await until(() => existsSync(join(project,"typed.txt")),"the command runs",10000); await delay(2000); await t.picture(page,"shell awake");
         assert.equal(readFileSync(join(project,"typed.txt"),"utf8").trim(),"one");

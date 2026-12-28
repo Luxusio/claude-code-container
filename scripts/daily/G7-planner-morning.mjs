@@ -73,12 +73,17 @@ await task("G7","기획자의 오전",async t => {
         await page.getByPlaceholder("무엇을 바꿨는지 적어 두세요").filter({visible:true}).fill("회의 메모 정리");
         await press("변경 저장");
         const sheet = page.locator("dialog[open]");
-        await sheet.getByLabel("이름",{exact:true}).fill("김기획");
-        await sheet.getByLabel("이메일").fill("plan@example.com");
-        await t.picture(page,"author");
-        await press("이름 저장하고 계속");
-        await sheet.getByRole("button",{name:"저장",exact:true}).click();
-        await until(() => t.git(project,"log","--all","--format=%an %s") === "김기획 회의 메모 정리","the kept changes");
+        // The Git of a Mac takes the name of the account and does not ask.
+        const kept = () => t.git(project,"log","--all","--format=%an %s"), named = sheet.getByLabel("이름",{exact:true});
+        await until(async () => await named.isVisible() || process.platform === "darwin" && kept(),"the question for a name");
+        if (await named.isVisible()) {
+            await named.fill("김기획");
+            await sheet.getByLabel("이메일").fill("plan@example.com");
+            await t.picture(page,"author");
+            await press("이름 저장하고 계속");
+            await sheet.getByRole("button",{name:"저장",exact:true}).click();
+            await until(() => kept() === "김기획 회의 메모 정리","the kept changes");
+        } else { assert.match(kept(),/^\S.* 회의 메모 정리$/); t.note("Git made up the author from the account: " + t.git(project,"log","--all","--format=%an")); }
         assert.equal(t.git(project,"status","--porcelain"),"");
         await t.picture(page,"kept");
     });
