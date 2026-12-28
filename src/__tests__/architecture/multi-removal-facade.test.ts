@@ -85,14 +85,30 @@ describe("multi removal facade retains native ownership", () => {
         expect(removeWorkspace(source, branch)).toEqual({ removed: [], errors: ["beta: contains submodules, use --force to delete it"] });
         expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
     });
-    it.each([["one repository", ["alpha"]], ["every repository", ["alpha", "beta"]]])("finishes a removal that stopped after %s, and says what is missing when it is opened", (_title, gone) => {
-        const branch = "halfway"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch);
-        for (const name of gone) git(join(source, name), "worktree", "remove", join(destination, name));
+    it.each([
+        ["one repository was removed", (destination: string) => git(join(source, "alpha"), "worktree", "remove", join(destination, "alpha"))],
+        ["every repository was deleted by hand, which Git still lists", (destination: string) => { for (const name of ["alpha", "beta"]) rmSync(join(destination, name), { recursive: true }); }],
+    ])("finishes a removal after %s, and says what is missing when it is opened", (_title, start) => {
+        const branch = "halfway"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch); start(destination);
         writeFileSync(join(destination, "notes.md"), "mine\n");
         expect(() => assertWorkspaceReady(destination, spawnSync, source)).toThrow(/^Workspace repository 'alpha' is missing: [^]*worktree add [^]*ccc rm @<branch>/);
         expect(() => assertRemovableWorkspace(destination, branch, source, (path, name, from, options) => { assertWorkspaceBranch(path, name, spawnSync, from, options); return undefined; })).not.toThrow();
         expect(removeWorkspace(source, branch).errors).toEqual([expect.stringMatching(/^notes\.md: /)]);
         expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
+    });
+    it.each([
+        ["a plain folder", (folder: string) => mkdirSync(folder), /contains no worktree of [^]*delete it yourself/],
+        ["a repository of its own", (folder: string) => init(folder), /is a Git repository of its own/],
+        ["the rest of a workspace without its repositories", (folder: string) => { createWorkspace(source, "mine"); for (const name of ["alpha", "beta"]) git(join(source, name), "worktree", "remove", join(folder, name)); }, /contains no worktree of/],
+    ])("never removes %s that only has the name of a workspace, also not with force", (_title, make, reason) => {
+        const folder = getWorkspacePath(source, "mine"); make(folder); writeFileSync(join(folder, "draft.md"), "only here\n");
+        for (const force of [false, true]) expect(() => removeWorkspace(source, "mine", { force })).toThrow(reason);
+        expect(readFileSync(join(folder, "draft.md"), "utf8")).toBe("only here\n");
+    });
+    it("never removes a workspace around which somebody made a repository", () => {
+        createWorkspace(source, "mine"); const folder = getWorkspacePath(source, "mine"); git(folder, "init");
+        expect(() => removeWorkspace(source, "mine", { force: true })).toThrow(/is a Git repository of its own/);
+        expect(existsSync(join(folder, "alpha", "tracked.txt"))).toBe(true);
     });
     it("keeps every repository while one has only ignored files, until force", () => {
         const branch = "ignored"; writeFileSync(join(source, "beta", ".gitignore"), ".env\n"); git(join(source, "beta"), "add", ".gitignore"); git(join(source, "beta"), "commit", "-m", "ignore");

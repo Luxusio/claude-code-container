@@ -9,11 +9,13 @@ import {
     teardownDeviceLabHyperVBootstrapNetwork,
     type DeviceLabHyperVOwnedVm,
 } from "@ccc/device-lab/device-lab/broker/hyper-v/vm-network-adapter.js";
+import { HYPER_V_DEFAULT_SWITCH_ID } from "@ccc/device-lab/device-lab/domain/lifecycle/hyper-v-default-switch.js";
 import {
     parseHyperVInterfaceIndex,
     parseHyperVMacAddress,
     parseHyperVVirtualMachineId,
     parseHyperVVirtualMachineName,
+    parseHyperVVirtualSwitchId,
     parseIPv4Address,
     parseIPv4PrefixLength,
     type HyperVVMNetworkAdapter,
@@ -198,6 +200,31 @@ describe("Device Lab bootstrap discovery", () => {
 // The generated PowerShell opened with an ownership prelude, and everything behind it reads
 // or removes adapters by identity. Losing that fence would let a VM whose id was reused by a
 // later incarnation be treated as this device's.
+describe("Device Lab bootstrap network on a Windows in another language", () => {
+    const translated = { switchId: parseHyperVVirtualSwitchId(HYPER_V_DEFAULT_SWITCH_ID), switchName: "기본 스위치" };
+
+    it("finds the guest on the switch with the translated name", async () => {
+        const getManagementNetworkAdapters = vi.fn(async () => [adapter({ ...translated, managementOperatingSystem: true, ipAddresses: ["172.20.0.1"] })]);
+        await expect(discoverDeviceLabHyperVBootstrapNetwork(client({
+            getVMNetworkAdapters: async () => [adapter({ ...translated, ipAddresses: ["172.20.0.9"] })],
+            getManagementNetworkAdapters,
+            getNetIPAddresses: async () => [{
+                interfaceIndex: parseHyperVInterfaceIndex(12), address: parseIPv4Address("172.20.0.1"), prefixLength: parseIPv4PrefixLength(20),
+                prefixOrigin: "Dhcp", suffixOrigin: "Dhcp", addressState: "Preferred", interfaceAlias: "vEthernet (기본 스위치)",
+            }],
+        }), OWNED_VM)).resolves.toEqual({ ok: true, addresses: ["172.20.0.9"] });
+        expect(getManagementNetworkAdapters).toHaveBeenCalledWith({ managementSwitchName: "기본 스위치" });
+    });
+
+    it("removes the adapter from it", async () => {
+        const removeVMNetworkAdapter = vi.fn(async () => undefined);
+        await expect(teardownDeviceLabHyperVBootstrapNetwork(client({
+            getVMNetworkAdapters: async () => [adapter(translated)], removeVMNetworkAdapter,
+        }), OWNED_VM, MANAGED_MAC)).resolves.toMatchObject({ ok: true, removed: true });
+        expect(removeVMNetworkAdapter).toHaveBeenCalledOnce();
+    });
+});
+
 describe("Device Lab bootstrap VM ownership", () => {
     it.each([
         ["two VMs answer to the name", async () => [

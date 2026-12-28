@@ -11,13 +11,15 @@ export interface RemovalPorts {
     end(sessions: Session[]): Promise<Session[]>;
     /** Server and owner of the terminals. */
     stop(): Promise<void>;
+    /** Ends every program that still runs from the copies in `runtime`. */
+    endRest(): Promise<void>;
     pause(milliseconds: number): Promise<void>;
 }
 /** Read by build/installer.nsi. */
 export const removal = {ready:0,busy:1,refused:2} as const;
 
 /** Ends what CCC left running, so that its files can be deleted. The data in ~/.ccc stays as it is. */
-export async function prepareRemoval({inUse,state,ask,end,stop,pause}: RemovalPorts): Promise<number> {
+export async function prepareRemoval({inUse,state,ask,end,stop,endRest,pause}: RemovalPorts): Promise<number> {
     if (!inUse()) return removal.ready;
     const {sessions} = await state();
     if (sessions.length) {
@@ -25,9 +27,15 @@ export async function prepareRemoval({inUse,state,ask,end,stop,pause}: RemovalPo
         if ((await end(sessions)).length) return removal.busy;
     }
     await stop();
-    for (let waited = 0; inUse(); waited += 250) {
-        if (waited >= 20000) return removal.busy;
-        await pause(250);
-    }
-    return removal.ready;
+    const ended = async (patience: number) => {
+        for (let waited = 0; inUse(); waited += 250) {
+            if (waited >= patience) return false;
+            await pause(250);
+        }
+        return true;
+    };
+    if (await ended(5000)) return removal.ready;
+    // What sessions started beside them, such as the program for devices, waits for the next session. There will be none.
+    await endRest();
+    return await ended(20000) ? removal.ready : removal.busy;
 }

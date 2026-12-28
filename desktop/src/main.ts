@@ -200,7 +200,7 @@ async function quit() {
 /** For the uninstaller, which runs the app without a window. `--silent`: nobody is there to answer. */
 async function remove() {
     let at: Address | undefined;
-    const code = await prepareRemoval({inUse:files.inUse,pause,
+    const code = await prepareRemoval({inUse:files.inUse,endRest:files.endAll,pause,
         state:async () => own.state(at = await own.find(() => shellEnvironment())),
         ask:process.argv.includes("--silent") ? undefined : async sessions => await tell({type:"warning",message:"실행 중인 세션이 " + sessions.length + "개 있습니다",
             detail:named(sessions) + "\n\nCCC를 제거하려면 이 세션을 끝내야 합니다. 프로젝트 파일과 대화 기록은 지우지 않습니다.",

@@ -112,9 +112,15 @@ try {
     step("removal while CCC is open without a session");
     ccc = await open();
     pids.add(server().identity.pid);
+    // As the program for devices, which a session starts and which goes on without it.
+    const copy = join(root,"runtime",readdirSync(join(root,"runtime"))[0],"node.exe"), wait = ["-e","setInterval(() => {},1000)"];
+    const [left,other] = [copy,process.execPath].map(file => spawn(file,wait,{detached:true,stdio:"ignore",windowsHide:true}));
+    for (const {pid} of [left,other]) pids.add(pid);
     execFileSync(uninstaller,["/S"],{env,stdio:"ignore"});
     await until("the end of all files",() => !existsSync(root) && !existsSync(link) && !registered(),60000);
     assert(!alive(ccc.pid));
+    assert(!alive(left.pid),"what a session left behind has ended");
+    assert(alive(other.pid),"another Node.js goes on");
     assert(existsSync(join(home,".ccc","server")),"the data of the user stays");
     assert(existsSync(command),"the ccc command stays");
     assert(!existsSync(join(roaming,"CCC")),"window position and cache are gone");

@@ -1,4 +1,5 @@
 import { HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP } from "@ccc/hyper-v/index.js";
+import { HYPER_V_DEFAULT_SWITCH_ID } from "@ccc/device-lab/device-lab/domain/lifecycle/hyper-v-default-switch.js";
 import { existsSync, readFileSync, statSync } from "fs";
 import { dirname } from "path";
 
@@ -38,6 +39,8 @@ export type TypedHyperVNetworkSimulationOptions = {
     readonly beforeOperation?: (request: OperationRequest) => Record<string, unknown> | null;
     readonly onOperation?: (request: OperationRequest) => void;
     readonly simulateVmCreate?: boolean | "until-readback";
+    /** Windows translates it. */
+    readonly defaultSwitchName?: string;
 };
 
 const configuredRunners = new WeakMap<object, TypedHyperVNetworkSimulationOptions>();
@@ -67,6 +70,7 @@ function success(operation: string, items: readonly NativeItem[] = []) {
 
 export function createTypedHyperVNetworkOperationSimulator(options: TypedHyperVNetworkSimulationOptions = {}) {
     const switches: NativeItem[] = [];
+    const defaultSwitchName = options.defaultSwitchName ?? "Default Switch";
     // Every Hyper-V host with the Default Switch carries an address on its own side of it, so
     // a simulator that omitted one would be modelling a host that cannot exist -- and the
     // bootstrap path, which judges a guest address by whether the host shares its subnet,
@@ -78,7 +82,7 @@ export function createTypedHyperVNetworkOperationSimulator(options: TypedHyperVN
         prefixOrigin: "Manual",
         suffixOrigin: "Manual",
         addressState: "Preferred",
-        interfaceAlias: "vEthernet (Default Switch)",
+        interfaceAlias: `vEthernet (${defaultSwitchName})`,
     }];
     const nats: NativeItem[] = [];
     const mountedImages = new Set<string>();
@@ -101,7 +105,7 @@ export function createTypedHyperVNetworkOperationSimulator(options: TypedHyperVN
     };
     const adapter = (name: string, switchName: string, macAddress: string | null): NativeItem => ({
         vmId: createdVmId, vmName: createdVm?.name, name,
-        switchId: switchName === "Default Switch" ? "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" : managedSwitchId(),
+        switchId: switchName === defaultSwitchName ? HYPER_V_DEFAULT_SWITCH_ID : managedSwitchId(),
         switchName, status: "Ok", managementOperatingSystem: false, macAddress, ipAddresses: [],
     });
     let nextSwitchId = 1;
@@ -254,9 +258,9 @@ export function createTypedHyperVNetworkOperationSimulator(options: TypedHyperVN
         }
         switch (request.operation) {
             case "Get-VMSwitch": return success(request.operation,
-                request.selector?.name === "Default Switch"
-                    ? [{ id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", name: "Default Switch", switchType: "Internal", notes: "" }]
-                    : switches);
+                request.selector?.name === defaultSwitchName || request.selector?.id === HYPER_V_DEFAULT_SWITCH_ID
+                    ? [{ id: HYPER_V_DEFAULT_SWITCH_ID, name: defaultSwitchName, switchType: "Internal", notes: "" }]
+                    : request.selector?.name === "Default Switch" ? [] : switches);
             case "New-VMSwitch": {
                 const item = {
                     id: `00000000-0000-0000-0000-${String(nextSwitchId++).padStart(12, "0")}`,

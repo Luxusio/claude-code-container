@@ -24,7 +24,7 @@ export interface VmCreationPorts {
  macAddress(value:string):string;
  getVM(selector:VmSelector):Promise<readonly VmObservation[]>;
  getVMHardDiskDrives(selector:VmSelector):Promise<readonly VmDiskObservation[]>;
- getVMSwitches(selector:{kind:'name';name:string}):Promise<readonly {name:string;id:string}[]>;
+ getVMSwitches(selector:{kind:'name';name:string}|{kind:'id';id:string}):Promise<readonly {name:string;id:string}[]>;
  getAllVMNetworkAdapters():Promise<readonly VmAdapterObservation[]>;
  getVMNetworkAdapters(request:{selector:VmSelector}):Promise<readonly VmAdapterObservation[]>;
  newVM(request:{name:string;generation:1|2;memoryStartupBytes:number;vhdPath:string;switchName?:string}):Promise<VmObservation>;
@@ -131,8 +131,9 @@ export interface HyperVCreateStartPorts<Session,Connection,Receipt,ProvisionMedi
  finalizeLinuxNetwork(connection:Connection,request:HyperVLinuxNetworkFinalizeOptions,timeout:number,outputLimit:number):Promise<HyperVLinuxNetworkFinalizeResult<Receipt>>;
  probeLinuxGui(connection:Connection,request:HyperVLinuxSshOptions,timeout:number,outputLimit:number):Promise<HyperVLinuxReadinessObservation<Receipt>>;
  prepareLinuxGui(connection:Connection,request:HyperVLinuxSshOptions,timeout:number,outputLimit:number):Promise<HyperVLinuxReadinessObservation<Receipt>>;
- inspectSeed(connection:Connection,request:HyperVSeedTarget,deadline:number):Promise<void>;
- attachSeed(connection:Connection,request:HyperVSeedTarget,deadline:number):Promise<void>;
+ /** Resolves with the name of the switch of the bootstrap adapter on this computer. */
+ inspectSeed(connection:Connection,request:HyperVSeedTarget,deadline:number):Promise<string>;
+ attachSeed(connection:Connection,request:HyperVSeedTarget&{bootstrapSwitchName:string},deadline:number):Promise<void>;
  provision(connection:Connection,request:HyperVProvisionTarget<ProvisionMedia>,deadline:number):Promise<HyperVGuestProvisionResult<Receipt>>;
  windowsReadiness(connection:Connection,root:string,mediaPath:string):WindowsReadinessPorts;
  power(connection:Connection,identity:HyperVPowerTarget,operation:'start'|'stop'|'reboot',deadline:number,cap:number,options:{force?:boolean;startIfStopped?:boolean;memoryMb?:number;cpus?:number}):Promise<HyperVPowerObservation<Receipt>>;

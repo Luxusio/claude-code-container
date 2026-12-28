@@ -12,6 +12,13 @@ import {
     jsonScript,
     command,
 } from "./core.js";
+import { HYPER_V_DEFAULT_SWITCH_ID, HYPER_V_DEFAULT_SWITCH_NAME } from "../../device-lab/domain/lifecycle/hyper-v-default-switch.js";
+
+/** By its id, because Windows translates the name. */
+const defaultSwitch = [
+    `@(Get-VMSwitch -ErrorAction Stop | Where-Object { [string]$_.Id -eq '${HYPER_V_DEFAULT_SWITCH_ID}' })`,
+    `@(Get-VMSwitch -Name '${HYPER_V_DEFAULT_SWITCH_NAME}' -ErrorAction SilentlyContinue)`,
+] as const;
 
 export function hyperVCreateCommand(options: HyperVCreateOptions): HyperVProviderCommand {
     assertIdentity(options);
@@ -125,14 +132,16 @@ export function hyperVCreateCommand(options: HyperVCreateOptions): HyperVProvide
         "      if ($SwitchMatches.Count -ne 1) { throw 'hyper-v-network-switch-not-found' }",
         "      $ResolvedSwitch = $SwitchMatches[0]",
         "    } else {",
-        "      $ResolvedSwitch = Get-VMSwitch -Name 'Default Switch' -ErrorAction SilentlyContinue | Select-Object -First 1",
+        `      $ResolvedSwitch = ${defaultSwitch[0]} | Select-Object -First 1`,
+        `      if (-not $ResolvedSwitch) { $ResolvedSwitch = ${defaultSwitch[1]} | Select-Object -First 1 }`,
         "      if (-not $ResolvedSwitch) { $ResolvedSwitch = Get-VMSwitch -ErrorAction Stop | Where-Object { $_.SwitchType -eq 'External' } | Sort-Object Name | Select-Object -First 1 }",
         "      if (-not $ResolvedSwitch) { $ResolvedSwitch = Get-VMSwitch -ErrorAction Stop | Where-Object { $_.SwitchType -eq 'Internal' } | Sort-Object Name | Select-Object -First 1 }",
         "      if (-not $ResolvedSwitch) { throw 'hyper-v-network-switch-unavailable' }",
         "    }",
         "    if ($BootstrapDhcp) {",
         "      if (-not $SwitchName) { throw 'hyper-v-bootstrap-network-switch-required' }",
-        "      $BootstrapSwitches = @(Get-VMSwitch -Name 'Default Switch' -ErrorAction SilentlyContinue)",
+        `      $BootstrapSwitches = ${defaultSwitch[0]}`,
+        `      if ($BootstrapSwitches.Count -eq 0) { $BootstrapSwitches = ${defaultSwitch[1]} }`,
         "      if ($BootstrapSwitches.Count -ne 1) { throw 'hyper-v-bootstrap-dhcp-switch-unavailable' }",
         "      $BootstrapSwitch = $BootstrapSwitches[0]",
         "      if ([string]$BootstrapSwitch.Id -eq [string]$ResolvedSwitch.Id) { throw 'hyper-v-bootstrap-network-switch-conflict' }",

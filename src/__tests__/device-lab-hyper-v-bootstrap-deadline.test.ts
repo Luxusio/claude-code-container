@@ -140,7 +140,7 @@ for (const transport of ["one-shot", "session"] as const) {
         it("keeps the first native rejection when concurrent sibling reads are refused locally", async () => {
             const f = fixture(transport);
             f.dispatch(request => {
-                if (request.operation === "Get-VMNetworkAdapter" && "selector" in request) {
+                if (request.operation === "Get-VMNetworkAdapter" && "managementSwitchName" in request) {
                     // The first parallel read fails natively; later sibling callbacks refuse before dispatch.
                     f.setNow(1099.5);
                     throw new Error("first-native-read-failed");
@@ -151,7 +151,7 @@ for (const transport of ["one-shot", "session"] as const) {
                 execution: { mode: "exec", provider: "hyper-v", status: 1, error: "hyper-v-windows-transport:Get-VMNetworkAdapter:executor-failed" }, observation: null,
             });
             expect(f.callbackErrors.length).toBeGreaterThan(0);
-            expect(f.requests.map(request => request.operation)).toEqual(["Get-VM", "Get-VMNetworkAdapter"]);
+            expect(f.requests.map(request => request.operation)).toEqual(["Get-VM", "Get-VMNetworkAdapter", "Get-VMNetworkAdapter"]);
         });
 
         it.each(["before-remove", "after-remove"] as const)("refuses teardown confirmation %s without reporting containment", async stage => {
