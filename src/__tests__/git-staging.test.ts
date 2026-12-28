@@ -241,3 +241,13 @@ it("does not say that a stash takes the change of a submodule back", async () =>
     const both = await f.preview(only);
     expect(both.blocked).toBeUndefined(); expect(both.warnings.join()).toContain("sub");
 });
+
+it("does not drop a file from the stage when the one that it replaced comes back", async () => {
+    box.put("a","1\n"); box.git("add","."); box.git("commit","-qm","base");
+    box.git("rm","-q","a"); box.put("a/b","only staged\n"); box.git("add","-A"); box.put("a/b","later\n");
+    const gone = await f.rows("a","staged"), fresh = await f.rows("a/b","staged");
+    await expect(f.stage(gone,"unstage")).rejects.toMatchObject({code:"overlap",message:expect.stringContaining("a/b")});
+    expect(box.git("show",":a/b")).toBe("only staged");
+    await f.stage([...gone,...fresh],"unstage");
+    expect(box.git("diff","--cached","--name-only")).toBe("");
+});
