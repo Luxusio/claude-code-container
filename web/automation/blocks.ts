@@ -1,5 +1,6 @@
 import { compared, isComparison, references, type Comparison, type Test } from "../../src/automation/domain/template.js";
 import { job, sources, titleOf, without, type Catalog, type Definition, type Json, type JsonObject, type Schema, type Source, type StepDefinition } from "./model";
+import { withParticle } from "../app/particle";
 import { issuePart } from "./simple";
 
 /** Blocks as the user sees them: one after the other, some of them together under one condition. The engine knows only steps, each
@@ -172,11 +173,7 @@ export function wording(from: Source[], d: Definition, catalog: Catalog) {
 }
 export type Wording = ReturnType<typeof wording>;
 
-/** `이` or `가`, by the last syllable. Behind other letters nobody can tell. */
-function subject(word: string, shown = word) {
-    const code = word.charCodeAt(word.length - 1) - 0xac00;
-    return shown + (code < 0 || code > 11171 ? "이(가)" : code % 28 ? "이" : "가");
-}
+const subject = (word: string, shown?: string) => withParticle(word,"이","가",shown);
 const pathOf = (value: Json) => { const [path,...more] = references(value); return path && !more.length && String(value).trim() === `{{${path}}}` ? path : undefined; };
 /** A condition as somebody would say it. `yes`: an agent answers whether this very sentence is true. */
 export function sentence(tests: Test[], from: Source[], words: Wording): string {

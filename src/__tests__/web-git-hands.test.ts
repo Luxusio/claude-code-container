@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GraphRow, Outcome, Preview, Request, Status } from "../git/domain/model.js";
+import type { GraphRow, Outcome, Preview, References, Request, Status } from "../git/domain/model.js";
 import { labelsOf } from "../../web/git/labels.js";
 import { Undo, backOf } from "../../web/git/undo.js";
 import { Drag } from "../../web/git/drag.js";
@@ -50,6 +50,11 @@ describe("the conflicts in a file",() => {
         const three = (ours: string) => blocks(`<<<<<<< a\n${ours}\n||||||| b\n0\n=======\n2\n>>>>>>> c`)[0];
         expect(three("1")).toEqual({from:0,to:6,ours:["1"],base:["0"],theirs:["2"]});
         expect(three("License\n=======\nMIT")).toMatchObject({unclear:true});
+    });
+    it("can have longer marks, beside which the usual ones are text",() => {
+        const text = marks("1","2"), longer = text.replace(/^([<=>])\1{6}/gm,"$&$1$1$1");
+        expect(blocks(longer,10)).toEqual([{from:1,to:5,ours:["1"],theirs:["2"]}]);
+        expect([blocks(longer),blocks(text,10)]).toEqual([[],[]]);
     });
 });
 
@@ -107,6 +112,20 @@ describe("what takes an action back",() => {
         expect(undo.label).toBeUndefined();
         git.folder.checkout = "c";
         expect(undo.label).toContain("커밋 취소");
+    });
+    it("offers nothing about a stash or a branch that is not there any more",() => {
+        const {undo,git,act} = hands(), folder = git.folder as {refs?: Partial<References>};
+        const refs = (stash?: string, branch?: string) => { folder.refs = {stashes:stash ? [{sha:stash}] : [],branches:branch ? [{name:branch,ref:"refs/heads/" + branch}] : []} as never; };
+        undo.note("c",{kind:"stash",message:"m",untracked:true},git.folder.status,done("s"));
+        refs("s");
+        expect(undo.label).toContain("Stash");
+        refs("another");
+        expect([undo.label,undo.run()]).toEqual([undefined,undefined]);
+        act({kind:"branch-create",name:"n",from:"a"},"a","main");
+        refs(undefined,"n");
+        expect(undo.label).toContain("삭제");
+        refs();
+        expect(undo.label).toBeUndefined();
     });
     it("remembers nothing that stopped with a conflict",() => {
         const {undo,git} = hands();

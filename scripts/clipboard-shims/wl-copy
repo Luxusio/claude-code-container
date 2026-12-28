@@ -42,6 +42,7 @@ _usage_error() {
 
 TYPE="text/plain"
 CLEAR=0
+TRIM=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --type|-t)
@@ -51,6 +52,18 @@ while [ $# -gt 0 ]; do
             ;;
         --type=*)
             TYPE=${1#--type=}
+            shift
+            ;;
+        -t?*)
+            TYPE=${1#-t}
+            shift
+            ;;
+        --trim-newline|-n)
+            TRIM=1
+            shift
+            ;;
+        # They only matter to a program that keeps the clipboard itself.
+        --foreground|-f|--paste-once|-o)
             shift
             ;;
         --clear|-c)
@@ -67,13 +80,13 @@ while [ $# -gt 0 ]; do
 done
 
 case "$TYPE" in
-    text/plain|text/plain\;charset=utf-8|text/plain\;\ charset=utf-8|text/plain\;charset=UTF-8|text/plain\;\ charset=UTF-8) ;;
+    text|TEXT|STRING|UTF8_STRING|text/plain|text/plain\;charset=utf-8|text/plain\;\ charset=utf-8|text/plain\;charset=UTF-8|text/plain\;\ charset=UTF-8) ;;
     *) _usage_error ;;
 esac
 [ "$CLEAR" = 0 ] || [ $# -eq 0 ] || _usage_error
 
 _copy_text() {
-    _status=$(curl -fs --connect-timeout 3 --max-time 10 \
+    _status=$(curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 \
         -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" \
         -H "Content-Type: text/plain;charset=utf-8" \
         --data-binary @- -o /dev/null -w '%{http_code}' \
@@ -90,7 +103,13 @@ _copy_text() {
 if [ "$CLEAR" = 1 ]; then
     _copy_text < /dev/null
 elif [ $# -gt 0 ]; then
-    printf '%s' "$*" | _copy_text
+    if [ "$TRIM" = 1 ]; then _text="$*"; printf '%s' "${_text%
+}"; else printf '%s' "$*"; fi | _copy_text
+elif [ "$TRIM" = 1 ]; then
+    _text=$(cat; printf .)
+    _text=${_text%.}
+    printf '%s' "${_text%
+}" | _copy_text
 else
     _copy_text
 fi

@@ -3,6 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { _resetRuntimeCacheForTest, _setRuntimeInvocationForTest } from "../container-runtime.js";
+import { ensureIsolatedNetwork } from "../container/adapters/isolated-network.js";
+import { createNativeContainerDestructiveLifecycle } from "../container/composition/container-destructive-lifecycle.js";
+import { ContainerSilentError } from "../container/domain/container-silent.js";
+import { resolveIdentity } from "../container/domain/identity-image.js";
+import { CccError } from "../failure/domain/index.js";
+import { nativeRuntimeInvocationFixture } from "./helpers/native-runtime-fixture.js";
+import { namedContainerWait } from "../runtime/domain/container-change-wait.js";
 import { ProjectError } from "../project/domain/registry.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { TerminalError } from "../terminal/domain/session.js";
@@ -130,6 +138,32 @@ describe("container restart guidance", () => {
         expect(formatContainerStartupError(new ProjectError("state-newer", "Update CCC."))).toBe("[ccc] Update CCC.");
         expect(formatContainerStartupError(new TerminalError("invalid", "No terminal."))).toBe("[ccc] No terminal.");
         expect(formatContainerStartupError(damaged, true)).toBe(damaged);
+    });
+
+    it("prints foreseen failures without a stack, also inside of the error of a step", () => {
+        const text = (error: unknown) => formatContainerStartupError(error, false, "linux");
+        const step = (error: Error) => new Error(`Container setup failed: ${error.message}`, { cause: error });
+        expect(text(step(new CccError("in-use", "Stop it first.")))).toBe("[ccc] Stop it first.");
+        expect(text(step(new ContainerSilentError("The container is paused.")))).toBe("[ccc] The container is paused.");
+        expect(text(namedContainerWait(Object.assign(new Error("lock x"), { code: "shared-mutation-lock-timeout" }), "x"))).toMatch(/^\[ccc\] Another ccc is still creating/);
+        expect(posixCommand(text(step(new ContainerRestartRequiredError("bind mismatch", "/w", "docker"))))).toContain("ccc --runtime docker stop");
+        expect(posixCommand(text(step(new ContainerSocketAccessError("/w", "docker"))))).toContain("ccc --runtime docker rm");
+        const full = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+        expect(text(step(full))).toBe("[ccc] CCC could not write to the disk. Check the free space and the permissions.\nContainer setup failed: ENOSPC: no space left on device, write");
+    });
+
+    it.each([
+        ["a container that is still used", () => { createNativeContainerDestructiveLifecycle({
+            resolvePath: path => path, projectId: () => "p", containerName: () => "ccc-p", withLifecycleLock: (_prefix, operation) => operation(),
+            sessionClaims: () => ["claim"], ensureRuntime() {}, managedIdentity: () => null, cleanupDevices: () => ({ kind: "observed", stopped: 0, skipped: 0, failed: 0 }),
+        }).stop("/w"); }],
+        ["a rootless Docker", () => { resolveIdentity({ runtime: "docker", rootless: true, flavor: "docker-rootless" }, "linux", 1000, 1000); }],
+        ["a network that is open", () => { ensureIsolatedNetwork(() => ({ pid: 1, output: [], stdout: "bridge true", stderr: "", status: 0, signal: null })); }],
+    ])("refuses %s without a stack", (_name, refuse) => {
+        _setRuntimeInvocationForTest(nativeRuntimeInvocationFixture());
+        let error: unknown;
+        try { refuse(); } catch (thrown) { error = thrown; } finally { _resetRuntimeCacheForTest(); }
+        expect(formatContainerStartupError(error)).toBe(`[ccc] ${(error as Error).message}`);
     });
 
     it("retains original errors in debug mode and for unexpected failures", () => {

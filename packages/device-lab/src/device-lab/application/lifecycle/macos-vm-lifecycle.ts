@@ -2,7 +2,7 @@ import { bootLimitMs } from "../../../../providers/domain/operation-limits.mjs";
 import {addressWasFound, reachedAsync, type MachineState} from "../../../../providers/domain/lifecycle/machine-state.mjs";
 import {instanceOfAnotherProject, instanceOwned} from "../../../../providers/domain/owned-instance.mjs";
 import {sshTargetFault} from "../../../../providers/domain/ssh-target.mjs";
-import {brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosSize, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
+import {brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosSideInstances, brokerMacosSize, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosLifecycleRequest, BrokerMacosLifecycleInput, BrokerMacosLifecycleResponse, BrokerMacosProviderResult, BrokerMacosIpObservation, BrokerMacosPlannedCommand, BrokerMacosRollback , BrokerMacosBoot, BrokerMacosPublication, BrokerMacosHelperPreparation} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosVmLifecyclePorts} from "../../ports/lifecycle/macos-vm-lifecycle.js";
 
@@ -186,7 +186,11 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
         let helperPreparation: BrokerMacosHelperPreparation | undefined;
         if (success && starting) {
             if (!(remainingMs() >= 1)) return {kind: "operation-failed", plan, device: expected, execution, success: false, invoked: true, mutatesHost: true, recoveryRequired: true, failure: "start-budget-exhausted"};
-            try {boot = await waitForBrokerMacosBoot(parsed,expected,command,{...ports, remainingMs}); if (!boot.ok) success = false;}
+            try {
+                boot = await waitForBrokerMacosBoot(parsed,expected,command,{...ports, remainingMs});
+                if (!boot.ok) success = false;
+                if (!boot.ok && boot.reason === "machine-ended" && command.kind === "ready" && ports.endedStart) execution = ports.endedStart(command.effect,execution);
+            }
             catch {return {kind: "operation-failed", plan, device: expected, execution, success: false, invoked: true, mutatesHost: true, recoveryRequired: true, failure: "boot-threw"};}
             if (success) {
                 const device = expected && typeof expected === "object" ? {...expected as Record<string, unknown>} : {};
@@ -215,7 +219,23 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
             }
         }
         let publication: BrokerMacosPublication | undefined;
-        if (success) {
+        if (success && parsed.command === "device_delete" && command.kind === "ready" && command.provider === "tart") {
+            // After the machine: when it cannot be deleted, its snapshots stay. The record forgets each one as it goes, so a repeated delete does the rest.
+            try {
+                for (const side of brokerMacosSideInstances(ownerId,expected)) {
+                    const options = {timeoutMs: ports.machineTimeoutMs, outputLimit: ports.outputLimit};
+                    execution = await ports.execute(ports.prepareDelete(command.effect,side),options);
+                    success = await reachedAsync("delete",brokerMacosCommandSucceeded(execution),async () => await ports.observeMachine?.(command.effect,side,{...options, timeoutMs: ports.commandTimeoutMs}) ?? "unknown");
+                    if (!success) break;
+                    const forgotten = ports.publish(ownerId,parsed.stateKey,parsed.deviceId,expected,{kind: "forget-instance", instance: side, boot: null});
+                    if (!forgotten.matched) {publication = forgotten; break;}
+                    expected = structuredClone(forgotten.device);
+                }
+            } catch {
+                return {kind: "operation-failed", plan, device: expected, execution, success: false, invoked: true, mutatesHost: true, recoveryRequired: false, failure: "execution-threw", ...(auxiliary ? {auxiliary: auxiliary.result} : {})};
+            }
+        }
+        if (success && !publication) {
             try {
                 if (starting && !(remainingMs() >= 1)) return {kind: "operation-failed", plan, device: expected, execution, success: false, invoked: true, mutatesHost: true, recoveryRequired: true, failure: "start-budget-exhausted", boot, helperPreparation};
                 publication = ports.publish(ownerId,parsed.stateKey,parsed.deviceId,expected,{kind: starting ? "start" : parsed.command === "device_stop" ? "stop" : "delete", boot, ...(helperPreparation ? {helper: helperPreparation.helper} : {})});

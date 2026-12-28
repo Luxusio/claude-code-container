@@ -31,6 +31,8 @@ export function removeRegisteredWorktree(
     sourceEnvironment?: NodeJS.ProcessEnv,
     mutationGuard?: () => void,
     quarantinedContentGuard?: (quarantinedPath: string) => void,
+    /** Whether the next command may delete edits as well, if this one is killed. */
+    mayLoseEdits = force,
 ): void {
     mutationGuard?.();
     const sourceIdentity = captureNestedRepositoryIdentity(sourceRepository);
@@ -132,7 +134,7 @@ export function removeRegisteredWorktree(
             registration: managementDirectory,
             gitFile: originalGitFile.content.toString("utf-8"),
             gitdir: originalGitdir.content.toString("utf-8"),
-            force,
+            force: mayLoseEdits,
         },
     });
     try {
@@ -210,10 +212,8 @@ export function removeRegisteredWorktree(
     } catch (error) {
         if (error instanceof UndeletableRestError) throw error;
         try {
-            if (pathExistsStrict(quarantine.path)) {
-                quarantine.note.change({ state: "aside" });
-                assertTargetGeneration();
-            }
+            if (pathExistsStrict(quarantine.path)) assertTargetGeneration();
+            // The folder goes back before anything is written, because the disk may be full.
             const restored = rollbackQuarantinedPath(
                 worktreePath,
                 quarantine,
@@ -259,6 +259,8 @@ export function removeRegisteredWorktree(
                 throw new Error("Worktree path was recreated; original content remains in its private quarantine");
             }
         } catch (rollbackError) {
+            // The next command puts it back.
+            try { if (pathExistsStrict(quarantine.path)) quarantine.note.change({ state: "aside" }); } catch { /* Without it, only edits keep it from being deleted. */ }
             throw new Error(
                 `${(error as Error).message}; quarantine rollback failed: ${(rollbackError as Error).message}`,
                 { cause: error },

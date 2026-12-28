@@ -1,7 +1,7 @@
 import type { CommitDetail, Status } from "../../src/git/domain/model";
 import { createDrafts, joinTexts } from "../app/drafts";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
-import { isPartial } from "./facts";
+import { isPartial, isWork } from "./facts";
 import type { Git } from "./git";
 import { short } from "./words";
 
@@ -86,7 +86,7 @@ export class CommitBox {
     private missing() {
         const status = this.git.folder.status!;
         if (!this.git.full) return status.conflicts || status.operation ? "Git 전체 보기에서 진행 중인 작업을 먼저 마치세요."
-            : status.truncated ? "파일이 너무 많습니다. Git 전체 보기에서 저장하세요." : !status.changes.length ? "저장할 변경이 없습니다."
+            : status.truncated ? "파일이 너무 많습니다. Git 전체 보기에서 저장하세요." : !status.changes.some(isWork) ? status.changes.length ? "업데이트 전인 서브모듈뿐이라 저장할 변경이 없습니다." : "저장할 변경이 없습니다."
             : this.message.value.trim() ? "" : "무엇을 바꿨는지 적으세요.";
         const staged = isPartial(status) || status.changes.some(r => r.layer === "staged");
         if (status.conflicts) return "충돌을 먼저 해결하세요.";
@@ -125,7 +125,7 @@ export class CommitBox {
     private detail(commit: string) { return this.git.folder.read<CommitDetail>("gitCommitDetail",{commit}); }
     /** Everything that is listed, for who does not choose with Git what goes in. */
     private async save() {
-        const {folder} = this.git, asked = folder.status!, {changes} = asked, paths = new Set(changes.map(r => r.path)), rest = changes.filter(r => r.layer !== "staged");
+        const {folder} = this.git, asked = folder.status!, {changes} = asked, paths = new Set(changes.map(r => r.path)), rest = changes.filter(r => r.layer !== "staged" && isWork(r));
         const here = this.git.choices.now("folder");
         if (rest.length && !await this.git.runAll([{request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))}])) return;
         // Something that was not in the list has to be read first.

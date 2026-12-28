@@ -621,6 +621,9 @@ describe("Hyper-V provider adapter", () => {
         const inner = Buffer.from(outer.match(/\$InnerEncoded = '([^']+)'/)?.[1] ?? "", "base64").toString("utf16le");
         expect(inner.indexOf("$Reader.ReadLine()")).toBeGreaterThan(-1);
         expect(inner.indexOf("$Reader.ReadLine()")).toBeLessThan(inner.indexOf("$Envelope = [ordered]@{ ok = $true"));
+        for (const change of ["Dism\\Enable-WindowsOptionalFeature", "Add-LocalGroupMember"]) {
+            expect(inner.indexOf("$Reader.ReadLine()")).toBeLessThan(inner.indexOf(change));
+        }
     });
 
     it("builds a fixed Microsoft Windows Server VHDX acquisition command", () => {

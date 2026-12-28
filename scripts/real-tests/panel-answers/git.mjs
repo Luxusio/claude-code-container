@@ -453,7 +453,7 @@ export const parts = {
         await t.answer(second.number,done);
     },
     async "a push from a branch that CCC named itself goes to the one that it stands for"(t) {
-        const {repositories} = await begin(t,{one:status("one",{branch:"main-2",upstream:"origin/main",ahead:1,behind:0})});
+        const {repositories,now} = await begin(t,{one:status("one",{branch:"main-2",upstream:"origin/main",ahead:1,behind:0})});
         repositories[0].standIn = {branch:"main-2",upstream:"origin/main"};
         await t.on("gitRepositories",{answer:{repositories}});
         await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
@@ -466,6 +466,17 @@ export const parts = {
         assert.deepEqual(run.params.request,{kind:"push",remote:"origin",target:"main"});
         assert.equal(await t.page.getByRole("dialog").count(),0);
         await t.answer(run.number,done);
+        await t.settle();
+        // Sent to an own copy of the project, it still has the name that the user knows.
+        await now({one:status("one",{branch:"main-2",upstream:"origin/main",pushRemote:"fork",ahead:1,behind:0})});
+        await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin","fork"],truncated:false}});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.settle();
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const dialog = t.page.getByRole("dialog");
+        assert.equal(await dialog.getByRole("textbox",{name:"원격 브랜치"}).inputValue(),"main");
+        assert.match(await dialog.getByRole("combobox",{name:"원격"}).textContent(),/fork/);
+        assert.equal(await dialog.getByRole("combobox",{name:"보낼 곳"}).count(),0);
     },
     async "taking back one file leaves a staged file alone that Git would not list again"(t) {
         const added = row("b.log","staged","A"), mine = row("a.txt","unstaged");

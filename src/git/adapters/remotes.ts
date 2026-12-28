@@ -4,12 +4,11 @@ import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
 import { blocked, branchName, follow, plan, refused, type Context, type Of, type Plan } from "./plan.js";
 import { objection, receiverAt, receiving } from "./receivers.js";
-import { commitOf, digest, isAncestor, meantFor, type Repository } from "./repository.js";
+import { commitOf, digest, isAncestor, meantFor, pushRemote, remoteNames, type Repository } from "./repository.js";
 import { maybe, read, redact, text, write, writeWithout } from "./run.js";
 
-const names = async (repo: Repository) => (await text(repo,["remote"])).split("\n").filter(Boolean);
 async function known(repo: Repository, remote: string) {
-    if (!(await names(repo)).includes(remote)) throw new ServerError("no-remote","저장소에 없는 원격입니다.");
+    if (!(await remoteNames(repo)).includes(remote)) throw new ServerError("no-remote","저장소에 없는 원격입니다.");
     return remote;
 }
 /** Where a push would go. More than one address cannot be confirmed or checked as one step. */
@@ -18,28 +17,30 @@ async function pushAddress(repo: Repository, remote: string) {
     if (list.length !== 1) throw new ServerError("several-addresses","push 주소가 여러 개인 원격입니다. 터미널에서 push하세요.");
     return list[0];
 }
+/** With a person there, a program can ask for the sign-in in a browser. Ending it early would only make it ask again. */
+const signIn = 5 * 60000, alone = 60000;
 /** Asks the remote itself, and passes its words on if it does not answer. */
-async function askRemote(repo: Repository, options: string[], address: string, what: string) {
-    const {out,err,code} = await read(repo,["ls-remote",...options,"--",address,what],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
+async function askRemote(repo: Repository, options: string[], address: string, what: string, timeout: number) {
+    const {out,err,code} = await read(repo,["ls-remote",...options,"--",address,what],{timeout,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
     if (code !== 0) throw refused("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.",{output:err.trim(),timedOut:false});
     return out.toString("utf8");
 }
 /** The local copy of its branches may be old. Empty: the branch does not exist there. */
-async function remoteCommit(repo: Repository, address: string, target: string) {
-    return (await askRemote(repo,[],address,"refs/heads/" + target)).split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
+async function remoteCommit(repo: Repository, address: string, target: string, timeout = alone) {
+    return (await askRemote(repo,[],address,"refs/heads/" + target,timeout)).split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
 }
 
 /** Where a branch goes that nobody is asked about, and the branch it will be merged into. The remote says itself which one that is. */
 export async function destination(repo: Repository, branch: string): Promise<{remote: string; base: string}> {
-    const all = await names(repo), own = await maybe(repo,["config","--get","branch." + branch + ".remote"]);
+    const all = await remoteNames(repo), own = pushRemote(repo,branch,all) ?? await maybe(repo,["config","--get","branch." + branch + ".remote"]);
     const remote = own && all.includes(own) ? own : all.length === 1 ? all[0] : all.includes("origin") ? "origin" : undefined;
     if (!remote) throw new ServerError("no-remote",all.length ? "원격이 여러 개라 올릴 곳을 정할 수 없습니다." : "이 저장소에는 원격이 없습니다.");
-    const base = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(await askRemote(repo,["--symref"],await pushAddress(repo,remote),"HEAD"))?.[1];
+    const base = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(await askRemote(repo,["--symref"],await pushAddress(repo,remote),"HEAD",alone))?.[1];
     if (!base) throw new ServerError("no-branch","원격의 기본 브랜치를 알 수 없습니다.");
     return {remote,base};
 }
 
-const silence = 120000;
+const silence = 120000, sendingSilence = 15 * 60000;
 export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Promise<Plan> {
     await known(repo,remote);
     return plan({},{target:remote},async () => {
@@ -53,7 +54,7 @@ export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Prom
 const checksPush = ({hooks}: Repository) => hooks.list.some(({name}) => name === "pre-push");
 export async function push({repo,now}: Context, request: Of<"push">): Promise<Plan> {
     const remote = await known(repo,request.remote), target = await branchName(repo,request.target), address = await pushAddress(repo,remote);
-    const there = await remoteCommit(repo,address,target), here = now.head;
+    const there = await remoteCommit(repo,address,target,request.unattended ? alone : signIn), here = now.head;
     const present = there !== "" && await commitOf(repo,there) !== undefined;
     const ahead = present && here !== "" && await isAncestor(repo,there,here);
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
@@ -73,8 +74,8 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         const ref = "refs/heads/" + target;
         // The remote takes the update only while its branch is still where the user saw it.
         const other = receiver && receiving(receiver);
-        const written = await (request.unattended ? writeWithout : write)(repo,["push","--porcelain","--no-follow-tags","--recurse-submodules=" + submodules,
-            "--force-with-lease=" + ref + ":" + there,...(other ? [other.option] : []),"--",remote,here + ":" + ref]).finally(() => other?.done());
+        const written = await (request.unattended ? writeWithout : write)(repo,["push","--porcelain","--progress","--no-follow-tags","--recurse-submodules=" + submodules,
+            "--force-with-lease=" + ref + ":" + there,...(other ? [other.option] : []),"--",remote,here + ":" + ref],{idle:sendingSilence}).finally(() => other?.done());
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
             // A refusal of the remote, or something on this computer that stopped the push before anything was sent.

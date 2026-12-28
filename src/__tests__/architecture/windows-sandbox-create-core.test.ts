@@ -25,10 +25,14 @@ describe("direct synchronous Sandbox create policy", () => {
         expect(result).toMatchObject({ kind: "created", device: { id: "sandbox", ownerId: "owner", status: "stopped", memoryMb: 4096, minimized: true, createdAt: "tick-1", updatedAt: "tick-2" } });
         expect(f.trace).toEqual(["derive", "read", "owner", "helper", "clock", "clock", "claim"]);
     });
+    it.each(["operations", "devices.json", "a:b", "SANDBOX"])("refuses the new id %s before helper effects", deviceId => {
+        const f = fixture(); f.ports.readDefinitions = () => [{ id: "sandbox" }];
+        expect(f.app.create({ ...input, deviceId })).toMatchObject({ kind: "refused" }); expect(f.files).toEqual([]);
+    });
     it("skips other backends and refuses duplicate before helper effects", () => {
         const f = fixture(); expect(f.app.create({ backend: "container" })).toEqual({ kind: "skipped" }); expect(f.trace).toEqual([]);
         f.ports.readDefinitions = () => { f.trace.push("read"); return [{ id: "sandbox" }]; };
-        expect(f.app.create(input)).toEqual({ kind: "duplicate", id: "sandbox" }); expect(f.trace).toEqual(["derive", "read"]); expect(f.files).toEqual([]);
+        expect(f.app.create(input)).toEqual({ kind: "refused", message: "Device already exists for this owner: sandbox" }); expect(f.trace).toEqual(["derive", "read"]); expect(f.files).toEqual([]);
     });
     it.each([null, "raw", Infinity, 0])("retains direct raw memory %j and Boolean/minimized rules", memoryMb => {
         const f = fixture(); const result = f.app.create({ ...input, deviceId: "explicit", memoryMb, networking: "truthy", clipboard: 0, vgpu: {}, minimized: null });

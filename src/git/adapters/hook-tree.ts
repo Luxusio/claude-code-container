@@ -1,92 +1,40 @@
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, parse, relative } from "node:path";
 import { readLink, text, within } from "./files.js";
 import { gitFor } from "./hook-git.js";
+import { begin, hashOf, move, stateOf, take, write, type Kept, type Tree } from "./hook-moves.js";
 import { slashes, type Hook, type Hooks } from "./hooks.js";
 
 /** A folder in which some files have a fixed content, and everything else around them leads to the real place. */
 function mirror(root: string, base: string) {
-    const made = new Set<string>(), fixed = new Map<string,Buffer>(), around = new Map<string,Seen>();
+    const tree: Tree = {root,base,folders:[],entries:{}};
     const folder = (path: string): string => {
         const at = join(root,relative(base,path));
-        if (!made.has(path)) {
+        if (!tree.folders.includes(path)) {
             if (path !== base) folder(dirname(path));
             mkdirSync(at,{recursive:true,mode:0o700});
-            made.add(path);
+            tree.folders.push(path);
         }
         return at;
     };
     return {
+        tree,
         folder,
         put(path: string, content: Buffer, runs: boolean) {
             const at = join(folder(dirname(path)),basename(path));
             writeFileSync(at,content,{mode:runs ? 0o700 : 0o600});
-            fixed.set(path,content);
+            tree.entries[path] = {hash:hashOf(content)};
             return at;
         },
-        /** `complete`: nothing is added in there. */
-        surround(complete?: string) {
-            for (const path of made) if (!complete || !within(complete,path)) for (const name of namesIn(path)) {
-                const from = join(path,name), at = join(root,relative(base,path),name);
-                if (link(from,at)) around.set(from,seenAt(from));
-            }
-        },
-        /** Puts what a hook has changed next to itself where the user has it. */
-        keep(kept: Kept) {
-            // `repositoryIn` answers for this one.
-            const repository = join(base,".git");
-            for (const path of made) if (path !== repository && isReal(path)) {
-                const at = join(root,relative(base,path)), names = new Set(readdirSync(at));
-                for (const name of names) {
-                    const to = join(path,name), own = fixed.get(to);
-                    if (to === repository || made.has(to)) continue;
-                    const result = replace(join(at,name),to,own ?? around.get(to));
-                    if (result && !own) kept[result].push(relative(base,to));
-                }
-                for (const to of [...fixed.keys(),...around.keys()]) if (dirname(to) === path && !names.has(basename(to))) {
-                    const old = lstatSync(to,{throwIfNoEntry:false}), was = fixed.get(to) ?? around.get(to)!;
-                    if (!old || old.isDirectory()) continue;
-                    if (isStill(to,was)) rmSync(to,{force:true}); else if (!fixed.has(to)) kept.left.push(relative(base,to));
-                }
+        /** `own`: nothing is added in there. */
+        surround(own?: string) {
+            tree.own = own;
+            for (const path of tree.folders) if (!own || !within(own,path)) for (const name of namesIn(path)) {
+                const from = join(path,name);
+                if (link(from,join(root,relative(base,path),name))) tree.entries[from] = {state:stateOf(from)};
             }
         },
     };
-}
-/** Whether no link that somebody has put there meanwhile leads elsewhere. */
-const isReal = (folder: string) => { try { return realpathSync(folder) === folder; } catch { return false; } };
-/** Files, from the top of the project. `late`: they are in their place now, but were not yet while Git worked. `left`: somebody else has changed
- *  them too, and the hook's content is not there. */
-export interface Kept { late: string[]; left: string[] }
-/** A file as it was before the hook, by where it really is. Undefined parts: there was none. */
-interface Seen { real?: string; state?: string }
-function seenAt(path: string): Seen {
-    try {
-        const real = realpathSync(path), {ino,size,mtimeNs} = statSync(real,{bigint:true});
-        return {real,state:[ino,size,mtimeNs].join()};
-    } catch { return {}; }
-}
-/** Whether nobody has changed the file, or put another one or a link in its place. */
-function isStill(path: string, was: Buffer | Seen) {
-    if (Buffer.isBuffer(was)) return statSync(path,{throwIfNoEntry:false})?.isFile() === true && was.equals(readFileSync(path));
-    const now = seenAt(path);
-    return now.real === was.real && now.state === was.state;
-}
-/** `was`: what the user has allowed there, or the file as it was. Without it, there was nothing. Undefined if the hook has changed nothing. */
-function replace(from: string, to: string, was?: Buffer | Seen): keyof Kept | undefined {
-    const stat = lstatSync(from), old = lstatSync(to,{throwIfNoEntry:false});
-    if (stat.isDirectory()) {
-        if (old) return "left";
-        cpSync(from,to,{recursive:true});
-        return "late";
-    }
-    if (!stat.isFile() || Buffer.isBuffer(was) && was.equals(readFileSync(from))) return undefined;
-    if (was ? !old || !isStill(to,was) : old) return "left";
-    const target = old?.isSymbolicLink() ? realpathSync(to) : to;
-    const next = target + ".ccc-" + process.pid;
-    copyFileSync(from,next);
-    chmodSync(next,old ? statSync(target).mode & 0o777 : stat.mode & 0o111 ? 0o755 : 0o644);
-    renameSync(next,target);
-    return "late";
 }
 /** Of a folder further up one may know the way through without being able to list it. */
 const namesIn = (folder: string) => { try { return readdirSync(folder); } catch { return []; } };
@@ -106,18 +54,16 @@ function repositoryIn(at: string, base: string): (() => void) | undefined {
     // Git reads its own format only from the file itself, never from one that is included. It writes a new value into the last section
     // of that name, so ours comes first, unless it has to win.
     const ours = `[core]\n\tbare = false\n\tworktree = ${JSON.stringify(slashes(base))}\n`;
-    const written = /^\s*(worktree|bare\s*=\s*true)\b/im.test(settings) ? settings + "\n" + ours : ours + settings;
+    const written = /^[ \t]*(worktree|bare[ \t]*=[ \t]*true)\b/im.test(settings) ? settings + "\n" + ours : ours + settings;
     writeFileSync(join(at,"config"),written);
     // Git takes no link here.
     writeFileSync(join(at,"HEAD"),head);
-    const links = new Map<string,Seen>();
+    const links = new Map<string,string | undefined>();
     for (const from of new Set([directory,common])) for (const name of readdirSync(from))
-        if (name !== "commondir" && link(join(from,name),join(at,name))) links.set(name,seenAt(join(from,name)));
+        if (name !== "commondir" && link(join(from,name),join(at,name))) links.set(name,stateOf(join(from,name)));
     const put = (to: string, was: string, now: string) => {
         if (text(to,1024 * 1024) !== was) throw new Error("Two programs have changed it: " + to);
-        const next = to + ".ccc-" + process.pid;
-        writeFileSync(next,now,{mode:statSync(to).mode & 0o777});
-        renameSync(next,to);
+        write(to,now,statSync(to).mode & 0o777);
     };
     return () => {
         const now = (name: string) => text(join(at,name),1024 * 1024);
@@ -129,8 +75,9 @@ function repositoryIn(at: string, base: string): (() => void) | undefined {
         }
         for (const name of readdirSync(at)) if (!["HEAD","config"].includes(name) && !name.endsWith(".lock")) {
             const to = join(existsSync(join(common,name)) ? common : directory,name);
-            // A folder that was there is a link, or holds the hooks.
-            if (!lstatSync(join(at,name)).isDirectory() || !existsSync(to)) replace(join(at,name),to,links.get(name));
+            // What was there is a link. A folder that was there can also be one that holds the hooks.
+            const stat = lstatSync(join(at,name));
+            if (stat.isFile() || (stat.isDirectory() && !existsSync(to))) take(join(at,name),to,links.get(name));
         }
     };
 }
@@ -164,12 +111,12 @@ export function plantHooks({folder,base,list,others}: Hooks & {folder: string; b
     const back = existsSync(join(base,".git")) ? repositoryIn(join(place,"tree/.git"),base) : undefined;
     tree.surround(folder);
     far?.surround();
+    const trees = [tree,...(far ? [far] : [])].map(one => one.tree);
+    begin(place,trees);
     // On Windows most files are missing in the tree, and a program there does not find a script in the place of git.exe.
-    const first = process.platform === "win32" ? undefined : gitFor(place,[{root:join(place,"tree"),base},...(far ? [{root:join(place,"far"),base:parse(base).root}] : [])]);
+    const first = process.platform === "win32" ? undefined : gitFor(place,trees);
     return {programs,...(first ? {first} : {}),keep() {
-        const kept: Kept = {late:[],left:[]};
-        tree.keep(kept);
-        far?.keep(kept);
+        const kept = move(place,true)!;
         back?.();
         return kept;
     }};

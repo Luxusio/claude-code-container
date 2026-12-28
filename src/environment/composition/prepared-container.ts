@@ -1,5 +1,6 @@
 import type { ContainerExecPorts } from "../../container/ports/container-exec.js";
 import { projectToolsTrusted } from "../adapters/mise.js";
+import { CccError } from "../../failure/domain/index.js";
 
 /** Codex of a session of the page starts through a program of CCC. Everything else about its start stays as it is. */
 export function linkedCodexPorts<Prepared extends {command: string[]}>(native: ContainerExecPorts<Prepared>, link: string): ContainerExecPorts<Prepared> {
@@ -19,7 +20,7 @@ export function preparedContainerPorts<Prepared>(native: ContainerExecPorts<Prep
         installProjectTools() { /* The user trusts and installs mise tools. */ },
         containerStatus(name) {
             const status = native.containerStatus(name);
-            if (expected !== undefined && (!status.running || status.containerId !== expected)) throw new Error("The prepared container of this project no longer runs. Nothing was started. Check it under execution environments.");
+            if (expected !== undefined && (!status.running || status.containerId !== expected)) throw new CccError("environment-not-ready", "The prepared container of this project no longer runs. Nothing was started. Check it under execution environments.");
             joined = status.running ? status.containerId ?? undefined : undefined;
             return status;
         },

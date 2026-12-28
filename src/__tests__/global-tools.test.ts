@@ -88,12 +88,13 @@ describe("ensureTools (npm tools)", () => {
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // Node installation
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // npm install success
+        spawnSyncMock.mockReturnValueOnce(makeResult(0, "READY\n")); // installed tool runs
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // wrapper fixturecli
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // requested-tool proof
 
         ensureTools(container, getToolByName("fixturecli")!);
 
-        expect(spawnSyncMock).toHaveBeenCalledTimes(6);
+        expect(spawnSyncMock).toHaveBeenCalledTimes(7);
 
         // Verify install command uses mise exec node@24 
         const installCall = spawnSyncMock.mock.calls[3];
@@ -108,7 +109,7 @@ describe("ensureTools (npm tools)", () => {
         expect(shCmd).not.toContain("opencode-ai");
 
         // Verify wrapper creation
-        const wrapperCall = spawnSyncMock.mock.calls[4];
+        const wrapperCall = spawnSyncMock.mock.calls[5];
         const wrapperArgs = wrapperCall[1] as string[];
         const wrapperCmd = wrapperArgs[wrapperArgs.length - 1];
         expect(wrapperCmd).toContain("mise exec node@24 -- fixturecli");
@@ -196,7 +197,7 @@ describe("ensureTools (npm tools)", () => {
     });
         // This runs the Linux container probe verbatim, including coreutils timeout.
         it.skipIf(process.platform !== "linux").each([
-            "healthy", "missing", "broken", "runtime-missing", "missing-node", "resolver-failure", "timeout", "killed", "missing-timeout",
+            "healthy", "missing", "partial", "broken", "runtime-missing", "missing-node", "resolver-failure", "timeout", "killed", "missing-timeout",
         ])("executes the persisted binary probe with %s state and a PATH decoy", async (outcome) => {
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "codex\n"));
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "READY\n"));
@@ -234,6 +235,8 @@ if [ "$CCC_TEST_OUTCOME" = broken ]; then echo 'broken package' >&2; exit 1; fi
 if [ "$CCC_TEST_OUTCOME" = runtime-missing ]; then echo 'runtime dependency missing' >&2; exit 127; fi
 printf '1.0.0\\n'
 `, { mode: 0o755 });
+            const record = join(bin, "..", ".ccc-codex");
+            if (outcome === "partial") writeFileSync(record, "partial\n");
             try {
                 const probe = actualSpawnSync("/bin/sh", ["-c", script
                     .replaceAll("~/.local/", '"$CCC_TEST_HOME"/.local/')
@@ -252,6 +255,8 @@ printf '1.0.0\\n'
                 if (outcome === "broken" || outcome === "runtime-missing") {
                     expect(probe).toMatchObject({ status: 0, stdout: "BROKEN\n" });
                     expect(probe.stderr).toMatch(/broken package|runtime dependency missing/);
+                } else if (outcome === "partial") {
+                    expect(probe).toMatchObject({ status: 0, stdout: "BROKEN\n", stderr: "its installation was not finished\n" });
                 } else if (["resolver-failure", "timeout", "killed", "missing-timeout"].includes(outcome)) {
                     expect(probe.status).not.toBe(0);
                     expect(probe.stderr).toMatch(/mise resolution failed|Timed out verifying|was killed \(exit 137\)|requires timeout/);
@@ -261,6 +266,7 @@ printf '1.0.0\\n'
                     expect(probe.status).toBe(0);
                     expect(probe.stdout.trim()).toBe(outcome === "healthy" ? "READY" : "MISSING");
                 }
+                expect(existsSync(record) && readFileSync(record, "utf-8")).toBe(outcome === "healthy" ? "ready\n" : outcome === "partial" && "partial\n");
                 if (existsSync(marker)) expect(readFileSync(marker, "utf-8")).toBe("actual");
                 if (["missing", "missing-node"].includes(outcome)) expect(existsSync(marker)).toBe(false);
             } finally {
@@ -295,6 +301,7 @@ printf '1.0.0\\n'
             mkdirSync(join(directory, "bin"));
             writeFileSync(join(directory, ".local", "bin", "mise"), `#!/bin/sh\necho "${directory}"\n`, { mode: 0o755 });
             writeFileSync(join(directory, "bin", "codex"), "", { mode: 0o755 });
+            writeFileSync(join(directory, ".ccc-codex"), "ready\n");
             const result = actualSpawnSync("/bin/sh", ["-c", probe.replaceAll("/home/ccc/.local/bin", directory)],
                 { encoding: "utf-8", env: { ...process.env, HOME: directory } });
             expect(result.stdout.trim()).toBe(answer);

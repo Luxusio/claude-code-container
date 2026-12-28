@@ -19,6 +19,9 @@ describe("one broker protocol", () => {
     it("rejects protocol 5 brokers that retain the previous operation asset pin", () => {
         expect(isCompatibleBrokerProtocol(5)).toBe(false);
     });
+    it("replaces the broker that an installed CCC left running with protocol 15", () => {
+        expect(isCompatibleBrokerProtocol(15)).toBe(false);
+    });
     it.each([undefined, null, String(DEVICE_BROKER_PROTOCOL_VERSION), true, 0, DEVICE_BROKER_PROTOCOL_VERSION - 1, DEVICE_BROKER_PROTOCOL_VERSION + 1, NaN, {}, []])("rejects absent, malformed or different protocol %s", (value) => {
         expect(isCompatibleBrokerProtocol(value)).toBe(false);
     });

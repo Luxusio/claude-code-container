@@ -1,8 +1,8 @@
 import "./folder.css";
 import { badge, h, type Child } from "../../ui";
 
-/** `missing`: nothing is at the path. `replaced`: something else is there now. */
-export type FolderState = "ready" | "missing" | "replaced";
+/** `missing`: nothing is at the path. `replaced`: something else is there now. `away`: its drive does not answer. */
+export type FolderState = "ready" | "missing" | "replaced" | "away";
 export interface FolderFacts {
     path: string;
     state: FolderState;
@@ -10,7 +10,7 @@ export interface FolderFacts {
     links?: "source-missing" | "path-mismatch";
     unreadable?: boolean;
 }
-const problems = {missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜","source-missing":"Git 원본을 찾을 수 없음","path-mismatch":"Git 연결 위치가 다름"};
+const problems = {missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜",away:"드라이브가 응답하지 않음","source-missing":"Git 원본을 찾을 수 없음","path-mismatch":"Git 연결 위치가 다름"};
 
 /** Why a connected folder cannot be used now. Nothing if it can. */
 export const folderProblem = ({state,links,unreadable}: Omit<FolderFacts,"path">): string | undefined =>

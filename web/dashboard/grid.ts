@@ -100,7 +100,7 @@ export function createGrid(app: App, options: GridOptions) {
             handle.addEventListener("pointerdown",event => follow(event,entry.id,true));
             element.append(handle);
         }
-        const content = mountWidget(body,app,entry,catalog,scope,options.mode !== "live");
+        const content = mountWidget(body,app,entry,catalog,scope,options.mode !== "live",doc?.id);
         content.setVisible(visible);
         return {element,content};
     }
@@ -114,7 +114,7 @@ export function createGrid(app: App, options: GridOptions) {
                 const {rect:_rect,...rest} = w, old = parts.get(w.id);
                 // A project can be archived and restored while its widget is on the screen.
                 const there = about.projects.some(p => p.id === w.project);
-                const key = JSON.stringify([rest,about.widgets.find(v => v.id === w.type),w.automationId ? about.automations : 0,there]);
+                const key = JSON.stringify([next.id,rest,about.widgets.find(v => v.id === w.type),w.automationId ? about.automations : 0,there]);
                 if (old?.key === key) continue;
                 old?.content.dispose();
                 const made = build(w);

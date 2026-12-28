@@ -765,15 +765,23 @@ describe("device-lab MCP", () => {
         expect(implicitBrokerProbeOptions()).toEqual(expect.objectContaining({
             hostCandidates: expect.arrayContaining(["127.0.0.1", "host.docker.internal"]),
             port: 17373,
-            timeoutMs: 1000,
+            brokerProbeTimeoutMs: 1000,
             autolaunch: true,
         }));
         expect(implicitBrokerProbeOptions({}, { allowDefault: true })).toEqual(expect.objectContaining({
             hostCandidates: expect.arrayContaining(["127.0.0.1", "host.docker.internal"]),
             port: 17373,
-            timeoutMs: 1000,
+            brokerProbeTimeoutMs: 1000,
             autolaunch: true,
         }));
+    });
+
+    it.each([[{}, undefined], [{ timeoutMs: 60_000 }, 60_000]])("leaves the time of an operation alone when it finds the way to the broker %j", (args, expected) => {
+        const route = implicitBrokerProbeOptions(args);
+        const merged: { timeoutMs?: number; brokerProbeTimeoutMs?: number } = { ...args, ...route };
+        expect(merged.timeoutMs).toBe(expected);
+        expect(merged.brokerProbeTimeoutMs).toBeGreaterThan(0);
+        expect(merged.brokerProbeTimeoutMs).toBeLessThanOrEqual(2000);
     });
 
     describe("isolated owner credential discovery", () => {
@@ -1158,7 +1166,7 @@ describe("device-lab MCP", () => {
                     body: { method: "broker.device.tool.invoke", params: {
                         backend: "ios-simulator", deviceId: "wire-ios", tool: "device_exec", ...forms[index],
                     } } });
-                for (const key of ["irrelevantPrivateValue", "hostCandidates", "autolaunch", "rpcTimeoutMs"])
+                for (const key of ["irrelevantPrivateValue", "hostCandidates", "port", "autolaunch", "rpcTimeoutMs"])
                     expect(request.body.params).not.toHaveProperty(key);
             }
             expect(received[0].body.params.argv).toEqual(["launchctl", "", " managerpid ", "$(touch private); 'quoted'", "한글\n"]);

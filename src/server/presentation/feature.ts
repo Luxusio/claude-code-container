@@ -43,7 +43,7 @@ interface ServerControl {
     end(): void;
 }
 /** What the agents of one hosted project report, and how an answer of the user reaches them. */
-export interface AgentReports { project: string; registry: Pick<Registry, "list" | "notifications" | "restore" | "respond" | "result" | "watch" | "exchanges" | "delivery" | "prompted"> }
+export interface AgentReports { project: string; registry: Pick<Registry, "list" | "notifications" | "restore" | "respond" | "result" | "watch" | "exchanges" | "delivery" | "prompted" | "wrote"> }
 
 /** Everything a feature may use. No keys, no database, no process handles. */
 export interface FeatureContext {
@@ -64,6 +64,8 @@ export interface FeatureContext {
     holdFolder?(path: string): () => void;
     /** Address of this server for webhooks of this computer, without the private page key. */
     origin(): string;
+    /** All addresses it listens at, also those of earlier starts. */
+    origins?(): string[];
     /** Address of an empty isolated frame for a view of a plugin, which may use these outside addresses only. */
     viewAddress?(domains: ViewDomains): string;
     /** Reports a background problem without failing the server. */

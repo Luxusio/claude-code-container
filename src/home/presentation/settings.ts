@@ -38,6 +38,8 @@ const fileSchemaV2 = z.strictObject({
     inbox: inbox.optional(), usage: usage.optional(), sessions: sessions.optional(),
     dashboards: z.array(doc).max(50).optional(),
     layouts: z.array(doc).max(50).optional(),
+    /** IDs of those that are in use. Missing: the built-in one is, or the file does not know. */
+    selected: z.strictObject({dashboard: z.string().optional(), layout: z.string().optional()}).optional(),
 });
 export type SettingsFile = z.infer<typeof fileSchemaV2>;
 export type General = Pick<z.infer<typeof fileSchema>, "defaultTool" | "inbox" | "usage" | "sessions">;
@@ -129,11 +131,12 @@ export function exportSettings(entries: Entry[], includeGeneral = true): {file: 
         dashboards: entries.filter(e => e.kind === "dashboard").map(e => e.doc),
         layouts: entries.filter(e => e.kind === "layout").map(e => e.doc),
     });
-    return {file: fileSchemaV2.parse({version: 2, ...(includeGeneral ? generalSettings() : {}), ...value}), omitted};
+    const used = entries.filter(e => e.used).map(e => [e.kind, (e.doc as {id: string}).id]);
+    return {file: fileSchemaV2.parse({version: 2, ...(includeGeneral ? generalSettings() : {}), ...value, ...(used.length ? {selected: Object.fromEntries(used) as object} : {})}), omitted};
 }
 export const importedEntries = (file: SettingsFile): Entry[] => [
-    ...(file.dashboards ?? []).map(doc => ({kind: "dashboard" as const, doc})),
-    ...(file.layouts ?? []).map(doc => ({kind: "layout" as const, doc})),
+    ...(file.dashboards ?? []).map(doc => ({kind: "dashboard" as const, doc, used: doc.id !== undefined && doc.id === file.selected?.dashboard})),
+    ...(file.layouts ?? []).map(doc => ({kind: "layout" as const, doc, used: doc.id !== undefined && doc.id === file.selected?.layout})),
 ];
 /** Writes the given parts only if they still have the values the user compared. */
 export function saveGeneral(change: Partial<General>, expected: General) {

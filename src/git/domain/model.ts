@@ -13,6 +13,8 @@ export interface Row {
     code: string;
     layer: Layer;
     submodule?: boolean;
+    /** The folder of this submodule is only not yet at the commit that is recorded for it. To record its present one would undo somebody's update. */
+    behind?: boolean;
 }
 export interface Operation {
     kind: OperationKind;
@@ -45,6 +47,8 @@ export interface Status {
     meant?: boolean;
     ahead?: number;
     behind?: number;
+    /** Where the user has told Git to send this branch, if not to the remote that it follows. */
+    pushRemote?: string;
     changes: Row[];
     conflicts: number;
     /** The list ends at a limit. */
@@ -110,6 +114,8 @@ export interface Worktree {
     branch?: string;
     locked?: string;
     missing: boolean;
+    /** Its drive does not answer, so nobody knows whether the folder is there. */
+    away?: true;
     /** Registered inside a container. Only that container knows whether the folder exists. */
     container: boolean;
     /** Branches that an unfinished rebase or bisect in this copy will still move. */
@@ -126,7 +132,7 @@ export interface LostCommit extends CommitInfo { stash: boolean }
 export interface ReflogEntry { sha: string; name: string; action: string; at: number; subject: string; lost: boolean }
 
 export interface ConflictSide { label: string; exists: boolean; text?: string; binary?: boolean; tooLarge?: boolean }
-export interface Conflict { id: string; seen: string; path: string; kind: string; base: ConflictSide; ours: ConflictSide; theirs: ConflictSide; result: ConflictSide & {editable: boolean; crlf: boolean} }
+export interface Conflict { id: string; seen: string; path: string; kind: string; /** How many characters the marks have, if not 7. */ markers?: number; base: ConflictSide; ours: ConflictSide; theirs: ConflictSide; result: ConflictSide & {editable: boolean; crlf: boolean} }
 
 /** One thing the user can ask for. Commits are named by their full ID, branches by their full ref. */
 export type Request =

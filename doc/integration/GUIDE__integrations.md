@@ -54,7 +54,7 @@ While the issue service is away, `issue.start` answers with the state of the que
 
 **A merge request for a folder.** `merge-request.create` takes `checkout` in place of `repository` and `source`: the connection, the repository and the branch are those of the folder. `git.push` has to send the branch before.
 
-**Reviewers.** Both steps that create merge requests take `reviewers`, for GitHub and GitLab. If nobody can be asked, the request stays and the output has a `note`.
+**Reviewers.** Both steps that create merge requests take `reviewers`, for GitHub and GitLab. If somebody cannot be asked, the request stays and the output has a `note`.
 
 **Trusted projects.** An automation or a watch opens a session only in a project the user allowed. The mapping names the project, so the issue waits with the reason `trust` and goes on after the permission. An issue that the user starts by hand needs none.
 

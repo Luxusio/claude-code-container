@@ -771,6 +771,7 @@ require('node:module').syncBuiltinESMExports();`);
             ["key", { key: "Ctrl++" }, "key", { key: "Ctrl++", keys: "^{+}" }],
             ["key", { key: "+" }, "key", { key: "+", keys: "{+}" }],
             ["type", { text: "literal+" }, "typed", { text: "literal+", keys: "literal{+}" }],
+            ["type", { text: "one\ntwo\r\nthree\r" }, "typed", { text: "one\ntwo\r\nthree\r", keys: "one{ENTER}two{ENTER}three{ENTER}" }],
             ["scroll", { x: 7, y: 8, direction: "up", amount: 2 }, "scrolled", { x: 7, y: 8, direction: "up", amount: 2 }],
             ["cursor_position", {}, "cursor", null],
         ] as const) {

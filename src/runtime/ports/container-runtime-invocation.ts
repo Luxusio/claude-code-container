@@ -34,7 +34,8 @@ export interface PodmanLocalRuntimeTransport {
     readonly runRoot: string;
     readonly storageDriver: string;
     readonly storageOptions: readonly string[];
-    readonly transientStore: boolean;
+    /** Null for a Podman before 4.4, which does not know the option. */
+    readonly transientStore: boolean | null;
 }
 
 export interface PodmanRemoteRuntimeTransport {

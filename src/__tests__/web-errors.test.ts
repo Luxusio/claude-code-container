@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import "../../web/files/texts.js";
-import { explain, hasText, register, setBuild } from "../../web/app/errors.js";
+import { explain, hasText, placeOfNext, register, setBuild } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 // Registers its texts.
 import "../../web/repositories/panel.js";
@@ -10,12 +10,21 @@ import "../../web/repositories/panel.js";
 import "../../web/accounts/words.js";
 import { explainCode } from "../../web/environments/words.js";
 // They register the texts of their area.
+import { containerOf } from "../../web/sessions/place.js";
+import { refusal } from "../automation/domain/refusal.js";
 import "../../web/plugins/words.js";
 import "../../web/sessions/resume.js";
 
 const secret = "ghp_VerySecretToken1234567890";
 const failure = (code: string, more: ConstructorParameters<typeof RequestError>[3] = {}, details?: unknown) => new RequestError(code,"",details,more);
 
+it("takes no folder of one project into another one", () => {
+    const next = {label:"",panel:"environments",scope:{project:"a",checkout:"tree",profile:"work"}};
+    expect(placeOfNext(next,{project:"b"})).toEqual({project:"b"});
+    expect(placeOfNext(next,{project:"a",checkout:"main"})).toEqual({project:"a",checkout:"main",profile:"work"});
+    expect(placeOfNext(next)).toEqual(next.scope);
+    expect(placeOfNext({label:"",panel:"install",scope:{tool:"codex"}},{project:"b"})).toEqual({project:"b",tool:"codex"});
+});
 it("shows nothing for what the user cancelled", () => {
     expect(explain(failure("aborted"))).toBeUndefined();
     expect(explain(new DOMException("x","AbortError"))).toBeUndefined();
@@ -26,6 +35,14 @@ it("takes the kind from the server, and never calls an answer without one an err
         text:expect.stringContaining("Docker가 꺼져")});
     expect(explain(failure("something-new",{kind:"input"}))).toMatchObject({kind:"input",text:expect.stringMatching(/\(something-new\)$/)});
     expect(explain(failure("invalid"))?.kind).toBe("state");
+});
+
+it.each([["engine-forbidden",/권한이 없습니다.*usermod.*docker-users/],["engine-context-missing",/docker context use default/],
+    ["engine-remote",/다른 컴퓨터.*DOCKER_HOST/],["engine-colima",/colima start/]])("says why Docker cannot be reached and what to do, everywhere: %s",(code,text) => {
+    for (const shown of [explain(failure(code,{kind:"outside"})),explainCode(code)])
+        expect(shown).toMatchObject({title:"Docker를 사용할 수 없습니다",text:expect.stringMatching(text),next:{panel:"environments"}});
+    expect(containerOf({ready:false,reason:"unavailable",code}).text).toMatch(text);
+    expect(refusal(code)).toMatchObject({means:"user",about:"container",text:expect.stringMatching(text)});
 });
 
 it("names the next step, and the time when a limit ends", () => {

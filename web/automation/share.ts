@@ -2,7 +2,7 @@ import { at, blanked, candidates, type Candidate } from "../../src/plugin/domain
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
 import { examplePath } from "../app/folder";
-import { button, checkbox, choice, details, dialog, effects, field, form, h, input, notice, textarea } from "../ui";
+import { button, checkbox, choice, details, dialog, effects, field, form, h, input, marked, notice, textarea } from "../ui";
 import type { Catalog, Choices, Definition, JsonObject } from "./model";
 import { isPluginList } from "./names";
 import { connectionsOf } from "./prepared";
@@ -61,7 +61,7 @@ async function leave(app: App, shared: Shared, {warnings,files,name,content}: Ma
     await form({title:"내보낼 내용 확인",about:shared.name,action:"저장",wide:true,body:[
         h("p",{},"받는 사람은 아래 내용을 모두 볼 수 있습니다."),
         warnings.length > 0 && notice({kind:"state",title:"보내도 되는 내용인지 보세요",text:warnings.join("\n")}),
-        ...files.map(f => details(f.path,[h("pre",{class:"auto-shared",tabIndex:0},f.text)],f.path.startsWith("automations/"))),
+        ...files.map(f => details(f.path,[h("pre",{class:"auto-shared",tabIndex:0},...marked(f.text))],f.path.startsWith("automations/"))),
         where.root,place.root,
     ],async submit() {
         place.error();

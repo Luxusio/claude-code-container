@@ -101,7 +101,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         // Other tasks may work further down, for example in .claude/worktrees.
         const at = own.found.filter(c => c.path === path);
         const here = [...at,...all.filter(c => c.id === checkout?.id)];
-        const below = missing ? [] : own.found.filter(c => c.path !== path && places.identity(c.path));
+        const below = missing ? [] : own.found.filter(c => c.path !== path && (c.state === "away" || places.identity(c.path)));
         // Taking one of them from its project is not enough if the project has no folder elsewhere.
         const affected = new Set([...at,...below].map(c => c.id));
         const elsewhere = new Set(all.filter(c => !affected.has(c.id)).map(c => c.project));

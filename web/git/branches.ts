@@ -19,7 +19,7 @@ function words(item: Reference): [name: string, about: string, all: string] {
     if ("tag" in item) return [item.tag.name,"",item.tag.name];
     if ("stash" in item) return [item.stash.message,when(item.stash.at),item.stash.message];
     if ("tree" in item) {
-        const w = item.tree, state = [w.main && "원본",w.missing && "폴더 없음",w.locked !== undefined && "잠김",w.sessions.length && `세션 ${w.sessions.length}`];
+        const w = item.tree, state = [w.main && "원본",w.missing && "폴더 없음",w.away && "드라이브 응답 없음",w.locked !== undefined && "잠김",w.sessions.length && `세션 ${w.sessions.length}`];
         return [(w.here ? "● " : "") + w.name,state.filter(Boolean).join(" "),
             w.path + "\n" + (w.branch?.replace("refs/heads/","") ?? "분리된 HEAD " + short(w.head))];
     }
@@ -162,7 +162,7 @@ export class Branches {
         const {app,folder,branchActions:act} = this.git, {checkout} = w;
         const items: MenuItem[] = w.sessions.map(s => ({label:"세션 열기: " + s.title,run:() => app.select({project:s.project,checkout,session:s.id})}));
         if (!w.here && checkout && w.project === folder.scope.project) items.push({label:"이 사본 보기",run:() => this.git.openFolder(checkout)});
-        if (!checkout && !w.missing) items.push({label:"프로젝트에 연결",run:() => act.connectWorktree(w)});
+        if (!checkout && !w.missing && !w.away) items.push({label:"프로젝트에 연결",run:() => act.connectWorktree(w)});
         if (w.here) items.push(...this.git.plugins.items("checkout",[]));
         items.push({label:"새 작업 사본",run:() => act.addWorktree(folder.status!.head)});
         if (!w.main) items.push({label:w.locked === undefined ? "잠그기" : "잠금 풀기",run:() => act.lockWorktree(w)},
