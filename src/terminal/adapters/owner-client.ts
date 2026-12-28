@@ -44,6 +44,8 @@ export interface OwnerLauncher { command: string; args: string[] }
 const littleGarbage = ["--max-semi-space-size=2","--optimize-for-size"];
 const defaultLauncher = (): OwnerLauncher => ({command:process.execPath,
     args:[...littleGarbage,fileURLToPath(new URL("../composition/owner-process.js",import.meta.url))]});
+/** The owner ends with it if its terminal library cannot be loaded. */
+export const libraryMissing = 3;
 /** Whether an owner of this version loads and can open a terminal. A process of its own tries it and keeps nothing. */
 export const ownerWorks = ({command,args}: OwnerLauncher = defaultLauncher()) => new Promise<boolean>(done => {
     execFile(command,[...args,"check"],{cwd:homedir(),timeout:30000,killSignal:"SIGKILL",windowsHide:true},error => done(!error));
@@ -135,14 +137,15 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     }
     async function launch() {
         preparePrivateDirectory(directory);
-        let over = true;
+        let over = true, code: number | null = null;
         function run() {
             const log = openSync(join(directory,"owner.log"),"a",0o600);
             over = false;
+            code = null;
             try {
                 // A new session and no inherited terminal: closing the server's terminal must not reach it.
                 const child = spawn(command,args,{cwd:homedir(),detached:true,stdio:["ignore","ignore",log],windowsHide:true,env:process.env});
-                child.once("error",() => { over = true; }).once("exit",() => { over = true; });
+                child.once("error",() => { over = true; }).once("exit",ended => { over = true; code = ended; });
                 child.unref();
             } finally { closeSync(log); }
         }
@@ -162,6 +165,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             // An update removes the files of this server, or the Node.js that runs it. The next server finds the new ones.
             if (missing && (isAbsolute(command) && !existsSync(command) || program() === undefined)) throw restartNeeded();
             if (Date.now() > deadline || (missing && started === 3)) throw program() !== own ? restartNeeded()
+                : code === libraryMissing ? new TerminalError("owner-library-missing","The terminal library node-pty cannot be loaded. See " + log,undefined,{file:log})
                 : new TerminalError("owner-not-started","The terminal owner did not start. See " + log,undefined,{file:log});
             if (missing) { preparePrivateDirectory(directory); run(); started++; }
             await new Promise(next => setTimeout(next,40));

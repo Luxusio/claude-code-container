@@ -227,11 +227,21 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
     };
 }
 
+/** npm compiles the library for Linux when it installs CCC. It leaves that out without permission or without a compiler. */
+function library() {
+    try { return load("node-pty") as typeof import("node-pty"); }
+    catch (error) {
+        if (process.platform !== "linux") throw error;
+        throw new TerminalError("owner-library-missing","The terminal library node-pty cannot be loaded. npm must compile it when it installs CCC: "
+            + "npm install -g --allow-scripts=node-pty claude-code-container\n" + (error as Error).message);
+    }
+}
+
 /** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller. */
 export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
     keepDarwinHelper(directory);
     closeWithoutHelper();
-    const {spawn} = load("node-pty") as typeof import("node-pty"), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
+    const {spawn} = library(), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
     function start({cwd,env,...program}: Command, size: TerminalSize) {
         const {file,args} = alone(program.file,program.args);
         // `ccc` in it finds a terminal that every window can show already.

@@ -315,7 +315,7 @@ npm publishing uses OIDC Trusted Publishing (no token required). Configure it at
 ### `ccc` command not found (npm install)
 
 ```bash
-npm install -g claude-code-container
+npm install -g --allow-scripts=node-pty claude-code-container
 ```
 
 ### Build Errors
