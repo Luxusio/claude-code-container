@@ -28,7 +28,7 @@ interface Kind<T> {
     fresh(): T;
     /** Whether there is something of the user in it. */
     written(draft: T): boolean;
-    /** Both things had one, and they are one thing now. */
+    /** Both things had one, and they are one thing now. A draft in use stays the same object when words of an earlier page come in. */
     join(earlier: T, later: T): T;
     /** After the draft of a thing got another id, or words of an earlier page came in for it. The two ids are the same then. */
     moved?(from: string, to: string): void;
@@ -43,6 +43,9 @@ interface Kind<T> {
         unkept?(draft: T): boolean;
     };
 }
+const isPlain = (value: unknown): value is object => typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+/** Who waits for an answer holds the draft in use, and would go on with one that nobody shows any more. */
+const into = <T>(used: T, joined: T) => used !== joined && isPlain(used) && isPlain(joined) ? Object.assign(used,joined) : joined;
 const everywhere = new Set<Pick<Drafts<unknown>,"move">>();
 
 export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Drafts<T> {
@@ -61,7 +64,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         const left = kept ? take(nameOf(id)).reverse() : [];
         for (const value of left) {
             const earlier = kept!.in(value);
-            if (earlier !== undefined) draft = draft === undefined ? earlier : join(earlier,draft);
+            if (earlier !== undefined) draft = draft === undefined ? earlier : into(draft,join(earlier,draft));
         }
         if (draft !== undefined) all.set(id,draft);
         // From now on it is in the record only if it is kept here.

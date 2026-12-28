@@ -89,6 +89,26 @@ it("joins what another tab left with what is written here, and forgets what was 
     await crash();
     expect(await (await tab("three")).shows("a")).toBe("");
 });
+it("keeps the draft in use when words come in later, because others hold it", async () => {
+    (await tab("one")).drafts.set("a",{text:"earlier"});
+    await crash();
+    const {drafts,shows} = await tab("two"), held = drafts.of("a");
+    held.text = "later";
+    expect(await shows("a")).toBe("earlier+later");
+    expect(drafts.of("a")).toBe(held);
+    // The same for a kind that joins into the earlier one, or into a new one.
+    const {createDrafts} = await import("../../web/app/drafts.js"), kind = (name: string, join: (a: {text: string}, b: {text: string}) => {text: string}) =>
+        createDrafts<{text: string}>({fresh:() => ({text:""}),written:d => !!d.text,join,kept:{name,out:d => d.text || undefined,in:v => ({text:String(v)})}});
+    for (const [name,join] of [["first",(a: {text: string}, b: {text: string}) => Object.assign(a,{text:a.text + b.text})],["new",(a: {text: string}, b: {text: string}) => ({text:a.text + b.text})]] as const) {
+        const left = kind(name,join), mine = kind(name,join);
+        left.set("a",{text:"left"});
+        const used = mine.of("a");
+        used.text = "+here";
+        left.end();
+        expect(mine.of("a").text,name).toBe("left+here");
+        expect(mine.of("a"),name).toBe(used);
+    }
+});
 it("does not bring back what the user removed right after it was found again", async () => {
     (await tab("one")).drafts.set("a",{text:"words"});
     await crash();
