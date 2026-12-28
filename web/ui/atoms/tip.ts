@@ -55,6 +55,8 @@ function tipped(from: EventTarget | null) {
     }
     return undefined;
 }
+/** A tip lies above everything, so what is behind an open menu keeps still. A list that is drawn anew under the pointer asks again. */
+const behindMenu = (element: Element) => [...document.querySelectorAll(".ui-menu:popover-open")].some(menu => !menu.contains(element));
 /** `silent`: without a word about it. */
 function turnTo(next: HTMLElement | undefined, silent = false) {
     if (next === over) return;
@@ -62,7 +64,7 @@ function turnTo(next: HTMLElement | undefined, silent = false) {
     clearTimeout(timer);
     over = next;
     // Whoever goes along a row of buttons waits only for the first.
-    if (next && !silent) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.dataset.tip) showTip(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
+    if (next && !silent) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.dataset.tip && !behindMenu(next)) showTip(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
 }
 function listen() {
     listening = true;

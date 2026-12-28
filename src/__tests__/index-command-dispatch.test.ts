@@ -23,7 +23,9 @@ const fixture = vi.hoisted(() => ({
 // Use a private native directory for cwd/content, but make every external effect
 // explicit. A dispatch regression must not reach a real engine or profile.
 vi.mock("os", async original => ({ ...await original<typeof import("os")>(), homedir: () => fixture.home }));
-vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) => fixture.native(...args) }));
+vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) =>
+    // Whether Git is there is asked before every command for a workspace.
+    args[0] === "git" && String(args[1]) === "--version" ? { status: 0, stderr: "" } : fixture.native(...args) }));
 vi.mock("../utils.js", async original => ({
     ...await original<typeof import("../utils.js")>(),
     get DATA_DIR() { return join(fixture.home, ".ccc"); },
@@ -159,7 +161,7 @@ beforeEach(() => {
     fixture.profiles = new Set();
     fixture.profileLookup.mockImplementation((name: string) => fixture.profiles.has(name));
     fixture.homeSessions.mockReturnValue(false);
-    fixture.liveProfile.mockReturnValue([]);
+    fixture.liveProfile.mockReturnValue({ sessions: [], kept: [] });
     fixture.workspaceThere = true;
     fixture.migrate.mockImplementation(() => undefined);
     fixture.native.mockImplementation(() => { throw new Error("Unexpected native command"); });
@@ -292,10 +294,12 @@ describe("normalized main command dispatch", () => {
         expectNoAlternativeEffects();
     });
 
-    it("keeps a profile that a session still uses", async () => {
+    it.each([[["claim"], [], "1 session(s) still use"], [[], ["claim"], "press 중지"], [["claim"], ["other"], "press 중지"]])("keeps a profile that is still in use, and says what to end: %j %j", async (sessions, kept, words) => {
         fixture.profiles.add("work");
-        fixture.liveProfile.mockReturnValue(["claim"]);
+        fixture.liveProfile.mockReturnValue({ sessions, kept });
+        const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
         await expect(run(["profile", "rm", "work", "--yes"])).rejects.toMatchObject({ status: 1 });
+        expect(said.mock.calls.flat().join("\n")).toContain(words);
         expect(fixture.liveProfile).toHaveBeenCalledExactlyOnceWith("work");
         expectNoAlternativeEffects();
     });

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createChange } from "../../web/app/change.js";
-import { RequestError, type App } from "../../web/app/contract.js";
+import { RequestError, type App, type Change } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import type { Rows, Words } from "../../web/app/written-rows.js";
 import { mountAssistant } from "../../web/assistant/panel.js";
@@ -76,6 +76,18 @@ it("says that a text is too long for the main agent instead of cutting it", asyn
     await settle();
     expect(sent).toContainEqual(["assistantSay",expect.objectContaining({text:long.slice(8)})]);
     panel.dispose();
+});
+
+it.each([["aborted","보내지 않았습니다."],["busy","보내지 못했습니다. 바쁩니다"]])("says at the message why it was not sent: %s", async (code,words) => {
+    const {app:own} = app(), talk = createTalk({...own,change:async ({run,shown}: Change<unknown>) => { expect(shown?.()).toBe(true); return {value:await run(own.request),told:false}; }} as App,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true);
+    talk.show(undefined,true,false,{key:"k",project:"p",placeholder:"",empty:"",entries:[],say:async () => { throw new RequestError(code,"바쁩니다"); }});
+    type(labelled(root,"세션에 할 말"),"안녕");
+    labelled(root,"보내기").press();
+    await settle();
+    expect(root.textContent).toContain(words);
+    expect(own.failed).not.toHaveBeenCalled();
+    talk.dispose();
 });
 
 it("says that a text is too long for a session instead of cutting it", async () => {

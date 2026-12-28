@@ -20,6 +20,18 @@ function focusKeeper(before = document.activeElement): () => void {
 
 /** An own box above the page, for what is no form and no question. It is shown with `openBox`. */
 export const box = (name: string, label: string | undefined, ...children: Child[]) => h("dialog",{class:"ui-dialog " + name,...(label ? {ariaLabel:label} : {})},...children);
+/** A double click belongs to the box in which it began. If its first half closed the box, the second one is not meant for what
+ *  stands behind it. The browser counts it as a second one only if it follows soon and at the same place. */
+function keepDoubleClick(box: HTMLElement) {
+    const names = ["mousedown","mouseup","click","dblclick"] as const;
+    function drop(event: MouseEvent) {
+        if (event.type === "mousedown" && event.detail < 2) for (const name of names) window.removeEventListener(name,drop,true);
+        if (event.detail < 2 || event.target instanceof Node && box.contains(event.target)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }
+    for (const name of names) window.addEventListener(name,drop,true);
+}
 /** Opens a box above the page. The one way to do that, so every dialog closes alike: with Escape and with a click beside it, but not
  *  when a press only ends there, for example after text was selected. `left` is true for these two. */
 export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void) {
@@ -29,6 +41,7 @@ export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void)
         return event.target === box && (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom);
     };
     box.addEventListener("pointerdown",event => { began = beside(event); });
+    box.addEventListener("mousedown",event => { if (event.detail === 1) keepDoubleClick(box); });
     box.addEventListener("click",event => {
         // The second half of a double click that opened the dialog is not meant for it.
         if (!began || event.detail > 1 || !beside(event)) return;

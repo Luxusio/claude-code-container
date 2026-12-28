@@ -330,6 +330,8 @@ it("does not let a silent remote hold up local work, and stops it on request", a
             return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500,closed:closed({commonDir:join(box.root,".git"),gitDir:join(box.root,".git")},({path}) => new Error(path))});
         };
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
+        // Tools write their colors into a file too, on Windows nearly all of them.
+        expect(await run("printf '\\033[31merror\\033[39m \\033[0;1mprice.js\\033[0m\\n'; exit 1")).toMatchObject({code:1,output:"error price.js"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }
 });
 

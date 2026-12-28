@@ -27,7 +27,8 @@ export interface TerminalStatus { state: State | "gone" | "connecting"; owner: b
     /** The server has said whether this window may type. Before, `owner` says nothing about other windows. */
     answered: boolean;
     /** Why nothing is known now. */ trouble?: NoticeContent;
-    /** What happened to the last input or to the output. */ note?: NoticeContent }
+    /** What happened to the last input or to the output. */ note?: NoticeContent;
+    /** Nothing of the output is there any more. */ empty?: boolean }
 export interface TerminalPorts {
     request: App["request"];
     image(project: string, session: string, image: Blob): Promise<{path: string}>;
@@ -354,7 +355,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
                 const note: NoticeContent | undefined = code === "owner-absent" && !cursor ? {kind:"info",text:outputGone + "."} : undefined;
-                tell({state:code === "not-found" ? "gone" : listed && listed !== "running" ? listed : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {})});
+                tell({state:code === "not-found" ? "gone" : listed && listed !== "running" ? listed : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note,empty:true} : {})});
                 // What became of the last input says more than the missing output.
                 input.revoke(input.mark());
                 ports.ended();

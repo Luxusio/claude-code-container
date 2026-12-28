@@ -109,6 +109,8 @@ export async function task(id, title, run, options = {}) {
         said: {claude:claude.seen,codex:codex.seen},
         /** The pictures that reached each model. */
         pictures: {claude:claude.pictures,codex:codex.pictures},
+        /** The same with the key of the account that it came with. */
+        asked: {claude:claude.asked,codex:codex.asked},
         step: attempt,
         /** A step whose failure does not end the task. */
         async also(name, body) { try { return await attempt(name,body); } catch (error) { at = undefined; await failed(name,error); } },
@@ -123,7 +125,8 @@ export async function task(id, title, run, options = {}) {
             if (git) { t.git(path,"init","-q","-b","main"); t.git(path,"add","-A"); t.git(path,"commit","-q","--allow-empty","-m","처음"); }
             return path;
         },
-        git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true}).trimEnd(),
+        // On Windows Git warns about the line ends of every file.
+        git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true,maxBuffer:64 * 1024 * 1024}).trimEnd(),
         /** A computer on which these programs were never installed: nothing that starts later finds them on its PATH. */
         without(...names) {
             // Otherwise CCC finds on Windows what is installed for everybody, whatever PATH says.
@@ -192,7 +195,7 @@ export async function task(id, title, run, options = {}) {
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
             return {terminal,url,async stop() {
                 // The file is gone before the program is, and what still belongs to it would end with its window.
-                const pid = t.server()?.identity?.pid ?? t.server()?.pid, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
+                const {identity,pid:known} = json(join(more?.env?.HOME ?? home,".ccc/server/state/server.json")) ?? {}, pid = identity?.pid ?? known, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
                 if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(terminal.screen())) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
@@ -217,13 +220,22 @@ export async function task(id, title, run, options = {}) {
         /** How the checks of the page get around in it. */
         moves:require("../real-tests/page-moves.cjs"),
         picture: (page, name) => picture(page,name),
-        /** A new-session dialog, filled in with the mouse. `tool`: claude, codex, agy or shell. Runs on this computer. */
-        async session(page, project, tool, environment = "local") {
+        /** A new-session dialog, filled in with the mouse. `tool`: claude, codex, agy or shell. Runs on this computer. `folder`: another work copy than the first. */
+        async session(page, project, tool, environment = "local", folder = undefined) {
             const {newSession} = require("../real-tests/page-moves.cjs"), {choose} = supportOf();
             await newSession(page,project);
-            await choose(page,{runtime:tool,environment});
+            await choose(page,{runtime:tool,environment,...(folder ? {checkout:{label:folder}} : {})});
             await page.locator("dialog[open] button[type=submit]").click();
             await page.locator("dialog[open]").waitFor({state:"detached"});
+        },
+        /** Opens a section of 계정 및 설정. The rare ones are folded away. */
+        async settings(page, id) {
+            if (!await page.locator(".sections").isVisible()) await page.locator("#settings").click();
+            const entry = page.locator(`.sections [data-section="${id}"]`);
+            await entry.waitFor({state:"attached"});
+            if (await entry.evaluate(e => !!e.closest("details:not([open])"))) await page.locator(".sections summary").click();
+            await entry.click();
+            await page.locator(".section-panel:visible h2").waitFor();
         },
         /** What the shown terminal of the page has on its screen. */
         screen: (page, where = '[data-panel="session"]') => page.evaluate(selector => [...document.querySelectorAll(selector + " .term-screen:not([hidden]) .xterm-rows > div")].map(r => r.textContent.replaceAll("\u00a0"," ").trimEnd()).join("\n"),where),
@@ -281,11 +293,14 @@ function clean(home) {
         // Windows has no HOME and no SHELL, only Git Bash has. The many modules of GitHub's machines would make every first PowerShell slow.
         for (const name of Object.keys(env)) if (/^(?:HOME|SHELL|MSYS.*|MINGW.*|EXEPATH|PSModulePath)$/i.test(name)) delete env[name];
         const drive = parse(home).root.slice(0,2);
+        // Codex asks Windows itself for the folder of the user, which is still that of this account.
+        env.CODEX_HOME = join(home,".codex");
         Object.assign(env,{HOMEDRIVE:drive,HOMEPATH:home.slice(2),USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
         // Codex asks Windows itself for the folder of the user, whatever USERPROFILE says.
         env.CODEX_HOME = join(home,".codex");
         for (const folder of [env.APPDATA,env.LOCALAPPDATA]) mkdirSync(folder,{recursive:true});
     }
+    if (process.platform === "darwin") env.SHELL = "/bin/zsh"; // The machines of GitHub have an older one.
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김하루\n\temail = day@example.com\n");
     return env;
 }

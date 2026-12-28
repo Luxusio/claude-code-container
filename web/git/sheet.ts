@@ -90,6 +90,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     let close: () => void = () => { /* replaced below */ };
     let preview: Preview | undefined, generation = 0, timer = 0;
     let busy = false, reading = false, sure = false, open = true, failure = "";
+    // The user has sent it before the preview was there. It runs then, if there is nothing to read first.
+    let sent = false;
     let old = options.shown;
 
     function reason() {
@@ -177,6 +179,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         generation++;
         preview = undefined;
         failure = "";
+        sent = false;
         allow();
         timer = window.setTimeout(() => void look(),150);
     }
@@ -192,10 +195,15 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             const result = await host.preview(request);
             if (mine !== generation) return;
             preview = result;
-            draw(old && newsOf(old,result));
+            const news = old && newsOf(old,result), now = sent && !options.danger && !news && plain(result);
             old = undefined;
+            sent = false;
+            draw(news);
+            // Refuses by itself what must not run.
+            if (now) void run();
         } catch (error) {
             if (mine !== generation) return;
+            sent = false;
             body.replaceChildren();
             tell(error);
         }
@@ -255,11 +263,14 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     cancel.autofocus = !fields.length;
     void dialog(options.title,done => {
         close = done;
-        return [h("form",{class:"git-sheet",method:"dialog",onsubmit(event: Event) {
+        const form = h("form",{class:"git-sheet",method:"dialog",onsubmit(event: Event) {
             event.preventDefault();
             void run();
         },onkeydown(event: KeyboardEvent) { if (busy && event.key === "Escape") event.preventDefault(); }},
-        ...fields,body,message,h("div",{class:"ui-actions end"},cancel,go))];
+        ...fields,body,message,h("div",{class:"ui-actions end"},cancel,go));
+        // Enter in a field presses the button too. While that is blocked, no press gets past it.
+        form.addEventListener("click",event => { if (go.contains(event.target as Node) && !preview && !busy && !failure && options.request()) sent = true; },true);
+        return [form];
     },{draft:draftOf(host.about + " " + (options.about ?? ""))}).then(() => {
         open = false;
         generation++;
