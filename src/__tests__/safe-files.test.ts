@@ -49,7 +49,8 @@ describe.each(Object.entries(readers))("%s",(name,read) => {
         expect((await read("sub/file")).length).toBe(most);
         appendFileSync(join(root,"sub/file"),"x");
         expect(await trouble(() => read("sub/file"))).toBe("large");
-        truncateSync(join(root,"sub/file"),2 ** 40);
+        // Windows sets the space aside at once.
+        truncateSync(join(root,"sub/file"),process.platform === "win32" ? 2 ** 31 : 2 ** 40);
         expect(await trouble(() => read("sub/file"))).toBe("large");
     });
     it.skipIf(windows)("never waits for a pipe",{timeout:5000}, async () => {
