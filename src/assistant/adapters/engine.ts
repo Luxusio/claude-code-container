@@ -3,7 +3,6 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
-import { claudeFile, folderOf } from "../../talk/adapters/files.js";
 import type { Place } from "../domain/index.js";
 
 type Context = Pick<FeatureContext,"projects" | "sessions" | "services" | "report">;
@@ -29,7 +28,7 @@ export function claudeEngine({projects,sessions,services,report}: Context, instr
     /** Claude removes old conversations by itself, and does not open one that it no longer has. */
     async function isKept({session}: Place) {
         const id = services.accounts?.conversationsOf?.([session]).get(session);
-        return id === undefined || await claudeFile(folderOf({runtime:"claude",environment:"local",profile:"default"}),id) !== undefined;
+        return id === undefined || await services.talk?.isKept(id) !== false;
     }
     return {
         home,

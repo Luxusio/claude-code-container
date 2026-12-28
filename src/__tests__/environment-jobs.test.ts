@@ -17,7 +17,7 @@ vi.mock("../container/composition/container-exec.js",async original => ({...awai
 vi.mock("../container/application/container-exec.js",async original => ({...await original<object>(),
     createContainerExec:(ports: ContainerExecPorts<string>) => ({async exec(path: string) {
         ports.prepareContainer().start(path,() => undefined,{profile:"work",
-            replacementGuard(recreate) { recreate(); return true; },onReady() {},onStarted() {}});
+            assertReplacementApproved() {},replacementGuard(recreate) { recreate(); return true; },onReady() {},onStarted() {}});
         return 0;
     }})}));
 
@@ -55,6 +55,13 @@ it("prepares no container that controls Docker, also none that the page kept, un
     await prepare(job,() => {},ready);
     expect(ready).toHaveBeenCalledOnce();
     expect(native.start).not.toHaveBeenCalled();
+});
+
+it("prepares a container that the page kept if the project folder of today is not in it", async () => {
+    native.container = {state:"running",kept:true,empty:true,claims:[]};
+    native.start.mockReturnValue("ccc-app");
+    await prepare(job,() => {},() => {});
+    expect(native.start).toHaveBeenCalledOnce();
 });
 
 it("runs without the entry point of the command line", () => {

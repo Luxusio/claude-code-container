@@ -51,6 +51,17 @@ describe("bind mount verification", () => {
             expect(result).toEqual(proof.kind === "verified" ? proof : { ...proof, containerPath: path });
         }
     });
+    it("defers the write access of earlier versions only while the container runs, and only for the same folder", () => {
+        const owner: RequiredMountContract = { ...regularBind, readonly: true, earlierWritable: true };
+        const verify = (contract: RequiredMountContract, policy: "strict" | "safe-defer", evidence: MountEvidence) => verifyMountSet([contract],
+            [{ sourceState: "present", containerPath: contract.containerPath, type: "bind", writable: true }], new Map([[contract.containerPath, evidence]]), { policy }).kind;
+        const same: MountEvidence = { sourcePathMatches: true, liveProof: { kind: "verified", via: "identity" } };
+        expect(verify(owner, "safe-defer", same)).toBe("deferred");
+        expect(verify(owner, "strict", same)).toBe("mismatch");
+        expect(verify({ ...owner, earlierWritable: false }, "safe-defer", same)).toBe("mismatch");
+        expect(verify(owner, "safe-defer", { ...same, liveProof: { kind: "mismatch", reason: "another folder" } })).toBe("mismatch");
+        expect(verify(owner, "safe-defer", { sourcePathMatches: false })).toBe("mismatch");
+    });
     it("accepts a recognized lexical source alias only after live identity proof", () => {
         expect(verifyRegularBind(true, { kind: "verified", via: "identity" }))
             .toEqual({ kind: "verified", via: "identity" });

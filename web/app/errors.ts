@@ -14,7 +14,8 @@ export function placeOfNext({scope: asked}: Next, scope?: Scope): Scope | undefi
 export interface Explained extends NoticeContent { kind: Kind; title: string; next?: Next }
 /** What happened and what to do next. A function gets what the server added to the failure. */
 export type Words = string | ((details: Record<string,unknown>) => string);
-interface Entry { text: Words; next?: Next }
+/** Without a text only the step is its own, and the message of the server is shown. */
+interface Entry { text?: Words; next?: Next }
 
 const titles: Record<Kind,string> = {input:"입력을 확인하세요",state:"지금은 할 수 없습니다",outside:"요청을 끝내지 못했습니다",unsure:"처리됐는지 확인하지 못했습니다",defect:"CCC 내부 오류"};
 /** What the user can do now, for a text that does not say it. Such a text comes from the server or from a plugin. */
@@ -46,6 +47,8 @@ export const common: Record<string,Words> = {
 };
 /** Who failed, by the start of the code. */
 export const titlesByCode: [start: string, title: string][] = [["offline","서버 연결이 끊겼습니다"]];
+/** Why a folder cannot be read, as short as a list needs it. */
+export const stateByCode: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음","folder-away":"드라이브 응답 없음"};
 export const steps: Record<string,Next | ((details: Record<string,unknown>) => Next | undefined)> = {};
 /** The same request would only fail again until something else has changed, or would do harm. */
 export const useless = new Set<string>();
@@ -139,4 +142,4 @@ export function textOf(own: Words | undefined, code: string, kind: Kind, origina
     return say(Object.hasOwn(common,code) ? common[code] : general[kind] + " (" + code + ")");
 }
 /** Whether a code has more than the general sentence of its kind. */
-export const hasText = (code: string) => Object.hasOwn(common,code) || [...features.values()].some(texts => Object.hasOwn(texts,code));
+export const hasText = (code: string) => Object.hasOwn(common,code) || [...features.values()].some(texts => Object.hasOwn(texts,code) && (typeof texts[code] !== "object" || texts[code].text !== undefined));

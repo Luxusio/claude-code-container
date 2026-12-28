@@ -16,7 +16,10 @@ const image = process.platform !== "linux" ? undefined : ["ccc","ubuntu:24.04"].
 
 describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
     let home: string, photos: string, music: string, id = "";
-    const inside = (command: string) => spawnSync("docker",["exec","-u","root",id,"sh","-c",command],{encoding:"utf8"});
+    // The image of CCC has a user of its own, who may not write into the folders of whoever runs the tests. And its working folder is
+    // /project, which Docker makes anew for every command.
+    const asRoot = ["-u","root","-w","/"];
+    const inside = (command: string) => spawnSync("docker",["exec",...asRoot,id,"sh","-c",command],{encoding:"utf8"});
     const file = () => join(home,".ccc","run","attached",id + ".json");
     const saved = () => JSON.parse(readFileSync(file(),"utf8")) as object, save = (value: object) => { writeFileSync(file(),JSON.stringify(value)); };
     const at = (host: string, target: string, readonly?: true) => ({host,target,...(readonly ? {readonly} : {})});
@@ -72,7 +75,7 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         ["runs a program from it","cp /usr/bin/sleep /project/photos/s && exec /project/photos/s 300"],
     ])("keeps a folder as leaving when a program %s, until the container has stopped",(_title,command) => {
         attachFolders(id,[at(photos,"/project/photos"),at(music,"/project/music")]);
-        docker("exec","-d",id,"sh","-c",command);
+        docker("exec","-d",...asRoot,id,"sh","-c",command);
         spawnSync("sleep",["1"]);
         const others = (before: {host: string}[]) => before.filter(f => f.host !== photos) as never;
         for (let i = 0; i < 2; i++) expect(() => { changeAttached(id,others,"/project/photos"); }).toThrow(FolderInUseError);
@@ -91,11 +94,11 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         docker("rm","-f",id);
         id = docker("run","-d","--privileged","--entrypoint","sleep",image!,"600");
         attachFolders(id,[at(photos,"/project/photos"),at(music,"/project/music")]);
-        docker("exec","-d",id,"sh","-c","cd /project/photos && exec sleep 300");
+        docker("exec","-d",...asRoot,id,"sh","-c","cd /project/photos && exec sleep 300");
         spawnSync("sleep",["1"]);
         const others = (before: {host: string}[]) => before.filter(f => f.host !== photos) as never;
         expect(() => { changeAttached(id,others,"/project/photos"); }).toThrow(FolderInUseError);
-        docker("exec","-d",id,"unshare","-m","sleep","300");
+        docker("exec","-d",...asRoot,id,"unshare","-m","sleep","300");
         spawnSync("sleep",["1"]);
         changeAttached(id,() => [],"/project/music");
         expect(saved()).toMatchObject({held:[{target:"/project/photos"}]});
@@ -104,14 +107,14 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         docker("rm","-f",id);
         id = docker("run","-d","--privileged","--entrypoint","sleep",image!,"600");
         attachFolders(id,[at(photos,"/project/photos")]);
-        docker("exec","-d",id,"unshare","-m","sleep","300");
+        docker("exec","-d",...asRoot,id,"unshare","-m","sleep","300");
         spawnSync("sleep",["1"]);
         const copies = () => inside("cat /proc/[0-9]*/mountinfo | grep -c /project/photos").stdout.trim();
         expect(Number(copies())).toBeGreaterThan(2);
         changeAttached(id,() => [],"/project/photos");
         expect(copies()).toBe("0");
         attachFolders(id,[at(photos,"/project/photos")]);
-        docker("exec","-d",id,"unshare","-m","sh","-c","cd /project/photos && exec sleep 300");
+        docker("exec","-d",...asRoot,id,"unshare","-m","sh","-c","cd /project/photos && exec sleep 300");
         spawnSync("sleep",["1"]);
         for (let i = 0; i < 2; i++) expect(() => { changeAttached(id,() => [],"/project/photos"); }).toThrow(FolderInUseError);
     });
@@ -180,7 +183,7 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         mkdirSync(project);
         writeFileSync(join(project,"file"),"old");
         attachFolders(id,one);
-        docker("exec","-d",id,"sh","-c","cd /project/p && exec sleep 300");
+        docker("exec","-d",...asRoot,id,"sh","-c","cd /project/p && exec sleep 300");
         expect(hasFolders(id,["/project/p"])).toBe(true);
         renameSync(project,project + "-old");
         expect(hasFolders(id,["/project/p"])).toBe(false);

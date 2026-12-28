@@ -1,9 +1,10 @@
 import { systemFolders } from "./helpers/programs.js";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Coordinator } from "../agent/adapters/server.js";
+import { ATTACHED, FOLDERS_LABEL, hasFolders } from "../container/adapters/attached-folders.js";
 import { bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "../container/adapters/container-mount-observations.js";
 import type { ContainerExecPorts, ContainerStartOptions } from "../container/ports/container-exec.js";
 import { _resetRuntimeCacheForTest, _setRuntimeInfoForTest, captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
@@ -12,6 +13,7 @@ import { projectToolsTrusted } from "../environment/adapters/mise.js";
 import { preparedContainerPorts } from "../environment/composition/prepared-container.js";
 import { preparedContainerVariable } from "../environment/domain/environment.js";
 import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
+import { placeInContainer } from "../folder-access.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { preparedContainer, runningContainer } from "../server/adapters/container-lookup.js";
 import { ServerError } from "../server/adapters/errors.js";
@@ -19,6 +21,13 @@ import { agentCommand } from "../server/composition/agent-start.js";
 import { createSessions } from "../server/composition/sessions.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+
+/** The folders whose identity was looked up. */
+const looked = vi.hoisted(() => vi.fn());
+vi.mock("../container/adapters/container-mount-observations.js",async original => {
+    const real = await original<typeof import("../container/adapters/container-mount-observations.js")>();
+    return {...real,captureBindMountSourceIdentity:(path: string) => { looked(path); return real.captureBindMountSourceIdentity(path); }};
+});
 
 const id = "a".repeat(64);
 let home: string;
@@ -83,7 +92,7 @@ it("lets an agent of the page join only the prepared container, without replacin
     // Its own image is good enough, so no newer one is downloaded for it.
     ports.prepareContainer();
     expect(n.prepareContainer).toHaveBeenLastCalledWith({joinedContainerId:id});
-    ports.prepareContainer().start("/app",() => undefined,{mounts:[],profile:"work",replacementGuard(recreate) { recreate(); return true; },onReady:() => undefined,onStarted:() => undefined});
+    ports.prepareContainer().start("/app",() => undefined,{mounts:[],profile:"work",assertReplacementApproved() {},replacementGuard(recreate) { recreate(); return true; },onReady:() => undefined,onStarted:() => undefined});
     const options = n.start.mock.calls[0][2] as ContainerStartOptions, recreate = vi.fn();
     expect(options.profile).toBe("work");
     expect(options.replacementGuard(recreate)).toBe(false);
@@ -180,6 +189,36 @@ it.skipIf(process.platform === "win32").each<[string,string,string]>([
     expect(observeContainer(root,"default").reason).toBe(code);
     expect(() => preparedContainer(root,root)).toThrow(expect.objectContaining({code}));
     _resetRuntimeCacheForTest();
+});
+
+it.skipIf(process.platform === "win32")("calls a container running after its project folder was replaced, and looks at no other folder for that", () => {
+    const {file,invocation} = standin(), root = join(home,"app"), beside = join(home,"beside"), place = placeInContainer(root);
+    vi.stubEnv("CCC_RUNTIME","docker");
+    for (const path of [root,beside]) mkdirSync(path);
+    const identity = (path: string) => bindMountSourceIdentityDigest(captureBindMountSourceIdentity(path));
+    const labels = {"ccc.managed":"true","ccc.project.path":root,[FOLDERS_LABEL]:ATTACHED}, details = {Id:id,Name:"/ccc-app",State:{Running:true},Config:{Labels:labels},Mounts:[]};
+    const folders = [{host:root,target:place,identity:identity(root)},{host:beside,target:"/project/beside",identity:identity(beside)}];
+    mkdirSync(join(home,".ccc/run/attached"),{recursive:true});
+    writeFileSync(join(home,`.ccc/run/attached/${id}.json`),JSON.stringify({started:"now",folders}));
+    writeFileSync(file,`#!/bin/sh
+case "$*" in
+  *State.StartedAt*) echo '7 now sha256:a []';;
+  *" exec "*) printf '1 0 0:1 / / rw\\n2 1 0:2 / ${place} rw\\n3 1 0:2 / /project/beside rw\\n';;
+  *"container inspect"*) echo '${JSON.stringify([details])}';;
+  *inspect*) echo '${JSON.stringify(details)}';;
+  *--version*) echo 'version 27.0.0';;
+  *" ps "*) echo ${id};;
+  *) echo '{}';;
+esac`);
+    const seen = () => runWithNativeRuntimeInvocation(invocation,() => observeContainer(root,"default"));
+    expect(seen()).toMatchObject({state:"running",id});
+    expect(seen().empty).toBeUndefined();
+    looked.mockClear();
+    expect(runWithNativeRuntimeInvocation(invocation,() => hasFolders(id,[place]))).toBe(true);
+    expect(looked.mock.calls).toEqual([[root]]);
+    renameSync(root,root + "-old");
+    mkdirSync(root);
+    expect(seen()).toMatchObject({state:"running",empty:true,id});
 });
 
 it.skipIf(process.platform === "win32")("starts nothing new in a running container that controls Docker, unless the user allows it", () => {

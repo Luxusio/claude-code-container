@@ -120,4 +120,16 @@ describe("a command that is killed", () => {
             whole(kind,folder);
         });
     });
+
+    it("lets go of a branch that a failed repair still held for a folder that is gone", async () => {
+        const folder = await broken("one"), ended = await killedAfter(1,{module,operation:"open",args:[folder,"feature"]},/^spawnSync git .*worktree add --no-checkout/);
+        expect(ended.killed).toBe(true);
+        // On a full disk the way back ends here.
+        const [temporary] = strays(folder);
+        rmSync(join(dirname(folder),temporary),{recursive:true});
+        await open(folder,"feature");
+        expect(readFileSync(join(folder + "--feature","mine.txt"),"utf8")).toBe("mine\n");
+        rmSync(join(folder + "--feature","mine.txt"));
+        whole("one",folder);
+    });
 });

@@ -379,7 +379,10 @@ describe("what Git passes on to a new worktree", () => {
             const work = repository("work-" + name.length), {projects,repositories} = client(), p = projects.open(work).project.id;
             git(work,"config","extensions.worktreeConfig","true");mkdirSync(join(work,".git/info"),{recursive:true});
             fileSymlinkOrSkip(context,at("secret"),join(work,".git",name));
-            expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe(refused);
+            const {code,details} = await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}));
+            expect(code,name).toBe(refused);
+            // The page names both ends of the link.
+            if (refused === "not-permitted") expect([details.path,details.to].map(end => realpathSync.native(dirname(end)))).toEqual([join(work,".git"),at()].map(end => realpathSync.native(end)));
             expect([existsSync(work + "--job"),git(work,"branch","--format=%(refname:short)")],name).toEqual([false,"main"]);
         }
     });

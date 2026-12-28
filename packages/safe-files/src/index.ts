@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readSync, realpathSync,
+import { closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readSync, realpathSync,
     renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
 import { open as openHandle, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -189,8 +189,8 @@ async function readHandle(file: FileHandle, most: number, path: string) {
 export function readIn(held: Held, name: string, most: number) {
     const fd = openIn(held,name);
     try {
-        const {mode,nlink} = fstatSync(fd);
-        return {mode:mode & 0o7777,names:nlink,bytes:readAll(fd,most,join(held.path,name))};
+        const {mode,nlink,uid,gid} = fstatSync(fd);
+        return {mode:mode & 0o7777,uid,gid,names:nlink,bytes:readAll(fd,most,join(held.path,name))};
     } finally { closeSync(fd); }
 }
 /** Reads a file below `root`. No part of the way may be a link. */
@@ -291,7 +291,7 @@ export function makeFolders(root: string, path: string, mode = 0o777) {
         catch (error) { if (codeOf(error) !== "EEXIST") throw error; }
     });
 }
-export interface Writing { mode?: number; /** Of folders that are made on the way. */ folders?: number; /** Waits until the disk has it. */ flush?: boolean }
+export interface Writing { mode?: number; /** The new file gets all of `mode`, also what the user's umask takes from others. */ exact?: boolean; /** Of folders that are made on the way. */ folders?: number; /** Waits until the disk has it. */ flush?: boolean }
 function fill(fd: number, bytes: string | Uint8Array, flush = false) {
     writeFileSync(fd,bytes);
     if (flush) fsyncSync(fd);
@@ -310,12 +310,12 @@ function openNew(held: Held, name: string, mode: number) {
     return fd;
 }
 /** Creates a file that must not exist. */
-export function createBelow(root: string, path: string, bytes: string | Uint8Array, {mode = 0o666,folders,flush}: Writing = {}) {
+export function createBelow(root: string, path: string, bytes: string | Uint8Array, {mode = 0o666,exact,folders,flush}: Writing = {}) {
     const {folder,name} = parted(path);
     makeFolders(root,folder,folders);
     within(root,folder,held => {
         const target = join(held.at,name), fd = openNew(held,name,mode);
-        try { try { fill(fd,bytes,flush); } finally { closeSync(fd); } }
+        try { try { if (exact) fchmodSync(fd,mode); fill(fd,bytes,flush); } finally { closeSync(fd); } }
         catch (error) {
             try { unlinkSync(target); } catch { /* already deleted */ }
             throw error;
@@ -382,12 +382,21 @@ export function removeBelow(from: string, path: string) {
         });
     } catch (error) { if (!absent(error)) throw error; }
 }
-/** For a file that `readIn` read: puts another in its place, with the same permissions. `still`: called right before, and throws if it must not. */
-export function exchangeIn(held: Held, name: string, bytes: Uint8Array, mode: number, still: () => void) {
+/** For a file that `readIn` read: puts another in its place, with the same permissions and, as far as the
+ *  system allows, the same owner and group. `still`: called right before, and throws if it must not. */
+export function exchangeIn(held: Held, name: string, bytes: Uint8Array, {mode,uid,gid}: {mode: number; uid: number; gid: number}, still: () => void) {
     const fresh = join(held.at,"." + name.slice(0,80) + "." + randomUUID().slice(0,8) + ".ccc");
     const fd = openSync(fresh,"wx",0o600);
     try {
-        try { writeFileSync(fd,bytes); fchmodSync(fd,mode); fsyncSync(fd); }
+        try {
+            writeFileSync(fd,bytes);
+            const made = fstatSync(fd);
+            // One after the other, because a user may give a file to another group but not to another user. Before the permissions, as it can take some away.
+            if (made.gid !== gid) try { fchownSync(fd,-1,gid); } catch { /* not allowed */ }
+            if (made.uid !== uid) try { fchownSync(fd,uid,-1); } catch { /* not allowed */ }
+            fchmodSync(fd,mode);
+            fsyncSync(fd);
+        }
         finally { closeSync(fd); }
         still();
         renameSync(fresh,join(held.at,name));

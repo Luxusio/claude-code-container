@@ -24,14 +24,14 @@ vi.mock("fs", async (importOriginal) => {
 });
 
 // Mock docker.js
-const mockIsDockerRunning = vi.fn().mockReturnValue(true);
+const mockEngineTrouble = vi.fn<() => {problem: string; help: string} | undefined>();
 const mockIsImageExists = vi.fn().mockReturnValue(true);
 const mockGetImageLabel = vi.fn<(...args: unknown[]) => string | null>().mockReturnValue(null);
 const mockIsContainerRunning = vi.fn().mockReturnValue(true);
 const mockIsContainerExists = vi.fn().mockReturnValue(true);
 const mockGetContainerName = vi.fn().mockReturnValue("ccc-myproject-abc123");
 vi.mock("../docker.js", () => ({
-    isDockerRunning: () => mockIsDockerRunning(),
+    engineTrouble: () => mockEngineTrouble(),
     isImageExists: () => mockIsImageExists(),
     getImageLabel: (...args: unknown[]) => mockGetImageLabel(...args),
     isContainerRunning: (...args: unknown[]) => mockIsContainerRunning(...args),
@@ -81,7 +81,7 @@ describe("runDoctor", () => {
         mockExistsSync.mockReset().mockReturnValue(false);
         mockReaddirSync.mockReset().mockReturnValue([]);
         mockUnlinkSync.mockReset();
-        mockIsDockerRunning.mockReturnValue(true);
+        mockEngineTrouble.mockReturnValue(undefined);
         mockIsImageExists.mockReturnValue(true);
         mockGetImageLabel.mockReturnValue(null);
         mockIsContainerRunning.mockReset().mockReturnValue(true);
@@ -170,12 +170,13 @@ describe("runDoctor", () => {
         expect(printed).not.toContain("stale lock");
     });
 
-    it("returns false when Docker is not running", () => {
-        mockIsDockerRunning.mockReturnValue(false);
+    it("tells why Docker cannot be reached and what to do, and returns false", () => {
+        mockEngineTrouble.mockReturnValueOnce({problem:"docker cannot be reached.",help:"Your user may not use Docker."});
 
         const result = runDoctor("/project/myproject");
 
         expect(result).toBe(false);
+        expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("Runtime: Docker cannot be reached. Your user may not use Docker.");
         // spawnSync should not be called for version check since docker is not running
         const dockerVersionCalls = spawnSyncMock.mock.calls.filter(
             (c) => (c[1] as string[])?.includes("version"),

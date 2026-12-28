@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, extname, join, normalize } from "node:path";
+import { dirname, extname, join, normalize } from "node:path";
 import { z } from "zod";
+import { fileStamp } from "../../file-identity.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
-import { behind, inFolders, namesOf } from "../../server/adapters/program.js";
+import { behind, inFolders, inPath as filesInPath, namesOf } from "../../server/adapters/program.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { createFinder, type Ports } from "../application/finder.js";
 import { officialFolder } from "./official.js";
@@ -32,7 +33,23 @@ function output({file,args}: Program, more: string[], folder: string, patience: 
         child.stdin?.end();
     });
 }
-const inPath = (command: string, env: Record<string,string>) => inFolders(command,env,windows,(env.PATH ?? "").split(windows ? ";" : delimiter));
+const inPath = (command: string, env: Record<string,string>) => filesInPath(command,env,windows);
+
+/** npm installs a script that asks PATH for Node.js. A version manager has both, but neither in PATH. */
+function withNode(file: string): Program | undefined {
+    const found = behind(file);
+    if (windows || !found || found.args.length) return found;
+    let start: string;
+    try {
+        const open = openSync(file,"r"), bytes = Buffer.alloc(200);
+        try { start = bytes.toString("latin1",0,readSync(open,bytes)); } finally { closeSync(open); }
+    } catch { return found; } // Starting it says why.
+    const flags = /^#! ?\/usr\/bin\/env(?: -S)? node((?: -\S+)*)[ \r]*\n/.exec(start)?.[1];
+    const env = terminalEnvironment(homedir());
+    if (flags === undefined || inPath("node",env).length) return found;
+    // The one that npm installed it with lies beside it. Otherwise the one that runs CCC, as with a command file on Windows.
+    return {file:inFolders("node",env,windows,[dirname(file)])[0] ?? process.execPath,args:[...flags.split(" ").filter(Boolean),file]};
+}
 
 /** Version managers put their programs into PATH only in a shell that loads their profile, and choose by folder. Each is asked by its own command. */
 const managers: {command: string; ask(command: string): string[]}[] = [{command:"mise",ask:command => ["which",command]}];
@@ -55,9 +72,9 @@ const places: Ports["places"] = [
     }},
 ];
 
-export const localTools = createFinder({places,behind,home:homedir(),
+export const localTools = createFinder({places,behind:withNode,home:homedir(),
     chosen(tool) { try { return choices.read().files[tool]; } catch { return undefined; } },
-    identity(file) { try { const s = statSync(file); return s.isFile() ? [s.dev,s.ino,s.size,s.mtimeMs].join() : undefined; } catch { return undefined; } },
+    identity(file) { try { const s = statSync(file,{bigint:true}); return s.isFile() ? s.dev + "." + fileStamp(s) : undefined; } catch { return undefined; } },
     // The stand-ins of tests are no real tools, and note every start.
     version:async (program,folder) => process.env.CCC_PROGRAM_FOLDERS === "given" ? undefined : versionIn(await output(program,["--version"],folder,15_000))});
 

@@ -1,18 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { fstatSync } from "node:fs";
+import { fstatSync, type Stats } from "node:fs";
 import { observeContainerSetup } from "../adapters/setup-record.js";
 import { PROGRESS_STDIO } from "../../progress-output.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { terminalEnvironment } from "../../tooling/domain/terminal-environment.js";
 import { basename, resolve } from "path";
+import { replacementQuestion } from "../domain/container-replacement.js";
 import type { ContainerExecPorts, ContainerExecReport, ContainerExecReplacementReason } from "../ports/container-exec.js";
 import { finishScript, runContainerCommand, sessionMarker } from "../../container-command.js";
+import { CccError } from "../../failure/domain/index.js";
 import { deviceBrokerSharing } from "../../device-broker-sharing.js";
-import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE } from "../../utils.js";
+import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt } from "../../utils.js";
 import { ensureExecClipboard, validateClipboardSelection } from "../../clipboard-server.js";
 import { clipboardPortFile } from "../../home-layout.js";
+import { tooWideForProject } from "../../folder-access.js";
 import { runtimeCli, runtimeSpawnSync, getRuntimeInvocation, currentNativeRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "../../container-runtime.js";
+import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { getToolByName, getDefaultTool } from "../../tool-registry.js";
 import { isWorktreeWorkspace, assertWorkspaceReady, getWorktreeGitMounts } from "../../worktree.js";
 import {
@@ -22,7 +26,7 @@ import {
 } from "../../docker.js";
 import {
     acquireHostSessionOwnership, withProjectFamilyLifecycleLockAsync, withContainerLifecycleLockAsync,
-    withContainerSetupLockAsync, getSessionsHoldingContainer,
+    withContainerSetupLockAsync, getActiveSessionsForContainer, getSessionsHoldingContainer,
     beginSessionStartupInHeldLifecycleLock, recordSessionOwnStartInHeldLifecycleLock,
     publishSessionReadyInHeldLifecycleLock,
     setSessionCleanupEnabled, confirmSessionOwnership, cleanupSession, getCurrentSessionOwnershipReceipt,
@@ -50,6 +54,12 @@ export function clipboardImageAsPng(target: string, image: Buffer): Buffer {
     return !converted.error && converted.status === 0 && Buffer.isBuffer(png) && isPng(png) ? png : image;
 }
 
+/** Asked before anything is made. Stopping and removing an earlier container of such a folder does not come here. */
+export function assertProjectFolder(path: string): void {
+    if (tooWideForProject(path)) throw new CccError("folder-too-wide", `${resolve(path)} cannot be a project. Its container could change everything in your home folder or the settings of CCC, also your logins. `
+        + "Nothing was started or changed. Make or choose a folder for the project, and run ccc in it. To remove a container that this folder has from before, run here: ccc rm");
+}
+
 export interface ContainerExecNativeBindings {
     ensureDirectories(profile?: string): void;
     ensureProjectTools(path: string): Promise<void>;
@@ -58,9 +68,11 @@ export interface ContainerExecNativeBindings {
 }
 
 /** Input from a pipe or a file, as in `git diff | ccc claude -p "..."`. */
-function inputIsHandedOver(): boolean {
+export function inputIsHandedOver(platform = process.platform, terminal = process.stdin.isTTY, look: () => Pick<Stats, "isFIFO" | "isFile" | "isSocket"> = () => fstatSync(0)): boolean {
+    // On Windows fstat says of a pipe that it is nothing of these. Without a terminal there is something to read, or its end.
+    if (platform === "win32") return !terminal;
     try {
-        const input = fstatSync(0);
+        const input = look();
         return input.isFIFO() || input.isFile() || input.isSocket();
     } catch { return false; }
 }
@@ -108,7 +120,10 @@ export function presentContainerExecReport(report: ContainerExecReport): void {
         case "broker-failed": console.warn(`[ccc] WARNING: device broker auto-start failed (${report.cause instanceof Error ? report.cause.message : String(report.cause)}). Host-backed device MCP tools may be unavailable.`); return;
         case "restore-failed": console.warn(`[ccc] Unable to restore Codex config access after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
         case "ownership-unconfirmed": console.warn("[ccc] Unable to confirm session ownership after setup failure."); return;
-        case "cleanup-failed": console.warn(`[ccc] Session cleanup failed after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
+        case "cleanup-failed":
+            // The command ends with this one, which has the words for the user.
+            if (report.cause instanceof ContainerEngineUnavailableError) return;
+            console.warn(`[ccc] Session cleanup failed after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
         case "restarted": console.error("Container became unavailable during setup, restarting..."); return;
         case "mcp-forwarded": console.error(`MCP forwarded: ${report.names.join(", ")}`); return;
         case "environment-skipped": console.error(`Skipped ${report.keys.length} host env var(s) to keep exec size bounded; use --env KEY=VALUE for required overrides.`); return;
@@ -132,7 +147,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
     }
     const ports: ContainerExecPorts<PreparedContainerExecCommand> = {
         ensureRuntime: ensureDockerRunning,
-        resolveProject: resolve,
+        resolveProject: path => { assertProjectFolder(path); return resolve(path); },
         ensureDirectories: profile => bindings.ensureDirectories(profile),
         ensureProjectTools: path => bindings.ensureProjectTools(path),
         projectId: getProjectId,
@@ -163,8 +178,14 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         worktreeMounts: getWorktreeGitMounts,
         containerName: getContainerName,
         containerStatus: getContainerStatus,
-        sessionClaims: getSessionsHoldingContainer,
+        sessionClaims: getActiveSessionsForContainer,
+        holdingClaims: getSessionsHoldingContainer,
         lockName: basename,
+        async askReplacement(replacement) {
+            if (!process.stdin.isTTY || !(process.stdout.isTTY || process.stderr.isTTY)) return undefined;
+            const answer = await prompt(replacementQuestion(replacement), true);
+            return answer === "y" || answer === "yes";
+        },
         async prepareDeviceBroker(path, profile) {
             const result = await ensureHostDeviceBroker({ ...deviceBrokerSharing(), cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],
                 bindHost: DEVICE_BROKER_DEFAULT_HOST, probeHost: DEVICE_BROKER_DEFAULT_HOST, startupTimeoutMs: 2500, keepStarting: true });
@@ -210,7 +231,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             const result = runtimeSpawnSync(["exec", "-w", workdir, target, "sh", "-c",
                 "mise trust -a >/dev/null 2>&1 || true; mise install -y"], { stdio: PROGRESS_STDIO });
             if (!result.error && !result.signal && result.status !== 0)
-                console.error("Some project tools could not be installed. The next ccc start tries again; or run mise install in a shell of this project.");
+                console.error("Some project tools could not be installed. The next ccc start with no other session in this project tries again; or run mise install in a shell of this project.");
             return !result.error && !result.signal && result.status === 0;
         },
         startClipboardBridge(target, connection, readiness = { required: true }) {

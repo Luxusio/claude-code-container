@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Args } from "../../git/adapters/process.js";
 import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
+import { connectionProblem } from "../../git/domain/connection.js";
 import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
@@ -19,11 +20,9 @@ const change = (common: string, args: Args) => view({directory:common,common},un
 const remotes = {GIT_ALLOW_PROTOCOL:"file:http:https:ssh"};
 
 function remoteFailure(err: string) {
-    const reason = explain(err);
-    // Git repeats the address, which can contain any word and number, and a folder of this computer can refuse access as well.
-    if (/authentication failed for|could not read (username|password) for|terminal prompts disabled|the requested url returned error: 40[13]\b|permission denied \([a-z,-]+\)|^remote: .*access denied/im.test(err))
-        return new RepositoryError("login-required","Git has no working login for this repository. Sign in with your usual Git or SSH setup, then try again.");
-    if (/host key verification failed/i.test(err)) return new RepositoryError("host-unknown","SSH does not know this server yet. Connect to it once in a terminal and check its key.");
+    const reason = explain(err), problem = connectionProblem(err);
+    if (problem === "login-required") return new RepositoryError("login-required","Git has no working login for this repository. Sign in with your usual Git or SSH setup, then try again.");
+    if (problem === "host-unknown") return new RepositoryError("host-unknown","SSH does not know this server yet. Connect to it once in a terminal and check its key.");
     return new RepositoryError("remote-unreachable","The remote repository could not be read. " + reason);
 }
 
@@ -407,6 +406,15 @@ export const nativeGit: Git = {
         },url);
         return {defaultBranch:(await nativeGit.origin(common)).defaultBranch};
     },
+    serves:(common, url) => view({directory:common,common},undefined,async ({run,read}) => {
+        const result = await run(["fetch","--quiet","--no-tags","--no-recurse-submodules","--refmap=","origin","HEAD"],30 * 60000,remotes);
+        if (result.code !== 0) throw remoteFailure(result.err);
+        const there = (await inside(common,["rev-parse","--verify","FETCH_HEAD^{commit}"])).trim();
+        const firsts = async (...from: string[]) => (await read(["rev-list","--max-parents=0",...from])).split("\n").filter(Boolean);
+        const here = new Set(await firsts("--branches","--remotes","--tags"));
+        return (await firsts(there)).some(commit => here.has(commit));
+    },url),
+    async setOrigin(common, url) { output(await query(common,["config","--replace-all","remote.origin.url",url])); },
     async candidates(common, text) {
         // Git on macOS stores names in composed form, whatever the keyboard or the page sent.
         const name = text.normalize("NFC");

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { serverDirectory } from "./state.js";
@@ -19,3 +19,4 @@ export function agentSocket() {
     mkdirSync(serverDirectory(),{recursive:true,mode:0o700});
     return path;
 }
+export const agentSocketExists = (path: string) => existsSync(path);
