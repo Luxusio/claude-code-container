@@ -1,6 +1,7 @@
 import { spawnSync } from "child_process";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
 import { containerGitConfig, writtenGitConfig } from "../../container/domain/git-config.js";
+import { leadsAway } from "../../process/adapters/git-places.js";
 import { gitSigningKeyRewriteShell } from "./ssh-material.js";
 
 export const stagedGitConfig = "/tmp/ccc-host-gitconfig";
@@ -172,7 +173,7 @@ const git = (args: string[]) => {
 
 /** Writes into the copy who commits in this project, also if another file says so that this one includes. */
 export function withIncludedIdentity(file: string, project: string): void {
-    if (!project) return;
+    if (!project || leadsAway(project,{})) return;
     const asked = git(["-C", project, "config", "--show-scope", "-z", "--get-regexp", "^(user\\.(name|email|signingkey)|gpg\\.format)$"]);
     if (asked.status !== 0) return;
     const values = new Map<string, string>(), parts = asked.stdout.split("\0");

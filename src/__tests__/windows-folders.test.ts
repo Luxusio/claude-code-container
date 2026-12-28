@@ -3,9 +3,13 @@ import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readLink } from "../git/adapters/files.js";
+import { hostGit } from "../git/adapters/host-git.js";
+import type { Closed } from "../git/adapters/links.js";
 import { treeOf, treesOf } from "../git/adapters/origins.js";
+import { ask, change } from "../git/adapters/process.js";
+import { openRepository } from "../git/adapters/repository.js";
 import { maybeUnfinished } from "../inbox/adapters/conflicts.js";
 import { isElsewhere, namedPlace } from "../real-path.js";
 import { renamePatiently } from "../server/adapters/patient-rename.js";
@@ -18,8 +22,8 @@ import { captureNestedRepositoryIdentity } from "../workspace/adapters/repositor
 
 /** A folder named `nas` stands for one on another computer, so that every system can check who asks before it opens a path. */
 vi.mock("../real-path.js",async original => {
-    const real = await original<typeof import("../real-path.js")>(), isElsewhere = (path: string, folder: string, onWindows?: boolean) => /[\\/]nas[\\/]/.test(path) || real.isElsewhere(path,folder,onWindows);
-    return {...real,isElsewhere,namedPlace(folder: string, name: string, tree = folder) {
+    const real = await original<typeof import("../real-path.js")>(), isElsewhere = (path: string, folder: string, onWindows?: boolean) => (/[\\/]nas[\\/]/.test(path) && !/[\\/]nas[\\/]/.test(folder)) || real.isElsewhere(path,folder,onWindows);
+    return {...real,isElsewhere,hasShares:true,namedPlace(folder: string, name: string, tree = folder) {
         if (isElsewhere(name,tree)) throw Object.assign(new Error("another computer"),{code:"ENOENT"});
         return real.namedPlace(folder,name,tree);
     }};
@@ -121,4 +125,38 @@ it("opens no place on another computer that a file or a session in a project nam
     await expect(readShown({folders:[{root:home}]},picture,home)).rejects.toThrow("no such file");
     expect(() => taskImages.copy("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",[{root:home}],picture)).toThrow("no such file");
     expect(namedPlace(tree,"../x")).toBe(join(home,"x"));
+});
+
+describe("a start of Git",() => {
+    const git = (cwd: string, ...args: string[]) => { const {status,stderr} = spawnSync("git",["-c","user.name=t","-c","user.email=t@example.org",...args],{cwd,encoding:"utf8"}); if (status !== 0) throw new Error(stderr); };
+    /** A repository with a working copy. */
+    const made = (main: string, tree: string) => {
+        mkdirSync(main,{recursive:true});
+        git(main,"init","-q"); git(main,"commit","-q","--allow-empty","-m","first"); git(main,"worktree","add","-q",tree);
+    };
+    const codes = async (cwd: string) => [(await ask(["rev-parse","--git-dir"],{cwd})).code,(await change(cwd,["branch","-f","new"],{closed:cwd as Closed})).code,hostGit("git",["rev-parse","--git-dir"],{cwd}).status];
+    it("works for a repository that lies on the other computer as a whole, and for one that lies here", async () => {
+        for (const place of ["nas","here"]) {
+            const main = join(home,place,"app"), tree = join(home,place,"tree");
+            made(main,tree);
+            for (const folder of [main,tree]) expect(await codes(folder),folder).toEqual([0,0,0]);
+        }
+    });
+    it.each([
+        ["the link of the folder",(main: string, tree: string) => ({[join(tree,".git")]:"gitdir: " + join(home,"nas","x") + "\n\n"}),["tree"]],
+        ["the shared folder",(main: string) => ({[join(main,".git/worktrees/tree/commondir")]:join(home,"nas","x")}),["tree"]],
+        ["a shared folder of the repository itself",(main: string) => ({[join(main,".git/commondir")]:join(home,"nas","x")}),["app"]],
+        ["a registration",(main: string) => ({[join(main,".git/worktrees/tree/gitdir")]:join(home,"nas","x/.git")}),["app","tree"]],
+    ] as [string,(main: string, tree: string) => Record<string,string>,string[]][])("does not happen where %s names another computer", async (_,files,folders) => {
+        const main = join(home,"app"), tree = join(home,"tree");
+        made(main,tree);
+        for (const [path,text] of Object.entries(files(main,tree))) writeFileSync(path,text);
+        for (const name of folders) {
+            const folder = join(home,name), below = join(folder,"below");
+            mkdirSync(below);
+            for (const cwd of [folder,below]) expect(await codes(cwd),cwd).toEqual([128,128,128]);
+            await expect(openRepository(folder)).rejects.toThrow("다른 컴퓨터");
+        }
+        if (folders.includes("app")) expect(hostGit("git",["--git-dir",join(main,".git"),"worktree","list"],{cwd:tmpdir()}).stderr).toContain("another computer");
+    });
 });

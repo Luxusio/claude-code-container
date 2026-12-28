@@ -178,7 +178,7 @@ A deleted branch comes back at its commit, but without its settings, such as the
   own, or one that was set back from the recorded commit on purpose, is not `behind`.
 - A disk or setting without executable bits or links does not tell what a file is, so a resolved conflict keeps what one side has.
 - Push goes to `branch.<name>.pushRemote` or `remote.pushDefault` if that names a remote (`pushRemote`). Pull stays with the followed one.
-  An automation sends to the followed remote or `origin`, where the merge request is made.
+  An automation sends to `origin`, where the merge request is made, or without one to the followed or only remote.
 - Fetch ends after 2 minutes without a word of Git, Push after 15. Neither has a limit while data flows. The question to the
   remote before a push waits 5 minutes, because it can lead to a sign-in in the browser. Without a person it waits one.
 - `truncated` says that the list of changes ends at a limit (`src/git/domain/limits.ts`). `unlisted` counts changes whose name is not
