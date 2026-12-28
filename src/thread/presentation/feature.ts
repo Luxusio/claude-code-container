@@ -30,7 +30,7 @@ const nextId = (id: string) => createHash("sha256").update("again " + id).digest
 
 /** The main session of each project, and all its other conversations as threads. */
 export const createThreadFeature: FeatureFactory = context => {
-    const {projects,sessions,services,events,report} = context, handover = createHandover(projects,project => family(project,known())), client = randomUUID(), stores = new Map<string,ThreadStore>();
+    const {projects,sessions,services,events,report} = context, handover = createHandover(projects,project => family(project,known())), stores = new Map<string,ThreadStore>();
     /** Every event asks where its project belongs, and Git tells that from files. Another project or folder counts at once: the user has just opened it. */
     let listed: {at: number; key: string; all: ReturnType<typeof projects.shown>} | undefined;
     const known = () => {
@@ -60,7 +60,7 @@ export const createThreadFeature: FeatureFactory = context => {
             const open = (s: ListedSession) => services.delegation?.asks(of(s))?.pending(s.id) === true;
             return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),...(open(s) ? {asks:true} : {}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
         },
-        begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,text:onlyWords(request.text),client}))).session,
+        begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,text:onlyWords(request.text)}))).session,
         resume:(project,from,requestId) => again(project,from,requestId),
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
         hand:(project,from,text) => handover(project,"environment" in from ? {project,...from} : placeOf(project,from),text),
@@ -109,7 +109,7 @@ export const createThreadFeature: FeatureFactory = context => {
     async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
         const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
             : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",client,...size,requestId,linked:true,...more}));
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...more}));
         return id;
     }
     /** One turn of Antigravity in its conversation. */
@@ -117,7 +117,7 @@ export const createThreadFeature: FeatureFactory = context => {
         const at = placeOf(project,from), {session,talk} = from, id = talk?.id ?? services.accounts?.conversationsOf?.([session!.id]).get(session!.id);
         if (id === undefined) throw new ServerError("conversation-gone","The conversation of this session is not known.");
         const place = {project:at.project,checkout:at.checkout,environment:at.environment as "local" | "docker",...(at.environment === "docker" ? {profile:at.profile} : {})};
-        return (await sessions.start({...place,runtime:"antigravity",conversation:id,origin:"user",client,...size,requestId,prompt:{text,mode:"job"}})).id;
+        return (await sessions.start({...place,runtime:"antigravity",conversation:id,origin:"user",...size,requestId,prompt:{text,mode:"job"}})).id;
     }
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
@@ -129,7 +129,7 @@ export const createThreadFeature: FeatureFactory = context => {
         if (goesOn) id = await again(project,goesOn,requestId,more);
         else {
             if (environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 메인 대화를 할 수 없습니다. 실행 환경을 이 컴퓨터나 Docker로 바꾸세요.");
-            ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",client,...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
+            ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
         }
         threads.setMain(project,id,tool,conversation);
         if (!fitsCommand(text)) await enter(project,id,text,requestId);

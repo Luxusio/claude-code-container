@@ -42,13 +42,19 @@ afterEach(async () => {
 function server() {
     const names = sessionNames({enabled:() => true,report}), closed = closedSessions(), restored = restoredSessions();
     const ends = sessionClosing({owner,closed,client,report,changed:vi.fn()});
-    const sessions = createSessions({projects,owner,client,entry:"/ccc.js",names,closed,restored,makeRoom:ends.makeRoom,report,hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
+    const sessions = createSessions({projects,owner,entry:"/ccc.js",names,closed,restored,makeRoom:ends.makeRoom,report,hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
     const closing = (time: number) => sessionClosing({owner,closed,client,report,changed:vi.fn(),time});
-    const restore = (enabled = true) => restoreSessions({projects:() => [project],sessions,restored,names,client,enabled:() => enabled,closing:() => false,report});
+    const restore = (enabled = true) => restoreSessions({projects:() => [project],sessions,restored,names,enabled:() => enabled,closing:() => false,report});
     const list = async () => (await sessions.list(project)).sessions;
     return {sessions,closing,ends,restore,list,restored};
 }
-const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",origin:"user",client,cols:90,rows:30,requestId:randomUUID(),...more});
+const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",origin:"user",cols:90,rows:30,requestId:randomUUID(),...more});
+
+local("lets the first window type into a session that no window started", async () => {
+    const {sessions} = server(), {id} = await sessions.start(shell()), window = randomUUID(), other = randomUUID();
+    await owner.call("claim",{project,id,client:window,open:[window]});
+    await expect(owner.call("claim",{project,id,client:other,open:[window,other]})).rejects.toMatchObject({code:"not-owner"});
+});
 async function endOwner(signal: NodeJS.Signals = "SIGKILL") {
     const pid = ownerPid(home)!;
     process.kill(pid,signal);
@@ -74,13 +80,13 @@ local("ends a closed session only after the time in which the user can take it b
 
 local("lets the first window type into what a feature opened, and keeps what a window opened with that window", async () => {
     const {sessions} = server(), [feature,window,other] = [randomUUID(),randomUUID(),randomUUID()];
-    const opened = await openedByServer(sessions,client).start(shell({client:feature})), own = await sessions.start(shell({client:window}));
+    const opened = await openedByServer(sessions).start(shell({client:feature})), own = await sessions.start(shell({client:window}));
     expect(await owner.call("claim",{project,id:opened.id,client:window,open:[window]})).toMatchObject({lease:expect.any(Number)});
     for (const id of [opened.id,own.id]) await expect(owner.call("claim",{project,id,client:other,open:[other]})).rejects.toMatchObject({code:"not-owner"});
 });
 
 local("ends the new session of a task that was finished meanwhile, unless a window types in it", async () => {
-    const {sessions,list} = server(), opened = openedByServer(sessions,client), window = randomUUID();
+    const {sessions,list} = server(), opened = openedByServer(sessions), window = randomUUID();
     let meanwhile: (id: string) => Promise<unknown>;
     // Only the program is another one: a shell instead of an AI tool.
     const start = async ({client,requestId}: StartSession) => {
@@ -191,7 +197,7 @@ local("opens the terminals again after a restart, once, in their folder and with
 
 local("leaves the input of a session that a feature started to the first window that shows it", async () => {
     const {sessions} = server(), window = randomUUID();
-    const {id} = await openedByServer(sessions,client).start(shell({client:randomUUID(),origin:"automation"}));
+    const {id} = await openedByServer(sessions).start(shell({client:randomUUID(),origin:"automation"}));
     expect(await owner.call("claim",{project,id,client:window,open:[window]})).toEqual({lease:2});
     // One that a window started stays with it.
     const own = await sessions.start(shell({client:window}));
@@ -205,7 +211,7 @@ local("leaves a terminal to the next server if this one ends while it opens it",
     const {id} = await first.sessions.start(shell());
     await endOwner();
     const {sessions,restored} = server(), start = vi.fn(async () => { throw new TerminalError("closing",""); });
-    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,client,enabled:() => true,closing:() => false,report});
+    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,enabled:() => true,closing:() => false,report});
     expect(start).toHaveBeenCalledOnce();
     await server().restore();
     expect(await server().list()).toEqual([expect.objectContaining({restored:id,state:"running"})]);
@@ -219,7 +225,7 @@ local("leaves a terminal to the next server also if another step fails while thi
     await endOwner();
     let ending = false;
     const {sessions,restored} = server(), start = vi.fn(async () => { ending = true; throw new Error("connection lost"); });
-    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,client,enabled:() => true,closing:() => ending,report});
+    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,enabled:() => true,closing:() => ending,report});
     expect(start).toHaveBeenCalledOnce();
     await server().restore();
     expect(await server().list()).toEqual([expect.objectContaining({restored:id,state:"running"})]);

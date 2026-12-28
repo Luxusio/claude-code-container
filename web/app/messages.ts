@@ -152,6 +152,6 @@ for (const code of blockedReasons.map(reason => "account-" + reason)) {
     steps[code] = accountsNext;
 }
 const environments: Next = {label:"실행 환경 열기",panel:"environments"};
-Object.assign(steps,{"runtime-missing":({tool}: Record<string,unknown>) => installNext(tool),"environment-not-ready":environments,
+Object.assign(steps,{"runtime-missing":({tool}: Record<string,unknown>) => installNext(tool),"environment-not-ready":environments,"environment-running":environments,
     "replace-needed":environments,"folder-missing":{label:"저장소 열기",panel:"repositories"},...Object.fromEntries(["engine-missing","engine-unavailable",...engineCauseCodes].map(code => [code,environments])),"restart-needed":{label:"서버 설정 열기",panel:"system"},login:{label:"연동 설정 열기",panel:"integrations"}} satisfies typeof steps);
 for (const code of ["account-limit","engine-unsupported","events-dropped","folder-not-shown","permission-denied","protocol","redirected","stash-partial","state-unreadable","time-limit","unknown-operation"]) useless.add(code);

@@ -6,6 +6,7 @@ import type { Project } from "../app/store";
 import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope, type ServerEvent } from "../app/contract";
 import { explain } from "../app/errors";
+import { folderName } from "../app/dom";
 import { createReading, type Reader } from "../app/reading";
 import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, toggle, type Option, type Tone } from "../ui";
 import { containerActions, containerStates, containerStatus, type ContainerWork } from "./parts/container";
@@ -203,7 +204,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         pickers.hidden = !projects.length;
         update(pickProject,[projects.map(p => [p.id,p.name]),project],() => setOptions(pickProject,projects.map(p => ({value:p.id,label:p.name})),project));
         folderField.hidden = folders.length < 2;
-        update(pickCheckout,[folders,checkout],() => setOptions(pickCheckout,folders.map(c => ({value:c.id,label:c.path})),checkout ?? folders[0]?.id));
+        // A path cut at its end would name every working copy the same.
+        const names = folders.map(c => folderName(c.path)), labelOf = (path: string) => names.filter(name => name === folderName(path)).length > 1 ? path : folderName(path);
+        update(pickCheckout,[folders,checkout],() => setOptions(pickCheckout,folders.map(c => ({value:c.id,label:labelOf(c.path)})),checkout ?? folders[0]?.id));
         const profiles = (offered?.profiles ?? []).map(name => ({name})), shown = shownProfile() ?? "default";
         if (offered) update(pickProfile,[profiles,shown],() => setProfiles(pickProfile,profiles,shown));
         profileField.hidden = !offered || only(offered,shown);

@@ -180,7 +180,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         return withNote(withNote({state:"done",head:found.head},disconnect()),leftText(containers));
     });
     if (reason) return refusal(ids,facts,reason);
-    if (needed) return refusal(ids,facts,blocked("in-use",needed));
+    if (needed) return refusal(ids,facts,blocked(needed.code,needed.message));
     if (found.missing) {
         const kept = headOf(found) === undefined || (await read(repo,["for-each-ref","--count=1","--format=x",`--contains=${found.head}`])).out.length > 0;
         if (!kept) return refusal(ids,facts,blocked("lost-commits",lostText + found.head));
@@ -201,7 +201,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     const losses = [...(seen.ignored.length ? [`Git이 무시하는 파일 ${seen.ignored.length}개 항목도 함께 삭제되고 되돌릴 수 없습니다.`] : []),
         ...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen)];
     return plan(ids,{...facts,files,ignored:seen.ignored.slice(0,200),tags:seen.tags,lost:seen.commits.map(commit => ({...commit,author:"",at:0}))},removing(options),{
-        warnings:seen.containers.length || !found.container ? containerText(seen) : ["컨테이너에서도 쓰는 사본입니다. 해당 컨테이너를 먼저 멈추세요."],
+        warnings:[...(found.container ? ["터미널에서 실행한 ccc가 이 사본을 쓰고 있다면 먼저 끝내세요."] : []),...containerText(seen)],
         ...(objection ? wording(objection,seen,state.all.length) : {}),
         ...(losses.length ? {confirm:{field:"ignored",message:losses.join(" ")}} : {})});
 }

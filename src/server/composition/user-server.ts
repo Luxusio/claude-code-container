@@ -96,7 +96,7 @@ async function become(entry: string, folder?: string) {
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
     const past = pastTalks({projects,profiles:() => accounts()?.profiles().map(p => p.id) ?? ["default"],report,container:preparedContainer,earlier:earlierContainers});
-    const sessions = createSessions({projects,owner,client,entry,report,past,elsewhere:runningCommands(),names,closed,makeRoom:ends.makeRoom,later,restored,lost:losses.lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
+    const sessions = createSessions({projects,owner,entry,report,past,elsewhere:runningCommands(),names,closed,makeRoom:ends.makeRoom,later,restored,lost:losses.lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
         archived:(project,session) => events.publish({type:"session.archived",project,session}),
         extended:(request,hold) => extendedCommand(services.contributions,request,hold)});
     services.delegation = work.service(hosted,hosting);
@@ -105,7 +105,7 @@ async function become(entry: string, folder?: string) {
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
     const operations = nativeOperations();
-    const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions:openedByServer(sessions,client),agents:hosts.agents,
+    const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions:openedByServer(sessions),agents:hosts.agents,
         events,operations,services,origin:() => page.origin,origins:() => page.origins,viewAddress:page.views.address,report,
         async beforeRemove(folder) {
             const at = projects.find(folder.path);
@@ -197,7 +197,7 @@ async function become(entry: string, folder?: string) {
         try { ends.resume(); } catch (error) { report(error); }
         void sessions.archiveLeft().catch(report);
         // The page is there meanwhile and shows them one by one.
-        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,goesOn:id => { services.inbox?.close(endKey(id)); },finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
+        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,enabled:restoresSessions,closing:() => closing,report,goesOn:id => { services.inbox?.close(endKey(id)); },finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
     } catch (error) { await stop(); throw error; }
     return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced,
         /** Another program has the usual port, so the pages of the server before may not find this one. */

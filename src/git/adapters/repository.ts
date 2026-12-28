@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, lstat, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { isMountMarker } from "../../container/domain/mount-marker.js";
 import { insteadOfGit } from "../../process/adapters/git-places.js";
 import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -281,7 +282,8 @@ export async function snapshot(repo: Repository): Promise<Snapshot> {
             all.push(row);
             if ((listed[layer] = (listed[layer] ?? 0) + 1) > rowLimit) truncated = true; else rows.push(row);
         };
-        if (code === "??") add("untracked","?");
+        // Not of the user, and gone in a moment.
+        if (code === "??") { if (!isMountMarker(path)) add("untracked","?"); }
         else if (conflicted(code)) { conflicts++; add("conflict","U"); }
         else {
             if (code[0] !== ".") add("staged",code[0],code[0] === "R" || code[0] === "C" ? from : undefined);
