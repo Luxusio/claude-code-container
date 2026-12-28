@@ -68,7 +68,7 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
     const steady = async (what, body) => { try { return await body(); } catch (error) { throw new Error(what + ": " + error.message,{cause:error}); } };
 
     await t.step("the earlier version is installed and starts",async () => {
-        if (setups) { await app.first(earlier); server = {url:t.server().url}; page = await app.open(); }
+        if (setups) { await app.first(earlier); page = await app.open(); server = {url:t.server().url}; }
         else { install(earlier); server = await t.serve(shop); page = await open(server.url); }
     });
     await t.step("a week of work: projects, talks, a thread, a copy, automations, a plugin, an account",async () => {
