@@ -93,12 +93,8 @@ vi.mock("../container-identity.js", async (importOriginal) => ({
 }));
 vi.mock("../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
 // The files of these tests are stand-ins. ssh-agent-link.test.ts makes the link for real.
-vi.mock("../container/adapters/ssh-agent-link.js", () => ({ pointSshAgentLink: (name: string, agent: string | null) => {
-    pointedAgents.push(agent);
-    return `/fixture/ssh-agent/${name}`;
-}, keepEarlierAgentPath: () => earlierAgentPathKept }));
+vi.mock("../container/adapters/ssh-agent-link.js", () => ({ pointSshAgentLink: (name: string) => `/fixture/ssh-agent/${name}`, keepEarlierAgentPath: () => earlierAgentPathKept }));
 let earlierAgentPathKept = true;
-const pointedAgents: Array<string | null> = [];
 vi.mock("../wsl-bind-source-proof.js", () => ({
     proveWslBindSourceIdentity: (...args: unknown[]) => mockProveWslBindSourceIdentity(...args),
 }));

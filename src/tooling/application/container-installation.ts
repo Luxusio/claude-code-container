@@ -40,7 +40,14 @@ export function createContainerToolInstallation<ProbeHandle, Evidence>(ports: Co
         const wrapper = ports.probeNpmWrapper(target, tool);
         if (wrapper.kind === "failed") return ports.fail({ kind: "npm-wrapper-failed", reason: wrapper.reason }, wrapper.evidence);
         if (wrapper.kind === "present") return;
-        const cached = ports.probeNpmCache(target, tool);
+        let cached = ports.probeNpmCache(target, tool);
+        if (cached.kind === "broken") {
+            // The volume belongs to every container: left as it is, no project could use the tool any more.
+            ports.report({ kind: "npm-repairing", command: tool.cmd, reason: cached.reason });
+            requireMutation(ports.installNpm(target, tool, "repair"), "npm-install", tool.cmd);
+            cached = ports.probeNpmCache(target, tool);
+            if (cached.kind === "broken") return ports.fail({ kind: "npm-still-broken", command: tool.cmd, detail: cached.reason }, cached.evidence);
+        }
         if (cached.kind === "failed") {
             return ports.fail({ kind: "mutation-failed", mutation: "npm-cache", reason: cached.reason, command: tool.cmd }, cached.evidence);
         }
@@ -48,7 +55,7 @@ export function createContainerToolInstallation<ProbeHandle, Evidence>(ports: Co
         if (cached.kind === "missing") {
             ports.report({ kind: "npm-installing", command: tool.cmd });
             requireMutation(ports.installNpmRuntime(target), "npm-runtime", tool.cmd);
-            requireMutation(ports.installNpm(target, tool), "npm-install", tool.cmd);
+            requireMutation(ports.installNpm(target, tool, "install"), "npm-install", tool.cmd);
         }
         requireMutation(ports.writeNpmWrapper(target, tool), "npm-wrapper", tool.cmd);
     }
