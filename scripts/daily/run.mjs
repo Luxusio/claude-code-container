@@ -1,10 +1,11 @@
 // Tries the everyday tasks one after the other, each as a new user. From a built checkout:
 //   DAILY_TOOLS=<folder> node scripts/daily/run.mjs [B2 C1 …]
 // Installs CCC with npm into a folder of its own first, unless DAILY_CCC names one. A failed task is not repeated: a person has only one try.
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 const root = resolve(import.meta.dirname,"../.."), windows = process.platform === "win32";
 const env = {...process.env,DAILY_OUT:resolve(process.env.DAILY_OUT ?? "results/daily")};
@@ -28,8 +29,18 @@ for (const file of chosen) {
     const id = /^[A-F]\d+/.exec(file)[0], saved = join(env.DAILY_OUT,`${id}-${process.platform}.json`);
     rmSync(saved,{force:true});
     console.log("\n=== " + file);
-    const r = spawnSync(process.execPath,[join(import.meta.dirname,file)],{cwd:root,env,stdio:"inherit",timeout:15 * 60_000,killSignal:"SIGKILL"});
-    try { rows.push(JSON.parse(readFileSync(saved,"utf8"))); } catch { rows.push({id,title:file,result:"failed",seconds:0,steps:[{ok:false,name:"finish",text:String(r.error ?? r.signal ?? r.status)}],notes:[]}); }
+    const child = spawn(process.execPath,[join(import.meta.dirname,file)],{cwd:root,env,stdio:"inherit"}), began = Date.now();
+    let ended, written, stopped = "";
+    child.on("exit",(code,signal) => { ended = signal ?? String(code); });
+    child.on("error",error => { ended = String(error); });
+    for (; ended === undefined; await delay(200)) {
+        // The result is the last thing that a task writes.
+        if (!written && existsSync(saved)) written = Date.now();
+        stopped ||= written && Date.now() - written > 20_000 ? "the task file did not end by itself" : Date.now() - began > 15 * 60_000 ? "stopped after 15 minutes" : "";
+        if (stopped) child.kill("SIGKILL");
+    }
+    try { rows.push(JSON.parse(readFileSync(saved,"utf8"))); if (stopped) rows.at(-1).notes.push(stopped); }
+    catch { rows.push({id,title:file,result:"failed",seconds:Math.round((Date.now() - began) / 1000),steps:[{ok:false,name:"finish",text:stopped || ended}],notes:[]}); }
 }
 const table = rows.map(r => `| ${r.id} | ${r.title} | ${r.result} | ${r.seconds} s | ${[...r.steps.filter(s => s.ok === false).map(s => s.name + ": " + (s.text ?? "").split("\n")[0]),...r.steps.filter(s => s.ok === null).map(s => "skipped " + s.name + ": " + s.text),...r.notes].join("; ").replaceAll("|","\\|")} |`).join("\n");
 const text = `## ${process.platform} ${process.arch}\n\n| | Task | Result | Time | |\n|---|---|---|--:|---|\n${table}\n`;

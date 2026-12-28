@@ -65,7 +65,7 @@ export async function task(id, title, run, options = {}) {
     Object.assign(env,claude.environment(models.claude.port));
     mkdirSync(join(home,".codex"));
     writeFileSync(join(home,".codex/config.toml"),codex.settings(models.codex.port,"/nowhere"));
-    const terminals = new Set(), browsers = new Set(), pages = new Set();
+    const closing = [], terminals = new Set(), browsers = new Set(), pages = new Set();
     let count = 0, at;
     const picture = async (page, name) => { const file = join(shots,`${id}-${process.platform}-${name}.png`); await page.screenshot({path:file}).catch(() => undefined); return file; };
     const failed = async (name, error) => {
@@ -110,7 +110,7 @@ export async function task(id, title, run, options = {}) {
             child.onData(data => { raw += data; screen.write(data); });
             // Programs ask their terminal where the cursor is, and some wait for the answer.
             screen.onData(data => { if (!ended) child.write(data); });
-            child.onExit(() => { ended = true; });
+            closing.push(new Promise(done => child.onExit(() => { ended = true; done(); })));
             const own = {
                 pid:child.pid, raw:() => raw,
                 /** Everything that can be scrolled to. A line that the window broke is one line. */
@@ -134,7 +134,11 @@ export async function task(id, title, run, options = {}) {
                     const from = text.lastIndexOf(mark.slice(4) + (windows ? " $LASTEXITCODE" : " $?")), at = text.indexOf("\n",from);
                     return {text:text.slice(at + 1,text.lastIndexOf(mark)).trim(),code:Number(code) || (fine === "False" ? 1 : 0)}; // PowerShell has no exit code for a command that it does not know.
                 },
-                close() { terminals.delete(own); if (!ended) { kill(child.pid); try { child.kill(); } catch { /* ended */ } } },
+                close() { terminals.delete(own); if (ended) return;
+                    kill(child.pid);
+                    // Windows closes the window when its shell has ended. Closing it once more can hold this program for ever.
+                    if (!windows) try { child.kill(); } catch { /* ended */ }
+                },
             };
             terminals.add(own);
             return own;
@@ -198,6 +202,8 @@ export async function task(id, title, run, options = {}) {
     for (const pid of [t.server()?.identity?.pid ?? t.server()?.pid,t.owner()?.identity?.pid]) if (pid && alive(pid)) kill(pid);
     for (const {pid} of running(home)) kill(pid);
     for (const model of Object.values(models)) model.close();
+    // node-pty reads the last output of a window for a second.
+    if (windows) await Promise.race([Promise.all(closing).then(() => delay(1500)),delay(10000)]);
     for (let i = 0; i < 20; i++) try { rmSync(base,{recursive:true,force:true}); break; } catch { await delay(250); }
     const bad = steps.some(s => s.ok === false), done = steps.some(s => s.ok);
     const result = {id,title,system:process.platform,arch:process.arch,result:bad ? "failed" : done ? "passed" : "not tried",seconds:Math.round((Date.now() - began) / 1000),steps,notes};
