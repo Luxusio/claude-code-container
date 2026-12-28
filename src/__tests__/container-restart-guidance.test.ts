@@ -226,7 +226,7 @@ describe("explicit lifecycle force guidance", () => {
         }, "win32");
         expect(message).toContain("PowerShell:");
         expect(message).toContain("Push-Location -LiteralPath 'C:\\Work Space\\repo''s $env:USERPROFILE' -ErrorAction Stop");
-        expect(message).toContain("try { $env:CCC_PROFILE = 'work''s $(Get-Date)'; ccc --runtime podman rm --force }");
+        expect(message).toContain("try { $env:CCC_PROFILE = 'work''s $(Get-Date)'; ccc --runtime podman rm --force --yes }");
         expect(message).toContain("finally { if ($cccHadProfile) { $env:CCC_PROFILE = $cccPreviousProfile }");
         expect(message).toContain("Remove-Item Env:CCC_PROFILE -ErrorAction SilentlyContinue }; Pop-Location");
     });
@@ -246,7 +246,7 @@ describe.runIf(process.platform !== "win32")("copyable POSIX force command", () 
         const { result, events } = f.run(command, "caller-profile");
         expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
         expect(events).toEqual([
-            { kind: "ccc", cwd: realpathSync(f.workspace), profile: expectedProfile, argv: ["--runtime", runtime, operation, "--force"] },
+            { kind: "ccc", cwd: realpathSync(f.workspace), profile: expectedProfile, argv: ["--runtime", runtime, operation, "--force", ...(operation === "rm" ? ["--yes"] : [])] },
             { kind: "caller", cwd: realpathSync(f.wrongCwd), profile: "caller-profile", argv: [] },
         ]);
     });
@@ -260,7 +260,7 @@ describe.runIf(process.platform !== "win32")("copyable POSIX force command", () 
         const { result, events } = f.run(command, "caller-profile");
         expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
         expect(events).toEqual([
-            { kind: "ccc", cwd: realpathSync(f.workspace), profile, argv: ["--runtime", "podman", operation, "--force"] },
+            { kind: "ccc", cwd: realpathSync(f.workspace), profile, argv: ["--runtime", "podman", operation, "--force", ...(operation === "rm" ? ["--yes"] : [])] },
             { kind: "caller", cwd: realpathSync(f.wrongCwd), profile: "caller-profile", argv: [] },
         ]);
         for (const directory of [f.root, f.wrongCwd, f.workspace]) {

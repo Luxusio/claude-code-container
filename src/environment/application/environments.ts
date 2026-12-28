@@ -13,6 +13,8 @@ const follow = 1000, silent = 30000;
 export function createEnvironments(ports: EnvironmentPorts) {
     const following = new Map<string,() => void>();
     const reading = new Map<string,Promise<Observation>>();
+    /** Which container was there at the last look. */
+    const known = new Map<string,string>();
     const list = () => builtin.map(e => ({...e,source:"ccc"}));
 
     const profile = (value = "default") => {
@@ -23,7 +25,10 @@ export function createEnvironments(ports: EnvironmentPorts) {
     const place = (target: Target, fresh?: boolean) => ports.place(target.project,target.checkout,profile(target.profile),fresh);
     /** Several panels asking at once start one reader. */
     function observe(at: Place) {
-        const running = reading.get(at.container) ?? ports.observe(at).finally(() => reading.delete(at.container));
+        const running = reading.get(at.container) ?? ports.observe(at).then(seen => {
+            if (seen.id) known.set(at.container,seen.id); else known.delete(at.container);
+            return seen;
+        }).finally(() => reading.delete(at.container));
         reading.set(at.container,running);
         return running;
     }
@@ -60,9 +65,12 @@ export function createEnvironments(ports: EnvironmentPorts) {
     }
     /** `files`: also what a replacement deletes. Reading that takes longer. */
     async function review(at: Place, files = false) {
+        // The user waits for the question. The page looked at the container before, so what it holds is read meanwhile.
+        const guess = files ? known.get(at.container) : undefined, early = guess === undefined ? undefined : attempted(ports.files(at,guess));
         const container = await observe(at);
+        const read = (id: string) => id === guess ? early : ports.files(at,id);
         const [sessions,lost] = await Promise.all([container.state === "running" ? ports.sessions(at) : [],
-            files && container.id && (container.state === "running" || container.state === "stopped") ? ports.files(at,container.id) : undefined]);
+            files && container.id && (container.state === "running" || container.state === "stopped") ? read(container.id) : undefined]);
         const {claims,...rest} = container;
         return {container:rest,sessions:affected(claims,sessions),...(files ? {files:lost ?? null} : {})};
     }

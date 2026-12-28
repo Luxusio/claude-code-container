@@ -1,4 +1,5 @@
 import type { StdioOptions } from "node:child_process";
+import { resolve } from "node:path";
 import { createContainerDestructiveLifecycle } from "../application/container-destructive-lifecycle.js";
 import { runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
@@ -77,12 +78,13 @@ export function createNativeContainerDestructiveLifecycle(
                     : "[ccc] device cleanup unavailable before container stop");
             },
             throwSessionClaims: (count, fullPath) => {
-                const one = count === 1;
-                throw new CccError("sessions", `${one ? "A session" : count + " sessions"} of ${JSON.stringify(fullPath)} ${one ? "is" : "are"} still open, so the container was left as it is.\n`
-                    + `Look for ${one ? "it" : "them"} in other terminals and on the CCC page. A session goes on there when its terminal window was closed.\n`
-                    + `Exit ${one ? "it" : "them"} and try again. To end ${one ? "it" : "them"} now, with what runs in ${one ? "it" : "them"} and the devices of this project, run in ${formatContainerLifecycleCommandHint({
-                        workspacePath: fullPath, runtime: invocation!.runtime, profile, operation, force: true,
-                    })}`);
+                const one = count === 1, it = one ? "it" : "them";
+                // Typed in this folder, the same command only needs more words. On Windows `ccc rm` asks, unless it says --yes.
+                const again = resolve(process.cwd()) === fullPath && !process.argv.includes("--runtime")
+                    ? `: ccc ${operation} --force${operation === "rm" ? " --yes" : ""}`
+                    : ` with this command in ${formatContainerLifecycleCommandHint({ workspacePath: fullPath, runtime: invocation!.runtime, profile, operation, force: true })}`;
+                throw new CccError("sessions", `${one ? "A session" : count + " sessions"} of ${JSON.stringify(fullPath)} ${one ? "is" : "are"} still open in another terminal or on the CCC page, so the container was left as it is.\n`
+                    + `Exit ${it} and try again, or end ${it} now with everything that runs in ${it} and the devices of this project${again}`);
             },
         });
     }

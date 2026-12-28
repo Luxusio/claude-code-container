@@ -13,12 +13,13 @@ import { openView, type Question, type Spot } from "./view";
 addIcons({live:["M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1M9 21h6M12 17v4"],
     aim:["M5 12a7 7 0 1 0 14 0a7 7 0 1 0-14 0M12 2v5M12 17v5M2 12h5M17 12h5"]});
 interface Screen { id: string; kind: string; title: string; address: string }
-interface List { screens: Screen[]; reason?: "local" | "older" }
+interface List { screens: Screen[]; reason?: "local" | "older" | "older-image" }
 type View = ReturnType<typeof openView>;
 type Place = {x: number; y: number};
 const sizes = {computer:{width:1280,height:800},phone:{width:390,height:844}};
 const none = {local:"컨테이너에서 실행하는 세션의 앱만 볼 수 있습니다. 이 세션은 이 컴퓨터에서 직접 실행됩니다.",
-    older:"이 세션의 컨테이너는 화면을 보여 줄 수 없는 이전 버전입니다. 실행 환경에서 새로 만들면 볼 수 있습니다."};
+    older:"이 세션의 컨테이너는 화면을 보여 줄 수 없는 이전 버전입니다. 실행 환경에서 새로 만들면 볼 수 있습니다.",
+    "older-image":"이 컴퓨터의 이미지 ccc:latest가 오래되어 화면을 보여 줄 수 없습니다. 컨테이너만 교체하면 그대로이니, 먼저 CCC 소스 폴더에서 docker build -t ccc . 로 이미지를 새로 만들고 컨테이너를 교체하세요."};
 const endings: Record<string,string> = {taken:"다른 창에서 이 화면을 열었습니다.","page-closed":"앱의 페이지가 닫혔습니다.","page-crashed":"앱의 페이지가 멈췄습니다."};
 const nameOf = (s: Screen) => s.title || s.address || (s.kind === "x11" ? "리눅스 화면" : "이름 없는 화면");
 

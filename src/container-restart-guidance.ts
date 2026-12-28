@@ -38,7 +38,7 @@ export function formatContainerLifecycleCommandHint(request: {
     )}'`;
     const profile = quote(request.profile || DEFAULT_PROFILE_NAME);
     const workspace = quote(request.workspacePath);
-    const invocation = `ccc --runtime ${request.runtime} ${request.operation}${request.force === true ? " --force" : ""}`;
+    const invocation = `ccc --runtime ${request.runtime} ${request.operation}${request.force === true ? " --force" : ""}${request.force === true && request.operation === "rm" ? " --yes" : ""}`;
     const command = platform === "win32"
         ? "& { $cccHadProfile = Test-Path Env:CCC_PROFILE; $cccPreviousProfile = $env:CCC_PROFILE; "
             + `Push-Location -LiteralPath ${workspace} -ErrorAction Stop; `

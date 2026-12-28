@@ -14,17 +14,12 @@ import { observeActiveSessionsForContainer } from "../../session.js";
 import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
 import { captureNativeSessionOwnership } from "../../session/adapters/session-ownership.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
-import { sessionClaimPrefix } from "../../session/domain/session-claims.js";
+import { internal, keeper, pageShell, sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import { sessionLockOwner } from "../../session/domain/session-lock.js";
 import { getProjectId } from "../../utils.js";
 import { changedFiles, type Claim, type EngineProblem, type Files, type Observation } from "../domain/environment.js";
 
-/** Tool name of the claim that keeps a prepared container running. */
-export const keeper = "environment";
-/** Tool name of the claim that stops the container after a shell of the page. The shell has a claim of its own. */
-export const pageShell = "page-shell";
-/** Claims of CCC itself. They are no sessions of the user. */
-export const internal = (tool?: string) => tool === keeper || tool === pageShell;
+export { internal, keeper, pageShell };
 /** Claim names contain nothing secret, but the page only needs to repeat what it was shown. */
 export const claimKey = (name: string) => createHash("sha256").update(name).digest("hex").slice(0,20);
 export const containerPrefix = (root: string, profile: string) => sessionClaimPrefix(getProjectId(root),normalizeProfile(profile));

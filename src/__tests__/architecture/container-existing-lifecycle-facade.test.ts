@@ -74,11 +74,11 @@ describe("the container of a project, with the commands of the engine", () => {
         expect(native.runtime).not.toHaveBeenCalled();
     });
 
-    it("starts a stopped one, with the engine's output beside the messages of CCC", () => {
+    it("starts a stopped one, with what the engine complains about beside the messages of CCC", () => {
         const f = fixture(false, use, { afterStart: started => { expect(started).toBe(id); return undefined; } });
         f.run();
         expect(f.state.order).toEqual(["before start", "start", "synchronize", "finish"]);
-        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", 2, 2], timeout: 30_000, killSignal: "SIGKILL" });
+        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", "ignore", 2], timeout: 30_000, killSignal: "SIGKILL" });
     });
 
     it("stops and removes for a new one without force, each after what CCC keeps of it", () => {

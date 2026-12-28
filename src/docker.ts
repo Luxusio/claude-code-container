@@ -47,6 +47,9 @@ import type { ImageTagOutcome } from "./container/ports/container-image-preparat
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
+import { claimTool } from "./session/adapters/claim-tool.js";
+import { internal } from "./session/domain/session-claims.js";
+import { engineAnswered } from "./runtime/adapters/engine-wait.js";
 import { sameFile } from "./file-identity.js";
 import { cccHome, clipboardFilesDir, clipboardPortFile as defaultClipboardPortFile } from "./home-layout.js";
 import { ContainerReplacementUnapprovedError } from "./container/domain/container-replacement.js";
@@ -894,6 +897,8 @@ export function askEngine(): { runs: boolean; said: string } {
         const stderr = (result.stderr ?? "").toString().trim();
         if (stderr) console.error(`[ccc:debug] ${runtimeCli()} info failed: ${stderr}`);
     }
+    // Whoever reads from it next has the answer already and does not wait for it once more.
+    engineAnswered(result.status === 0);
     return { runs: result.status === 0, said: String(result.stderr ?? "") };
 }
 
@@ -2082,7 +2087,8 @@ function projectContainerDestructiveLifecycle() {
         withLifecycleLock: (prefix, operation) => withContainerLifecycleLock(prefix, operation),
         sessionClaims: (prefix, fullPath, profile) => getSessionLockClaimsForContainer(prefix, {
             projectPath: fullPath, profile,
-        }),
+        // The page keeps a container that it prepared. That is no session, and whoever removes the container means this one.
+        }).filter(name => !internal(claimTool(prefix, name))),
         ensureRuntime: () => { ensureDockerRunning(); },
         managedIdentity: (name, path) => {
             const listed = getListedContainerId(name);

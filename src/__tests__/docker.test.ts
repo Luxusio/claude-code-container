@@ -108,6 +108,8 @@ vi.mock("../wsl-bind-source-proof.js", () => ({
 // These tests replace the whole file system, so no profile state can be read.
 vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
 vi.mock("../credentials/adapters/tool-folders.js", () => ({ toolBind: (mount: { containerDir: string }, hostPath: string) => ({ hostPath, containerPath: mount.containerDir }), forgetToolFolders: () => undefined }));
+const claimTools = vi.hoisted(() => new Map<string, string>());
+vi.mock("../session/adapters/claim-tool.js", () => ({ claimTool: (_prefix: string, name: string) => claimTools.get(name) }));
 vi.mock("../lab-state-ownership.js", () => ({
     prepareLabStateOwnership: (...args: unknown[]) => mockPrepareLabStateOwnership(...args),
 }));
@@ -5128,6 +5130,20 @@ describe("docker.ts module exports", () => {
             expect(console.log).not.toHaveBeenCalledWith("Container stopped");
         });
 
+        it("removes a container that only the page keeps, and names the short command where a session is open", () => {
+            const answers = () => spawnSyncMock.mockReset().mockReturnValueOnce(makeResult(0)).mockReturnValueOnce(makeResult(0, ""));
+            mockGetSessionLockClaimsForContainer.mockReturnValue(["keeper.lock"]);
+            claimTools.set("keeper.lock", "environment");
+            answers();
+            expect(() => { removeProjectContainer(projectPath); }).not.toThrow();
+            expect(console.log).toHaveBeenCalledWith("Container not found");
+
+            mockGetSessionLockClaimsForContainer.mockReturnValue(["keeper.lock", "active.lock"]);
+            vi.spyOn(process, "cwd").mockReturnValue(resolve(projectPath));
+            expect(() => { removeProjectContainer(projectPath); }).toThrow(/^A session of .*\n.* devices of this project: ccc rm --force --yes$/);
+            expect(() => { stopProjectContainer(projectPath); }).toThrow(/: ccc stop --force$/);
+        });
+
         it("refuses to stop a container with any session ownership claim unless forced", () => {
             vi.spyOn(process, "platform", "get").mockReturnValue("linux");
             mockGetSessionLockClaimsForContainer.mockReturnValue(["active.lock"]);
@@ -5136,9 +5152,9 @@ describe("docker.ts module exports", () => {
             try { stopProjectContainer(projectPath); } catch (error) { failure = error; }
             expect(failure).toBeInstanceOf(Error);
             expect((failure as Error).message).toBe(
-                `A session of ${JSON.stringify(resolve(projectPath))} is still open, so the container was left as it is.\n`
-                + "Look for it in other terminals and on the CCC page. A session goes on there when its terminal window was closed.\n"
-                + `Exit it and try again. To end it now, with what runs in it and the devices of this project, run in a POSIX shell:\n\`\`\`\n(cd '${resolve(projectPath).replace(/'/g, "'\\''")}' && CCC_PROFILE='default' ccc --runtime docker stop --force)\n\`\`\``,
+                `A session of ${JSON.stringify(resolve(projectPath))} is still open in another terminal or on the CCC page, so the container was left as it is.\n`
+                + "Exit it and try again, or end it now with everything that runs in it and the devices of this project with this command in "
+                + `a POSIX shell:\n\`\`\`\n(cd '${resolve(projectPath).replace(/'/g, "'\\''")}' && CCC_PROFILE='default' ccc --runtime docker stop --force)\n\`\`\``,
             );
             expect(spawnSyncMock).not.toHaveBeenCalled();
 
