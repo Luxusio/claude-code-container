@@ -1,4 +1,5 @@
 // B10: the main conversation works in the container of the project, one thread there as well and one on this computer. Needs a running Docker with the image of CCC.
+import { spawnSync } from "node:child_process";
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +9,9 @@ import { answers, reports } from "./delegating.mjs";
 import { delay, task, until } from "./kit.mjs";
 
 await task("B10","컨테이너의 메인 대화와 이 컴퓨터의 스레드",async t => {
+    const {status,stdout} = spawnSync(engine,["info","--format","{{.OSType}}"],{encoding:"utf8",windowsHide:true});
+    if (engine === "docker" && (status !== 0 || !stdout.startsWith("linux"))) return t.skip("all","no Docker with Linux containers on this computer");
+    if (engine === "none") return t.skip("all","DAILY_ENGINE is none");
     t.env.CCC_RUNTIME = engine;
     if (process.env.DAILY_PROXY) Object.assign(t.env,{HTTPS_PROXY:process.env.DAILY_PROXY,https_proxy:process.env.DAILY_PROXY,NO_PROXY:"localhost,127.0.0.1",no_proxy:"localhost,127.0.0.1"});
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n","mise.toml":"[tools]\n"}});
