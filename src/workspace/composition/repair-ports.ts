@@ -23,6 +23,7 @@ import {
     type CapturedDirectoryTree, captureMissingWorktreeRegistrationFence, type QuarantinedMissingWorktreeRegistration,
     quarantineMissingWorktreeRegistration, restoreQuarantinedMissingWorktreeRegistration,
 } from "../adapters/stale-registration.js";
+import { recordedCommit } from "../adapters/submodules.js";
 import {
     assertNestedWorktreeDestinationFence, ensureNestedWorktreeParent, prepareWorktreeCreation, rollbackFailedWorktreeAdd,
     runPreparedWorktreeAdd,
@@ -51,7 +52,7 @@ export const sharedRepairPorts = {
     captureNestedRepositoryIdentity, assertNestedRepositoryIdentity, ensureNestedWorktreeParent,
     assertNestedWorktreeDestinationFence, pathExistsStrict, captureDirectoryIdentity, assertDirectoryIdentity, isValidWorktree,
     withPinnedNestedRepository, captureMissingWorktreeRegistrationFence, quarantineMissingWorktreeRegistration,
-    restoreQuarantinedMissingWorktreeRegistration, branchExistsInRepo, prepareWorktreeCreation,
+    restoreQuarantinedMissingWorktreeRegistration, branchExistsInRepo, recordedCommit, prepareWorktreeCreation,
     requireWorktreeRegistrationFence, pinnedNestedRepositoryEnvironment, removeRegisteredWorktree, rollbackFailedCreatedBranch,
     rollbackFailedWorktreeAdd,
 };

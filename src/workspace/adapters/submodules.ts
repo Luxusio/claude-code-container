@@ -15,6 +15,7 @@ import {
     assertNestedRepositoryIdentity, captureNestedRepositoryIdentity, type NestedRepositoryIdentity,
     pinnedNestedRepositoryEnvironment, sanitizedGitRepositoryEnvironment,
 } from "./repository-identity.js";
+import { gitFailureReason, pasteableArgument, terminalSafe } from "./terminal-text.js";
 
 function isTrackedGitlink(
     repositoryPath: string,
@@ -39,6 +40,28 @@ function isTrackedGitlink(
             return match?.[1] === entryName;
         });
     return matches.length === 1;
+}
+
+/**
+ * The commit that a checkout wants for a repository in it, as `git submodule update` reads it. In an
+ * unsettled merge that is the one of the checkout's own side. Null if it records none.
+ */
+export function recordedCommit(checkout: string, name: string, repository: string): string | null {
+    const identity = captureNestedRepositoryIdentity(checkout);
+    const listed = hostGit("git", ["ls-files", "--stage", "-z", "--", `:(literal)${name}`], {
+        cwd: identity.directory.realpath, env: pinnedNestedRepositoryEnvironment(identity), encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+    });
+    if (listed.error || listed.status !== 0) {
+        throw new Error(`Unable to read which commit '${terminalSafe(checkout)}' records for '${terminalSafe(name)}': ${gitFailureReason(listed.stderr ?? "") ?? listed.error?.message ?? "git gave no reason"}`);
+    }
+    const commit = (listed.stdout ?? "").split("\0").map(line => line.match(/^160000 ([0-9a-f]+) [02]\t(.+)$/i)).find(match => match?.[2] === name)?.[1];
+    if (commit === undefined) return null;
+    const known = hostGit("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: repository, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
+    if (known.error) throw known.error;
+    if (known.status === 0) return commit;
+    throw new Error(`This branch needs commit ${commit} of ${terminalSafe(name)}, which ${terminalSafe(repository)} does not have yet.`
+        + `\nFetch it: git -C ${pasteableArgument(repository)} fetch origin ${commit}\nThen run this command again.`
+        + "\nIf the server does not have it either, push it from the computer where it was made.");
 }
 
 export function isUntrackedNestedRepository(repositoryPath: string, entryName: string): boolean {
