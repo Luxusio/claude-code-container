@@ -1,7 +1,8 @@
 export type RuntimeName = "docker" | "podman";
 
 export class ContainerEngineUnavailableError extends Error {
-    constructor(message: string) {
+    /** `lostContext`: Docker is set to use a context that no longer exists. */
+    constructor(message: string, readonly lostContext = false) {
         super(message);
         this.name = "ContainerEngineUnavailableError";
     }

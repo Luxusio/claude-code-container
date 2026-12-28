@@ -16,6 +16,7 @@ import { miseFile } from "../adapters/mise.js";
 import { worker, type WorkerLauncher } from "../adapters/worker.js";
 import { folderRequests } from "./folders.js";
 import { createEnvironments } from "../application/environments.js";
+import { isRepairable } from "../domain/engine-causes.js";
 import { repairText } from "../domain/repair.js";
 
 const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
@@ -92,7 +93,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             /** Opens a session of the user on this computer, because without Docker there is no other place. */
             environmentRepair:action(z.strictObject({project:z.uuid(),requestId}),async ({project,requestId}) => {
                 const {container:{state,reason}} = await environments.state({project});
-                const problem = state !== "unavailable" ? undefined : reason === "engine-missing" ? reason : reason === "engine-unsupported" ? undefined : "engine-unavailable";
+                const problem = state !== "unavailable" || reason === "engine-unsupported" ? undefined : isRepairable(reason) ? reason : "engine-unavailable";
                 if (!problem) throw new ServerError("changed","Docker does not need this. Look at the container again.");
                 const missing = new Set<string>((await localTools.all()).all.filter(t => !t.found).map(t => t.tool)), usual = portableSettings().defaultTool;
                 const runtime = ([usual,"claude","codex"] as const).find(tool => (tool === "claude" || tool === "codex") && !missing.has(tool)) as "claude" | "codex" | undefined;

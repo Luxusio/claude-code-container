@@ -1,3 +1,4 @@
+import { forCauses } from "../../environment/domain/engine-causes.js";
 import { blockedText, type BlockedReason } from "../../account/domain/index.js";
 
 /** What a refused start means for whoever wanted it.
@@ -48,6 +49,7 @@ const table = {
     "engine-missing":container("Docker가 설치되어 있지 않습니다. 설치하고 실행하세요."),
     "engine-unavailable":container("Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행하세요."),
     "engine-unsupported":container("웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. CCC_RUNTIME=docker로 CCC 서버를 다시 시작하세요."),
+    ...forCauses(({text,way}) => container(text + " " + way)),
     "git-missing":environment("user","Git을 실행할 수 없습니다. 설치와 작업 폴더를 확인하세요."),
     "filter-local":{...environment("user","이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 저장소 설정의 프로그램을 실행하지 않습니다. 필터를 내 Git 전역 설정에 등록하세요."),slow:true},
     "remote-unreachable":environment("again","원격 저장소에 연결할 수 없습니다. 네트워크를 확인하세요."),

@@ -26,6 +26,7 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
 import { parseRuntimeOverride, type RuntimeName } from "./runtime/domain/container-runtime.js";
+import { engineAdvice, engineCause, type EngineCause, type EngineConnection } from "./runtime/domain/engine-advice.js";
 import { createContainerRuntimeSelector } from "./runtime/application/container-runtime-selection.js";
 import type { BindMountArgumentOptions } from "./container/domain/container-launch-arguments.js";
 import { createRuntimeCapabilitiesCollector } from "./runtime/application/runtime-capabilities.js";
@@ -47,12 +48,35 @@ export type { BoundNativeRuntimeRunner, BoundNativeSpawnSync } from "./runtime/a
 
 export type { RuntimeName } from "./runtime/domain/container-runtime.js";
 
+function engineConnection(): EngineConnection | undefined {
+    const invocation = peekRuntimeInvocation();
+    if (!invocation) return undefined;
+    const {runtime, transport, selectors} = invocation;
+    const variables = runtime === "docker" ? ["DOCKER_CONTEXT", "DOCKER_HOST"] as const : ["CONTAINER_CONNECTION", "CONTAINER_HOST"] as const;
+    return {
+        runtime, platform: process.platform, wsl: !!process.env.WSL_DISTRO_NAME,
+        address: transport.kind === "docker" ? transport.host : transport.kind === "podman-remote" ? transport.url : null,
+        machine: transport.kind === "podman-remote" && transport.machine,
+        chosenBy: variables.find(name => selectors[name]),
+    };
+}
+/** The cause and the remedy, if the engine that this process talks to gives away more than that it does not run. */
+export function containerEngineAdvice(said: string): string | undefined {
+    const connection = engineConnection();
+    return connection && engineAdvice(said, connection);
+}
+/** The same cause for a surface with words of its own. */
+export function containerEngineCause(said: string): EngineCause | undefined {
+    const connection = engineConnection();
+    return connection && engineCause(said, connection);
+}
+
 /** Transport diagnostics describe an unavailable engine, not a stopped container. */
 export function containerEngineFailureHint(stderr: unknown): string | undefined {
     if (typeof stderr !== "string" || !/(?:request returned 5\d\d .*for API route and version|cannot connect to the docker daemon|failed to connect to the docker API|error during connect:|connection refused.*(?:docker|podman)|(?:docker|podman).*connection refused)/i.test(stderr)) return undefined;
     return "Container engine is unavailable: Docker or Podman stopped answering. CCC stopped and left your container as it is. "
-        + (process.platform === "linux" ? "Check that Docker or Podman runs" : "Open Docker Desktop and wait until it says that the engine is running")
-        + ", then run the same command again. If it keeps happening, restart it. That ends everything that runs in containers.";
+        + (containerEngineAdvice(stderr) ?? (process.platform === "linux" ? "Check that Docker or Podman runs." : "Open Docker Desktop and wait until it says that the engine is running."))
+        + " Then run the same command again. If it keeps happening, restart it. That ends everything that runs in containers.";
 }
 
 export type { RuntimeFlavor, RuntimeInfo } from "./runtime/domain/runtime-capabilities.js";

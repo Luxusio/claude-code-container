@@ -75,6 +75,7 @@ import {
 import {
     runtimeCli,
     runtimeSpawnSync,
+    containerEngineAdvice,
     getRuntimeInvocation,
     bindNativeRuntimeInvocation,
     runWithNativeRuntimeInvocation,
@@ -135,6 +136,7 @@ export {
     projectPathIdentityMatches,
 } from "./container/adapters/container-mount-observations.js";
 export type { BindMountSourceIdentity } from "./container/adapters/container-mount-observations.js";
+import { windowsDriveSource } from "./runtime/domain/windows-source.js";
 import type { MountPresencePolicy, MountVerification } from "./bind-mount-verification.js";
 
 const MANAGED_MCP_BUNDLES = ["device-lab-mcp"] as const;
@@ -887,7 +889,8 @@ export function prepareCodexConfigForContainer(containerName: string, profile?: 
     }).prepare(containerName, profile);
 }
 
-export function isDockerRunning(): boolean {
+/** `said`: the words of an engine that does not run, for `containerEngineCause`. */
+export function askEngine(): { runs: boolean; said: string } {
     const result = runtimeSpawnSync(["info"], {
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
@@ -898,7 +901,11 @@ export function isDockerRunning(): boolean {
         const stderr = (result.stderr ?? "").toString().trim();
         if (stderr) console.error(`[ccc:debug] ${runtimeCli()} info failed: ${stderr}`);
     }
-    return result.status === 0;
+    return { runs: result.status === 0, said: String(result.stderr ?? "") };
+}
+
+export function isDockerRunning(): boolean {
+    return askEngine().runs;
 }
 
 const CONTAINER_RUNTIME_REPAIR_HINTS: Record<ContainerRuntimeRepairCategory, string> = {
@@ -910,15 +917,17 @@ const CONTAINER_RUNTIME_REPAIR_HINTS: Record<ContainerRuntimeRepairCategory, str
 };
 
 export function ensureDockerRunning(): void {
+    let said = "";
     const result = createContainerRuntimeReadiness({
-        isRunning: () => isDockerRunning(),
+        isRunning: () => { const answer = askEngine(); said = answer.said; return answer.runs; },
         runtimeInfo: () => getRuntimeInfo(),
     }).run();
     if (result.kind === "ready") return;
 
-    console.error(`Error: ${result.runtime} is not running.`);
-    console.error(CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory]);
-    throw new ContainerEngineUnavailableError(`${result.runtime} is not running.`);
+    const advice = containerEngineAdvice(said), problem = `${result.runtime} ${advice ? "cannot be reached" : "is not running"}.`;
+    console.error(`Error: ${problem}`);
+    console.error(advice ?? CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory]);
+    throw new ContainerEngineUnavailableError(problem);
 }
 
 /** The engine takes the filter for a pattern, and a profile name may contain a dot. */
@@ -1682,8 +1691,7 @@ const DESKTOP_AGENT = "/run/host-services/ssh-auth.sock";
 /** Where on this computer the agent was that a container was made with. Docker Desktop has names of its own for the folders of the computer. */
 function earlierAgentPlace(source: string, container: Record<string, unknown>, dockerDesktop: boolean, linux: boolean): string | undefined {
     if (process.platform === "win32") {
-        const drive = /^\/run\/desktop\/mnt\/host\/([a-z])\/(.*)$/.exec(source);
-        const place = drive ? `${drive[1].toUpperCase()}:\\${drive[2]}` : source;
+        const place = (windowsDriveSource(source) ?? source).replace(/^[a-z]:/, drive => drive.toUpperCase());
         return /^[A-Za-z]:[\\/]/.test(place) ? place.replace(/\//g, "\\") : undefined;
     }
     if (!linux) return undefined;

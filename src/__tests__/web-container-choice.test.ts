@@ -53,7 +53,7 @@ it.each([
     expect(form.failed.mock.lastCall).toMatchObject([{code:"engine-unavailable"},{about:"컨테이너 준비 (프로젝트 project a):"}]);
 });
 
-it.each([["engine-missing",true],["engine-unavailable",true],["engine-unsupported",false]])("offers an agent where one can get Docker to work: %s",async (code,offered) => {
+it.each([["engine-missing",true],["engine-unavailable",true],["engine-forbidden",true],["engine-unsupported",false]])("offers an agent where one can get Docker to work: %s",async (code,offered) => {
     const container = createContainer({request:async () => ({ready:false,reason:"unavailable",code}),change:vi.fn(),open:vi.fn()} as unknown as App,"app",
         () => ({project:"a",checkout:"c",profile:"default"}),() => ({project:"a"}),{changed:vi.fn(),local:vi.fn()});
     container.show(true);
