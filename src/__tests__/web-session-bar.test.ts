@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { App, Change } from "../../web/app/contract.js";
+import { RequestError, type App, type Change } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import type { Project, Session } from "../../web/app/store.js";
 import { placeOf } from "../../web/app/where.js";
@@ -84,6 +84,25 @@ it("shows the conversation of a session that has ended, also on a page that neve
     Object.assign(again.session,{state:"exited",exitCode:0});
     redraw();
     expect(talkOf(again.root).hidden).toBe(true);
+});
+
+it("follows a session that was replaced while its page opened, without a word about the old one", async () => {
+    let read = 0;
+    const session = {id:"s",project:"p",source:"ccc",title:"s",state:"running",mode:"pty",refs:{runtime:"claude"}} as Session, failed = vi.fn();
+    const refusal = new RequestError("not-found","",undefined,{kind:"state",action:"talkRead",original:""});
+    const open = (listed: () => Session | undefined, loadSessions = vi.fn(async () => { read++; })) => {
+        setPage({store:{project:() => undefined,session:listed,sessions:() => [],visits:() => 0,view:() => ({project:"p",session:"s"}),on:() => () => undefined,listed:() => "read",loadSessions},terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
+        const panel = mount(new StandInElement("div") as unknown as HTMLElement,{failed,request:async () => { throw refusal; },onEvents:() => () => undefined} as unknown as App,{project:"p",session:"s"});
+        panel.setVisible(true);
+        return loadSessions;
+    };
+    const load = open(() => read ? undefined : session);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("p"));
+    await new Promise(done => setTimeout(done,20));
+    expect(failed).not.toHaveBeenCalled();
+    // One that the list still has is a failure.
+    open(() => session);
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledExactlyOnceWith(refusal,{about:"대화를 읽지 못했습니다."}));
 });
 
 it("names beside a session only a place that is not the usual one",() => {
