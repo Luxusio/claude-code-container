@@ -437,8 +437,8 @@ describe("cleanContainers", () => {
     it("leaves alone what others named after a folder that begins with ccc", async () => {
         spawnSyncMock.mockImplementation((_cmd: unknown, args: unknown[]) => {
             const argsArr = args as string[];
-            if (argsArr[0] === "ps") return makeResult(0, "111111111111\tccc-app-db-1\tExited (0) 1 day ago");
-            if (argsArr[0] === "volume") return makeResult(0, "ccc-app_data\nccc-mise-cache-backup\nccc-app-lab-state");
+            if (argsArr[0] === "ps") return makeResult(0, "111111111111\tccc-app-db-1\tExited (0) 1 day ago\n222222222222\tmy-ccc-app-aabb1122ccdd\tExited (0) 1 day ago");
+            if (argsArr[0] === "volume") return makeResult(0, "ccc-app_data\nccc-mise-cache-backup\nccc-app-lab-state\nmy-ccc-mise-cache\nmy-ccc-app-aabb1122ccdd-lab-state");
             return makeResult(0, "");
         });
         await cleanContainers({ all: true, yes: true });

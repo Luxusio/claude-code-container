@@ -57,7 +57,7 @@ def hook_identity(event, group, hook, events):
 
 def hook_digest(identity):
     return "sha256:" + hashlib.sha256(json.dumps(
-        identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
 def require_hook_trust(state, digest):
     if state.get("trusted_hash") != digest or state.get("enabled") is False:

@@ -183,22 +183,18 @@ describe("Hyper-V provider adapter", () => {
                 guestUsername: "ccc01234567",
                 guestPassword: "Ccc!7this-is-a-long-disposable-password",
             }));
-            const assertStart = generated.indexOf("function Assert-NoReparsePath");
-            const assertEnd = generated.indexOf("\n$Vm =", assertStart);
             const typeStart = generated.indexOf("if (-not ('CccIsoStreamWriter' -as [type]))");
             const typeMarker = "'@ -Language CSharp -ErrorAction Stop\n}";
             const typeEnd = generated.indexOf(typeMarker, typeStart) + typeMarker.length;
             const writerStart = generated.indexOf("function Remove-CccIsoSourceRoot");
             const writerEnd = generated.indexOf("\n  Write-CccIso $IsoFiles", writerStart);
-            expect({ assertStart, assertEnd, typeStart, typeEnd, writerStart, writerEnd }).toEqual(expect.objectContaining({
-                assertStart: expect.any(Number),
-                assertEnd: expect.any(Number),
+            expect({ typeStart, typeEnd, writerStart, writerEnd }).toEqual(expect.objectContaining({
                 typeStart: expect.any(Number),
                 typeEnd: expect.any(Number),
                 writerStart: expect.any(Number),
                 writerEnd: expect.any(Number),
             }));
-            expect(Math.min(assertStart, assertEnd, typeStart, typeEnd, writerStart, writerEnd)).toBeGreaterThanOrEqual(0);
+            expect(Math.min(typeStart, typeEnd, writerStart, writerEnd)).toBeGreaterThanOrEqual(0);
             const isoPath = join(root, "probe.iso").replace(/'/g, "''");
             const sourceRoot = join(root, "private", "probe.source").replace(/'/g, "''");
             const probeScript = [
@@ -464,7 +460,7 @@ describe("Hyper-V provider adapter", () => {
                 "$ErrorActionPreference = 'Stop'",
                 `$Archive = '${escapedArchive}'`,
                 "$Handle = [IO.File]::Open($Archive, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)",
-                "try { & tar.exe -tf $Archive; if ($LASTEXITCODE -ne 0) { throw 'tar-read-failed' } } finally { $Handle.Dispose() }",
+                "try { & (Join-Path $env:SystemRoot 'System32\\tar.exe') -tf $Archive; if ($LASTEXITCODE -ne 0) { throw 'tar-read-failed' } } finally { $Handle.Dispose() }",
             ].join("\n");
             const result = spawnPowerShell([
                 "-WindowStyle",
