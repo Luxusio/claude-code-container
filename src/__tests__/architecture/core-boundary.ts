@@ -52,6 +52,7 @@ const sharedPolicies = new Map([
 const sharedProviderRules = [
     "providers/domain/lifecycle/machine-state.mjs", // what a look at a machine means
     "providers/domain/recorded-file.mjs", // what a look at a recording's file means
+    "providers/domain/device-name.mjs", // which id a name gives
     "providers/domain/android-wireless.mjs", // which Android serials are network addresses
 ];
 function namesSharedProviderRule(specifier: string, file: string): boolean {
