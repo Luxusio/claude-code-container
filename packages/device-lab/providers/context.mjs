@@ -1,3 +1,4 @@
+import { deviceNameSlug } from "./domain/device-name.mjs";
 import { createHash } from "crypto";
 import { basename, dirname, posix, resolve } from "path";
 import { fileURLToPath } from "url";
@@ -39,9 +40,5 @@ export function ownerId(env = process.env, cwd = process.cwd()) {
 
 /** @param {unknown} value @returns {string} */
 export function slug(value) {
-    return String(value)
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 48) || "device";
+    return deviceNameSlug(value, { fallback: "device" }) || "device";
 }

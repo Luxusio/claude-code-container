@@ -1,0 +1,23 @@
+{
+  "packages/device-lab/providers/backends/windows-sandbox.mjs": {
+    "replace": 1
+  },
+  "packages/device-lab/providers/context.mjs": {
+    "replace": 1
+  },
+  "packages/device-lab/providers/domain/qemu-owned-data.mjs": {
+    "replace": 1
+  },
+  "packages/device-lab/src/device-lab-broker.ts": {
+    "replace": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/public-response.ts": {
+    "replace": 2
+  },
+  "packages/device-lab/src/host-control/hyper-v/core.ts": {
+    "replace": 1
+  },
+  "packages/device-lab/src/project-identity.ts": {
+    "replace": 1
+  }
+}
