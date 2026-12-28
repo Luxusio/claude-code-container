@@ -65,6 +65,16 @@ describe("the folder of a session without a project",() => {
             await ask("sessionForget",{project,id:session});
             expect((await ask("projectList")).projects.map((p: {id: string}) => p.id)).toEqual([next.id]);
         });
+        it("is not given to a second window while the first one can still use it",async () => {
+            const {ask} = server(), [one,two] = [requestId,session];
+            const a = await ask("projectLoose",{client:one}), b = await ask("projectLoose",{client:two});
+            expect(b.id).not.toBe(a.id);
+            // The same dialog, opened again.
+            expect((await ask("projectLoose",{client:one})).id).toBe(a.id);
+            vi.useFakeTimers({now:Date.now() + 2 * 3600000,toFake:["Date"]});
+            try { expect([a.id,b.id]).toContain((await ask("projectLoose",{client:"30000000-0000-4000-8000-000000000001"})).id); }
+            finally { vi.useRealTimers(); }
+        });
         it("is kept if its tasks cannot be read, and the session is still removed",async () => {
             const {ask,running,report} = server(), {id:project} = await ask("projectLoose");
             await ask("taskAdd",{project,title:"장보기",requestId});

@@ -1,17 +1,40 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { lessMemory, nodeProgram } from "./installation.js";
 
 /** Exit code of a server that wants its successor started. */
 export const replaceCode = 75;
 
+/** Tells whether the process that started this one still lives. Call it early: Windows goes on naming a parent that is gone, and later another
+ *  process can have its number. */
+export function parentWatch(parent: number | undefined, windows = process.platform === "win32", startOf = readStableProcessStartAsync, exists = probeDeviceRuntimeProcessLiveness) {
+    if (parent === undefined || !windows) return () => Promise.resolve(process.ppid === parent);
+    const ask = () => startOf(parent).catch(() => null), first = ask();
+    return async () => {
+        if (process.ppid !== parent || exists(parent) === "exited") return false;
+        const [before,now] = await Promise.all([first,ask()]);
+        // If Windows did not say when it started, its number has to do.
+        return before === now || before === null || now === null;
+    };
+}
+interface Replaced {
+    stop(): Promise<void>;
+    stopped(): boolean;
+    /** This process only watches its successor from now on, so it must no longer end by itself. */
+    watching?(): void;
+}
 /** Ends this server and has its successor started. Resolves with the exit code of this process.
  *  `parent` was told to start the next one. If it is gone, this process takes its place. */
-export async function replaceServer(own: {stop(): Promise<void>; stopped(): boolean}, script: string, parent?: number, loader?: string[]): Promise<number> {
+export async function replaceServer(own: Replaced, script: string, parent?: number, loader?: string[], hasParent = parentWatch(parent)): Promise<number> {
     await own.stop();
     // Ctrl+C or a stop from the page may arrive after the restart was accepted.
     if (own.stopped()) return 0;
-    return process.ppid === parent ? replaceCode : superviseServers(script,loader);
+    const watched = await hasParent();
+    if (own.stopped()) return 0;
+    if (watched) return replaceCode;
+    own.watching?.();
+    return superviseServers(script,loader);
 }
 
 /** The first server stays as a small parent of its successors. The terminal, login service or

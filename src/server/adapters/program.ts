@@ -1,4 +1,5 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
 import { ServerError } from "./errors.js";
 
@@ -25,7 +26,10 @@ function behind(file: string): Program | undefined {
 
 /** Finds a program the way a shell would, so a missing CLI is reported before a session exists. */
 export function program(name: string, env: Record<string,string>, windows = isWindows): Program {
-    for (const directory of (env.PATH ?? "").split(windows ? ";" : delimiter)) {
+    // The installers of these CLIs put their command there. A server that ran before, or one that no shell started, does not have it in its PATH.
+    // Windows tells the present PATH, see `refreshProgramFolders`.
+    const own = windows ? [] : [join(env.HOME || homedir(),".local/bin")];
+    for (const directory of [...(env.PATH ?? "").split(windows ? ";" : delimiter),...own]) {
         if (!isAbsolute(directory)) continue;
         for (const candidate of namesOf(name,env,windows)) {
             const path = join(directory,candidate);

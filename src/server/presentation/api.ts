@@ -33,7 +33,7 @@ const schemas = {
     /** A project with a new empty folder. */
     projectCreate:z.strictObject({name:projectName}),
     /** A folder for a session without a project. */
-    projectLoose:z.strictObject({}),
+    projectLoose:z.strictObject({/** The window that asks. Another one gets a folder of its own. */ client:z.uuid().optional()}),
     projectRename:z.strictObject({...project,name:typed(z.string().trim().min(1).max(200),"프로젝트 이름은 1자부터 200자까지 쓸 수 있습니다.")}),
     projectTrust:z.strictObject({...project,trusted:z.boolean()}),
     projectArchive:z.strictObject({...project,archived:z.boolean()}),
@@ -73,6 +73,8 @@ const schemas = {
     folderReveal:z.strictObject({...project,checkout:z.uuid().optional()}),
     folderBrowse:z.strictObject({path:path.path.optional()}),
 };
+/** So long a folder without a project waits for the window that got it. */
+const reserved = 3600000;
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
 const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","conversationList","conversationFolders","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
 /** What each request of the page does. The page treats a change in another way than a reading, and a test compares both. */
@@ -103,7 +105,7 @@ type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 export function sessionApi(ports: {
     projects: Projects;
     owner: OwnerClient;
-    sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder" | "archiveOf"> & Partial<Pick<Sessions,"hold" | "isStarting" | "archiveOf">>;
+    sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder" | "archiveOf" | "archiveLeft" | "decide"> & Partial<Pick<Sessions,"hold" | "isStarting" | "archiveOf" | "decide">>;
     events: Events;
     closing?: Pick<SessionClosing,"close" | "reopen">;
     features?: Feature[];
@@ -131,9 +133,28 @@ export function sessionApi(ports: {
         });
         return events.since(after);
     }
+    /** The session is archived or brought back, and then its conversation in its own CLI. */
+    async function completeSession(input: Input["sessionComplete"]) {
+        const {project,id:session,completed} = input;
+        const found = completed ? (await sessions.list(project)).sessions.find(s => s.id === session) : undefined;
+        const news = found && "completed" in found && !found.completed ? found.refs.runtime : undefined;
+        const value = await callAboutListed(owner,"complete",input);
+        // Confirming it twice is not a second completion.
+        if (news !== undefined) events.publish({type:"session.completed",project,session,data:{runtime:news}});
+        // The session is archived in any case. The answer says what became of its conversation.
+        const conversation = await sessions.archiveOf?.(project,session,completed).then(done => done && (done.inTool ? "tool" : "ccc"),error => {
+            // Its files are gone, so there is nothing left to archive.
+            if (error instanceof ServerError && error.code === "conversation-gone") return undefined;
+            if (!(error instanceof ServerError)) noted("Archiving a conversation",error);
+            return "refused" as const;
+        });
+        return conversation ? {...value,conversation} : value;
+    }
     const unused = async (project: string) => !(await sessions.list(project)).sessions.length
         && !projects.list(true).find(p => p.id === project)?.checkouts.some(c => sessions.isStarting?.(project,c.id))
         && !features.some(f => f.needs?.(project));
+    /** Folders without a project that a window got and has not used yet. */
+    const handed = new Map<string,{client: string; at: number}>();
     const added = new Map(features.flatMap(f => Object.entries(f.actions ?? {})));
     const kinds = requestKinds(features);
     for (const name of added.keys()) if (Object.hasOwn(schemas,name)) throw new Error("Duplicate request: " + name);
@@ -150,10 +171,17 @@ export function sessionApi(ports: {
             return published(project);
         },
         /** One that was made and never used is given again, so that a dialog that was closed leaves nothing behind. */
-        async projectLoose() {
-            for (const project of projects.untouched())
-                if (await unused(project.id)) return project;
-            return published(projects.loose());
+        async projectLoose({client}) {
+            const isOthers = (id: string) => { const given = handed.get(id); return given !== undefined && given.client !== client && Date.now() - given.at < reserved; };
+            const hand = (id: string) => { if (client) handed.set(id,{client,at:Date.now()}); };
+            for (const project of projects.untouched()) {
+                if (isOthers(project.id) || !await unused(project.id) || isOthers(project.id)) continue;
+                hand(project.id);
+                return project;
+            }
+            const made = projects.loose();
+            hand(made.id);
+            return published(made);
         },
         projectRename:({project,name}) => projects.rename(project,name),
         projectTrust:({project,trusted}) => published(projects.trust(project,trusted)),
@@ -196,20 +224,8 @@ export function sessionApi(ports: {
             return value;
         },
         async sessionComplete(input) {
-            const {project,id:session,completed} = input;
-            const found = completed ? (await sessions.list(project)).sessions.find(s => s.id === session) : undefined;
-            const news = found && "completed" in found && !found.completed ? found.refs.runtime : undefined;
-            const value = await callAboutListed(owner,"complete",input);
-            // Confirming it twice is not a second completion.
-            if (news !== undefined) events.publish({type:"session.completed",project,session,data:{runtime:news}});
-            // The session is archived in any case. The answer says what became of its conversation.
-            const conversation = await sessions.archiveOf?.(project,session,completed).then(done => done && (done.inTool ? "tool" : "ccc"),error => {
-                // Its files are gone, so there is nothing left to archive.
-                if (error instanceof ServerError && error.code === "conversation-gone") return undefined;
-                if (!(error instanceof ServerError)) noted("Archiving a conversation",error);
-                return "refused" as const;
-            });
-            return conversation ? {...value,conversation} : value;
+            const decided = sessions.decide?.(input.id);
+            try { return await completeSession(input); } finally { decided?.(); }
         },
         async sessionSeen({project,session}) {
             const agents = ports.agents?.(project);

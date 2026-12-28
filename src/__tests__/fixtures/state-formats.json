@@ -5076,6 +5076,31 @@
    "type": "object"
   }
  },
+ "sessions/archive-later.json": {
+  "1": {
+   "additionalProperties": {
+    "properties": {
+     "at": {
+      "type": "number"
+     },
+     "project": {
+      "format": "uuid",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project",
+     "at"
+    ],
+    "type": "object"
+   },
+   "propertyNames": {
+    "format": "uuid",
+    "type": "string"
+   },
+   "type": "object"
+  }
+ },
  "sessions/archived-talks.json": {
   "1": {
    "additionalProperties": {

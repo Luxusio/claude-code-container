@@ -1,3 +1,4 @@
+import { bootedAt } from "../../system/adapters/booted.js";
 import type { RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { Sessions, StartSession } from "./sessions.js";
@@ -16,6 +17,8 @@ interface Ports {
     closing(): boolean;
     report(error: unknown): void;
     now?(): number;
+    /** When the computer started. */
+    booted?(): Promise<number>;
 }
 const reported = ["claude","codex"];
 /** A terminal of the user on this computer whose place is known, or whose CLI told its conversation. Work that an agent gave away
@@ -25,19 +28,34 @@ const canReturn = (s: Listed) => s.state === "lost" && s.mode === "pty" && s.ref
 
 /** Opens again what ran when the computer, or the process that holds the terminals, stopped: a CLI with its conversation, a shell in its
  *  folder. Called once when a server starts, so a process that dies later repeats nothing. */
-export async function restoreSessions({projects,sessions,restored,names,client,enabled,closing,report,finished,now = Date.now}: Ports) {
-    const fresh = restored.fresh(), wanted = !fresh && enabled();
-    for (const project of projects()) try {
-        const own = (await sessions.list(project)).sessions, listed = new Set(own.map(s => s.id)), known = restored.settled(now());
+export async function restoreSessions({projects,sessions,restored,names,client,enabled,closing,report,finished,now = Date.now,booted = bootedAt}: Ports) {
+    const started = await booted();
+    async function lostOf(project: string) {
+        const own = (await sessions.list(project)).sessions, listed = new Set(own.map(s => s.id)), known = restored.settled(started);
         restored.prune(project,listed,now());
-        const lost = own.filter((s): s is Listed => s.source === "ccc" && s.state === "lost" && !known.has(s.id));
-        // Without a record nobody can tell for how long an earlier version has shown them as lost.
-        restored.note(lost.map(({id}) => ({id,project})),now());
+        return {listed,lost:own.filter((s): s is Listed => s.source === "ccc" && s.state === "lost" && !known.has(s.id))};
+    }
+    const note = (project: string, some: Listed[]) => restored.note(some.map(({id}) => ({id,project})),now());
+    if (restored.fresh()) {
+        // Without a record nobody can tell for how long an earlier version has shown them as lost. All at once, because the record itself
+        // tells the next server that this version was here, also if there is nothing to note.
+        const all: {id: string; project: string}[] = [];
+        for (const project of projects()) try { all.push(...(await lostOf(project)).lost.map(({id}) => ({id,project}))); }
+            catch (error) { report(error); }
+        restored.note(all,now());
+        return finished?.();
+    }
+    const wanted = enabled();
+    for (const project of projects()) try {
+        const {listed,lost} = await lostOf(project);
+        // The others get their one attempt below, each noted right before it. This server can end in between, and the next one goes on.
+        note(project,wanted ? lost.filter(s => !canReturn(s)) : lost);
         if (!wanted) continue;
         const next = new Map(restored.followed(project));
         // Whoever started another one comes first.
         for (const s of lost.filter(canReturn).sort((a,b) => a.createdAt - b.createdAt)) {
             if (closing()) return;
+            note(project,[s]);
             const {refs} = s, others = refs.checkouts.filter(c => c !== refs.cwdRef), above = s.parent && (next.get(s.parent) ?? s.parent);
             try {
                 const opened = await sessions.start({project,checkout:refs.cwdRef,...(others.length ? {checkouts:others} : {}),...(refs.folder ? {folder:refs.folder} : {}),

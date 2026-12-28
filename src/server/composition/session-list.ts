@@ -13,7 +13,7 @@ import { labelOf, labels } from "./session-title.js";
 type Terminal = OwnerReplies["start"];
 type Agent = ReturnType<Coordinator["registry"]["list"]>[number];
 /** `ccc` commands that run in a folder, in whichever terminal. */
-export type ElsewherePort = (root: string) => {session: string; pid: number; profile: string; tool?: string}[];
+export type ElsewherePort = (root: string) => Promise<{session: string; pid: number; profile: string; tool?: string}[]>;
 interface Ports {
     projects: Pick<Projects,"list">;
     elsewhere?: ElsewherePort;
@@ -60,9 +60,10 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         return agents.filter(a => !a.removed && !hosted.some(s => s.id === a.id) && !isFinished(a));
     }
     /** Before the terminals are read: a session that starts meanwhile would look like one of another terminal. */
-    function commands(project: string) {
+    async function commands(project: string) {
         const folders = projects.list(true).find(p => p.id === project)?.checkouts.filter(c => c.state === "ready") ?? [];
-        try { return commandsIn ? folders.flatMap(({id,path}) => commandsIn(path).map(command => ({...command,checkout:id}))) : []; }
+        if (!commandsIn) return [];
+        try { return (await Promise.all(folders.map(async ({id,path}) => (await commandsIn(path)).map(command => ({...command,checkout:id}))))).flat(); }
         catch (error) { report?.(error); return []; }
     }
     function stateOf(a: Agent) {
@@ -86,7 +87,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
 
     async function list(project: string) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
-        const claimed = commands(project), hosted = await terminals(project), agents = agentsOf(project)?.list() ?? [];
+        const claimed = await commands(project), hosted = await terminals(project), agents = agentsOf(project)?.list() ?? [];
         const elsewhere = agentsElsewhere(project,agents,hosted), about = new Map(agents.map(a => [a.id,a])), offered = offers(hosted);
         const isKnown = (c: typeof claimed[number]) => about.has(c.session) || hosted.some(s => s.id === c.session || s.pid === c.pid);
         const outside = claimed.filter(c => !isKnown(c));

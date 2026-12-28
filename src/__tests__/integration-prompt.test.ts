@@ -18,6 +18,7 @@ it("passes a first input as one argument of an interactive session", () => {
     expect(here.args.at(-1)).toBe(text);
     expect(here.args).not.toContain("-p");
     expect(agentCommand({...base,environment:"docker",prompt}).args.at(-1)).toBe(text);
-    expect(() => agentCommand({...base,environment:"docker",prompt:{text:"--help",mode:"terminal"}})).toThrow(expect.objectContaining({code:"unsupported"}));
+    // It must not name an option.
+    expect(agentCommand({...base,environment:"docker",prompt:{text:"--help",mode:"terminal"}}).args.at(-1)).toBe("\n--help");
     expect(() => agentCommand({...base,provider:"antigravity",environment:"docker",prompt})).toThrow(expect.objectContaining({code:"unsupported"}));
 });

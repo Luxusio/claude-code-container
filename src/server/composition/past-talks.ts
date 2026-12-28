@@ -22,7 +22,7 @@ type Place = Pick<PastTalk,"runtime" | "environment" | "profile" | "checkout">;
 /** Which conversation of which CLI, without the folder. */
 export type TalkPlace = Omit<Place,"checkout">;
 /** `inTool`: its CLI has it archived. `archives`: that has a command for it. */
-export interface Kept { talk: FoundTalk; cwd: string; inTool: boolean; archives: boolean; copyOf?: string }
+export interface Kept { talk: FoundTalk; cwd: string; inTool: boolean; archives: boolean; copyOf?: string; /** When this look began, see `settled`. */ look: number }
 /** Conversations by the folder in which they were held. `project` and `checkout`: it is connected. `loose`: it stands for no project of the user.
  *  `origin`: it belongs to the project of this folder, as another working tree of its repository (`tree`) or as a folder inside of one (`inner`). */
 export interface TalkFolder { path: string; origin?: string; tree?: true; branch?: string; inner?: true; project?: string; checkout?: string; loose?: true; talks: FoundTalk[] }
@@ -74,33 +74,37 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
     const files = pastConversations(), open = openConversations(), archived = archivedTalks();
     /** Those that are archived or brought back right now. The next wish about one waits, so that the last one counts. */
     const changing = new Map<string,Promise<unknown>>();
-    function kept(found: PastConversation[], placeOf: (cwd: string) => TalkPlace, opened?: ReadonlySet<string>) {
+    /** Counts the looks and the wishes. A look that began before the last wish about a conversation says nothing about it. */
+    let clock = 0;
+    const settled = new Map<string,number>();
+    const isOutdated = (key: string, look: number) => changing.has(key) || look < (settled.get(key) ?? 0);
+    function kept(look: number, found: PastConversation[], placeOf: (cwd: string) => TalkPlace, opened?: ReadonlySet<string>) {
         const noted = archived.read();
         return found.map(({cwd,archivedAt,archives,copyOf,...talk}): Kept => {
             const place = placeOf(cwd), hidden = isArchived({at:talk.at,archivedAt},noted(place.runtime,talk.id));
-            return {cwd,inTool:archivedAt !== undefined,archives:archives === true,...(copyOf === undefined ? {} : {copyOf}),
+            return {cwd,look,inTool:archivedAt !== undefined,archives:archives === true,...(copyOf === undefined ? {} : {copyOf}),
                 talk:{...talk,...place,...(opened?.has(talk.id) ? {open:true as const} : {}),...(hidden ? {archived:true as const} : {})}};
         });
     }
     /** A profile with settings of its own has its own folder of Gemini and Antigravity. */
     async function shared(runtime: Shared): Promise<Kept[]> {
-        const all = profiles(), own = all.flatMap(profile => {
+        const look = ++clock, all = profiles(), own = all.flatMap(profile => {
             const folder = runtime === "opencode" ? undefined : separateFolder(".gemini",profile);
             return folder === undefined ? [] : [{profile,folder}];
         });
         const others = all.find(p => !own.some(o => o.profile === p)) ?? "default";
         const local = {runtime,environment:"local" as const,profile:"default"}, inside = (profile: string) => ({runtime,environment:"docker" as const,profile});
         return (await Promise.all([
-            files[runtime](sharedFolders[runtime]()).then(found => kept(found,cwd => isInside(cwd) ? inside(others) : local)),
-            ...own.map(({profile,folder}) => files[runtime](folder).then(found => kept(found,() => inside(profile)))),
+            files[runtime](sharedFolders[runtime]()).then(found => kept(look,found,cwd => isInside(cwd) ? inside(others) : local)),
+            ...own.map(({profile,folder}) => files[runtime](folder).then(found => kept(look,found,() => inside(profile)))),
         ])).flat();
     }
     async function at({runtime,environment,profile}: TalkPlace): Promise<Kept[]> {
         if (isShared(runtime)) return (await shared(runtime)).filter(({talk}) => talk.environment === environment && talk.profile === profile);
         const name = profile === "default" ? undefined : profile;
         const folder = environment === "local" ? ownFolders()[runtime] : runtime === "claude" ? profileClaudeDir(name) : profileCodexDir(name);
-        const [found,opened] = await Promise.all([files[runtime](folder),open[runtime](folder)]);
-        return kept(found,() => ({runtime,environment,profile}),opened);
+        const look = ++clock, [found,opened] = await Promise.all([files[runtime](folder),open[runtime](folder)]);
+        return kept(look,found,() => ({runtime,environment,profile}),opened);
     }
     /** `incomplete`: some files could not be read. */
     async function everywhere() {
@@ -161,7 +165,10 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
     }
     function setArchived(place: TalkPlace, id: string, wanted: boolean) {
         const key = keyOf(place.runtime,id), before = changing.get(key) ?? Promise.resolve();
-        const task = before.catch(() => undefined).then(() => change(place,id,wanted)).finally(() => { if (changing.get(key) === task) changing.delete(key); });
+        const task = before.catch(() => undefined).then(() => change(place,id,wanted)).finally(() => {
+            settled.set(key,++clock);
+            if (changing.get(key) === task) changing.delete(key);
+        });
         changing.set(key,task);
         return task;
     }
@@ -169,17 +176,20 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
     return {
         everywhere,
         setArchived,
-        /** What its CLI did about a conversation since CCC last knew, for the sessions that showed it. Undefined: nothing new. */
-        news({talk:{runtime,id,archived:hidden},inTool}: Kept): boolean | undefined {
-            const noted = archived.read()(runtime,id);
-            if (changing.has(keyOf(runtime,id))) return undefined;
-            if (inTool && hidden) {
-                if (!noted?.inTool) archived.note(runtime,id,{archived:true,at:Date.now(),inTool:true});
-                return true;
-            }
+        /** What its CLI did about a conversation since CCC last knew, for the sessions that showed it. Undefined: nothing new.
+         *  Call `known` once they all say so. Until then it stays news. */
+        news({talk:{runtime,id,archived:hidden},inTool,look}: Kept): {archived: boolean; known(): void} | undefined {
+            const noted = archived.read()(runtime,id), key = keyOf(runtime,id);
+            if (isOutdated(key,look)) return undefined;
+            const once = (act: () => void) => () => { if (!isOutdated(key,look)) act(); };
+            if (inTool && hidden) return {archived:true,known:once(() => { if (!noted?.inTool) archived.note(runtime,id,{archived:true,at:Date.now(),inTool:true}); })};
             if (inTool || !noted?.inTool) return undefined;
-            archived.drop(runtime,id);
-            return false;
+            return {archived:false,known:once(() => archived.drop(runtime,id))};
+        },
+        /** The user took back an archived session, but its CLI refused to. The lists of CCC show it, until that CLI archives it once more. */
+        showAnyway({runtime}: TalkPlace, id: string) {
+            settled.set(keyOf(runtime,id),++clock);
+            archived.note(runtime,id,{archived:false,at:Date.now(),inTool:false});
         },
         /** Before a session goes on with it. Some CLIs do not open one that is archived. */
         async wake(place: TalkPlace, id: string) {

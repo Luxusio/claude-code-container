@@ -86,8 +86,8 @@ local("repeats nothing that a running server saw end, unless the computer was re
     await server().restore();
     expect((await list()).map(o => o.state)).toEqual(["lost"]);
 
-    expect(restored.settled(seen + 1000,seen - 1000).has(s.id)).toBe(true);
-    expect(restored.settled(seen + 1000,seen + 500).has(s.id)).toBe(false);
+    expect(restored.settled(seen - 1000).has(s.id)).toBe(true);
+    expect(restored.settled(seen + 500).has(s.id)).toBe(false);
 });
 
 local("opens the terminals again after a restart, once, in their folder and with their name", async () => {
