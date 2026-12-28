@@ -215,7 +215,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
      *  After the last wait it starts again with the next server, or when the user turns it on. */
     function again(id: string, error: unknown, waits = ports.restart) {
         if (ended || !waits.length || ["restart-needed","duplicate"].includes(codeOf(error))) return;
-        setTimeout(() => {
+        ports.later(waits[0],() => {
             if (ended) return;
             void serial(id,async () => {
                 // Turned off, removed, or another start came first.
@@ -224,7 +224,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 if (!(failure instanceof CccError)) ports.report(failure);
                 again(id,failure,waits.slice(1));
             });
-        },waits[0]).unref();
+        });
     }
     /** A start that the user or the server asks for. Fails like the first try. */
     const lasting = (id: string, start: Promise<void>) => start.catch((error: unknown) => { again(id,error); throw error; });

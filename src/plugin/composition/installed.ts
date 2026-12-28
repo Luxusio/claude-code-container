@@ -122,7 +122,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         } catch (error) { report(error); return undefined; }
     }
     const lifecycle: Lifecycle = createLifecycle({
-        store:stateStore(),secrets,copies:stored,parse:files => parsePlugin(files,process.platform),bind,report,foreseen,now:Date.now,restart:limits.restart,
+        store:stateStore(),secrets,copies:stored,parse:files => parsePlugin(files,process.platform),bind,report,foreseen,now:Date.now,restart:limits.restart,later:(ms,run) => { setTimeout(run,ms).unref(); },
         open(id,version,settings,hostEvents) {
             const {revision,manifest} = version, {main} = manifest;
             // Skills, servers and views need no process of CCC. Their copy is checked all the same.
