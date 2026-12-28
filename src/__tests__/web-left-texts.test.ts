@@ -104,16 +104,16 @@ it("asks before the editor gives up the last copy of a file that was deleted on 
     disk.set("b.txt","two");
     await open("a.txt");
     disk.delete("a.txt");
-    panel.setScope({project:"q",checkout:"d"});
+    panel.setScope!({project:"q",checkout:"d"});
     await rest();
     expect(panel.dirty!()).toBe(true);
-    panel.setScope(at);
+    panel.setScope!(at);
     expect(shown()).toBe("a.txt");
     disk.set("a.txt","one");
     await rest();
-    panel.setScope({project:"q",checkout:"d"});
+    panel.setScope!({project:"q",checkout:"d"});
     await rest();
-    panel.setScope(at);
+    panel.setScope!(at);
     expect([shown(),panel.dirty!()]).toEqual(["에디터",false]);
 });
 it("saves with a Korean layout that names the letter on the key", async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { App, Change } from "../../web/app/contract.js";
+import type { App, Change, Send } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import type { Project, Session } from "../../web/app/store.js";
 import { placeOf } from "../../web/app/where.js";
@@ -23,7 +23,7 @@ function shown(more: Partial<Session>, talk: Promise<unknown> = new Promise(() =
     setPage({store,terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
     const failed = vi.fn();
     const request = async (action?: string) => { if (action === "talkRead") { const now = talk; talk = new Promise(() => undefined); return now; } throw Object.assign(new Error("no"),{code:"invalid"}); };
-    const change = async ({run}: Change<unknown>) => ({value:await run(request),told:false});
+    const change = async ({run}: Change<unknown>) => ({value:await run(request as Send),told:false});
     const app = {failed,confirm:async () => true,request,change,onEvents:() => () => undefined};
     const root = new StandInElement("div");
     const panel = mount(root as unknown as HTMLElement,app as unknown as App,{project:"p",session:"s"});

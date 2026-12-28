@@ -1,6 +1,6 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import { orderIn } from "../../handed-work.js";
+import { orderIn } from "../../board/domain/index.js";
 import { saidIn, type TalkEntry } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 

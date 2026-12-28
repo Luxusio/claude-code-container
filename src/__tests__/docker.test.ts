@@ -2411,7 +2411,7 @@ describe("docker.ts module exports", () => {
         type TestRunContract = {
             State: { Running: boolean };
             Image: string;
-            HostConfig: { Init: boolean };
+            HostConfig: { Init: boolean; NetworkMode?: string };
             Mounts: Array<{
                 Source: string;
                 Destination: string;
