@@ -58,6 +58,13 @@ while [ $# -gt 0 ]; do
             TYPE=${1#-t}
             shift
             ;;
+        # Several letters can stand together: -nf
+        -[nfoc]?*)
+            _rest=${1#-?}
+            _first=${1%"$_rest"}
+            shift
+            set -- "$_first" "-$_rest" "$@"
+            ;;
         --trim-newline|-n)
             TRIM=1
             shift

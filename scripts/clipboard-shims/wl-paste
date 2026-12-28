@@ -60,6 +60,13 @@ while [ $# -gt 0 ]; do
             TYPE=${1#--type=}
             shift
             ;;
+        # Several letters can stand together: -nt
+        -[nlp]?*)
+            _rest=${1#-?}
+            _first=${1%"$_rest"}
+            shift
+            set -- "$_first" "-$_rest" "$@"
+            ;;
         -t?*)
             TYPE=${1#-t}
             shift
