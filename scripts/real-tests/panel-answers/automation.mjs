@@ -220,4 +220,15 @@ export const parts = {
         await t.page.getByText("전체 실행 기록").waitFor();
         assert.equal(await t.page.getByRole("dialog").count(),0);
     },
+    async "the keyboard goes along into an automation and back to its line in the list"(t) {
+        await begin(t,{scope:{}});
+        const {page} = t, at = () => page.evaluate(() => document.activeElement.textContent);
+        await page.getByRole("button",{name:/아침 정리/}).press("Enter");
+        await page.locator("[data-block]").first().waitFor();
+        await t.settle();
+        assert.equal(await at(),"← 자동화 목록");
+        await page.keyboard.press("Enter");
+        await page.getByText("전체 실행 기록").waitFor();
+        assert.match(await at(),/아침 정리/);
+    },
 };

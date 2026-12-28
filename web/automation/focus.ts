@@ -18,8 +18,9 @@ export function keepPlace(root: HTMLElement, or?: () => HTMLElement | null | und
     return () => {
         const now = every(root,"details"), names = now.map(nameOf);
         for (const {name,at} of open) { const found = now.filter((_,i) => names[i] === name)[at] as HTMLDetailsElement | undefined; if (found) found.open = true; }
-        // Somebody chose another place meanwhile.
-        if (!held || document.activeElement !== document.body) return;
+        // Somebody chose another place meanwhile. What is out of sight now has lost the keyboard too.
+        const at = document.activeElement;
+        if (!held || at && at !== document.body && at.checkVisibility()) return;
         const all = reached(root), found = all.filter(e => nameOf(e) === held.name)[held.at] ?? or?.() ?? all[Math.min(before.indexOf(active!),all.length - 1)];
         found?.focus({preventScroll:true});
     };

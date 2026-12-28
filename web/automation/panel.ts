@@ -52,7 +52,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
 
     const side = h("nav",{class:"auto-list",attrs:{"aria-label":"자동화 목록"}});
     const body = h("div",{class:"auto-body"});
-    const head = workHead({panel:body,now,back:() => work && view === "blocks" ? toList() : show("list"),moved,renamed:w => { if (view === "blocks" && w.name.trim() && edited(w)) void actions.keep(w); },turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
+    const head = workHead({panel:body,now,back:() => work && view === "blocks" ? toList() : listShown(() => show("list")),moved,renamed:w => { if (view === "blocks" && w.name.trim() && edited(w)) void actions.keep(w); },turnTo:next => { void turnTo(next); },runList:() => choose("runs"),
         save:w => actions.save(w),apply:w => actions.apply(w),enable:(w,rule) => actions.enable(w,rule),start:(w,rule) => actions.start(w,rule),
         share:w => catalog && share(app,{rule:w.rule?.id ?? "",name:w.name,definition:w.draft,catalog,choices}).catch(failed),remove:(w,rule) => { void actions.remove(w,rule); }});
     const origin = h("div",{class:"auto-origin"}), main = h("div",{class:"auto-main"},head.root,origin,body);
@@ -193,6 +193,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     /** Something before there is a rule, over the whole width. */
     function alone(view: NonNullable<typeof asking> & {root: HTMLElement}) {
+        const back = keepPlace(split,() => body.querySelector("button"));
         close();
         turn++;
         main.inert = body.inert = false;
@@ -201,6 +202,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         head.root.replaceChildren();
         body.replaceChildren(view.root);
         show("main");
+        back();
     }
     /** Makes the rule at once and leaves it off. The user reads it and turns it on. */
     async function make({trigger,task,name,tool,project:named,mentions,partly}: Wish, said?: string) {
@@ -217,7 +219,13 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Where the list would only distract, it is away. */
     function layOut() { drawOrigin(); split.toggleAttribute("data-alone",!!asking || !!work && view === "blocks"); }
     /** From a screen that stands alone, so what was on it ends. */
-    const toList = () => { void leave(() => { close(); show("list"); void draw(); }); };
+    const toList = () => { void leave(() => { listShown(() => { close(); show("list"); void draw(); }); }); };
+    /** The keyboard goes to the line of what was open. */
+    function listShown(act: () => void) {
+        const at = rules.findIndex(r => r.id === work?.rule?.id), back = keepPlace(split,() => side.querySelectorAll<HTMLElement>(".auto-rule button")[at] ?? side.querySelector("button"));
+        act();
+        back();
+    }
     let leaving = 0;
     async function leave(next: () => void) {
         const mine = ++leaving;
@@ -246,6 +254,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         head.draw();
     }
     function openWork(value: Opened, at: View = "blocks") {
+        const back = keepPlace(split,() => head.root.querySelector<HTMLElement>(".auto-back"));
         question.end();
         const before = work?.rule && work.rule.id === value.rule?.id ? work : undefined;
         if (!before) ended(work);
@@ -266,6 +275,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             if (work !== w) return;
             head.draw();
             void draw();
+            back();
         });
     }
     /** A slower answer for something the user already left is dropped. */
