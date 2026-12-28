@@ -147,7 +147,7 @@ ISO. Add and require `hyper-v-windows-unattend-oobe-schema-v2`; the next run is 
 shows a different PID or `startedAt` before the guest result.
 
 ## Attempted schema correction (still incomplete)
-- `hyperVAcquireBaseImageCommand` (`src/host-control/hyper-v/images.ts`) only DOWNLOADS + hash-validates
+- `hyperVAcquireBaseImagePrepareCommand` (`src/host-control/hyper-v/images.ts`) only DOWNLOADS + hash-validates
   the eval VHDX — it does NOT sysprep/generalize. Microsoft's eval VHD is **specialized**.
 - Windows Setup discovered `D:\unattend.xml` and rejected its schema. Two nested Shell-Setup fragments
   were corrected to the ordering in Microsoft's published examples:
@@ -299,8 +299,9 @@ schema edit.
   `node scripts/real-tests/hyper-v.ts`). It may import ONLY natively-resolvable modules — NO TS
   `.js`-style imports of `src/` modules (they fail with `ERR_MODULE_NOT_FOUND` on Windows). Use leaf
   modules (e.g. `hyper-v-image-contracts.ts`, `select-windows-profile.ts`).
-- `.psm1` edits ⇒ update `powershell-manifest.ts` sha256. Inline `jsonScript` PowerShell (e.g. in
-  `windows-guest.ts`, `lifecycle.ts`) does NOT need a manifest update.
+- An edit of `Invoke-HyperVWindowsOperation.ps1` ⇒ update its sha256 in
+  `packages/hyper-v/src/low-level/powershell-transport.ts`. Inline `jsonScript` PowerShell (e.g. in
+  `windows-guest.ts`, `lifecycle.ts`) needs no such update.
 - The unattend password must stay as the `$PasswordXml` PowerShell VARIABLE in the generated script —
   the literal password must never appear (asserted by device-lab-hyper-v-provider.test.ts).
 - Provider unattend structure is spec-locked in `src/__tests__/device-lab-hyper-v-provider.test.ts`
@@ -310,7 +311,7 @@ schema edit.
 - The first-logon program is no longer inline in the answer file. It lives on the ISO as
   `ccc-first-logon.ps1`; only the bounded launcher constant
   `HYPER_V_FIRST_LOGON_LAUNCHER` goes into `CommandLine`, and it must stay ≤ 1024 characters
-  (`hyperVGuestProvisionCommand` throws `hyper-v-guest-first-logon-launcher-too-long` otherwise).
+  (`hyperVGuestProvisionMediaCommand` throws `hyper-v-guest-first-logon-launcher-too-long` otherwise).
 - Ignore these pre-existing, env-only full-suite failures (unrelated to this work): 3 in
   `src/__tests__/chrome-devtools-integration.test.ts` (needs Chrome DevTools MCP), 2 in
   `claudep/test/{index,runner}.test.ts` (fake claude binary / PATH).

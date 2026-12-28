@@ -179,6 +179,53 @@ describe("Hyper-V inward directory and creation facts", () => {
     });
 });
 
+function admissionFixture(backend: "windows-vm" | "linux-vm") {
+    const f = createFixture(backend);
+    const devices: Record<string, unknown[]> = { "windows-vm": [], "linux-vm": [] };
+    const ports = {
+        read: (_owner: string, state: string) => devices[state]!,
+        quota: { maxDefinedVms: 9, maxConfiguredMemoryMb: 1e6, maxConfiguredCpus: 99, maxConfiguredDiskBytes: 1e15, maxRunningVms: 9, maxRunningMemoryMb: 1e6, maxRunningCpus: 99 },
+        journalPath: () => "/journal", snapshotJournalPath: () => "/snapshot-journal", hasNetworkAllocation: () => false,
+        unsettledCreations: vi.fn<Ports["unsettledCreations"]>(() => []),
+        creationSettled: vi.fn<Ports["creationSettled"]>(() => undefined),
+        incarnationRecord: () => ({ incarnationId: "incarnation" }),
+        resolveImage: vi.fn<Ports["resolveImage"]>(async () => ({ kind: "refused", error: "no-image", reason: "invalid" }) as unknown as Awaited<ReturnType<Ports["resolveImage"]>>),
+    } satisfies Partial<Ports>;
+    Object.assign(f.ports, ports);
+    const request = { ...f.request, create: { ...f.request.create, networking: true } };
+    return { ...f, ...ports, devices, invoke: () => f.application.invoke(owner, {}, request, 200000, 230000) };
+}
+
+describe("Hyper-V creation before anything is made", () => {
+    it("undoes an interrupted creation, and only settles one whose device was recorded", async () => {
+        const f = admissionFixture("windows-vm");
+        f.unsettledCreations.mockReturnValue([{ backend: "windows-vm", deviceId: "cut-off" }, { backend: "linux-vm", deviceId: "recorded" }]);
+        f.devices["linux-vm"] = [{ id: "recorded", memoryMb: 1024, cpus: 1, diskMaxBytes: 1024 }];
+        expect(await f.invoke()).toMatchObject({ error: "no-image" });
+        expect(f.ports.recoverVM).toHaveBeenCalledOnce();
+        expect(f.ports.releaseNetwork).toHaveBeenCalledWith(owner, "cut-off", "incarnation", 200000, true);
+        expect(f.ports.cleanupArtifacts.mock.calls).toEqual([[owner, "windows-vm", "cut-off"]]);
+        expect(f.creationSettled.mock.calls).toEqual([[owner, "linux-vm", "recorded"]]);
+    });
+
+    it("goes on with the new device when an interrupted creation cannot be undone yet", async () => {
+        const f = admissionFixture("windows-vm");
+        f.unsettledCreations.mockReturnValue([{ backend: "windows-vm", deviceId: "cut-off" }]);
+        f.ports.recoverVM.mockRejectedValue(new Error("hyper-v-busy"));
+        expect(await f.invoke()).toMatchObject({ error: "no-image" });
+        expect(f.ports.cleanupArtifacts).not.toHaveBeenCalled();
+    });
+
+    it("says that the Default Switch is missing before it prepares an image", async () => {
+        const f = admissionFixture("linux-vm");
+        expect(await f.invoke()).toMatchObject({ kind: "admission-refused", error: "hyper-v-bootstrap-dhcp-switch-unavailable", remedy: expect.stringContaining("Default Switch") });
+        expect(f.resolveImage).not.toHaveBeenCalled();
+        const unknown = admissionFixture("linux-vm");
+        unknown.native.getVMSwitches.mockRejectedValue(new Error("native-command-failed"));
+        expect(await unknown.invoke()).toMatchObject({ error: "no-image" });
+    });
+});
+
 describe("Hyper-V inward creation provisioning facts", () => {
     it.each(["windows-vm", "linux-vm"] as const)("claims %s from captured facts with unusable native output", async backend => {
         const f = createFixture(backend);

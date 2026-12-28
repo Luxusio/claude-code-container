@@ -438,7 +438,7 @@ describe("Hyper-V host setup CLI", () => {
                 ? Buffer.from(input, "base64").toString("utf8")
                 : Buffer.from(args.at(-1) || "", "base64").toString("utf16le");
             // The elevated setup script must no longer carry a network program of its own.
-            expect(outer).toContain("$NetworkProgramEncoded = ''");
+            expect(outer).not.toContain("NetworkProgram");
             return {
                 command: "powershell.exe",
                 status: 0,

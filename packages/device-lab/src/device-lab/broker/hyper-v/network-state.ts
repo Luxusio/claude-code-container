@@ -4,8 +4,10 @@ import {
     HYPER_V_NETWORK_MARKER,
     HYPER_V_NETWORK_NAT,
     HYPER_V_NETWORK_PREFIX,
+    HYPER_V_NETWORK_SUBNETS,
     HYPER_V_NETWORK_SWITCH,
     isHyperVCccNetworkIdentity,
+    type HyperVNetworkSubnet,
 } from "../../../host-control/hyper-v/contracts.js";
 
 const NETWORK_TOKEN_PATTERN = /^[a-f0-9]{24}$/;
@@ -15,9 +17,7 @@ const NETWORK_MARKER_PATTERN = /^ccc-device-lab:hyper-v-network:(?:v1|[a-f0-9]{2
 const NETWORK_OWNER_ID_PATTERN = /^[a-f0-9]{16}$/;
 const NETWORK_DEVICE_ID_PATTERN = /^(?!\.\.?$)[A-Za-z0-9._:-]{1,128}$/;
 const NETWORK_INCARNATION_ID_PATTERN = /^[a-f0-9]{32}$/;
-const NETWORK_ADDRESS_PATTERN = new RegExp(
-    `^${HYPER_V_NETWORK_PREFIX.split(".").slice(0, 3).join("\\.")}\\.(?:[1-9]\\d?|1\\d\\d|2[0-4]\\d|250)$`,
-);
+const NETWORK_HOST_NUMBER_PATTERN = /^(?:[1-9]\d?|1\d\d|2[0-4]\d|250)$/;
 const NETWORK_MAC_ADDRESS_PATTERN = /^02(?::[a-f0-9]{2}){5}$/;
 const NETWORK_NAT_INSTANCE_ID_MAX_LENGTH = 256;
 
@@ -154,6 +154,15 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: ReadonlySet<string
     return Object.keys(value).every((key) => allowed.has(key));
 }
 
+function networkSubnet(prefix: unknown, gateway: unknown): HyperVNetworkSubnet | null {
+    return HYPER_V_NETWORK_SUBNETS.find((subnet) => subnet.prefix === prefix && subnet.gateway === gateway) ?? null;
+}
+
+function subnetHasAddress(subnet: HyperVNetworkSubnet, address: string): boolean {
+    const network = subnet.gateway.slice(0, subnet.gateway.lastIndexOf(".") + 1);
+    return address.startsWith(network) && NETWORK_HOST_NUMBER_PATTERN.test(address.slice(network.length));
+}
+
 function validNatInstanceId(value: unknown): value is string {
     return typeof value === "string"
         && value.length > 0
@@ -165,7 +174,7 @@ function validNetworkMarker(value: unknown): value is string {
     return typeof value === "string" && NETWORK_MARKER_PATTERN.test(value);
 }
 
-function decodeIntentOwnershipEvidence(value: unknown): HyperVNetworkIntentOwnershipEvidence {
+function decodeIntentOwnershipEvidence(value: unknown, subnet: HyperVNetworkSubnet): HyperVNetworkIntentOwnershipEvidence {
     if (!isRecord(value) || !hasOnlyKeys(value, OWNERSHIP_EVIDENCE_KEYS)) {
         throw new Error("hyper-v-network-intent-invalid");
     }
@@ -193,16 +202,16 @@ function decodeIntentOwnershipEvidence(value: unknown): HyperVNetworkIntentOwner
             || typeof value.gateway.switchId !== "string"
             || !NETWORK_SWITCH_ID_PATTERN.test(value.gateway.switchId)
             || !validNetworkMarker(value.gateway.marker)
-            || value.gateway.prefix !== HYPER_V_NETWORK_PREFIX
-            || value.gateway.gateway !== HYPER_V_NETWORK_GATEWAY) {
+            || value.gateway.prefix !== subnet.prefix
+            || value.gateway.gateway !== subnet.gateway) {
             throw new Error("hyper-v-network-intent-invalid");
         }
         evidence.gateway = {
             switchName: value.gateway.switchName,
             switchId: value.gateway.switchId.toLowerCase(),
             marker: value.gateway.marker,
-            prefix: HYPER_V_NETWORK_PREFIX,
-            gateway: HYPER_V_NETWORK_GATEWAY,
+            prefix: subnet.prefix,
+            gateway: subnet.gateway,
         };
     }
     if (value.nat !== undefined) {
@@ -212,14 +221,14 @@ function decodeIntentOwnershipEvidence(value: unknown): HyperVNetworkIntentOwner
             || !validNatInstanceId(value.nat.natInstanceId)
             || !validNetworkMarker(value.nat.marker)
             || !isHyperVCccNetworkIdentity(value.nat.marker, value.nat.natName)
-            || value.nat.prefix !== HYPER_V_NETWORK_PREFIX) {
+            || value.nat.prefix !== subnet.prefix) {
             throw new Error("hyper-v-network-intent-invalid");
         }
         evidence.nat = {
             natName: value.nat.natName,
             natInstanceId: value.nat.natInstanceId,
             marker: value.nat.marker,
-            prefix: HYPER_V_NETWORK_PREFIX,
+            prefix: subnet.prefix,
         };
     }
     if (!evidence.switch && !evidence.gateway && !evidence.nat) {
@@ -234,7 +243,7 @@ export function hyperVDeterministicMacAddress(ownerId: string, deviceId: string,
     return bytes.map((value) => value.toString(16).padStart(2, "0")).join(":");
 }
 
-function decodeAllocation(value: unknown): HyperVNetworkAllocation {
+function decodeAllocation(value: unknown, subnet: HyperVNetworkSubnet): HyperVNetworkAllocation {
     if (!isRecord(value)
         || !hasOnlyKeys(value, ALLOCATION_KEYS)
         || typeof value.ownerId !== "string" || !NETWORK_OWNER_ID_PATTERN.test(value.ownerId)
@@ -242,7 +251,7 @@ function decodeAllocation(value: unknown): HyperVNetworkAllocation {
         || (value.incarnationId !== undefined
             && (typeof value.incarnationId !== "string"
                 || !NETWORK_INCARNATION_ID_PATTERN.test(value.incarnationId)))
-        || typeof value.address !== "string" || !NETWORK_ADDRESS_PATTERN.test(value.address)
+        || typeof value.address !== "string" || !subnetHasAddress(subnet, value.address)
         || (value.macAddress !== undefined
             && (typeof value.macAddress !== "string" || !NETWORK_MAC_ADDRESS_PATTERN.test(value.macAddress)))
         || typeof value.allocatedAt !== "string") {
@@ -262,14 +271,14 @@ function decodeAllocation(value: unknown): HyperVNetworkAllocation {
     };
 }
 
-function decodeAllocations(value: unknown): HyperVNetworkAllocation[] {
+function decodeAllocations(value: unknown, subnet: HyperVNetworkSubnet): HyperVNetworkAllocation[] {
     if (!Array.isArray(value)) throw new Error("hyper-v-network-state-invalid");
 
     const identities = new Set<string>();
     const addresses = new Set<string>();
     const macAddresses = new Set<string>();
     return value.map((candidate) => {
-        const allocation = decodeAllocation(candidate);
+        const allocation = decodeAllocation(candidate, subnet);
         const identity = `${allocation.ownerId}:${allocation.deviceId}`;
         if (identities.has(identity)
             || addresses.has(allocation.address)
@@ -284,6 +293,7 @@ function decodeAllocations(value: unknown): HyperVNetworkAllocation[] {
 }
 
 export function decodeHyperVNetworkState(value: unknown): HyperVNetworkState {
+    const subnet = isRecord(value) ? networkSubnet(value.prefix, value.gateway) : null;
     if (!isRecord(value)
         || !hasOnlyKeys(value, STATE_KEYS)
         || value.version !== 1
@@ -293,8 +303,7 @@ export function decodeHyperVNetworkState(value: unknown): HyperVNetworkState {
         || (value.natName !== HYPER_V_NETWORK_NAT && !NETWORK_NAT_NAME_PATTERN.test(value.natName))
         || (value.marker !== undefined
             && (typeof value.marker !== "string" || !NETWORK_MARKER_PATTERN.test(value.marker)))
-        || value.prefix !== HYPER_V_NETWORK_PREFIX
-        || value.gateway !== HYPER_V_NETWORK_GATEWAY
+        || !subnet
         || (value.outboundPolicy !== undefined && value.outboundPolicy !== "nat")
         || (value.managedSwitch !== undefined && typeof value.managedSwitch !== "boolean")
         || (value.managedGateway !== undefined && typeof value.managedGateway !== "boolean")
@@ -308,7 +317,7 @@ export function decodeHyperVNetworkState(value: unknown): HyperVNetworkState {
         throw new Error("hyper-v-network-state-invalid");
     }
 
-    const allocations = decodeAllocations(value.allocations);
+    const allocations = decodeAllocations(value.allocations, subnet);
     const managedNat = value.managedNat === true;
     if (managedNat && !validNatInstanceId(value.natInstanceId)) {
         throw new Error("hyper-v-network-state-invalid");
@@ -326,8 +335,8 @@ export function decodeHyperVNetworkState(value: unknown): HyperVNetworkState {
             marker,
             natName: value.natName,
             natInstanceId,
-            prefix: HYPER_V_NETWORK_PREFIX,
-            gateway: HYPER_V_NETWORK_GATEWAY,
+            prefix: subnet.prefix,
+            gateway: subnet.gateway,
             outboundPolicy: "nat",
             managedSwitch,
             managedGateway,
@@ -342,8 +351,8 @@ export function decodeHyperVNetworkState(value: unknown): HyperVNetworkState {
         marker,
         natName: value.natName,
         ...(typeof value.natInstanceId === "string" ? { natInstanceId: value.natInstanceId } : {}),
-        prefix: HYPER_V_NETWORK_PREFIX,
-        gateway: HYPER_V_NETWORK_GATEWAY,
+        prefix: subnet.prefix,
+        gateway: subnet.gateway,
         outboundPolicy: "nat",
         managedSwitch,
         managedGateway,
@@ -378,6 +387,7 @@ export function encodeHyperVNetworkState(state: HyperVNetworkState): HyperVNetwo
 }
 
 export function decodeHyperVNetworkIntent(value: unknown): HyperVNetworkIntent {
+    const subnet = isRecord(value) ? networkSubnet(value.prefix, value.gateway) : null;
     if (!isRecord(value)
         || !hasOnlyKeys(value, INTENT_KEYS)
         || value.version !== 1
@@ -386,8 +396,7 @@ export function decodeHyperVNetworkIntent(value: unknown): HyperVNetworkIntent {
         || typeof value.natName !== "string"
         || typeof value.marker !== "string"
         || !isHyperVCccNetworkIdentity(value.marker, value.natName)
-        || value.prefix !== HYPER_V_NETWORK_PREFIX
-        || value.gateway !== HYPER_V_NETWORK_GATEWAY
+        || !subnet
         || typeof value.createdAt !== "string"
         || (value.ownershipOrigin !== undefined && value.ownershipOrigin !== "adopted")
         || (value.ownershipEvidence !== undefined && !isRecord(value.ownershipEvidence))) {
@@ -402,7 +411,7 @@ export function decodeHyperVNetworkIntent(value: unknown): HyperVNetworkIntent {
 
     const ownershipEvidence = value.ownershipEvidence === undefined
         ? undefined
-        : decodeIntentOwnershipEvidence(value.ownershipEvidence);
+        : decodeIntentOwnershipEvidence(value.ownershipEvidence, subnet);
     const receiptSwitch = ownershipEvidence?.switch;
     const receiptGateway = ownershipEvidence?.gateway;
     const receiptNat = ownershipEvidence?.nat;
@@ -426,8 +435,8 @@ export function decodeHyperVNetworkIntent(value: unknown): HyperVNetworkIntent {
         switchName: value.switchName,
         natName: value.natName,
         marker: value.marker,
-        prefix: HYPER_V_NETWORK_PREFIX,
-        gateway: HYPER_V_NETWORK_GATEWAY,
+        prefix: subnet.prefix,
+        gateway: subnet.gateway,
         createdAt: value.createdAt,
         ...(value.ownershipOrigin === "adopted" ? { ownershipOrigin: value.ownershipOrigin } : {}),
         ...(ownershipEvidence ? { ownershipEvidence } : {}),

@@ -6,6 +6,9 @@ import { describe, expect, it } from "vitest";
 
 import {
     HYPER_V_WINDOWS_SESSION_READY_MARKER,
+    HYPER_V_WINDOWS_SESSION_REQUEST_PREFIX,
+    HYPER_V_WINDOWS_SESSION_RESPONSE_PREFIX,
+    parseHyperVVirtualMachineId,
     type HyperVWindowsSessionErrorCode,
 } from "@ccc/hyper-v/index.js";
 
@@ -301,6 +304,32 @@ describe("broker Hyper-V session pool", () => {
         expect({ pid, gone }).toEqual({ pid, gone: true });
     });
 
+    it.skipIf(process.platform === "win32")("passes on a picture of the console that is longer than any other answer", async () => {
+        const png = "A".repeat(600 * 1024);
+        const stub = join(mkdtempSync(join(tmpdir(), "ccc-session-stub-")), "stub.cjs");
+        writeFileSync(stub, `#!${process.execPath}
+console.log(${JSON.stringify(MARKER)});
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+    if (!line.startsWith(${JSON.stringify(HYPER_V_WINDOWS_SESSION_REQUEST_PREFIX)})) return;
+    const { id } = JSON.parse(Buffer.from(line.slice(${HYPER_V_WINDOWS_SESSION_REQUEST_PREFIX.length}), "base64"));
+    const reply = JSON.stringify({ id, code: 0, stdout: "A".repeat(${png.length}) });
+    console.log(${JSON.stringify(HYPER_V_WINDOWS_SESSION_RESPONSE_PREFIX)} + Buffer.from(reply).toString("base64"));
+});
+`, { mode: 0o755 });
+        const release = retainBrokerHyperVWindowsSessions();
+        try {
+            const result = await brokerHyperVWindowsSession(stub).execute({
+                schemaVersion: 1, operation: "Capture-VMConsole",
+                selector: { kind: "id", id: parseHyperVVirtualMachineId("12345678-1234-1234-1234-123456789abc") },
+                expectedName: "ccc", expectedNotes: "ccc-device-lab:x",
+            } as never, { timeoutMilliseconds: 10_000, maximumOutputBytes: 8 * 1024 * 1024 });
+            expect(result.error).toBeUndefined();
+            expect(result.stdout?.length).toBe(png.length);
+        } finally {
+            release();
+        }
+    });
+
     describe.skipIf(process.platform === "win32")("readiness latch", () => {
 
     it("classifies a child that never announced itself as never having run anything", async () => {
@@ -375,12 +404,12 @@ describe("broker Hyper-V session pool", () => {
         // that nothing ran, a child emitting one long un-newlined run before announcing would have
         // every later request re-issued. Lost evidence now forces the conservative answer instead.
         const result = await runStub(
-            `#!/bin/sh\nawk 'BEGIN { printf "%01048576d", 0 }'\nsleep 0.2\n`,
+            `#!/bin/sh\nhead -c 9437184 /dev/zero | tr '\\0' 0\nsleep 0.2\n`,
             8000,
         );
         // The exact code, not merely "not never-ran": a caller that outran its own budget would
         // report session-timeout, which also satisfies not-never-ran while testing nothing.
-        // One MiB crosses the 512 KiB buffer limit. No ready marker is emitted, so this result
+        // Nine MiB cross the limit of a console picture. No ready marker is emitted, so this result
         // must come from the lost-evidence latch rather than a later readiness announcement.
         expect(result.error).toBe("hyper-v-windows-session-exited");
     });

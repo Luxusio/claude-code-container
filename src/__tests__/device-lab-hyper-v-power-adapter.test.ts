@@ -93,7 +93,7 @@ describe("Device Lab typed Hyper-V power", () => {
         expect(off.requests.map((request) => request.operation)).toEqual(["Get-VM", "Get-VM"]);
     });
 
-    it("reboots Running with one Restart-VM, starts Off only when allowed, and refuses other states", async () => {
+    it("reboots Running by force with one Restart-VM, starts Off only when allowed, and refuses other states", async () => {
         const running = harness("Running");
         expect((await executeDeviceLabHyperVPower({ ...running.options, operation: "reboot", force: true })).ok).toBe(true);
         expect(running.requests.map((request) => request.operation)).toEqual(["Get-VM", "Restart-VM", "Get-VM"]);
@@ -109,6 +109,45 @@ describe("Device Lab typed Hyper-V power", () => {
         const paused = harness("Paused");
         expect(await executeDeviceLabHyperVPower({ ...paused.options, operation: "reboot", startIfStopped: true }))
             .toEqual({ ok: false, code: "hyper-v-reboot-invalid-state" });
+    });
+
+    it("shuts the guest down and starts it again without force, and never resets it by itself", async () => {
+        const running = harness("Running");
+        expect((await executeDeviceLabHyperVPower({ ...running.options, operation: "reboot" })).ok).toBe(true);
+        expect(running.requests.map((request) => request.operation)).toEqual(["Get-VM", "Stop-VM", "Start-VM", "Get-VM"]);
+        expect(running.requests[1]).toEqual(expect.objectContaining({ mode: "shutdown" }));
+        const silent = harness("Running", "Running", { failOperation: "Stop-VM" });
+        expect(await executeDeviceLabHyperVPower({ ...silent.options, operation: "reboot" }))
+            .toEqual({ ok: false, code: "hyper-v-reboot-shutdown-failed" });
+        expect(silent.requests.map((request) => request.operation)).toEqual(["Get-VM", "Stop-VM"]);
+        const stays = harness("Running", "Off", { failOperation: "Start-VM" });
+        expect(await executeDeviceLabHyperVPower({ ...stays.options, operation: "reboot" }))
+            .toEqual({ ok: false, code: "hyper-v-reboot-start-failed" });
+    });
+
+    it("starts a guest again by force that has shut down, or hangs doing so, since the clean reboot failed", async () => {
+        const off = harness("Off", "Running");
+        expect((await executeDeviceLabHyperVPower({ ...off.options, operation: "reboot", force: true })).ok).toBe(true);
+        expect(off.requests.map((request) => request.operation)).toEqual(["Get-VM", "Start-VM", "Get-VM"]);
+        const stopping = harness("Stopping", "Running");
+        expect((await executeDeviceLabHyperVPower({ ...stopping.options, operation: "reboot", force: true })).ok).toBe(true);
+        expect(stopping.requests.map((request) => request.operation)).toEqual(["Get-VM", "Stop-VM", "Start-VM", "Get-VM"]);
+        expect(stopping.requests[1]).toMatchObject({ mode: "turn-off" });
+        const refused = harness("Stopping");
+        expect(await executeDeviceLabHyperVPower({ ...refused.options, operation: "reboot" }))
+            .toEqual({ ok: false, code: "hyper-v-reboot-invalid-state" });
+    });
+
+    it("tells apart whether a reboot that ran out of time has started the machine", async () => {
+        const code = async (deadlineAfter: number, force = false) => {
+            const f = harness("Running", "Running", { deadlineAfter });
+            const result = await executeDeviceLabHyperVPower({ ...f.options, operation: "reboot", force });
+            return result.ok ? "ok" : result.code;
+        };
+        // One answered request is the first look, two the shutdown, three the start.
+        expect([await code(2), await code(3), await code(4)])
+            .toEqual(["hyper-v-reboot-start-not-attempted", "hyper-v-reboot-unconfirmed", "hyper-v-reboot-unconfirmed"]);
+        expect(await code(2, true)).toBe("hyper-v-reboot-unconfirmed");
     });
 
     it("fails closed on wrong identity before mutation and on changed identity after mutation", async () => {

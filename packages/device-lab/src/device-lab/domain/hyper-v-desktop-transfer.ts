@@ -198,7 +198,6 @@ export interface DesktopSshFacts {
 export function desktopRecord(value: unknown): value is DesktopRecord { return Boolean(value && typeof value === 'object' && !Array.isArray(value)); }
 export function desktopField(record: DesktopDevice, key: string): string | null { return typeof record[key] === 'string' ? record[key] : null; }
 export const DESKTOP_CONSOLE_TOOLS: ReadonlySet<string> = new Set(['device_screenshot', 'device_click', 'device_double_click', 'device_drag', 'device_key', 'device_type', 'device_scroll', 'device_cursor_position']);
-export function desktopReadOnly(tool: string) { return ['device_screenshot', 'device_cursor_position', 'device_window_list'].includes(tool); }
 export function desktopInputFailure(result: DesktopOutcome, tool: string): DesktopOutcome {
     return {
         ...result, facts: {
