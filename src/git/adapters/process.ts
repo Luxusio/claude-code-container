@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, rm, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
@@ -38,7 +38,9 @@ function environment(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export const neverStarted = ["core.fsmonitor=false","protocol.ext.allow=never"];
 /** With the user's submodule.recurse Git would also reset the files inside of submodules, which no preview shows. */
 export const withoutSubmodules = "submodule.recurse=false";
-const never = [...neverStarted,...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
+/** CCC writes and reads messages in UTF-8, whatever the settings say for a terminal. */
+const encoding = ["i18n.commitEncoding=UTF-8","i18n.logOutputEncoding=UTF-8"];
+const never = [...neverStarted,...encoding,...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
 const settings = (list: string[]) => list.flatMap(setting => ["-c",setting]);
 
 const plain = ["--no-ext-diff","--no-textconv"], outside = "--ignore-submodules=dirty", unsigned = "--no-show-signature";
@@ -218,7 +220,11 @@ function sink() {
             readSync(file,buffer,0,buffer.length,start);
             return buffer.toString("utf8");
         },
-        close() { closeSync(file); if (!own) rmSync(path,{force:true}); }};
+        close() {
+            closeSync(file);
+            // A virus scanner may still have it open. The change is over all the same.
+            if (!own) rm(path,{force:true,maxRetries:5,retryDelay:200},() => { /* then it stays in the temporary folder */ });
+        }};
 }
 
 /**
