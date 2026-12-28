@@ -105,6 +105,9 @@ export function parseLinuxProcessStat(text,pid) {
 
 /** What macOS is asked, in a fixed wording. */
 export const fixedPsEnvironment = Object.freeze({LC_ALL:'C',TZ:'UTC'});
+/** For a command line that is compared with a path. In the language `C`, which a program started from the desktop has, `ps` replaces
+ * every letter outside of English. @param {string} platform @returns {Record<string,string>} */
+export const readablePsEnvironment = platform => ({LC_ALL:platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8'});
 /** @param {number} pid */
 export const fixedPsArguments = pid => ['-p',String(pid),'-o','lstart=','-o','command=','-ww'];
 /** @param {string|null|undefined} output @param {(text:string)=>string} hash */

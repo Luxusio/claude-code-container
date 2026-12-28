@@ -63,11 +63,15 @@ export function jira(connection: Connection, token: () => string, options?: Http
     }
     /** A person by what a user knows: the e-mail address, the login or the name. */
     async function personOf(text: string, signal?: AbortSignal) {
-        const {value} = await call({path:api + "/user/search",query:cloud ? {query:text,maxResults:"10"} : {username:text,maxResults:"10"},signal});
+        const {value} = await call({path:api + "/user/search",query:cloud ? {query:text,maxResults:"100"} : {username:text,maxResults:"100"},signal});
         const all = (Array.isArray(value) ? value : []) as (RawPerson & {displayName?: unknown; emailAddress?: unknown})[];
-        const exact = all.filter(p => [p.accountId,p.name,p.displayName,p.emailAddress].some(v => typeof v === "string" && v.toLowerCase() === text.toLowerCase())), found = exact.length ? exact : all;
+        const exact = all.filter(p => [p.accountId,p.name,p.displayName,p.emailAddress].some(v => typeof v === "string" && v.toLowerCase() === text.toLowerCase()));
+        // Jira finds parts of a name too. Only an address that it found but does not show is as good as the exact one.
+        const found = exact.length || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text) || all.length !== 1 || all[0].emailAddress ? exact : all;
         const [id] = found.length === 1 ? values(found[0].accountId ?? found[0].name ?? found[0].key) : [];
-        if (!id) throw new IntegrationError("refused",(found.length ? "이름이 같은 사람이 여럿입니다: " : "Jira에서 찾을 수 없는 사람입니다: ") + plain(text,100));
+        const near = all.slice(0,3).map(p => plain(p.displayName,100) || plain(p.name,100)).filter(Boolean).join(", ");
+        if (!id) throw new IntegrationError("refused",(found.length ? "이름이 같은 사람이 여럿입니다: " : "Jira에서 찾을 수 없는 사람입니다: ") + plain(text,100)
+            + (found.length ? ". 이메일이나 로그인 이름을 적으세요." : near ? ". 이름 전체를 적으세요. 비슷한 사람: " + near : ""));
         return id;
     }
     return {

@@ -534,6 +534,8 @@ export function createEngine(ports: EnginePorts) {
             return run;
         },
         cancel:(id: string) => cancel(id),
+        /** Ends a run that did not get its turn. One that did meanwhile goes on. */
+        overtake(id: string, message: string) { change(id,r => r.ended || r.admitted || r.paused ? undefined : [{type:"ended",outcome:"cancelled",message}]); },
         /** After a server start: look at everything that was open. Finished steps stay finished. */
         recover() {
             for (const run of runs.list()) if (run.paused || run.ended?.outcome === "cancelled") void takeBack(run.id);

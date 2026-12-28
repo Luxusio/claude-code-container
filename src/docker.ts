@@ -27,7 +27,7 @@ import { MANAGED_CONTAINER_NAME_PATTERN, labStateVolumeName } from "./container/
 import { pointSshAgentLink, presentSshAgent, sshAgentLink, standInForAgent, startedWithAgent } from "./container/adapters/ssh-agent-link.js";
 import { ContainerSilentError } from "./container/domain/container-silent.js";
 import { createContainerSessionHandoff } from "./container/application/container-session-handoff.js";
-import { CONTAINER_DEVICES_CONTAINER_DIR } from "./container/domain/container-launch-arguments.js";
+import { CONTAINER_DEVICES_CONTAINER_DIR, SSH_AGENT_LABEL } from "./container/domain/container-launch-arguments.js";
 import { createContainerLaunchArguments } from "./container/application/container-launch-arguments.js";
 import { createContainerRuntimeReadiness } from "./runtime/application/container-runtime-readiness.js";
 import type { ContainerRuntimeRepairCategory } from "./runtime/ports/container-runtime-readiness.js";
@@ -347,6 +347,7 @@ export interface DockerRunArgsOptions {
     hostSshDir: string | null;
     managerSocket?: boolean;
     sshAgentSocket: string | null;
+    sshAgentLabel?: boolean;
     extraMounts?: Array<{
         readonly?: boolean;
         hostPath: string;
@@ -1248,7 +1249,7 @@ export function ensureImage(): void {
 
 // === Clipboard Shim Sync ===
 
-const CLIPBOARD_SHIMS = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url"];
+const CLIPBOARD_SHIMS = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"];
 
 export function syncClipboardShims(containerName: string, distDir: string): void {
     const invoke = (args: string[]) => runtimeSpawnSync(args, { stdio: "ignore", timeout: 15000 });
@@ -1678,6 +1679,19 @@ interface ProjectContainerStartOptions extends Partial<Omit<ContainerStartOption
 }
 /** The agent of the person, as Docker Desktop offers it to containers on a Mac. */
 const DESKTOP_AGENT = "/run/host-services/ssh-auth.sock";
+/** Where on this computer the agent was that a container was made with. Docker Desktop has names of its own for the folders of the computer. */
+function earlierAgentPlace(source: string, container: Record<string, unknown>, dockerDesktop: boolean, linux: boolean): string | undefined {
+    if (process.platform === "win32") {
+        const drive = /^\/run\/desktop\/mnt\/host\/([a-z])\/(.*)$/.exec(source);
+        const place = drive ? `${drive[1].toUpperCase()}:\\${drive[2]}` : source;
+        return /^[A-Za-z]:[\\/]/.test(place) ? place.replace(/\//g, "\\") : undefined;
+    }
+    if (!linux) return undefined;
+    if (!dockerDesktop) return source;
+    const label = (container.Config as { Labels?: Record<string, unknown> } | undefined)?.Labels?.[SSH_AGENT_LABEL];
+    if (typeof label === "string") return label;
+    return source.startsWith("/run/desktop/") ? undefined : source.replace(/^\/host_mnt(?=\/)/, "");
+}
 type ProjectContainerStartup = (projectPath: string, ensureDirs: () => void, options?: ProjectContainerStartOptions) => string;
 
 function startProjectContainerLocked(
@@ -1943,9 +1957,10 @@ function startProjectContainerLocked(
     const agentIndex = verificationMounts.findIndex(mount => mount.containerPath === "/tmp/ssh-agent.sock");
     const agentPath = (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
         ?.find(mount => mount?.Destination === "/tmp/ssh-agent.sock")?.Source;
-    // Docker Desktop on Linux names the folders of the computer below its own. On Windows its name for one says nothing.
-    const agentPlace = typeof agentPath !== "string" || !ownPaths || agentPath.startsWith("/run/desktop/") ? undefined
-        : runtimeInfo.dockerDesktop ? agentPath.replace(/^\/host_mnt(?=\/)/, "") : agentPath;
+    const agentPlace = typeof agentPath !== "string" ? undefined
+        : earlierAgentPlace(agentPath, previousContainer!, runtimeInfo.dockerDesktop, ownPaths);
+    // Docker Desktop keeps its own copy of such a mount, so only a start can tell whether it is still there.
+    const unknownAgent = !agentPlace && runtimeInfo.dockerDesktop && typeof agentPath === "string" && agentPath.startsWith("/run/desktop/");
     const alreadyRunning = (previousContainer?.State as { Running?: boolean } | undefined)?.Running === true;
     // While it runs, the link says which agent it was started with.
     if (!alreadyRunning) pointAgent();
@@ -1961,7 +1976,8 @@ function startProjectContainerLocked(
     }
     if (typeof agentPath === "string" && agentPath !== verificationMounts[agentIndex].hostPath
         && (process.platform === "darwin" ? agentPath === DESKTOP_AGENT
-            : agentPlace && (alreadyRunning || (takeStandInAway = standInForAgent(agentPlace, agentLink ? sshAgentSocket : null))))) {
+            : alreadyRunning ? agentPlace || unknownAgent
+                : unknownAgent || agentPlace && (takeStandInAway = standInForAgent(agentPlace, agentLink ? sshAgentSocket : null)))) {
         verificationMounts[agentIndex] = { hostPath: agentPath, containerPath: "/tmp/ssh-agent.sock", readonly: false, type: "bind",
             presence: "optional", perLogin: true, sourceProof: { kind: "path", canonical: false } };
     }
@@ -2097,6 +2113,12 @@ function startProjectContainerLocked(
         requiredMountDestinations: () => verificationMounts.map(mount => mount.containerPath),
         projectPath: fullPath,
         profile,
+        explainStartFailure: typeof agentPath !== "string" || process.platform === "darwin" ? undefined : (id, output) =>
+            output.includes(agentPath) || output.includes("/tmp/ssh-agent.sock")
+            ? "The container was made with the SSH agent of an earlier login, and the engine cannot start it without that one. Nothing was removed. "
+                + `Save what you need from it, for example: ${cli} cp ${id.slice(0, 12)}:/path/in/the/container . `
+                + "Then run `ccc rm` and `ccc`. The new container has the project, your logins and your conversations, but not what was installed in this one."
+            : undefined,
     });
     let existingLifecycle: ReturnType<typeof existingContainer.run>;
     try {
@@ -2179,7 +2201,7 @@ function startProjectContainerLocked(
                 pidsLimit: CONTAINER_PID_LIMIT,
                 imageName: imageId,
                 hostSshDir,
-                managerSocket, sshAgentSocket,
+                managerSocket, sshAgentSocket, sshAgentLabel: ownPaths && runtimeInfo.dockerDesktop,
                 extraMounts: preparedExtraMounts,
                 projectMountIdentity,
                 labRunner,

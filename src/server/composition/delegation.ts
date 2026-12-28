@@ -224,7 +224,7 @@ export function delegation(ports: DelegationPorts) {
                 link:async (path,session,data,signal) => ports.assistant?.()?.link(path,session,data,signal),
             },
             automations:{tools(server,session,main) {
-                ports.automations?.()?.tools?.(server,{session,main,...(main ? {} : {project}),asked:() => agents.registry.askedByUser(session)});
+                ports.automations?.()?.tools?.(server,{session,main,...(main ? {} : {project}),asked:() => agents.registry.askedByUser(session),confined:() => agents.registry.confined(session)});
                 if (!main) ports.applets?.()?.tools(server,{session,project});
             }},
             commits,

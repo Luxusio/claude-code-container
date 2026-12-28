@@ -64,7 +64,7 @@ export function readOwnerDeviceStateFile(file: string, limitBytes = OWNER_DEVICE
         const directories = secureStateParentDirectory(file, { create: false });
         assertStateDirectoriesUnchanged(directories);
         const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
-        descriptor = openSync(file, fsConstants.O_RDONLY | noFollow);
+        descriptor = openSync(file, fsConstants.O_RDONLY | noFollow | (fsConstants.O_NONBLOCK ?? 0));
         assertStateDirectoriesUnchanged(directories);
         const opened = fstatSync(descriptor);
         const path = lstatSync(file);

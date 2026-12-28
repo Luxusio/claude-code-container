@@ -256,15 +256,13 @@ describe.skipIf(process.platform === 'win32' || !isDockerAvailable() || isInside
 
 })
 
-describe('E2E: Docker Not Available', () => {
-    it.skipIf(isDockerAvailable())('gracefully handles missing Docker', () => {
-        const home = mkdtempSync(join(tmpdir(), 'ccc-no-docker-home-'))
-        try {
-            const result = runCcc(['status'], { env: { HOME: home } })
-            // Should either error or show "not built"
-            expect(result.stdout + result.stderr).toBeTruthy()
-        } finally {
-            rmSync(home, { recursive: true, force: true })
-        }
-    })
+it('says how to go on without Docker', () => {
+    const home = mkdtempSync(join(tmpdir(), 'ccc-no-docker-home-'))
+    try {
+        const result = runCcc(['status'], { env: { HOME: home, PATH: home, CCC_RUNTIME: '' } })
+        expect(result.stdout + result.stderr).toContain('Install podman or docker')
+        expect(result.status).toBe(1)
+    } finally {
+        rmSync(home, { recursive: true, force: true })
+    }
 })

@@ -9,7 +9,10 @@ import type { Programs } from "./program.js";
 
 export interface Address { id: string; port: number; key: string; url: string; release: string; /** From its answer. Missing if no app brought it, or an app of before. */ build?: string; identity: {pid: number} }
 export interface Session { project: string; id: string; title: string; projectName: string }
-export interface State { sessions: Session[]; login: string }
+export interface State { sessions: Session[]; login: string; owner?: {state: string} }
+/** What is known of the sessions. Without an answer of the program that has their terminals an empty list says nothing. */
+export const sessionsOf = (state: State | undefined) => state?.sessions.length ? "running"
+    : state && ["running","absent"].includes(state.owner?.state ?? "") ? "none" : "unknown";
 export interface Options {
     programs(): Promise<Programs>;
     /** Version of this app. */

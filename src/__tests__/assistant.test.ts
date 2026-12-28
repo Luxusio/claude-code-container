@@ -136,6 +136,10 @@ it("keeps the choice of the user together with the words that they wrote beside 
     }
 });
 
+it("gives what the user wrote as words, also if it begins like a command", async () => {
+    const a = await begin(); await turn(a,"네"); a.say(randomUUID(),"/compact"); expect((await handed(a)).text).toBe("Message: /compact"); expect(talk(a).at(-1)).toMatchObject({text:"/compact"});
+});
+
 it("knows from the session itself whether it rests, also of one that was opened again and got no prompt", async () => {
     const long = Date.now() - 100000, listed = [["r","ready"],["w","working"],["h","ready"],["n",undefined],["o",undefined]].map(([id,state]) => ({id,...(state ? {activity:{state,since:long}} : {}),...(id === "h" ? {subagents:[{id:"x",state:"running"}]} : {})}));
     const works = listed.map(({id}) => ({project:"p1",session:id,...(id === "o" ? {moved:long} : {})}));

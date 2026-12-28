@@ -146,9 +146,6 @@
   "src/device-lab-cleanup.ts": {
     "fs": 1
   },
-  "src/device-lab-container-locks.ts": {
-    "fs": 1
-  },
   "src/docker.ts": {
     "fs": 1
   },

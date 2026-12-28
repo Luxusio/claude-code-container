@@ -104,7 +104,7 @@ import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceL
 import { isBrokerServeCommand } from "../providers/domain/broker-command.mjs";
 import { macosTartSizeArguments } from "../providers/domain/macos-vm-size.mjs";
 import { isAndroidWifiSerial } from "../providers/domain/android-wireless.mjs";
-import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts, processAnswerMs, windowsSystemModulesOnly } from "../providers/domain/process-identity.mjs";
+import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts, processAnswerMs, readablePsEnvironment, windowsSystemModulesOnly } from "../providers/domain/process-identity.mjs";
 import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, deviceRuntimeStartTokenAgrees, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
 import { copyFileAtomically, withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, canonicalWindowsSystemExecutablePath, canonicalWindowsSystemExecutablePathAsync, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken, terminateWindowsProcessByStartTokenAsync, windowsHandleBoundTerminationScript, windowsStartTokenExpression } from "./windows-system-powershell.js";
@@ -2166,7 +2166,7 @@ function discoverCommandBrokerPortProcess(command: string, args: string[], platf
     if (!Number.isInteger(pid) || pid <= 0) return null;
     const psTimeout = Math.min(5000, brokerProcessRemainingMs(remainingMs));
     if (!psTimeout) return { pid, commandLine: "" };
-    const ps = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "command="], { encoding: "utf8", windowsHide: true, timeout: psTimeout });
+    const ps = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "command="], { encoding: "utf8", windowsHide: true, timeout: psTimeout, env: readablePsEnvironment("darwin") });
     if (ps.status !== 0 || ps.error || ps.signal) return remainingMs && !brokerProcessRemainingMs(remainingMs) ? { pid, commandLine: "" } : null;
     const commandLine = ps.stdout.trim();
     if (!brokerProcessRemainingMs(remainingMs)) return { pid, commandLine };

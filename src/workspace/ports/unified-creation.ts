@@ -14,7 +14,7 @@ export interface UnifiedCreationPorts<Prepared, RegistrationReceipt>
         request: UnifiedCreationRequest,
     ) => RegistrationReceipt;
     readonly sourceWorkspaceName: (request: UnifiedCreationRequest) => string;
-    readonly repairNestedWorktrees: (request: UnifiedCreationRequest) => WorktreeRepoResult[];
+    readonly repairNestedWorktrees: (request: UnifiedCreationRequest, action: WorktreeCreationAction) => WorktreeRepoResult[];
     readonly rootWorktreeMatches: (request: UnifiedCreationRequest) => boolean;
     readonly removeRegisteredRoot: (request: UnifiedCreationRequest, registration: RegistrationReceipt) => void;
     readonly rollbackCreatedRootBranch: (

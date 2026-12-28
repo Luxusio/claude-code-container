@@ -32,10 +32,11 @@ const project = projects.open(join(home,"app")).project.id;
 const sessions = {start:async input => { starts.push(input); return {id:crypto.randomUUID()}; }};
 const events = createEvents(Date.now,console.error), context = {events,operations:nativeOperations(),services:{}};
 const api = sessionApi({projects,sessions,events,features:[accountFeature()(context)],changed:async () => {}});
-const entry = `import "./web/ui/tokens/tokens.css";export {mount} from "./web/accounts/panel";export {RequestError} from "./web/app/contract";`;
+const entry = `import "./web/ui/tokens/tokens.css";export {mount} from "./web/accounts/panel";export {RequestError} from "./web/app/contract";export {setPage} from "./web/app/page";`;
 const bundle = await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",target:"es2022",plugins:[pageStyles]});
 const harness = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font)}#root{height:100vh}</style><div id="root"></div><script type="module">
-import {mount,RequestError} from "/panel.js";
+import {mount,RequestError,setPage} from "/panel.js";
+setPage({terminal:{client:crypto.randomUUID()}});
 window.calls=[];window.said=[];window.selected=[];window.handlers=[];window.failures=[];
 const app={async request(action,input={},signal){calls.push(action);if(window.slow===action)await new Promise(done=>{window.release=()=>{window.slow=window.release=undefined;done()}});if(action==="settingsRead")return{};const r=await fetch("/api",{method:"POST",signal,body:JSON.stringify({action,...input})});const b=await r.json();
  if(window.lost===action){window.lost=undefined;throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action})}

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync,
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readSync, realpathSync,
     renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
 import { open as openHandle, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -254,9 +254,14 @@ function stillThere({at,path}: Held) {
         throw error;
     }
 }
-/** What lies in a held folder. */
-export function listIn(held: Held): Dirent[] {
-    const found = readdirSync(held.at,{withFileTypes:true});
+function firstIn(path: string, most: number) {
+    const folder = opendirSync(path), found: Dirent[] = [];
+    try { for (let e; found.length < most && (e = folder.readSync());) found.push(e); } finally { folder.closeSync(); }
+    return found;
+}
+/** What lies in a held folder. `most`: for one that can hold any number of names, when some of them are enough. */
+export function listIn(held: Held, most?: number): Dirent[] {
+    const found = most === undefined ? readdirSync(held.at,{withFileTypes:true}) : firstIn(held.at,most);
     held.verify();
     // Linux and macOS show a folder that was deleted meanwhile as an empty one.
     if (!found.length && !stillThere(held)) throw gone(held.path);

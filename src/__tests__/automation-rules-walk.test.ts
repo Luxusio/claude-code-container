@@ -54,7 +54,7 @@ function world(): World {
                 // The tool refuses these before it asks the rules.
                 if (!draft && on === undefined && name === undefined || draft && own) return undefined;
                 return ["agent " + n + " " + JSON.stringify({draft:draft?.steps,on,name}),() => {
-                    const before = read(), {rule,open} = rules.byAgent({id,revision:before.revision},{session,words},{name,draft,on});
+                    const before = read(), {rule,open} = rules.byAgent({id,revision:before.revision},{session,words,confined:false},{name,draft,on});
                     if (undo?.session !== session) undo = {session,was:shown(before)};
                     if (on === false) expect(rule.enabled).toBe(false);
                     if (on === undefined || open !== undefined && on) expect(rule.enabled).toBe(before.enabled);
