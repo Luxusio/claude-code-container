@@ -26,7 +26,7 @@ function reviewed(purpose: Ending, {sessions,files}: Review): HTMLElement[] {
             : files.total ? [h("div",{},h("strong",{},"사라지는 임시 파일 " + files.total + "개"),
                 lines(files.groups.map(g => g.path + " · " + g.count + "개")))]
                 : files.moved ? [] : [h("p",{},"사라지는 임시 파일이 없습니다.")]),
-        ...(files?.moved ? [h("p",{},"Antigravity 대화 기록과 작업 파일은 먼저 ~/.gemini/ccc-kept로 옮깁니다. "
+        ...(files?.moved ? [h("p",{},"Antigravity 대화 기록과 작업 파일은 먼저 이 프로필의 컨테이너가 함께 쓰는 ~/.gemini/ccc-kept로 옮깁니다. "
             + "파일은 남지만 새 컨테이너에서 대화를 이어가거나 그대로 쓸 수는 없습니다. "
             + "세션의 홈 폴더(~)와 ~/.gemini에 있는 로그인과 숨김 파일, 옮기지 못한 파일은 컨테이너와 함께 사라집니다.")] : []),
         h("p",{},"프로젝트 폴더, 프로필, mise로 설치한 도구는 남습니다.")];

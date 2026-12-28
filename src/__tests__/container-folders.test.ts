@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, w
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attachFolders } from "../container/adapters/attached-folders.js";
-import { foldersOfContainers } from "../container/adapters/folders-of-containers.js";
+import { foldersOfContainers } from "../folders-of-containers.js";
 import { beginContainerFolders, hadContainer, recordContainerFolders, recordEarlierContainers } from "../container-folders.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 

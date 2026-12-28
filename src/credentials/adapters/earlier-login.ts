@@ -4,7 +4,7 @@ import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab
 import { cccHome, profileCodexDir, runDir } from "../../home-layout.js";
 import { validateProfileName } from "../../home/application/profile-catalog.js";
 import { ownedDirectory, readProfileJson } from "./private-file.js";
-import { sameProcess } from "./process-start.js";
+import { sameProcess } from "../../process-start.js";
 
 // An earlier CCC moved the Codex login of a connected profile out of its folder and left a copy there that nobody could renew.
 // This puts each login back, once. Then Codex keeps it itself, like every other login.
