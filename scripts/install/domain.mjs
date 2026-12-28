@@ -21,24 +21,38 @@ export const unixPayloadCopies = [
 export const windowsCommand = `@echo off\r\nnode "%~dp0ccc.mjs" %*\r\n`;
 /** What a form of the command from before left beside it, together with its own releases. */
 export const earlierWindowsFiles = ["launcher.cjs", "current.json"];
-/** The time in the name says since when a release was the current one. @param {string} version @param {number} now */
-export function windowsReleaseName(version, now) {
-    return `release-${version.replace(/[^\w.-]/g, "_")}-${String(now).padStart(14, "0")}`;
+const windowsRelease = /^release-.+-(\d+)-(\d{14})$/;
+/** The number tells the order also after the clock was set back, and the time since when it was the current one.
+ *  @param {string} version @param {number} now @param {readonly string[]} names those that are there */
+export function windowsReleaseName(version, now, names) {
+    const number = Math.max(0, ...names.map(name => Number(windowsRelease.exec(name)?.[1] ?? 0))) + 1;
+    return `release-${version.replace(/[^\w.-]/g, "_")}-${number}-${String(now).padStart(14, "0")}`;
+}
+/** Those whose installation ended before the command was changed to them. No program can ever have got one.
+ *  @param {readonly string[]} names @param {string | null} current */
+export function neverCurrentReleases(names, current) {
+    const last = Number(windowsRelease.exec(current ?? "")?.[1] ?? NaN);
+    return names.filter(name => Number(windowsRelease.exec(name)?.[1]) > last);
 }
 /** @typedef {{command:string, started:number}} UserProcess */
 /** The releases that no program can use any more. A program that was started by the command names only that, so the time tells which
  *  release it got. @param {readonly string[]} names @param {string | null} current @param {readonly UserProcess[]} users */
 export function unusedWindowsReleases(names, current, users) {
-    const since = (/** @type {string} */ name) => Number(/^release-.+-(\d{14})$/.exec(name)?.[1] ?? NaN);
-    const times = names.map(since).filter(time => !Number.isNaN(time)).sort((a, b) => a - b);
+    const known = names.flatMap(name => {
+        const [, number, time] = windowsRelease.exec(name) ?? [];
+        return number ? [{ name, number: Number(number), since: Number(time) }] : [];
+    }).sort((a, b) => a.number - b.number);
+    // A clock that was set back tells nothing.
+    const ordered = known.every(({ since }, i) => i === 0 || known[i - 1].since < since);
+    const started = users.filter(user => user.command.includes("ccc.mjs"));
     // The change to a release comes a moment after its name.
     const patience = 60_000;
     return names.filter(name => {
         if (name === current || users.some(user => user.command.toLowerCase().includes(`\\releases\\${name.toLowerCase()}\\`))) return false;
-        const from = since(name);
-        if (Number.isNaN(from)) return !users.some(user => user.command.includes("launcher.cjs"));
-        const until = (times.find(time => time > from) ?? Infinity) + patience;
-        return !users.some(user => user.command.includes("ccc.mjs") && user.started >= from && user.started < until);
+        const at = known.findIndex(release => release.name === name);
+        if (at < 0) return !users.some(user => user.command.includes("launcher.cjs"));
+        const until = (known[at + 1]?.since ?? Infinity) + patience;
+        return !started.some(user => !ordered || user.started >= known[at].since && user.started < until);
     });
 }
 export const PATH_LIMIT = 32767;

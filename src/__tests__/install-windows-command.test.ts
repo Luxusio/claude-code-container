@@ -69,7 +69,7 @@ afterEach(() => { rmSync(base, { recursive: true, force: true, maxRetries: 10 })
 describe("the ccc command on Windows", () => {
     it("runs from a complete folder of its own, whatever happens to the source", () => {
         expect(install("1.0.0", "--skip-image")).toContain("CLI installed.");
-        expect(releases()).toEqual([expect.stringMatching(/^release-1\.0\.0-\d{14}$/)]);
+        expect(releases()).toEqual([expect.stringMatching(/^release-1\.0\.0-1-\d{14}$/)]);
         expect(current()).toBe(join(folder, "releases", releases()[0], "dist", "index.js"));
         expect(readFileSync(join(folder, "ccc.cmd"), "utf8")).toBe(windowsCommand);
         rmSync(join(source, "dist"), { recursive: true });
@@ -93,6 +93,20 @@ describe("the ccc command on Windows", () => {
         users = [];
         expect(install("", "--uninstall")).toContain("Removed:");
         expect(readdirSync(folder)).toEqual([]);
+    });
+
+    it("keeps the version that runs after an installation was cut off before the change to its own", () => {
+        install("1.0.0", "--skip-image");
+        const [first] = releases(), command = readFileSync(join(folder, "ccc.mjs"));
+        install("1.1.0", "--skip-image");
+        // As if this one had ended before its last step, with its half written file.
+        mkdirSync(join(folder, "releases", first, "dist"), { recursive: true });
+        writeFileSync(join(folder, "ccc.mjs"), command);
+        writeFileSync(join(folder, "ccc.mjs.123.part"), "const");
+        users = [{ command: "node ccc.mjs", started: Date.now() }];
+        install("1.2.0", "--skip-image");
+        expect(releases()).toEqual([first, expect.stringContaining("1.2.0")]);
+        expect(readdirSync(folder)).not.toContain("ccc.mjs.123.part");
     });
 
     it("clears the earlier form of the command once it has ended", () => {
@@ -142,7 +156,7 @@ describe("the ccc command on Windows", () => {
 
 describe("the current version", () => {
     it("tells by the time which release a program got that names only the command", () => {
-        const [a, b, c] = [1_000_000, 2_000_000, 3_000_000].map((time, i) => windowsReleaseName("1." + i, time));
+        const [a, b, c] = [1_000_000, 2_000_000, 3_000_000].map((time, i) => windowsReleaseName("1." + i, time, i ? [`release-0-${i}-00000000000000`] : []));
         const left = (...started: number[]) => unusedWindowsReleases([a, b, c], c, started.map(time => ({ command: "node ccc.mjs", started: time })));
         expect(left()).toEqual([a, b]);
         expect(left(1_500_000)).toEqual([b]);
@@ -150,6 +164,11 @@ describe("the current version", () => {
         expect(left(2_000_500)).toEqual([]);
         expect(left(2_500_000)).toEqual([a]);
         expect(left(3_500_000)).toEqual([a, b]);
+        // The clock was set back before the last installation.
+        const late = windowsReleaseName("1.3", 1_500_000, [a, b, c]);
+        const program = { command: "node ccc.mjs", started: 1_000_500 };
+        expect(unusedWindowsReleases([a, b, c, late], late, [program])).toEqual([]);
+        expect(unusedWindowsReleases([a, b, c, late], late, [])).toEqual([a, b, c]);
     });
 
     it("is what a running server offers and starts next", () => {

@@ -649,7 +649,14 @@ function installerApplication() {
         publishUnixLauncherAlias,
         restoreUnixLauncherAliases,
         publishDirectory: (source, destination) => { patiently(() => { renameSync(source, destination); }); },
-        windowsReleaseName: sourceRoot => windowsReleaseName(String(JSON.parse(readFileSync(join(sourceRoot, "package.json"), "utf8")).version), Date.now()),
+        windowsReleaseName: (sourceRoot, names) => windowsReleaseName(String(JSON.parse(readFileSync(join(sourceRoot, "package.json"), "utf8")).version), Date.now(), names),
+        currentWindowsRelease: installDirectory => {
+            try {
+                const entry = fileURLToPath(JSON.parse(String(/^const entry = (".*");$/m.exec(readFileSync(join(installDirectory, "ccc.mjs"), "utf8"))?.[1])));
+                const release = resolve(entry, "../..");
+                return dirname(release) === join(installDirectory, "releases") ? basename(release) : null;
+            } catch { return null; }
+        },
         writeWindowsLauncher: (path, entry) => {
             replaceFile(join(dirname(path), "ccc.mjs"), windowsEntryContent(entry));
             if (!existsSync(path) || readFileSync(path, "utf8") !== windowsCommand) replaceFile(path, windowsCommand);

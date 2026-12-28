@@ -65,7 +65,9 @@ export interface InstallerPorts {
     publishUnixLauncherAlias(alias: UnixLauncherAlias, targetBin: string): undefined;
     /** Puts a folder in its place. On Windows a virus scanner may hold one of its files for a moment. */
     publishDirectory(source: string, destination: string): undefined;
-    windowsReleaseName(sourceRoot: string): string;
+    windowsReleaseName(sourceRoot: string, names: readonly string[]): string;
+    /** The release that the command starts now. */
+    currentWindowsRelease(installDirectory: string): string | null;
     /** The one step that changes the version: from now on the command starts this program. Running ones keep theirs. */
     writeWindowsLauncher(path: string, entry: string): undefined;
     /** Programs that the command started, or whose command line names a release. `null` if that cannot be told. */
