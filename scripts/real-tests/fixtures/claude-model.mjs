@@ -59,6 +59,7 @@ function answerTo(request, script) {
 }
 /** `script`: answers for one test. It gets the last words, the results of tools and `use(name,input)`, and returns a text, uses of tools or nothing. */
 export async function model(script) {
+    let last = "";
     const server = createServer((req,res) => {
         let body = "";
         // A character can come in two pieces.
@@ -67,6 +68,7 @@ export async function model(script) {
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});
             const request = JSON.parse(body), {text,out} = answerTo(request,script);
+            if (request.tools?.length) last = body;
             if (out.status) return json(out.status,{type:"error",error:{type:"api_error",message:out.message}});
             const stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};
@@ -82,5 +84,5 @@ export async function model(script) {
         });
     });
     await new Promise(done => server.listen(0,"127.0.0.1",done));
-    return {port:server.address().port,close() { server.closeAllConnections(); server.close(); }};
+    return {port:server.address().port,/** Whether the last turn told the model of this skill or tool. */ knows:name => last.includes(name),close() { server.closeAllConnections(); server.close(); }};
 }

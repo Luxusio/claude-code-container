@@ -23,7 +23,7 @@ if (!env.DAILY_CCC) {
     npm("install","--global","--prefix",env.DAILY_CCC,"--allow-scripts=node-pty",join(env.DAILY_CCC,filename));
     console.log("CCC is installed in " + env.DAILY_CCC);
 }
-const words = process.argv.slice(2), files = readdirSync(import.meta.dirname).filter(f => /^[A-G]\d+.*\.mjs$/.test(f)).sort((a,b) => a.localeCompare(b,"en",{numeric:true}));
+const minutes = Number(env.DAILY_MINUTES) || 15, words = process.argv.slice(2), files = readdirSync(import.meta.dirname).filter(f => /^[A-G]\d+.*\.mjs$/.test(f)).sort((a,b) => a.localeCompare(b,"en",{numeric:true}));
 const chosen = words.length ? files.filter(f => words.includes(/^[A-G]\d+/.exec(f)[0])) : files, rows = [];
 for (const file of chosen) {
     const id = /^[A-G]\d+/.exec(file)[0], saved = join(env.DAILY_OUT,`${id}-${process.platform}.json`);
@@ -36,7 +36,7 @@ for (const file of chosen) {
     for (; ended === undefined; await delay(200)) {
         // The result is the last thing that a task writes.
         if (!written && existsSync(saved)) written = Date.now();
-        stopped ||= written && Date.now() - written > 20_000 ? "the task file did not end by itself" : Date.now() - began > 15 * 60_000 ? "stopped after 15 minutes" : "";
+        stopped ||= written && Date.now() - written > 20_000 ? "the task file did not end by itself" : Date.now() - began > minutes * 60_000 ? `stopped after ${minutes} minutes` : "";
         if (stopped) child.kill("SIGKILL");
     }
     try { rows.push(JSON.parse(readFileSync(saved,"utf8"))); if (stopped) rows.at(-1).notes.push(stopped); }
