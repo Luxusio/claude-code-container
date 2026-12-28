@@ -1009,7 +1009,8 @@ async function windowsHelperRequest(device, type, payload = {}, requestedTimeout
             }
             lastResponseParseError = parsed.ok ? "response id or type mismatch" : parsed.error;
         }
-        if (!requestFallback && Date.now() >= requestFallbackAt) {
+        // A recording lives in the helper that keeps running. One that answers a single request would lose it.
+        if (!requestFallback && !type.startsWith("record_") && Date.now() >= requestFallbackAt) {
             const discovery = windowsDiscovery();
             if (discovery.available) {
                 requestFallback = await runWindowsHelperRequestOnce(device, helper, discovery.wsb, requestPath, responsePath, deadline - Date.now());

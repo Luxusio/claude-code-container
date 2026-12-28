@@ -156,8 +156,7 @@ export function physicalDeviceCanReattach(existing: Record<string, unknown>, dev
 }
 /** What still runs for, or waits on, a phone that is attached again. */
 export function reattachedRuntime(existing: Record<string, unknown> | undefined) {
-    if (existing?.status !== "attached") return {};
-    return { ...(existing.appium ? { appium: existing.appium } : {}), ...(existing.recording ? { recording: existing.recording } : {}) };
+    return { ...(existing?.status === "attached" && existing.appium ? { appium: existing.appium } : {}), ...(existing?.recording ? { recording: existing.recording } : {}) };
 }
 export function physicalOwnerConflict(devices: unknown[], device: PhysicalRecord, hardwareField: 'serial' | 'udid') {
     const conflicts = devices.filter((candidate): candidate is PhysicalRecord => cleanupRecord(candidate) && (candidate.id === device.id || candidate[hardwareField] === device[hardwareField]));

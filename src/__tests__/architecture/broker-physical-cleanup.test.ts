@@ -759,6 +759,18 @@ describe("asynchronous owner auxiliary cleanup", () => {
         expect(current).toBe(successor);
     });
 
+    it.each([false, true])("goes on with force while the record of an uncopied video stays (recording active=%s)", active => {
+        const ports = cleanupPorts(), recording = { pid: 22, provider: "adb-screenrecord", authority: "host-broker", processOwner: "host-broker",
+            startedBy: "broker.device.recording.start", remotePath: "/sdcard/keep.mp4", active, ...(active ? {} : { stoppedAt: "before", artifactCopyPending: true }) };
+        const initial = { id: "emu", recording };
+        ports.read = () => [initial];
+        expect(createBrokerOwnerCleanupApplication(ports).auxiliary("owner", target, initial)).toMatchObject({ result: { ok: false, recording: { cleared: false, signal: { remedy: expect.stringContaining("force") } } } });
+        expect(createBrokerOwnerCleanupApplication(ports).auxiliary("owner", { ...target, force: true }, initial)).toMatchObject({
+            device: { recording: { active: false, remotePath: "/sdcard/keep.mp4", stoppedAt: active ? "now" : "before", artifactCopyPending: true } },
+            result: { ok: true, recording: { cleared: false, signal: { kept: true } } },
+        });
+    });
+
     it.each([false, true])("preserves recoverable Android recording metadata while committing Appium cleanup (recording active=%s)", async active => {
         const ports = cleanupPorts(), recording = {
             pid: 22, provider: "adb-screenrecord", authority: "host-broker", processOwner: "host-broker",

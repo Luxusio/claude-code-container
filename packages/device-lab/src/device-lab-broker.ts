@@ -1,4 +1,5 @@
 import { waitForExpectedRuntimeExitSync, waitForExpectedRuntimeExitAsync } from "./device-lab/adapters/process/runtime-exit.js";
+import { recordedFileAnswer, recordedFileQuestion, type RecordedFile } from "../providers/domain/recorded-file.mjs";
 import { isUnfinishedMp4 } from "./device-lab/adapters/unfinished-mp4.js";
 import { batchInvocation, quoteBatchArgument } from "./windows-batch.js";
 import { readBrokerOwnerSecret } from "@ccc/device-lab/providers/state/broker-owner-secret.mjs";
@@ -3608,6 +3609,9 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
                 return refusedAdb(error instanceof Error ? error.message : String(error));
             } finally { rmSync(stage, { recursive: true, force: true }); }
         }),
+        recordedFile: (context, serial, remote) => recordingEffect<RecordedFile>(context, () => ({ state: "unknown" }), () =>
+            recordedFileAnswer(normalized.commandRunner({ mode: "exec", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "shell", recordedFileQuestion(remote)] },
+                { timeoutMs: normalized.commandTimeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }))),
         removeAndroidRecording: (context, serial, remote) => artifactEffect(context, serial, remote, () => adbEffect(serial, ["shell", "rm", "-f", remote])),
         signal: (recording, signal, context) => {
             const refuse = (error: string) => ({attempted: false, ok: false, reason: error});
@@ -11229,7 +11233,8 @@ function brokerAppiumApplication(normalized: NormalizedBrokerOptions) {
         },
         deleteSession: async (endpoint, sessionId, timeoutMs) => {
             const response = await fetchAppiumJson(`${endpoint}/session/${encodeURIComponent(sessionId)}`, {method: "DELETE", timeoutMs});
-            return {ok: response.ok, receipt: new NativeAppiumResponseReceipt(response)};
+            // Appium answers 404 for a session that ended by itself. It is as good as deleted.
+            return {ok: response.ok || response.status === 404, receipt: new NativeAppiumResponseReceipt(response)};
         },
         sessionCommand: async (endpoint, sessionId, request, timeoutMs) => {
             const response = await fetchAppiumJson(`${endpoint}/session/${encodeURIComponent(sessionId)}${request.path}`, {

@@ -1,3 +1,4 @@
+import type {RecordedFile} from "../../../providers/domain/recorded-file.mjs";
 import type {BrokerRecordingRequest, BrokerRecordingTarget, BrokerRecordingRefusal, BrokerRecordingExecution, BrokerRecordingSignal} from "../domain/broker-recording.js";
 export type {BrokerRecordingExecution, BrokerRecordingSignal} from "../domain/broker-recording.js";
 export type BrokerRecordingTransition = {found: boolean; matched: boolean; currentRecording: unknown; device: Record<string, unknown> | null};
@@ -17,6 +18,7 @@ export interface BrokerRecordingPorts {
     launchIosRecording(udid: string, localPath: string, label: string): Promise<BrokerRecordingExecution>;
     stopAndroidRecording(context: BrokerRecordingArtifactContext, serial: string): BrokerRecordingExecution;
     pullAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string, localPath: string): BrokerRecordingExecution;
+    recordedFile(context: BrokerRecordingArtifactContext, serial: string, remotePath: string): RecordedFile;
     removeAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string): BrokerRecordingExecution;
     signal(recording: Record<string, unknown>, signal: "SIGINT", context?: BrokerRecordingArtifactContext): BrokerRecordingSignal;
     waitForExit(pid: unknown, timeoutMs: number): Promise<boolean>;

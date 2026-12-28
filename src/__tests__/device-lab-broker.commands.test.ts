@@ -8778,6 +8778,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         writeFileSync(logPath, "");
         const startCommand = `rm -f '${remotePath}'; (screencapture -v '${remotePath}' &); wait`;
         const stopCommand = `pkill -INT -f 'screencapture.*${remotePath}' || true`, removeCommand = `rm -f '${remotePath}'`;
+        const askCommand = `pgrep -f '[s]creencapture.*${remotePath.replace(".", "\\.")}' >/dev/null; echo "recorder $?"`;
         const ssh = join(binDir, "ssh"), scp = join(binDir, "scp");
         writeFileSync(ssh, `#!${process.execPath}
 const fs = require('node:fs'), args = process.argv.slice(2);
@@ -8790,6 +8791,7 @@ if (command === ${JSON.stringify(startCommand)}) {
     process.on('SIGINT', () => { clearTimeout(timer); process.exit(0); });
     process.on('SIGTERM', () => { clearTimeout(timer); process.exit(0); });
 } else if (command === ${JSON.stringify(removeCommand)}) fs.rmSync(${JSON.stringify(guestArtifact)}, {force:true});
+else if (command === ${JSON.stringify(askCommand)}) console.log('recorder 1');
 else if (command !== ${JSON.stringify(stopCommand)}) throw new Error('Unexpected recording SSH operation');
 `);
         writeFileSync(scp, `#!${process.execPath}

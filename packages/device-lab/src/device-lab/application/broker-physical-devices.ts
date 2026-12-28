@@ -270,7 +270,7 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
             return {kind:'detach-refused',category:'invalid',error:'invalid-device-id'};
         const device = ports.read(ownerId, parsed.stateKey).find((candidate):candidate is PhysicalRecord => cleanupRecord(candidate) && candidate.id === parsed.deviceId);
         if (!device) return {kind:'detach-refused',category:'missing',error:'owner-device-not-found',deviceId:parsed.deviceId};
-        const request = {backend:parsed.backend,stateKey:parsed.stateKey,deviceId:parsed.deviceId,force:false,dryRun:false};
+        const request = {backend:parsed.backend,stateKey:parsed.stateKey,deviceId:parsed.deviceId,force:params.force === true,dryRun:false};
         return ports.withDetachLease<DetachOutcome<Receipt>>(ownerId, parsed, device, guard => {
             if (guard.admission.kind === 'refused') return {kind:'detach-refused',category:guard.admission.failure.kind === 'conflict' ? 'conflict' : 'provider-failed',
                 error:'physical-lease-release-failed',ownerId,backend:parsed.backend,deviceId:parsed.deviceId,
