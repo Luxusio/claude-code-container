@@ -35,6 +35,7 @@ const expectedBuildHint = (runtime: string) => process.platform === "win32"
 const remote = `${DOCKER_REGISTRY_IMAGE}:${CLI_VERSION}`;
 const pulling = `Pulling ccc image v${CLI_VERSION} from registry...`;
 const staleMessage = `Image version mismatch (have v0.9.0, need v${CLI_VERSION}). Pulling update...`;
+const screen = process.stderr.isTTY;
 let cli: string;
 let trace: string[];
 let results: Record<string, unknown>;
@@ -44,9 +45,13 @@ beforeEach(() => {
     runtimeFacade._resetRuntimeCacheForTest();
     preloadNativeRuntimeFixture(runtimeFacade);
     native.bind.mockImplementation(nativeInvocation.bindNativeRuntimeInvocation);
+    // The user sees what the engine says.
+    process.stderr.isTTY = true;
     cli = "docker";
     trace = [];
-    results = { images: { stdout: "" }, inspect: { status: 0, stdout: "0.9.0" }, pull: { status: 0 }, tag: { status: 0 } };
+    results = { images: { stdout: "" }, inspect: { status: 0, stdout: "0.9.0" }, pull: { status: 0 }, tag: { status: 0 },
+        "--version": { status: 0, stdout: "Docker version 27.1.1" }, info: { status: 0, stdout: "[]" } };
+    for (const name of ["geteuid", "getegid"] as const) if (process[name]) vi.spyOn(process, name).mockReturnValue(1000);
     native.runtime.mockImplementation(() => { trace.push(`runtime:${cli}`); return cli; });
     native.spawn.mockImplementation((...rawCall) => {
         const [runtime, args] = normalizeNativeRuntimeCall(rawCall) as [string, string[]];
@@ -58,7 +63,7 @@ beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(message => { trace.push(`error:${message}`); });
     vi.spyOn(process, "exit").mockImplementation(code => { trace.push(`exit:${code}`); return undefined as never; });
 });
-afterEach(() => { runtimeFacade._resetRuntimeCacheForTest(); vi.restoreAllMocks(); });
+afterEach(() => { process.stderr.isTTY = screen; runtimeFacade._resetRuntimeCacheForTest(); vi.restoreAllMocks(); });
 
 function calls() {
     return native.spawn.mock.calls.map(call => normalizeNativeRuntimeCall(call) as [string, string[], Record<string, unknown>]);
@@ -101,6 +106,7 @@ function emittedPreparation(mode: "refusal" | "success") {
         }
         process.kill = forbid('process.kill');
         process.exit = forbid('process.exit');
+        for (const name of ["geteuid", "getegid"]) if (process[name]) process[name] = () => 1000;
         childProcess.spawnSync = (program, argv, options) => {
             assert.equal(program, '/fixture/runtime/docker');
             assert.deepEqual(argv.slice(0, prefix.length), prefix);
@@ -166,7 +172,6 @@ function emittedPreparation(mode: "refusal" | "success") {
                     assert.deepEqual(forbidden, []);
                 }
             }
-            assert.deepEqual(capabilityProbes, []);
         } else {
             assert.equal(docker.ensureImage(), undefined);
             assert.deepEqual(operations.map(args => args[0]), ['images','pull','tag']);
@@ -275,11 +280,25 @@ describe("image preparation native composition and public facade", () => {
         results.images = { stdout: "stale-local-image" };
         results.tag = receipt;
         expect(prepareProjectContainerStartup).toThrow(failure);
-        expect(calls().map(call => call[1][0])).toEqual(["images", "inspect", "pull", "tag"]);
+        expect(calls().map(call => call[1][0]).filter(name => name !== "--version" && name !== "info")).toEqual(["images", "inspect", "pull", "tag"]);
         expect(trace.at(-1)).toBe(`error:${diagnostic}`);
         expect(console.warn).not.toHaveBeenCalled();
         expect(console.error).toHaveBeenCalledTimes(2);
         expect(process.exit).not.toHaveBeenCalled();
+    });
+
+    it("names what the engine said about a failed pull where no terminal shows it", () => {
+        process.stderr.isTTY = false;
+        results.pull = { status: 1, stderr: "Error response from daemon: no space left on device\n" };
+        expect(ensureImage).toThrow("Failed to pull CCC image; container startup was aborted. Error response from daemon: no space left on device");
+        expect(calls()[1]).toEqual(["docker", ["pull", remote], { stdio: ["ignore", 2, "pipe"], encoding: "utf-8" }]);
+        expect(trace).toContain("error:Error response from daemon: no space left on device");
+    });
+
+    it.runIf(process.platform === "linux")("refuses an engine that CCC cannot work with before the image is loaded", () => {
+        results.info = { status: 0, stdout: '["name=rootless"]' };
+        expect(prepareProjectContainerStartup).toThrow("Rootless Docker identity mapping is unsupported");
+        expect(calls().map(call => call[1][0])).not.toContain("pull");
     });
 
     it("reobserves and retries only on a subsequent explicit invocation", () => {

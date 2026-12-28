@@ -49,6 +49,7 @@ import type { ContainerStartOptions } from "./container/ports/container-exec.js"
 import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
 import { sameFile } from "./file-identity.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
+import { ContainerReplacementUnapprovedError } from "./container/domain/container-replacement.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
 import type { AttachedFolder } from "./container/domain/attached-folders.js";
@@ -1229,8 +1230,14 @@ export function getImageLabel(imageName: string, label: string): string | null {
     }
 }
 
-export function pullImage(imageRef: string): boolean {
-    const result = runtimeSpawnSync(["pull", imageRef], { stdio: PROGRESS_STDIO });
+/** `heard` gets why it failed, if no terminal shows it. */
+export function pullImage(imageRef: string, heard?: (said: string) => void): boolean {
+    const shown = !heard || process.stderr.isTTY;
+    const result = runtimeSpawnSync(["pull", imageRef], shown ? { stdio: PROGRESS_STDIO } : { stdio: ["ignore", 2, "pipe"], encoding: "utf-8" });
+    if (!shown && result.stderr) {
+        console.error(String(result.stderr).trim());
+        if (result.status !== 0) heard(String(result.stderr).trim());
+    }
     return result.status === 0;
 }
 
@@ -1639,8 +1646,9 @@ export function prepareProjectContainerStartup(restriction?: { existingContainer
             imageId = normalizeImageId(inspected.Image);
             identity = Object.freeze({ ...resolveContainerIdentity() });
         } else {
-            ensureImage();
+            // Refuses a user or an engine that CCC cannot work with before an image of several GB is loaded.
             identity = resolveContainerIdentity();
+            ensureImage();
             const baseImageId = getCurrentImageId();
             if (!baseImageId) throw new Error("Cannot resolve the current CCC base image.");
             imageId = ensureIdentityImage(baseImageId, identity);
@@ -1719,7 +1727,8 @@ function startProjectContainerLocked(
     ensureDirs: () => void,
     options: ProjectContainerStartOptions = {},
 ): string {
-    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, assertReplacementApproved, onReady, onStarted, onBeforeMutation } = options;
+    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, onReady, onStarted, onBeforeMutation } = options;
+    const assertReplacementApproved = options.assertReplacementApproved ?? (replacement => { throw new ContainerReplacementUnapprovedError(replacement); });
     const initiallyRunningContainerId = options.expectedRunningId;
     if (bindGuard.root !== resolve(cccHome())) throw new Error("Container startup requires the current CCC home's bind-publication guard.");
     const { identity, imageId, existingContainerId } = prepared;

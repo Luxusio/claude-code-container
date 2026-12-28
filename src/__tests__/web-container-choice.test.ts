@@ -89,3 +89,16 @@ it("repeats the request of a container whose answer was lost, also when an earli
     expect(form.sent).toHaveLength(3);
     expect(form.sent[2].requestId).toBe(form.sent[1].requestId);
 });
+
+it("shows what Docker said about a preparation that failed", async () => {
+    const answers: Record<string,() => object> = {environmentReady:() => ({ready:false,reason:"busy"}),
+        environmentOperation:() => ({operation:{id:"1",action:"prepare",state:"failed",phase:"image",code:"failed",message:"Failed to pull CCC image. no space left on device"}})};
+    const container = createContainer({request:async (action: string) => answers[action](),change:vi.fn(),open:vi.fn()} as unknown as App,"app",
+        () => ({project:"a",checkout:"c",profile:"default"}),() => ({project:"a"}),{changed:vi.fn()});
+    container.show(true);
+    await settle();
+    await settle();
+    expect(container.state().state).toBe("blocked");
+    expect(inPage(container.root).textContent).toContain("no space left on device");
+    container.end();
+});

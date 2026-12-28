@@ -5,10 +5,10 @@ import { repairable, repairLabel, repairs } from "../environments/repair";
 import type { Review } from "../environments/end";
 import { phases, problems } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
-import { button, h, leaveDialog } from "../ui";
+import { button, details, h, leaveDialog } from "../ui";
 import { undecided } from "./start";
 
-interface Preparation { id: string; action: string; state: string; phase: string; code?: string }
+interface Preparation { id: string; action: string; state: string; phase: string; code?: string; message?: string }
 const working: Record<string,string> = {prepare:"컨테이너를 준비하는 중입니다.",stop:"컨테이너를 중지하는 중입니다.",replace:"컨테이너를 교체하는 중입니다."};
 /** Why a start does not go on, if the state below the choice says it already. */
 export const said = new Error("The state of the container says why.");
@@ -135,7 +135,9 @@ export function createContainer(app: App, name: string, target: () => {project: 
                 timer = setTimeout(follow,1000);
             } else if (operation?.code === "replace-needed") outdated(unusable(problems["replace-needed"]));
             else if (operation?.action === "prepare" && operation.state !== "done")
-                refuse({...unusable(problems[operation.code ?? ""] ?? problems["prepare-failed"]),label:"준비 필요"});
+                refuse({...unusable(problems[operation.code ?? ""] ?? problems["prepare-failed"]),label:"준비 필요",
+                    // What Docker or CCC said, as in the execution environments.
+                    ...(operation.message ? {trouble:details("자세히",[h("p",{class:"ui-quiet"},operation.message)])} : {})});
             else look();
         });
     }
