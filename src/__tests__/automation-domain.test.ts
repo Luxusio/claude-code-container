@@ -27,6 +27,14 @@ it("compares conditions without guessing missing values", () => {
     expect(holds([{value:"{{issue.key}}",is:"contains",to:"ABC"},{value:"{{issue.count}}",is:"equals",to:"3"},{value:"{{issue.tags}}",is:"contains",to:"a"},{value:"{{issue.key}}",is:"one-of",to:"X-1, ABC-1"}],lookup)).toBe(true);
     expect(holds([{value:"{{nothing}}",is:"not-equals",to:"x"}],lookup)).toBe(false);
     expect(holds([{value:"{{nothing}}",is:"missing"}],lookup)).toBe(true);
+    // Missing on the other side, or inside of a text, is missing as well.
+    for (const is of ["equals","not-equals","contains","one-of","above","below"] as const) {
+        expect(holds([{value:"{{issue.key}}",is,to:"{{nothing}}"}],lookup),is).toBe(false);
+        expect(holds([{value:"a {{nothing}}",is,to:"x"}],lookup),is).toBe(false);
+    }
+    // Only numbers have an order.
+    for (const value of ["","  ",null,true,[],["5"],"many"]) expect([holds([{value,is:"above",to:-1}],lookup),holds([{value,is:"below",to:1}],lookup)],String(value)).toEqual([false,false]);
+    expect(holds([{value:"{{issue.count}}",is:"above",to:"2.5"}],lookup)).toBe(true);
     expect(holds([{value:"{{issue.count}}",is:"above",to:3}],lookup)).toBe(false);
 });
 
