@@ -369,3 +369,19 @@ it("deletes a workspace by either name if its repositories are on both", async (
         expect(existsSync(path)).toBe(false);
     }
 });
+
+it("makes and deletes a workspace of a folder around a bare repository", async () => {
+    const folder = at("work"), bare = join(folder,".bare");
+    mkdirSync(folder);
+    git(at(),"clone","-q","--bare",repository("origin"),bare);
+    writeFileSync(join(folder,".git"),"gitdir: ./.bare\n");
+    git(folder,"worktree","add","-q","main","main");
+    for (const force of [false,true]) {
+        const {path} = await open(folder,"feature");
+        await open(folder,"feature");
+        expect(readdirSync(path).sort()).toEqual([".git","a.txt"]);
+        expect((await remove(folder,"feature",force)).errors).toEqual([]);
+        expect([existsSync(path),existsSync(join(folder,"main/a.txt"))]).toEqual([false,true]);
+        git(folder,"branch","-q","-D","feature");
+    }
+});

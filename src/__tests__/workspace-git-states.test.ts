@@ -145,7 +145,7 @@ describe("a workspace", () => {
         git(source,"worktree","add","--quiet",path,"-b","topic");
         git(path,"submodule","--quiet","update","--init");
         await open(source,"topic");
-        expect(removeWorkspace(source,"topic").errors.join()).toContain(join(path,"libs","inner"));
+        expect(removeWorkspace(source,"topic").errors.join()).toContain(JSON.stringify(join(path,"libs","inner")));
         expect(existsSync(join(path,"libs","inner","file.txt"))).toBe(true);
         expect(removeWorkspace(source,"topic",{force:true}).errors).toEqual([]);
         expect(existsSync(path)).toBe(false);
@@ -208,7 +208,7 @@ describe("repairing a worktree whose link is broken", () => {
         fixBrokenWorktree(source,path,"libs/inner","topic",true);
         expect(lstatSync(join(place,".git")).isFile()).toBe(true);
         expect(git(own,"rev-parse","HEAD")).toBe(head);
-        expect(git(own,"rev-parse","--show-toplevel")).toBe(own);
+        expect(git(own,"rev-parse","--show-toplevel")).toBe(own.replaceAll("\\","/"));
     });
 });
 

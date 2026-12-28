@@ -1,10 +1,15 @@
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
 import { createNativeContainerExecPorts } from "../container/composition/container-exec.js";
+import * as runtime from "../container-runtime.js";
+import { preloadNativeRuntimeFixture } from "./helpers/native-runtime-fixture.js";
 
 const files = vi.hoisted(() => ({ fstatSync: vi.fn() }));
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>(), ...files }));
 vi.mock("node:fs", async original => ({ ...await original<typeof import("node:fs")>(), ...files }));
+
+// The computer of the test needs no container engine.
+preloadNativeRuntimeFixture(runtime);
 
 type Ports = ReturnType<typeof createNativeContainerExecPorts>;
 /** How the program of the container engine is started for a command of a person. */

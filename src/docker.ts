@@ -24,7 +24,7 @@ import { homedir } from "os";
 import { basename, dirname, join, posix, resolve } from "path";
 import { fileURLToPath } from "url";
 import { MANAGED_CONTAINER_NAME_PATTERN, labStateVolumeName } from "./container/domain/managed-names.js";
-import { keepEarlierAgentPath, pointSshAgentLink } from "./container/adapters/ssh-agent-link.js";
+import { pointSshAgentLink, presentSshAgent, sshAgentLink, standInForAgent, startedWithAgent } from "./container/adapters/ssh-agent-link.js";
 import { ContainerSilentError } from "./container/domain/container-silent.js";
 import { createContainerSessionHandoff } from "./container/application/container-session-handoff.js";
 import { CONTAINER_DEVICES_CONTAINER_DIR } from "./container/domain/container-launch-arguments.js";
@@ -1752,13 +1752,14 @@ function startProjectContainerLocked(
         }
     } else if (process.platform !== "win32") {
         // The agent of Windows listens at a named pipe, which no container can open.
-        const hostSock = process.env.SSH_AUTH_SOCK;
-        if (hostSock && existsSync(hostSock)) sshAgentSocket = hostSock;
+        sshAgentSocket = presentSshAgent();
     }
+    const presentAgent = sshAgentSocket;
     // Only an engine that sees the files of this computer follows a link on it.
-    const agentLink = process.platform === "linux" && !runtimeInfo.dockerDesktop && !isContainerHostRemote()
-        && process.env.container !== CONTAINER_ENV_VALUE;
-    if (agentLink) sshAgentSocket = pointSshAgentLink(containerName, sshAgentSocket);
+    const ownPaths = process.platform === "linux" && process.env.container !== CONTAINER_ENV_VALUE;
+    const agentLink = ownPaths && !runtimeInfo.dockerDesktop && !isContainerHostRemote();
+    if (agentLink) sshAgentSocket = sshAgentLink(containerName);
+    const pointAgent = () => { if (agentLink) pointSshAgentLink(containerName, presentAgent); };
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed(fullPath);
@@ -1938,9 +1939,25 @@ function startProjectContainerLocked(
     const agentIndex = verificationMounts.findIndex(mount => mount.containerPath === "/tmp/ssh-agent.sock");
     const agentPath = (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
         ?.find(mount => mount?.Destination === "/tmp/ssh-agent.sock")?.Source;
+    // Docker Desktop on Linux names the folders of the computer below its own. On Windows its name for one says nothing.
+    const agentPlace = typeof agentPath !== "string" || !ownPaths || agentPath.startsWith("/run/desktop/") ? undefined
+        : runtimeInfo.dockerDesktop ? agentPath.replace(/^\/host_mnt(?=\/)/, "") : agentPath;
+    const alreadyRunning = (previousContainer?.State as { Running?: boolean } | undefined)?.Running === true;
+    // While it runs, the link says which agent it was started with.
+    if (!alreadyRunning) pointAgent();
+    let takeStandInAway: (() => void) | undefined;
+    let agentNote: string | undefined;
+    if (agentPlace && presentAgent) {
+        if (!agentLink && agentPlace !== presentAgent) {
+            agentNote = "This container was made with the SSH agent of an earlier login and cannot use the one of this login. Only a new container gets it. "
+                + "To replace this one, run `ccc rm` and then `ccc`; what was installed or saved in it outside of the project is lost then.";
+        } else if (agentLink && alreadyRunning && !startedWithAgent(containerName, agentPlace, presentAgent)) {
+            agentNote = "This container still has the SSH agent of an earlier login. It gets the one of this login at its next start, after the last session in it has ended.";
+        }
+    }
     if (typeof agentPath === "string" && agentPath !== verificationMounts[agentIndex].hostPath
         && (process.platform === "darwin" ? agentPath === DESKTOP_AGENT
-            : agentLink && ((previousContainer?.State as { Running?: boolean } | undefined)?.Running || keepEarlierAgentPath(agentPath, sshAgentSocket!)))) {
+            : agentPlace && (alreadyRunning || (takeStandInAway = standInForAgent(agentPlace, agentLink ? sshAgentSocket : null))))) {
         verificationMounts[agentIndex] = { hostPath: agentPath, containerPath: "/tmp/ssh-agent.sock", readonly: false, type: "bind",
             presence: "optional", perLogin: true, sourceProof: { kind: "path", canonical: false } };
     }
@@ -2006,7 +2023,7 @@ function startProjectContainerLocked(
             ? (id) => { assertRetainedTarget(true); onReady(id, { startedByInvocation }); }
             : undefined);
     };
-    const existingLifecycle = createNativeContainerExistingLifecycle({
+    const existingContainer = createNativeContainerExistingLifecycle({
         listContainer: getListedContainerId,
         identity: getContainerIdentity,
         managedIdentity: (name, path) => getManagedProjectContainerIdentity(name, path, bindGuard),
@@ -2060,7 +2077,10 @@ function startProjectContainerLocked(
     }, {
         startCli: cli,
         beforeStop: beforeMutation,
-        beforeStart: existingContainerId === undefined ? prepareRetainedState : () => { assertRetainedTarget(false); },
+        beforeStart: () => {
+            if (existingContainerId === undefined) prepareRetainedState(); else assertRetainedTarget(false);
+            pointAgent();
+        },
         afterStart: (id) => {
             if (existingContainerId !== undefined) {
                 assertRetainedTarget(true);
@@ -2073,15 +2093,22 @@ function startProjectContainerLocked(
         requiredMountDestinations: () => verificationMounts.map(mount => mount.containerPath),
         projectPath: fullPath,
         profile,
-    }).run({
-        containerName,
-        debug,
-        managedProjectPath: fullPath,
-        initiallyRunningContainerId,
-        replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
-        onRecreate,
     });
-    if (existingLifecycle.kind === "joined") return containerName;
+    let existingLifecycle: ReturnType<typeof existingContainer.run>;
+    try {
+        existingLifecycle = existingContainer.run({
+            containerName,
+            debug,
+            managedProjectPath: fullPath,
+            initiallyRunningContainerId,
+            replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
+            onRecreate,
+        });
+    } finally { takeStandInAway?.(); }
+    if (existingLifecycle.kind === "joined") {
+        if (agentNote) console.error(`[ccc] ${agentNote}`);
+        return containerName;
+    }
     if (existingContainerId !== undefined) {
         throw new Error("Retained recovery target became unavailable; creation and replacement were refused.");
     }
@@ -2127,6 +2154,7 @@ function startProjectContainerLocked(
         createCli: cli,
         prepareRunArgs: () => {
             beforeMutation();
+            pointAgent();
             // CCC_DISABLE_PROXY is the escape hatch when the runtime-detect
             // heuristics get it wrong (exotic VPN/networking setups, mirrored
             // mode we failed to recognize, etc). Without the proxy only the host

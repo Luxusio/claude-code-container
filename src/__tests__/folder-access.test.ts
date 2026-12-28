@@ -122,6 +122,12 @@ it("keeps a folder on the list that could not be taken back, and tries again lat
     await folders.close("p",project,photos);
     expect(folders.list(project)).toEqual([]);
 
+    // A stopped container has nobody left who uses it.
+    allowFolder(project,{path:photos,at:1});
+    takeFolder(project,photos);
+    folders.retry("p",project);
+    await vi.waitFor(() => { expect(folders.list(project)).toEqual([]); });
+
     allowFolder(project,{path:photos,at:1});
     takeFolder(project,photos);
     await asking().folders.resume();

@@ -19,6 +19,8 @@ export interface SheetOptions {
     fields?(change: () => void): Node[];
     /** What the panel showed when the user asked. Differences are pointed out from the start. */
     shown?: Seen;
+    /** Why this cannot be wanted any more, whatever Git would allow. */
+    over?(preview: Preview): string | undefined;
     /** What follows from it, also if the panel shows something else by then. */
     done?(outcome: Outcome): void;
     /** How it went, if that is more than what the user sees anyway. */
@@ -58,7 +60,7 @@ export async function runDirectly(host: SheetHost, options: SheetOptions, known:
     if (!request) return {shown};
     // The dialog looks again and tells why it could not be read.
     const preview = await host.preview(request).catch(() => undefined);
-    if (!preview || !plain(preview) || !known(preview) || (shown && newsOf(shown,preview))) return {shown};
+    if (!preview || !plain(preview) || !known(preview) || options.over?.(preview) || (shown && newsOf(shown,preview))) return {shown};
     try {
         const outcome = await host.run(request,preview.ids);
         options.done?.(outcome);
@@ -84,7 +86,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         if (failure) return failure;
         if (!options.request()) return "빈 칸을 먼저 채우세요.";
         if (!preview || reading) return "실행할 내용을 확인하는 중입니다.";
-        if (preview.blocked) return "위에 적힌 이유로 지금은 실행할 수 없습니다.";
+        if (preview.blocked || options.over?.(preview)) return "위에 적힌 이유로 지금은 실행할 수 없습니다.";
         return preview.confirm && !sure ? "위 내용을 읽고 먼저 확인 표시를 하세요." : "";
     }
     const allow = () => setButton(go,{busy,blocked:busy ? "" : reason()});
@@ -134,6 +136,11 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         const request = options.request(), contents = h("div"), {blocked,confirm} = preview;
         reading = false;
         sure = false;
+        const over = options.over?.(preview);
+        if (over) {
+            body.replaceChildren(notice({kind:"state",text:over}));
+            return allow();
+        }
         body.replaceChildren(...(changed ? [changed.note,contents] : []));
         for (const fact of request ? factsOf(request,preview) : []) if (fact) body.append(fact);
         if (changed && request?.kind === "commit" && changed.read.length) void show(changed.read,contents);
