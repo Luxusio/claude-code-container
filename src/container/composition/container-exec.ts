@@ -9,10 +9,12 @@ import { basename, resolve } from "path";
 import { replacementQuestion } from "../domain/container-replacement.js";
 import type { ContainerExecPorts, ContainerExecReport, ContainerExecReplacementReason } from "../ports/container-exec.js";
 import { finishScript, runContainerCommand, sessionMarker } from "../../container-command.js";
+import { CccError } from "../../failure/domain/index.js";
 import { deviceBrokerSharing } from "../../device-broker-sharing.js";
 import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt } from "../../utils.js";
 import { ensureExecClipboard, validateClipboardSelection } from "../../clipboard-server.js";
 import { clipboardPortFile } from "../../home-layout.js";
+import { tooWideForProject } from "../../folder-access.js";
 import { runtimeCli, runtimeSpawnSync, getRuntimeInvocation, currentNativeRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "../../container-runtime.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { getToolByName, getDefaultTool } from "../../tool-registry.js";
@@ -50,6 +52,12 @@ export function clipboardImageAsPng(target: string, image: Buffer): Buffer {
     { input: image, stdio: ["pipe", "pipe", "ignore"], timeout: 30_000, maxBuffer: 256 * 1024 * 1024 });
     const png = converted.stdout as unknown;
     return !converted.error && converted.status === 0 && Buffer.isBuffer(png) && isPng(png) ? png : image;
+}
+
+/** Asked before anything is made. Stopping and removing an earlier container of such a folder does not come here. */
+export function assertProjectFolder(path: string): void {
+    if (tooWideForProject(path)) throw new CccError("folder-too-wide", `${resolve(path)} cannot be a project. Its container could change everything in your home folder or the settings of CCC, also your logins. `
+        + "Nothing was started or changed. Make or choose a folder for the project, and run ccc in it. To remove a container that this folder has from before, run here: ccc rm");
 }
 
 export interface ContainerExecNativeBindings {
@@ -139,7 +147,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
     }
     const ports: ContainerExecPorts<PreparedContainerExecCommand> = {
         ensureRuntime: ensureDockerRunning,
-        resolveProject: resolve,
+        resolveProject: path => { assertProjectFolder(path); return resolve(path); },
         ensureDirectories: profile => bindings.ensureDirectories(profile),
         ensureProjectTools: path => bindings.ensureProjectTools(path),
         projectId: getProjectId,
