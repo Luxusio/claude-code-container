@@ -1,32 +1,23 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { saidIn, type TalkEntry } from "../../talk/domain/index.js";
+import type { Note } from "./notes.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
 export const automaticTurns = 20;
 /** Threads that the main session keeps at work at the same time. */
 export const together = {least:1,usual:3,most:8} as const;
-export const limits = {title:80,task:8192,topic:60,decision:500,decisions:300,index:40,words:240,page:16000,briefing:3000,files:12} as const;
+export const limits = {title:80,task:8192,topic:60,decision:500,decisions:300,index:40,words:240,page:16000,briefing:3000,files:12,search:200} as const;
 /** A thread in which nothing happens for this long counts as finished, as in the projects of Claude. */
 export const quietMs = 7 * 86400000;
 
-/** What cannot be computed about a thread. Known by its conversation, or by its session until its CLI has told which one that is. */
-export interface Note {
-    key: string;
-    /** The main session started it. */
-    byMain?: true;
-    /** The main session gave it work, in this session. `told`: what the main session heard of that last. */
-    work?: {session: string; at: number; told?: string};
-    /** The user or the main session says that it is finished, or that it is not. */
-    done?: {is: boolean; at: number};
-}
 export interface Decision { id: string; topic: string; text: string; /** The thread in which it was made. */ by: string; at: number; /** A later one took its place. */ over?: true }
 export interface State {
     main?: {session: string; tool: string; conversation?: string; since: number};
     /** Automatic turns that are left, and when the user last filled them up. */
     turns: number;
     filled?: number;
-    /** The user stopped it: nothing begins by itself until they write there again. */
+    /** The user turned it off: nothing begins by itself until they turn it on again. Their own words there still begin a turn. */
     stopped?: true;
     most: number;
     notes: Note[];
@@ -107,18 +98,24 @@ const threadRule = "This session is a thread of a project in CCC, one of several
 const reminder = "(You are the main conversation of this project. Work goes to threads.)";
 const listed = (d: Decision) => "- " + d.topic + ": " + quoted(d.text) + " (id " + d.id + ")";
 
-/** For the next prompt of a session. `first`: its conversation has heard nothing yet. `heard`: the last decision that it knows. */
-export function briefing(state: State, own: {main: boolean; keys: string[]}, first: boolean, heard: string | undefined): string {
+/** For the next prompt of a session. `first`: its conversation has heard nothing yet. `heard`: the last decision that it knows.
+ *  `fits`: whether the prompt has room for the text. Decisions that have none are counted in it. Undefined: there is no room even for that. */
+export function briefing(state: State, own: {main: boolean; keys: string[]}, first: boolean, heard: string | undefined, fits: (text: string) => boolean = () => true): string | undefined {
     const valid = state.decisions.filter(d => !d.over), at = first || heard === undefined ? -1 : state.decisions.findIndex(d => d.id === heard);
     // What was replaced is told by the one that replaced it.
     const news = state.decisions.slice(at + 1).filter(d => !d.over && (first || !own.keys.includes(d.by))), shown: string[] = [];
     let left: number = limits.briefing;
     for (const d of [...news].reverse()) { const text = listed(d); if ((left -= text.length) < 0) break; shown.unshift(text); }
     const title = first || at < 0 ? "Decisions of the user in this project" : "New decisions of the user in this project, made in other threads";
-    return [first ? own.main ? mainRule : threadRule : own.main ? reminder : "",
+    const text = () => [first ? own.main ? mainRule : threadRule : own.main ? reminder : "",
         shown.length ? title + ". They hold for this conversation too" + (own.main && !first ? "; check them against the earlier ones (decision_list)" : "") + ":\n" + shown.join("\n")
             + (shown.length < news.length ? "\n(" + (news.length - shown.length) + " more: decision_list)" : "") : "",
-        first && !shown.length && valid.length ? "decision_list has the decisions of the user." : ""].filter(Boolean).join("\n");
+        !shown.length && (first ? valid.length : news.length) ? "decision_list has " + (first ? "the" : "new") + " decisions of the user." : ""].filter(Boolean).join("\n");
+    for (;; shown.shift()) {
+        const all = text();
+        if (fits(all)) return all;
+        if (!shown.length) return undefined;
+    }
 }
 const same = (text: string) => text.trim().toLocaleLowerCase().replace(/[\s\p{P}]+/gu,"");
 /** Those about the same topic that still hold. */

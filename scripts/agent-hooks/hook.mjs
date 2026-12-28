@@ -83,6 +83,9 @@ const all = {
     async activity() {
         const e = await event(), seen = {event:needed(e,"hook_event_name"),type:start(String(e.notification_type || ""),200)};
         if (seen.event === "UserPromptSubmit" && typeof e.prompt === "string") seen.prompt = createHash("sha256").update(e.prompt).digest("hex");
+        // The end of the tool that asked the user shows the answer, that of another one beside it does not. Its input is only hashed. Claude adds the answers to what it asks itself.
+        if (typeof e.tool_name === "string") seen.tool = {key:createHash("sha256").update(JSON.stringify([e.tool_name,e.agent_id ?? "",
+            ["AskUserQuestion","ExitPlanMode"].includes(e.tool_name) ? "" : e.tool_input ?? ""])).digest("hex"),...(e.agent_id ? {agent:start(String(e.agent_id),128)} : {}),...(e.duration_ms >= 0 ? {took:e.duration_ms} : {})};
         if (!(await ask("/activity",seen)).name) return;
         const line = e.prompt.split(/[\n\v\f\r\x1c-\x1e\x85\u2028\u2029]/).map(l => l.trim()).find(Boolean);
         if (line) await ask("/name",{line:start(line,200)});

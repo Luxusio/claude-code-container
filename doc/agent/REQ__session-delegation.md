@@ -108,7 +108,7 @@ that every other sender is untrusted.
 Nothing is ever typed into a terminal. `ccc agent open` rings the bell. The page
 gets a `message.changed` event with IDs and the state, without text. A message
 starts no paid turn: an idle agent sees it with its next prompt. The one exception
-is between the main conversation of a project and its threads, see
+is between the main conversation of a project, its threads and the main agent, see
 [waking](DESIGN__main-and-threads.md#깨우기).
 
 ### Between projects
@@ -246,7 +246,9 @@ CCC passes one more constant hook to Claude Code and Codex. It posts the name of
 the event, and the type of a notification, to `/activity` of the coordinator.
 `src/agent/domain/activity.ts` holds the rules. An open question from
 `notify_operator` counts as waiting until it is answered or the user gives the
-session a prompt. Jobs report only such questions. The state is saved with the
+session a prompt. Jobs report only such questions. For a tool the hook also sends a
+hash of its name and input, never the input. A session that waits because of one tool
+goes on waiting while other tools or helpers end beside it. The state is saved with the
 coordinator. While no server runs, events are lost. A new server therefore does
 not take over `working`: the session shows only that it runs until the next event
 says more. The other states change only when the user types, so they stay.
@@ -278,8 +280,9 @@ Agent blocks of an automation run in ordinary sessions, because the user wants t
 
 - The record of such a session has `assigned`: the wanted values and how far it got, never the task or the result. The result is in `~/.ccc/server/reports/<session>.json` until the session is forgotten or removed.
 - Only this session gets the tools `finish_task` and `ask_user`, one more Stop hook, and the permission to call these tools without a question. They only tell CCC something.
-- The user decides what matters and the agent the rest ("아키텍처적인 결정 필요한거면 사용자한테 확인 받도록 하고", 2026-12-23). While a question is open the Stop hook waits up to seven days. The CLI keeps text that the user sends meanwhile until the hook ends, so an Enter in the terminal ends the waiting.
+- The user decides what matters and the agent the rest ("아키텍처적인 결정 필요한거면 사용자한테 확인 받도록 하고", 2026-12-23). While a question is open the Stop hook waits up to seven days. The CLI keeps text that the user sends meanwhile until the hook ends, so an Enter in the terminal ends the waiting. An answer too long for the hook ends it too, with the request to call `read_agent_inbox`.
 - The Stop hook asks CCC. CCC answers once with a reason to go on, as both CLIs document it for this hook. After that it asks the user.
+- If the terminal of a cancelled task cannot be ended, CCC tries again every 30 seconds until it is gone.
 - A child that one session gives to another as a `job` still runs without a terminal.
 
 `agent-task.test.ts` runs the real hook commands and the tool from a stand-in CLI. The real CLIs were not run.

@@ -27,6 +27,14 @@ export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
         if (!task) throw new TaskError("not-found","There is no such task. Read the list again.");
         return task;
     };
+    /** Copies pictures and removes unused ones one after the other. Until its task is stored, a new picture looks unused. */
+    const turns = new Map<string,Promise<unknown>>();
+    function inTurn<T>(project: string, run: () => T | Promise<T>): Promise<T> {
+        const own = (turns.get(project) ?? Promise.resolve()).catch(() => { /* Its caller heard of it. */ }).then(run);
+        turns.set(project,own);
+        void own.catch(() => undefined).then(() => { if (turns.get(project) === own) turns.delete(project); });
+        return own;
+    }
     const shown = (task: Task, seen: Look | undefined): ShownTask => ({...task,...(task.session && seen ? {session:seen.now(task.session)} : {}),shown:shownState(task,seen)});
     /** The only task that the session which gave this work away is busy with. With several nobody can tell which one it belongs to. */
     function above(tasks: Task[], by: Actor, seen: Look | undefined) {
@@ -83,7 +91,7 @@ export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
             return shown(done,seen);
         },
         /** Replaces everything that the agent put on the page of its task. */
-        async show(project: string, session: string, task: string, revision: number, pieces: NewPiece[]) {
+        show:(project: string, session: string, task: string, revision: number, pieces: NewPiece[]) => inTurn(project,async () => {
             const seen = await look(project);
             const own = (tasks: Task[]) => {
                 const found = find(tasks,task);
@@ -104,7 +112,7 @@ export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
             images.keep(project,used);
             changed(project,done);
             return shown(done,seen);
-        },
+        }),
         /** Gives a task to a session of its own. Pressing twice finds the same one. */
         async give(project: string, task: string, revision: number, tool: "claude" | "codex") {
             const seen = await look(project), before = find(store(project).read(),task);
@@ -120,15 +128,16 @@ export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
             changed(project,done);
             return shown(done,await look(project));
         },
-        remove(project: string, task: string, revision: number) {
+        async remove(project: string, task: string, revision: number) {
             const gone = store(project).update(tasks => {
                 const found = find(tasks,task);
                 if (found.revision !== revision) throw new TaskError("changed","The task was changed meanwhile.");
                 tasks.splice(tasks.indexOf(found),1);
                 return found;
             });
-            if (gone.pieces) images.keep(project,new Set(store(project).read().flatMap(t => imagesOf(t.pieces))));
             changed(project,gone);
+            // Pictures that are being copied belong to no task yet.
+            if (gone.pieces) await inTurn(project,() => { images.keep(project,new Set(store(project).read().flatMap(t => imagesOf(t.pieces)))); });
         },
         hasOpen:(project: string) => store(project).read().some(isOpen),
         briefing:(project: string, session: string, first: boolean) => briefing(store(project).read().filter(t => isOpen(t) && t.session === session),first),

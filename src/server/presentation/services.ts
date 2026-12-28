@@ -63,8 +63,9 @@ export interface TalkService {
 /** src/thread. The main session of a project and its threads, as the coordinator meets them. */
 export interface ThreadService {
     tools(server: McpServer, project: string, session: string): void;
-    /** For the next prompt of a session: its part in the project, and decisions that it has not heard of. */
-    briefing(project: string, session: string, first: boolean): string;
+    /** For the next prompt of a session: its part in the project, and decisions that it has not heard of. These count as heard, unless not even
+     *  a short text `fits`, which gives undefined. */
+    briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean): string | undefined;
     /** Whether CCC may begin a turn of this idle session for the messages that wait there. */
     wakes(project: string, session: string, waiting: {id: string; from: string}[]): boolean;
 }

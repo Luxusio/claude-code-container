@@ -78,6 +78,22 @@ it("follows an agent through the hooks that Claude Code runs", async () => {
         {CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).resolves.toEqual({out:"",code:0});
 });
 
+it("waits as long as a tool asks, whatever ends beside it", async () => {
+    const {state,id,says} = await openClaude(), asks = {tool_name:"Bash",tool_input:{command:"rm x"}}, other = {tool_name:"Read",tool_input:{file_path:"a"}};
+    await says("UserPromptSubmit",{prompt:"x"});
+    await says("PermissionRequest",asks);
+    // It began before the question, or belongs to a helper.
+    await says("PostToolUse",{...other,duration_ms:600_000}); expect(state(id)).toBe("waiting");
+    await says("PostToolUse",{...other,agent_id:"helper-1"}); expect(state(id)).toBe("waiting");
+    await says("PermissionRequest",{...asks,agent_id:"helper-1"});
+    await says("PostToolUse",asks); expect(state(id)).toBe("waiting");
+    await says("PostToolUse",{...asks,agent_id:"helper-1"}); expect(state(id)).toBe("working");
+    // The user refused, and the agent goes on with something else.
+    await says("PermissionRequest",asks); await says("PostToolUse",{...other,duration_ms:0}); expect(state(id)).toBe("working");
+    await says("PermissionRequest",{tool_name:"AskUserQuestion",tool_input:{questions:[]}});
+    await says("PostToolUse",{tool_name:"AskUserQuestion",tool_input:{questions:[],answers:{a:"b"}}}); expect(state(id)).toBe("working");
+},20000);
+
 it.each(["permission_prompt","elicitation_dialog","elicitation_url_dialog","agent_needs_input"])("waits for the user after the notification %s",
     async notification_type => {
         const {state,states,id,says} = await openClaude();
@@ -119,10 +135,10 @@ it("sends event names only, in the background, and gives up without a word", asy
     const command = hooks.PermissionRequest[0].hooks[0];
     const input = {hook_event_name:"PermissionRequest",tool_name:"Bash",tool_input:{command:"rm -rf SECRET"},prompt:"SECRET",cwd:"/SECRET",message:"SECRET"};
     expect(await run(command,input,{CCC_AGENT_URL:at(spy),CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
-    expect(seen).toEqual([["/activity",{event:"PermissionRequest",type:""}]]);
+    expect(seen).toEqual([["/activity",{event:"PermissionRequest",type:"",tool:{key:expect.stringMatching(/^[a-f0-9]{64}$/)}}]]);
     // Of a prompt it adds only what tells it from others.
     await run(hooks.UserPromptSubmit.at(-1)!.hooks[0],{...input,hook_event_name:"UserPromptSubmit"},{CCC_AGENT_URL:at(spy),CCC_AGENT_KEY:key});
-    expect(seen.slice(1)).toEqual([["/activity",{event:"UserPromptSubmit",type:"",prompt:createHash("sha256").update("SECRET").digest("hex")}]]);
+    expect(seen.slice(1)).toEqual([["/activity",{event:"UserPromptSubmit",type:"",tool:expect.anything(),prompt:createHash("sha256").update("SECRET").digest("hex")}]]);
     // Ends by itself, after the limit in the command, although nobody answers.
     const began = performance.now();
     expect(await run(command,input,{CCC_AGENT_URL:at(deaf),CCC_AGENT_KEY:key})).toEqual({out:"",code:0});

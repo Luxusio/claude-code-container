@@ -57,7 +57,7 @@ const asking: HookGroup = {hook: {name:"asking", timeout: stoppingLimit}};
 /** `reports`: the session has a task and reports its result. Its tools only tell CCC something, so nobody is asked before. */
 const withTask = (hooks: Record<string, HookGroup[]>, reports: boolean) => reports ? {...hooks, Stop: [...hooks.Stop, stopping]} : hooks;
 /** They only write into the user's own list of tasks, and set up an automation only in a turn that the user began. A question for every finished step would end the reports. All other tools of CCC ask as usual. */
-const unasked = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save",
+export const unasked = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save",
     // They hand out work and write down decisions, inside CCC only. Each thread asks for its own permissions.
     "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add",
     // It gives the user a copy of a file of the session's own folders. Nothing leaves this computer.
@@ -65,12 +65,14 @@ const unasked = ["task_list","task_add","task_update","automation_guide","automa
     // It asks the user itself.
     "folder_request",
     // They read the session's own messages, say what became of one, and tell the user something. A question would stop a session that was woken for a message.
-    "read_agent_inbox","report_agent_message","notify_operator"];
+    "read_agent_inbox","report_agent_message","notify_operator",
+    // It is a question to the user itself.
+    askTool];
 /** Claude writes a path of Windows in its rules as `//c/folder`. */
 const rulePath = (path: string) => path.replace(/^([A-Za-z]):(?=\\)/,(_,drive: string) => "/" + drive.toLowerCase()).replaceAll(sep,"/");
 /** `asks`: somebody can answer. A job without a terminal would wait for ever instead of being refused. */
 const claudeSettings = (commands: HookCommands, reports: boolean, asks = false, readable?: string) => ({statusLine: {type: "command", command: commands.status},
-    permissions: {allow: [...unasked,...(reports ? [reportTool,askTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool).concat(readable ? ["Read(/" + rulePath(readable) + "/**)"] : [])},
+    permissions: {allow: [...unasked,...(reports ? [reportTool,inputTool] : [])].map(tool => "mcp__" + reportServer + "__" + tool).concat(readable ? ["Read(/" + rulePath(readable) + "/**)"] : [])},
     hooks: Object.fromEntries(Object.entries(withTask(asks ? {...forClaude,PermissionRequest:[...forClaude.PermissionRequest,asking]} : forClaude,reports)).map(([event,groups]) =>
         [event,groups.map(({matcher,hook:{name,...rest}}) => ({...(matcher ? {matcher} : {}), hooks: [{type: "command", ...commands.claude(name), ...rest}]}))]))});
 
@@ -121,7 +123,7 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
         return ["codex", ...(job ? ["exec", "--json"] : []), ...more,
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',
             "-c", 'mcp_servers.ccc_agent.bearer_token_env_var="CCC_AGENT_KEY"',
-            ...(reports ? [reportTool,askTool,inputTool].flatMap(tool => ["-c", "mcp_servers." + reportServer + ".tools." + tool + '.approval_mode="approve"']) : []),
+            ...(reports ? [reportTool,inputTool].flatMap(tool => ["-c", "mcp_servers." + reportServer + ".tools." + tool + '.approval_mode="approve"']) : []),
             ...plugins.flatMap(name => ["-c", `mcp_servers.${name}.url="${url}/plugin/${name}"`, "-c", `mcp_servers.${name}.bearer_token_env_var="CCC_AGENT_KEY"`]),
             // A dotted key would break at a dot in the name of a plugin. Several of these tables add up.
             ...skills.flatMap(name => ["-c", `plugins={${JSON.stringify(name)}={enabled=true}}`]),
