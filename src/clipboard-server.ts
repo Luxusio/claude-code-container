@@ -6,7 +6,7 @@
 
 import "@ccc/device-lab/program-search.js";
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
-import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "child_process";
+import { spawn, spawnSync, type ChildProcess } from "child_process";
 import { randomBytes, createHash, timingSafeEqual } from "crypto";
 import { StringDecoder } from "string_decoder";
 import {
@@ -22,6 +22,7 @@ import {
     realpathSync,
     type BigIntStats,
     writeFileSync,
+    writeSync,
     readdirSync,
     openSync,
     closeSync,
@@ -31,7 +32,7 @@ import {
     unlinkSync,
 } from "fs";
 import { join, dirname, basename, relative, isAbsolute, sep, resolve } from "path";
-import { platform } from "os";
+import { homedir, platform } from "os";
 import { fileURLToPath } from "url";
 import { closingAgent } from "./closing-agent.js";
 import { cccHome, clipboardPortFile, clipboardStartingLock, helperBinDir, locksDir } from "./home-layout.js";
@@ -46,9 +47,11 @@ import type { RuntimeBindGuard, RuntimeBindHomePreparation } from "./runtime/por
 import type { NativeRuntimeInvocation } from "./runtime/ports/container-runtime-invocation.js";
 import type { ClipboardPublication, ClipboardPublicationPreparation } from "./clipboard/ports/server-lifecycle.js";
 import type { ClipboardPortRecord, ClipboardSelection, ClipboardSessionPresence, ClipboardUpgradeDeferralReason } from "./clipboard/domain/server-lifecycle.js";
-import { sessionLockLiveness } from "./session-lock-liveness.js";
+import { sessionLockLiveness, sessionLockOwner } from "./session-lock-liveness.js";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 import { canonicalWindowsPowerShellPath, hiddenWindowsPowerShellArgs } from "@ccc/device-lab/windows-system-powershell.js";
 
+import { linuxClipboard, linuxDisplay, MAX_CLIPBOARD_READ_BYTES, openDetached, readHostProgram, untilLine, utf8Environment, type LinuxClipboard, type Question } from "./clipboard/adapters/host-programs.js";
 import { createClipboardChangeFeed } from "./clipboard/application/change-feed.js";
 import { createClipboardSnapshotReader, createClipboardSnapshotState, queueClipboardRead, buildImageFileClipboardFallbackFromPaths as buildImageFileFallback } from "./clipboard/application/snapshot.js";
 import { createClipboardTextWriter } from "./clipboard/application/text-write.js";
@@ -76,6 +79,7 @@ function getServerHash(): string {
         const directory = dirname(fileURLToPath(import.meta.url));
         const files = [
             "clipboard-server.js",
+            "clipboard/adapters/host-programs.js",
             "clipboard/domain/snapshot.js",
             "clipboard/domain/text-write.js",
             "clipboard/domain/server-lifecycle.js",
@@ -140,7 +144,7 @@ function safeCompare(a: string, b: string): boolean {
 // === Platform Detection ===
 
 
-function detectPlatform(): ClipboardPlatform {
+export function detectPlatform(): ClipboardPlatform {
     const plat = platform();
 
     if (plat === "darwin") return "darwin";
@@ -189,7 +193,8 @@ function canRunPowerShellExe(): boolean {
             stdio: "ignore",
             windowsHide: true,
         });
-        return !result.error && result.status === 0;
+        // Its first start after the computer was turned on takes longer than that. It is there all the same.
+        return (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" || !result.error && result.status === 0;
     } catch {
         return false;
     }
@@ -258,7 +263,7 @@ function executeHostCommand(
                 stdio: ["pipe", "ignore", "ignore"],
                 shell: false,
                 windowsHide: true,
-                ...(plat === "darwin" ? { env: { ...process.env, LC_CTYPE: "UTF-8" } } : {}),
+                ...(plat === "darwin" ? { env: utf8Environment() } : {}),
             });
         } catch {
             resolve(false);
@@ -307,8 +312,7 @@ function openHostUrl(url: string, plat: ClipboardPlatform): Promise<boolean> | n
             break;
         case "linux-x11":
         case "linux-wayland":
-            prepared = { command: "/usr/bin/xdg-open", args: [url], input: Buffer.alloc(0) };
-            break;
+            return openDetached("/usr/bin/xdg-open", [url]);
         case "windows":
         case "wsl": {
             const powershell = clipboardPowerShellPath();
@@ -618,59 +622,7 @@ function killPersistentDarwin(): void {
     }
 }
 
-// === Async Command Execution (for parallel reads) ===
-
-/**
- * Async version of execCommand using spawn instead of spawnSync.
- * Allows parallel process execution via Promise.all.
- */
-export function execCommandAsync(cmd: string, args: string[], timeout = 5000): Promise<{ stdout: Buffer; status: number }> {
-    return new Promise((resolve) => {
-        try {
-            const child = spawn(cmd, args, {
-                stdio: ["pipe", "pipe", "pipe"],
-                windowsHide: true,
-            });
-
-            const chunks: Buffer[] = [];
-            child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
-            child.stderr?.on("data", () => {}); // drain
-
-            const timer = setTimeout(() => {
-                try { child.kill(); } catch { /* ignore */ }
-                resolve({ stdout: Buffer.concat(chunks), status: 1 });
-            }, timeout);
-
-            child.on("close", (code) => {
-                clearTimeout(timer);
-                resolve({ stdout: Buffer.concat(chunks), status: code ?? 1 });
-            });
-
-            child.on("error", () => {
-                clearTimeout(timer);
-                resolve({ stdout: Buffer.alloc(0), status: 1 });
-            });
-        } catch {
-            resolve({ stdout: Buffer.alloc(0), status: 1 });
-        }
-    });
-}
-
 // === Clipboard Reading (platform-specific) ===
-
-function execCommand(cmd: string, args: string[], timeout = 5000): { stdout: Buffer; status: number } {
-    try {
-        const result = spawnSync(cmd, args, {
-            timeout,
-            maxBuffer: MAX_FILE_IMAGE_BYTES,
-            stdio: ["pipe", "pipe", "pipe"],
-            windowsHide: true,
-        }) as SpawnSyncReturns<Buffer>;
-        return { stdout: result.stdout ?? Buffer.alloc(0), status: result.status ?? 1 };
-    } catch {
-        return { stdout: Buffer.alloc(0), status: 1 };
-    }
-}
 
 // === Persistent PowerShell (Windows/WSL) ===
 // One hidden PowerShell process kept alive for the server's lifetime.
@@ -742,7 +694,7 @@ function readNativeFrame(child: ChildProcess, command: string, timeout: number, 
             return;
         }
         const decoder = new StringDecoder("utf8");
-        let output = "";
+        const answer = untilLine(PS_MARKER);
         let settled = false;
         const finish = (body?: string) => {
             if (settled) return;
@@ -761,9 +713,8 @@ function readNativeFrame(child: ChildProcess, command: string, timeout: number, 
         };
         const onFailure = () => finish();
         const onData = (chunk: Buffer) => {
-            output += decoder.write(chunk);
-            const match = /(?:^|\r?\n)<<<CCC_CB_DONE>>>\r?\n/.exec(output);
-            if (match) finish(output.slice(0, match.index).trim());
+            const body = answer(decoder.write(chunk));
+            if (body !== undefined) finish(body.trim());
         };
         const timer = setTimeout(onFailure, timeout);
         child.stdout.on("data", onData);
@@ -822,7 +773,7 @@ export function isImageFilePath(filePath: string): boolean {
 // File references originate exclusively in a native clipboard snapshot. A client
 // cannot select a host filename via an RPC argument. Never advertise a path
 // into a host bind mount: all consumers already support binary image reads.
-const MAX_FILE_IMAGE_BYTES = 32 * 1024 * 1024;
+const MAX_FILE_IMAGE_BYTES = MAX_CLIPBOARD_READ_BYTES;
 function readClipboardImageFile(filePath: string): Buffer | null {
     if (!isImageFilePath(filePath) || !isAbsolute(filePath) || /^[\\/]{2}/.test(filePath)) return null;
     let fd: number | undefined;
@@ -943,12 +894,13 @@ export function parseWindowsClipboardSnapshot(output: string, mayRead: (text: st
             : [];
         const imagePng = decodeClipboardImage(json.imagePng);
         if (json.imagePng && !imagePng) return null;
+        const text = json.text && !(imagePng && targets.includes("application/x-ccc-image-file")) ? json.text : null;
         return {
             marker: typeof json.marker === "number" || typeof json.marker === "string"
                 ? String(json.marker)
                 : null,
-            targets: capturedClipboardTargets(targets, imagePng, imagePng ? null : json.text),
-            text: imagePng ? null : json.text ? Buffer.from(json.text, "utf-8") : null,
+            targets: capturedClipboardTargets(targets, imagePng, text),
+            text: text ? Buffer.from(text, "utf-8") : null,
             imagePng,
             imageBmp: null,
         };
@@ -1105,7 +1057,8 @@ export function buildWindowsClipboardReadCommand(): string {
         "  try { $img.Dispose() } catch { }",
         "}",
         "if ($text -and $r.imagePng -and $fromText) { $r.imageFrom = $text }",
-        "if ($text -and !$r.imagePng -and !$r.text) { $r.targets += 'text/plain'; $r.text = $text }",
+        // Some programs, such as Excel, copy a picture beside the text. Of a copied file only the picture counts.
+        "if ($text -and !($r.imagePng -and $r.targets -contains 'application/x-ccc-image-file')) { $r.targets += 'text/plain'; $r.text = $text }",
         "$r | ConvertTo-Json -Compress",
         "} catch { '{\"error\":\"clipboard-read-failed\"}' } finally { $ErrorActionPreference = $previousErrorActionPreference }",
     ].join("; ");
@@ -1158,8 +1111,8 @@ async function readClipboardChangeMarker(plat: ClipboardPlatform): Promise<strin
     return null;
 }
 
-function readDarwinClipboardFileReferenceData(): { stdout: Buffer; status: number } {
-    return execCommand("osascript", ["-e", [
+function readDarwinClipboardFileReferenceData() {
+    return readHostProgram("osascript", ["-e", [
         "try",
         "set f to the clipboard as «class furl»",
         "return POSIX path of f",
@@ -1167,13 +1120,13 @@ function readDarwinClipboardFileReferenceData(): { stdout: Buffer; status: numbe
     ].join("\n")]);
 }
 
-function readLinuxClipboardUriData(plat: ClipboardPlatform, target: string): { stdout: Buffer; status: number } {
-    return plat === "linux-x11"
-        ? execCommand("xclip", ["-selection", "clipboard", "-t", target, "-o"])
-        : execCommand("wl-paste", ["--type", target]);
+const isLinuxClipboard = (plat: ClipboardPlatform): plat is LinuxClipboard => plat in linuxClipboard;
+/** Null: the clipboard holds no such thing. */
+async function askLinux([command, args]: Question): Promise<Buffer | null> {
+    const { stdout, status, late } = await readHostProgram(command, args);
+    if (late) throw new ClipboardReadError();
+    return status === 0 && stdout.length > 0 ? stdout : null;
 }
-
-
 
 async function observeClipboardChangeMarker(plat: ClipboardPlatform): Promise<ClipboardMarkerObservation> {
     try {
@@ -1184,20 +1137,20 @@ async function observeClipboardChangeMarker(plat: ClipboardPlatform): Promise<Cl
     }
 }
 
-function readClipboardFileReferences(plat: ClipboardPlatform, targets: string[]): string[] {
+async function readClipboardFileReferences(plat: ClipboardPlatform, targets: string[]): Promise<string[]> {
     if (plat === "darwin") {
-        const result = readDarwinClipboardFileReferenceData();
+        const result = await readDarwinClipboardFileReferenceData();
         return result.status === 0 ? result.stdout.toString("utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
     }
-    if (plat !== "linux-x11" && plat !== "linux-wayland") return [];
+    if (!isLinuxClipboard(plat)) return [];
     const candidates = [...new Set([
         ...targets.filter(target => target === "text/uri-list" || target === "x-special/gnome-copied-files"),
         "text/uri-list", "x-special/gnome-copied-files",
     ])];
     for (const target of candidates) {
-        const result = readLinuxClipboardUriData(plat, target);
-        if (result.status !== 0 || result.stdout.length === 0) continue;
-        const paths = parseClipboardFileUriList(result.stdout.toString("utf8"));
+        const list = await askLinux(linuxClipboard[plat].as(target));
+        if (!list) continue;
+        const paths = parseClipboardFileUriList(list.toString("utf8"));
         if (paths.length > 0) return paths;
     }
     return [];
@@ -1212,8 +1165,8 @@ async function captureDarwinClipboard(): Promise<Omit<ClipboardSnapshot, "timest
         snapshot = parsed;
     } else {
         const [image, text] = await Promise.all([
-            execCommandAsync("osascript", ["-e", 'try\nset d to the clipboard as «class PNGf»\nreturn d\nend try']),
-            execCommandAsync("pbpaste", []),
+            readHostProgram("osascript", ["-e", 'try\nset d to the clipboard as «class PNGf»\nreturn d\nend try']),
+            readHostProgram("pbpaste", [], { env: utf8Environment() }),
         ]);
         if (image.status !== 0 || text.status !== 0) throw new ClipboardReadError();
         const imagePng = image.stdout.length > 0 ? parseAppleScriptImageData(image.stdout) : null;
@@ -1221,7 +1174,7 @@ async function captureDarwinClipboard(): Promise<Omit<ClipboardSnapshot, "timest
         snapshot = { targets: [...(imagePng ? ["image/png"] : []), ...(textBytes ? ["text/plain"] : [])], text: textBytes, imagePng, imageBmp: null };
     }
     if (!snapshot.imagePng) {
-        const converted = execCommand("pngpaste", ["-"]);
+        const converted = await readHostProgram("pngpaste", ["-"]);
         if (converted.status === 0 && converted.stdout.length > 0) {
             const targets = output === null ? ["image/png", ...snapshot.targets.filter(target => target !== "image/png")]
                 : [...new Set([...snapshot.targets, "image/png"])];
@@ -1240,12 +1193,13 @@ async function captureNativeClipboard(plat: ClipboardPlatform): Promise<Clipboar
         if (plat === "darwin") {
             snapshot = await captureDarwinClipboard();
         } else {
-            const targets = readClipboardTargets(plat);
+            const asked = isLinuxClipboard(plat) ? linuxClipboard[plat] : undefined;
+            const targets = asked ? (await askLinux(asked.targets))?.toString("utf-8").split("\n").filter(Boolean) ?? [] : [];
             const hasImage = targets.some(isSupportedImageTarget);
             const hasText = targets.some(target => target.includes("text/plain") || target === "STRING" || target === "UTF8_STRING");
-            const text = hasText ? readClipboardText(plat) : null;
-            const imagePng = hasImage ? readClipboardImage(plat, "png", targets) : null;
-            const imageBmp = hasImage ? readClipboardImage(plat, "bmp", targets) : null;
+            const text = asked && hasText ? await askLinux(asked.text) : null;
+            const imagePng = asked && hasImage ? await readLinuxImage(asked.as, "png", targets) : null;
+            const imageBmp = asked && hasImage ? await readLinuxImage(asked.as, "bmp", targets) : null;
             snapshot = {
                 marker: null,
                 targets: targets.filter(target => isSupportedImageTarget(target) ? imagePng !== null || imageBmp !== null
@@ -1256,7 +1210,7 @@ async function captureNativeClipboard(plat: ClipboardPlatform): Promise<Clipboar
         const needsFallback = !snapshot.imagePng && !snapshot.imageBmp;
         return {
             kind: "captured", snapshot,
-            fileReferences: needsFallback ? readClipboardFileReferences(plat, snapshot.targets) : [],
+            fileReferences: needsFallback ? await readClipboardFileReferences(plat, snapshot.targets) : [],
             textImagePaths: needsFallback && snapshot.text && !isFromContainer(snapshot.text.toString("utf8")) ? parseClipboardImagePathText(snapshot.text.toString("utf8")) : [],
         };
     } catch (error) {
@@ -1282,91 +1236,12 @@ const writeClipboardText = createClipboardTextWriter<Buffer>({
 }, clipboardState);
 export { writeClipboardText };
 
-
-
-
-
-function readClipboardTargets(plat: ClipboardPlatform): string[] {
-    switch (plat) {
-        case "darwin": {
-            const r = execCommand("osascript", ["-e", "clipboard info"]);
-            if (r.status !== 0) return [];
-            const out = r.stdout.toString("utf-8");
-            const types: string[] = [];
-            if (/PNGf|png/i.test(out)) types.push("image/png");
-            if (/TIFF|tiff/i.test(out)) types.push("image/tiff");
-            if (/BMP|BMPf/i.test(out)) types.push("image/bmp");
-            if (/utf|text|«class ut16»|«class utf8»/i.test(out)) types.push("text/plain");
-            return types.length > 0 ? types : ["text/plain"];
-        }
-        case "linux-x11": {
-            const r = execCommand("xclip", ["-selection", "clipboard", "-t", "TARGETS", "-o"]);
-            if (r.status !== 0) return [];
-            return r.stdout.toString("utf-8").split("\n").filter(Boolean);
-        }
-        case "linux-wayland": {
-            const r = execCommand("wl-paste", ["-l"]);
-            if (r.status !== 0) return [];
-            return r.stdout.toString("utf-8").split("\n").filter(Boolean);
-        }
-        default:
-            return [];
+async function readLinuxImage(as: (type: string) => Question, format: "png" | "bmp", targets: string[]): Promise<Buffer | null> {
+    for (const type of buildImageMimeReadOrder(targets, format)) {
+        const image = await askLinux(as(type));
+        if (image) return image;
     }
-}
-
-function readClipboardText(plat: ClipboardPlatform): Buffer | null {
-    let r: { stdout: Buffer; status: number };
-    switch (plat) {
-        case "darwin":
-            r = execCommand("pbpaste", []);
-            break;
-        case "linux-x11":
-            r = execCommand("xclip", ["-selection", "clipboard", "-o"]);
-            break;
-        case "linux-wayland":
-            r = execCommand("wl-paste", []);
-            break;
-        default:
-            return null;
-    }
-    return r.status === 0 && r.stdout.length > 0 ? r.stdout : null;
-}
-
-function readClipboardImage(plat: ClipboardPlatform, format: "png" | "bmp", targets: string[] = []): Buffer | null {
-    let r: { stdout: Buffer; status: number };
-    switch (plat) {
-        case "darwin": {
-            if (format === "png") {
-                r = execCommand("osascript", ["-e",
-                    'try\nset d to the clipboard as «class PNGf»\nreturn d\nend try']);
-                if (r.status === 0 && r.stdout.length > 0) {
-                    // osascript returns «data PNGf<hex>» format, not raw binary
-                    const parsed = parseAppleScriptImageData(r.stdout);
-                    if (parsed) return parsed;
-                }
-                // Fallback: pngpaste outputs raw PNG binary
-                r = execCommand("pngpaste", ["-"]);
-            } else {
-                return null;
-            }
-            break;
-        }
-        case "linux-x11":
-        case "linux-wayland": {
-            for (const candidateMimeType of buildImageMimeReadOrder(targets, format)) {
-                r = plat === "linux-x11"
-                    ? execCommand("xclip", ["-selection", "clipboard", "-t", candidateMimeType, "-o"])
-                    : execCommand("wl-paste", ["--type", candidateMimeType]);
-                if (r.status === 0 && r.stdout.length > 0) {
-                    return r.stdout;
-                }
-            }
-            return null;
-        }
-        default:
-            return null;
-    }
-    return r.status === 0 && r.stdout.length > 0 ? r.stdout : null;
+    return null;
 }
 
 // === HTTP Server ===
@@ -1393,6 +1268,7 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
     let exitAfterClose = false;
     let closed = false;
     let orphanCheckPending = false;
+    const sessionsRemain = createSessionWatch();
     const relinquish = () => {
         if (!retiring) {
             retiring = true;
@@ -1436,6 +1312,7 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                 const isValid = authH !== undefined && safeCompare(authH, expected);
                 res.writeHead(200, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ service: "ccc-clipboard", ...(isValid ? { version: SERVER_VERSION, valid: true,
+                    ...(isLinuxClipboard(plat) ? { display: linuxDisplay() } : {}),
                     ...(options.publicationCommitted?.() === false ? {} : { retirement: WRITER_SETTLEMENT }) } : {}) }));
                 return;
             }
@@ -1594,7 +1471,7 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
     // alive; an empty/stale lock set starts a short grace period before exit.
     idleTimer = setInterval(() => {
         if (retiring || orphanCheckPending) return;
-        const state = clipboardServerOrphanWatchdogState(Date.now(), noActiveSessionsSince, hasAnyActiveSessionsExcept(null));
+        const state = clipboardServerOrphanWatchdogState(Date.now(), noActiveSessionsSince, sessionsRemain());
         noActiveSessionsSince = state.noActiveSessionsSince;
         if (!state.shouldShutdown || !options.runtimeInvocation) return;
         orphanCheckPending = true;
@@ -1683,6 +1560,26 @@ function decodePortFile(receipt: ClipboardPortReceipt | null): ClipboardPortReco
     return port > 0 && port <= 65535 ? { port, token: match[2], ...(retired ? { retired: true as const } : {}) } : null;
 }
 
+/** Left by a full disk or by a computer that lost its power. No server is named here, so none is lost with it. */
+const neverWritten = ({ bytes }: ClipboardPortReceipt) => /^\0*$/.test(bytes);
+
+/** Writes a record into the file that is there, because containers have mounted this very file. The old record stays complete
+ *  until the new one covers it, and it comes back if there is no room for the new one. */
+function rewritePortFile(fd: number, record: string, before: string): void {
+    const put = (text: string) => {
+        const bytes = Buffer.from(text);
+        for (let at = 0; at < bytes.length;) at += writeSync(fd, bytes, at, bytes.length - at, at);
+        ftruncateSync(fd, bytes.length);
+    };
+    try { put(record); }
+    catch (error) {
+        try { put(before); } catch { /* the first error says more */ }
+        throw error;
+    }
+    // A complete record stays true even if the disk does not confirm it.
+    fsyncSync(fd);
+}
+
 function readPortFile(portFile = clipboardPortFile()): ClipboardPortRecord | null {
     const receipt = capturePortFile(portFile);
     const record = decodePortFile(receipt);
@@ -1755,7 +1652,7 @@ function preparePortPublication(portFile: string, guard: RuntimeBindGuard): Clip
         if (!expected) {
             try { lstatSync(portFile); return deferred(); }
             catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") return deferred(); }
-        } else if (!decodePortFile(expected)) return deferred();
+        } else if (!decodePortFile(expected) && !neverWritten(expected)) return deferred();
         const assertParents = () => {
             assertRuntimeBindAuthorityCurrent(guard, snapshot);
             for (const before of ancestors) {
@@ -1879,9 +1776,7 @@ function preparePortPublication(portFile: string, guard: RuntimeBindGuard): Clip
                     throw new Error("Unsafe clipboard port file");
                 }
                 if (process.getuid && (stat.mode & 0o777n) !== 0o600n) fchmodSync(fd, 0o600);
-                ftruncateSync(fd, 0);
-                writeFileSync(fd, `${record.port}:${record.token}`);
-                fsyncSync(fd);
+                rewritePortFile(fd, `${record.port}:${record.token}`, expected?.bytes ?? "");
                 const committed = capturePortFile(portFile);
                 if (!committed) throw new Error("Clipboard publication could not be captured");
                 return publicationReceipt(portFile, committed);
@@ -1945,9 +1840,7 @@ function writeRetiredPublication(receipt: PublishedClipboardReceipt, guard: Runt
             || String(stat.birthtimeNs) !== receipt.birthtime || String(stat.mtimeNs) !== receipt.mtime || String(stat.ctimeNs) !== receipt.ctime) {
             throw new Error("Clipboard publication changed before retirement");
         }
-        ftruncateSync(fd, 0);
-        writeFileSync(fd, `retired-v1:${receipt.bytes}`);
-        fsyncSync(fd);
+        rewritePortFile(fd, `retired-v1:${receipt.bytes}`, receipt.bytes);
     } finally { closeSync(fd); }
 }
 
@@ -2002,6 +1895,8 @@ interface HealthResult {
     alive: boolean;
     version?: string;
     retirement?: "writer-settlement-v1";
+    /** See `linuxDisplay`. Missing where there is only one clipboard. */
+    display?: string;
 }
 
 function checkServerHealth(port: number, expectedToken: string, bindAddr: string): Promise<HealthResult> {
@@ -2035,7 +1930,8 @@ function checkServerHealth(port: number, expectedToken: string, bindAddr: string
                         try {
                             const json = JSON.parse(data);
                             const alive = json.service === "ccc-clipboard" && json.valid === true;  // valid only present when auth header sent
-                            finish({ alive, version: json.version, ...(alive && json.retirement === WRITER_SETTLEMENT ? { retirement: WRITER_SETTLEMENT } : {}) });
+                            finish({ alive, version: json.version, ...(alive && json.retirement === WRITER_SETTLEMENT ? { retirement: WRITER_SETTLEMENT } : {}),
+                                ...(alive && typeof json.display === "string" ? { display: json.display } : {}) });
                         } catch {
                             finish({ alive: false });
                         }
@@ -2067,7 +1963,8 @@ function launchClipboardDaemon(serverScript: string, publish: (record: Clipboard
     return new Promise((resolve, reject) => {
         const deadline = performance.now() + DAEMON_START_TIMEOUT_MS;
         const child = spawn(process.execPath, [serverScript, "--serve", "--parent-publisher"], {
-            detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
+            // It outlives this session, and Windows does not delete the folder in which a program runs.
+            cwd: homedir(), detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
         });
         let active = true;
         let ready = false;
@@ -2192,14 +2089,23 @@ function createNativeClipboardLifecycle(publicationPath = currentClipboardPortFi
 // Keep the endpoint on a private parent/child channel for this exec only.
 const privateBridges = new WeakMap<ClipboardSelection, ChildProcess>();
 
+/** The shared server keeps the screen of the session that started it, for example none after a login from another computer.
+ *  A session without a screen has no clipboard of its own and takes what there is. */
+async function reachesThisDisplay({ port, token }: ClipboardSelection): Promise<boolean> {
+    const own = process.platform === "linux" ? linuxDisplay() : "";
+    if (!own) return true;
+    const { display } = await checkServerHealth(port, token, "127.0.0.1");
+    return display === undefined || display === own;
+}
+
 export async function ensureExecClipboard(requester?: SessionOwnershipReceipt): Promise<ClipboardSelection | null> {
     let privateOnly = false;
     const shared = await createNativeClipboardLifecycle(currentClipboardPortFile(), () => { privateOnly = true; })
         .ensureClipboardSelection(requester);
-    if (shared || !privateOnly) return shared;
+    if (shared ? await reachesThisDisplay(shared) : !privateOnly) return shared;
     return new Promise(resolve => {
         const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--session-clipboard"], {
-            stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
+            cwd: homedir(), stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
         });
         let done = false;
         const finish = (selection: ClipboardSelection | null) => {
@@ -2257,12 +2163,45 @@ export function observeClipboardSessionPresence(currentLockFile: string | Sessio
         if (requester && requester.ownerPid === process.pid && requester.path === lockPath && nativeSessionOwnershipMatches(requester)) continue;
         try {
             const receipt = captureNativeSessionOwnership(lockPath);
-            const liveness = sessionLockLiveness(Buffer.from(receipt.bytes, "base64").toString("utf8"));
+            const content = Buffer.from(receipt.bytes, "base64").toString("utf8"), pid = sessionLockOwner(content)?.pid;
+            // A number that nobody has needs no further look, which is a program of its own on Windows.
+            const liveness = pid !== undefined && probeDeviceRuntimeProcessLiveness(pid) === "exited" ? "stale" : sessionLockLiveness(content);
             if (liveness === "active") return "active";
             if (liveness === "unknown") unknown = true;
         } catch { unknown = true; }
     }
     return unknown ? "unknown" : "absent";
+}
+
+/** How long a process that lives counts as the session that wrote the lock without proof. */
+const SESSION_PROOF_MS = 10 * 60 * 1000;
+/** Whether sessions remain, for somebody who asks every few seconds. Windows starts a program for each proof, and the server answers
+ *  nobody meanwhile. So the proof comes only now and then. Until then it is enough that a process with this number lives. */
+export function createSessionWatch(directory: () => string = locksDir, now: () => number = Date.now): () => boolean {
+    let seen = new Map<string, { ended: boolean; until: number }>();
+    return () => {
+        let names: string[];
+        try { names = readdirSync(directory()).filter(name => name.endsWith(".lock")); }
+        catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
+        const still: typeof seen = new Map();
+        let remain = false;
+        for (const name of names) {
+            let content: string;
+            try { content = Buffer.from(captureNativeSessionOwnership(join(directory(), name)).bytes, "base64").toString("utf8"); }
+            catch { remain = true; continue; }
+            const pid = sessionLockOwner(content)?.pid;
+            if (pid === undefined) { remain = true; continue; }
+            if (probeDeviceRuntimeProcessLiveness(pid) === "exited") continue;
+            const key = `${name}\0${content}`;
+            let known = seen.get(key) ?? { ended: false, until: now() + SESSION_PROOF_MS };
+            // Another process can have got the number. One proof is enough for this look, the others follow later.
+            if (!remain && !known.ended && now() >= known.until) known = { ended: sessionLockLiveness(content) === "stale", until: now() + SESSION_PROOF_MS };
+            still.set(key, known);
+            if (!known.ended) remain = true;
+        }
+        seen = still;
+        return remain;
+    };
 }
 
 export function hasAnyActiveSessionsExcept(currentLockFile: string | SessionOwnershipReceipt | null, directory: string = locksDir()): boolean {

@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { answering, type Answer } from "../helpers/clipboard-programs.js";
 
-const native = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), read: vi.fn(), stat: vi.fn(), beforeCapture: vi.fn(), exists: vi.fn(), mkdir: vi.fn(), trusted: vi.fn(), platform: "linux", handlers: [] as unknown[], states: [] as unknown[] }));
-vi.mock("child_process", () => ({ spawn: native.spawn, spawnSync: native.spawnSync }));
+const native = vi.hoisted(() => ({ spawn: vi.fn(), ask: vi.fn<(command: string, args: string[]) => Answer | undefined>(), read: vi.fn(), stat: vi.fn(), beforeCapture: vi.fn(), exists: vi.fn(), mkdir: vi.fn(), trusted: vi.fn(), platform: "linux", handlers: [] as unknown[], states: [] as unknown[] }));
+vi.mock("child_process", () => ({ spawn: native.spawn, spawnSync: () => { throw new Error("Nothing may hold up the server"); } }));
 vi.mock("os", async actual => ({ ...await actual<typeof import("node:os")>(), platform: () => native.platform }));
 vi.mock("./../../utils.js", () => ({ CLIPBOARD_FILES_CONTAINER_DIR: "/clipboard-files" }));
-vi.mock("./../../home-layout.js", () => ({ clipboardFilesDir: () => "/private/files", clipboardPortFile: () => "/private/port", clipboardStartingLock: () => "/private/lock", helperBinDir: () => "/private/bin", locksDir: () => "/private/locks" }));
+vi.mock("./../../home-layout.js", () => ({ cccHome: () => "/private", clipboardFilesDir: () => "/private/files", clipboardPortFile: () => "/private/port", clipboardStartingLock: () => "/private/lock", helperBinDir: () => "/private/bin", locksDir: () => "/private/locks" }));
 vi.mock("./../../clipboard-startup-lock.js", () => ({ tryAcquireClipboardStartupLock: () => { throw new Error("No native lock"); }, recoverDeadClipboardStartupLock: () => false, releaseClipboardStartupLock: () => { throw new Error("No native release"); } }));
 vi.mock("./../../clipboard-bind-users.js", () => ({ clipboardPortMayHaveBindUsers: () => true }));
 vi.mock("./../../session-lock-liveness.js", () => ({ sessionLockLiveness: () => { throw new Error("No native session probe"); } }));
@@ -32,13 +33,13 @@ beforeEach(async () => {
     image = Buffer.from("native-image"); text = Buffer.from("한글 text"); targetReads = 0; native.platform = "linux";
     native.trusted.mockReturnValue(null); native.mkdir.mockImplementation(() => { throw new Error("No native mkdir"); });
     native.exists.mockReturnValue(false); native.read.mockImplementation((path: string) => { if (path.endsWith(".js")) return "fixture-policy"; throw new Error("No native file read"); });
-    native.spawn.mockImplementation(() => { throw new Error("No native spawn"); });
-    native.spawnSync.mockImplementation((_command: string, args: string[]) => {
+    native.spawn.mockImplementation((command: string, args: string[]) => answering(native.ask(command, args)));
+    native.ask.mockImplementation((_command, args) => {
         let stdout: Buffer = Buffer.alloc(0);
-        if (args.includes("TARGETS") || args.includes("-l")) { ++targetReads; stdout = Buffer.from("image/png\nUTF8_STRING\n"); }
+        if (args.includes("TARGETS") || args.includes("--list-types")) { ++targetReads; stdout = Buffer.from("image/png\nUTF8_STRING\n"); }
         else if (args.includes("-t") || args.includes("--type")) { if (args.includes("image/png")) stdout = image ?? Buffer.alloc(0); }
         else stdout = text;
-        return { status: 0, stdout, stderr: Buffer.alloc(0) };
+        return { status: 0, stdout };
     });
     mod = await import("../../clipboard-server.js");
 });
@@ -55,15 +56,15 @@ describe("Clipboard snapshot actual public facade composition", () => {
     it("composes one state and shares its text cache across two server/platform contexts", async () => {
         mod.createClipboardServer("secret", "linux-x11"); mod.createClipboardServer("secret", "linux-wayland");
         const first = await request(0, "/clipboard/text"); const second = await request(1, "/clipboard/text");
-        expect(first.status).toBe(200); expect(first.body).toBe(text); expect(second.body).toBe(text);
+        expect(first.status).toBe(200); expect(first.body).toEqual(text); expect(second.body).toEqual(text);
         expect(native.states).toHaveLength(1); expect(targetReads).toBe(1);
-        expect(native.spawnSync.mock.calls[0]).toEqual(["xclip", ["-selection", "clipboard", "-t", "TARGETS", "-o"], { stdio: ["pipe", "pipe", "pipe"], timeout: 5000, maxBuffer: 32 * 1024 * 1024, windowsHide: true }]);
+        expect(native.ask.mock.calls[0]).toEqual(["xclip", ["-selection", "clipboard", "-t", "TARGETS", "-o"]]);
     });
     it("forces native image freshness on Linux even when another server warmed the cache", async () => {
         mod.createClipboardServer("secret", "linux-x11"); mod.createClipboardServer("secret", "linux-wayland");
         await request(0, "/clipboard/text"); const fresh = Buffer.from("new-image"); image = fresh;
-        const result = await request(1, "/clipboard/image/png"); expect(result.status).toBe(200); expect(result.body).toBe(fresh);
-        expect(targetReads).toBe(2); expect(native.spawnSync.mock.calls.some(([command]) => command === "wl-paste")).toBe(true);
+        const result = await request(1, "/clipboard/image/png"); expect(result.status).toBe(200); expect(result.body).toEqual(fresh);
+        expect(targetReads).toBe(2); expect(native.ask.mock.calls.some(([command]) => command === "wl-paste")).toBe(true);
     });
     it("performs the existing fresh-empty image retry and returns 204 without caching an error", async () => {
         mod.createClipboardServer("secret", "linux-x11"); image = null;
@@ -71,10 +72,10 @@ describe("Clipboard snapshot actual public facade composition", () => {
     });
     it("rejects unauthorized snapshot requests before executing native commands", async () => {
         mod.createClipboardServer("secret", "linux-x11"); const result = await request(0, "/clipboard/text", "wrong");
-        expect(result.status).toBe(401); expect(native.spawnSync).not.toHaveBeenCalled();
+        expect(result.status).toBe(401); expect(native.ask).not.toHaveBeenCalled();
     });
     it("treats failed Linux target queries as empty clipboard data", async () => {
-        native.spawnSync.mockReturnValue({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
+        native.ask.mockReturnValue({ status: 1, stdout: Buffer.alloc(0) });
         mod.createClipboardServer("secret", "linux-x11");
         expect((await request(0, "/clipboard/image/png")).status).toBe(204);
     });
@@ -87,51 +88,41 @@ describe("Clipboard snapshot actual public facade composition", () => {
         native.read.mockImplementation((path: string) => {
             if (path.endsWith(".js")) return "fixture-policy";
             if (path === "/text.png" || path === "/later-uri.png") return file;
+            if (path === "/private/run/clipboard.texts") throw Object.assign(new Error("no container has copied a text"), { code: "ENOENT" });
             throw new Error("unreadable file");
         });
-        native.spawnSync.mockImplementation((_command: string, args: string[]) => {
+        native.ask.mockImplementation((_command, args) => {
             const target = args.includes("-t") ? args[args.indexOf("-t") + 1] : null;
             const stdout = target === "TARGETS" ? Buffer.from("text/uri-list\nx-special/gnome-copied-files\nUTF8_STRING\nimage/png\n")
                 : target === "text/uri-list" ? Buffer.from("file:///missing.png")
                 : target === "x-special/gnome-copied-files" ? Buffer.from("copy\nfile:///later-uri.png")
                 : target === null ? Buffer.from("/text.png") : Buffer.alloc(0);
-            return { status: 0, stdout, stderr: Buffer.alloc(0) };
+            return { status: 0, stdout };
         });
         mod.createClipboardServer("secret", "linux-x11");
         const result = await request(0, "/clipboard/image/png");
         expect(result.status).toBe(200); expect(result.body).toEqual(file);
         expect(native.stat).toHaveBeenCalledWith("/missing.png"); expect(native.read).toHaveBeenCalledWith("/text.png");
         expect(native.stat).not.toHaveBeenCalledWith("/later-uri.png");
-        expect(native.spawnSync.mock.calls.some(([, args]) => args.includes("x-special/gnome-copied-files"))).toBe(false);
+        expect(native.ask.mock.calls.some(([, args]) => args.includes("x-special/gnome-copied-files"))).toBe(false);
     });
     it("captures legacy Darwin data and places converted image targets ahead of text", async () => {
         native.platform = "darwin";
-        native.spawn.mockImplementation((command: string) => {
-            const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn() });
-            queueMicrotask(() => { if (command === "pbpaste") child.stdout.emit("data", Buffer.from("caption")); child.emit("close", 0); });
-            return child;
-        });
-        native.spawnSync.mockImplementation((command: string) => ({ status: command === "pngpaste" ? 0 : 1,
-            stdout: command === "pngpaste" ? Buffer.from("converted-image") : Buffer.alloc(0), stderr: Buffer.alloc(0) }));
+        native.ask.mockImplementation(command => ({ status: 0, stdout: Buffer.from(command === "pngpaste" ? "converted-image" : command === "pbpaste" ? "caption" : "") }));
         mod.createClipboardServer("secret", "darwin");
         const result = await request(0, "/clipboard/targets");
         expect(result.status).toBe(200); expect(result.body).toBe("image/png\ntext/plain\n");
-        expect(native.spawn.mock.calls.map(([command]) => command)).toEqual(["osascript", "pbpaste"]);
-        expect(native.spawnSync).toHaveBeenCalledWith("pngpaste", ["-"], expect.any(Object));
+        expect(native.spawn.mock.calls.map(([command]) => command)).toEqual(["osascript", "pbpaste", "pngpaste"]);
     });
     it("returns 503 for failed Darwin legacy capture and recovers without caching empty data", async () => {
         native.platform = "darwin"; let failed = true;
-        native.spawn.mockImplementation((command: string) => {
-            const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn() });
-            queueMicrotask(() => { if (command === "pbpaste") child.stdout.emit("data", Buffer.from("recovered text")); child.emit("close", command === "pbpaste" && failed ? 1 : 0); });
-            return child;
-        });
-        native.spawnSync.mockReturnValue({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
+        native.ask.mockImplementation((command, args) => command === "pngpaste" || args.join().includes("furl") ? { status: 1, stdout: Buffer.alloc(0) }
+            : { status: command === "pbpaste" && failed ? 1 : 0, stdout: Buffer.from(command === "pbpaste" ? "recovered text" : "") });
         mod.createClipboardServer("secret", "darwin");
         const unavailable = await request(0, "/clipboard/text"); expect(unavailable.status).toBe(503); expect(unavailable.body).toBe("Clipboard read unavailable");
         failed = false;
         const recovered = await request(0, "/clipboard/text"); expect(recovered.status).toBe(200); expect(recovered.body).toEqual(Buffer.from("recovered text"));
-        expect(native.spawn).toHaveBeenCalledTimes(4);
+        expect(native.spawn.mock.calls.filter(([command]) => command === "pbpaste")).toHaveLength(2);
     });
     it("returns 500 for an unexpected Windows capture exception and recovers the read queue", async () => {
         Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
