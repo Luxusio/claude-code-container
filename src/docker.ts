@@ -43,7 +43,8 @@ import type { ContainerDestructiveLifecycleOptions } from "./container/ports/con
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
-import { ContainerRestartRequiredError, ContainerSocketAccessError, hostSocketAllowed } from "./container-restart-guidance.js";
+import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
+import { dockerNote, dockerNoteInstall, hostSocketAllowed, hostSocketUsed } from "./docker-access.js";
 import {
     getProjectId,
     projectPathsEquivalent,
@@ -796,7 +797,13 @@ const containerSocketAccess = createContainerSocketAccess({
  * up the group; processes already running keep theirs. Returned failures warn; thrown failures propagate.
  */
 export function ensureContainerManagerSocketAccess(containerName: string): void {
-    if (hostSocketAllowed()) containerSocketAccess.run(containerName);
+    if (hostSocketUsed()) containerSocketAccess.run(containerName);
+}
+
+/** Without the access `docker` in the container says how to get it. A container works without this note too. */
+export function installDockerNote(containerName: string): void {
+    runtimeSpawnSync(["exec", "--user", "root", containerName, "sh", "-c", dockerNoteInstall, "ccc-docker-note", dockerNote],
+        { stdio: "ignore", timeout: SOCKET_ACCESS_TIMEOUT_MS });
 }
 
 /** Test hook: forget that the one-time warning was printed. */
@@ -1731,7 +1738,7 @@ function startProjectContainerLocked(
     }
 
     const debug = !!process.env.DEBUG;
-    const managerSocket = hostSocketAllowed();
+    const managerSocket = hostSocketAllowed(fullPath);
     const credentialMounts = getAllCredentialMounts().map((mount) => {
         const hostPath = ensureCredentialHostDir(mount, profile);
         return { hostPath, containerPath: mount.containerDir };

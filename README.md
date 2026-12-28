@@ -415,7 +415,7 @@ ccc runtime                # e.g. runtime=podman version=5.2.3 flavor=podman-roo
   enforcing. Gate via `CCC_SELINUX_RELABEL=auto|force|off` (default `auto`).
 - **podman machine (macOS/Windows)**: treated like Docker Desktop —
   `host.docker.internal` rewriting and the localhost proxy both apply.
-- **Host daemon access** is off by default. Use `CCC_DOCKER_SOCKET=1 ccc claude` only for trusted projects. This grants control of the host daemon. Containers made by older versions already have it, see [After updating from an older version](#after-updating-from-an-older-version).
+- **Host daemon access** is off by default. Turn it on only for projects you trust: `ccc docker-access on` in the folder, or on the page **계정 및 설정 → 실행 환경 → 컨테이너에서 Docker 사용**. It applies to containers made after that. `CCC_DOCKER_SOCKET=1` turns it on for every folder. This grants control of the host daemon, and with it access to all your files. Containers made by older versions already have it, see [After updating from an older version](#after-updating-from-an-older-version).
 - **Podman socket** (opt-in only): `$XDG_RUNTIME_DIR/podman/podman.sock` (rootless) or
   `/run/podman/podman.sock` (rootful) is substituted for `/var/run/docker.sock`
   on the host side; containers still see `/var/run/docker.sock`. Start it
@@ -440,7 +440,7 @@ The example uses the default Colima context; use the context shown for your
 profile. `DOCKER_CONTEXT` takes precedence over `DOCKER_HOST`. Failed context
 inspection does not select the shadowed host or grant Docker Desktop features.
 
-With `CCC_DOCKER_SOCKET=1`, `CCC_RUNTIME_SOCKET` specifies the socket **on the daemon host or VM** that is
+With Docker access turned on, `CCC_RUNTIME_SOCKET` specifies the socket **on the daemon host or VM** that is
 mounted into the CCC container, where it appears as `/var/run/docker.sock`.
 Without an override, Docker retains the daemon's `/var/run/docker.sock` source.
 The macOS `~/.colima/<profile>/docker.sock` connection endpoint is not
@@ -547,11 +547,10 @@ it go on, but new ones do not start there. Then choose, for each container:
 - **Replace it** (recommended). Copy what you need from it, because files outside of the project and the mounted
   settings are deleted with it. Then run the `ccc rm` command that the refusal prints, and start again. On the page:
   **계정 및 설정 → 실행 환경 → 교체**.
-- **Keep the access**, for trusted work only. Copy what you need here too: the variable keeps the access, not the
+- **Keep the access**, for trusted work only. Copy what you need here too: the setting keeps the access, not the
   container. `ccc` recreates a container of an older version without asking, at the latest at the first start after it
-  stopped. On the page a stopped one needs **교체**. Set `CCC_DOCKER_SOCKET=1` for `ccc`, or for
-  `ccc agent serve` if you use the page. The server reads it only when it starts, so switch off one that already runs, as described under
-  [Undo and remove](#undo-and-remove). A server that starts at login does not have this variable.
+  stopped. On the page a stopped one needs **교체**. Run `ccc docker-access on` in the folder, or turn on
+  **컨테이너에서 Docker 사용** on the page.
 
 An older `~/.ccc` keeps working where it is, with its logins. See [Files on the host](#files-on-the-host).
 

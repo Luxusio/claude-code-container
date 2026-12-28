@@ -14,7 +14,7 @@ import { isWorktreeWorkspace, assertWorkspaceReady, getWorktreeGitMounts } from 
 import {
     ensureDockerRunning, inspectSessionContainerOwnership, getManagedProjectContainerIdentity, getContainerName, getContainerStatus,
     startProjectContainer, prepareProjectContainerStartup, withProjectContainerStateLockAsync, restoreCodexConfigHostOwnership, isContainerRunning,
-    prepareCodexConfigForContainer, syncClipboardShims, assertClipboardClientAssetsCurrent, ensureContainerManagerSocketAccess, isDockerDesktop,
+    prepareCodexConfigForContainer, syncClipboardShims, assertClipboardClientAssetsCurrent, ensureContainerManagerSocketAccess, installDockerNote, isDockerDesktop,
 } from "../../docker.js";
 import {
     acquireHostSessionOwnership, withProjectFamilyLifecycleLockAsync, withContainerLifecycleLockAsync,
@@ -200,7 +200,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         assertCodexState: assertCodexStateAccessible,
         ensureCodexHarness,
         syncClipboard: id => syncClipboardShims(id, bindings.assetDirectory),
-        ensureSocketAccess: ensureContainerManagerSocketAccess,
+        ensureSocketAccess(id) { installDockerNote(id); ensureContainerManagerSocketAccess(id); },
         isRestartRequired: error => error instanceof ContainerRestartRequiredError || error instanceof ContainerSocketAccessError,
         attachClipboardImage: maybeAttachCodexClipboardImage,
         installProjectTools(target, workdir) {
