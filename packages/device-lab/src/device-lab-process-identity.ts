@@ -2,7 +2,7 @@ import { execFile, spawnSync, type ChildProcess } from "child_process";
 import { createHash } from "crypto";
 import { promises as fs, readFileSync } from "fs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, hiddenWindowsPowerShellArgs, windowsStartTokenExpression } from "./windows-system-powershell.js";
-import { compareProcessRecords, fixedPsArguments, fixedPsEnvironment, livenessOfSignal, parseFixedPsFacts, parseLinuxProcessStat, parseWindowsProcessFacts, recordedProcessEnded, relateProcessStart, relateStartTokens, sameProcessRecord, unreadableCommand } from "../providers/domain/process-identity.mjs";
+import { compareProcessRecords, fixedPsArguments, fixedPsEnvironment, livenessOfSignal, parseFixedPsFacts, parseLinuxProcessStat, parseWindowsProcessFacts, processAnswerMs, recordedProcessEnded, relateProcessStart, relateStartTokens, sameProcessRecord, unreadableCommand } from "../providers/domain/process-identity.mjs";
 
 export type DeviceRuntimeProcessIdentity = {
     pid: number;
@@ -37,10 +37,10 @@ function validPid(pid: unknown): pid is number {
     return typeof pid === "number" && Number.isInteger(pid) && pid > 0;
 }
 
-function processIdentityProbeTimeoutMs(remainingMs?: () => number): number {
-    if (!remainingMs) return 5000;
+function processIdentityProbeTimeoutMs(remainingMs?: () => number, platform: NodeJS.Platform = process.platform): number {
+    if (!remainingMs) return processAnswerMs(platform);
     const remaining = remainingMs();
-    return Number.isFinite(remaining) && remaining >= 1 ? Math.min(5000, Math.floor(remaining)) : 0;
+    return Number.isFinite(remaining) && remaining >= 1 ? Math.min(processAnswerMs(platform), Math.floor(remaining)) : 0;
 }
 
 function linuxProcessStartToken(pid: number, remainingMs?: () => number): string | null {
@@ -86,7 +86,7 @@ function windowsProcessStartToken(pid: number, remainingMs?: () => number): stri
     const powershell = canonicalWindowsPowerShellPath();
     if (!powershell) return null;
     const script = windowsProcessStartScript(pid);
-    const timeout = processIdentityProbeTimeoutMs(remainingMs);
+    const timeout = processIdentityProbeTimeoutMs(remainingMs, "win32");
     if (!timeout) return null;
     const result = spawnSync(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", script]), identityProbeOptions(timeout));
     const value = result.status === 0 ? result.stdout?.trim() : "";
@@ -148,7 +148,7 @@ function windowsProcessIdentity(pid: number, remainingMs?: () => number): Device
     const powershell = canonicalWindowsPowerShellPath();
     if (!powershell) return null;
     const script = windowsProcessIdentityScript(pid);
-    const timeout = processIdentityProbeTimeoutMs(remainingMs);
+    const timeout = processIdentityProbeTimeoutMs(remainingMs, "win32");
     if (!timeout) return null;
     const result = spawnSync(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", script]), identityProbeOptions(timeout));
     if (result.status !== 0 || !result.stdout?.trim()) return null;

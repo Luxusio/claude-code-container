@@ -121,6 +121,11 @@ export function parseWindowsProcessFacts(output) {
     return text('startToken') && typeof command === 'string' && command ? {startToken:`windows:${text('startToken')}`,commandLine:command} : null;
 }
 
+/** How long one question about a process may take. PowerShell alone needs several seconds on a slow or busy computer.
+ * No answer in that time means "unknown".
+ * @param {string} platform */
+export const processAnswerMs = platform => platform === 'win32' ? 20_000 : 5000;
+
 /** The answer of `kill(pid,0)`. No permission means that a process with this number runs.
  * @param {string|undefined} code of the error, or undefined without one @returns {'alive'|'exited'|'unknown'} */
 export function livenessOfSignal(code) {
