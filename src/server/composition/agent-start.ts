@@ -5,8 +5,7 @@ import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/lau
 import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
 import { longestAssigned } from "../../agent/domain/assignment.js";
 import { maximumPrompt } from "../../agent/domain/message.js";
-import { runtimeFacts } from "../../agent/domain/index.js";
-import type { TalkRuntime } from "../../agent/domain/conversation.js";
+import { runtimeFacts, type TalkRuntime } from "../../agent/domain/index.js";
 import type { Provider } from "../../agent/domain/session.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { linkedCodexVariable, preparedContainerVariable } from "../../environment/domain/environment.js";
