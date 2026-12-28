@@ -270,7 +270,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                     return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft};
                 }),there.findIndex(p => p.path === path),receiver(from));
             }
-            void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:"",onload:toLast}),...pins.map((p,i) => pinMark(p,i + 1))); } });
+            sizes?.observe(place);
+            void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:""}),...pins.map((p,i) => pinMark(p,i + 1))); } });
             return place;
         });
     }
@@ -299,7 +300,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that. */
     let stuck = true, top = 0;
-    const toLast = () => { if (stuck) log.scrollTop = log.scrollHeight; };
+    function toLast() {
+        if (stuck) log.scrollTop = log.scrollHeight;
+        // With less in it the page moves up by itself. Its event comes later, perhaps when a picture is there again, and must not look like the user.
+        top = log.scrollTop;
+    }
+    // A picture that grows leaves the size of the page as it is, so both are watched.
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(toLast);
+    sizes?.observe(log);
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
     let back: number | undefined;
@@ -372,7 +380,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
     }
     log.addEventListener("scroll",() => { if (isAtEnd()) stuck = true; else if (log.scrollTop < top) stuck = false; top = log.scrollTop; });
-    if (typeof ResizeObserver !== "undefined") new ResizeObserver(toLast).observe(log);
     field.addEventListener("paste",event => {
         const all = [...event.clipboardData?.files ?? []];
         // Office programs add a picture of copied text, and the text is what the user wants then.
