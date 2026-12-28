@@ -69,6 +69,8 @@ describe("devices that are used at the same time", () => {
             const stop = project.invoke({ backend: "android-emulator", command: "device_stop", deviceId: "slow" }, giveUp.signal);
             setTimeout(() => giveUp.abort(), 100);
             await expect(stop).rejects.toThrow();
+            // The broker hears of the closed connection a moment later.
+            await new Promise(resolve => setTimeout(resolve, 100));
             computer.release();
             expect(await start).toMatchObject({ status: 200 });
             // The next request of the device comes after the one that was given up.
