@@ -286,5 +286,6 @@ sandbox(async t => {
     assert(first < 45500,"the first screen grew to " + first);
     assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
     // The conversation with the main agent stands there first, and beside it every list, so they come with the page.
-    assert(homeSize < 87000,"the home page grew to " + homeSize);
+    // 2026-12-28: 90181, 86300 before, because the lists, tips and checkboxes there are drawn by CCC and not by the browser.
+    assert(homeSize < 91500,"the home page grew to " + homeSize);
 });
