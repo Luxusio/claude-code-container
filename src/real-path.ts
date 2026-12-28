@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { toNamespacedPath } from "node:path";
+import { resolve, toNamespacedPath, win32 } from "node:path";
 
 const windows = process.platform === "win32";
 const capital = (path: string) => /^[a-z]:/.test(path) ? path[0].toUpperCase() + path.slice(1) : path;
@@ -20,6 +20,16 @@ export async function realPathAsync(path: string): Promise<string> {
     if (!windows) return real;
     return real.startsWith("\\\\") && !path.startsWith("\\\\") ? realPath(path) : capital(real);
 }
+const share = /^[\\/]{2}(?!wsl(?:\$|\.localhost)[\\/]\w)/i, rootOf = (path: string) => win32.parse(win32.resolve(path)).root.toLowerCase();
+/** Whether a path that stands in `folder` leads to another computer than the folder itself. Windows turns to that computer at the first look, so only
+ *  the text tells, before anything opens the path. The files of WSL are on this computer. */
+export const isElsewhere = (path: string, folder: string, onWindows = windows) => onWindows && share.test(path) && rootOf(path) !== rootOf(folder);
+/** The place that a file in `folder` names. One on another computer counts as missing. */
+export function namedPlace(folder: string, name: string): string {
+    if (isElsewhere(name,folder)) throw Object.assign(new Error("This path leads to another computer: " + name),{code:"ENOENT"});
+    return resolve(folder,name);
+}
+
 /** Whether both name the same place without following a link. */
 export const sameSpelling = (a: string, b: string) => windows ? toNamespacedPath(a).toLowerCase() === toNamespacedPath(b).toLowerCase() : a === b;
 

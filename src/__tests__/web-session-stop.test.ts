@@ -118,6 +118,11 @@ it("takes back the shells that were closed with the session, and no earlier one"
     expect(app.request).toHaveBeenCalledExactlyOnceWith("sessionReopen",{project:"p",id:"root",along:["extra"]});
 });
 
+it("says where the output of a closed session is found", async () => {
+    await closing({...session("running"),source:"ccc",activity:{state:"working",since:1}} as Session);
+    expect(texts()[0]).toContain("왼쪽에서 이름으로 검색하면 지난 세션에");
+});
+
 it("names the extra shells that go on when only the program ends", async () => {
     await act(withShell());
     expect(texts()[0]).toContain("터미널 도구의 셸 1개도 계속 실행됩니다");

@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, createServer as createSocketServer, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator, type Coordinator, type SavedCoordinator } from "../agent/adapters/server.js";
 import { agentPorts } from "../server/composition/agent-ports.js";
 import { serverDirectory } from "../server/adapters/state.js";
+import { heldPorts } from "../terminal/adapters/held-ports.js";
 import { ownerClient } from "../terminal/adapters/owner-client.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
@@ -81,6 +82,81 @@ local("tells agents apart from a port that is taken, and removes what a killed s
         expect(readdirSync(serverDirectory()).filter(name => name.endsWith(".agents"))).toHaveLength(1);
     } finally { other.close(); }
 },60000);
+
+local("keeps the port that agents know when the owner is silent at the start, and is reached there once the owner answers", async () => {
+    const first = await serve(), {key} = first.agents.open("claude"), {port} = first.address, pid = ownerPid(home)!;
+    first.end(); owner.close(); owner = ownerClient({launcher});
+    process.kill(pid,"SIGSTOP");
+    let next: Awaited<ReturnType<typeof serve>>;
+    try { next = await serve(first.state.saved); } finally { process.kill(pid,"SIGCONT"); }
+    expect(next.address.port).toBe(port); expect(next.state.saved?.port).toBe(port); expect(next.taken).not.toHaveBeenCalled();
+    const moved = vi.fn();
+    await next.ports.renew([{coordinator:next.agents,address:next.address,moved}]);
+    expect(await ask(port,key)).toMatchObject({status:200}); expect(moved).not.toHaveBeenCalled();
+},60000);
+
+local("is reached again after its socket was deleted", async () => {
+    const one = await serve(), {key} = one.agents.open("claude"), {port} = one.address, moved = vi.fn();
+    rmSync(serverDirectory(),{recursive:true}); expect(await ask(port,key)).toBeUndefined();
+    await one.ports.renew([{coordinator:one.agents,address:one.address,moved}]);
+    expect(await ask(port,key)).toMatchObject({status:200}); expect(moved).not.toHaveBeenCalled();
+    // A server that ends does not come back.
+    one.ports.close(); one.end(); await one.ports.renew([{coordinator:one.agents,address:one.address,moved}]);
+    expect(one.agents.server.listening).toBe(false);
+},60000);
+
+it("asks a silent owner once, not again for each project", async () => {
+    const call = vi.fn(async () => { throw Object.assign(new Error("x"),{code:"owner-unresponsive"}); }), ports = agentPorts({call:call as never},true);
+    vi.stubEnv("HOME",home);
+    for (const known of [undefined,undefined,undefined]) { const agents = coordinator(() => () => undefined); open.push(agents); expect((await ports.listen(agents,known,vi.fn())).port).toBeGreaterThan(0); }
+    expect(call).toHaveBeenCalledOnce();
+});
+
+it("listens itself on the known port when the owner that was silent turns out to be of an earlier version", async () => {
+    vi.stubEnv("HOME",home);
+    const free = createServer().listen(0,"127.0.0.1"); await once(free,"listening"); const {port} = free.address() as AddressInfo; free.close(); await once(free,"close");
+    let code = "owner-unresponsive";
+    const call = async (method: string) => { if (method === "hello") return {id:"o"}; throw Object.assign(new Error("x"),{code}); };
+    const agents = coordinator(() => () => undefined), ports = agentPorts({call:call as never},true), moved = vi.fn(); open.push(agents);
+    const address = await ports.listen(agents,port,vi.fn()), all = [{coordinator:agents,address,moved}];
+    expect(address).toMatchObject({port,path:expect.any(String)});
+    await ports.renew(all); expect(address.path).toBeDefined();
+    code = "bad-request"; await ports.renew(all);
+    expect(address.path).toBeUndefined(); expect(agents.server.address()).toMatchObject({port}); expect(moved).not.toHaveBeenCalled();
+});
+
+/** A server on a socket that does this with each connection. */
+async function behindSocket(name: string, each: (socket: Socket) => void) {
+    const path = join(home,name), server = createSocketServer({allowHalfOpen:true},socket => { socket.on("error",() => undefined); each(socket); }).listen(path);
+    await once(server,"listening");
+    return {path,server};
+}
+local("refuses a port that still leads to another server, and gives it to the one that follows", async () => {
+    const ports = heldPorts(), one = await behindSocket("one",s => s.end("one")), two = await behindSocket("two",s => s.end("two"));
+    try {
+        const {port} = await ports.hold(one.path);
+        expect(await ports.hold(one.path,port)).toEqual({port});
+        await expect(ports.hold(two.path,port)).rejects.toMatchObject({code:"conflict"});
+        one.server.close(); await once(one.server,"close");
+        expect(await ports.hold(two.path,port)).toEqual({port});
+        const client = connect(port,"127.0.0.1"); client.setEncoding("utf8"); expect(await once(client,"data")).toEqual(["two"]); client.destroy();
+    } finally { ports.close(); one.server.close(); two.server.close(); }
+});
+
+local("lets go of agents that never hang up, after they got the whole answer, and limits how many there are", async () => {
+    const answer = "x".repeat(3_000_000), ports = heldPorts({linger:300,most:3}), {path,server} = await behindSocket("one",s => { s.once("data",() => s.end(answer)); });
+    const clients: Socket[] = [];
+    async function client(port: number) { const c = connect({port,host:"127.0.0.1",allowHalfOpen:true}); c.on("error",() => undefined); clients.push(c); await once(c,"connect"); return c; }
+    try {
+        const {port} = await ports.hold(path), all = [await client(port),await client(port),await client(port)];
+        await once((await client(port)).resume(),"end"); // hung up at once
+        for (const c of all) {
+            let got = 0; c.on("data",(part: Buffer) => { got += part.length; }); c.write("?");
+            await once(c,"end"); expect(got).toBe(answer.length);
+        }
+        await vi.waitFor(async () => { const c = await client(port); c.write("?"); await once(c,"data",{signal:AbortSignal.timeout(200)}); },{timeout:5000});
+    } finally { for (const c of clients) c.destroy(); ports.close(); server.close(); }
+});
 
 it("listens itself where the owner is of an earlier version", async () => {
     const agents = coordinator(() => () => undefined); open.push(agents);

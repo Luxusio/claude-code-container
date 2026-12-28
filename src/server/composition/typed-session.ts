@@ -1,11 +1,11 @@
 import { realPath } from "../../real-path.js";
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import { containerHooks } from "../../agent/adapters/claude-link.js";
 import { nativeArguments } from "../../agent/adapters/native.js";
 import { agentIdentity, guestUrl } from "../../agent/adapters/launch.js";
 import { isProvider } from "../../agent/domain/session.js";
 import { kindOf } from "../../failure/domain/index.js";
+import { tooWideForProject } from "../../folder-access.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { listSessions, openTerminal, ownerClient, fenceInput, type OwnerClient, type OwnerLauncher } from "../../terminal/adapters/owner-client.js";
 import { hasWindow, inWindow, windowSize } from "../../terminal/adapters/window.js";
@@ -68,8 +68,8 @@ export type Typed = Pick<TypedSession,"program" | "folder" | "before" | "tool" |
  *  or undefined if nothing was opened and the command should do its work itself, as it did before there were sessions. */
 export async function openTyped(typed: Typed, launcher?: OwnerLauncher): Promise<number | undefined> {
     const folder = realPath(typed.folder);
-    // The whole home folder is no project.
-    if (!hasWindow() || folder === realPath(homedir())) return undefined;
+    // The command itself says that such a folder is no project.
+    if (!hasWindow() || tooWideForProject(folder)) return undefined;
     const client = randomUUID(), env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string,string] => e[1] !== undefined));
     const request: TypedSession = {...typed,folder,env,client,...windowSize(),requestId:randomUUID()}, owner = ownerClient(launcher ? {launcher} : {});
     try {
