@@ -45,9 +45,9 @@ export interface Listed {
     settings: {key: string; value?: unknown; saved?: boolean}[]; contributions: {kind: string; id: string}[];
 }
 /** The feature behind the real request handler. Sessions are a list the test controls. */
-export function serverWith(limits: Partial<Limits> = {}, live: {id: string; state: string}[] = []) {
+export function serverWith(limits: Partial<Limits> = {}, live: {id: string; state: string; refs?: object}[] = []) {
     const report = vi.fn(), events = createEvents(Date.now,report), projects = nativeProjects();
-    const sessions = {list:async () => ({sessions:live.map(s => ({...s,title:"Shell",refs:{runtime:"shell"}}))}),start:vi.fn(async () => ({id:"new"}))};
+    const sessions = {list:async () => ({sessions:live.map(s => ({title:"Shell",refs:{runtime:"shell"},...s}))}),start:vi.fn(async () => ({id:"new"}))};
     const context = {projects,sessions,events,operations:nativeOperations(),services:{},origin:() => "http://127.0.0.1:1",report} as unknown as FeatureContext;
     const feature = pluginFeature({launcher:pluginLauncher,limits:{grace:1500,restart:[100,300,900],...limits}})(context);
     const handle = sessionApi({projects,owner:{} as never,sessions:sessions as never,events,features:[feature],changed:async () => undefined});

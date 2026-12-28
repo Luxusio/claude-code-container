@@ -159,7 +159,7 @@ A trigger may also have `past(settings, limit, signal)`: the latest events it wo
 
 | Event | Result |
 | --- | --- |
-| A file in a connected folder is saved | The folder is copied and loaded as a new version. |
+| A file in a connected folder is saved | The folder is copied and loaded as a new version. If a session in a container works or worked in a project that holds this folder, it waits for the user first: a program in the container could have changed it. |
 | The new version fails to load | The earlier one keeps running and the reason is shown. |
 | It asks for more permissions, provides more kinds, uses more addresses, or has code or a server for the first time | It waits for the user. The earlier one keeps running. |
 | A new version starts | Its server replaces the earlier one for every session. The skills of a running session stay as they were. |

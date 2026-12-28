@@ -63,14 +63,15 @@ export function added(plugin: Installed, manifest: Plugin): Added {
         main:manifest.main !== undefined && known?.main === undefined,servers:runs(manifest) && !runs(known)};
 }
 const isMore = ({permissions,provides,domains,main,servers}: Added) => main || servers || permissions.length + provides.length + domains.length > 0;
-/** Whether the user has to see this version before its code runs. */
-export function needsReview(plugin: Installed, version: Version): boolean {
+/** Whether the user has to see this version before its code runs. `contained`: a container can write in the connected folder. */
+export function needsReview(plugin: Installed, version: Version, contained: boolean): boolean {
     const current = confirmed(plugin);
     if (!current) return true;
     // Code from elsewhere: looking for an update never runs one, also not an earlier version that came back.
     if (plugin.source.type !== "folder") return ![current.revision,plugin.wanted].includes(version.revision);
     // A connected folder is what the user works on. It is loaded with every saved change.
-    return !version.approved && isMore(added(plugin,version.manifest));
+    // Unless what runs in a container could save them too. It would get out of there that way.
+    return !version.approved && (contained || isMore(added(plugin,version.manifest)));
 }
 export interface FileChange { path: string; change: "added" | "changed" | "removed" }
 export function changedFiles(before: readonly {path: string; sha256: string}[], after: readonly {path: string; sha256: string}[]): FileChange[] {

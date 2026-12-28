@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { type Contributed, type Contributions, type StepContext } from "@ccc/plugin-sdk";
 import { foreseen } from "../../failure/adapters/incidents.js";
 import { CccError } from "../../failure/domain/index.js";
@@ -83,6 +84,17 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         changed:(plugin,uri) => events.publish({type:"plugin.state",data:{plugin,uri}}),
         failed:(plugin,revision,error) => lifecycle.failed(plugin,revision,error)});
     const folders = folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem, for example that the folder is gone */));
+    async function contained(path: string) {
+        const real = (folder: string) => { try { return realpathSync(folder); } catch { return folder; } };
+        const own = real(path), within = (outer: string, inner: string) => { const way = relative(outer,inner); return way !== ".." && !way.startsWith(".." + sep) && !isAbsolute(way); };
+        try {
+            for (const {id,checkouts} of context.projects.list(true)) {
+                const near = checkouts.filter(c => { const folder = real(c.path); return within(folder,own) || within(own,folder); }).map(c => c.id);
+                if (near.length && (await context.sessions.list(id)).sessions.some(({refs}) => "environment" in refs && refs.environment === "docker" && refs.checkouts.some(c => near.includes(c)))) return true;
+            }
+            return false;
+        } catch (error) { report(error); return true; } // Nobody knows, so the user decides.
+    }
     const lifecycle: Lifecycle = createLifecycle({
         store:stateStore(),secrets,copies:stored,parse:files => parsePlugin(files,process.platform),bind,report,foreseen,now:Date.now,
         open(id,version,settings,hostEvents) {
@@ -100,7 +112,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
                 call:(operation,input) => carryOut(manifest,operation,input).catch(refused),failure,report});
         },
         settle:id => servers.settle(id,enabledOne(id)),
-        follow:folders.follow,located:shippedNow,unfollow:folders.end,
+        follow:folders.follow,located:shippedNow,contained,unfollow:folders.end,
         changed:id => events.publish({type:"plugin.changed",data:{plugin:id,running:registry.has(id)}}),
     },registry);
 

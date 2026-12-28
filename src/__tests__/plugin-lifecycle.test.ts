@@ -162,6 +162,28 @@ it("reloads a saved change, keeps the earlier version after a failure, and waits
     expect(await s.find("test.one")).toMatchObject({follow:true,waiting:{added:{permissions:["session.read"]}}});
 });
 
+it("asks before it runs a change that a program in a container could have made", async () => {
+    const live: {id: string; state: string; refs?: object}[] = [], s = server({},live), folder = writePlugin(join(home,"work/tools/one"),reporter("a"));
+    mkdirSync(join(home,"other"));
+    const [{checkout:inside},{checkout:other}] = [join(home,"work"),join(home,"other")].map(path => s.projects.open(path));
+    const ended = (checkout: string, environment: string) => ({id:checkout + environment,state:"exited",refs:{runtime:"claude",environment,checkouts:[checkout]}});
+    live.push(ended(inside.id,"local"),ended(other.id,"docker"));
+    await s.connect(folder);
+    edit(join(folder,"main.mjs"),() => reporter("b"));
+    await until(async () => (await who(s)).version === "b","reload");
+
+    live.push(ended(inside.id,"docker"));
+    edit(join(folder,"main.mjs"),() => reporter("c"));
+    const waiting = await until(async () => (await s.find("test.one")).waiting,"review");
+    expect(waiting.files).toEqual([{path:"main.mjs",change:"changed",doubtful:false}]);
+    expect((await who(s)).version).toBe("b");
+    // Nor does it run when the user only looks for changes.
+    await s.call("pluginReload",{plugin:"test.one"});
+    expect((await who(s)).version).toBe("b");
+    await s.call("pluginApprove",{plugin:"test.one",revision:waiting.revision,permissions:waiting.permissions});
+    expect((await who(s)).version).toBe("c");
+});
+
 it("a session keeps hearing the version it started with, also after a restart, and that version ends with it", async () => {
     const log = join(home,"log");
     const listener = (version: string) => reporter(version,`context.register("sessionListeners",{id:"l",events:["session.started","session.ended"],handle(e) {
