@@ -35,10 +35,10 @@ export async function preparedContainers(ask: Ask, ending: ReadonlySet<string>, 
     let places: {name: string; target: object}[] = [];
     await Promise.all([look("연결된 프로젝트",async () => {
         const [{projects},{profiles}] = await Promise.all([
-            ask<{projects: {id: string; name: string; checkouts: {id: string; state: string}[]}[]}>("projectList",{archived:true}),ask<{profiles: string[]}>("environmentList")]);
+            ask<{projects: {id: string; name: string; checkouts: {id: string; state: string}[]}[]}>("projectList",{}),ask<{profiles: string[]}>("environmentList")]);
         places = projects.flatMap(({id,name,checkouts}) => checkouts.filter(c => c.state === "ready").flatMap(checkout =>
             profiles.map(profile => ({name:name + (profile === "default" ? "" : " · " + profile),target:{project:id,checkout:checkout.id,profile}}))));
-    }),look("연결을 끊은 폴더",async () => {
+    }),look("목록에 없는 폴더",async () => {
         for (const seen of (await ask<{containers: Left[]}>("environmentLeft")).containers) consider(seen.path,seen,{
             again:async () => (await ask<{containers: Left[]}>("environmentLeft")).containers.find(c => c.name === seen.name),
             stop:container => ask("environmentStopLeft",{name:seen.name,container,requestId:randomUUID(),accepted:[]})});
