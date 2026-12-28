@@ -1,7 +1,5 @@
-import type { SessionAcquisitionInspection } from "../ports/session-acquisition.js";
-
 /** What the user can do about a container that no session may join, where trying again alone does not help. Undefined: it may. */
-export function wayOn({ reason, runtime }: SessionAcquisitionInspection, name: string): string | undefined {
+export function wayOn(reason: string | undefined, runtime: string, name: string): string | undefined {
     if (reason === "container-paused") return `The container of this project is paused. Continue it with: ${runtime} unpause ${name}`;
     if (reason === "container-not-managed" || reason === "project-path-mismatch") {
         return `A container that CCC did not make for this project has the name ${name}, which CCC needs here. It was left as it is. `
