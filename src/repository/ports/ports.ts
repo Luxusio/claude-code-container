@@ -65,7 +65,8 @@ export interface Git {
     /** Local branches with this name, or that follow origin/<name>. `path` is the folder that uses the branch. */
     followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
     ancestor(common: string, older: string, newer: string): Promise<boolean>;
-    worktrees(common: string): Promise<{path: string; branch?: string}[]>;
+    /** `away`: on another computer, so nothing may open it unasked. */
+    worktrees(common: string): Promise<{path: string; branch?: string; away?: true}[]>;
     /** The commit of a local branch. Undefined only if there is none: a damaged one is refused. */
     branch(common: string, name: string): Promise<string | undefined>;
     /** Whether another branch, a remote branch or a tag holds this commit of the branch too. Refused if any of them cannot be read. */

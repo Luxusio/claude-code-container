@@ -10,14 +10,17 @@ import type { Closed } from "../git/adapters/links.js";
 import { treeOf, treesOf } from "../git/adapters/origins.js";
 import { ask, change } from "../git/adapters/process.js";
 import { openRepository } from "../git/adapters/repository.js";
+import { worktrees } from "../git/adapters/worktrees.js";
 import { maybeUnfinished } from "../inbox/adapters/conflicts.js";
 import { isElsewhere, namedPlace } from "../real-path.js";
+import { nativeGit } from "../repository/adapters/git.js";
 import { renamePatiently } from "../server/adapters/patient-rename.js";
 import { readShown } from "../talk/adapters/shown.js";
 import { taskImages } from "../task/adapters/images.js";
 import { nativeTerminalHost } from "../terminal/adapters/node-pty.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { gitLinkKind, managementGitdirBackpointer } from "../workspace/adapters/git-links.js";
+import { listWorktrees } from "../workspace/adapters/git-queries.js";
 import { captureNestedRepositoryIdentity } from "../workspace/adapters/repository-identity.js";
 
 /** A folder named `nas` stands for one on another computer, so that every system can check who asks before it opens a path. */
@@ -146,7 +149,6 @@ describe("a start of Git",() => {
         ["the link of the folder",(main: string, tree: string) => ({[join(tree,".git")]:"gitdir: " + join(home,"nas","x") + "\n\n"}),["tree"]],
         ["the shared folder",(main: string) => ({[join(main,".git/worktrees/tree/commondir")]:join(home,"nas","x")}),["tree"]],
         ["a shared folder of the repository itself",(main: string) => ({[join(main,".git/commondir")]:join(home,"nas","x")}),["app"]],
-        ["a registration",(main: string) => ({[join(main,".git/worktrees/tree/gitdir")]:join(home,"nas","x/.git")}),["app","tree"]],
     ] as [string,(main: string, tree: string) => Record<string,string>,string[]][])("does not happen where %s names another computer", async (_,files,folders) => {
         const main = join(home,"app"), tree = join(home,"tree");
         made(main,tree);
@@ -157,6 +159,39 @@ describe("a start of Git",() => {
             for (const cwd of [folder,below]) expect(await codes(cwd),cwd).toEqual([128,128,128]);
             await expect(openRepository(folder)).rejects.toThrow("다른 컴퓨터");
         }
-        if (folders.includes("app")) expect(hostGit("git",["--git-dir",join(main,".git"),"worktree","list"],{cwd:tmpdir()}).stderr).toContain("another computer");
+    });
+    it("goes on beside a working copy on another computer, and never looks for that one", async () => {
+        const main = join(home,"app"), tree = join(home,"tree"), far = join(home,"nas","far"), common = join(main,".git"), more = join(home,"more");
+        made(main,tree);
+        for (const [path,branch] of [[far,"far"],[more,"more"]]) git(main,"worktree","add","-q","-b",branch,path);
+        git(main,"worktree","lock","--reason","on a disk",tree);
+        git(more,"checkout","-q","--detach");
+        const list = ["worktree","list","--porcelain","-z"] as const, real = spawnSync("git",[...list],{cwd:main,encoding:"utf8"}).stdout.split("\0\0").sort();
+        for (const cwd of [main,tree]) {
+            expect(await codes(cwd)).toEqual([0,0,0]);
+            // The same words as Git's, and a mark at the one that nobody looked for.
+            for (const text of [(await ask(list,{cwd})).out.toString(),hostGit("git",[...list],{cwd,encoding:"utf8"}).stdout])
+                expect(text.split("\0\0").map(block => block.replace("\0away","")).sort()).toEqual(real);
+            expect(listWorktrees({cwd})!.map(w => w.path).sort()).toEqual([main,more,tree]);
+        }
+        const repo = await openRepository(main);
+        git(main,"pack-refs","--all");
+        expect((await worktrees(repo)).find(w => w.path === far)).toMatchObject({away:true,elsewhere:true,missing:false,branch:"refs/heads/far",head:expect.stringMatching(/^[0-9a-f]{40}$/)});
+        expect(await nativeGit.worktrees(common)).toContainEqual({path:far,branch:"far",away:true});
+        expect((await change(main,["config","--get","gc.auto"],{closed:main as Closed})).output).toBe("0");
+        git(main,"config","core.bare","true");
+        expect(hostGit("git",[...list],{cwd:main,encoding:"utf8"}).stdout.split("\0\0")).toContain("worktree " + main + "\0bare");
+        expect(spawnSync("git",[...list],{cwd:main,encoding:"utf8"}).stdout.split("\0\0")).toContain("worktree " + main + "\0bare");
+        git(main,"config","core.bare","false");
+        // Git would look for every copy with these.
+        const refused = async (...args: Parameters<typeof ask>[0]) => (await change(main,args,{closed:main as Closed})).output;
+        expect(await refused("worktree","add",join(home,"new"))).toContain("another computer");
+        expect(await refused("worktree","remove",far)).toContain("another computer");
+        expect(hostGit("git",["--git-dir",common,"worktree","repair"],{cwd:tmpdir(),encoding:"utf8"}).stderr).toContain("another computer");
+        await nativeGit.removeWorktree(common,more,false);
+        expect([existsSync(more),existsSync(far)]).toEqual([false,true]);
+        // Two paths with the same end: Git would have to look.
+        writeFileSync(join(common,"worktrees/far/gitdir"),join(home,"nas") + tree + "/.git");
+        expect(await refused("worktree","unlock",tree)).toContain("another computer");
     });
 });

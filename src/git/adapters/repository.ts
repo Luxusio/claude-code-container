@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, lstat, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { leadsAway } from "../../process/adapters/git-places.js";
+import { insteadOfGit } from "../../process/adapters/git-places.js";
 import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Followed, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
@@ -63,7 +63,7 @@ export const noRepository = (inside?: string) => new ServerError("not-a-reposito
 export async function openRepository(folder: string): Promise<Repository> {
     const cwd = await realPathAsync(folder), marker = await lstat(join(cwd,".git")).catch(() => undefined);
     if (!marker?.isFile() && !marker?.isDirectory()) throw noRepository(await repositoryAbove(cwd));
-    const away = leadsAway(cwd,{GIT_CEILING_DIRECTORIES:dirname(cwd)});
+    const away = insteadOfGit(cwd,{GIT_CEILING_DIRECTORIES:dirname(cwd)})?.away;
     if (away) throw new ServerError("not-readable","이 저장소의 Git 파일이 다른 컴퓨터의 폴더를 가리켜서 열지 않았습니다. 터미널에서 이 항목을 고치거나 지운 뒤 다시 여세요: " + clear(away));
     const [paths,settings] = await Promise.all([
         read({cwd},["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"],{codes:[0,128]}),
