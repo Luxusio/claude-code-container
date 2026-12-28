@@ -58,8 +58,9 @@ function answerTo(request, script) {
 }
 /** `script`: answers for one test. It gets the last words, the results of tools and `use(name,input)`, and returns a text, uses of tools or nothing. */
 export async function model(script) {
-    let last = "";
+    let last = "", isOffline = false;
     const server = createServer((req,res) => {
+        if (isOffline) return void req.socket.destroy();
         let body = "";
         // A character can come in two pieces.
         req.setEncoding("utf8").on("data",d => { body += d; }).on("end",() => {
@@ -83,5 +84,7 @@ export async function model(script) {
         });
     });
     await new Promise(done => server.listen(0,"127.0.0.1",done));
-    return {port:server.address().port,/** Whether the last turn told the model of this skill or tool. */ knows:name => last.includes(name),close() { server.closeAllConnections(); server.close(); }};
+    return {port:server.address().port,/** Whether the last turn told the model of this skill or tool. */ knows:name => last.includes(name),
+        /** Without a network nothing answers, and what was under way breaks off. */ offline(is) { isOffline = is; if (is) server.closeAllConnections(); },
+        close() { server.closeAllConnections(); server.close(); }};
 }
