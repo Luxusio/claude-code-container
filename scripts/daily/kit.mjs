@@ -46,6 +46,17 @@ function running(...folders) {
     return lines.split(/\r?\n/).map(l => /^\s*(\d+) (.*)$/.exec(l)).filter(m => m && Number(m[1]) !== process.pid && folders.some(f => m[2].includes(f))).map(m => ({pid:Number(m[1]),command:m[2]}));
 }
 
+/** Programs of one user: they name the home, or have it in their environment. Several users of one computer can share an installed CCC. */
+function ownedBy(home, prefix) {
+    // Windows shows no environment of others. There every run has its own prefix.
+    if (windows) return running(home,prefix);
+    const named = running(home), has = text => new RegExp("(^|[\\s\\0])HOME=" + RegExp.escape(home) + "($|[\\s\\0])").test(text);
+    const others = process.platform === "linux"
+        ? readdirSync("/proc").filter(name => /^\d+$/.test(name)).filter(pid => { try { return has(readFileSync(`/proc/${pid}/environ`,"utf8")); } catch { return false; } }).map(pid => ({pid:Number(pid),command:""}))
+        : execFileSync("ps",["-axEwwo","pid=,command="],{encoding:"utf8",maxBuffer:32 * 1024 * 1024}).split("\n").filter(has).map(line => ({pid:parseInt(line),command:line}));
+    return [...named,...others.filter(o => o.pid !== process.pid && !named.some(n => n.pid === o.pid))];
+}
+
 /**
  * Runs one task of the list. `run` gets the day `t` and does the steps with `t.step`. The first step that fails ends the task,
  * unless it is started with `t.also`. `t.skip` says what this computer cannot do.
@@ -142,7 +153,7 @@ export async function task(id, title, run, options = {}) {
             const terminal = t.terminal(cwd,{cols:220,...more});
             terminal.enter("ccc agent serve");
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
-            return {terminal,url,async stop() { terminal.interrupt(); await until(() => !alive(t.server()?.identity?.pid ?? t.server()?.pid ?? 0),"the server ends"); terminal.close(); }};
+            return {terminal,url,async stop() { const {identity,pid} = t.server(); terminal.interrupt(); await until(() => !alive(identity?.pid ?? pid),"the server ends"); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
@@ -163,11 +174,11 @@ export async function task(id, title, run, options = {}) {
         },
         problems: [],
         picture: (page, name) => picture(page,name),
-        /** A new-session dialog, filled in with the mouse. `tool`: claude, codex, agy or shell. Runs on this computer. */
-        async session(page, project, tool, environment = "local") {
+        /** A new-session dialog, filled in with the mouse. `tool`: claude, codex, agy or shell. Runs on this computer. `folder`: another work copy than the first. */
+        async session(page, project, tool, environment = "local", folder = undefined) {
             const {newSession} = require("../real-tests/page-moves.cjs"), {choose} = supportOf();
             await newSession(page,project);
-            await choose(page,{runtime:tool,environment});
+            await choose(page,{runtime:tool,environment,...(folder ? {checkout:{label:folder}} : {})});
             await page.locator("dialog[open] button[type=submit]").click();
             await page.locator("dialog[open]").waitFor({state:"detached"});
         },
@@ -184,8 +195,8 @@ export async function task(id, title, run, options = {}) {
             writeFileSync(join(home,".codex/config.toml"),text + folders.map(f => `[projects.${JSON.stringify(f)}]\ntrust_level = "trusted"\n`).join(""));
         },
         /** The power goes off: everything of CCC ends at once, in no order. */
-        async crash() { for (const {pid} of running(home,prefix)) kill(pid); for (const terminal of [...terminals]) terminal.close(); await until(() => !running(home).length,"everything ended"); },
-        running:() => running(home,prefix),
+        async crash() { for (const {pid} of ownedBy(home,prefix)) kill(pid); for (const terminal of [...terminals]) terminal.close(); await until(() => !ownedBy(home,prefix).length,"everything ended"); },
+        running:() => ownedBy(home,prefix),
     };
     try {
         await run(t);

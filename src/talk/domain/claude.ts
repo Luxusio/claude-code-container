@@ -35,6 +35,8 @@ export function claudeLine(value: unknown): Told[] {
     }
     if (line.type === "system") return line.subtype === "compact_boundary" ? [{id,at,kind:"note",what:"summary"}] : [];
     const parts = typeof message.content === "string" ? [{type:"text",text:message.content}] : list(message.content);
+    // Claude ends a turn that broke off with this when the conversation goes on. No model said it, and Claude does not show it either.
+    if (line.type === "assistant" && message.model === "<synthetic>" && parts.length === 1 && word(parts[0].text).trim() === "No response requested.") return [];
     if (line.type === "assistant") return parts.flatMap((part,i): Told[] => {
         if (part.type === "text") return word(part.text).trim() ? [{id:id + ":" + i,at,kind:"answer",text:cut(word(part.text),longest.text)}] : [];
         if ((part.type === "tool_use" || part.type === "server_tool_use") && word(part.id)) return [{id:word(part.id),at,kind:"step",tool:word(part.name),about:about(record(part.input)),state:part.type === "tool_use" ? "running" : "done"}];
