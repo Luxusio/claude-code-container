@@ -83,3 +83,13 @@ it("ends a session although another window has taken the input meanwhile", async
     expect(asked.filter(([name]) => name === "sessionStop")).toHaveLength(1);
     view.dispose();
 });
+
+it("does not take a session that the list knows as ended for a lost one, also when nothing keeps its output any more", async () => {
+    const over = vi.fn(), view = openTerminal({project:"p",id:"s"},{request:refuse("owner-absent") as never,image:vi.fn(),client:"c",ended:over},true);
+    Object.assign(view.root,{clientHeight:100,clientWidth:100});
+    view.known("exited");
+    view.setVisible(true);
+    await vi.waitFor(() => expect(over).toHaveBeenCalledOnce());
+    expect(view.status()).toMatchObject({state:"exited",note:{kind:"info"}});
+    view.dispose();
+});

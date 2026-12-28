@@ -2,7 +2,8 @@ import { pagesArriveOrSkip } from "./helpers/loopback.js";
 import { systemFolders } from "./helpers/programs.js";
 import { createDecipheriv, createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { request, type IncomingMessage, type ServerResponse } from "node:http";
+import { once } from "node:events";
+import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { brotliCompressSync, gzipSync } from "node:zlib";
@@ -141,7 +142,7 @@ it("keeps serving its own page after an update replaced the files", async () => 
     expect(() => builtAssets(join(home,"assets"))).toThrow();
 });
 
-const stopped = async (page: {server: import("node:http").Server}) => { await new Promise(done => { page.server.close(done); page.server.closeAllConnections(); }); await new Promise(done => setTimeout(done,50)); };
+const stopped = async (page: {close(): Promise<void>}) => { await page.close(); await new Promise(done => setTimeout(done,50)); };
 const ready = async (options: Parameters<typeof startPage>[0] = {}) => { const page = await startPage({assets:assets(),...options}); page.serve({api:async () => ({status:200,body:{}})}); return page; };
 
 it("gives every server a new private path, and only a page with the key learns it, for its own port and question", async () => {
@@ -184,7 +185,21 @@ it("uses another port while the usual one is taken, and returns to it", async ()
     await stopped(again); await stopped(usual);
     const back = await ready({address:again.address});
     expect(back.port).toBe(usual.port);
+    // Pages that were opened meanwhile look for it where they came from, and are pages like all others.
+    const origin = other.origin, page = await fetch(origin + new URL(back.url).pathname);
+    expect([page.status,back.address.ports]).toEqual([200,[usual.port,other.port]]);
+    const api = (from: string) => fetch(origin + new URL(back.url).pathname + "/api",{method:"POST",headers:{Origin:from,"Content-Type":"application/json"},body:"{}"});
+    expect([(await api(origin)).status,(await api(back.origin)).status]).toEqual([200,403]);
+    expect((await fetch(back.views.address({}))).headers.get("content-security-policy")).toContain("frame-ancestors " + back.origin + " " + origin);
     await stopped(back);
+    await expect(fetch(origin)).rejects.toThrow();
+    // Somebody else has that one now. It stays known.
+    const taken = createServer().listen(other.port,"127.0.0.1");
+    await once(taken,"listening");
+    const alone = await ready({address:back.address});
+    expect([alone.port,alone.address.ports]).toEqual([usual.port,back.address.ports]);
+    await stopped(alone);
+    taken.close();
     // Only a private file is believed.
     mkdirSync(join(home,".ccc/server/state"),{recursive:true,mode:0o700});
     saveAddress(back.address);
