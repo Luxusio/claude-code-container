@@ -10,6 +10,7 @@ import { createSaid, type SavedSaid } from "../agent/application/said.js";
 import { transcript } from "../talk/adapters/transcript.js";
 import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
+import { talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, withFiles } from "../talk/domain/files.js";
 import { parts, pending, summary } from "../../web/talk/model.js";
@@ -34,6 +35,9 @@ describe("a line of a conversation file", () => {
         expect(claude("assistant",[{type:"hologram"},{type:"text",text:"네"}])).toMatchObject([{unknown:true},{kind:"answer"}]);
         for (const odd of [null,1,"x",{},{type:"new-kind",uuid:"a",timestamp:at}]) expect(claudeLine(odd)).toEqual([]);
     });
+    it("of Claude that a plugin said has only the words of the plugin", () => {
+        expect(claudeLine({type:"user",uuid:"p",timestamp:at,message:{content:"The ccc-link plugin sent a message:\nGo on.\n\nThis is how Claude Code surfaces it."},pluginPrompt:{name:"ccc-link",text:"Go on."}})).toMatchObject([{kind:"user",text:"Go on."}]);
+    });
     it("of a project of Claude is the message in its envelope, and none if the user wrote nothing there", () => {
         const said = (content: string) => claudeLine({type:"user",uuid:"u",timestamp:"2026-01-01T00:00:00Z",message:{role:"user",content}}).map(t => "text" in t ? t.text : t);
         expect(said('<wake reason="mention">\n<message from="human" id="1">earlier</message>\n<message trigger="true" from="human" id="2">a &lt; b &amp; c</message>\n</wake>')).toEqual(["a < b & c"]);
@@ -51,6 +55,21 @@ describe("a line of a conversation file", () => {
         expect(line({type:"function_call",call_id:"c",name:"shell",arguments:'{"command":["bash","-lc","npm test"]}'})).toMatchObject([{kind:"step",id:"c",about:"npm test"}]);
         expect(line({type:"custom_tool_call",call_id:"d",name:"apply_patch",input:"*** Begin Patch\n*** Update File: a.ts\n"})).toMatchObject([{about:"a.ts"}]);
         expect(line({type:"function_call_output",call_id:"c",output:"ok"})).toEqual([{ends:"c",failed:false}]);
+    });
+    it("of a script of Codex says what the script did, and not that there was one", () => {
+        const all = talk(), take = (payload: object, type = "response_item") => { for (const told of codexLine({timestamp:at,type,payload},7)) all.take(told); };
+        const did = (item: object) => { take({type:"item_completed",item:{status:"completed",...item}},"event_msg"); }, script = (id: string) => { take({type:"custom_tool_call",call_id:id,name:"exec",input:"text(await tools.x())"}); };
+        const over = (id: string, how: string) => { take({type:"custom_tool_call_output",call_id:id,output:[{type:"input_text",text:"Script " + how + "\nWall time 1 seconds"}]}); };
+        script("a");
+        expect(all.read().entries).toMatchObject([{tool:"exec",about:"",state:"running"}]);
+        did({type:"McpToolCall",id:"exec-1",server:"ccc_agent",tool:"thread_start",arguments:{title:"할인율 적용",task:"x"}});
+        did({type:"CommandExecution",id:"exec-2",command:["pwsh.exe","-Command","git status"],status:"failed"});
+        did({type:"FileChange",id:"exec-3",changes:{"C:\\shop\\cart.js":{type:"update"}}});
+        // Outside of a script Codex writes the same a second time.
+        did({type:"McpToolCall",id:"call_9",server:"ccc_agent",tool:"thread_list"});
+        over("a","completed");
+        script("b"); over("b","failed");
+        expect(all.read().entries.map(e => e.kind === "step" && [e.tool,e.about,e.state])).toEqual([["mcp__ccc_agent__thread_start","할인율 적용","done"],["exec_command","git status","failed"],["apply_patch","cart.js","done"],["exec","","failed"]]);
     });
 });
 

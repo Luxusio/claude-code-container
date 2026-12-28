@@ -61,7 +61,9 @@ const unasked = ["task_list","task_add","task_update","automation_guide","automa
     // They hand out work and write down decisions, inside CCC only. Each thread asks for its own permissions.
     "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add",
     // It gives the user a copy of a file of the session's own folders. Nothing leaves this computer.
-    "file_show"];
+    "file_show",
+    // They read the session's own messages, say what became of one, and tell the user something. A question would stop a session that was woken for a message.
+    "read_agent_inbox","report_agent_message","notify_operator"];
 /** Claude writes a path of Windows in its rules as `//c/folder`. */
 const rulePath = (path: string) => path.replace(/^([A-Za-z]):(?=\\)/,(_,drive: string) => "/" + drive.toLowerCase()).replaceAll(sep,"/");
 /** `asks`: somebody can answer. A job without a terminal would wait for ever instead of being refused. */

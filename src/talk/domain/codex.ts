@@ -10,15 +10,30 @@ function about(input: string) {
 /** What Codex keeps for itself or says a second time. */
 const quiet = new Set(["reasoning","agent_message","configuration_update","additional_tools","ghost_snapshot","compaction","context_compaction","tool_search_output"]);
 const calls = new Set(["function_call","custom_tool_call","local_shell_call","web_search_call","tool_search_call","image_generation_call"]);
+/** Codex calls its tools from a script, which stands in the file as one call of `exec`. What the script did follows as items with IDs like this. */
+const byScript = /^exec-/;
+function done(item: Record<string,unknown>, at: number): Told[] {
+    const id = word(item.id), state = /^(failed|declined)$/.test(word(item.status)) ? "failed" : "done", step = (tool: string, on: unknown): Told[] => [{id,at,kind:"step",tool,about:about(JSON.stringify(on)),state}];
+    if (!byScript.test(id)) return [];
+    if (item.type === "CommandExecution") return step("exec_command",{command:item.command});
+    if (item.type === "FileChange") return step("apply_patch",{path:Object.keys(record(item.changes)).map(path => path.split(/[\\/]/).at(-1)).join(", ")});
+    if (item.type === "ImageView") return step("view_image",{path:item.path});
+    if (item.type === "McpToolCall") return step("mcp__" + word(item.server) + "__" + word(item.tool),item.arguments ?? {});
+    return word(item.tool) ? step(word(item.tool),item.arguments ?? {}) : [];
+}
 /** One line of a conversation file of Codex. `number`: its place in the file, because these lines have no ID of their own. */
 export function codexLine(value: unknown, number: number): Told[] {
     const line = record(value), item = record(line.payload), at = Date.parse(word(line.timestamp)), id = "line:" + number;
     if (!Number.isFinite(at)) return line.type === "response_item" ? [unknown] : [];
     if (line.type === "compacted") return [{id,at,kind:"note",what:"summary"}];
-    if (line.type === "event_msg") return item.type === "turn_aborted" ? [{id,at,kind:"note",what:"stopped"}] : [];
+    if (line.type === "event_msg") return item.type === "turn_aborted" ? [{id,at,kind:"note",what:"stopped"}] : item.type === "item_completed" ? done(record(item.item),at) : [];
     if (line.type !== "response_item") return [];
+    if (item.type === "custom_tool_call" && item.name === "exec") return [{id:word(item.call_id),at,kind:"step",tool:"exec",about:"",state:"running"}];
     if (item.type === "function_call" || item.type === "custom_tool_call")
         return [{id:word(item.call_id),at,kind:"step",tool:word(item.name),about:about(word(item.arguments) || word(item.input)),state:"running"}];
+    // What the script did stands in the list by itself. A script that failed may have done nothing else.
+    const script = item.type === "custom_tool_call_output" ? /^Script (completed|running|failed)/.exec(word(list(item.output)[0]?.text))?.[1] : undefined;
+    if (script) return [{ends:word(item.call_id),failed:script === "failed",...(script === "failed" ? {} : {gone:true as const})}];
     if (item.type === "function_call_output" || item.type === "custom_tool_call_output") return [{ends:word(item.call_id),failed:record(item.output).success === false}];
     if (calls.has(word(item.type))) return [{id:word(item.call_id) || id,at,kind:"step",tool:word(item.type).replace(/_call$/,""),about:about(JSON.stringify(item.action ?? {})),state:"done"}];
     if (item.type !== "message") return quiet.has(word(item.type)) ? [] : [unknown];
