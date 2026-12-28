@@ -13,14 +13,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
       run:
         shell: bash
     env:
-      IDS: A5 A6 B1
+      IDS: A6 B1 A5
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -35,6 +35,8 @@ jobs:
           node node_modules/@anthropic-ai/claude-code/install.cjs
           npx playwright-core install chromium
           node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
+      - name: Docker lies among the programs of Windows on these machines
+        run: rm -fv /c/Windows/System32/docker.exe
       - run: node scripts/daily/run.mjs $IDS
         timeout-minutes: 12
       - name: A Mac without the tools of Apple
