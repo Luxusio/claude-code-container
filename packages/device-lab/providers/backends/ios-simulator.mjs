@@ -1,3 +1,4 @@
+import { wdaLocalPort } from "@ccc/device-lab/device-lab/domain/broker-appium.js";
 import { IOS_APPIUM_SESSION_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { performIosControl, createIosSimulatorNative } from "../adapters/ios-control-transfer.mjs";
@@ -247,7 +248,7 @@ export async function performIosAppiumEffect(effect) {
         : effect.kind === "active-app" ? `${sessionUrl}/execute/sync` : sessionUrl;
     const options = effect.kind === "create-session" ? { method: "POST", body: JSON.stringify({ capabilities: { alwaysMatch: {
         platformName: "iOS", "appium:automationName": "XCUITest", "appium:deviceName": effect.deviceName,
-        "appium:udid": effect.target, ...(effect.physical ? { "appium:realDevice": true } : {}),
+        "appium:udid": effect.target, "appium:wdaLocalPort": wdaLocalPort(effect.serverUrl) ?? undefined, ...(effect.physical ? { "appium:realDevice": true } : {}),
     } } }), timeoutMs: IOS_APPIUM_SESSION_TIMEOUT_MS } : effect.kind === "active-app" ? { method: "POST", body: JSON.stringify({ script: "mobile: activeAppInfo", args: [] }), timeoutMs: effect.timeoutMs }
         : { method: effect.kind === "delete-session" ? "DELETE" : "GET", ...("timeoutMs" in effect ? { timeoutMs: effect.timeoutMs } : {}) };
     const response = await fetchIosAppiumJson(url, options);

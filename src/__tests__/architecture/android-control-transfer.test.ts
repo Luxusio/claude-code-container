@@ -13,6 +13,7 @@ function fixture() {
     const ports = {
         target: vi.fn((_id: unknown): TargetObservation<Target> => ({ kind: "ready", target })),
         tap: vi.fn((_target: Target, _point: Point) => good()),
+        doubleTap: vi.fn((_target: Target, _point: Point) => good()),
         swipe: vi.fn((_target: Target, _swipe: Swipe) => good()),
         typeText: vi.fn((_target: Target, _text: unknown) => good()),
         key: vi.fn((_target: Target, _key: unknown) => good()),
@@ -39,24 +40,19 @@ describe("Android control and transfer policy", () => {
         if (result?.kind === "completed") expect(result.evidence).toBe(evidence);
     });
 
-    it.each(["first", "second"] as const)("stops double tap at the %s semantic failure", failedTap => {
-        const { ports, app, evidence } = fixture();
-        const failedEvidence = Object.freeze({ status: 0, stdout: "success-looking receipt" });
-        let taps = 0;
-        ports.tap.mockImplementation(() => {
-            taps += 1;
-            if (taps > (failedTap === "first" ? 1 : 2)) throw new Error("failed tap must stop dependent effects");
-            return taps === (failedTap === "first" ? 1 : 2)
-                ? { ok: false, evidence: failedEvidence } : { ok: true, evidence };
-        });
-        expect(app.request("mobile_double_tap", { x: 1, y: 2 })).toEqual({ kind: "command-failure", evidence: failedEvidence });
-        expect(taps).toBe(failedTap === "first" ? 1 : 2);
+    it("asks for a double tap in one step, and passes its failure on", () => {
+        const { ports, target, app } = fixture(), refusal = Object.freeze({ status: 0, stdout: "success-looking receipt" });
+        expect(app.request("mobile_double_tap", { x: 3, y: 4 })).toMatchObject({ kind: "completed", completion: { kind: "double-tapped", point: { x: 3, y: 4 } } });
+        ports.doubleTap.mockReturnValue({ ok: false, evidence: refusal });
+        expect(app.request("mobile_double_tap", { x: 1, y: 2 })).toEqual({ kind: "command-failure", evidence: refusal });
+        expect(ports.doubleTap.mock.calls).toEqual([[target, { x: 3, y: 4 }], [target, { x: 1, y: 2 }]]);
+        expect(ports.tap).not.toHaveBeenCalled();
     });
 
-    it("completes both taps without materializing native output in the application", () => {
+    it("says that adb cannot type other letters instead of typing nothing", () => {
         const { ports, app } = fixture();
-        expect(app.request("mobile_double_tap", { x: 3, y: 4 })).toMatchObject({ kind: "completed", completion: { kind: "double-tapped", point: { x: 3, y: 4 } } });
-        expect(ports.tap).toHaveBeenCalledTimes(2);
+        expect(app.request("mobile_type_text", { text: "안녕" })).toEqual({ kind: "text", message: expect.stringContaining("ASCII") });
+        expect(ports.typeText).not.toHaveBeenCalled();
     });
 
     it("refuses rotation after disabling auto rotation fails", () => {

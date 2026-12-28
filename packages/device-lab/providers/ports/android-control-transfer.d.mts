@@ -19,6 +19,8 @@ export type AndroidControlObservation = { ok: boolean; evidence: unknown };
 export interface AndroidControlTransferPorts<Target, InputStage, OutputStage> {
     target(deviceId: unknown): TargetObservation<Target>;
     tap(target: Target, point: Point): AndroidControlObservation;
+    /** Both taps in one command. A command of its own for the second one starts too late to count as a double tap. */
+    doubleTap(target: Target, point: Point): AndroidControlObservation;
     swipe(target: Target, swipe: Swipe): AndroidControlObservation;
     typeText(target: Target, text: unknown): AndroidControlObservation;
     key(target: Target, key: unknown): AndroidControlObservation;

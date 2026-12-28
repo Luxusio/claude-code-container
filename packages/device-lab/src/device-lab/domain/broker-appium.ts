@@ -300,7 +300,17 @@ export function appiumProviderName(backend: string) {
     return backend.startsWith("android") ? "appium-uiautomator2" : "appium-xcuitest";
 }
 
-export function appiumCapabilities(backend: string, device: unknown) {
+/**
+ * WebDriverAgent of each iOS device listens on a port of this computer, always 8100 unless it is told another one. Every Appium server
+ * has its own port, so one derived from it is free of the others.
+ */
+export function wdaLocalPort(serverUrl: string): number | null {
+    const port = Number(/:(\d{1,5})\/?$/.exec(serverUrl)?.[1]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return (port >= 20000 && port < 30000) || port > 55535 ? port - 10000 : port + 10000;
+}
+
+export function appiumCapabilities(backend: string, device: unknown, serverUrl: string) {
     if (!device || typeof device !== "object") return {};
     const record = device as Record<string, unknown>;
     if (backend.startsWith("android")) {
@@ -321,6 +331,7 @@ export function appiumCapabilities(backend: string, device: unknown) {
         "appium:automationName": "XCUITest",
         "appium:deviceName": field(device, "simulatorName") || field(device, "name") || field(device, "id") || backend,
         ...(typeof record.udid === "string" && record.udid ? { "appium:udid": record.udid } : {}),
+        "appium:wdaLocalPort": wdaLocalPort(serverUrl) ?? undefined,
         ...(backend === "ios-device" ? { "appium:realDevice": true } : {}),
     };
 }

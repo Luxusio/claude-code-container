@@ -1,3 +1,4 @@
+import { sourceShowsText } from "@ccc/device-lab/device-lab/domain/ui-source.js";
 /** Wait-only composition also serves the existing raw native wait exports.
  * @template Target @param {import('../ports/android-device-access.mjs').AndroidAccessWaitPorts<Target>} ports */
 export function createAndroidAccessWait(ports) {
@@ -24,7 +25,7 @@ export function createAndroidAccessWait(ports) {
                 else {
                     const source = read.value;
                     last = {found:false,source,timeoutMs:wait.timeoutMs};
-                    if (source.includes(String(text))) return {found:true,source,remotePath};
+                    if (sourceShowsText(source, String(text))) return {found:true,source,remotePath};
                 }
             }
             await wait.pause();

@@ -1,0 +1,9 @@
+{
+  "packages/device-lab/providers/backends/linux-vm.mjs": {
+    "command -v": 1
+  },
+  "src/device-lab-cleanup.ts": {
+    "command -v": 1,
+    "where": 1
+  }
+}

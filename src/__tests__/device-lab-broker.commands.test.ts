@@ -10434,7 +10434,9 @@ esac
         expect(secondPath).not.toBe(firstPath);
         expect(firstPath).toMatch(/[a-f0-9]{16}-[a-f0-9]{32}\.vbs$/);
         expect(lstatSync(firstPath)).toEqual(expect.objectContaining({ nlink: 1 }));
-        expect(readFileSync(firstPath, "utf8")).toBe(windowsHiddenVbsLauncherScript(command.executable, command.args));
+        // With the mark, wscript does not read the file in the code page of the computer.
+        expect(readFileSync(firstPath).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xfe]));
+        expect(readFileSync(firstPath, "utf16le").slice(1)).toBe(windowsHiddenVbsLauncherScript(command.executable, command.args));
         expect(() => windowsHiddenVbsLauncherInvocation({ ...command, provider: "../outside" })).toThrow("windows-provider-launcher-provider-invalid");
     });
 

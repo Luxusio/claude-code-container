@@ -3,6 +3,7 @@ import { waitForExpectedRuntimeExitSync, waitForExpectedRuntimeExitAsync } from 
 import { recordedFileAnswer, recordedFileQuestion, type RecordedFile } from "../providers/domain/recorded-file.mjs";
 import { isUnfinishedMp4 } from "./device-lab/adapters/unfinished-mp4.js";
 import { batchInvocation, quoteBatchArgument } from "./windows-batch.js";
+import { androidSdkFolders, deviceProgram, isProgramFile, programFile } from "./program-search.js";
 import { readBrokerOwnerSecret } from "@ccc/device-lab/providers/state/broker-owner-secret.mjs";
 import {planBrokerAndroidCreate, planBrokerAndroidExisting} from "./device-lab/application/lifecycle/android-emulator-lifecycle.js";
 import {planBrokerIosCreateCommand as semanticIosCreate, planBrokerIosExistingCommand as semanticIosExisting} from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
@@ -43,6 +44,8 @@ import { isSnapshotTool, snapshotInvocationLimits, type SnapshotAllowance } from
 import { createBrokerRecordingApplication } from "./device-lab/application/broker-recording.js";
 type BrokerAppiumVerification = {ok: true; serverUrl: string; port?: number; [field: string]: unknown} | {ok: false; error: string; [field: string]: unknown};
 import { createBrokerAppiumApplication } from "./device-lab/application/broker-appium.js";
+import { parseXctraceDevices } from "./device-lab/domain/xctrace-devices.js";
+import { windowsScriptBytes } from "./windows-script.js";
 import { validateAppiumParams, appiumParamError, brokerOwnedAppiumEndpoint, brokerOwnedAppiumPort, brokerOwnedAppiumRuntime, endableAppiumRuntime, isAppiumAssociation } from "./device-lab/domain/broker-appium.js";
 import { createBrokerOwnerApplication } from "./device-lab/application/broker-owner.js";
 import type { BrokerOwnerRegistration as DeviceBrokerOwnerRegistration } from "./device-lab/domain/broker-owner.js";
@@ -71,11 +74,11 @@ import { createAndroidPreviewPortAllocation, createLifecyclePreview } from "./de
 import { hyperVPreviewConflicts } from "./device-lab/domain/broker-observation-command-plan.js";
 import { desktopGuestCommand, desktopRemoteReadCommand, desktopRemoteReadOutputLimit, observeDesktopExecution, observeDesktopDirect, observeDesktopDirectFailure, desktopReceiptPresentation } from "./device-lab/broker/hyper-v/desktop-native.js";
 import { spawn, spawnSync } from "child_process";
-import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
+import { closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { createServer as createTcpServer } from "net";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
-import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import { createBrokerStartup, createHostBrokerLogFile } from "./device-lab/broker/launch/index.js";
 import { isDeepStrictEqual } from "util";
@@ -188,6 +191,8 @@ export const DEVICE_BROKER_DEFAULT_PORT = 17373;
 export const DEVICE_BROKER_SIDE_PORTS: readonly number[] = [17375, 17376, 17377, 17378, 17379, 17380, 17381, 17382];
 /** Folder with the session locks. A broker at a side port ends itself once none of them is held. */
 export const DEVICE_BROKER_SESSIONS_VARIABLE = "CCC_DEVICE_BROKER_SESSIONS";
+/** The project that a broker was started for. The broker outlives its session, and Windows neither deletes nor renames a folder that a program works in. */
+const DEVICE_BROKER_PROJECT_VARIABLE = "CCC_DEVICE_BROKER_PROJECT";
 export const DEVICE_BROKER_NAME = "ccc-device-broker";
 export const DEVICE_BROKER_RPC_BODY_LIMIT = 64 * 1024;
 export const DEVICE_BROKER_REQUEST_BODY_TIMEOUT_MS = 5000;
@@ -2595,10 +2600,10 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions, again 
         logPath = log.path;
         logFd = log.descriptor;
         const child = spawnImpl(command, args, {
-            cwd: normalized.cwd,
+            cwd: brokerRoot(),
             detached: true,
             stdio: ["ignore", logFd, logFd],
-            env,
+            env: { ...env, [DEVICE_BROKER_PROJECT_VARIABLE]: normalized.cwd },
             windowsHide: true,
         });
         discardUnspawned = undefined;
@@ -3078,7 +3083,7 @@ function brokerAppiumRuntimeEntry() {
 function providerExecutable(name: string, normalized: NormalizedBrokerOptions): string | null {
     const injected = normalized.providerPaths[name];
     if (injected) return injected;
-    if (["adb", "emulator", "avdmanager"].includes(name)) return findAndroidTool(name, normalized);
+    if (["adb", "emulator", "avdmanager"].includes(name)) return deviceProgram(name);
     if (normalized.platform === "darwin" && DEVICE_BROKER_MACOS_PROVIDERS.has(name)) return findMacosProvider(name);
     if (name === "appium") {
         const runtimeExecutable = brokerAppiumRuntimeExecutable(normalized);
@@ -3513,10 +3518,10 @@ const observeFocusedInventory = createFocusedInventory<unknown, NormalizedBroker
     inventory: ownerId => ownerInventory(ownerId),
     androidHost: normalized => androidHostDeviceInventory(normalized),
     androidChoices: normalized => androidCreationChoices({
-        avdmanager: findAndroidTool("avdmanager", normalized),
-        emulator: findAndroidTool("emulator", normalized),
-        adb: findAndroidTool("adb", normalized),
-    }, androidSdkCandidates(), (executable: string, args: string[], options: { timeout: number; maxBuffer: number }) => normalized.commandRunner({
+        avdmanager: providerExecutable("avdmanager", normalized),
+        emulator: providerExecutable("emulator", normalized),
+        adb: providerExecutable("adb", normalized),
+    }, androidSdkFolders(), (executable: string, args: string[], options: { timeout: number; maxBuffer: number }) => normalized.commandRunner({
         mode: "exec", provider: "avdmanager", executable, args,
     }, { timeoutMs: options.timeout, outputLimit: options.maxBuffer })),
     backend: entry => backendForStateKey(entry.stateKey),
@@ -5267,38 +5272,6 @@ function androidHostDeviceInventory(normalized: NormalizedBrokerOptions) {
 
 
 
-function parseXctraceDevices(text: string) {
-    return String(text || "")
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => line && !line.endsWith(":") && !line.includes("Simulator"))
-        .map((line) => {
-            const matches = [...line.matchAll(/\(([^()]*)\)/g)].map((match) => match[1]);
-            const udid = matches.find((value) => /^[A-Fa-f0-9-]{8,}$/.test(value));
-            if (!udid) return null;
-            const version = matches.find((value) => value !== udid && /\d/.test(value)) || null;
-            const name = line.split(" (")[0].trim();
-            if (!/\b(iPhone|iPad|iPod)\b/i.test(name)) return null;
-            const markers = matches.filter((value) => value !== udid && value !== version);
-            const connection = markers.some((value) => /^(network|wifi|wi-fi)$/i.test(value.trim())) ? "wifi" : "usb";
-            const availability = markers.some((value) => /^(unavailable|not available|disconnected)$/i.test(value.trim())) ? "unavailable" : "available";
-            return { name, udid, version, connection, availability, raw: line };
-        })
-        .filter(Boolean) as Array<{ name: string; udid: string; version: string | null; connection: string; availability: string; raw: string }>;
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
 function claimOrReattachPhysicalOwnerDevice(
     ownerId: string,
     stateKey: string,
@@ -5628,7 +5601,7 @@ function ensureBrokerLauncherDirectory(directory: string): void {
 
 function createExclusiveBrokerLauncher(directory: string, prefix: string, extension: string, content: string): string {
     ensureBrokerLauncherDirectory(directory);
-    const bytes = Buffer.from(content, "utf8");
+    const bytes = extension === "vbs" ? windowsScriptBytes(content) : Buffer.from(content, "utf8");
     const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
     for (let attempt = 0; attempt < 8; attempt += 1) {
         const path = join(directory, `${prefix}-${randomBytes(16).toString("hex")}.${extension}`);
@@ -7735,106 +7708,14 @@ function truncateOutput(value: unknown, limit: number) {
     return text.length > limit ? text.slice(0, limit) : text;
 }
 
-function executableExtensions(executable: string): string[] {
-    return process.platform === "win32" && !/\.[^\\/]+$/.test(executable)
-        ? (process.env.PATHEXT || ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean)
-        : [""];
-}
-
 function resolveExecutablePath(executable: string): string | null {
-    if (executable.includes("/") || executable.includes("\\")) {
-        try {
-            accessSync(executable, fsConstants.X_OK);
-            return executable;
-        } catch {
-            return null;
-        }
-    }
-    for (const pathEntry of (process.env.PATH || "").split(delimiter).filter(Boolean)) {
-        for (const extension of executableExtensions(executable)) {
-            try {
-                const candidate = join(pathEntry, `${executable}${extension}`);
-                accessSync(candidate, fsConstants.X_OK);
-                return candidate;
-            } catch {
-                // Continue PATH lookup without invoking a shell.
-            }
-        }
-    }
-    return null;
-}
-
-function androidExecutableNames(name: string): string[] {
-    if (/\.(exe|bat|cmd)$/i.test(name)) return [name];
-    return process.platform === "win32" ? [name, `${name}.exe`, `${name}.bat`, `${name}.cmd`] : [name];
-}
-
-function androidToolSubdirs(sdk: string, name: string): string[] {
-    if (name === "emulator") return [join(sdk, "emulator")];
-    if (name === "avdmanager") {
-        const subdirs = [join(sdk, "cmdline-tools", "latest", "bin"), join(sdk, "cmdline-tools", "bin"), join(sdk, "tools", "bin")];
-        const cmdlineTools = join(sdk, "cmdline-tools");
-        try {
-            for (const entry of readdirSync(cmdlineTools, { withFileTypes: true })) {
-                if (entry.isDirectory()) subdirs.push(join(cmdlineTools, entry.name, "bin"));
-            }
-        } catch {
-            // Ignore absent SDK command-line tools directory.
-        }
-        return [...new Set(subdirs)];
-    }
-    return [join(sdk, "platform-tools")];
-}
-
-function androidSdkCandidates(): string[] {
-    const candidates = [
-        process.env.ANDROID_HOME,
-        process.env.ANDROID_SDK_ROOT,
-        process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Android", "Sdk") : null,
-        process.env.APPDATA ? join(process.env.APPDATA, "Android", "Sdk") : null,
-        join(homedir(), "AppData", "Local", "Android", "Sdk"),
-        join(homedir(), "Android", "Sdk"),
-        join(homedir(), "Library", "Android", "sdk"),
-        "/opt/android-sdk",
-        "/usr/local/android-sdk",
-    ];
-    return [...new Set(candidates.filter((candidate): candidate is string => Boolean(candidate)))];
+    if (/[\\/]/.test(executable)) return isProgramFile(executable) ? executable : null;
+    return programFile(executable);
 }
 
 function findMacosProvider(name: string): string | null {
-    const fromPath = resolveExecutablePath(name);
-    if (fromPath) return fromPath;
-    for (const base of DEVICE_BROKER_MACOS_PROVIDER_PATHS) {
-        const candidate = join(base, name);
-        try {
-            accessSync(candidate, fsConstants.X_OK);
-            return candidate;
-        } catch {
-            // Continue Homebrew/system fallback lookup for launchd's minimal PATH.
-        }
-    }
-    return null;
-}
-
-function findAndroidTool(name: string, normalized: NormalizedBrokerOptions): string | null {
-    const injected = normalized.providerPaths[name];
-    if (injected) return injected;
-    const fromPath = resolveExecutablePath(name);
-    if (fromPath) return fromPath;
-    for (const sdk of androidSdkCandidates()) {
-        for (const subdir of androidToolSubdirs(sdk, name)) {
-            for (const executable of androidExecutableNames(name)) {
-                const candidate = join(subdir, executable);
-                try {
-                    accessSync(candidate, fsConstants.X_OK);
-                    return candidate;
-                } catch {
-                    // Continue SDK lookup.
-                }
-            }
-        }
-    }
-    return null;
+    // launchd gives a short PATH, without the folder of Homebrew.
+    return resolveExecutablePath(name) ?? DEVICE_BROKER_MACOS_PROVIDER_PATHS.map(base => join(base, name)).find(isProgramFile) ?? null;
 }
 
 function executableExists(executable: string) {
@@ -11815,7 +11696,7 @@ export function formatDeviceBrokerService(result: ReturnType<typeof deviceBroker
 
 export function startDeviceBrokerServe(
     args: string[],
-    cwd = process.cwd(),
+    startedIn = process.cwd(),
     profileOrFactory: string | typeof createDeviceBrokerServer | undefined = undefined,
     serverFactory: typeof createDeviceBrokerServer = createDeviceBrokerServer,
 ): number {
@@ -11824,6 +11705,8 @@ export function startDeviceBrokerServe(
     const { host, port } = parseBrokerServeArgs(args);
     const sessions = process.env[DEVICE_BROKER_SESSIONS_VARIABLE];
     delete process.env[DEVICE_BROKER_SESSIONS_VARIABLE];
+    const cwd = process.env[DEVICE_BROKER_PROJECT_VARIABLE] || startedIn;
+    delete process.env[DEVICE_BROKER_PROJECT_VARIABLE];
     const startedAt = new Date().toISOString();
     const ownerId = deviceBrokerOwnerId(cwd, profile);
     const cliPath = process.argv[1] || fileURLToPath(new URL("./broker-entry.js", import.meta.url));
