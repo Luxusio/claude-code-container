@@ -48,7 +48,7 @@ await task("B11","진짜 클립보드의 글" + (where === "app" ? " (앱)" : ""
             // Claude Code marks what was pasted.
             const read = got.text.replace(/<\/?pasted_content id="\w+">\n?/g,"").trim();
             if (read !== wanted) {
-                const i = [...wanted].findIndex((c,i) => c !== [...read][i]);
+                const letters = [...read], i = [...wanted].findIndex((c,i) => c !== letters[i]);
                 console.log(`   wanted ${wanted.length}, got ${read.length} characters, different from ${i}: ` + JSON.stringify(read.slice(Math.max(0,i - 20),i + 200)).replace(/[^ -~가-힣]/g,c => `<${c.codePointAt(0).toString(16)}>`));
                 // Claude Code 2.1.358 and Codex 0.180.0 break a character where one of their reads ends, about once in 100,000 characters.
                 const parts = read.split(/\ufffd+/);

@@ -31,5 +31,15 @@ await task("B12","진짜 클립보드의 그림과 파일" + (where === "app" ? 
         await one("a copied picture file","files",[first],["321x123"]);
         await one("two picture files","files",[first,second],["222x111","321x123"]);
         await one("a large picture","files",[large],["1500x1000"]);
+        // Words and Enter while the second picture is still on its way. An Enter among other keys is a new line for Codex.
+        if (view === "terminal") await t.also(`${tool}, ${view}: two pictures, words and Enter at once`,async () => {
+            await page.evaluate(all => {
+                const data = new DataTransfer();
+                for (const [i,one] of all.entries()) data.items.add(new File([Uint8Array.from(atob(one),c => c.charCodeAt(0))],i + ".png",{type:"image/png"}));
+                document.activeElement.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));
+            },[png(321,123),png(222,111)].map(p => p.toString("base64")));
+            await at.type("이 그림 봐 줘");
+            assert.deepEqual((await at.send()).pictures.sort(),["222x111","321x123"]);
+        });
     }
 });

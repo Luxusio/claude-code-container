@@ -126,7 +126,7 @@ export async function place(t, page, project, tool, view) {
         /** Pictures below the field, or in the line of the program. */
         async shown(count, timeout = 10000) {
             if (view === "talk") return until(async () => await page.locator(".talk-files .talk-file img").count() === count && !await page.locator(".talk-files").getByText("전달하는 중").count(),count + " small pictures",timeout);
-            return until(async () => ((await t.screen(page)).split(/^[^\n]*답: /m).at(-1).match(/\[Image[^\]]*\]/g) ?? []).length >= count,count + " pictures in the line",timeout);
+            return until(async () => ((await t.screen(page)).split(/답: [^\n]*/).at(-1).match(/\[Image[^\]]*\]/g) ?? []).length >= count,count + " pictures in the line",timeout);
         },
         /** Enter, and what the model then got. */
         async send(timeout = 15000) {

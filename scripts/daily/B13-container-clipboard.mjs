@@ -36,6 +36,8 @@ await task("B13","컨테이너 안에 그림 붙여넣기",async t => {
         if (!ready) { terminal.interrupt(); continue; }
         const paste = (name, what, values, sizes) => t.also(tool + ": " + name,async () => {
             await copy(what,...values);
+            // Nobody is back in the terminal sooner. The container learns of a copy up to about half a second later.
+            await delay(1000);
             terminal.type("\x16");
             if (sizes.length) await until(() => /\[Image[^\]]*\]/.test(line()),"the picture is in the line",10000); else await delay(3000);
             terminal.type("이걸 봐 줘");

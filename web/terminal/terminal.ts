@@ -101,7 +101,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         send:(data,lease,sequence) => ports.request("sessionInput",{...holder,data,lease,sequence}),
         image:async image => droppedPath((await ports.image(project,id,image)).path,term.modes.bracketedPasteMode),
         // Programs collect a paste for a moment. Two images in one collection would become one text.
-        settle:() => wait(400),
+        settle:(ms = 400) => wait(ms),
         problem(kind,error) {
             tell({note:inputProblem(kind,error)});
             if (kind === "unknown") checking = status.note;
