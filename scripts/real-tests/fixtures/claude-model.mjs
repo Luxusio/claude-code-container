@@ -21,6 +21,9 @@ function answerTo(request) {
     if (results.length) return {text,out:[{type:"text",text:"결과를 받았습니다. " + results.join(", ")}]};
     if (files.length) return {text,out:files.map((file_path,i) => use("Read",{file_path},i))};
     if (text.includes("명령")) return {text,out:[use("Bash",{command:"touch made-by-claude",description:"파일 만들기"})]};
+    // The main agent asks through CCC, which has the only tool of this name.
+    const asks = text.includes("물어봐") && request.tools.find(t => t.name.endsWith("__ask_user"));
+    if (asks) return {text,out:[use(asks.name,{question:question.question,choices:question.options.map(o => o.label)})]};
     if (text.includes("골라")) return {text,out:[use("AskUserQuestion",{questions:[question]})]};
     return {text,out:[{type:"text",text:"답: " + text.split("\n").at(-1).slice(0,60)}]};
 }

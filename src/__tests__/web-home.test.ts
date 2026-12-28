@@ -6,6 +6,7 @@ import type { RuleSummary } from "../../web/automation/model.js";
 import { activeRules, startable, startText } from "../../web/home/plan.js";
 import { elsewhere, hiddenTiles, mainList, movedTo, ordered, settingsOf, tilesOf, withoutTile, withTiles, type Tile } from "../../web/home/order.js";
 import { fitting, partKinds, standard, widgetKind } from "../../web/home/kinds.js";
+import { needsOf } from "../../web/home/switch.js";
 import { jobs, shownSessions, type RunningSession } from "../../web/home/work.js";
 
 const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
@@ -54,6 +55,13 @@ it("shows one piece of work once: a session with what it and those below it repo
     expect(jobs([session("one")],[task("a","one","doing",1,3)],[])[0]).toMatchObject({title:"작업 a",detail:"단계 2 · 1/3 단계",tone:"good"});
     // The session has reported all of its work, but its automation still waits for the user.
     expect(jobs([session("one")],[task("a","one","done",1,1)],[run("r4","failed",["one"])]).map(j => j.id)).toEqual(["r4"]);
+});
+
+it("counts for a home whatever waits there: each notice, and a session that asks in its own conversation", () => {
+    const work = jobs([session("asks",{activity:{state:"waiting",since:1}}),session("told",{activity:{state:"waiting",since:1}}),session("busy",{activity:{state:"working",since:1}}),
+        session("above"),session("below",{parent:"above",origin:"agent",activity:{state:"waiting",since:1}})],[],[]);
+    expect(needsOf([{id:"n1",session:"told"},{id:"n2",session:"told"},{id:"n3"}],work).sort()).toEqual(["above","asks","n1","n2","n3"]);
+    expect(needsOf([],[])).toEqual([]);
 });
 
 it("keeps the parts of the page in the order of the user, and shows one that is new", () => {
