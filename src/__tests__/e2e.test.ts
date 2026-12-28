@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawnSync, execFileSync } from 'child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { delimiter, join } from 'path'
 import { deviceLabContainerName } from '@ccc/device-lab/device-lab-owner.js'
@@ -256,10 +256,28 @@ describe.skipIf(process.platform === 'win32' || !isDockerAvailable() || isInside
 
 })
 
+it('says that Git is missing in a linked working tree, and shows no program error', () => {
+    const home = mkdtempSync(join(tmpdir(), 'ccc-no-git-home-'))
+    try {
+        const git = (at: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: at, stdio: 'pipe' })
+        const main = join(home, 'main'), linked = join(home, 'linked')
+        mkdirSync(main)
+        git(main, 'init', '-q')
+        git(main, 'commit', '-q', '--allow-empty', '-m', 'first')
+        git(main, 'worktree', 'add', '-q', '-b', 'other', linked)
+        const result = runCcc(['status'], { cwd: linked, env: { HOME: home, PATH: home, CCC_RUNTIME: '' } })
+        expect(result.stdout + result.stderr).toContain('git-scm.com/downloads')
+        expect(result.stdout + result.stderr).not.toMatch(/^ {4}at /m)
+        expect(result.status).toBe(1)
+    } finally {
+        rmSync(home, { recursive: true, force: true })
+    }
+})
+
 it('says how to go on without Docker', () => {
     const home = mkdtempSync(join(tmpdir(), 'ccc-no-docker-home-'))
     try {
-        const result = runCcc(['status'], { env: { HOME: home, PATH: home, CCC_RUNTIME: '' } })
+        const result = runCcc(['status'], { cwd: home, env: { HOME: home, PATH: home, CCC_RUNTIME: '' } })
         expect(result.stdout + result.stderr).toContain('Install podman or docker')
         expect(result.status).toBe(1)
     } finally {

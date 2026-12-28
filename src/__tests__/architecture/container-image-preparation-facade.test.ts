@@ -49,7 +49,7 @@ beforeEach(() => {
     cli = "docker";
     trace = [];
     results = { images: { stdout: "" }, inspect: { status: 0, stdout: "0.9.0" }, pull: { status: 0 }, tag: { status: 0 },
-        "--version": { status: 0, stdout: "Docker version 27.1.1" }, info: { status: 0, stdout: "[]" } };
+        "--version": { status: 0, stdout: "Docker version 27.1.1" }, info: { status: 0, stdout: JSON.stringify({ ID: "fixture", OperatingSystem: "Linux", SecurityOptions: [] }) } };
     for (const name of ["geteuid", "getegid"] as const) if (process[name]) vi.spyOn(process, name).mockReturnValue(1000);
     native.runtime.mockImplementation(() => { trace.push(`runtime:${cli}`); return cli; });
     native.spawn.mockImplementation((...rawCall) => {
@@ -116,14 +116,9 @@ function emittedPreparation(mode: "refusal" | "success") {
                 return {status:0, stdout:'Docker version 26.1.0', stderr:'', signal:null};
             }
             if (args.length === 3 && args[0] === 'info' && args[1] === '--format'
-                && args[2] === '{{.OperatingSystem}}') {
+                && args[2] === '{{json .}}') {
                 capabilityProbes.push(args);
-                return {status:0, stdout:'Fixture Linux', stderr:'', signal:null};
-            }
-            if (process.platform === 'linux' && args.length === 3 && args[0] === 'info'
-                && args[1] === '--format' && args[2] === '{{json .SecurityOptions}}') {
-                capabilityProbes.push(args);
-                return {status:0, stdout:'[]', stderr:'', signal:null};
+                return {status:0, stdout:JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Fixture Linux', SecurityOptions: [] }), stderr:'', signal:null};
             }
             operations.push(args);
             if (args[0] === 'images') {
@@ -295,7 +290,7 @@ describe("image preparation native composition and public facade", () => {
     });
 
     it.runIf(process.platform === "linux")("refuses an engine that CCC cannot work with before the image is loaded", () => {
-        results.info = { status: 0, stdout: '["name=rootless"]' };
+        results.info = { status: 0, stdout: JSON.stringify({ ID: "fixture", OperatingSystem: "Linux", SecurityOptions: ["name=rootless"] }) };
         expect(prepareProjectContainerStartup).toThrow("Rootless Docker identity mapping is unsupported");
         expect(calls().map(call => call[1][0])).not.toContain("pull");
     });

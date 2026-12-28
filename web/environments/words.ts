@@ -3,7 +3,8 @@ import { kindOf } from "../../src/failure/domain/index.js";
 import { RequestError } from "../app/contract";
 import { explain, register } from "../app/errors";
 
-export { phases } from "./parts/container";
+import { phases } from "./parts/container";
+export { phases };
 /** Also for the dialog for a new session, and for codes that a finished operation left. */
 export const problems: Record<string,string> = register("environment",{
     "engine-missing":"Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 확인하세요.",
@@ -18,10 +19,15 @@ export const problems: Record<string,string> = register("environment",{
     interrupted:"작업이 끝났는지 알 수 없습니다. 아래 현재 상태를 확인하세요.",
     unconfirmed:"작업이 끝났는지 알 수 없습니다. 아래 현재 상태를 확인하세요.",
     "prepare-failed":"컨테이너를 준비하지 못했습니다. 다시 준비하고, 계속되면 Docker가 응답하는지 확인하세요.",
+    "folder-deep":"폴더가 드라이브에서 16단계보다 깊이 있어 Docker 컨테이너가 읽지 못합니다. 더 짧은 경로로 옮기거나, 컨테이너 대신 이 컴퓨터에서 작업하세요.",
     "folder-too-wide":"홈 폴더나 CCC 설정이 들어 있는 폴더는 프로젝트로 쓸 수 없습니다. 컨테이너가 로그인 정보까지 바꿀 수 있기 때문입니다. 프로젝트용 폴더를 만들거나 골라서 연결하세요.",
     "no-agent":"맡길 AI가 이 컴퓨터에 없습니다. Claude나 Codex를 먼저 설치하세요.",
     "unknown-profile":"이 프로필이 없습니다. 다른 프로필을 고르세요.",
 });
 export const engines = problems;
+/** Codes that only say which work failed. The reason stands in the message of the operation, and the user needs it to go on. */
+const open = new Set(["prepare-failed","not-recreated"]);
+export const whyFailed = ({code = "prepare-failed",phase,message}: {code?: string; phase: string; message?: string}) =>
+    open.has(code) && message ? "멈춘 단계: " + (phases[phase] ?? phase).split(".")[0] + ". 이유: " + message : undefined;
 /** A failure that was not thrown here but is part of an answer. */
 export const explainCode = (code: string) => explain(new RequestError(code,"",undefined,{kind:kindOf(code) ?? "outside",action:"environmentState"}))!;

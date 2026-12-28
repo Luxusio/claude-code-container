@@ -80,8 +80,15 @@ export function sessionList({projects,owner,agentsOf,asksOf,conversations,names,
         const ofAgents = hosted.filter(showsAgent), known = ofAgents.length ? conversations.of(ofAgents) : new Map<string,string>();
         const ended = ofAgents.filter(hasEnded);
         const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known.has(s.id)).map(s => s.id));
+        /** The newest session of each conversation. */
+        const newest = new Map<string,Terminal>();
+        for (const s of ofAgents) {
+            const conversation = known.get(s.id), other = conversation === undefined ? undefined : newest.get(conversation);
+            if (conversation !== undefined && (!other || other.createdAt < s.createdAt)) newest.set(conversation,s);
+        }
         return (s: Terminal, origin?: Beginning["origin"]) => {
-            const resume = resumable.has(s.id) ? {resumable:true as const} : {};
+            const later = hasEnded(s) && known.has(s.id) ? newest.get(known.get(s.id)!)! : s;
+            const resume = {...(resumable.has(s.id) ? {resumable:true as const} : {}),...(later.id !== s.id ? {goesOnIn:later.id} : {})};
             // An agent's own session is not theirs to copy.
             if (!showsAgent(s) || origin === "agent") return resume;
             return {...resume,fork:!forks(s.refs.runtime) ? "unsupported" as const : known.has(s.id) ? "ready" as const : "unknown" as const};

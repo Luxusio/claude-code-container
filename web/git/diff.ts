@@ -118,6 +118,7 @@ export class DiffView {
         if (!same) {
             this.chosen.clear();
             this.anchor = undefined;
+            this.list.drop();
         }
         if (seen === undefined) this.list.home();
         this.layout(seen === undefined ? undefined : {top,seen});

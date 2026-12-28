@@ -4111,9 +4111,8 @@ describe("createWorkspace (unified mode)", () => {
                 stdio: "pipe",
             },
         ).stdout.trim();
-        expect(mounts.some(({ hostPath, presence }) => (
+        expect(mounts.some(({ hostPath }) => (
             hostPath === resolve(sourceSubmodule, submoduleCommonGitDirectory)
-            && presence === "core"
         ))).toBe(true);
 
         const removed = removeWorkspace(tmpDir, "feature");
@@ -8435,7 +8434,6 @@ describe("getWorktreeGitMounts", () => {
         expect(mounts.some((mount) => (
             mount.hostPath === join(repoPath, ".git")
             && mount.containerPath === "/project/portable-source/.git"
-            && mount.presence === "core"
         ))).toBe(true);
         const managementDirectory = resolve(
             wtPath,
@@ -8446,7 +8444,7 @@ describe("getWorktreeGitMounts", () => {
             === "/project/portable-source/.git/worktrees/portable-source--feat/gitdir"
         ));
         expect(compatibilityMount).toBeDefined();
-        expect(compatibilityMount).toMatchObject({ presence: "core", readonly: true });
+        expect(compatibilityMount).toMatchObject({ readonly: true });
         expect(readFileSync(compatibilityMount!.hostPath, "utf-8")).toBe(
             "/project/portable-source--feat-id/.git\n",
         );
@@ -8496,7 +8494,7 @@ describe("getWorktreeGitMounts", () => {
         const mounts = getWorktreeGitMounts(f.workspace, true, "/project/compatibility");
         expect(lstatSync(f.compatibility).isFile()).toBe(true);
         expect(readFileSync(f.compatibility, "utf-8")).toBe("/project/compatibility/.git\n");
-        expect(mounts.find(mount => mount.hostPath === f.compatibility)).toMatchObject({ presence: "core", readonly: true });
+        expect(mounts.find(mount => mount.hostPath === f.compatibility)).toMatchObject({ readonly: true });
         expect(readFileSync(join(f.management, "gitdir"))).toEqual(registration);
         expect(() => getWorktreeGitMounts(f.workspace, true, "/project/compatibility")).not.toThrow();
         expect(readdirSync(f.management).filter(name => name.startsWith(".ccc-worktree-quarantine-"))).toEqual([]);
@@ -10639,9 +10637,7 @@ cp.spawnSync = function(command, args, options) {
     let status = 0;
     if (capture) stdout = JSON.stringify({ Name: "default", Endpoints: { docker: { Host: ${JSON.stringify(runtimeEndpoint)} } } });
     else if (key === JSON.stringify(["--version"])) stdout = "Docker version 27.1.1";
-    else if (key === JSON.stringify(["info", "--format", "{{.OperatingSystem}}"])) stdout = "Linux";
-    else if (key === JSON.stringify(["info", "--format", "{{json .SecurityOptions}}"])) stdout = "[]";
-    else if (key === JSON.stringify(["info"])) stdout = "isolated fixture";
+    else if (key === JSON.stringify(["info", "--format", "{{json .}}"])) stdout = JSON.stringify({ ID: "isolated fixture", OperatingSystem: "Linux", SecurityOptions: [] });
     else if (key === JSON.stringify(["ps", "-a", "--format", "{{.Names}}"])) status = process.env.CCC_FIXTURE_INVENTORY === "available" ? 0 : 1;
     else throw new Error("Unexpected runtime command: " + key);
     return { pid: 0, status, signal: null, stdout, stderr: "", output: [null, stdout, ""] };
@@ -10693,7 +10689,7 @@ require("node:module").syncBuiltinESMExports();
                 .toEqual([runtimeExecutable, ...runtimePrefix]);
         }
         const calls = boundCalls.map(call => ["docker", ...call.slice(runtimePrefix.length + 1)]);
-        expect(calls, output).toContainEqual(["docker", "info"]);
+        expect(calls, output).toContainEqual(["docker", "info", "--format", "{{json .}}"]);
         expect(calls, output).toContainEqual(["docker", "ps", "-a", "--format", "{{.Names}}"]);
         expect(output).toContain("Removing workspace");
         if (inventoryAvailable) {

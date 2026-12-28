@@ -279,12 +279,15 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   console.log("PASS a late question does not open elsewhere, names its container and shows a late refusal");
   console.log("PASS a container of a disconnected folder is shown and stopped");
 
-  await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:true,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});
-  await root.getByText(/시작하려면 교체하세요/).waitFor();
+  await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:false,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});
+  await root.getByText(/끄려면 교체하세요/).waitFor();
   assert.equal(await button("시작").count(),0);
   assert.match(await root.innerText(),/Docker 전체를 제어할 수 있습니다/);
   assert.equal(await root.locator("i:not([class])").count(),0);
   await picture("outdated");
+  await page.evaluate(()=>{Object.assign(window.server,{newSocket:true,operation:null});window.emit([],true);});
+  await root.getByText(/지금 컨테이너도 그대로 쓸 수 있습니다/).waitFor();
+  await button("시작").waitFor();
   await page.evaluate(()=>{Object.assign(window.server,{container:{state:"unavailable",reason:"engine"},operation:null});window.emit([],true);});
   await root.getByText(/Docker가 꺼져 있거나 응답하지 않습니다/).waitFor();
   await button("Docker 문제를 AI에게 맡기기").waitFor();

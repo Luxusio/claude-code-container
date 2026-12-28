@@ -72,6 +72,7 @@ export class Changes {
         for (const id of this.picked) if (!present.has(id)) this.picked.delete(id);
     }
     draw() {
+        if (this.list.late(() => this.draw())) return;
         const {status} = this.git.folder, all = status?.changes ?? [];
         this.title.textContent = !status ? "" : all.length ? `변경된 파일 ${this.git.folder.changes}${isPartial(status) ? "+" : ""}개` : "변경된 파일이 없습니다";
         this.partly.hidden = !status || !isPartial(status);

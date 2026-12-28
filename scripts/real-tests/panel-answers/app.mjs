@@ -20,6 +20,17 @@ export const parts = {
         await find(t,"주문");
         assert.deepEqual((await names()).map(n => n.normalize("NFC")),["창고","주문 정리"]);
     },
+    async "a conversation that was taken up again is found once, where it goes on"(t) {
+        await left(t,[project("a","가게","/w/a")],[session("old","a","주문 정리",{state:"exited",exitCode:0,resumable:true,goesOnIn:"new"}),session("new","a","주문 정리"),
+            session("gone","a","주문 취소",{state:"exited",exitCode:0,goesOnIn:"new"})]);
+        await find(t,"주문 정리");
+        await t.page.locator(".tree .session").first().waitFor();
+        assert.equal(await t.page.locator(".tree .session").count(),1);
+        assert.equal(await t.page.getByText(/^지난 세션/).count(),0);
+        // Under its earlier name only the earlier one can be found.
+        await find(t,"주문 취소");
+        await t.page.getByText(/^지난 세션 1개/).waitFor();
+    },
     async "a session without a project is a result too"(t) {
         await left(t,[project("a","가게","/w/a"),{...project("l","빈 폴더","/w/l"),loose:true}],[session("s","l","영수증 읽기")]);
         await find(t,"영수증");

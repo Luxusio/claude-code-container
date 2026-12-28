@@ -105,7 +105,7 @@ else if (command === 'inspect') {
     else output({Id: id, Image: image, State: {Running: true}, Mounts: [], Config: {Labels: {}}, HostConfig: {}});
 } else if (command === 'ps') output('');
 else if (command === 'run') output(args.includes(oldImage) ? previousUid + ':' + previousGid : uid + ':' + gid + ':/home/ccc:ccc');
-else if (command === 'info') output(args.includes('{{.ID}}') ? 'inert-daemon' : args.includes('{{json .SecurityOptions}}') ? '[]' : 'Ubuntu');
+else if (command === 'info') output(args.includes('{{.ID}}') ? 'inert-daemon' : JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Ubuntu', SecurityOptions: [] }));
 else if (command === 'rm') { try { (await import('node:fs')).unlinkSync(join(root, 'materialized')); } catch {} }
 else if (command === 'exec' && args.at(-1)?.includes('printf "%s:%s:%s:%s"')) output(uid + ':' + gid + ':ccc:/home/ccc');
 `);

@@ -112,8 +112,8 @@ export class Detail {
         ];
     }
     private drawFile(i: number) {
-        const file = this.shown!.files[i];
-        return h("div",{tip:pathText(file),attrs:{role:"option","aria-selected":String(this.git.compare.showsFile(file))},onclick:() => this.open(i)},
+        const d = this.shown!, file = d.files[i];
+        return h("div",{tip:pathText(file),attrs:{role:"option","aria-selected":String(this.git.compare.showsFile(file))},onclick:() => { if (this.shown === d) this.open(i); }},
             codeSign(file.code),pathLine(file.path));
     }
     private key(event: KeyboardEvent) {

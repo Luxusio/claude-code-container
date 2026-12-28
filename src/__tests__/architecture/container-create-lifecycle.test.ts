@@ -86,8 +86,7 @@ describe("create lifecycle semantic ownership", () => {
         expect(f.trace).toEqual([...pre, ...post, ...handoff]);
     });
     it.each([
-        { kind: "deferred", reason: "pending", containerPath: "/project" },
-        { kind: "retryable", reason: "pending" }, { kind: "mismatch", reason: "changed" },
+        { kind: "retryable", reason: "pending", containerPath: "/project" }, { kind: "mismatch", reason: "changed" },
     ] satisfies CreatedContainerMountVerification[])("rejects $kind using exact ID and explicit absence", verification => {
         const f = fixture(); f.state.verification = verification;
         expect(f.app.run(request)).toEqual({ kind: "rejected", rejection: { kind: "verification-failed", reason: verification.reason },
