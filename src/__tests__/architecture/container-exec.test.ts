@@ -4,7 +4,7 @@ import type {ContainerExecPorts} from "../../container/ports/container-exec.js";
 import type {RuntimeBindGuard} from "../../runtime/ports/runtime-bind-authority.js";
 import {createDefaultToolCatalog} from "../../tooling/domain/tool-registry.js";
 import {createContainerExistingLifecycle} from "../../container/application/container-existing-lifecycle.js";
-import {createNativeContainerExecPorts} from "../../container/composition/container-exec.js";
+import {createNativeContainerExecPorts, tellingWait} from "../../container/composition/container-exec.js";
 import {assertBindMountSourceIdentity, captureBindMountSourceIdentity} from "../../container/adapters/container-mount-observations.js";
 import {inspectSessionContainerOwnership} from "../../docker.js";
 import * as nativeRuntime from "../../container-runtime.js";
@@ -1596,4 +1596,15 @@ describe("native clipboard session handoff", () => {
         expect(calls[0][1]).toEqual(["exec", "-d", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge"]);
         expect(calls[1][1]).toEqual(["exec", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge", "--wait-ready"]);
     });
+});
+
+it("says that it waits for the setup of another session, and says nothing when it need not wait", async () => {
+    const tell = vi.fn(), held = Promise.withResolvers<void>();
+    const free = tellingWait(async (_prefix, operation) => operation(), tell, 5);
+    expect(await free("p", async () => { await new Promise(done => setTimeout(done, 30)); return "ready"; })).toBe("ready");
+    expect(tell).not.toHaveBeenCalled();
+    const busy = tellingWait(async (_prefix, operation) => { await held.promise; return operation(); }, tell, 5)("p", () => "after");
+    await vi.waitFor(() => expect(tell).toHaveBeenCalledOnce());
+    held.resolve();
+    expect(await busy).toBe("after");
 });

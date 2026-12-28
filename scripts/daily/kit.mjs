@@ -75,6 +75,7 @@ export async function task(id, title, run, options = {}) {
         const log = join(home,".ccc/server/server.log");
         if (existsSync(log)) console.log("server log:\n" + hide(readFileSync(log,"utf8").slice(-3000)));
     };
+    const cleaning = [];
     const attempt = async (name, body) => {
         const from = Date.now(), value = await body(), ms = Date.now() - from;
         steps.push({name,ok:true,ms});
@@ -120,6 +121,8 @@ export async function task(id, title, run, options = {}) {
                 type(text) { child.write(text); },
                 enter(text = "") { child.write(text + "\r"); },
                 interrupt() { child.write("\x03"); },
+                /** The user closes the window: the system tells the programs in it, and nobody kills them. */
+                hangUp() { terminals.delete(own); if (!ended) { if (windows) child.kill(); else child.destroy(); } },
                 resize(cols, rows) { child.resize(cols,rows); screen.resize(cols,rows); },
                 sees: (text, timeout) => until(() => { const s = own.screen(); return text instanceof RegExp ? text.exec(s) : s.includes(text); },"terminal shows " + text,timeout),
                 /** Runs a command and gives what it printed and its exit code. */
@@ -142,7 +145,7 @@ export async function task(id, title, run, options = {}) {
             const terminal = t.terminal(cwd,{cols:220,...more});
             terminal.enter("ccc agent serve");
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
-            return {terminal,url,async stop() { terminal.interrupt(); await until(() => !alive(t.server()?.identity?.pid ?? t.server()?.pid ?? 0),"the server ends"); terminal.close(); }};
+            return {terminal,url,async stop() { terminal.interrupt(); await until(() => { const pid = t.server()?.identity?.pid ?? t.server()?.pid; return !pid || !alive(pid); },"the server ends"); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
@@ -186,11 +189,14 @@ export async function task(id, title, run, options = {}) {
         /** The power goes off: everything of CCC ends at once, in no order. */
         async crash() { for (const {pid} of running(home,prefix)) kill(pid); for (const terminal of [...terminals]) terminal.close(); await until(() => !running(home).length,"everything ended"); },
         running:() => running(home,prefix),
+        /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */
+        after(work) { cleaning.push(work); },
     };
     try {
         await run(t);
         if (t.problems.length) await failed("no errors inside the page",new Error([...new Set(t.problems)].join("\n")));
     } catch (error) { await failed(steps.length ? "after: " + steps.at(-1).name : "start",error); }
+    for (const work of cleaning) await work();
     for (const browser of browsers) await browser.close().catch(() => undefined);
     for (const terminal of [...terminals]) terminal.close();
     for (const pid of [t.server()?.identity?.pid ?? t.server()?.pid,t.owner()?.identity?.pid]) if (pid && alive(pid)) kill(pid);

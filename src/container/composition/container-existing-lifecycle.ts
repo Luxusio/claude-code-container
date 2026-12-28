@@ -2,7 +2,6 @@ import { createContainerExistingLifecycle } from "../application/container-exist
 import { getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
 import { restoreIsolatedNetwork } from "../adapters/isolated-network.js";
-import { PROGRESS_STDIO } from "../../progress-output.js";
 import { rescueWork } from "../../credentials/adapters/kept-work.js";
 import type { ContainerExistingLifecyclePorts } from "../ports/container-existing-lifecycle.js";
 import { CccError } from "../../failure/domain/index.js";
@@ -34,7 +33,9 @@ export function createNativeContainerExistingLifecycle(
         ...ports,
         start: (id) => {
             context.beforeStart?.();
-            const start = () => runner.spawnSync(["start", id], { stdio: PROGRESS_STDIO, timeout: 30_000, killSignal: "SIGKILL" });
+            // Instead of the ID, which is all that the engine prints.
+            console.error("Starting the stopped container...");
+            const start = () => runner.spawnSync(["start", id], { stdio: ["ignore", "ignore", 2], timeout: 30_000, killSignal: "SIGKILL" });
             let started = start();
             if (!started.error && started.status !== 0 && invocation.runtime === "docker" && restoreIsolatedNetwork(runner.spawnSync, id)) started = start();
             // The output went to the terminal. Another try tells the reason, too.

@@ -4866,7 +4866,7 @@ describe("docker.ts module exports", () => {
             const ready = vi.fn();
 
             expect(startProjectContainer(projectPath, ensureDirs, { onReady: ready })).toBe(getContainerName(projectPath));
-            expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: ["ignore", 2, 2], timeout: 30000, killSignal: "SIGKILL", windowsHide: true });
+            expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: ["ignore", "ignore", 2], timeout: 30000, killSignal: "SIGKILL", windowsHide: true });
             expect(stoppedExecAttempts).toBe(0);
             if (source === "/run/host-services/docker.proxy.sock") {
                 const startIndex = spawnSyncMock.mock.calls.findIndex(call => (call[1] as string[])[0] === "start");
@@ -6659,11 +6659,11 @@ describe("docker.ts module exports", () => {
             expect(mountChallengeContainerIds).toEqual(new Set([createdId]));
             expect([...mountMarkerReadAttempts.values()].every((attempts) => attempts >= 3)).toBe(true);
             const markerWrites = mockWriteFileSync.mock.calls.filter((call: unknown[]) => (
-                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-")
+                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-") && !call[0].includes("mount-markers")
             ));
             expect(markerWrites).toHaveLength(mountChallengePaths.size);
             expect(mockRmSync.mock.calls.filter((call: unknown[]) => (
-                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-")
+                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-") && !call[0].includes("mount-markers")
             ))).toHaveLength(markerWrites.length);
         });
 

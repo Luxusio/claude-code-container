@@ -34,6 +34,8 @@ const interrupt: Hook = {name:"activity", timeout: 2};
 const inbox: Hook = {name:"inbox"}, helper: Hook = {name:"subagent", timeout: 5};
 const activityOnly = [{hook: background}];
 const forClaude: Record<string, HookGroup[]> = {
+    // `--continue`, `--resume` and `/resume` show an earlier conversation before the user says anything in it.
+    SessionStart: [{matcher: "resume", hook: {name:"conversation", timeout: 5}}],
     UserPromptSubmit: [{hook: inbox}, {hook: {name:"conversation", timeout: 5}}, {hook: background}],
     PostToolUse: activityOnly,
     PostToolUseFailure: activityOnly,

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BoundNativeSpawnSync } from "../container-runtime.js";
@@ -54,6 +54,21 @@ inContainer("keeps what was set in the container at the next start, and still fo
     start();
     expect(["user.name","user.email","alias.st"].map(value)).toEqual(["Myself","inside@example.org","status"]);
     expect(warned).toEqual([]);
+});
+
+inContainer("changes the user of the program only as the system allows it", () => {
+    // In the container it starts as root. Once it is the user, the system refuses to set the groups.
+    const rules = `import os
+me = [0]
+def groups(_):
+    if me[0] != 0: raise PermissionError(1, "Operation not permitted")
+os.geteuid, os.setgroups, os.setegid, os.seteuid = lambda: me[0], groups, lambda _: None, lambda uid: me.__setitem__(0, uid)
+`;
+    change = script => script.replace("import fcntl, os",() => rules + "import fcntl, os");
+    if (process.getuid!() === 0) chownSync(inside("home/ccc"),1000,1000);
+    host("[user]\n\tname = Me\n");
+    start();
+    expect([value("user.name"),warned,readdirSync(inside("home/ccc")).sort()]).toEqual(["Me",[],[".gitconfig"]]);
 });
 
 inContainer("shows programs that ask only for the settings of the user the ones of the computer", () => {
