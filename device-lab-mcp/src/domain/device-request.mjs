@@ -1,3 +1,4 @@
+import { operationLimitMs, operationRequestLimitMs, OPERATION_MAXIMUM_MS, OPERATION_REQUEST_MARGIN_MS, OPERATION_USUAL_MS } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
 import { iosSessionPreparationMs } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 import { isSnapshotTool, snapshotInvocationLimits } from "@ccc/device-lab/device-lab/domain/lifecycle/hyper-v-snapshots.js";
 
@@ -43,11 +44,7 @@ export const BROKER_PHYSICAL_TOOLS = new Set(["device_attach", "device_detach"])
 
 export const BROKER_PHYSICAL_BACKENDS = new Set(["android-device", "ios-device"]);
 
-export const BROKER_FAST_DEVICE_TOOLS = new Set(["device_record_video_status"]);
-
 export const BROKER_RECORDING_DEVICE_TOOLS = new Set(["device_record_video_start", "device_record_video_stop", "device_record_video_status"]);
-
-export const DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS = 30000;
 
 export const DEFAULT_BROKER_DISCOVERY_RPC_TIMEOUT_MS = 30000;
 
@@ -67,17 +64,9 @@ export const HYPER_V_HOST_LOCK_WAIT_MS = 10 * 60 * 1000;
 
 export const HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS = 120000;
 
-export const HYPER_V_MAX_BOOT_TIMEOUT_MS = 20 * 60 * 1000;
-
 export const DEFAULT_BROKER_PHYSICAL_RPC_TIMEOUT_MS = 30000;
 
-export const MAX_DEVICE_HELPER_TIMEOUT_MS = 300000;
-
-export const MAX_DEVICE_OPERATION_TIMEOUT_MS = 600000;
-
-export const BROKER_DEVICE_TOOL_RPC_BUFFER_MS = 30000;
-
-export const MAX_DEVICE_TOOL_RPC_TIMEOUT_MS = MAX_DEVICE_OPERATION_TIMEOUT_MS + BROKER_DEVICE_TOOL_RPC_BUFFER_MS;
+export const MAX_DEVICE_TOOL_RPC_TIMEOUT_MS = OPERATION_MAXIMUM_MS + OPERATION_REQUEST_MARGIN_MS;
 
 export const BROKER_BOUNDED_WAIT_TOOLS = new Set(["mobile_wait_for_text", "mobile_wait_for_app"]);
 
@@ -239,38 +228,19 @@ export function boundedTimeoutMs(value, maximum, fallback) {
 /** @param {string} name @param {DeviceArguments} args */
 export function brokerDeviceToolExecutionTimeout(name, args) {
     if (Number.isFinite(args?.rpcTimeoutMs)) {
-        return { rpcTimeoutMs: boundedTimeoutMs(args.rpcTimeoutMs, MAX_DEVICE_TOOL_RPC_TIMEOUT_MS, DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS) };
+        return { rpcTimeoutMs: boundedTimeoutMs(args.rpcTimeoutMs, MAX_DEVICE_TOOL_RPC_TIMEOUT_MS, OPERATION_USUAL_MS) };
     }
     const preparationMs = iosSessionPreparationMs(name, args?.backend);
-    if (BROKER_BOUNDED_WAIT_TOOLS.has(name) && Number.isFinite(args?.timeoutMs)) {
-        const operationTimeoutMs = boundedTimeoutMs(args.timeoutMs, MAX_DEVICE_OPERATION_TIMEOUT_MS, DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS);
-        return {
-            rpcTimeoutMs: Math.max(
-                DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS + BROKER_DEVICE_TOOL_RPC_BUFFER_MS,
-                operationTimeoutMs + BROKER_DEVICE_TOOL_RPC_BUFFER_MS,
-            ) + preparationMs,
-        };
-    }
     if (Number.isFinite(args?.timeoutMs)) {
-        return { rpcTimeoutMs: boundedTimeoutMs(args.timeoutMs, MAX_DEVICE_OPERATION_TIMEOUT_MS, DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS) };
+        if (!BROKER_BOUNDED_WAIT_TOOLS.has(name)) return { rpcTimeoutMs: operationLimitMs(args.timeoutMs) };
+        return { rpcTimeoutMs: Math.max(OPERATION_USUAL_MS + OPERATION_REQUEST_MARGIN_MS, operationRequestLimitMs(name, args.timeoutMs)) + preparationMs };
     }
-    const requestedHelperTimeoutMs = Number(args?.helperTimeoutMs);
-    if (Number.isFinite(requestedHelperTimeoutMs)) {
-        return {
-            rpcTimeoutMs: Math.max(
-                DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS,
-                boundedTimeoutMs(requestedHelperTimeoutMs, MAX_DEVICE_HELPER_TIMEOUT_MS, DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS) + BROKER_DEVICE_TOOL_RPC_BUFFER_MS,
-            ) + preparationMs,
-        };
-    }
-    if (isSnapshotTool(name)
+    if (!Number.isFinite(Number(args?.helperTimeoutMs)) && isSnapshotTool(name)
         && (!args?.backend || HYPER_V_LIFECYCLE_BACKENDS.has(args.backend))
         && (!args?.provider || args.provider === "hyper-v")) {
         return { rpcTimeoutMs: snapshotInvocationLimits(name).rpcTimeoutMilliseconds };
     }
-    if (BROKER_FAST_DEVICE_TOOLS.has(name)) return {};
-    const rpcTimeoutMs = DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS + BROKER_DEVICE_TOOL_RPC_BUFFER_MS + preparationMs;
-    return { rpcTimeoutMs };
+    return { rpcTimeoutMs: operationRequestLimitMs(name, args?.helperTimeoutMs) + preparationMs };
 }
 
 

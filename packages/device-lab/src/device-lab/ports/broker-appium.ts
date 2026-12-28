@@ -5,6 +5,7 @@ export type {BrokerAppiumExecution, AppiumEffectObservation, BrokerAppiumVerific
 export type BrokerAppiumTransition = {
     found: boolean; matched: boolean; currentAppium: unknown; device: Record<string, unknown> | null;
 };
+export type BrokerAppiumIosTarget = {ok: true; target: string} | {ok: false; error: string; missing?: unknown};
 export type BrokerAppiumInstrumentationStep = "force-stop-server" | "force-stop-test" | "uninstall-server" | "uninstall-test" | "uninstall-settings";
 export type BrokerAppiumRuntimeCapture<Runtime> = {kind: "injected" | "managed"; handle: Runtime};
 
@@ -29,7 +30,7 @@ export interface BrokerAppiumPorts<Runtime> {
     terminatePortListener(port: number): BrokerAppiumTermination;
     portListener(port: number): unknown;
     portSeed(ownerId: string, backend: string, deviceId: string): number;
-    resolveIosTarget(ownerId: string, device: unknown): { ok: true; target: string } | { ok: false; error: string; missing?: unknown };
+    resolveIosTarget(ownerId: string, device: unknown): BrokerAppiumIosTarget | PromiseLike<BrokerAppiumIosTarget>;
     status(endpoint: string, timeoutMs: number): Promise<AppiumEffectObservation & {ready: boolean}>;
     inspectSession(endpoint: string, sessionId: string, timeoutMs: number): Promise<AppiumEffectObservation>;
     createSession(endpoint: string, capabilities: Record<string, unknown>, timeoutMs: number): Promise<AppiumEffectObservation & {sessionId: string | null; instrumentationInitializationFailed: boolean}>;
@@ -39,9 +40,9 @@ export interface BrokerAppiumPorts<Runtime> {
     runtimeReceipt(runtime: Runtime): unknown;
     launchServer(runtime: Runtime, request: {backend: string; port: number; timeoutMs: number}): Promise<BrokerAppiumExecution>;
     installAvailable(runtime: Runtime): boolean;
-    installRuntime(runtime: Runtime, timeoutMs: number): BrokerAppiumExecution;
+    installRuntime(runtime: Runtime, timeoutMs: number): BrokerAppiumExecution | PromiseLike<BrokerAppiumExecution>;
     instrumentationAvailable(): boolean;
-    resetInstrumentation(serial: string, step: BrokerAppiumInstrumentationStep): BrokerAppiumExecution;
+    resetInstrumentation(serial: string, step: BrokerAppiumInstrumentationStep): BrokerAppiumExecution | PromiseLike<BrokerAppiumExecution>;
     instrumentationReceipt(serial: string): unknown;
     readManifest(runtime: Runtime, kind: "package" | "lock"): string | null;
     stateErrorCode(error: unknown): string | null;
@@ -55,7 +56,7 @@ export interface BrokerAppiumPorts<Runtime> {
     removeMarker(runtime: Runtime): undefined;
     writeMarker(runtime: Runtime, marker: {manifestHash: string; installedAt: string}): undefined;
     manifestDigest(packageText: string, lockText: string): string;
-    withInstallLock<T>(operation: () => T, options: { waitMs: number; staleMs: number }): T;
+    withInstallLock<T>(operation: () => Promise<T>, options: { waitMs: number; staleMs: number }): Promise<T>;
     timestamp(): string;
     now(): number;
     monotonicNow(): number;

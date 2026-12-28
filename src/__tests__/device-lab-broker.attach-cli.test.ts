@@ -1892,7 +1892,7 @@ describe("device-lab host broker physical attach and CLI", () => {
             tool: "device_snapshot_list",
             backend: "windows-vm",
             deviceId: "hyperv-dev",
-        }), expect.objectContaining({ rpcTimeoutMs: 150000 }));
+        }), expect.objectContaining({ rpcTimeoutMs: 60000 }));
         expect(log).toHaveBeenLastCalledWith(expect.stringContaining(`* before-install (${snapshotId})`));
 
         expect(await devicesCliAsync(["snapshot", "create", "hyperv-dev", "before-install"], cwd, undefined, { invokeOwnerRpc })).toBe(0);
@@ -1901,7 +1901,7 @@ describe("device-lab host broker physical attach and CLI", () => {
             backend: "windows-vm",
             deviceId: "hyperv-dev",
             snapshotName: "before-install",
-        }), expect.objectContaining({ rpcTimeoutMs: 150000 }));
+        }), expect.objectContaining({ rpcTimeoutMs: 120000 }));
         expect(log).toHaveBeenLastCalledWith(expect.stringContaining(`id: ${snapshotId}`));
 
         expect(await devicesCliAsync(["snapshot", "restore", "hyperv-dev", snapshotId.toUpperCase(), "--confirm-destructive", "--force"], cwd, undefined, { invokeOwnerRpc })).toBe(0);
@@ -1910,14 +1910,14 @@ describe("device-lab host broker physical attach and CLI", () => {
             snapshotId,
             confirmDestructive: true,
             force: true,
-        }), expect.any(Object));
+        }), expect.objectContaining({ rpcTimeoutMs: 285000 }));
 
         expect(await devicesCliAsync(["snapshot", "delete", "hyperv-dev", "before-install", "--confirm-destructive"], cwd, undefined, { invokeOwnerRpc })).toBe(0);
         expect(invokeOwnerRpc).toHaveBeenLastCalledWith("broker.device.tool.invoke", expect.objectContaining({
             tool: "device_snapshot_delete",
             snapshotName: "before-install",
             confirmDestructive: true,
-        }), expect.any(Object));
+        }), expect.objectContaining({ rpcTimeoutMs: 165000 }));
         for (const [, params] of invokeOwnerRpc.mock.calls) expect(params).not.toHaveProperty("incarnationId");
     });
 
@@ -1993,6 +1993,36 @@ describe("device-lab host broker physical attach and CLI", () => {
             deviceId: "linux-dev",
         }), expect.any(Object));
         for (const [, params] of invokeOwnerRpc.mock.calls) expect(params).not.toHaveProperty("incarnationId");
+    });
+
+    it("turns off or deletes a Hyper-V VM that does not shut down only when --force is given", async () => {
+        const cwd = "/project/devices-force-cli-test";
+        const root = join(homedir(), ".ccc/devices/owners", deviceLabOwnerId(cwd));
+        for (const [folder, id, backend] of [["windows-vm", "win-hung", "windows-vm"], ["linux-vm", "linux-hung", "linux-vm"], ["windows", "sandbox-hung", "windows-sandbox"]]) {
+            mkdirSync(join(root, folder), { recursive: true });
+            writeFileSync(join(root, folder, "devices.json"), JSON.stringify({ devices: [{ id, backend, status: "running" }] }));
+        }
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(console, "log").mockImplementation(() => undefined);
+        const failed = vi.fn(async () => ({ ok: false, status: 502, body: { ok: false, error: "provider-command-failed", detail: "hyper-v-stop-command-failed" } }));
+        const done = vi.fn(async () => ({ ok: true, status: 200, body: { ok: true, result: { device: { id: "vm", status: "stopped" } } } }));
+        const cli = (args: string[], invokeOwnerRpc: unknown) => devicesCliAsync(args, cwd, undefined, { invokeOwnerRpc } as Parameters<typeof devicesCliAsync>[3]);
+        for (const id of ["win-hung", "linux-hung"]) {
+            expect(await cli(["stop", id], failed)).toBe(1);
+            expect(failed).toHaveBeenLastCalledWith("broker.command.invoke", expect.not.objectContaining({ force: expect.anything() }), expect.any(Object));
+            expect(error).toHaveBeenLastCalledWith(expect.stringContaining(`ccc devices stop ${id} --force`));
+            for (const action of ["stop", "delete"]) {
+                expect(await cli([action, id, "--force"], done)).toBe(0);
+                expect(done).toHaveBeenLastCalledWith("broker.command.invoke", expect.objectContaining({ command: `device_${action}`, deviceId: id, force: true }), expect.any(Object));
+            }
+        }
+        const unused = vi.fn();
+        expect(await cli(["delete", "win-hung"], unused)).toBe(1);
+        expect(error).toHaveBeenLastCalledWith(expect.stringContaining("Refusing to delete win-hung while status is running"));
+        for (const args of [["stop", "sandbox-hung", "--force"], ["delete", "sandbox-hung", "--force"], ["status", "win-hung", "--force"], ["stop", "win-hung", "--now"], ["stop", "win-hung", "--force", "--force"]]) {
+            expect(await cli(args, unused)).toBe(1);
+        }
+        expect(unused).not.toHaveBeenCalled();
     });
 
     it("rejects unsafe or unsupported public snapshot commands before broker invocation", async () => {

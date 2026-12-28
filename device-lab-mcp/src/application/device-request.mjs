@@ -1,3 +1,4 @@
+import { bootLimitMs, OPERATION_MAXIMUM_MS } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
 /** @typedef {import("../ports/device-request.mjs").DeviceArguments} Args */
 /** @typedef {import("../ports/device-request.mjs").BrokerObservation} BrokerObservation */
 /** @typedef {import("../ports/device-request.mjs").DeviceRequestOptions} Options */
@@ -17,9 +18,7 @@ import {
     HYPER_V_CREATE_RPC_TIMEOUT_MS,
     HYPER_V_HOST_LOCK_WAIT_MS,
     HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS,
-    HYPER_V_MAX_BOOT_TIMEOUT_MS,
     DEFAULT_BROKER_PHYSICAL_RPC_TIMEOUT_MS,
-    MAX_DEVICE_OPERATION_TIMEOUT_MS,
     MAX_DEVICE_TOOL_RPC_TIMEOUT_MS,
     DIRECT_DEVICE_BACKEND_HINT_TOOLS,
     CURRENT_DISPLAY_DEVICE_ID,
@@ -66,9 +65,7 @@ export function createDeviceRequest(ports) {
             const waitsForBoot = (args?.command === "device_start" || args?.command === "device_reboot")
                 && args?.waitForBoot !== false;
             const bootTimeoutMs = waitsForBoot
-                ? Number.isFinite(args?.bootTimeoutMs)
-                    ? Math.min(HYPER_V_MAX_BOOT_TIMEOUT_MS, Math.max(1000, Number(args.bootTimeoutMs)))
-                    : 5 * 60 * 1000
+                ? bootLimitMs(args?.backend, args?.bootTimeoutMs)
                 : 0;
             // The broker reserves cleanup time on top of the operation deadline for linux-vm AND
             // windows-vm start/reboot, so its outer window is that much longer than the sum below.
@@ -85,7 +82,7 @@ export function createDeviceRequest(ports) {
             return { rpcTimeoutMs: automaticRpcTimeoutMs };
         }
         if (Number.isFinite(args?.rpcTimeoutMs)) return { rpcTimeoutMs: boundedTimeoutMs(args.rpcTimeoutMs, MAX_DEVICE_TOOL_RPC_TIMEOUT_MS, DEFAULT_BROKER_LIFECYCLE_RPC_TIMEOUT_MS) };
-        if (Number.isFinite(args?.timeoutMs)) return { rpcTimeoutMs: boundedTimeoutMs(args.timeoutMs, MAX_DEVICE_OPERATION_TIMEOUT_MS, DEFAULT_BROKER_LIFECYCLE_RPC_TIMEOUT_MS) };
+        if (Number.isFinite(args?.timeoutMs)) return { rpcTimeoutMs: boundedTimeoutMs(args.timeoutMs, OPERATION_MAXIMUM_MS, DEFAULT_BROKER_LIFECYCLE_RPC_TIMEOUT_MS) };
         if (args?.backend === "android-emulator" && args?.createAvd === true) {
             return { rpcTimeoutMs: 315000 };
         }
@@ -520,7 +517,7 @@ export function createDeviceRequest(ports) {
     /** @param {Args} [args] */
     function brokerPhysicalExecutionTimeout(args = {}) {
         if (Number.isFinite(args?.rpcTimeoutMs)) return { rpcTimeoutMs: boundedTimeoutMs(args.rpcTimeoutMs, MAX_DEVICE_TOOL_RPC_TIMEOUT_MS, DEFAULT_BROKER_PHYSICAL_RPC_TIMEOUT_MS) };
-        if (Number.isFinite(args?.timeoutMs)) return { rpcTimeoutMs: boundedTimeoutMs(args.timeoutMs, MAX_DEVICE_OPERATION_TIMEOUT_MS, DEFAULT_BROKER_PHYSICAL_RPC_TIMEOUT_MS) };
+        if (Number.isFinite(args?.timeoutMs)) return { rpcTimeoutMs: boundedTimeoutMs(args.timeoutMs, OPERATION_MAXIMUM_MS, DEFAULT_BROKER_PHYSICAL_RPC_TIMEOUT_MS) };
         return { rpcTimeoutMs: DEFAULT_BROKER_PHYSICAL_RPC_TIMEOUT_MS };
     }
 

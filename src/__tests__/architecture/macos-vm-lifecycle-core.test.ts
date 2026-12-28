@@ -20,6 +20,7 @@ function nativeLeaves(initial?:MacosVmDevice){
         providerPlan:()=>nativePlan,tartPlan:()=>({plan:nativePlan}),
         cloneInstance(_plan,source,target){return observe(command(null,["clone",source,target]));},
         deleteInstance(_plan,instance){return observe(command(null,["delete",instance]));},
+        resizeInstance(_plan,instance,size){return observe(command(null,["resize",instance,JSON.stringify(size)]));},
         instanceState:()=>"unknown",
         stopInstance(value){return observe(command(null,["stop",value.providerInstance]));},
         launchProvider(){trace.push("spawn");return {child,startCommand:plan.startCommand};},async waitProviderStart(value){expect(value).toBe(child);trace.push("wait-start");return null;},
@@ -82,13 +83,13 @@ describe("macOS helper readiness allowance", () => {
 describe("direct macOS captured start allowance", () => {
     it.each([
         [undefined, 300000], [Number.NaN, 300000], [Number.POSITIVE_INFINITY, 300000],
-        [-1, 1000], [0, 1000], [999, 1000], [1234.5, 1234.5], [700000, 600000],
-    ])("normalizes the allowance without changing raw boot timeout forwarding: %s", async (raw, normalized) => {
+        [-1, 1000], [0, 1000], [999, 1000], [1234.5, 1234.5], [700000, 700000], [1300000, 1200000],
+    ])("waits for the boot within the normalized allowance: %s", async (raw, normalized) => {
         const f = startLeaves();
         let budget: MacosVmStartBudget | undefined;
         f.ports.waitBoot = async (plan, timeout, captured) => {
             expect(plan).toBe(f.nativePlan);
-            expect(timeout).toBe(raw === undefined ? 300000 : raw);
+            expect(timeout).toBe(normalized);
             expect(captured.remainingMs()).toBe(normalized);
             budget = captured;
             return { ready: true, ip: "192.0.2.4" };
@@ -293,6 +294,23 @@ describe("macOS independent inward policy controls",()=>{
         expect(f.trace).toEqual([]);
         expect(f.read()).toBeUndefined();
     });
+    const unfit = [{sshUser:"-guest"},{sshUser:"guest name"},{sshHost:"-host",sshUser:"guest"},{sshHost:"host name",sshUser:"guest"}];
+    it.each(unfit)("refuses a new machine with the SSH target %j before anything is made or stored",async target=>{
+        const f=nativeLeaves(),app=createMacosVmLifecycleApplication(f.ports);
+        const images=createMacosImageSnapshots(imagePorts(f),app);
+        for(const create of [app.create,app.createImage,images.clone]) {
+            expect((await create({backend:"macos-vm",name:"Unit",sourceImage:"base",...target}))?.kind).toBe("refused");
+        }
+        expect(new Set(f.trace)).toEqual(new Set(["read"]));
+        expect(f.read()).toBeUndefined();
+    });
+    it.each([{user:"-guest",host:"192.0.2.4"},{user:"guest",host:"-host"}])("refuses to start a stored machine with the SSH target %j",async ssh=>{
+        const stored:MacosVmDevice={id:"unit",status:"stopped",provider:"tart",ssh};
+        const f=nativeLeaves(stored);
+        expect((await createMacosVmLifecycleApplication(f.ports).start({deviceId:"unit"}))?.kind).toBe("refused");
+        expect(f.trace).not.toContain("spawn");
+        expect(f.read()).toBe(stored);
+    });
     it("refuses an entropy collision without recovering or deleting the historical definition",()=>{
         const historical:MacosVmDevice={id:"unit",name:"Historical",status:"starting",provider:"tart",providerInstance:"ccc-owner-unit",lifecycle:{runtimeId:"old",operation:"start",claimedAt:"2020-01-01T00:00:00.000Z"}};
         const f=nativeLeaves(historical);
@@ -312,6 +330,26 @@ describe("macOS independent inward policy controls",()=>{
         expect(result).toEqual({kind:"clone-failed",evidence:{target:"ccc-owner-unit",command:primary,cleanup}});
         expect(f.read()).toBeUndefined();expect(f.trace).not.toContain("claim");
         expect(f.trace.slice(-2)).toEqual(["clone","delete"]);
+    });
+
+    it("gives a cloned machine the size asked for, and leaves the image's size alone otherwise",()=>{
+        const f=nativeLeaves();
+        const result=createMacosVmLifecycleApplication(f.ports).create({backend:"macos-vm",sourceImage:"base",cpus:8});
+        expect(result).toMatchObject({kind:"completed"});
+        expect(f.trace.indexOf('resize ccc-owner-unit {"cpus":8}')).toBe(f.trace.indexOf("clone base ccc-owner-unit")+1);
+        expect(f.read()).toMatchObject({cpus:8});expect(f.read()?.memoryMb).toBeUndefined();
+        const plain=nativeLeaves();
+        createMacosVmLifecycleApplication(plain.ports).create({backend:"macos-vm",sourceImage:"base"});
+        expect(plain.trace.some(step=>step.startsWith("resize"))).toBe(false);
+    });
+
+    it("removes a clone that could not be given its size",()=>{
+        const f=nativeLeaves();
+        const refused=f.observe({status:1,stdout:"",stderr:"too little memory"});
+        f.ports.resizeInstance=()=>refused;
+        const result=createMacosVmLifecycleApplication(f.ports).create({backend:"macos-vm",sourceImage:"base",memoryMb:1024});
+        expect(result).toMatchObject({kind:"clone-failed",evidence:{command:refused}});
+        expect(f.trace.at(-1)).toBe("delete ccc-owner-unit");expect(f.read()).toBeUndefined();
     });
 
     it("preserves running runtime identity when native provider stop fails",async()=>{
@@ -425,7 +463,7 @@ describe("macOS independent inward policy controls",()=>{
     });
     it.each(["boot-failure","helper-failure"])("publishes truthful started partial fields on %s",async mode=>{
         const f=nativeLeaves({id:"unit",status:"stopped",provider:"tart",ssh:{user:"user",host:null}});
-        f.ports.waitBoot=async(_plan,timeout,budget)=>{expect(timeout).toBe(900000);expect(budget.remainingMs()).toBe(600000);return mode==="boot-failure"?{ready:false,error:"raw-ip-failure"}:{ready:true,ip:"192.0.2.4"};};
+        f.ports.waitBoot=async(_plan,timeout,budget)=>{expect(timeout).toBe(900000);expect(budget.remainingMs()).toBe(900000);return mode==="boot-failure"?{ready:false,error:"raw-ip-failure"}:{ready:true,ip:"192.0.2.4"};};
         f.ports.waitGuestHelper=async()=>mode==="helper-failure"?{ok:false,error:"raw-helper-failure",provisioning:{status:"failed"}}:{ok:true};
         const result=await createMacosVmLifecycleApplication(f.ports).start({deviceId:"unit",waitForBoot:true,bootTimeoutMs:900000});
         expect(result?.kind).toBe("problem");expect(f.read()?.status).toBe(mode==="boot-failure"?"starting":"running");expect(f.read()).not.toHaveProperty("lifecycle");

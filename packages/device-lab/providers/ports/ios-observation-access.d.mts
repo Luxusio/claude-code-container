@@ -25,6 +25,7 @@ export interface IosAccessDevice {
     leaseClaimNonce?: string;
 }
 export interface IosAccessArgs {
+    helperTimeoutMs?: number;
     deviceId?: string;
     command?: string;
     argv?: string[];

@@ -7,13 +7,13 @@ const command=(name:string,args:object)=>{
     if(!request||!("name" in request))throw Error("Expected admitted control intent");
     return request;
 };
-const fetchFixture=()=>vi.fn(async(_url:string,_options:{method:string,body:string})=>({}));
+const fetchFixture=()=>vi.fn(async(_url:string,_options:{method:string,body:string,timeoutMs:number})=>({}));
 describe("iOS native control framing",()=>{
     it("frames long press default and explicit zero duration as W3C actions",async()=>{
         for(const durationMs of [undefined,0,1250]){
             const fetch=fetchFixture();
             expect(await performIosControl(fetch,session,command("mobile_long_press",{x:10,y:20,...(durationMs===undefined?{}:{durationMs})}))).toEqual({kind:"succeeded"});
-            expect(fetch).toHaveBeenCalledWith("http://allocated/session/session/actions",{method:"POST",body:JSON.stringify({actions:[{type:"pointer",id:"finger1",parameters:{pointerType:"touch"},actions:[{type:"pointerMove",duration:0,x:10,y:20},{type:"pointerDown",button:0},{type:"pause",duration:durationMs??700},{type:"pointerUp",button:0}]}],gesture:"longPress"})});
+            expect(fetch).toHaveBeenCalledWith("http://allocated/session/session/actions",expect.objectContaining({method:"POST",body:JSON.stringify({actions:[{type:"pointer",id:"finger1",parameters:{pointerType:"touch"},actions:[{type:"pointerMove",duration:0,x:10,y:20},{type:"pointerDown",button:0},{type:"pause",duration:durationMs??700},{type:"pointerUp",button:0}]}],gesture:"longPress"})}));
         }
     });
     it.each([["mobile_swipe",300,"swipe"],["mobile_drag",700,"drag"]] as const)("frames %s duration and coordinates",async(name,duration,gesture)=>{
@@ -24,16 +24,24 @@ describe("iOS native control framing",()=>{
     it("splits Unicode into code points for native text entry",async()=>{
         const fetch=fetchFixture();
         await performIosControl(fetch,session,command("mobile_type_text",{text:"A😀é"}));
-        expect(fetch).toHaveBeenCalledWith("http://allocated/session/session/keys",{method:"POST",body:JSON.stringify({text:"A😀é",value:["A","😀","é"]})});
+        expect(fetch).toHaveBeenCalledWith("http://allocated/session/session/keys",expect.objectContaining({method:"POST",body:JSON.stringify({text:"A😀é",value:["A","😀","é"]})}));
     });
     it.each([["mobile_home",{script:"mobile: pressButton",args:[{name:"home"}]}],["mobile_lock",{script:"mobile: lock",args:[]}],["mobile_unlock",{script:"mobile: unlock",args:[]}]] as const)("frames %s execute route",async(name,body)=>{
         const fetch=fetchFixture();await performIosControl(fetch,session,command(name,{}));
-        expect(fetch).toHaveBeenCalledWith("http://allocated/session/session/execute/sync",{method:"POST",body:JSON.stringify(body)});
+        expect(fetch).toHaveBeenCalledWith("http://allocated/session/session/execute/sync",expect.objectContaining({method:"POST",body:JSON.stringify(body)}));
     });
     it("normalizes orientation and preserves native failure message",async()=>{
         const fetch=fetchFixture();await performIosControl(fetch,session,command("mobile_set_orientation",{orientation:"reverse-landscape"}));
-        expect(fetch).toHaveBeenCalledWith("http://allocated/session/session/orientation",{method:"POST",body:JSON.stringify({orientation:"LANDSCAPE"})});
+        expect(fetch).toHaveBeenCalledWith("http://allocated/session/session/orientation",expect.objectContaining({method:"POST",body:JSON.stringify({orientation:"LANDSCAPE"})}));
         expect(await performIosControl(async()=>{throw new Error("native denial");},session,command("mobile_home",{}))).toEqual({kind:"failed",message:"native denial"});
+    });
+});
+describe("the time an iOS control request may take",()=>{
+    const limit=async(name:string,args:object)=>{const fetch=fetchFixture();await performIosControl(fetch,session,command(name,args));return fetch.mock.calls[0]![1].timeoutMs;};
+    it("covers what the request itself does on the device",async()=>{
+        expect(await limit("mobile_home",{})).toBe(30000);
+        expect(await limit("mobile_long_press",{x:1,y:2,durationMs:45000})).toBe(75000);
+        expect(await limit("mobile_type_text",{text:"x".repeat(1000)})).toBe(130000);
     });
 });
 describe("iOS native simctl observations",()=>{

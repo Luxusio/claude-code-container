@@ -3128,7 +3128,7 @@ describe("device-lab host broker lifecycle commands", () => {
             const lateBeforeState = readFileSync(lateStateFile, "utf8"), lateBeforeCalls = commandRunner.mock.calls.length;
             let lateWallNow = Date.now();
             const lateClock = vi.spyOn(Date, "now").mockImplementation(() => lateWallNow);
-            afterNativeStopEffect = () => {monotonicOffset += 60_000; lateWallNow -= 86_400_000;};
+            afterNativeStopEffect = () => {monotonicOffset += 200_000; lateWallNow -= 86_400_000;};
             try {
                 const lateCleanup = await fetch(ownerRpcEndpoint(baseUrl, ownerId), {method: "POST", headers: ownerRpcHeaders(ownerId),
                     body: JSON.stringify({method: "broker.cleanup.owner", params: {backend: "windows-vm"}})});
@@ -6858,7 +6858,7 @@ describe("device-lab host broker lifecycle commands", () => {
         const sshTarget = "fixture@192.0.2.44", remotePath = "/tmp/broker-report.txt";
         const remoteScriptPath = "/tmp/ccc-macos-broker-desktop-guest-helper.sh";
         writeBrokerDevices(ownerId, "macos", [{ id: deviceId, backend: "macos-vm", status: "running", provider: "tart", providerInstance: `ccc-${ownerId}-broker`, ssh: { host: "192.0.2.44", user: "fixture" }, helper: { remoteScriptPath } }]);
-        const sshArgv = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", sshTarget, `'${remoteScriptPath}' click '22' '33' 'right'`];
+        const sshArgv = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", sshTarget, `'${remoteScriptPath}' click '22' '33' 'right'`];
         const ssh = join(binDir, "ssh"), scp = join(binDir, "scp");
         writeFileSync(ssh, `#!${process.execPath}
 const fs = require('node:fs'), args = process.argv.slice(2);
@@ -6868,8 +6868,8 @@ console.log(JSON.stringify({ok:true,clicked:{x:22,y:33,button:'right'}}));
 `);
         writeFileSync(scp, `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), args = process.argv.slice(2);
-if (args.length !== 6 || JSON.stringify(args.slice(0,4)) !== '["-o","BatchMode=yes","-o","StrictHostKeyChecking=no"]') throw new Error('Unexpected SCP options');
-const remote = ${JSON.stringify(`${sshTarget}:${remotePath}`)}, source = args[4], destination = args[5];
+if (args.length !== 7 || JSON.stringify(args.slice(0,5)) !== '["-o","BatchMode=yes","-o","StrictHostKeyChecking=no","--"]') throw new Error('Unexpected SCP options');
+const remote = ${JSON.stringify(`${sshTarget}:${remotePath}`)}, source = args[5], destination = args[6];
 const upload = destination === remote, stage = upload ? source : destination;
 if ((!upload && source !== remote) || path.dirname(path.dirname(stage)) !== ${JSON.stringify(stageParent)} || path.basename(stage) !== 'payload') throw new Error('Unexpected SCP target or stage');
 fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({tool:'scp',args,stage}) + '\\n');
@@ -6911,8 +6911,8 @@ fs.copyFileSync(upload ? stage : ${JSON.stringify(guestFile)}, upload ? ${JSON.s
             const upload = calls.find(call => call.tool === "scp" && call.args.at(-1) === `${sshTarget}:${remotePath}`);
             const download = calls.find(call => call.tool === "scp" && call.args.at(-2) === `${sshTarget}:${remotePath}`);
             if (!upload?.stage || !download?.stage) throw new Error("SCP did not observe both allocated transfer stages");
-            expect(upload.args).toEqual(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", upload.stage, `${sshTarget}:${remotePath}`]);
-            expect(download.args).toEqual(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", `${sshTarget}:${remotePath}`, download.stage]);
+            expect(upload.args).toEqual(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", upload.stage, `${sshTarget}:${remotePath}`]);
+            expect(download.args).toEqual(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", `${sshTarget}:${remotePath}`, download.stage]);
             for (const stage of [upload.stage, download.stage]) {
                 expect(dirname(dirname(stage))).toBe(stageParent);
                 expect(existsSync(dirname(stage))).toBe(false);
@@ -8784,8 +8784,8 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         const ssh = join(binDir, "ssh"), scp = join(binDir, "scp");
         writeFileSync(ssh, `#!${process.execPath}
 const fs = require('node:fs'), args = process.argv.slice(2);
-if (JSON.stringify(args.slice(0,5)) !== ${JSON.stringify(JSON.stringify(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", sshTarget]))} || args.length !== 6) throw new Error('Unexpected recording SSH target');
-const command = args[5];
+if (JSON.stringify(args.slice(0,6)) !== ${JSON.stringify(JSON.stringify(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", sshTarget]))} || args.length !== 7) throw new Error('Unexpected recording SSH target');
+const command = args[6];
 fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({tool:'ssh',args,pid:process.pid}) + '\\n');
 if (command === ${JSON.stringify(startCommand)}) {
     fs.writeFileSync(${JSON.stringify(guestArtifact)}, ${JSON.stringify(videoBytes)});
@@ -8798,8 +8798,8 @@ else if (command !== ${JSON.stringify(stopCommand)}) throw new Error('Unexpected
 `);
         writeFileSync(scp, `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), args = process.argv.slice(2);
-if (args.length !== 6 || JSON.stringify(args.slice(0,4)) !== '["-o","BatchMode=yes","-o","StrictHostKeyChecking=no"]' || args[4] !== ${JSON.stringify(`${sshTarget}:${remotePath}`)}) throw new Error('Unexpected recording SCP target');
-const stage = args[5];
+if (args.length !== 7 || JSON.stringify(args.slice(0,5)) !== '["-o","BatchMode=yes","-o","StrictHostKeyChecking=no","--"]' || args[5] !== ${JSON.stringify(`${sshTarget}:${remotePath}`)}) throw new Error('Unexpected recording SCP target');
+const stage = args[6];
 if (path.dirname(path.dirname(stage)) !== ${JSON.stringify(stageParent)} || path.basename(stage) !== 'payload') throw new Error('Unexpected recording output stage');
 fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({tool:'scp',args,stage}) + '\\n');
 fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
@@ -8841,8 +8841,8 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
             expect(existsSync(guestArtifact)).toBe(false);
             const calls = readFileSync(logPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as { tool: string; args: string[]; pid?: number; stage?: string });
             expect(calls).toEqual(expect.arrayContaining([
-                expect.objectContaining({ tool: "ssh", args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", sshTarget, startCommand], pid: recorder!.pid }),
-                expect.objectContaining({ tool: "ssh", args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", sshTarget, removeCommand] }),
+                expect.objectContaining({ tool: "ssh", args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", sshTarget, startCommand], pid: recorder!.pid }),
+                expect.objectContaining({ tool: "ssh", args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", sshTarget, removeCommand] }),
             ]));
             const copied = calls.find(call => call.tool === "scp");
             if (!copied?.stage) throw new Error("SCP did not observe the allocated recording stage");
@@ -8861,7 +8861,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                     // expires itself; wait for it without signaling an unadmitted PID.
                     const allocation = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean)
                         .map(line => JSON.parse(line) as { tool: string; args: string[]; pid: number })
-                        .find(call => call.tool === "ssh" && call.args[5] === startCommand);
+                        .find(call => call.tool === "ssh" && call.args[6] === startCommand);
                     if (allocation) await expect.poll(() => readDeviceRuntimeProcessIdentity(allocation.pid)).toBeNull();
                 }
             } finally {
@@ -9429,6 +9429,34 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
             expect(JSON.parse(readFileSync(join(backendRoot(ownerId, "android"), "devices.json"), "utf8")).devices[0].recording).toBeNull();
         } finally {
             try { process.kill(-processIdentity.pid, "SIGKILL"); } catch { /* already exited */ }
+            await close(server);
+            cleanupOwner(ownerId);
+        }
+    });
+
+    it.skipIf(process.platform === "win32")("fetches a video that takes longer than a short command, and answers others meanwhile", async () => {
+        const ownerId = deviceLabOwnerId(process.env.HOME!);
+        const fakeAdb = join(process.env.HOME!, "fake-adb-slow-pull"), started = join(process.env.HOME!, "pull-started"), localPath = join(process.env.HOME!, "slow.mp4");
+        writeFileSync(fakeAdb, `#!/bin/sh\nif [ "$3" = "pull" ]; then : > "${started}"; sleep 3; printf 'video' > "$5"; fi\nexit 0\n`);
+        chmodSync(fakeAdb, 0o755);
+        writeBrokerDevices(ownerId, "android", [{ id: "pixel", status: "running", backend: "android-emulator", port: 5584, recording: {
+            active: false, stoppedAt: "2026-12-28T00:00:00.000Z", artifactCopyPending: true, provider: "adb-screenrecord", authority: "host-broker", processOwner: "host-broker",
+            startedBy: "broker.device.recording.start", runtimeId: "slow-pull", pid: 12345, processIdentity: { pid: 12345, startToken: "ended", commandHash: "a".repeat(64) },
+            remotePath: "/sdcard/slow.mp4", localPath,
+        } }]);
+        const server = createDeviceBrokerServer({ cwd: process.env.HOME!, host: "127.0.0.1", port: 0, providerPaths: { adb: fakeAdb }, commandTimeoutMs: 1000 });
+        const baseUrl = await listen(server);
+        try {
+            let ended = false;
+            const stop = fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId), body: JSON.stringify({
+                method: "broker.device.tool.invoke", params: { tool: "device_record_video_stop", backend: "android-emulator", deviceId: "pixel" },
+            }) }).finally(() => { ended = true; });
+            await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 5000 });
+            expect((await fetch(`${baseUrl}/health`)).status).toBe(200);
+            expect(ended).toBe(false);
+            expect(await (await stop).json()).toMatchObject({ ok: true, result: { stopped: true } });
+            expect(readFileSync(localPath, "utf8")).toBe("video");
+        } finally {
             await close(server);
             cleanupOwner(ownerId);
         }
@@ -12609,7 +12637,7 @@ describe('emitted default-runner Windows Sandbox HTTP responsiveness', () => {
 });
 
 describe('emitted default-runner Android HTTP responsiveness', () => {
-    it('yields during native create and keeps the host allocation lock through provisioning and claim', async () => {
+    it('answers others during native create, and keeps the port it chose until the emulator is recorded', async () => {
         const fixture = await createAndroidHttpFixture('create');
         try {
             const params = {backend: 'android-emulator', command: 'device_create', deviceId: 'responsive-pixel', name: 'Responsive Pixel', port: 5586,
@@ -12618,14 +12646,14 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             await fixture.waitForGate(first);
             const conflicting = fixture.rpc(1, 'broker.command.invoke', {...params, deviceId: 'conflicting-pixel'});
             await fixture.assertResponsive(first);
-            expect(conflicting.settled()).toBe(false);
+            expect(await conflicting.result).toMatchObject({status: 409, body: {ok: false, error: 'android-emulator-port-conflict'}});
+            expect(first.settled()).toBe(false);
             expect(fixture.records()).toEqual([]);
             expect(fixture.records(1)).toEqual([]);
             expect(fixture.nativeCalls().filter(call => call.tool === 'avdmanager' && call.args[0] === 'create')).toHaveLength(1);
             fixture.release();
             const firstReply = await first.result;
             expect(firstReply, JSON.stringify({reply: firstReply, nativeCalls: fixture.nativeCalls()})).toMatchObject({status: 200, body: {ok: true, result: {device: {id: 'responsive-pixel', port: 5586, status: 'stopped'}}}});
-            expect(await conflicting.result).toMatchObject({status: 409, body: {ok: false, error: 'android-emulator-port-conflict'}});
             expect(fixture.records()).toEqual([expect.objectContaining({id: 'responsive-pixel', port: 5586, status: 'stopped'})]);
             expect(fixture.records(1)).toEqual([]);
             expect(fixture.nativeCalls().filter(call => call.tool === 'avdmanager' && call.args[0] === 'create')).toHaveLength(1);
@@ -12726,7 +12754,9 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             }
             expect(fixture.records()).toEqual([expect.objectContaining({...fixture.initial, appium: null, status: 'running'})]);
             expect(fixture.nativeCalls().filter(call => call.tool === 'adb' && call.args.at(-1) === 'kill')).toHaveLength(1);
-            expect(fixture.nativeCalls().filter(call => call.tool === 'adb').at(-1)?.args.at(-1)).toBe('kill');
+            // After it the broker only looks whether the emulator went after all.
+            const adbCalls = fixture.nativeCalls().filter(call => call.tool === 'adb').map(call => call.args.slice(call.args[0] === '-s' ? 2 : 0).join(' '));
+            expect(adbCalls.slice(adbCalls.indexOf('emu kill') + 1).filter(call => !['devices -l', 'emu avd name'].includes(call))).toEqual([]);
             // Releasing the external gate after the reply must not resurrect the
             // timed-out native command and mutate the runtime after lock release.
             fixture.release();

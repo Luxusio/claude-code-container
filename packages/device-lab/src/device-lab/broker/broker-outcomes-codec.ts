@@ -382,6 +382,7 @@ export function renderBrokerIosMacosLifecycle(outcome: BrokerIosLifecycleRespons
                     result: { ...lifecycleResult(context, redactDevice(outcome.device), outcome.execution, invoked, mutatesHost),
                         ...(shutdown ? {shutdown} : {}),
                         ...(retryExecution ? {retryExecution: renderBrokerLifecycleObservation(retryExecution)} : {}),
+                        ...("simulatorBoot" in outcome && outcome.simulatorBoot ? {boot: {ready: outcome.simulatorBoot.ready, skipped: false, provider: "simctl"}} : {}),
                         ...(boot?.ok ? {boot: {ready: boot.ready, skipped: boot.skipped === true, provider: "tart", ip: boot.sshHost || null}} : {}),
                         ...(helperPreparation ? {helper: helperPreparation.helper.provisioning || helperPreparation.helper,
                             ...(!helperPreparation.ok ? {helperPreparation} : {})} : {}),

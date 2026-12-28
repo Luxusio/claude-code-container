@@ -44,14 +44,23 @@ describe("Android wireless policy over normalized observations", () => {
         expect(f.calls).toEqual([["discover"], ["inventory", f.target]]);
     });
 
-    it("connect uses serial precedence and carries attachment guidance without inspecting successful evidence", () => {
+    it("connect reads the serial as address when no host is given, and carries attachment guidance without inspecting successful evidence", () => {
         const f = fixture();
         const contradictory = { ...f.evidence, status: 23, stderr: "diagnostic only" };
         f.ports.connect = (selected, endpoint, timeout) => { f.calls.push(["connect", selected, endpoint, timeout]); return { ok: true, evidence: contradictory }; };
-        const result = createAndroidWirelessApplication(f.ports).handle({ action: "connect", serial: "[2001:db8::2]:4321", host: "ignored", port: 5555, timeoutMs: 777 });
+        const result = createAndroidWirelessApplication(f.ports).handle({ action: "connect", serial: "[2001:db8::2]:4321", port: 5555, timeoutMs: 777 });
         expect(result).toEqual({ kind: "completed", action: "connect", target: "[2001:db8::2]:4321", connection: contradictory,
             attachNext: { tool: "device_attach", arguments: { backend: "android-device", connection: "wifi", host: "2001:db8::2", port: 4321 } } });
         expect(f.calls).toEqual([["discover"], ["connect", f.target, "[2001:db8::2]:4321", 777]]);
+    });
+
+    it.each([
+        { action: "connect" },
+        { action: "pair", pairHost: "192.0.2.1", pairPort: 37099, pairingCode: "123456" },
+    ])("$action uses the given host as address even when the USB serial is named too", args => {
+        const f = fixture();
+        expect(createAndroidWirelessApplication(f.ports).handle({ ...args, serial: "R3CN00000", host: "192.0.2.1" })).toMatchObject({ kind: "completed", target: "192.0.2.1:5555" });
+        expect(f.calls.at(-1)).toEqual(["connect", f.target, "192.0.2.1:5555", 15000]);
     });
 
     it("uses the default connect port and forwards the mutation timeout to its native leaf", () => {

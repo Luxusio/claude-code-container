@@ -5,6 +5,8 @@ import { recordingOf, recordingString, recordingLabel, recordingProvider, record
  * @typedef {import('../domain/direct-recording.mjs').RecordingArguments} Args
  * @typedef {import('../domain/direct-recording.mjs').RecordingOutcome} Outcome
  * @typedef {import('../ports/direct-recording.mjs').AndroidRecordingPorts|import('../ports/direct-recording.mjs').SimulatorRecordingPorts|import('../ports/direct-recording.mjs').MacosRecordingPorts} ProcessPorts */
+/** Packing the pictures of a long recording takes the helper far longer than any other request. */
+const SANDBOX_ARCHIVE_TIMEOUT_MS = 120000;
 /** @param {string} message @returns {import('../domain/direct-recording.mjs').RecordingRefusal} */
 function failure(message) { return { kind: 'failure', message }; }
 /** @param {import('../ports/direct-recording.mjs').DirectRecordingPorts} ports */
@@ -439,7 +441,7 @@ export function createDirectRecordingApplication(ports) {
         if (!previous?.active) return failure(`No ${label} recording active for ${args.deviceId}`);
         const policy = effects.validatePath(args.localPath || recordingString(previous, 'localPath') || effects.localPath(device));
         if (!policy.ok) return failure(policy.message);
-        const result = await effects.helper(device, 'record_stop', { sessionId: previous.sessionId }, args.helperTimeoutMs || 10000);
+        const result = await effects.helper(device, 'record_stop', { sessionId: previous.sessionId }, args.helperTimeoutMs || SANDBOX_ARCHIVE_TIMEOUT_MS);
         if (result.error !== undefined) return failure(`${result.error}. ${label} recording state preserved for retry for ${args.deviceId}.`);
         const error = !result.response.ok ? result.response.error || 'Windows helper recording stop failed' : null;
         if (error) return failure(`${error}. ${label} recording state preserved for retry for ${args.deviceId}.`);

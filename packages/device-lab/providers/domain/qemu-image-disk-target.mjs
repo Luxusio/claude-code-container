@@ -1,3 +1,5 @@
+import { operationLimitMs } from "./operation-limits.mjs";
+
 /** Domain-owned mutable facts mirror the existing public structural carriers.
  * @typedef {{[key: string]: unknown, pid?: unknown, command?: unknown, startedAt?: unknown}} QemuRuntime
  * @typedef {{
@@ -23,7 +25,6 @@
  * }} QemuTarget
  */
 const SUPPORTED_IMAGE_FORMATS = new Set(["qcow2", "raw"]);
-const MAX_GUEST_EXEC_TIMEOUT_MS = 600000;
 const PROVIDER_NAME = "container-qemu";
 
 /** @param {{format?: unknown}} [args] @param {unknown} [sourcePath] @returns {"qcow2" | "raw" | null} */
@@ -42,7 +43,7 @@ export function qemuCommandTimeout(value, fallback) {
     if (value === undefined || value === null || value === "") return fallback;
     const parsed = Number(value);
     if (!Number.isInteger(parsed) || parsed < 1) return fallback;
-    return Math.min(parsed, MAX_GUEST_EXEC_TIMEOUT_MS);
+    return operationLimitMs(parsed);
 }
 
 /** @param {unknown} value @param {string} [fallback] @returns {string} */

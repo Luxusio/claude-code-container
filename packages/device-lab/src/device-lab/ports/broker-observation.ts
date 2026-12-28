@@ -102,7 +102,7 @@ export interface LifecyclePreviewPorts<Parsed extends LifecyclePreviewRequest, C
     readonly createDefinition: (ownerId: string, parsed: Parsed) => unknown;
     readonly assertWritable: (devices: () => unknown[]) => void;
     readonly createPlan: (ownerId: string, parsed: Parsed, context: Context) => ProviderPlan;
-    readonly existingPlan: (ownerId: string, parsed: Parsed, device: unknown, context: Context) => ProviderPlan;
+    readonly existingPlan: (ownerId: string, parsed: Parsed, device: unknown, context: Context) => ProviderPlan | PromiseLike<ProviderPlan>;
     readonly attachmentMatches: (ownerId: string, parsed: Parsed, device: Record<string, unknown>) => boolean;
 }
 
@@ -114,7 +114,7 @@ export interface HostBackendDiscoveryPorts {
 }
 
 export interface BrokerDeviceStatusPorts<Connection, Receipt> {
-    preview(owner: string, request: DeviceStatusRequest, params: unknown): DeviceStatusPreparation<Connection>;
+    preview(owner: string, request: DeviceStatusRequest, params: unknown): DeviceStatusPreparation<Connection> | PromiseLike<DeviceStatusPreparation<Connection>>;
     refreshPhysicalLease(owner: string, request: DeviceStatusRequest, device: Record<string, unknown>): DeviceStatusPhysicalAdmission;
     observe(connection: Connection): DeviceStatusExecution<Receipt> | PromiseLike<DeviceStatusExecution<Receipt>>;
     observeHyperVFallback(connection: Connection, deadline: number): Promise<DeviceStatusExecution<Receipt>>;
