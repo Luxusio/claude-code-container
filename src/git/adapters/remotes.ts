@@ -62,7 +62,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         : there && !present ? blocked("fetch-first","원격에 아직 받지 않은 커밋이 있습니다. 먼저 Pull로 받아 합친 뒤 다시 Push하세요.") : {};
     // A program that the user has allowed or set up for the other side stands for itself.
     const {own,user} = repo.settings, receivepack = "remote." + remote + ".receivepack";
-    const isOwn = own.some(([key]) => key === receivepack) || [...user].some(entry => entry.startsWith(receivepack + "\n"));
+    const isOwn = own.some(([key]) => key === receivepack) || user.some(([key]) => key === receivepack);
     const receiver = "blocked" in reason || isOwn ? undefined : await receiverAt(address,repo.cwd), stop = receiver && objection(receiver,!!request.unattended);
     if (stop) return stop;
     // The panel shows no submodule, so it sends none. The check of the user for commits that are missing there stays.
