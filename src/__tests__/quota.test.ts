@@ -42,7 +42,7 @@ it("shows only what the CLI of this session told, and passes no other account of
     expect((await docker.usage("codex")).accounts).toEqual([]);
 });
 
-it("previews settings without writing and rejects stale or untrusted changes", async () => {
+it("rejects stale or untrusted changes", async () => {
     const config = join(home,".ccc","config.json"), read = () => JSON.parse(readFileSync(config,"utf8"));
     mkdirSync(join(home,".ccc"));
     const original = {defaultTool:"claude",remote:{token:"keep private"},custom:7};
@@ -51,9 +51,7 @@ it("previews settings without writing and rejects stale or untrusted changes", a
     const current = await call("pageSettings",{});
     expect(current).toEqual({version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}});
     const candidate = {...current,defaultTool:"codex"};
-    expect(await call("pageSettingsPreview",{candidate})).toEqual({current,incoming:candidate});
     for (const attrs of [{remote:{}},{inbox:{refreshSeconds:0}},{usage:{token:"private"}},{version:2}]) {
-        await expect(call("pageSettingsPreview",{candidate:{...candidate,...attrs}})).rejects.toMatchObject({code:"invalid"});
         await expect(call("pageSettingsApply",{candidate:{...candidate,...attrs},expected:current})).rejects.toMatchObject({code:"invalid"});
     }
     await expect(call("pageSettingsApply",{candidate})).rejects.toThrow();

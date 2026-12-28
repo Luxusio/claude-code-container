@@ -1,11 +1,12 @@
 import childProcess, { ChildProcess } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, writeSync } from "fs";
 import { join } from "path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanupFakeMacosMcpContext, createFakeMacosMcpContext, type FakeMacosMcpContext } from "./helpers/fake-macos-mcp-fixture.js";
 import { handleMacosTool, listMacosDevices } from "@ccc/device-lab/providers/backends/macos-vm.mjs";
+import { noteCreation } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import { withOwnerDeviceOperation } from "@ccc/device-lab/providers/state/device-store.mjs";
 import { updateMacosDevice, writeMacosDevices } from "@ccc/device-lab/providers/state/macos-state.mjs";
 import { readProcessIdentity, readProcessIdentityAsync } from "@ccc/device-lab/providers/state/process-identity.mjs";
@@ -323,7 +324,10 @@ describe("macOS VM backend with fake Tart provider", () => {
         expect(newLog).toMatch(/tart run (?:--with-softnet )?ccc-/);
 
         expect((await handleMacosTool("device_stop", { deviceId }))?.isError).not.toBe(true);
+        const operations = join(macosStatePath(), "..", "operations");
+        noteCreation(operations, deviceId, { name: "ccc-kept", nameWasFree: true });
         expect((await handleMacosTool("device_delete", { deviceId }))?.isError).not.toBe(true);
+        expect(readdirSync(operations).filter(name => name.endsWith(".creating.json"))).toEqual([]);
         writeFileSync(logPath, "");
     });
 
@@ -480,6 +484,7 @@ describe("macOS VM backend with fake Tart provider", () => {
                 return originalSpawn(command, args, options);
             }
             observedRun = true;
+            writeSync((options.stdio as number[])[2], "the disk is in use");
             const child = new ChildProcess();
             queueMicrotask(() => { child.exitCode = 0; child.emit("exit", 0, null); });
             return child;
@@ -489,7 +494,7 @@ describe("macOS VM backend with fake Tart provider", () => {
             const started = await handleMacosTool("device_start", { deviceId });
             expect(observedRun).toBe(true);
             expect(started?.isError).toBe(true);
-            expect((started?.content as Array<{ text?: string }>)[0].text).toContain("exited before it was ready: exit 0");
+            expect((started?.content as Array<{ text?: string }>)[0].text).toContain("exited before it was ready: exit 0\nthe disk is in use");
             const state = JSON.parse(readFileSync(macosStatePath(), "utf-8")) as {
                 devices: Array<{ id: string; status: string; lifecycle?: unknown; runtime?: unknown }>;
             };
@@ -720,6 +725,7 @@ describe("macOS VM backend with fake Tart provider", () => {
             + `}\n`
             + `if (args[0] === "delete") {\n`
             + `  if (!fs.existsSync(resource(args[1]))) process.exit(6);\n`
+            + `  if (args[1].includes("-restore-") && fs.existsSync(process.env.FAKE_TART_INTERRUPTED + "-keep") && fs.readFileSync(resource(args[1]), "utf8") === "primary") process.exit(9);\n`
             + `  if (args[1] === process.env.FAKE_TART_PRIMARY) {\n`
             + `    const state = JSON.parse(fs.readFileSync(process.env.FAKE_TART_STATE, "utf8"));\n`
             + `    const device = state.devices.find((item) => item.id === process.env.FAKE_TART_DEVICE_ID);\n`
@@ -839,6 +845,17 @@ describe("macOS VM backend with fake Tart provider", () => {
             };
             expect(resumedPayload.device.restoreRecovery).toBeNull();
             expect(resumedPayload.device.restoredFrom.name).toBe("Crash Point");
+
+            // A copy that only could not be deleted must not come back as the content of another snapshot.
+            const disk = join(resourceDir, encodeURIComponent(primary));
+            writeFileSync(disk, "second");
+            expect((await handleMacosTool("device_snapshot_create", { deviceId, snapshotName: "Second" }))?.isError).not.toBe(true);
+            writeFileSync(`${interruptionPath}-keep`, "");
+            for (const [snapshotName, content] of [["Crash Point", "primary"], ["Second", "second"], ["Second", "second"]]) {
+                writeFileSync(disk, "changed again");
+                expect((await handleMacosTool("device_snapshot_restore", { deviceId, snapshotName }))?.isError).not.toBe(true);
+                expect(readFileSync(disk, "utf-8")).toBe(content);
+            }
         } finally {
             writeFileSync(tartPath, originalTart);
             chmodSync(tartPath, 0o755);

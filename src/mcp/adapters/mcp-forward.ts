@@ -55,6 +55,7 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
         resolveClaudeProfile: profile => getClaudeJsonFile(profile),
         withClaudeProfile: withClaudeDocument,
         readClaudeProfileDocument: file => existsSync(file) ? () => readClaudeDocument(file) : undefined,
+        peekClaudeProfileDocument: readOptionalDocument,
         readHostMcpDocument: () => readHostMcpDocument(),
         createManagedMcpServers: () => ({
             chromeDevtools: {

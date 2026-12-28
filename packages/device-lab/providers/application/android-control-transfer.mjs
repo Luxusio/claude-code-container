@@ -76,15 +76,10 @@ export function createAndroidControlTransfer(ports) {
         const plan = androidActionPlan(operation, input);
         if (!plan) return undefined;
         if (!plan.ok) return { kind: "text", message: plan.message };
-        const first = perform(target, plan.intent);
-        if (!first.ok) return { kind: "command-failure", evidence:first.evidence };
-        if (plan.doubleTap) {
-            const second = perform(target, plan.intent);
-            return second.ok
-                ? { kind: 'completed', completion:plan.completion, evidence:second.evidence }
-                : { kind: "command-failure", evidence:second.evidence };
-        }
-        return { kind: 'completed', completion:plan.completion, evidence:first.evidence };
+        const done = plan.doubleTap && plan.intent.kind === "tap" ? ports.doubleTap(target, plan.intent.point) : perform(target, plan.intent);
+        return done.ok
+            ? { kind: 'completed', completion:plan.completion, evidence:done.evidence }
+            : { kind: "command-failure", evidence:done.evidence };
     }
     /** @param {Target} target @param {import('../domain/android-control-transfer.mjs').Intent} intent */
     function perform(target, intent) {

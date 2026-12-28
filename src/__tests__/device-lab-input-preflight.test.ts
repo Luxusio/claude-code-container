@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "fs";
+import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import Ajv from "ajv";
 import { describe, expect, it } from "vitest";
@@ -36,6 +36,9 @@ describe("mobile input preflight over public MCP", () => {
         const context = await createDeviceLabMcpTestContext({ env, setupHome(home) {
             log = join(home, "preparation.jsonl");
             writeFileSync(log, "");
+            env.PATH = join(home, "tools");
+            mkdirSync(env.PATH);
+            writeFileSync(join(env.PATH, process.platform === "win32" ? "adb.exe" : "adb"), "", { mode: 0o755 });
             const preload = join(home, "trace-preparation.cjs");
             writeFileSync(preload, `const fs=require('fs'),cp=require('child_process');
 const record=(kind,args)=>fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({kind,args})+'\\n');
@@ -64,7 +67,7 @@ require('module').syncBuiltinESMExports();`);
             // Prove the trace observes real preparation when valid input proceeds.
             writeFileSync(log, "");
             await context.client.callTool(route === "direct"
-                ? { name: "devices", arguments: { view: "backends", implicitBroker: false } }
+                ? { name: "devices", arguments: { view: "available", backend: "android-device", implicitBroker: false } }
                 : { name: "key", arguments: { ...routing, keyCode: 0 } });
             expect(readFileSync(log, "utf8")).not.toBe("");
         } finally { await cleanupDeviceLabMcpTestContext(context); }

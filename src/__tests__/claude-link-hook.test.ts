@@ -7,19 +7,19 @@ const path = "../../scripts/claude-link/hooks/register.ts";
 async function claude() {
     const {register} = await import(path) as {register(on: (name: string, run: Handler) => void): void};
     const handlers = new Map<string,Handler>(), sent: {path: string; data: Record<string,unknown>}[] = [], orders: object[] = [], abort = vi.fn(() => Promise.resolve());
-    let tick = () => Promise.resolve(), away = false, entered: (value: object) => void = () => undefined;
+    let tick = () => Promise.resolve(), away = false, status = 200, entered: (value: object) => void = () => undefined;
     const $ = {env:{get:(name: string) => Promise.resolve(name)},turn:{abort},clock:{every:(_ms: number, run: () => Promise<void>) => { tick = run; }},
         prompt:{submit:() => new Promise(done => { entered = done; })},
         http:{fetch:(url: string, {body}: {body: string}) => {
             const path = url.split("/link/")[1];
             if (away) return Promise.reject(new Error("away"));
             sent.push({path,data:JSON.parse(body) as Record<string,unknown>});
-            return Promise.resolve({status:200,text:JSON.stringify(path === "next" ? orders.shift() ?? {op:"none"} : {})});
+            return Promise.resolve({status,text:JSON.stringify(path === "next" ? orders.shift() ?? {op:"none"} : {})});
         }}};
     register((name,run) => { handlers.set(name,run); });
     const event = (name: string, e = {}) => handlers.get(name)!($,e,() => undefined);
     await event("session.start");
-    return {sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },away(is: boolean) { away = is; }};
+    return {sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },drop:() => { entered({drop:"busy"}); },away(is: boolean) { away = is; },answers(with_: number) { status = with_; }};
 }
 const prompt = {op:"prompt",ids:["m1"],text:"일",asUser:true};
 
@@ -39,4 +39,25 @@ it("stops a turn that the user stopped before it began, and only that one", asyn
     await c.event("turn.start",{turnId:"t1"}); expect(c.abort).toHaveBeenCalledWith({turnId:"t1"});
     await c.event("turn.complete",{turnId:"t1",answer:"",reason:"aborted"}); await c.event("turn.start",{turnId:"t2"});
     expect(c.abort).toHaveBeenCalledTimes(1);
+});
+
+it("reports every turn, also after it had nothing to report for a while", async () => {
+    const c = await claude(), answers = () => c.sent.filter(s => s.path === "ended").map(s => s.data.answer);
+    await c.tick(); await c.tick();
+    for (const n of ["1","2"]) { await c.event("turn.start",{turnId:"t" + n}); await c.event("turn.complete",{turnId:"t" + n,answer:n,reason:"answer"}); await c.tick(); }
+    expect(answers()).toEqual(["1","2"]);
+});
+
+it("keeps a report that CCC could not store, and gives up one that it refuses", async () => {
+    const c = await claude(), end = (n: string) => c.event("turn.complete",{turnId:n,answer:n,reason:"answer"}), sent = () => c.sent.splice(0).map(s => s.path);
+    c.answers(503); await end("1"); await c.tick(); expect(sent()).toEqual(["ended","ended"]);
+    c.answers(200); await c.tick(); expect(sent()).toEqual(["ended","next"]);
+    c.answers(400); await end("2"); c.answers(200); await c.tick(); expect(sent()).toEqual(["ended","next"]);
+});
+
+it("does not stop a later turn because of a prompt that never entered", async () => {
+    const c = await claude();
+    c.order(prompt); c.order({op:"stop"}); await c.tick(); await c.tick(); c.drop(); await new Promise(done => setTimeout(done,0));
+    expect(c.sent.at(-1)).toEqual({path:"refused",data:{ids:["m1"]}});
+    await c.event("turn.start",{turnId:"typed"}); expect(c.abort).not.toHaveBeenCalled();
 });

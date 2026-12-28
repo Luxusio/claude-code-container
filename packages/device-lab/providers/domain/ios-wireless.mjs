@@ -1,4 +1,4 @@
-/** @typedef {{name:string,udid:string,version:string|null,connection:string,raw:string}} IosWirelessDevice */
+/** @typedef {{name:string,udid:string,version:string|null,connection:string,availability?:string,raw:string}} IosWirelessDevice */
 /** @typedef {{available:boolean,missing:string[],devices:IosWirelessDevice[],error?:string,then?:never}} IosWirelessInventory */
 /** @typedef {{backend?:unknown,action?:unknown,udid?:unknown}} IosWirelessArguments */
 

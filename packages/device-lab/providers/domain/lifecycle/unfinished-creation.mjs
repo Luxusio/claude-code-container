@@ -28,7 +28,7 @@ export function creationIsRecorded(note, records) {
 /**
  * Simulators may share a name, so the one that was made is the one that was not there before.
  * @param {CreationNote} note
- * @param {readonly {name?: unknown, udid?: unknown}[]} simulators
+ * @param {readonly {name?: unknown, udid?: unknown, state?: unknown}[]} simulators
  * @param {readonly unknown[]} records
  * @returns {{kind: "absent"} | {kind: "made", udid: string} | {kind: "unknown"}}
  */
@@ -36,11 +36,12 @@ export function simulatorOfCreation(note, simulators, records) {
     const { name, before } = note.made;
     const found = simulators.filter(simulator => simulator.name === name && !(before ?? []).includes(String(simulator.udid)));
     if (found.length === 0) return { kind: "absent" };
-    const udid = found[0].udid;
+    const { udid, state } = found[0];
     if (!note.made.nameWasFree && !before || found.length > 1 || typeof udid !== "string" || !udid) return { kind: "unknown" };
     const used = records.some(record => {
         const kept = /** @type {Record<string, unknown>} */ (record ?? {});
         return kept.udid === udid || kept.simulatorName === name && !kept.udid;
     });
-    return used ? { kind: "unknown" } : { kind: "made", udid };
+    // One that runs is in use, whatever its creation came to.
+    return used || state !== "Shutdown" ? { kind: "unknown" } : { kind: "made", udid };
 }

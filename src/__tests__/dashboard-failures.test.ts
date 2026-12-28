@@ -38,7 +38,7 @@ it("sends the limit for the warning along with the remaining usage", async () =>
     const usage = async () => [{provider:"claude",profile:"default",state:"ready",windows:[{label:"5시간",remaining:30}]}];
     const services = {accounts:{usage}}, {usage:before,...settings} = await call("settingsRead",{}) as {usage: {warningPercent: number}};
     expect(await call("dashboardQuery",{query:"usage"},services)).toMatchObject({warningPercent:before.warningPercent});
-    await call("settingsSave",{change:{usage:{warningPercent:40}},expected:{...settings,usage:before}});
+    await call("settingsApply",{general:{change:{usage:{warningPercent:40}},expected:{...settings,usage:before}},documents:[]});
     expect(await call("dashboardQuery",{query:"usage"},services)).toMatchObject({warningPercent:40,rows:[{provider:"claude"}]});
     expect(await call("dashboardQuery",{query:"recentSessions"},services)).not.toHaveProperty("warningPercent");
 });

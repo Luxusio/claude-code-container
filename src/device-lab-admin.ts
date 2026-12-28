@@ -54,6 +54,7 @@ import {
     releaseWindowsSandboxLockForOwner,
     runCommand,
     transitionOwnerDeviceRecordWithPhysicalLease,
+    forgetOwnerDeviceCreations,
     withAdminOwnerDeviceOperation,
 } from "./device-lab-cleanup.js";
 import type { Backend, CommandResult, OwnerDeviceMatch, PhysicalLeaseRecord } from "./device-lab-cleanup.js";
@@ -602,7 +603,10 @@ function deviceAdminPrune() {
         readDevices: (ownerId, stateKey) => readDevices(ownerId, stateKey),
         sameRecord: (current, expected) => isDeepStrictEqual(current, expected),
         withRecordLock: (ownerId, stateKey, deviceId, decide) => withAdminOwnerDeviceOperation(ownerId, stateKey, deviceId, decide),
-        removeRecord: (ownerId, backend, expected) => transitionOwnerDeviceRecordWithPhysicalLease(ownerId, backend, expected, null),
+        removeRecord: (ownerId, backend, expected) => {
+            forgetOwnerDeviceCreations(ownerId, backend.stateKey, expected);
+            return transitionOwnerDeviceRecordWithPhysicalLease(ownerId, backend, expected, null);
+        },
         releaseWindowsClaim: (ownerId, backend, device) => { releaseWindowsSandboxLockForOwner(ownerId, backend, device); return undefined; },
     });
 }

@@ -65,13 +65,6 @@ export const createDashboardFeature: FeatureFactory = context => {
                 return services.automations.start(automation,requestId);
             }),
             settingsRead:reading(z.strictObject({}),() => ({...generalSettings(),...settingsProblem()})),
-            settingsSave:action(z.strictObject({change:z.unknown(),expected:z.unknown()}),({change,expected}) => {
-                const next = parsed({...(change as object),version:2}), before = parsed({...(expected as object),version:2});
-                const {defaultTool,inbox,usage,sessions} = before;
-                if (!defaultTool || !inbox || !usage || next.dashboards || next.layouts) throw new ServerError("invalid","설정을 다시 읽고 시도하세요.");
-                saveChecked(generalOf(next),{defaultTool,inbox,usage,...(sessions ? {sessions} : {})});
-                return generalSettings();
-            }),
             /** Without `only`, everything the user saved. */
             settingsExport:reading(z.strictObject({only:z.strictObject(target).optional()}),({only}) => {
                 if (!only) return exportSettings(documents.saved());
@@ -106,6 +99,5 @@ export const createDashboardFeature: FeatureFactory = context => {
             if ((error as Error).message === "Settings changed since preview") throw new ServerError("changed","기본 설정이 그 사이에 바뀌었습니다. 다시 확인하세요.",{current:generalSettings()});
             throw new ServerError("not-saved","기본 설정을 저장하지 못했습니다. ~/.ccc/config.json 파일을 확인하세요.");
         }
-        events.publish({type:"settings.changed"});
     }
 };

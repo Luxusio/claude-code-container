@@ -101,6 +101,19 @@ function reason(body: string) {
     } catch { return ""; }
 }
 
+/** Does something in a repository, wherever it is now. A service answers a request for the earlier name of a renamed or moved one with a
+ *  redirect, and may refuse a change. It has done nothing then, so the same is asked again with the present name. */
+export async function wherever<T>(repository: string, present: () => Promise<string>, work: (repository: string) => Promise<T>): Promise<T> {
+    try { return await work(repository); }
+    catch (error) {
+        const code = error instanceof IntegrationError ? error.code : undefined;
+        if (code !== "redirected" && code !== "refused") throw error;
+        const name = await present().catch((other: unknown) => { throw code === "redirected" ? other : error; });
+        if (name.toLowerCase() === repository.toLowerCase()) throw error;
+        return work(name);
+    }
+}
+
 /** Requests to one configured service. Errors never contain the address, headers or token. */
 export function httpClient(connection: Connection, api: string, headers: () => Record<string,string>, options: HttpOptions = {}) {
     const {timeoutMs = 15000,now = Date.now,shortWaitMs = 5000} = options;
@@ -149,7 +162,7 @@ export function httpClient(connection: Connection, api: string, headers: () => R
         if (status === 404 || status === 410) throw new IntegrationError("not-found",connection.name + "에서 찾을 수 없거나 볼 권한이 없습니다.");
         // Such an error of one address is no clear answer, but the others may work.
         if (status >= 500 || status === 408) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError(status > 501 && status < 505 ? "unreachable" : "failed",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
-        if (!response.ok) throw new IntegrationError(status === 409 || status === 422 ? "exists" : "refused",connection.name + ": " + (reason(content) || "요청을 거부했습니다 (" + status + ")."));
+        if (!response.ok) throw new IntegrationError(write && (status === 409 || status === 422) ? "exists" : "refused",connection.name + ": " + (reason(content) || "요청을 거부했습니다 (" + status + ")."));
         // Some services answer a change with nothing.
         if (write && !content.trim()) return {value:undefined,headers:response.headers};
         try { return {value:JSON.parse(content) as unknown,headers:response.headers}; }

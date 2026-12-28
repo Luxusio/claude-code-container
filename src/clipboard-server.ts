@@ -1124,10 +1124,19 @@ async function readClipboardChangeMarker(plat: ClipboardPlatform): Promise<strin
     return null;
 }
 
+/** AppleScript also makes a file of a text. So the type itself has to be there, before and after: the clipboard may change in between. */
 function readDarwinClipboardFileReferenceData() {
     return readHostProgram("osascript", ["-e", [
+        "on holdsFile()",
+        "repeat with oneKind in (clipboard info)",
+        "if item 1 of oneKind is «class furl» then return true",
+        "end repeat",
+        "return false",
+        "end holdsFile",
         "try",
+        "if not holdsFile() then return \"\"",
         "set f to the clipboard as «class furl»",
+        "if not holdsFile() then return \"\"",
         "return POSIX path of f",
         "end try",
     ].join("\n")]);
@@ -1151,30 +1160,31 @@ async function observeClipboardChangeMarker(plat: ClipboardPlatform): Promise<Cl
 }
 
 interface NamedPaths { fileReferences: string[]; textImagePaths: string[] }
-/** The files that the clipboard names. A text of a container names none, whatever type it is read as: some programs answer with it
- *  when they are asked for a list of files, and the container would get the files of its choice. */
+/** The files that the clipboard names. Only a list of files that is offered as one counts, whatever a text says: some programs answer
+ *  with their text when they are asked for a list, and containers can copy texts. */
 async function readNamedPaths(plat: ClipboardPlatform, { targets, text }: Omit<ClipboardSnapshot, "timestamp">): Promise<NamedPaths> {
-    const nothing: NamedPaths = { fileReferences: [], textImagePaths: [] };
     const words = text?.toString("utf8");
-    if (words && isFromContainer(words)) return nothing;
-    const textImagePaths = words ? parseClipboardImagePathText(words) : [];
+    const textImagePaths = words && !isFromContainer(words) ? parseClipboardImagePathText(words) : [];
+    return { fileReferences: await readFileReferences(plat, targets), textImagePaths };
+}
+async function readFileReferences(plat: ClipboardPlatform, targets: string[]): Promise<string[]> {
     if (plat === "darwin") {
         const result = await readDarwinClipboardFileReferenceData();
-        const fileReferences = result.status === 0 ? result.stdout.toString("utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
-        if (!fileReferences.length) return { fileReferences, textImagePaths };
-        // A container may have copied its text after the first look, and AppleScript makes a file of a text.
-        const now = await readHostProgram("pbpaste", [], { env: utf8Environment() });
-        return now.status !== 0 || isFromContainer(now.stdout.toString("utf8")) ? nothing : { fileReferences, textImagePaths };
+        return result.status === 0 ? result.stdout.toString("utf8").split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
     }
-    if (isLinuxClipboard(plat)) for (const type of ["text/uri-list", "x-special/gnome-copied-files"]) {
+    if (!isLinuxClipboard(plat)) return [];
+    const asked = linuxClipboard[plat];
+    for (const type of ["text/uri-list", "x-special/gnome-copied-files"]) {
         if (!targets.includes(type)) continue;
-        const list = (await askLinux(linuxClipboard[plat].as(type)))?.toString("utf8");
-        if (!list) continue;
-        if (isFromContainer(list)) return nothing;
-        const fileReferences = parseClipboardFileUriList(list);
-        if (fileReferences.length > 0) return { fileReferences, textImagePaths };
+        const paths = parseClipboardFileUriList((await askLinux(asked.as(type)))?.toString("utf8") ?? "");
+        // The clipboard may have changed after the types were read. Then this answer can be a text.
+        if (paths.length > 0) return (await readLinuxTargets(asked)).includes(type) ? paths : [];
     }
-    return { fileReferences: [], textImagePaths };
+    return [];
+}
+type LinuxQuestions = typeof linuxClipboard[LinuxClipboard];
+async function readLinuxTargets({ targets }: LinuxQuestions): Promise<string[]> {
+    return (await askLinux(targets))?.toString("utf-8").split("\n").filter(Boolean) ?? [];
 }
 
 async function captureDarwinClipboard(): Promise<Omit<ClipboardSnapshot, "timestamp">> {
@@ -1215,7 +1225,7 @@ async function captureNativeClipboard(plat: ClipboardPlatform): Promise<Clipboar
             snapshot = await captureDarwinClipboard();
         } else {
             const asked = isLinuxClipboard(plat) ? linuxClipboard[plat] : undefined;
-            const targets = asked ? (await askLinux(asked.targets))?.toString("utf-8").split("\n").filter(Boolean) ?? [] : [];
+            const targets = asked ? await readLinuxTargets(asked) : [];
             const hasImage = targets.some(isSupportedImageTarget);
             const hasText = targets.some(target => target.includes("text/plain") || target === "STRING" || target === "UTF8_STRING");
             const text = asked && hasText ? await askLinux(asked.text) : null;
@@ -1407,19 +1417,25 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                     rejectOpen(413);
                     return;
                 }
+                let waiting: string | undefined;
                 try {
                     const target = parseHostOpenUrl(await readClipboardUpload(req, MAX_HOST_OPEN_URL_BYTES));
                     if (!target) { rejectOpen(400); return; }
                     // The port has to be open before the browser can come back to it.
                     const signIn = await signIns.expect(target).catch(() => undefined);
                     if (signIn === "unreachable") { rejectOpen(409); return; }
+                    waiting = signIn?.id;
                     const opening = openHostUrl(target, plat);
                     if (!opening) { rejectOpen(501); return; }
                     if (!await opening) { rejectOpen(502); return; }
+                    if (res.destroyed) return;
                     res.writeHead(204, signIn ? { "X-CCC-Sign-In": signIn.id } : {});
                     res.end();
+                    waiting = undefined;
                 } catch (error) {
                     rejectOpen(error instanceof ClipboardUploadError ? error.status : 502);
+                } finally {
+                    if (waiting) signIns.end(waiting);
                 }
                 return;
             }
