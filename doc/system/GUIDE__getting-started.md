@@ -13,7 +13,7 @@ npm install
 npm run install:global
 ```
 
-`/usr/local/bin`에 쓸 권한이 없다고 나오면 마지막 명령만 `sudo npm run install:global`로 다시 실행하세요. Docker나 Podman이 있으면 컨테이너 이미지도 만들기 때문에 처음에는 오래 걸립니다. 지금 만들지 않으려면 `npm run install:global -- --skip-image`를 쓰세요.
+`/usr/local/bin`에 쓸 권한이 없다고 나오면 함께 나온 `sudo` 명령을 그대로 실행하세요. Docker나 Podman이 있으면 컨테이너 이미지도 만들기 때문에 처음에는 오래 걸립니다. 지금 만들지 않으려면 `npm run install:global -- --skip-image`를 쓰세요.
 
 설치만으로 시작되는 프로그램은 없습니다.
 

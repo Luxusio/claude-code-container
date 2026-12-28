@@ -70,7 +70,7 @@ await task("F5","휴대폰 크기 화면",async t => {
     await t.also("the files",async () => { await page.locator("[data-tool=files]:visible").tap(); await page.getByText("읽어보기.md").locator("visible=true").tap(); await fits("files"); });
     await t.also("a shell takes words",async () => {
         await page.locator("[data-tool=terminal]:visible").tap();
-        await page.getByRole("button",{name:"새 셸"}).tap();
+        await page.getByRole("button",{name:"새 터미널"}).tap();
         await page.locator('[data-panel="terminal"] .xterm-screen').tap();
         await page.keyboard.type(windows ? "echo %OS%px\r" : "echo $((40+2))px\r");
         await t.sees(page,windows ? "Windows_NTpx" : "42px",'[data-panel="terminal"]',15000);

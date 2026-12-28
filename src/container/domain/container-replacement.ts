@@ -17,13 +17,15 @@ export class ContainerReplacementDeclinedError extends Error {
     }
 }
 
-/** A place in a container of an earlier CCC says little to the user as "unexpected mount". */
-const told = (reason: string) => reason.replace(/^unexpected mount (?=\/)/, "it still has a folder that CCC no longer shares, ");
+/** How the check names a difference says little to the user. */
+const told = (reason: string) => reason.replace(/^unexpected mount (?=\/)/, "it still has a folder that CCC no longer shares, ")
+    .replace(/^mount access changed for .*/, "an older CCC made it, with other access to the folders of this computer")
+    .replace(/^image or user identity changed$/, "it was made with an older system image or for another user of this computer");
 
 export const replacementQuestion = ({ containerId, running, reason }: ContainerReplacement): string =>
     `CCC has to make the container of this project anew (${containerId.slice(0, 12)}: ${told(reason)}).\n`
     + (running ? "  It is running. What still runs in it ends.\n" : "")
-    + "  Lost: programs installed with apt and their data, /tmp, and most files in /home/ccc.\n"
+    + "  Lost: what was installed or saved outside of the project, such as programs from apt, /etc, /usr/local, /opt, /tmp, and most files in /home/ccc.\n"
     + "  Kept: the project, sign-ins and conversations of Claude and Codex, ~/.ssh, and the tools of mise.toml.\n"
     + "  If Gemini, Antigravity or OpenCode used the sign-in of this computer until now, sign in once more in the new container.\n"
     + "  What OpenCode kept on this computer that way can then only be read (opencode export <id>), not continued.\n"

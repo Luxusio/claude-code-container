@@ -51,7 +51,7 @@ export async function askInstall(app: App, tool: string) {
     // A project may have a Node.js of its own. What mise installs there would be found only there.
     const here = npm !== "mise" && "project" in view && store.project(view.project)?.checkouts.some(c => c.state === "ready") ? view.project : undefined;
     try {
-        const {value:session,told} = await app.change({about:name + " 설치",done:() => "셸 세션에서 설치를 시작했습니다. 프로젝트의 스레드 목록에서 여세요.",async run(send) {
+        const {value:session,told} = await app.change({about:name + " 설치",done:() => "터미널 세션에서 설치를 시작했습니다. 프로젝트의 스레드 목록에서 여세요.",async run(send) {
             const project = here ?? (await looseFolder(send)).id;
             const opened = await startSession({project,environment:"local",runtime:"shell"})();
             await send("sessionInput",{project,id:opened.id,client:page().terminal.client,data:command + "\r"});

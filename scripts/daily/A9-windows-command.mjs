@@ -69,7 +69,8 @@ else await task("A9","ccc 명령을 새 버전으로 바꾸고 지우기 (Window
     });
     await t.step("once everything has ended, nothing is left",async () => {
         await server.stop();
-        process.kill(owner);
+        // Closing the terminal of a test ends everything that was started in it.
+        if (alive(owner)) process.kill(owner);
         await until(() => !alive(owner),"the session ends",10000);
         await delay(2000);
         const said = install("--uninstall");

@@ -100,7 +100,7 @@ it("closes the extra shells of a session with it and says so", async () => {
     expect(await closing(withShell())).toBe(true);
     expect(app.confirm).not.toHaveBeenCalled();
     expect(app.request).toHaveBeenCalledExactlyOnceWith("sessionClose",{project:"p",id:"root",along:["extra"]});
-    expect(shown.mock.calls.at(-1)).toMatchObject([{text:"‘작업’ 세션을 터미널 도구의 셸 1개와 함께 닫았습니다."},{}]);
+    expect(shown.mock.calls.at(-1)).toMatchObject([{text:"‘작업’ 세션을 터미널 1개와 함께 닫았습니다."},{}]);
 });
 
 it("asks before it closes a session whose extra shell still works", async () => {
@@ -108,7 +108,7 @@ it("asks before it closes a session whose extra shell still works", async () => 
     app.confirm.mockResolvedValueOnce(false);
     expect(await closing(root)).toBe(false);
     expect(app.request).not.toHaveBeenCalled();
-    expect(texts()[0]).toMatch(/^셸 ‘Shell 2’의 상태는 ‘작업 중’입니다.*셸 1개도 함께 닫습니다/);
+    expect(texts()[0]).toMatch(/^터미널 ‘Shell 2’의 상태는 ‘작업 중’입니다.*터미널 1개도 함께 닫습니다/);
 });
 
 it("takes back the shells that were closed with the session, and no earlier one", async () => {
@@ -125,8 +125,8 @@ it("says where the output of a closed session is found", async () => {
 
 it("names the extra shells that go on when only the program ends", async () => {
     await act(withShell());
-    expect(texts()[0]).toContain("터미널 도구의 셸 1개도 계속 실행됩니다");
+    expect(texts()[0]).toContain("터미널 1개도 계속 실행됩니다");
     // One that was closed already is over for the user.
     await act(withShell({closed:5}));
-    expect(texts()[1]).not.toContain("셸");
+    expect(texts()[1]).not.toContain("터미널");
 });
