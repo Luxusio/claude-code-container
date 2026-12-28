@@ -165,7 +165,7 @@ export function sessionApi(ports: {
         eventList,
         async projectList({archived}) { await projects.look(); return {projects:projects.shown(archived)}; },
         /** `opened`: the folder of the project that this path is. */
-        projectOpen:({path,name,loose}) => { const {project,checkout} = projects.open(path,name,loose); return published({...projects.list(true).find(p => p.id === project.id)!,opened:checkout.id}); },
+        projectOpen:({path,name,loose}) => { const {project} = projects.open(path,name,loose); return published(projects.list(true).find(p => p.id === project.id)!); },
         async projectCreate({name,requestId}) {
             async function create() {
                 const project = projects.create(name);

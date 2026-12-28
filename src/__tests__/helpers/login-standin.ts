@@ -24,9 +24,9 @@ export function standinLogins(home: string) {
             seal(profile(name,"claude/.credentials.json"));
             if (account) write(profile(name,"claude.json"),record(account));
         },
-        /** Where Antigravity signed in inside a container, because this computer had no login. */
+        /** Where Antigravity signs in inside a container. */
         antigravityInside(profile: string) { seal(join(home,".ccc/tools",profile,"home/.gemini/antigravity-cli/antigravity-oauth-token")); },
-        /** Without a name in the folder that profiles share. */
+        /** With a name in the folder of a profile that has settings of its own. */
         antigravity(name?: string) { seal(join(name === undefined ? home : profile(name,"shared"),".gemini/antigravity-cli/antigravity-oauth-token")); },
         /** Whether every login is as its CLI left it. */
         untouched: () => [...sealed].every(([file,content]) => {

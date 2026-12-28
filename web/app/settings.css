@@ -13,4 +13,5 @@
 @media(max-width:700px){.settings{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.sections{flex-flow:row wrap;padding:8px;}.sections button{white-space:nowrap;flex:none}}
 .sections .ui-details{margin:6px 0 0;border:0;padding:0}.sections .ui-details>summary{padding:6px 10px;color:var(--muted);font-size:var(--size-small)}.sections .ui-details>button{width:100%}
 .general .ui-details{border:0}.general .controls .controls{margin:0;padding:0;border:0;background:none}
-@media(max-width:700px){.sections .ui-details{display:contents}}
+/* The browser puts a box of its own around what is unfolded. */
+@media(max-width:700px){.sections .ui-details{display:contents}.sections .ui-details[open]::details-content{display:contents}.sections .ui-details>button{width:auto}}

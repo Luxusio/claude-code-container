@@ -5,7 +5,7 @@ import { CccError } from "../../failure/domain/index.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ContributionService } from "../../server/presentation/services.js";
-import { foldersOfContainers } from "../../container/adapters/folders-of-containers.js";
+import { foldersOfContainers } from "../../folders-of-containers.js";
 import { beginContainerFolders, hadContainer, recordEarlierContainers, touch } from "../../container-folders.js";
 import { rememberedFolders } from "../../folder-access.js";
 import { listProfiles } from "../../profile.js";

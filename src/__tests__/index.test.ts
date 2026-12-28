@@ -688,6 +688,7 @@ describe('parseArgs', () => {
     [['rm', '@feature', '-f'], ['rm', '-f'], 2],
     [['--env', 'A=B', '@feature', 'claude', '@file'], ['--env', 'A=B', 'claude', '@file'], 2],
     [['--workspace', 'feature', 'rm', '-f'], ['rm', '-f'], 2],
+    [['--workspace=feature', 'claude'], ['claude'], 0],
     [['rm', '--workspace', '@feature'], ['rm'], 1],
   ])('finds the workspace of a command of ccc: %j', (args, filteredArgs, own) => {
     expect(parseArgs(args)).toEqual({ worktreeArg: '@feature', filteredArgs, own })
@@ -737,7 +738,8 @@ describe('informationalCommand', () => {
     expect(unknownArgument(['profile', 'rm', 'work', 'home'])).toBe('home')
     expect(unknownArgument(['update', 'codexx'])).toBe('codexx')
     expect(unknownArgument(['update', 'codex', 'gemini'])).toBe('gemini')
-    for (const known of [['update'], ['update', 'codex'], ['rm', '-f'], ['rm', '--yes'], ['stop', '--force'], ['clean', '--volumes', '--all', '--dry-run', '--yes'], ['profile', 'rm', 'work'], ['npm', 'x']]) expect(unknownArgument(known)).toBeUndefined()
+    expect(unknownArgument(['shell', '-c', 'ls'])).toBe('-c')
+    for (const known of [['shell'], ['update'], ['update', 'codex'], ['rm', '-f'], ['rm', '--yes'], ['stop', '--force'], ['clean', '--volumes', '--all', '--dry-run', '--yes'], ['profile', 'rm', 'work'], ['npm', 'x']]) expect(unknownArgument(known)).toBeUndefined()
   })
 })
 

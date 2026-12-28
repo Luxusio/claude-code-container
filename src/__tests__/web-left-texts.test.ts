@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { App } from "../../web/app/contract.js";
+import { RequestError, type App } from "../../web/app/contract.js";
+import { shortcutKey } from "../../web/app/keys.js";
+import { setPage } from "../../web/app/page.js";
 import { askCondition, type ConditionPorts } from "../../web/automation/condition.js";
+import { mount as mountEditor } from "../../web/files/editor-panel.js";
+import { openFile } from "../../web/files/selection.js";
+import { takeInput } from "../../web/live/input.js";
 import { mountItem } from "../../web/tasks/item.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
+
+vi.mock("../../web/editor",() => ({edit(_at: unknown, _path: string, text: string) { return {text:() => text,replace(next: string) { text = next; },dispose() { /* nothing is drawn */ },focus() { /* nobody types here */ }}; }}));
 
 /** What the user typed and has not sent: it is there again as long as it can go anywhere, and holds the page only so long. */
 beforeEach(() => {
@@ -63,4 +70,45 @@ it("does not hold the page for a text about a task that was deleted", async () =
     item.listed(new Set(),new Set(["p"]));
     expect(item.dirty!()).toBe(false);
     item.dispose();
+});
+
+it("asks before the editor gives up the last copy of a file that was deleted on the disk", async () => {
+    const disk = new Map([["a.txt","one"],["b.txt","two"]]), at = {project:"p",checkout:"c"}, asked: string[] = [];
+    let sure = false;
+    const request = async (_name: string, {path}: {path: string}) => {
+        const text = disk.get(path);
+        if (text === undefined) throw new RequestError("file-missing","");
+        return {revision:text,mode:0o644,text};
+    };
+    const app = {request,failed(error: unknown) { throw error; },confirm:async ({title}: {title: string}) => { asked.push(title); return sure; }} as unknown as App;
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    setPage({app,store:{scope:() => at,project:() => undefined,session:() => undefined},connection:{reachable:async () => undefined}} as never);
+    const root = new StandInElement("div"), panel = mountEditor(root as never,app,at), open = async (path: string) => { openFile({...at,path,from:at}); await rest(); };
+    const shown = () => root.querySelector("strong")!.textContent;
+    await open("a.txt");
+    expect([shown(),panel.dirty!()]).toEqual(["a.txt",false]);
+    disk.delete("a.txt");
+    panel.setVisible(true);
+    await rest();
+    expect(panel.dirty!()).toBe(true);
+    await open("b.txt");
+    expect([shown(),asked]).toEqual(["a.txt",["디스크에 없는 파일입니다"]]);
+    sure = true;
+    await open("b.txt");
+    expect([shown(),panel.dirty!()]).toEqual(["b.txt",false]);
+});
+it("saves with a Korean layout that names the letter on the key", async () => {
+    const press = (more: object) => Object.assign(new Event("keydown",{cancelable:true}),{ctrlKey:true,metaKey:false,shiftKey:false,isComposing:false,keyCode:0,getModifierState:() => false,...more});
+    const root = new StandInElement("div"), panel = mountEditor(root as never,{} as App,{project:"p",checkout:"k"}), save = press({key:"ㄴ",code:"KeyS"});
+    root.dispatchEvent(save);
+    expect([save.defaultPrevented,panel.dirty!()]).toEqual([true,false]);
+    const field = new StandInElement("textarea"), send = vi.fn();
+    takeInput(new StandInElement("div") as never,field as never,{send,at:() => ({x:0,y:0}),picks:() => false});
+    const paste = press({key:"ㅍ",code:"KeyV"});
+    field.dispatchEvent(paste);
+    expect([paste.defaultPrevented,send.mock.calls.length],"the browser pastes").toEqual([false,0]);
+    field.dispatchEvent(press({key:"ㅊ",code:"KeyC"}));
+    expect(send).toHaveBeenCalledWith({type:"key",down:true,key:"c"});
+    // Without a command key the letter is what the person writes.
+    expect(shortcutKey({key:"s",code:"KeyO"} as KeyboardEvent),"another layout").toBe("s");
 });

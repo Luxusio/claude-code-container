@@ -167,6 +167,15 @@ it("asks a conversation of Antigravity one thing at a time, and tells the main c
     expect((await t.read(project)).threads[0].failed).toBe(true);
 });
 
+it("tells a question to Antigravity from its terminal, which takes nothing from here", async () => {
+    const t = withMain(); session("asks",{mode:"pipe",refs:{runtime:"antigravity"}}); talks.set("asks","one"); session("open",{mode:"pty",refs:{runtime:"antigravity"}}); talks.set("open","two");
+    const {threads} = await t.read(project);
+    expect(Object.fromEntries(threads.map(t => [t.id,t.asked]))).toEqual({one:true,two:undefined});
+    await expect(t.message(project,"two","또","m1")).rejects.toThrow("in a terminal");
+    const {made} = feature({sessions,begins:[]}), say = (thread: string) => made.actions!.threadSay.run({project,thread,tool:"claude",text:"또",requestId:thread} as never);
+    await expect(say("open")).rejects.toMatchObject({code:"in-terminal"});
+});
+
 it("starts no more threads than the user allows, and lets the user start as many as they want", async () => {
     const t = withMain(); t.allow(project,1); await t.start(project,"main",{title:"하나",task:"일",tool:"claude",requestId:"r1"});
     await expect(t.start(project,"main",{title:"둘",task:"일",tool:"claude",requestId:"r2"})).rejects.toMatchObject({code:"limit"});
@@ -191,6 +200,8 @@ it("wakes a thread for the main conversation or the user, but not for any other 
     expect(t.wakes(project,"a",[{id:"1",from:"b"}])).toBe(false);
     expect(t.wakes(project,"a",[{id:"2",from:"main-agent"}])).toBe(true);
     expect(t.wakes(project,"a",[{id:"3",from:"operator"}])).toBe(true);
+    // What the user decided on a card comes from CCC, under the ID of an answer.
+    expect([t.wakes(project,"a",[{id:"4",from:"ccc"}]),t.wakes(project,"a",[{id:"answer:4",from:"ccc"}])]).toEqual([false,true]);
 });
 
 it("tells the other conversations what was decided in one of them, once", () => {

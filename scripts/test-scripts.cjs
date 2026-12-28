@@ -21,11 +21,16 @@ if (process.platform === "win32" && !process.env.CCC_TEST_SH?.endsWith("off")) {
     }
     fs.writeFileSync = (file, data, options) => {
         const shell = typeof data === "string" && /^#!\S*sh\s/.test(data);
-        // A shell reads a backslash as a mark for the next character. Windows takes both kinds of slash.
-        writeFileSync(file, shell ? data.replace(/\b[A-Za-z]:\\[^\s"'`;|&<>()]*/g, path => path.replaceAll("\\", "/")) : data, options);
-        if (typeof file !== "string" || extname(file) || !(typeof data === "string" || Buffer.isBuffer(data)) || data.length < 3 || data.slice(0, 2).toString() !== "#!") return;
         // Git runs its hooks itself.
-        if (/[\\/]hooks$/.test(dirname(file))) return;
+        const started = typeof file === "string" && !extname(file) && (typeof data === "string" || Buffer.isBuffer(data)) && data.length >= 3 && data.slice(0, 2).toString() === "#!" && !/[\\/]hooks$/.test(dirname(file));
+        let text = data;
+        // A shell reads a backslash as a mark for the next character. Windows takes both kinds of slash.
+        if (shell) text = data.replace(/\b[A-Za-z]:\\[^\s"'`;|&<>()]*/g, path => path.replaceAll("\\", "/"));
+        // The launcher sets this for the arguments of the script. A shell that a program of the script starts, such as Git for a filter,
+        // would with it cut a quoted path at its first space.
+        if (shell && started) text = text.replace("\n", "\nunset MSYS; ");
+        writeFileSync(file, text, options);
+        if (!started) return;
         try { copyFileSync(made(), file + ".exe"); } catch (error) { if (error.code !== "EBUSY" && error.code !== "EPERM") throw error; /* It runs, and is the same for every script. */ }
     };
     const { rmSync } = fs;

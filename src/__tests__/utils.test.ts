@@ -540,6 +540,25 @@ describe('prompt', () => {
         await expect(prompt('Enter value: ')).resolves.toBe('');
     });
 
+    it('ends the command at Ctrl+C instead of going on without an answer', () => {
+        mockQuestion.mockImplementation(() => {});
+        mockOn.mockImplementation((event: string, cb: () => void) => { if (event === 'SIGINT') cb(); });
+        const others = process.listeners('SIGINT'), cleanup = vi.fn();
+        process.removeAllListeners('SIGINT');
+        const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+        try {
+            void prompt('Create? ');
+            expect(exit).toHaveBeenCalledExactlyOnceWith(130);
+            // Whoever cleans up at the signal ends the command itself.
+            process.once('SIGINT', cleanup);
+            void prompt('Create? ');
+            expect([cleanup.mock.calls.length, exit.mock.calls.length]).toEqual([1, 1]);
+        } finally {
+            exit.mockRestore();
+            for (const listener of others) process.on('SIGINT', listener);
+        }
+    });
+
     it('resolves with user answer even when rl.close() triggers close event synchronously', async () => {
         // Regression test: rl.close() inside question callback fires 'close' event synchronously.
         // resolve() must be called with the answer BEFORE rl.close(), or the close handler

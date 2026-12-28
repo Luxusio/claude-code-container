@@ -1,3 +1,4 @@
+import type { StdioOptions } from "node:child_process";
 import { createContainerDestructiveLifecycle } from "../application/container-destructive-lifecycle.js";
 import { runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
@@ -16,6 +17,9 @@ type NativeDestructivePorts = "stop" | "remove" | "reportNotFound" | "reportStop
 
 /** Stopping waits for the programs inside, and removing deletes the files of the container. Both take long on a busy computer. */
 const COMMAND_TIMEOUT_MS = 2 * 60_000;
+
+/** On success the engine prints only the ID of the container, which tells nobody anything. */
+const withoutId: StdioOptions = ["ignore", "ignore", "inherit"];
 
 function commandObservation(result: unknown): ContainerDestructiveCommandObservation {
     if (!result || typeof result !== "object" || Array.isArray(result)) return { kind: "unconfirmed" };
@@ -37,7 +41,7 @@ export function createNativeContainerDestructiveLifecycle(
         let invocation: NativeRuntimeInvocation | undefined;
         /** A command that failed or was cut off may have done its work all the same, so the container itself decides. */
         function settle(id: string, args: string[], done: typeof containerInspectExplicitlyNotFound): ContainerDestructiveCommandObservation {
-            const result = runtimeSpawnSync(args, { stdio: "inherit", timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" });
+            const result = runtimeSpawnSync(args, { stdio: withoutId, timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" });
             const observed = commandObservation(result);
             if (observed.kind === "completed") return observed;
             timedOut = (result?.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
@@ -73,9 +77,10 @@ export function createNativeContainerDestructiveLifecycle(
                     : "[ccc] device cleanup unavailable before container stop");
             },
             throwSessionClaims: (count, fullPath) => {
-                throw new CccError("sessions", `Container for workspace ${JSON.stringify(fullPath)} has ${count} remaining session ownership claim(s) after reconciliation; active or unobservable sessions and incomplete cleanup records are preserved.\n`
-                    + "Remaining records are not necessarily active sessions. --force can interrupt active sessions and clean this project's devices; uncertain predecessor records remain unresolved.\n"
-                    + `To explicitly force this operation, run in ${formatContainerLifecycleCommandHint({
+                const one = count === 1;
+                throw new CccError("sessions", `${one ? "A session" : count + " sessions"} of ${JSON.stringify(fullPath)} ${one ? "is" : "are"} still open, so the container was left as it is.\n`
+                    + `Look for ${one ? "it" : "them"} in other terminals and on the CCC page. A session goes on there when its terminal window was closed.\n`
+                    + `Exit ${one ? "it" : "them"} and try again. To end ${one ? "it" : "them"} now, with what runs in ${one ? "it" : "them"} and the devices of this project, run in ${formatContainerLifecycleCommandHint({
                         workspacePath: fullPath, runtime: invocation!.runtime, profile, operation, force: true,
                     })}`);
             },
