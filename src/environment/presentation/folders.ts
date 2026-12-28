@@ -28,18 +28,33 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
         return true;
     });
     const changed = (project: string) => { events.publish({type:"environment.chosen",project}); };
-    async function open(root: string, path: string, readonly: boolean) {
+    async function open(project: string, root: string, path: string, readonly: boolean) {
         if (!isSameFolder({path},root)) throw new ServerError("folder-not-attached","The folder is gone or leads to another one.");
         // Attached first: a folder that the container does not have must not count as opened.
-        await change({root,path,open:true,...(readonly ? {readonly} : {})});
+        try { await change({root,path,open:true,...(readonly ? {readonly} : {})}); }
+        catch (error) {
+            // Some containers of the project may have it already.
+            const before = allowedFolders(root).find(f => f.path === path);
+            if (!before) allowFolder(root,{path,at:Date.now()});
+            await (before ? change({root,path,open:true,...(before.readonly ? {readonly:true} : {})}) : close(project,root,path)).catch(report);
+            throw error;
+        }
         allowFolder(root,{path,at:Date.now(),...(readonly ? {readonly:true} : {})});
+    }
+    /** Throws while a program in a container still uses it. The folder stays on the list as `leaving` then. */
+    async function close(project: string, root: string, path: string) {
+        takeFolder(root,path);
+        changed(project);
+        await change({root,path,open:false});
+        forgetFolder(root,path);
+        changed(project);
     }
     /** Shows the card. The request is kept until the session knows the decision, because the server may end before that. */
     function ask(asks: Asks, root: string, {id,project,session,path,reason,readonly}: FolderRequest) {
         const at = placeInContainer(path);
         asks.ask(session,{id,tool:"folder_request",about:{description:reason,folder:path,...(readonly ? {access:onlyRead} : {})}},async ({allow,answers}: Decision) => {
             const reads = readonly || answers?.access === onlyRead;
-            if (allow) await open(root,path,reads);
+            if (allow) await open(project,root,path,reads);
             services.delegation?.registry(project)?.tell(session,allow
                 ? `The user opened the folder ${path} for you. In this container it is ${at}${reads ? ", read only" : ". What you change there is changed in the original"}.`
                 : `The user did not open the folder ${path}. Do not ask for it again. Go on without it, or say what you cannot do.`,id);
@@ -83,14 +98,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
         },
         /** `leaving`: the user took it back, but a container may still have it. */
         list:(root: string) => [...allowedFolders(root),...leavingFolders(root).map(f => ({...f,leaving:true as const}))].map(({mark:_mark,project:_project,...f}) => f),
-        /** Throws while a program in a container still uses it. The folder stays on the list as `leaving` then. */
-        async close(project: string, root: string, path: string) {
-            takeFolder(root,path);
-            changed(project);
-            await change({root,path,open:false});
-            forgetFolder(root,path);
-            changed(project);
-        },
+        close,
         /** After a start of the server: asks again what nobody has answered, and takes away what could not be taken away before. */
         async resume() {
             for (const wish of store.read()) try {
