@@ -176,6 +176,22 @@ export const parts = {
         await leave();
         assert.equal(await (await ask("one")).inputValue(),"project = B");
     },
+    async "the sentence for a new app is still there after a click beside the dialog"(t) {
+        await begin(t);
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("pluginSkills",{answer:{skills:[]}});
+        const words = t.page.locator("dialog textarea"), ask = async () => {
+            await t.add("앱 만들기");
+            await words.waitFor();
+        };
+        await ask();
+        await words.fill("영수증을 정리해 줘");
+        await t.page.keyboard.press("Escape");
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        await ask();
+        assert.equal(await words.inputValue(),"영수증을 정리해 줘");
+        assert.equal(await t.page.getByRole("button",{name:"만들기",exact:true}).getAttribute("aria-disabled"),null);
+    },
     async "a small list says that something waits for the user"(t) {
         const issue = (key,state) => ({key,title:"이슈 " + key,status:"열림",url:"",...(state ? {progress:{state,run:"x"}} : {})});
         await issues(t,[issue("A-1","attention"),issue("A-2"),issue("A-3")]);

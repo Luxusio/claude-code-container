@@ -79,7 +79,7 @@ export const createDashboardFeature: FeatureFactory = context => {
             }),
             settingsApply:action(z.strictObject({
                 general:z.strictObject({change:z.unknown(),expected:z.unknown()}).optional(),
-                documents:z.array(z.strictObject({...kind,doc,revision:z.int().nonnegative()})).max(100),
+                documents:z.array(z.strictObject({...kind,doc,revision:z.int().nonnegative(),used:z.boolean().optional()})).max(100),
             }),({general,documents:entries}) => {
                 const change = general && generalOf(parsed({...(general.change as object),version:2}));
                 const expected = general && generalOf(parsed({...(general.expected as object),version:2}));

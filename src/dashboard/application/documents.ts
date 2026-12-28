@@ -18,7 +18,8 @@ export interface DocumentPorts {
     changed(kind: Kind, id: string, revision: number): void;
     refuse(code: string, message: string, details?: unknown): Error;
 }
-export interface Entry { kind: Kind; doc: unknown }
+/** `used`: the one that was in use where the file comes from. */
+export interface Entry { kind: Kind; doc: unknown; used?: boolean }
 export interface Review extends Entry { id: string; exists: boolean; revision: number; changes: Change[]; problems: Problem[] }
 const builtins = {dashboard:defaultDashboard,layout:defaultLayout};
 const idOf = (doc: unknown) => { const id = (doc as {id?: unknown} | null)?.id; return typeof id === "string" ? id : ""; };
@@ -47,7 +48,7 @@ export function createDocuments({store,now,known,changed,refuse}: DocumentPorts)
     return {
         list(kind: Kind) {
             const content = store.read(), all = items(content,kind), selected = content.selected[kind];
-            return {items:all,selected:all.some(i => i.id === selected) ? selected! : all[0].id,standard:builtins[kind] as unknown};
+            return {items:all,selected:all.some(i => i.id === selected) ? selected! : builtins[kind].id,standard:builtins[kind] as unknown};
         },
         /** Reads only. `base` is the document the change started from. */
         check(kind: Kind, doc: unknown, imported = false) {
@@ -91,20 +92,20 @@ export function createDocuments({store,now,known,changed,refuse}: DocumentPorts)
             });
             changed(kind,id,revision);
         },
-        /** Only what the user saved, of each kind first what is in use. The built-in version belongs to each CCC. */
+        /** Only what the user saved. The built-in version belongs to each CCC. */
         saved(): Entry[] {
-            const content = store.read(), used = (kind: Kind, id: string) => Number(id === content.selected[kind]);
-            return (["dashboard","layout"] as const).flatMap(kind => [...content[kind]].sort((a,b) => used(kind,b.id) - used(kind,a.id)).map(({doc}) => ({kind,doc})));
+            const content = store.read();
+            return (["dashboard","layout"] as const).flatMap(kind => content[kind].map(({id,doc}) => ({kind,doc,used:id === (content.selected[kind] ?? builtins[kind].id)})));
         },
         /** What an import would change. Nothing is written, started or installed. */
         review(entries: Entry[]): Review[] {
             const content = store.read(), about = known();
-            return entries.map(({kind,doc}) => {
+            return entries.map(({kind,doc,used = false}) => {
                 const id = idOf(doc), current = items(content,kind).find(i => i.id === id);
-                return {kind,doc,id,exists:Boolean(current),revision:current?.revision ?? 0,changes:current && !oversized(doc) ? difference(current.doc,doc) : [],problems:tolerate(check(kind,doc,about),"all")};
+                return {kind,doc,used,id,exists:Boolean(current),revision:current?.revision ?? 0,changes:current && !oversized(doc) ? difference(current.doc,doc) : [],problems:tolerate(check(kind,doc,about),"all")};
             });
         },
-        /** All or nothing. Every entry carries the revision that was reviewed. Where the user had nothing of a kind, the first one is used from now on.
+        /** All or nothing. Every entry carries the revision that was reviewed. Where the user had nothing of a kind, the one marked as used is used from now on.
          *  `chosen`: the kinds for which that happened. */
         accept(entries: (Entry & {revision: number})[], also: () => void = () => {}) {
             for (const {kind,doc} of entries) verified(kind,doc,undefined,true);
@@ -117,9 +118,9 @@ export function createDocuments({store,now,known,changed,refuse}: DocumentPorts)
                 const result = list.filter(({entry,current}) => !current || !sameDocument(current.doc,entry.doc))
                     .map(({entry}) => ({kind:entry.kind,id:idOf(entry.doc),revision:write(content,entry.kind,entry.doc)}));
                 const chosen = fresh.filter(kind => {
-                    const first = entries.find(e => e.kind === kind);
-                    if (first) content.selected[kind] = idOf(first.doc);
-                    return first;
+                    const one = entries.find(e => e.kind === kind && e.used);
+                    if (one) content.selected[kind] = idOf(one.doc);
+                    return one;
                 });
                 also(); // a refusal here leaves the documents as they were
                 return {written:result,chosen};
