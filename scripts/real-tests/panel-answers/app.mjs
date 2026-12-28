@@ -178,4 +178,83 @@ export const parts = {
         assert.ok(own.x >= around.x && own.x + own.width <= around.x + around.width);
         assert.equal(await button.evaluate(e => e.scrollWidth > e.clientWidth),false);
     },
+    async "the list of the tabs without room closes with a tab that is closed in it, and with Escape"(t) {
+        const ids = Array.from({length:14},(_,i) => "panel number " + i), title = id => t.page.locator(".dv-tabs-overflow-container").getByText(id,{exact:true});
+        const saved = {id:"standard",revision:1,builtin:false,doc:{schemaVersion:1,id:"standard",title:"배치",root:{split:"row",sizes:[.4,.6],children:[{tabs:["session"]},{tabs:ids,active:ids[13]}]}}};
+        await t.on("dashboardList",{answer:{items:[saved],selected:"standard"}});
+        await t.on("dashboardSave",{answer:{...saved,revision:2}});
+        await t.dock(ids);
+        await t.settle();
+        const list = t.page.locator(".dv-tabs-overflow-container"), more = t.page.locator(".dv-tabs-overflow-dropdown-default");
+        await more.click();
+        await title(ids[2]).waitFor();
+        await list.getByRole("button",{name:ids[2] + " 닫기"}).click();
+        await list.waitFor({state:"detached"});
+        await more.click();
+        await title(ids[1]).waitFor();
+        assert.equal(await title(ids[2]).count(),0);
+        assert.notEqual(await list.evaluate(e => getComputedStyle(e).boxShadow),"none");
+        await t.page.keyboard.press("Escape");
+        await list.waitFor({state:"detached"});
+        // The tab in front is still the same.
+        assert.equal(await t.page.locator(".dv-active-tab [data-tab]").last().getAttribute("data-tab"),ids[13]);
+    },
+    async "closing a tab leaves the keyboard where it was, or gives it to the panel that is in front then"(t) {
+        const saved = {id:"standard",revision:1,builtin:false,doc:{schemaVersion:1,id:"standard",title:"배치",root:{split:"row",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["one","two","three"],active:"two"}]}}};
+        await t.on("dashboardList",{answer:{items:[saved],selected:"standard"}});
+        await t.on("dashboardSave",{answer:{...saved,revision:2}});
+        await t.dock(["one","two","three"]);
+        await t.settle();
+        const at = () => t.page.evaluate(() => document.activeElement.closest("[data-panel]")?.dataset.panel ?? document.activeElement.tagName);
+        await t.page.locator('[data-tab="one"]').click();
+        await t.page.locator('[data-panel="one"]').evaluate(panel => { panel.append(document.createElement("input")); });
+        await t.page.locator('[data-panel="one"] input').focus();
+        await t.page.getByRole("button",{name:"three 닫기"}).click();
+        assert.equal(await t.page.evaluate(() => document.activeElement.tagName),"INPUT");
+        await t.page.getByRole("button",{name:"one 닫기"}).focus();
+        await t.page.keyboard.press("Enter");
+        await t.page.locator('[data-tab="one"]').waitFor({state:"detached"});
+        assert.notEqual(await at(),"BODY");
+    },
+    async "without a project in the list it is not said to be the first one if others are archived"(t) {
+        await left(t,[{...project("a","가게","/w/a"),archived:true}],[]);
+        await t.page.locator(".tree .empty").filter({hasText:"보관한 프로젝트는"}).waitFor();
+        await find(t,"가게");
+        await t.page.locator('.tree [data-key="p:a"]').waitFor();
+    },
+    async "what is wrong with a project stands in one line beside a long name"(t) {
+        await left(t,[project("a","이름이 아주 길어서 자리가 모자라는 프로젝트","/w/a",{state:"missing"})],[]);
+        await t.page.evaluate(() => { document.querySelector("aside").style.width = "250px"; });
+        const word = t.page.locator(".project .warn");
+        assert.equal(await word.evaluate(e => { const range = document.createRange(); range.selectNodeContents(e); return range.getClientRects().length; }),1);
+    },
+    async "a setting whose saving nobody confirmed is not said to be lost"(t) {
+        await t.on("pageOptions",{answer:{profiles:[],defaultTool:"claude",missing:[],refreshSeconds:10}});
+        await t.on("pageSettings",{answer:{version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}}});
+        await t.settings();
+        const names = t.page.getByLabel("첫 입력으로 세션 이름 붙이기"), said = () => t.page.locator(".general .saved").innerText();
+        await t.on("pageSettingsApply",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await names.click();
+        await t.page.getByText("처리됐는지 확인하지 못했습니다").waitFor();
+        assert.equal((await said()).trim(),"");
+        await t.on("pageSettingsApply",{failure:{code:"disk",kind:"outside"}});
+        await names.click();
+        await t.page.getByText("디스크에 저장하지 못했습니다",{exact:false}).first().waitFor();
+        assert.match(await said(),/저장하지 못했습니다/);
+    },
+    async "the list of commands returns the keyboard to where a menu was opened"(t) {
+        await t.row();
+        await t.page.keyboard.press("Shift+F10");
+        await t.page.getByRole("menuitem",{name:"이름 바꾸기"}).waitFor();
+        await t.settle();
+        await t.leaveMenu();
+        assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"줄");
+    },
+    async "that the browser refuses notices is said as a failure, so that there is time to read what helps"(t) {
+        await left(t,[project("a","가게","/w/a")],[session("s","a","주문",{activity:{state:"idle",since:1}})]);
+        await t.page.evaluate(() => { Notification.requestPermission = async () => "denied"; });
+        await t.bell();
+        await t.page.getByRole("button",{name:"브라우저 알림 켜기"}).click();
+        assert.match((await t.said())[0],/^error: 브라우저가 알림을 막고/);
+    },
 };

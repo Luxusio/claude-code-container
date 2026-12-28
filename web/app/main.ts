@@ -19,6 +19,7 @@ import type { Switch } from "../home/switch";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
 import { createHost, type Host } from "./host";
+import { leaveMenu } from "./keyboard";
 import { isLetter, mac } from "./keys";
 import { runtimes, sessionState } from "./labels";
 import { load, setPage } from "./page";
@@ -357,6 +358,7 @@ document.addEventListener("keydown",event => {
     if (!event.altKey && (event.shiftKey ? !mac && event.ctrlKey && isLetter(event,"p") : (event.metaKey || event.ctrlKey && !typing) && isLetter(event,"k"))) {
         event.preventDefault();
         event.stopPropagation();
+        leaveMenu();
         const back = document.activeElement;
         // What is typed before the list is there must not reach a terminal. This also completes an open syllable, which stays there.
         if (back instanceof HTMLElement) back.blur();
