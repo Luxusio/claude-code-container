@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-    assertWorkspaceBranch, fixBrokenWorktree, getWorkspacePath, getWorktreeGitMounts, hasGitMetadata, initWithSubmodules, isWorktreeWorkspace,
+    assertWorkspaceBranch, detectWorktreeWorkspaceBranch, fixBrokenWorktree, getWorkspacePath, getWorktreeGitMounts, hasGitMetadata, initWithSubmodules, isWorktreeWorkspace,
     listWorkspaces, needsSubmoduleSetup, removeWorkspace, createWorkspace,
 } from "../worktree.js";
 import { noteCreation } from "../workspace/adapters/moves.js";
@@ -105,6 +105,32 @@ describe("a submodule without the branch of the workspace", () => {
         git(inner,"fetch","--quiet","origin",needed);
         await open(source,"topic");
         expect(commit(place)).toBe(needed);
+    });
+});
+
+describe.each(["deleted","emptied"])("a folder of a workspace that somebody %s", state => {
+    const lose = (path: string) => { rmSync(path,{recursive:true,force:true}); if (state === "emptied") mkdirSync(path); };
+    it("comes back with its commits if it was that of a submodule", async () => {
+        const source = nested(), {path} = await open(source,"topic"), place = join(path,"libs","inner");
+        git(place,"commit","--quiet","--allow-empty","-m","mine");
+        const mine = commit(place);
+        lose(place);
+        expect(isWorktreeWorkspace(path)).toBe(true);
+        expect(detectWorktreeWorkspaceBranch(path)).toBe("topic");
+        await open(source,"topic");
+        expect(commit(place)).toBe(mine);
+        expect(git(place,"symbolic-ref","--short","HEAD")).toBe("topic");
+    });
+    it("comes back with the command that is named if it was that of one of several repositories", async () => {
+        const source = several(), {path} = await open(source,"topic");
+        lose(join(path,"lib"));
+        expect(isWorktreeWorkspace(path)).toBe(true);
+        const refused = await open(source,"topic").then(() => "",(error: Error) => error.message);
+        expect(refused).toContain(`To add it: git -C ${pasted(join(source,"lib"))} worktree add -f ${pasted(join(path,"lib"))} topic`);
+        git(join(source,"lib"),"worktree","add","--quiet","-f",join(path,"lib"),"topic");
+        await open(source,"topic");
+        lose(join(path,"lib")); lose(join(path,"app"));
+        expect(() => isWorktreeWorkspace(path)).toThrow("are gone");
     });
 });
 

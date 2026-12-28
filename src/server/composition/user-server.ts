@@ -74,6 +74,7 @@ async function become(entry: string, folder?: string) {
     const names = sessionNames({enabled:namesFromPrompt,report}), closed = closedSessions(), later = laterArchives(), restored = restoredSessions();
     /** Before that, a lost session is one that the start of this server may open again. */
     let running = false;
+    let stays: ReturnType<typeof setInterval> | undefined;
     const lost = (project: string, ids: string[]) => { if (running) restored.lost(project,ids,Date.now()); };
     const ends = sessionClosing({owner,closed,client,report,changed:(project,session) => { events.publish({type:"session.closed",project,session}); }});
     /** The process of a session or a job exists. Rules recognise by these facts what they caused themselves. */
@@ -129,7 +130,6 @@ async function become(entry: string, folder?: string) {
         return sessions.startTyped(session,project.id,checkout.id);
     }});
     page.serve({api,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
-    const {server} = page;
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */
@@ -148,11 +148,11 @@ async function become(entry: string, folder?: string) {
         ends.stop();
         clearInterval(republish);
         withdrawServer(id);
+        clearInterval(stays);
         const ending = features.map(feature => Promise.resolve().then(() => feature.stop?.()).catch(report));
         hosts.close();
         owner.close();
-        ending.push(new Promise<void>(done => server.close(() => done())));
-        server.closeAllConnections();
+        ending.push(page.close());
         ending.push(page.views.close());
         let limit: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([Promise.all(ending),new Promise(done => { limit = setTimeout(done,5000); })]);
@@ -186,7 +186,7 @@ async function become(entry: string, folder?: string) {
         try { ends.resume(); } catch (error) { report(error); }
         void sessions.archiveLeft().catch(report);
         // The page is there meanwhile and shows them one by one.
-        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:() => { running = true; }}).catch(report);
+        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:() => { running = true; stays = setInterval(() => { try { restored.stayed(Date.now()); } catch (error) { report(error); } },60000); stays.unref(); }}).catch(report);
     } catch (error) { await stop(); throw error; }
     return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced};
 }
@@ -218,7 +218,8 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     process.on("uncaughtException",error => noted("Unexpected",error));
     process.on("unhandledRejection",error => noted("Unexpected",error));
     const signals = ["SIGINT","SIGTERM","SIGHUP"] as const;
-    for (const signal of signals) process.once(signal,own.end);
+    // Not once: a terminal window that closes can send the same signal twice, and the second one would end this process at once.
+    for (const signal of signals) process.on(signal,own.end);
     // It ends as soon as its successor has, not some seconds after a signal.
     const watching = () => { for (const signal of signals) process.off(signal,own.end); };
     // Whatever a feature has left open: nobody can reach this process any more, so it must not stay.

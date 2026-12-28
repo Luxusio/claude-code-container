@@ -1,11 +1,11 @@
-import { realpathSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { join } from "node:path";
 import { type Contributed, type Contributions, type StepContext } from "@ccc/plugin-sdk";
 import { foreseen } from "../../failure/adapters/incidents.js";
 import { CccError } from "../../failure/domain/index.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ContributionService } from "../../server/presentation/services.js";
+import { beginContainerFolders, hadContainer, touch } from "../../container-folders.js";
 import { allowedFolders } from "../../folder-access.js";
 import { listProfiles } from "../../profile.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
@@ -96,17 +96,19 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         changed:(plugin,uri) => events.publish({type:"plugin.state",data:{plugin,uri}}),
         failed:(plugin,revision,error) => lifecycle.failed(plugin,revision,error)});
     const folders = folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem, for example that the folder is gone */));
-    async function contained(path: string) {
-        const real = (folder: string) => { try { return realpathSync(folder); } catch { return folder; } };
-        const own = real(path), within = (outer: string, inner: string) => { const way = relative(outer,inner); return way !== ".." && !way.startsWith(".." + sep) && !isAbsolute(way); };
+    // A plugin that is connected from now on needs no guess about the time before.
+    try { beginContainerFolders(); } catch (error) { report(error); }
+    async function contained(path: string, from: number) {
         try {
+            const known = hadContainer(path,from);
+            if (known) return true;
+            // Sessions of an earlier version, which wrote nothing down.
             for (const {id,checkouts} of context.projects.list(true)) {
-                const touches = (path: string) => { const folder = real(path); return within(folder,own) || within(own,folder); };
                 // The user can also open other folders for the container of a project.
-                const near = checkouts.filter(c => touches(c.path) || allowedFolders(c.path).some(f => !f.readonly && touches(f.path))).map(c => c.id);
+                const near = checkouts.filter(c => touch(c.path,path) || allowedFolders(c.path).some(f => !f.readonly && touch(f.path,path))).map(c => c.id);
                 if (near.length && (await context.sessions.list(id)).sessions.some(({refs}) => "environment" in refs && refs.environment === "docker" && refs.checkouts.some(c => near.includes(c)))) return true;
             }
-            return false;
+            return known;
         } catch (error) { report(error); return undefined; }
     }
     const lifecycle: Lifecycle = createLifecycle({

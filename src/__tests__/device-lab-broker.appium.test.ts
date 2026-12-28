@@ -3975,7 +3975,7 @@ describe("device-lab host broker Appium session authority", () => {
             providerReturnedAt = Date.now();
             return {...command, status: 0, stdout: "", stderr: ""};
         });
-        const server = createDeviceBrokerServer({cwd, host: "127.0.0.1", port: 0, commandTimeoutMs: 1000,
+        const server = createDeviceBrokerServer({cwd, host: "127.0.0.1", port: 0, commandTimeoutMs: 500,
             providerPaths: {tart: "/fake/tart"}, commandRunner}), baseUrl = await listen(server);
         try {
             const requestedAt = Date.now();
@@ -4034,7 +4034,7 @@ describe("device-lab host broker Appium session authority", () => {
             providerReturnedAt = Date.now();
             return {...command, status: 0, stdout: "", stderr: ""};
         });
-        const server = createDeviceBrokerServer({cwd, host: "127.0.0.1", port: 0, platform: "linux", commandTimeoutMs: 1000,
+        const server = createDeviceBrokerServer({cwd, host: "127.0.0.1", port: 0, platform: "linux", commandTimeoutMs: 500,
             providerPaths: {wsb: "/fake/wsb"}, commandRunner}), baseUrl = await listen(server);
         try {
             const requestedAt = Date.now();

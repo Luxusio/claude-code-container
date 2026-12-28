@@ -36,7 +36,7 @@ function lacking(item: PreparedAutomation, {app}: PreparedPorts) {
     const [first] = item.missing, install = !first.installed && first.from;
     const getting = createIntent(), text = "이 자동화는 플러그인 " + item.missing.map(m => m.plugin).join(", ") + "도 있어야 동작합니다. "
         + (first.installed ? "설치는 되어 있지만 켜져 있지 않습니다." : install ? "아래 저장소에서 받습니다. 받은 뒤 플러그인 화면에서 내용을 확인하고 켜세요." : "플러그인 화면에서 추가하세요.");
-    return form({title:item.title,action:install ? "받기" : "플러그인 열기",body:[h("p",{},text),install && h("code",{class:"auto-code-line"},first.plugin + "\n" + install)],
+    return form({title:item.title,about:item.plugin + " " + item.id,action:install ? "받기" : "플러그인 열기",body:[h("p",{},text),install && h("code",{class:"auto-code-line"},first.plugin + "\n" + install)],
         async submit() {
             if (install) await app.change({about:"플러그인 " + first.plugin,done:() => "플러그인을 받았습니다. 확인한 뒤 켜세요.",
                 run:send => getting.run(install,requestId => send("pluginInstallGit",{url:install,requestId}))});
@@ -100,7 +100,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
     // The names come after the first drawing.
     await Promise.all(blanks.filter(b => isPluginList(b.type)).map(b => names.read(b.type,beside(item,b.id,values) as Parameters<Names["read"]>[1]).catch(() => undefined)));
     draw();
-    return form({title:item.title,action:"만들기",body:[item.description && h("p",{},item.description),fields,
+    return form({title:item.title,about:item.plugin + " " + item.id,action:"만들기",body:[item.description && h("p",{},item.description),fields,
         h("p",{class:"ui-quiet"},"꺼진 채로 만들고 열어 보여 줍니다. 내용을 확인한 뒤 켜세요.")],
         opened(change) { main = change; update(); },
         async submit() {

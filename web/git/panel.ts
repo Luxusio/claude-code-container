@@ -34,9 +34,8 @@ const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 �
 /** The repository further up that has this folder. */
 const insideOf = ({details}: RequestError) => (details as {inside?: string} | undefined)?.inside;
 /** How a change went, with what the user has to know besides. Nothing if the panel shows it anyway. */
-function resultOf({altered,indexKept,state,note = ""}: Outcome, said?: Said): Said & {kind: "info" | "state"} | undefined {
-    if (altered) return {kind:"state",text:"커밋했지만 확인한 내용과 다릅니다. 훅이 바꾼 파일: " + altered.map(f => f.path).slice(0,20).join(", ")
-        + (indexKept ? " · 그 사이 스테이징이 바뀌어 훅의 결과를 스테이징에는 반영하지 않았습니다." : "")};
+function resultOf({altered,state,note = ""}: Outcome, said?: Said): Said & {kind: "info" | "state"} | undefined {
+    if (altered) return {kind:"state",text:"커밋했지만 확인한 내용과 다릅니다. 훅이나 다른 프로그램이 그 사이 바꾼 파일: " + altered.map(f => f.path).slice(0,20).join(", ")};
     if (state === "conflict") return {kind:"state",text:"충돌이 있습니다. 파일을 하나씩 해결하세요." + (note ? " " + note : "")};
     if (note === "answer-lost") return {kind:"info",text:"연결이 끊겼지만 원격에 반영된 것을 확인했습니다. 다시 보내지 않았습니다."};
     if (note && !/^[0-9a-f]{40,64}$/.test(note)) return {kind:"info",text:note};
@@ -273,6 +272,7 @@ class GitPanel implements Panel, Git {
         let told = false;
         if (options.quick && folder.busy) return this.message.say("다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.");
         const host: SheetHost = {
+            about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
             preview:request => app.request<Preview>("gitPreview",{project,checkout,request}),
             run:async (request,seen) => {
