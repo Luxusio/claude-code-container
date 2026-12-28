@@ -833,12 +833,12 @@ describe("public Docker creation cutover", () => {
         const ready = vi.fn();
         startup.start(project, () => {}, { replacementGuard: () => false, onReady: ready, expectedRunningId: branch === "defer" ? id : undefined });
         const helperCalls = () => native.spawn.mock.calls.filter(call => call[1].includes("ccc-ssh-copy")
-            || call[1].includes("ccc-signing-key-rewrite") || call[1][0] === "cp" && String(call[1][1]).endsWith("server.mjs"));
+            || call[1].includes("ccc-gitconfig-install") || call[1][0] === "cp" && String(call[1][1]).endsWith("server.mjs"));
         expect(ready).toHaveBeenCalledExactlyOnceWith(id, {startedByInvocation: branch === "restart"});
         expect(helperCalls()).toEqual([]);
         startup.initialize(id);
         expect(helperCalls().map(call => call[1].includes("ccc-ssh-copy") ? "ssh"
-            : call[1].includes("ccc-signing-key-rewrite") ? "git" : "mcp"))
+            : call[1].includes("ccc-gitconfig-install") ? "git" : "mcp"))
             .toEqual(branch === "defer" ? ["ssh", "git"] : ["mcp", "ssh", "git"]);
         expect(native.spawn.mock.calls.filter(call => call[1][0] === "start").map(call => call[1])).toEqual(branch === "restart" ? [["start", id]] : []);
         expect(native.spawn.mock.calls.some(call => call[1][0] === "rm")).toBe(false);
