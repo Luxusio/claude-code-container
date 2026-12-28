@@ -2,6 +2,9 @@ import { CccError } from "../../failure/domain/index.js";
 import type { KnownFolder } from "../../project/domain/index.js";
 import type { Origin } from "./origin.js";
 
+/** Terminals of one project, and apart from them its sessions without a terminal. */
+export const maxRunning = 8;
+
 // "lost": the owner died and the process is gone. "unknown": it may still run,
 // but nobody holds its terminal. Neither state is ever restarted implicitly.
 export type TerminalState = "running" | "exited" | "lost" | "unknown";

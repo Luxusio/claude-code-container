@@ -39,13 +39,17 @@ export function goesOn(session: Session) {
     const count = listed ? work({...listed,subagents:[]}).running : 0;
     return count ? " 하위 작업 " + count + "개는 함께 종료되지 않습니다." : "";
 }
+const extraShells = (session: Session) => relations(page().store.sessions(session.project)).shells(session.id);
 /** A session of the user's list is closed: it leaves the list, and its program ends a little later. */
 export const closes = (session: Session) => session.source === "ccc" && session.mode !== "pipe" && session.state !== "unknown" && !archived(session);
 export const reopens = (session: Session) => session.closed !== undefined && session.state === "running";
 export async function reopenSession(app: App, session: Session) {
     const {project,id,title} = session;
     try {
-        await app.change({about:"‘" + title + "’ 세션 되살리기",done:() => "되살렸습니다.",run:send => send("sessionReopen",{project,id})});
+        // Its shells were closed at the same moment.
+        const now = page().store.sessions(project), at = now.find(s => s.id === id)?.closed ?? session.closed;
+        const along = now.filter(s => s.parent === id && s.closed !== undefined && s.closed === at).map(s => s.id);
+        await app.change({about:"‘" + title + "’ 세션 되살리기",done:() => "되살렸습니다.",run:send => send("sessionReopen",{project,id,along})});
         await page().store.loadSessions(project);
         app.select({project,session:id});
     } catch (error) {
@@ -56,19 +60,21 @@ export async function reopenSession(app: App, session: Session) {
 }
 /** Asks only where something could be lost: it works, waits for an answer or has a result that nobody has seen. True if it was closed. */
 export async function closeSession(app: App, session: Session) {
-    const {project,id,title} = session, {mark,label} = sessionState(session);
-    if (session.state === "running" && ["working","waiting","ready"].includes(mark)) {
-        const text = "지금 상태는 ‘" + label + "’입니다. 닫으면 30초 뒤에 프로그램이 끝나고, 그 전에는 되살릴 수 있습니다. 출력은 왼쪽의 지난 세션에 남습니다." + goesOn(session);
+    const {project,id,title} = session, shells = extraShells(session);
+    const along = shells.length ? "터미널 도구의 셸 " + shells.length + "개" : "";
+    const busy = [session,...shells].find(s => s.state === "running" && ["working","waiting","ready"].includes(sessionState(s).mark));
+    if (busy) {
+        const text = (busy === session ? "지금" : "셸 ‘" + busy.title + "’의") + " 상태는 ‘" + sessionState(busy).label + "’입니다. 닫으면 30초 뒤에 프로그램이 끝나고, 그 전에는 되살릴 수 있습니다. 출력은 왼쪽의 지난 세션에 남습니다." + (along ? " " + along + "도 함께 닫습니다." : "") + goesOn(session);
         if (!await app.confirm({title:"세션을 닫을까요?",text,action:"닫기",danger:true})) return false;
     }
     try {
-        await app.change({about:"‘" + title + "’ 세션 닫기",done:() => undefined,run:send => send("sessionClose",{project,id})});
+        await app.change({about:"‘" + title + "’ 세션 닫기",done:() => undefined,run:send => send("sessionClose",{project,id,along:shells.map(s => s.id)})});
     } catch (error) {
         app.failed(error,{about:"‘" + title + "’ 세션 닫기:"});
         return false;
     } finally { await page().store.loadSessions(project); }
-    if (session.state !== "running") return true;
-    const close = toast(notice({kind:"info",text:"‘" + title + "’ 세션을 닫았습니다."},
+    if (session.state !== "running" && !along) return true;
+    const close = toast(notice({kind:"info",text:"‘" + title + "’ 세션을 " + (along && along + "와 함께 ") + "닫았습니다."},
         {next:{label:"되살리기",data:{action:"reopen"},run() { close(); return reopenSession(app,session); }}}),{stay:true,key:"closed " + id});
     setTimeout(close,closingTime);
     return true;
@@ -77,7 +83,8 @@ export async function closeSession(app: App, session: Session) {
 export async function stopSession(app: App, session: Session) {
     const {project,id} = session;
     const asked = question(session);
-    if (!await app.confirm({...asked,text:asked.text + goesOn(session)})) return false;
+    const shells = extraShells(session).length;
+    if (!await app.confirm({...asked,text:asked.text + goesOn(session) + (shells ? " 터미널 도구의 셸 " + shells + "개도 계속 실행됩니다." : "")})) return false;
     // Always with the name: the user may look at another session by then, in the same panel.
     const about = "‘" + session.title + "’ 세션 " + asked.action;
     /** The list tells how it went well. Only a failure has to reach a user who went on. */
