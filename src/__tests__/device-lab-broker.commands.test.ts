@@ -10,6 +10,7 @@ vi.mock("crypto", async original => {
     const actual = await original<typeof import("crypto")>();
     return { ...actual, randomUUID: () => vmBirthEntropy.uuid ?? actual.randomUUID() };
 });
+import { knownHostsOption } from "./helpers/ssh-options.js";
 import { brokerEmulatorInventory } from "./helpers/android-process-inventory.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fixtureFs from "fs";
@@ -245,7 +246,7 @@ function isHyperVNetworkCleanupScript(script: string): boolean {
 }
 
 const macosSshOptions = (ownerId: string, deviceId: string) => ["-F", "none", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
-    "-o", `UserKnownHostsFile=${join(backendRoot(ownerId, "macos"), deviceId, "known_hosts")}`, "-o", `HostKeyAlias=${deviceId}`, "--"];
+    "-o", knownHostsOption(join(backendRoot(ownerId, "macos"), deviceId, "known_hosts")), "-o", `HostKeyAlias=${deviceId}`, "--"];
 
 /** CCC asks Tart where a Mac is before it connects. */
 function writeFakeTartAddress(binDir: string, address: string) {
