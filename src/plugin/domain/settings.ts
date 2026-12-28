@@ -3,6 +3,8 @@ import { PluginError } from "./errors.js";
 export type SettingValue = string | number | boolean;
 export const settingTypes = ["text","number","boolean","choice","secret"] as const;
 export interface SettingDefinition { key: string; title: string; type: typeof settingTypes[number]; choices?: string[]; default?: SettingValue; description?: string; address?: boolean;
+    /** `false`: the plugin works without it, so nobody has to be told that it is missing. */
+    required?: boolean;
     /** The environment variable in which the servers of a plugin get the value. Without it they do not. */
     env?: string }
 /** Values of one version. A value saved for another meaning of the same key is not used, and a secret never becomes a plain value. */

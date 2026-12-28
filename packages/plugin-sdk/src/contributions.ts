@@ -14,6 +14,8 @@ export interface Setting {
      *  `https:`, and asks the user about other texts of an automation. For secrets, a connection also goes by a value that
      *  looks like a host name, such as `a.example`. A number or a switch counts only with the mark. */
     address?: boolean;
+    /** `false`: it works without this value. Without the mark an empty secret counts as missing. */
+    required?: boolean;
     /** For a trigger: the user picks the value by its name from this list, as `<plugin>/<id>` of a `ChoiceList`. The rule keeps
      *  the value and shows the present name. In the input schema of a step the same goes as `"x-ccc-choices": "<plugin>/<id>"`. */
     choicesFrom?: string;

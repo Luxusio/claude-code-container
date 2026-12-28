@@ -38,7 +38,6 @@ const schemas = {
     projectTrust:z.strictObject({...project,trusted:z.boolean()}),
     projectArchive:z.strictObject({...project,archived:z.boolean()}),
     checkoutConnect:z.strictObject({...project,...path}),
-    checkoutRelink:z.strictObject({...checkout,...path}),
     checkoutDisconnect:z.strictObject(checkout),
     eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
     sessionList:z.strictObject(project),
@@ -159,7 +158,6 @@ export function sessionApi(ports: {
         projectTrust:({project,trusted}) => published(projects.trust(project,trusted)),
         projectArchive:({project,archived}) => published(projects.archive(project,archived)),
         checkoutConnect:({project,path}) => published(projects.connect(project,path)),
-        checkoutRelink:({project,checkout,path}) => published(projects.relink(project,checkout,path)),
         async checkoutDisconnect({project,checkout}) {
             const release = sessions.hold?.(project,checkout);
             try {

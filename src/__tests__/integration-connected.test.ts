@@ -39,7 +39,7 @@ function open(settings, call) {
     if (faults.down) throw Object.assign(new Error("down"),{code:"unreachable"});
     return {state,faults,save:made => add(file + ".merges",made)};
 }
-const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"},{key:"size",title:"개수",type:"number",default:50}];
+const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"secret",required:false},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"},{key:"size",title:"개수",type:"number",default:50}];
 export function activate(context) {
     context.register("issueTrackers",{id:"work",title:"Forge",settings,
         search:async (s,query) => { const {state,faults:{listed = {}}} = open(s,"search"); return state.issues.map(i => ({...i,key:listed[i.key] ?? i.key})).filter(i => i.key.includes(query)); },
@@ -1142,13 +1142,14 @@ it.each(["during the creation","after the question"])("takes an older merge requ
 });
 it("names the secrets that a connection takes from the settings of the plugin", async () => {
     const w = await serve([]);
-    await install(w,[{key:"token",title:"토큰",type:"secret"}]);
+    await install(w,[{key:"token",title:"토큰",type:"secret",required:false}]);
     await w.call("pluginSettings",{plugin:"test.forge",values:{address:address()},secrets:{token:secret}});
     await w.call("integrationConnectionSave",{kind,name:"Same",settings:{}});
     await w.call("integrationConnectionSave",{kind,name:"Other",settings:{address:"https://other.example"}});
     const shown = await w.call("integrationState");
     expect(shown.connections.map((c: any) => [c.name,c.saved,c.common])).toEqual([["Same",[],["token"]],["Other",[],[]]]);
     expect(JSON.stringify(shown)).not.toContain(secret);
+    expect(shown.kinds[0].settings.find((s: any) => s.key === "token")).toMatchObject({type:"secret",required:false});
 });
 it("finds the merged request of a run although a setting that names no place was changed meanwhile", async () => {
     change(s => { s.issues.splice(1); });

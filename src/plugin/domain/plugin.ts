@@ -141,17 +141,18 @@ function readSettings(value: unknown): SettingDefinition[] {
     if (!Array.isArray(value) || value.length > 50) return refuse(pluginFile,"settings 목록을 확인하세요.");
     const settings = value.map((item: unknown): SettingDefinition => {
         if (!isObject(item)) return refuse(pluginFile,"settings의 항목은 객체여야 합니다.");
-        onlyKnown(pluginFile,item,["key","title","type","choices","default","description","address","env"]);
-        const key = text(pluginFile,item.key,"settings.key",80), {choices:offered,address,env} = item;
+        onlyKnown(pluginFile,item,["key","title","type","choices","default","description","address","required","env"]);
+        const key = text(pluginFile,item.key,"settings.key",80), {choices:offered,address,required,env} = item;
         const wrong = (name: string): never => refuse(pluginFile,"settings의 " + key + ": " + name + " 값을 확인하세요.");
         if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key)) wrong("key");
         const type = settingTypes.find(t => t === item.type) ?? wrong("type");
         if ((type === "choice") !== (offered !== undefined) || (offered !== undefined && (!isTexts(offered) || !offered.length || offered.length > 100 || offered.some(c => c.length > 200)))) wrong("choices");
         if (address !== undefined && typeof address !== "boolean") wrong("address");
+        if (required !== undefined && typeof required !== "boolean") wrong("required");
         // The first two say where the plugin lies. The others decide which program runs, before the plugin has a say.
         if (env !== undefined && (typeof env !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(env) || /^(PLUGIN_ROOT|PLUGIN_DATA|PATH|NODE_OPTIONS|LD_\w+|DYLD_\w+)$/i.test(env))) wrong("env");
         const definition: SettingDefinition = {key,type,title:text(pluginFile,item.title,"settings.title",120),
-            ...(offered === undefined ? {} : {choices:offered as string[]}),...(typeof address === "boolean" ? {address} : {}),...(env === undefined ? {} : {env:env as string}),
+            ...(offered === undefined ? {} : {choices:offered as string[]}),...(typeof address === "boolean" ? {address} : {}),...(typeof required === "boolean" ? {required} : {}),...(env === undefined ? {} : {env:env as string}),
             ...(item.description === undefined ? {} : {description:text(pluginFile,item.description,"settings.description",500)})};
         if (item.default === undefined) return definition;
         if (type === "secret") wrong("default");
