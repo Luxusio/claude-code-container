@@ -213,7 +213,7 @@ const writers: Record<string,string[]> = {
     "server/composition/operations.ts":["operations/used-requests"],
     "system/adapters/login-item.ts":["system/login.log"],
     "terminal/adapters/node-pty.ts":["pty/used-requests","pty/spawn-helper"],
-    "terminal/adapters/owner-client.ts":["pty/owner.log"],
+    "terminal/adapters/owner-client.ts":["pty/owner.log","pty/owner.log.old"],
     "terminal/adapters/state.ts":["pty/owner.json","pty/sessions.json"],
     "web/adapters/address.ts":["state/page.json"],
     "workspace/adapters/moves.ts":["workspaces/<note>.json"],

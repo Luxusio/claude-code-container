@@ -1,6 +1,7 @@
 import type { Folder, FolderIdentity, Registry } from "../domain/registry.js";
 
 export interface ProjectStore {
+    /** Only to look at. */
     read(): Registry;
     /** Exclusive across processes. Saves only if the operation returns. */
     update<T>(operation: (registry: Registry) => T): T;

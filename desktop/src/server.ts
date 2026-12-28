@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request as http } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -146,6 +146,8 @@ export function userServer({programs,release,build,mayReplace,kept,log,note}: Op
     async function start(env: Environment) {
         const {node,server} = await programs();
         mkdirSync(dirname(log),{recursive:true});
+        // Only a start makes it shorter. The one before stays for whoever looks for an error.
+        try { if (statSync(log).size > 1024 * 1024) renameSync(log,log + ".old"); } catch { /* none yet, or the server before has it open */ }
         const errors = openSync(log,"a",0o600), before = statSync(log).size;
         // A group of its own: ending this app must not end the server while sessions run.
         child = spawn(node,["--optimize-for-size",server,"serve"],{cwd:homedir(),env,detached:true,windowsHide:true,stdio:["ignore","ignore",errors]});

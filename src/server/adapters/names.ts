@@ -63,7 +63,7 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
         /** `changed` hears that a list shows another name now. */
         of: (project: string, changed: (session: string) => void): Naming => ({
             expect:session => { if (enabled()) expect(project,session); },
-            wanted:session => enabled() && safely(() => store.read()[session]?.wanted === true,false),
+            wanted:session => enabled() && safely(() => store.look()[session]?.wanted === true,false),
             offer(session,line) { if (enabled() && offer(session,line)) changed(session); },
         }),
         /** `earlier`: the session whose conversation this one continues. It hands on its name.
@@ -96,15 +96,15 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
                 Object.assign(names[session] ??= {project,at:now()},{origin,forkOf,startFolder,otherFolders});
             }),undefined);
         },
-        beginnings: (project: string) => new Map<string,LaterReferences>(safely(() => Object.entries(store.read()),[]).flatMap(([id,n]) => {
+        beginnings: (project: string) => new Map<string,LaterReferences>(safely(() => Object.entries(store.look()),[]).flatMap(([id,n]) => {
             const {origin,forkOf,startFolder,otherFolders} = n;
             return n.project === project && (origin || forkOf || startFolder || otherFolders) ? [[id,{origin,forkOf,startFolder,otherFolders}] as const] : [];
         })),
-        pinned: (project: string) => new Set(safely(() => Object.entries(store.read()),[]).flatMap(([id,n]) => n.project === project && n.pinned ? [id] : [])),
+        pinned: (project: string) => new Set(safely(() => Object.entries(store.look()),[]).flatMap(([id,n]) => n.project === project && n.pinned ? [id] : [])),
         /** `listed`: every session of the project, if that is known for certain. The names of others are removed. */
         read(project: string, listed?: Set<string>): Map<string,string> {
             return safely(() => {
-                let names = store.read();
+                let names = store.look();
                 const gone = ([id,n]: [string,Names[string]]) => n.project === project && !listed!.has(id) && now() - n.at > settled;
                 if (listed && Object.entries(names).some(gone)) names = store.update(current => {
                     for (const item of Object.entries(current)) if (gone(item)) delete current[item[0]];

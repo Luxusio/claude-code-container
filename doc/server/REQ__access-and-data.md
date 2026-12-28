@@ -100,7 +100,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `projects.json` | Projects, the paths of their folders, and whether automations may work in them | No |
 | `pty/owner.json` | Address and key of the terminal owner | Key. [The server types into sessions with it](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `pty/sessions.json` | Sessions with folder, title and state, without environment, input and output | The title, as in `sessions/names.json` |
-| `pty/used-requests`, `pty/spawn-helper`, `pty/owner.log` | Hashes of the IDs of older starts; a program of node-pty; output of the terminal owner | No |
+| `pty/used-requests`, `pty/spawn-helper`, `pty/owner.log`, `pty/owner.log.old` | Hashes of the IDs of older starts; a program of node-pty; errors of the terminal owner. A start sets a log of more than 1 MiB aside as `.old`, in place of the one before | No |
 | `repositories/git-<hash>.run.json` | Folder and process of a Git command that changes a repository now | No |
 | `repositories/records.json` | Repositories and working copies | No |
 | `sessions/closed.json` | Sessions that the user closed: ID, project and time | No |
@@ -110,11 +110,11 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `sessions/archive-later.json` | Sessions that the user archived while they ran, until their own CLI has heard of it: ID, project and time | No |
 | `state/coordinator-<project>.json` | Hashes of agent keys, relations, states of messages, port | No |
 | `state/server.json`, `state/page.json` | Address and keys of the server | Key. [A browser and `ccc` find the server with it](../terminal/REQ__session-server.md#what-is-on-disk) |
-| `system/login.log` | Errors of a server that started at login | No |
+| `system/login.log` | Errors of a server that started at login. Set aside in the same way | No |
 | `automation-runs/<run>.json`, `automation-ended/` | Runs with event, prompts and results; IDs of runs that were removed | Text. [A run goes on after a restart](../automation/GUIDE__automation-engine.md) |
 | `automation-events/<rule>.json` | The latest events of a rule, for counting and for trying it out | Text of the events. The user can clear it, and it goes with the rule |
 | `said/<project>.json` | What the user wrote to a session in its conversation, until its CLI has it, and IDs of the latest that it got | Text. A message must not vanish with a restart |
-| `attachments/<project>/` | Files that the user attached to a message | The files. The conversation of the CLI goes on naming them, so CCC never deletes them |
+| `attachments/<project>/` | Files that the user attached to a message | The files. The conversation of the CLI goes on naming them, so CCC never deletes one that was sent. One that was never sent goes at the first start of the server after 30 days |
 | `messages/<project>.json` | Messages that wait for a session | Text. [A queued message must not vanish](../agent/REQ__session-delegation.md#why-the-queue-is-on-disk) |
 | `reports/<session>.json` | The result that an agent reported for an automation | Text of the agent. Gone when CCC forgets or the user removes the session |
 | `reports/<session>.input.json` | Input of a skill that an automation called, if it is more than plain words | Can hold text of messages and issues. Gone with the report |

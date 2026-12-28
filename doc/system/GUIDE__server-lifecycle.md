@@ -54,7 +54,7 @@ Known limit of going back: a version that still stored the answer of the user un
 | Windows | Not supported yet. Planned: a Task Scheduler task with a logon trigger for this user, without elevation. |
 | Linux | Not supported yet. Planned: a systemd user unit enabled for `default.target`, without lingering. |
 
-The login item serves the projects that are already connected and adds no folder. It never prints the private address. `ccc agent serve` prints it, and in the home folder it adds no project. Its errors go to `~/.ccc/server/system/login.log`.
+The login item serves the projects that are already connected and adds no folder. It never prints the private address. `ccc agent serve` prints it, and in the home folder it adds no project. Its errors go to `~/.ccc/server/system/login.log`. launchd gives it no variables of the shell, so turning the switch on saves those that say where Docker or Podman and the folders of the CLIs are. Keys and proxies are not saved. After a change of such a variable, turn the switch off and on again.
 
 ## Installation
 
