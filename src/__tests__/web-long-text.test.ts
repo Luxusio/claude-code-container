@@ -100,7 +100,7 @@ it("says that the program ended before it answered, and where the reason is", as
     const terminal = vi.fn(), its = opened({key:"other",say:async () => "first"}), talk = createTalk(app().app,{terminal,changed() {}}), root = inPage(talk.root), at = (state: string) => talk.show({id:"first",project:"p",state,refs:{runtime:"claude"}} as never,true,false,its);
     talk.setVisible(true); talk.show(undefined,true,false,its);
     type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
-    at("running"); expect(root.textContent).toContain("보내는 중");
+    at("running"); expect(root.textContent).toContain("대화를 시작하는 중입니다");
     at("exited"); expect(root.textContent).toContain("답하기 전에 프로그램이 끝났습니다");
     [...root.querySelectorAll("button")].find(b => b.textContent.includes("까닭 보기"))!.press(); expect(terminal).toHaveBeenCalled(); talk.dispose();
 });
@@ -122,22 +122,27 @@ it("shows what was written and not sent wherever the same conversation is open",
     for (const view of views) view.dispose();
 });
 
-it("shows it there after a reload too, whichever of the two is opened first", async () => {
-    const disk = new Map<string,Words>(), rows: Rows = {all:() => Promise.resolve([...disk.values()]),claim:() => Promise.resolve([]),close() {},
+/** A page that can be loaded anew, with the disk it keeps. */
+function pages(disk = new Map<string,Words>()) {
+    const rows: Rows = {all:() => Promise.resolve([...disk.values()]),claim:() => Promise.resolve([]),close() {},
         put:(client,all) => { for (const {key,at,text} of all) if (text === undefined) disk.delete(key); else disk.set(key,{key,client,at,text}); return Promise.resolve(); }};
     const s = {id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never, thread = opened({key:"thread s"});
     const own = {...app().app,request:() => new Promise(() => undefined)} as unknown as App;
     /** The page is loaded anew. */
-    const load = async () => {
+    return async () => {
         vi.resetModules();
         const written = await import("../../web/app/written.js"), {setPage:set} = await import("../../web/app/page.js"), {createTalk:create} = await import("../../web/talk/view.js");
         set({store:{on:() => () => undefined}} as never);
         await written.lookForLeft("tab",() => Promise.resolve(rows));
         const talk = create(own,{terminal() {},changed() {}});
         talk.setVisible(true);
-        return {field:() => labelled(inPage(talk.root),"세션에 할 말"),alone:() => { talk.show(s,true); },beside:(id = "s") => { talk.show({...s as object,id} as never,true,false,thread); },
+        const {continued} = await import("../../web/app/drafts.js");
+        return {continued,field:() => labelled(inPage(talk.root),"세션에 할 말"),alone:(id = "s") => { talk.show({...s as object,id} as never,true); },beside:(id = "s") => { talk.show({...s as object,id} as never,true,false,thread); },
             kept:() => vi.waitFor(() => { expect(written.isSafe()).toBe(true); })};
     };
+}
+it("shows it there after a reload too, whichever of the two is opened first", async () => {
+    const disk = new Map<string,Words>(), load = pages(disk);
     let page = await load();
     page.alone(); type(page.field(),"세션에서");
     await page.kept(); page = await load(); page.beside(); expect(page.field().value).toBe("세션에서");
@@ -150,6 +155,16 @@ it("shows it there after a reload too, whichever of the two is opened first", as
     await page.kept(); page = await load(); page.beside("next"); page.alone(); expect(page.field().value).toBe(""); page.beside("next"); expect(page.field().value).toBe("다음 세션에서");
     // Nothing is left of it once there are no words.
     type(page.field(),""); await page.kept(); expect(disk.size).toBe(0);
+});
+
+it.each([false,true])("shows it on the page of a session that goes on under another id, also if that happens after a reload: %s", async late => {
+    const load = pages();
+    let page = await load();
+    page.beside(); type(page.field(),"쓰던 말"); await page.kept();
+    if (late) page = await load();
+    page.continued("s","again"); page.alone("again"); expect(page.field().value).toBe("쓰던 말");
+    await page.kept(); page = await load(); page.alone("again"); expect(page.field().value).toBe("쓰던 말");
+    page.beside("again"); expect(page.field().value).toBe("쓰던 말");
 });
 
 it.each([["talk s","talk-of s"],["talk-of s","talk s"]])("shows what closed windows left, also if %s comes first", async (...order) => {
