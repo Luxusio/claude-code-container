@@ -4,6 +4,14 @@ export const BROKER_MACOS_TART_CLONE_TIMEOUT_MS = 600000;
 export const BROKER_MACOS_TART_CREATE_TIMEOUT_MS = 630000;
 
 /** Only a provider-backed Tart image creation needs the provisioning allowance. */
+/** The size asked for; null when none was, and the machine keeps the size of its image. */
+export function brokerMacosSize(create: Record<string, unknown> | undefined): { memoryMb?: number; cpus?: number } | null {
+    const size = {
+        ...(typeof create?.memoryMb === "number" ? { memoryMb: create.memoryMb } : {}),
+        ...(typeof create?.cpus === "number" ? { cpus: create.cpus } : {}),
+    };
+    return Object.keys(size).length > 0 ? size : null;
+}
 export function isBrokerMacosTartImageCreate(input: {backend?: unknown; command?: unknown; dryRun?: unknown; provider?: unknown; image?: unknown}): boolean {
     return input.backend === "macos-vm" && input.command === "device_create" && input.dryRun !== true
         && (!input.provider || input.provider === "auto" || input.provider === "tart")
@@ -95,7 +103,7 @@ export function brokerMacosRecord(ownerId: string, parsed: BrokerMacosLifecycleR
                 : `ccc-${ownerId}-${slug(parsed.deviceId)}`,
             ...(typeof create.image === "string" ? { image: create.image } : {}),
             ...(typeof create.headless === "boolean" ? { headless: create.headless } : {}),
-            ...(typeof create.cpus === "number" ? { cpus: create.cpus } : {}),
+            ...(brokerMacosSize(create) ?? {}),
             ...(ssh ? { ssh } : {}),
             recording: null,
             status: "stopped",

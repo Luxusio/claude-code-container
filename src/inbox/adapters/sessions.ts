@@ -20,7 +20,20 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
     const hosted = async (project: string) => (await sessions.list(project)).sessions.filter((s): s is Hosted => s.source === "ccc");
 
     /** The user agreed to end these together with their container. That is no failure. */
-    const agreed = new Set<string>();
+    const agreed = new Map<string,{project?: string}>();
+    /** Looks for the sessions that an agreement no longer covers, by project. Until then nobody can judge their end. */
+    const looks = new Map<string,Promise<void>>();
+    /** The container was not ended after all, or nobody knows. From now on the end of its sessions that still run is news again. */
+    async function goesOn(project: string, {checkout,profile}: Record<string,unknown>) {
+        const since = Date.now();
+        const before = new Map([...agreed].filter(([,by]) => by.project === project));
+        if (!before.size) return;
+        for (const s of await hosted(project)) {
+            const isThere = (s.state === "running" || (s.endedAt ?? Infinity) >= since) && (checkout === undefined || s.refs.cwdRef === checkout) && (s.refs.profile ?? "default") === (profile ?? "default");
+            // The user may have agreed again meanwhile.
+            if (isThere && before.has(s.id) && agreed.get(s.id) === before.get(s.id)) agreed.delete(s.id);
+        }
+    }
     /** Ends that could not be judged yet. */
     const undecided = new Map<string,() => void>();
     const forget = (id: string) => running.update(list => { const at = list.findIndex(s => s.id === id); if (at >= 0) list.splice(at,1); });
@@ -50,13 +63,19 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
     }
     return {
         event({type,project,session,data}: ServerEvent) {
-            if (type === "environment.ending" && Array.isArray(data?.sessions)) for (const id of data.sessions) agreed.add(String(id));
-            // The container and its sessions go on. From now on their end is news again.
-            if (type === "environment.changed" && data?.state === "failed") agreed.clear();
+            if (type === "environment.ending" && Array.isArray(data?.sessions)) for (const id of data.sessions) agreed.set(String(id),{project});
+            if (type === "environment.changed" && project && (data?.state === "failed" || data?.state === "unconfirmed")) {
+                const look: Promise<void> = goesOn(project,data).catch(report).finally(() => { if (looks.get(project) === look) looks.delete(project); });
+                looks.set(project,look);
+            }
             if (!session || type !== "session.started" && type !== "session.ended") return;
             if (type === "session.started") { if (project) running.update(list => { if (!list.some(s => s.id === session)) list.push({project,id:session}); }); return; }
-            if (agreed.delete(session)) return forget(session);
-            const judge = () => void ended(project,session,data?.known !== false,Boolean(data?.exitCode)).then(() => { undecided.delete(session); },
+            const look = project === undefined ? undefined : looks.get(project);
+            if (!look && agreed.delete(session)) return forget(session);
+            const judge = () => void (async () => {
+                await look;
+                return agreed.delete(session) ? forget(session) : ended(project,session,data?.known !== false,Boolean(data?.exitCode));
+            })().then(() => { undecided.delete(session); },
                 error => { if (!undecided.has(session)) report(error); undecided.set(session,judge); });
             judge();
         },

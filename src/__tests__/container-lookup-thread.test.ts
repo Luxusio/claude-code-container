@@ -5,11 +5,11 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import ts from "typescript";
 import { expect, it, vi } from "vitest";
-import { captureNativeRuntimeInvocation } from "../container-runtime.js";
 import { containerLookup, type Question } from "../server/adapters/containers.js";
 import { ServerError } from "../server/adapters/errors.js";
+import { dockerInvocation } from "./helpers/docker-invocation.js";
 
-const prepared = () => ({invocation:JSON.parse(JSON.stringify(captureNativeRuntimeInvocation("docker"))) as unknown,containerId:"a".repeat(64),cwd:"/project/x"});
+const prepared = () => ({invocation:JSON.parse(JSON.stringify(dockerInvocation())) as unknown,containerId:"a".repeat(64),cwd:"/project/x"});
 /** A thread that answers when the test says so. */
 function standin() {
     const threads: (EventEmitter & {asked: Question[]})[] = [];

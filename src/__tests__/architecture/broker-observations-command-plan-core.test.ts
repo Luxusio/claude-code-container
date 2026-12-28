@@ -26,33 +26,33 @@ function fixture(devices: unknown[] = []) {
 }
 
 describe("complete inward lifecycle preview", () => {
-    it("allocates without reservation and checks capacity before preparing an opaque effect", () => {
-        const f = fixture(); expect(f.run().kind).toBe("create");
+    it("allocates without reservation and checks capacity before preparing an opaque effect", async () => {
+        const f = fixture(); expect((await f.run()).kind).toBe("create");
         expect(f.trace).toEqual(["read", "allocate", "define:5554", "capacity", "create-plan"]);
     });
-    it("withholds later observations after allocation or capacity failure", () => {
-        const f = fixture(); f.ports.androidPort = () => ({ ok: false, error: "conflict" }); expect(f.run().kind).toBe("allocation-failed"); expect(f.trace).toEqual(["read"]);
+    it("withholds later observations after allocation or capacity failure", async () => {
+        const f = fixture(); f.ports.androidPort = () => ({ ok: false, error: "conflict" }); expect((await f.run()).kind).toBe("allocation-failed"); expect(f.trace).toEqual(["read"]);
         const g = fixture(); const sentinel = {}; g.ports.assertWritable = () => { throw sentinel; };
-        expect(g.run()).toEqual({ kind: "state-failed", error: sentinel }); expect(g.trace).not.toContain("create-plan");
+        expect(await g.run()).toEqual({ kind: "state-failed", error: sentinel }); expect(g.trace).not.toContain("create-plan");
     });
-    it("passes the observed record to native preparation without applying a public projection", () => {
+    it("passes the observed record to native preparation without applying a public projection", async () => {
         const device = { id: "device", status: "before" }; const f = fixture([device]);
         f.ports.existingPlan = (_owner, _parsed, value) => { expect(value).toBe(device); expect(device.status).toBe("before"); return { token: "existing" }; };
-        expect(f.run({ command: "device_status" }).kind).toBe("existing");
+        expect((await f.run({ command: "device_status" })).kind).toBe("existing");
     });
-    it("preserves opaque Hyper-V preparation and defers it without a native context", () => {
-        const f = fixture(); const result = f.run({ backend: "linux-vm", stateKey: "linux-vm" }); expect(result.kind).toBe("create");
+    it("preserves opaque Hyper-V preparation and defers it without a native context", async () => {
+        const f = fixture(); const result = await f.run({ backend: "linux-vm", stateKey: "linux-vm" }); expect(result.kind).toBe("create");
         if (result.kind !== "create") throw new Error("unexpected refusal");
         expect(result.value.providerPlan).toEqual({ token: "create" });
-        const g = fixture(); const deferred = createLifecyclePreview(g.ports)("owner", { backend: "android-emulator", stateKey: "android", command: "device_create", deviceId: "device", force: false, dryRun: true, create: { name: "device" } }, undefined); if (deferred.kind !== "create") throw new Error("unexpected refusal");
+        const g = fixture(); const deferred = await createLifecyclePreview(g.ports)("owner", { backend: "android-emulator", stateKey: "android", command: "device_create", deviceId: "device", force: false, dryRun: true, create: { name: "device" } }, undefined); if (deferred.kind !== "create") throw new Error("unexpected refusal");
         expect(deferred.value.providerPlan).toBeNull(); expect(deferred.value.providerAvailable).toBe(false); expect(g.trace).not.toContain("create-plan");
     });
-    it("preserves native missing-provider evidence inside a successful plan", () => {
+    it("preserves native missing-provider evidence inside a successful plan", async () => {
         const f = fixture([{ id: "device" }]); const evidence = { error: "missing-provider-metadata", missing: ["udid"] };
-        f.ports.existingPlan = () => evidence; const result = f.run({ backend: "ios-simulator", stateKey: "ios", command: "device_stop" });
+        f.ports.existingPlan = () => evidence; const result = await f.run({ backend: "ios-simulator", stateKey: "ios", command: "device_stop" });
         if (result.kind !== "existing") throw new Error("unexpected refusal"); expect(result.value.providerPlan).toBe(evidence);
     });
-    it.each(["windows-vm", "linux-vm"])("selects an existing %s mutation with deviceId alone", backend => {
+    it.each(["windows-vm", "linux-vm"])("selects an existing %s mutation with deviceId alone", async backend => {
         const device = { id: "device", incarnationId: "private-generation" };
         const f = fixture([device]);
         f.ports.existingPlan = (_owner, parsed, observed) => {
@@ -61,25 +61,25 @@ describe("complete inward lifecycle preview", () => {
             expect(observed).toBe(device);
             return { token: "existing" };
         };
-        expect(f.run({ backend, command: "device_stop" }).kind).toBe("existing");
+        expect((await f.run({ backend, command: "device_stop" })).kind).toBe("existing");
         expect(f.trace).toEqual(["read", "existing-plan"]);
     });
-    it("refuses creation identity collisions and keeps effect-free missing-delete behavior", () => {
-        const f = fixture([{ id: "device" }]); expect(f.run().kind).toBe("already-exists");
+    it("refuses creation identity collisions and keeps effect-free missing-delete behavior", async () => {
+        const f = fixture([{ id: "device" }]); expect((await f.run()).kind).toBe("already-exists");
         for (const backend of ["windows-vm", "linux-vm"]) {
-            expect(f.run({ backend }).kind).toBe("already-exists");
-            expect(f.run({ backend, force: true }).kind).toBe("already-exists");
+            expect((await f.run({ backend })).kind).toBe("already-exists");
+            expect((await f.run({ backend, force: true })).kind).toBe("already-exists");
         }
         expect(f.trace).not.toContain("create-plan");
-        const g = fixture(); expect(g.run({ backend: "linux-vm", command: "device_delete" }).kind).toBe("missing-delete"); expect(g.run({ command: "device_status" }).kind).toBe("not-found");
+        const g = fixture(); expect((await g.run({ backend: "linux-vm", command: "device_delete" })).kind).toBe("missing-delete"); expect((await g.run({ command: "device_status" })).kind).toBe("not-found");
     });
-    it("checks physical attachment before the record-status refusal", () => {
-        const f = fixture([{ id: "device", status: "detached" }]); expect(f.run({ backend: "android-device", stateKey: "android-device", command: "device_start" }).kind).toBe("not-attached"); expect(f.trace).toEqual(["read", "attachment"]);
+    it("checks physical attachment before the record-status refusal", async () => {
+        const f = fixture([{ id: "device", status: "detached" }]); expect((await f.run({ backend: "android-device", stateKey: "android-device", command: "device_start" })).kind).toBe("not-attached"); expect(f.trace).toEqual(["read", "attachment"]);
     });
 });
 
 describe("shared deterministic Android preview allocation", () => {
-    it("rejects invalid requests before reading state and picks the deterministic next free slot", () => {
+    it("rejects invalid requests before reading state and picks the deterministic next free slot", async () => {
         const trace: string[] = []; const used = new Set([5554]);
         const allocate = createAndroidPreviewPortAllocation({ valid: (port: unknown): port is number => typeof port === "number" && port % 2 === 0,
             allocated: () => { trace.push("read"); return used; }, inventoryError: () => "unavailable", seed: () => 0 }, 5554, 5558);
@@ -88,7 +88,7 @@ describe("shared deterministic Android preview allocation", () => {
         expect(allocate("owner", { ...parsed, create: {} }, [5556])).toEqual({ kind: "allocated", port: 5558 }); expect(used.has(5556)).toBe(true);
         expect(allocate("owner", { ...parsed, create: { port: 5554 } }, [])).toEqual({ kind: "conflict", port: 5554 });
     });
-    it("keeps exact ordered Hyper-V configuration comparisons", () => {
+    it("keeps exact ordered Hyper-V configuration comparisons", async () => {
         const parsed = { backend: "linux-vm", stateKey: "linux-vm", command: "device_create", deviceId: "device", force: false, dryRun: true, create: { baseImageSha256: "ABC", sourceImage: "source" } };
         expect(hyperVPreviewConflicts({}, parsed, () => ({ generation: 2 }))).toEqual(["name", "profile", "memoryMb", "cpus", "networking", "generation", "baseImageSha256", "sourceImage"]);
     });

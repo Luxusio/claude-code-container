@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { _setRuntimeInfoForTest } from "../container-runtime.js";
@@ -24,6 +24,7 @@ import { sessionApi } from "../server/presentation/api.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { mayHaveHappened, TerminalError } from "../terminal/domain/session.js";
 import { terminalEnvironment } from "../terminal/adapters/shell.js";
+import { systemFolders } from "./helpers/programs.js";
 import { launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
 let home: string, owner: OwnerClient;
@@ -291,6 +292,9 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     expect(await call("sessionStart",{...base,project:a.id,requestId,folder:"."})).toMatchObject({code:"conflict"});
     const child = await call("sessionStart",{...base,project:a.id,parent:parent.id,requestId:randomUUID()});
     expect(await call("sessionStart",{...base,project:b.id,parent:parent.id,requestId:randomUUID()})).toMatchObject({status:400,code:"invalid"});
+    mkdirSync(join(home,"bin"));
+    writeFileSync(join(home,"bin/claude"),"",{mode:0o755});
+    vi.stubEnv("PATH",join(home,"bin") + systemFolders);
     expect(await call("sessionStart",{...base,project:a.id,runtime:"claude",requestId:randomUUID()})).toMatchObject({code:"older-server"});
     expect((await call("sessionStart",{...base,project:a.id,environment:"docker",requestId:randomUUID()})).status).toBe(409);
     expect(await call("sessionStart",{...base,project:a.id,argv:["sh"],requestId:randomUUID()})).toMatchObject({status:500,code:"bad-request"});

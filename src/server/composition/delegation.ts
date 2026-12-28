@@ -214,7 +214,7 @@ export function delegation(ports: DelegationPorts) {
             },
             threads:{
                 tools:(server,session) => ports.threads?.()?.tools(server,project,session),
-                briefing:(session,first) => ports.threads?.()?.briefing(project,session,first) ?? "",
+                briefing:(session,first,fits) => { const threads = ports.threads?.(); return threads ? threads.briefing(project,session,first,fits) : ""; },
                 wakes:(session,waiting) => ports.threads?.()?.wakes(project,session,waiting) ?? false,
             },
             main:{

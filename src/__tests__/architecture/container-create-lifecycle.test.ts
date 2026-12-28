@@ -71,7 +71,7 @@ describe("create lifecycle semantic ownership", () => {
         expect(f.trace.some(event => event.startsWith("remove:"))).toBe(false);
     });
     it("failed creation reports failure without post-create checks or cleanup", () => {
-        const f = fixture(); f.state.result = { kind: "failed" };
+        const f = fixture(); f.state.result = { kind: "failed", reason: "refused" };
         expect(f.app.run(request)).toEqual({ kind: "refused", failure: { kind: "create-failed" } });
         expect(f.trace).toEqual([...pre, "failure"]);
     });

@@ -190,7 +190,8 @@ describe("persistent nested Hyper-V development workflow", () => {
             writeFileSync(join(root, ".env"), "secret");
             const snapshot = snapshotNestedSource(root, join(root, "results"));
             const extracted = join(root, "unpack"); mkdirSync(extracted);
-            const unpack = spawnSync("tar", ["-xzf", snapshot.archive, "-C", extracted]);
+            // Another tar in the PATH, such as the one of Git, takes the drive letter for a computer.
+            const unpack = spawnSync(process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar", ["-xzf", snapshot.archive, "-C", extracted]);
             expect(unpack.status).toBe(0);
             expect(readFileSync(join(extracted, "main.ts"), "utf8")).toBe("working-tree-change");
             expect(readFileSync(join(extracted, "new.ts"), "utf8")).toBe("new-module");

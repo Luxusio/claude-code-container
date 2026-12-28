@@ -4,23 +4,23 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { Worker } from "node:worker_threads";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { captureNativeRuntimeInvocation } from "../container-runtime.js";
 import { containerLookup, type Question } from "../server/adapters/containers.js";
 import { closedSessions, laterArchives, restoredSessions } from "../server/adapters/closed.js";
 import { delegatedJobs } from "../server/adapters/jobs.js";
 import { claimLiveness, runningCommands } from "../server/adapters/other-terminals.js";
-import { program } from "../server/adapters/program.js";
 import { agentCommand, fitting, windowsCommandLength } from "../server/composition/agent-start.js";
 import { sessionClosing } from "../server/composition/closing.js";
 import { restoreSessions } from "../server/composition/restoring.js";
 import { createSessions } from "../server/composition/sessions.js";
 import { bootedAt, lastWindowsStart } from "../system/adapters/booted.js";
 import { parentWatch, replaceServer } from "../system/adapters/supervisor.js";
+import { startOf } from "../tool/adapters/local.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import { TerminalError } from "../terminal/domain/session.js";
 import { locksDir } from "../home-layout.js";
 import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+import { dockerInvocation } from "./helpers/docker-invocation.js";
 
 // What a server believes, and what it does after an answer that it did not get. Stand-ins that answer when the test says so.
 let home: string;
@@ -127,7 +127,7 @@ describe("the last start of Windows",() => {
 });
 
 describe("the thread that asks Docker",() => {
-    const prepared = {invocation:JSON.parse(JSON.stringify(captureNativeRuntimeInvocation("docker"))) as unknown,containerId:"a".repeat(64),cwd:"/project/x"};
+    const prepared = {invocation:JSON.parse(JSON.stringify(dockerInvocation())) as unknown,containerId:"a".repeat(64),cwd:"/project/x"};
     /** Each thread says what its answers are. */
     function threads(...answers: object[]) {
         const terminated: number[] = [];
@@ -177,10 +177,7 @@ describe("the parent of a server",() => {
 describe("a first input",() => {
     const base = {provider:"claude" as const,profile:"default",port:4321,key:"k",entry:"/ccc/index.js",environment:"local"};
     it("may begin with a dash without naming an option",() => {
-        mkdirSync(join(home,"bin"));
-        writeFileSync(join(home,"bin",process.platform === "win32" ? "claude.exe" : "claude"),"",{mode:0o755});
-        vi.stubEnv("PATH",join(home,"bin"));
-        const args = (text: string) => agentCommand({...base,cwd:home,prompt:{text,mode:"terminal"}}).args.at(-1);
+        const args = (text: string) => agentCommand({...base,program:{file:"claude",args:[]},cwd:home,prompt:{text,mode:"terminal"}}).args.at(-1);
         expect([args("- 첫째\n- 둘째"),args("--help")]).toEqual(["\n- 첫째\n- 둘째","\n--help"]);
     });
     it("is refused with its reason if Windows takes no command of that length",() => {
@@ -193,12 +190,13 @@ describe("a first input",() => {
     });
 });
 
-it.skipIf(process.platform === "win32")("finds a CLI that was installed for the user after this server started",() => {
+it.skipIf(process.platform === "win32")("finds a CLI that was installed for the user after this server started",async () => {
     mkdirSync(join(home,".local/bin"),{recursive:true});
     const file = join(home,".local/bin/claude");
-    writeFileSync(file,"#!/bin/sh\n");
+    writeFileSync(file,"#!/bin/sh\necho 1.2.3\n");
     chmodSync(file,0o755);
-    expect(program("claude",{PATH:"/nowhere",HOME:home}).file).toBe(file);
+    vi.stubEnv("HOME",home); vi.stubEnv("PATH","/nowhere");
+    expect((await startOf("claude",home)).file).toBe(file);
 });
 
 describe("ccc commands in other terminals",() => {

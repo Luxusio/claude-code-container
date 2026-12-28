@@ -7,7 +7,7 @@
 // Preference policy lives in the application layer; this facade wires the
 // native config file and the process-local tool catalog.
 
-import { getDefaultTool, getToolByName, type ToolDefinition } from "./tool-registry.js";
+import { getAllTools, getDefaultTool, getToolByName, type ToolDefinition } from "./tool-registry.js";
 import { readCccConfig, updateCccConfig } from "./home-layout.js";
 import { createToolPreferences } from "./tooling/application/tool-preferences.js";
 
@@ -19,6 +19,7 @@ function toolPreferences(readToolOverride: () => string | undefined = () => unde
             config.defaultTool = toolName;
         }),
         findTool: (name) => getToolByName(name),
+        toolNames: () => getAllTools().map(tool => tool.name),
         getDefaultTool: () => getDefaultTool(),
     });
 }

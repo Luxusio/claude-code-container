@@ -71,7 +71,7 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
     }
     async function start(): Promise<Client> {
         const recent = failures.filter(at => Date.now() - at < within);
-        if (recent.length >= attempts) throw new PluginError("crashed","플러그인 서버가 10분 동안 " + attempts + "번 시작하지 못했거나 종료되어 다시 시작하지 않습니다." + (cause ? " 마지막 원인: " + cause.replace(/[.\\s]+$/,"") + "." : "") + " 원인을 고친 뒤 설정의 플러그인에서 껐다가 켜면 바로 다시 시작합니다.");
+        if (recent.length >= attempts) throw new PluginError("crashed","플러그인 서버가 10분 동안 " + attempts + "번 시작하지 못했거나 종료되어 다시 시작하지 않습니다." + (cause ? " 마지막 원인: " + cause.replace(/[.\s]+$/,"") + "." : "") + " 원인을 고친 뒤 설정의 플러그인에서 껐다가 켜면 바로 다시 시작합니다.");
         await prepare?.();
         if (isEnded) throw off();
         const client = new Client({name:"ccc",version:"0.1.0"}), way = await transport();

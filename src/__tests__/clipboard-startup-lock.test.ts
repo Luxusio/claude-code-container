@@ -8,7 +8,9 @@ import { killedAtEveryStep } from "./helpers/killed.js";
 import { processStartToken } from "../session-lock-liveness.js";
 import { tryAcquireClipboardStartupLock, recoverDeadClipboardStartupLock, releaseClipboardStartupLock } from "../clipboard-startup-lock.js";
 let root: string, path: string;
-const dead = JSON.stringify({ version: 2, pid: 2147483647, startToken: "linux:1", nonce: "a".repeat(32) });
+// One that really ran and ended: ps on a Mac calls a number that no process can have a mistake, and says nothing about it.
+const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+const dead = JSON.stringify({ version: 2, pid: ended, startToken: "linux:1", nonce: "a".repeat(32) });
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "ccc-startup-lock-")); path = join(root, "clipboard.starting.v2"); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 describe("clipboard startup ownership", () => {
@@ -44,7 +46,7 @@ describe("clipboard startup ownership", () => {
     });
     it("recovers although an earlier recovery was cut off", () => {
         mkdirSync(`${path}.recovery`);
-        writeFileSync(`${path}.recovering`, JSON.stringify({ token: "a".repeat(32), pid: 2147483647, host: hostname() }));
+        writeFileSync(`${path}.recovering`, JSON.stringify({ token: "a".repeat(32), pid: ended, host: hostname() }));
         writeFileSync(path, dead);
         expect(recoverDeadClipboardStartupLock(path)).toBe(true);
         expect(existsSync(path)).toBe(false);

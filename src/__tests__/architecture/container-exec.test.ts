@@ -20,6 +20,9 @@ const stoppedNative = vi.hoisted(() => ({spawnSync: vi.fn()}));
 vi.mock("child_process", async () => ({...await vi.importActual("child_process"), spawnSync: stoppedNative.spawnSync}));
 const originalNativePlatform = process.platform;
 
+/** The tests replace what the prepared start does. */
+type FixturePorts<T> = ContainerExecPorts<T> & { startContainer: ReturnType<ContainerExecPorts<T>["prepareContainer"]>["start"] };
+
 function fixture(options: {running?: boolean; replace?: boolean} = {}) {
     const catalog = createDefaultToolCatalog(), events: string[] = [];
     const handle: symbol = Symbol("owned preparation");
@@ -29,7 +32,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
     const forwarded: Array<[string, string]> = [["DUPLICATE", "first"], ["DUPLICATE", "last"]];
     const entries: Array<[string, string]> = [["container", "docker"], ...forwarded, ["MISE_TRUSTED_CONFIG_PATHS", "/project/repo-id"], ["TZ", "Host/Zone"]];
     let first = true;
-    const ports: ContainerExecPorts<typeof handle> = {
+    const ports: FixturePorts<typeof handle> = {
         ensureRuntime: vi.fn(), resolveProject: () => "/project/repo", ensureDirectories: vi.fn(), ensureProjectTools: async () => {},
         projectId: () => "repo-id", debugEnabled: () => false, terminalReady: () => false, runtime: () => "docker",
         tool: name => catalog.find(tool => tool.name === name), defaultTool: () => catalog[0],
@@ -55,6 +58,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         publishSessionReadyInHeldLifecycleLock: vi.fn(), setCleanupEnabled: vi.fn(),
         confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T): T { return operation(); },
+        containerSetup: () => ({complete: Boolean(options.running), finish: vi.fn()}),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: vi.fn(async () => []), setupProxy: vi.fn(),
         containerRunning: id => id !== "setup-id", installTools: vi.fn(), ensureClaude: vi.fn(), prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(),
         syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(), isRestartRequired: () => false,
@@ -162,7 +166,6 @@ describe("acquired session lifetime", () => {
         {name: "clipboard connection", wrapped: false, restores: 1, install: (f, failure) => { f.ports.clipboardConnection = () => { throw failure; }; }},
         {name: "synchronous clipboard attachment", wrapped: false, restores: 1, install: (f, failure) => { vi.mocked(f.ports.attachClipboardImage).mockImplementation(() => { throw failure; }); }},
         {name: "asynchronous clipboard attachment", wrapped: false, restores: 1, install: (f, failure) => { vi.mocked(f.ports.attachClipboardImage).mockRejectedValue(failure); }},
-        {name: "clipboard bridge", wrapped: false, restores: 1, install: (f, failure) => { vi.mocked(f.ports.startClipboardBridge).mockImplementation(() => { throw failure; }); }},
         {name: "environment observation", wrapped: false, restores: 1, install: (f, failure) => { vi.mocked(f.ports.observeCommandEnvironment).mockImplementation(() => { throw failure; }); }},
         {name: "environment report", wrapped: false, restores: 1, install: (f, failure) => {
             vi.mocked(f.ports.observeCommandEnvironment).mockReturnValue({forwarded: [], skippedKeys: ["TOO_LARGE"], containerMarker: ["container", "docker"], hostLangPresent: true});
@@ -335,7 +338,7 @@ describe("acquired session lifetime", () => {
             inspectContract: (_id, reason) => { reason("container UID/GID does not match the host identity"); return false; },
             verifyBeforeSetup: noEffect,
             safeToDefer: (_id, reason) => { reason("container is not confirmed running for safe defer"); return false; },
-            isRunning: () => false, canExec: () => false, canExecAfterBriefRetry: () => false,
+            isRunning: () => false, canExec: () => false,
             deviceSourcesMatch: () => true, syncMcp: noEffect, fixSsh: noEffect, syncGit: noEffect,
             start: () => { throw new Error("old image must never start"); }, stop: () => { throw new Error("stopped target needs no stop"); },
             remove: id => { nativeRuntime.runtimeSpawnSync(["rm", id], {encoding: "utf8", timeout: 30000}); },
@@ -600,7 +603,7 @@ describe("container exec semantic workflow", () => {
             expect(validated).toBe(true); expect(candidate).toBe(selected); return {url: `http://127.0.0.1:${candidate!.port}`, token: candidate!.token};
         });
         const start = f.ports.startContainer;
-        f.ports.startContainer = vi.fn<ContainerExecPorts<symbol>["startContainer"]>((...args) => {
+        f.ports.startContainer = vi.fn<FixturePorts<symbol>["startContainer"]>((...args) => {
             expect(validated).toBe(true); expect(args[2].clipboardPortFile).toBe(selected.portFile); expect(args[2].bindGuard).toBe(f.stateGuard); return start(...args);
         });
         await f.exec("/repo", ["codex"]);
@@ -629,7 +632,7 @@ describe("container exec semantic workflow", () => {
             expect(validated).toBe(true); expect(candidate).toBe(selected); return connection;
         });
         const start = f.ports.startContainer;
-        f.ports.startContainer = vi.fn<ContainerExecPorts<symbol>["startContainer"]>((...args) => {
+        f.ports.startContainer = vi.fn<FixturePorts<symbol>["startContainer"]>((...args) => {
             expect(validated).toBe(true);
             expect(args[2].clipboardPortFile).toBe(legacyMount);
             expect(args[2].expectedRunningId).toBe("final-id");
@@ -668,21 +671,19 @@ describe("container exec semantic workflow", () => {
         await expect(f.exec("/repo", ["claude"])).resolves.toBe(0);
         expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment.filter(([key]) => key === "CCC_DEVICE_BROKER_PORT")).toEqual(expected);
     });
-    it.each(["codex", "claude"])("does not launch %s after finite first clipboard sync is refused", async tool => {
+    it.each(["codex", "claude"])("launches %s without a clipboard after the first clipboard sync was refused, and says so", async tool => {
         const f = fixture({running: true}), failure = new Error("clipboard bridge initial sync was not confirmed");
         f.ports.clipboardConnection = () => ({url: "http://host.docker.internal:4322", token: "current-token",
             hostUrl: "http://127.0.0.1:4322", generation: "a1b2c3d4e5f6"});
         vi.mocked(f.ports.startClipboardBridge).mockImplementation(() => {
             f.events.push("first-sync-refused"); throw failure;
         });
-        await expect(f.exec("/repo", [tool])).rejects.toBe(failure);
+        await expect(f.exec("/repo", [tool])).resolves.toBe(0);
+        expect(f.ports.report).toHaveBeenCalledWith({kind: "clipboard-unavailable", cause: failure});
         if (tool === "codex") expect(f.ports.attachClipboardImage).toHaveBeenCalledOnce();
         else expect(f.ports.attachClipboardImage).not.toHaveBeenCalled();
-        expect(f.ports.prepareCommand).not.toHaveBeenCalled();
-        expect(f.ports.launchCommand).not.toHaveBeenCalled();
-        expect(f.ports.disposeCommand).not.toHaveBeenCalled();
-        expect(f.ports.cleanupSession).toHaveBeenCalledOnce();
-        expect(f.events.slice(-2)).toEqual(["first-sync-refused", "cleanup"]);
+        expect(f.ports.launchCommand).toHaveBeenCalledOnce();
+        expect(f.events.indexOf("first-sync-refused")).toBeLessThan(f.events.indexOf("launch"));
     });
     it.each(["claude", "codex"])("launches arbitrary echo without requiring first sync with default %s setup metadata", async defaultTool => {
         const f = fixture({running: true});
@@ -790,7 +791,7 @@ describe("container exec semantic workflow", () => {
         const f = fixture();
         let held = false;
         const originalStart = f.ports.startContainer;
-        const start = vi.fn<ContainerExecPorts<symbol>["startContainer"]>((...args) => {
+        const start = vi.fn<FixturePorts<symbol>["startContainer"]>((...args) => {
             expect(held).toBe(true);
             expect(args[2].bindGuard).toBe(f.stateGuard);
             return originalStart(...args);

@@ -778,7 +778,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                 return quotaFailure;
             if (parsed.dryRun)
                 return await execute(ownerId, parsed, params, deadlineAt, cleanupDeadlineAt);
-            const plan = ports.planning(ownerId, params, undefined, parsed.deviceId);
+            const plan = await ports.planning(ownerId, params, undefined, parsed.deviceId);
             if (plan.kind === 'plan-refused') return plan.failure;
             if (plan.idempotent) {
                 return await execute(ownerId, parsed, params, deadlineAt, cleanupDeadlineAt);
@@ -1045,7 +1045,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
         const expectedObservation: {
             device?: unknown;
         } = {};
-        const planned = ports.planning(ownerId, params, expectedObservation, parsed.deviceId);
+        const planned = await ports.planning(ownerId, params, expectedObservation, parsed.deviceId);
         let expectedDevice = expectedObservation.device;
         if (planned.kind === 'plan-refused') return planned.failure;
         const {kind: plannedKind,availability: plannedAvailability,...planFacts}=planned;

@@ -108,7 +108,7 @@ function brokerOperationContractNegatives(broker: BrokerAndroidEmulatorLifecycle
     const weakCleanup: BrokerAndroidEmulatorLifecyclePorts = { ...broker, cleanupAuxiliary: () => ({ committed: true }) };
     // @ts-expect-error complete-record conditional publication is synchronously observed
     const asyncPublication: BrokerAndroidEmulatorLifecyclePorts = { ...broker, transition: async () => ({ found: true, matched: true, device: null }) };
-    // @ts-expect-error create claim remains a synchronous repository transaction
+    // The claim waits for the lock of the ports.
     const asyncClaim: BrokerAndroidEmulatorLifecyclePorts = { ...broker, claimDefinition: async () => ({ ok: true, device: {} }) };
     // @ts-expect-error native boot preparation remains synchronous
     const asyncPreparation: BrokerAndroidEmulatorLifecyclePorts = { ...broker, prepareBootProbe: async () => ({ kind: "ready", effect: { action: "boot-probe" } }) };

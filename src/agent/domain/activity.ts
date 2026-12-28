@@ -12,6 +12,21 @@ export type ActivityEvent = typeof activityEvents[number];
 /** Notifications that mean the CLI waits for the user. Others, such as the end of a sign-in, say nothing about the work. */
 export const waitingNotifications = ["permission_prompt","elicitation_dialog","elicitation_url_dialog","agent_needs_input"];
 
+/** The use of a tool that an event is about. `key`: its name and input, as a hash. `agent`: the helper that uses it. `took`: how long it ran after the
+ *  user allowed it. Hooks of an earlier version, and Codex in part, do not say it. */
+export interface ToolUse { key: string; agent?: string; took?: number }
+/** What a CLI asks the user about now. Several tools can run and ask at the same time. */
+export interface Asked { since: number; tools: ToolUse[] }
+/** What is still asked after a tool has ended. Undefined: nothing. A tool that ran beside the question says nothing about the answer. */
+export function stillAsked({since,tools}: Asked, ended: ToolUse | undefined, now: number): Asked | undefined {
+    if (!ended) return undefined;
+    if (tools.some(t => t.key === ended.key)) {
+        const left = tools.filter(t => t.key !== ended.key);
+        return left.length ? {since,tools:left} : undefined;
+    }
+    const isBeside = tools.length > 0 && tools.every(t => t.agent !== ended.agent) || ended.took !== undefined && now - ended.took < since;
+    return isBeside ? {since,tools} : undefined;
+}
 /** The state after an event. The events of one session can arrive late or in another order. */
 export function follow(state: ActivityState | undefined, event: ActivityEvent, notification = ""): ActivityState | undefined {
     switch (event) {

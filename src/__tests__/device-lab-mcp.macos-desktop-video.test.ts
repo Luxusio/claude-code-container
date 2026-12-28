@@ -127,7 +127,7 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
             mimeType: "image/png",
         });
         const screenshotLog = readFileSync(logPath, "utf-8");
-        const localScreenshotPath = screenshotLog.match(/ccc@127\.0\.0\.1:\/tmp\/ccc-macos-[0-9a-f-]+-[0-9a-f-]+-screenshot\.png (\S+)/)?.[1];
+        const localScreenshotPath = screenshotLog.match(/ccc@127\.0\.0\.1:\/tmp\/ccc-macos-[0-9a-f-]+-[0-9a-f-]+-screenshot\.png (.+)/)?.[1];
         expect(localScreenshotPath).toMatch(/ccc-macos-screenshot-/);
         expect(existsSync(localScreenshotPath || "")).toBe(false);
 
@@ -449,7 +449,7 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
         const stop = await handleMacosTool("device_stop", { deviceId });
         expect(stop?.isError).not.toBe(true);
         const log = readFileSync(logPath, "utf-8");
-        expect(log).toContain("ssh -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no ccc@127.0.0.1 whoami");
+        expect(log).toContain("ssh -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -- ccc@127.0.0.1 whoami");
         expect(log).toContain("scp -P 2222 -o BatchMode=yes -o StrictHostKeyChecking=no");
         expect(log).toContain(`ccc-guest-helper.sh ccc@127.0.0.1:/tmp/ccc-${deviceId}-guest-helper.sh`);
         expect(log).toContain(`chmod 700 '/tmp/ccc-${deviceId}-guest-helper.sh'`);

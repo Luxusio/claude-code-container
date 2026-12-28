@@ -15,6 +15,7 @@ const flowPeerLayers = new Map<string, CoreLayer>([
     ["application/device-flow.mjs", "application"],
     ["domain/device-flow.mjs", "domain"],
     ["ports/device-flow.mjs", "ports"],
+    ["domain/operation-limits.mjs", "domain"],
 ]);
 const runtimeNames = new Set([
     "process", "Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval",
@@ -53,6 +54,9 @@ const sharedPolicies = new Map([
 const sharedProviderRules = [
     "providers/domain/lifecycle/machine-state.mjs", // what a look at a machine means
     "providers/domain/recorded-file.mjs", // what a look at a recording's file means
+    "providers/domain/operation-limits.mjs", // how long a device operation may take
+    "providers/domain/macos-vm-size.mjs", // the memory and processors of a macOS machine
+    "providers/domain/ssh-target.mjs", // which SSH targets are usable
     "providers/domain/device-name.mjs", // which id a name gives
     "providers/domain/android-wireless.mjs", // which Android serials are network addresses
 ];

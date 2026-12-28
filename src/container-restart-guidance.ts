@@ -72,8 +72,15 @@ export function formatContainerLifecycleCommandHint(request: {
  *  because this command does not load the server that defines them. */
 const expected = ["AgentError", "ContainerEngineUnavailableError", "FolderAttachError", "ProjectError", "ServerError", "TerminalError"];
 
+/** The error that CCC raised on purpose, also when a step around it added its own. */
+function cause(error: unknown): unknown {
+    for (let one = error, depth = 0; one instanceof Error && depth < 5; one = one.cause, depth++) if (expected.includes(one.name)) return one;
+    return error;
+}
+
 /** Keep unexpected failures and explicitly requested debug stacks intact. */
-export function formatContainerStartupError(error: unknown, debug = false, platform = process.platform): unknown {
+export function formatContainerStartupError(failed: unknown, debug = false, platform = process.platform): unknown {
+    const error = debug ? failed : cause(failed);
     if (!debug && error instanceof Error && expected.includes(error.name)) {
         const damaged = "code" in error && error.code === "state-unreadable";
         return `[ccc] ${error.message}${damaged ? "\nRepair this file, or move it to another place. Without it, CCC starts with none of the settings it holds." : ""}`;

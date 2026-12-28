@@ -38,6 +38,7 @@ sandbox(async t => {
     const shot = name => process.argv[2] && page.screenshot({path:join(process.argv[2],name + ".png")});
     page.setDefaultTimeout(30000);
     await page.locator(".tree [data-key^='p:']").first().click();
+    await server.allowGit();
     await t.tool(page,"git");
     await panel.getByRole("tab",{name:"브랜치"}).click();
     const copyRow = name => panel.locator(".git-refs .git-row",{hasText:"app--" + name});
@@ -66,6 +67,7 @@ sandbox(async t => {
 
     // The hook moves the copy itself. The panel says so, although the page has words of its own for a new copy.
     writeFileSync(hook,"#!/bin/sh\ngit symbolic-ref HEAD refs/heads/moved\ngit update-ref HEAD main\n");
+    await server.allowGit();
     const two = await create("two");
     await panel.getByText(/post-checkout 훅이 다른 곳으로 옮겼습니다. 지금 위치: moved/).waitFor();
     await shot("copy-moved");

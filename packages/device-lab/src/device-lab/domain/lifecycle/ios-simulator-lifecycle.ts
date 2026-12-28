@@ -1,3 +1,4 @@
+import { bootLimitMs } from "../../../../providers/domain/operation-limits.mjs";
 import { deviceNameSlug } from "../../../../providers/domain/device-name.mjs";
 /** Raw mutable broker carriers remain independent of direct-provider DTOs. */
 export interface BrokerIosLifecycleRequest {
@@ -40,7 +41,7 @@ export type BrokerIosLifecycleResponse<Effect> =
     {kind: "rollback-failed"; error: string; stateError: string; rollback: BrokerIosRollback} |
     {kind: "claim-conflict"; error: string; field: string; value: unknown; existing: Record<string,unknown>; rollback: BrokerIosRollback} |
     {kind: "auxiliary-failed"; plan: BrokerIosLifecyclePlan<Effect> | undefined; device: unknown; auxiliary: BrokerIosAuxiliaryFacts} |
-    {kind: "completed" | "state-conflict" | "operation-failed"; plan: BrokerIosLifecyclePlan<Effect> | undefined; device: unknown; execution: BrokerIosProviderResult; retryExecution?: BrokerIosProviderResult; success: boolean; publication?: BrokerIosPublication; auxiliary?: BrokerIosAuxiliaryFacts; shutdown?: BrokerIosShutdownSettlement; invoked?: boolean; mutatesHost?: boolean; recoveryRequired?: boolean};
+    {kind: "completed" | "state-conflict" | "operation-failed"; plan: BrokerIosLifecyclePlan<Effect> | undefined; device: unknown; execution: BrokerIosProviderResult; retryExecution?: BrokerIosProviderResult; simulatorBoot?: {ready: boolean}; success: boolean; publication?: BrokerIosPublication; auxiliary?: BrokerIosAuxiliaryFacts; shutdown?: BrokerIosShutdownSettlement; invoked?: boolean; mutatesHost?: boolean; recoveryRequired?: boolean};
 export interface BrokerIosAuxiliaryFacts {
     ok: boolean; changed: boolean; stateConflict?: boolean; appium: Record<string,unknown>; recording: Record<string,unknown>; minimizeWatchdog: Record<string,unknown>;
 }
@@ -80,7 +81,10 @@ export function brokerIosRecord(ownerId: string, parsed: BrokerIosLifecycleReque
         };
 }
 
-export type BrokerIosPublicationChange = { kind: "start" | "stop" | "delete" };
+export type BrokerIosPublicationChange = { kind: "start"; ready?: boolean } | { kind: "stop" | "delete" };
+export function brokerIosBootTimeoutMs(parsed: BrokerIosLifecycleRequest): number {
+    return bootLimitMs(parsed.backend, parsed.bootTimeoutMs);
+}
 export function brokerIosCreateCommand(ownerId: string, parsed: BrokerIosLifecycleRequest, create: Record<string, unknown>) {
     const name = String(create.name || parsed.deviceId);
     const ownerPrefix = `ccc-${ownerId}-`;
@@ -89,7 +93,8 @@ export function brokerIosCreateCommand(ownerId: string, parsed: BrokerIosLifecyc
 }
 export function brokerIosReplacement(candidate: Record<string, unknown>, change: BrokerIosPublicationChange): Record<string, unknown> | null {
     if (change.kind === "delete") return null;
-    return { ...candidate, status: change.kind === "start" ? "running" : "stopped" };
+    if (change.kind === "start") return { ...candidate, status: "running", ...(change.ready === undefined ? {} : { bootReady: change.ready }) };
+    return { ...candidate, status: "stopped", ...("bootReady" in candidate ? { bootReady: false } : {}) };
 }
 
 export function brokerIosUniqueFields(): Array<string | string[]> {

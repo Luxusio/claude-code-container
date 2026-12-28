@@ -119,6 +119,14 @@ vi.mock("fs", async (importOriginal) => {
     };
 });
 
+// Its own tests and those of the mounts use real files.
+vi.mock("@ccc/safe-files", async original => ({
+    ...await original<typeof import("@ccc/safe-files")>(),
+    createBelow: (root: string, path: string, content: string, { mode }: { mode: number }) => mockWriteFileSync(join(root, path), content, { flag: "wx", mode }),
+    readBelow: (root: string, path: string) => Buffer.from(String(mockReadFileSync(join(root, path)) ?? "")),
+    removeBelow: () => undefined,
+}));
+
 const mockGetProjectId = vi.fn();
 const fixtureLocks = resolve("/locks");
 vi.mock("../home-layout.js", async original => ({

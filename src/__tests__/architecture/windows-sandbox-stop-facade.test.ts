@@ -131,7 +131,7 @@ const wsb=path.join('C:\\\\Tools','wsb.exe'),nativeStat=fs.statSync;process.env.
 fs.statSync=function(file,...rest){return file===wsb&&mode!=='start-prerequisite'?{isFile:()=>true}:nativeStat(file,...rest)};
 const trace=[];let launched=false,lists=0,state,owner,scratch,lock;
 const nativeRm=fs.rmSync,nativeSpawnSync=cp.spawnSync;
-const identityArgs=['-WindowStyle','Hidden','-NoProfile','-NonInteractive','-Command',"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = "+process.pid+"' -ErrorAction SilentlyContinue; $H = Get-Process -Id "+process.pid+" -ErrorAction SilentlyContinue; if ($P -and $H) { [pscustomobject]@{ startToken = $H.StartTime.ToUniversalTime().ToString('o'); commandLine = [string]$P.CommandLine } | ConvertTo-Json -Compress }"];
+const identityArgs=['-WindowStyle','Hidden','-NoProfile','-NonInteractive','-Command',"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = "+process.pid+"' -ErrorAction SilentlyContinue; $H = Get-Process -Id "+process.pid+" -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { $H.StartTime.ToUniversalTime().ToString('o') } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = $P.CreationDate.ToUniversalTime().ToString('o') } }; [pscustomobject]$R | ConvertTo-Json -Compress }"];
 fs.rmSync=function(file,options){if(mode==='delete-scratch-throw'&&file===scratch&&options?.recursive)throw Error('scratch denied');return nativeRm(file,options)};
 cp.spawn=function(command,args){throw Error('unexpected detached native command: '+command+' '+JSON.stringify(args))};
 cp.spawnSync=function(command,args=[],options={}){
@@ -167,7 +167,7 @@ cp.spawnSync=function(command,args=[],options={}){
  }
  if(/powershell(?:\\.exe)?$/i.test(String(command))){
   if(args.length===identityArgs.length&&args.every((arg,index)=>arg===identityArgs[index])){
-   assert.equal(options.windowsHide,true);assert.ok(Number.isInteger(options.timeout)&&options.timeout>0&&options.timeout<=5000);
+   assert.equal(options.windowsHide,true);assert.ok(Number.isInteger(options.timeout)&&options.timeout>0&&options.timeout<=20000);
    return nativeSpawnSync(command,args,options); // Exact read-only own-process identity query on native Windows.
   }
   assert.equal(options.timeout,120000);assert.equal(options.windowsHide,true);

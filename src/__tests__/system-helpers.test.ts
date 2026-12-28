@@ -26,6 +26,9 @@ vi.mock("../system/adapters/helpers.js",async original => ({...await original<ty
     guarded.asked.push(name);
     if (guarded.refused.includes(name)) throw new ServerError("restart-needed","다시 시작하세요.");
 }}));
+// Whether the CLIs are installed on this computer makes no difference here.
+vi.mock("../tool/adapters/local.js",async original => ({...await original<typeof import("../tool/adapters/local.js")>(),
+    startOf:async () => ({file:process.execPath,args:[]})}));
 
 let home: string;
 beforeEach(() => {
@@ -184,6 +187,9 @@ it("an agent in Docker is refused before it exists, a local one is not affected"
     const owner = {call:async () => { throw new TerminalError("owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
     const sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:() => undefined,host});
     const start = (environment: "local" | "docker") => sessions.start({project:id,environment,runtime:"claude",origin:"user",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+    mkdirSync(join(home,"bin"));
+    writeFileSync(join(home,"bin",process.platform === "win32" ? "claude.exe" : "claude"),"",{mode:0o755});
+    vi.stubEnv("PATH",join(home,"bin") + systemFolders);
     guarded.refused = ["session"];
     await expect(start("docker")).rejects.toMatchObject({code:"restart-needed"});
     expect(host).not.toHaveBeenCalled();

@@ -229,10 +229,18 @@ function checkVersion(own: Data) {
     if (!/^\d+\.\d+$/.test(api)) refuse(pluginFile,"api는 0.1 형식으로 작성하세요.");
     if (!compatible(api,pluginApi)) throw new PluginError("incompatible","플러그인 API " + api + "가 필요하지만 이 CCC는 " + pluginApi + "를 제공합니다.");
 }
+/** What this CCC does not know, although the plugin says that it works with it. */
+function unknownNames({permissions:granted,provides,settings,views}: Data): string[] {
+    const list = (value: unknown) => Array.isArray(value) ? value as unknown[] : [], inside = (value: unknown, key: string) => list(value).map(item => (item as Data | null)?.[key]);
+    const news = (names: unknown[], known: readonly string[]) => names.filter((n): n is string => typeof n === "string" && !known.includes(n));
+    return [...news(list(granted),permissions),...news(list(provides),provided),...news(inside(settings,"type"),settingTypes),...news(inside(views,"place").flatMap(list),viewPlaces)];
+}
 /** For files that an earlier or later CCC installed. */
 export function checkApi(files: readonly SourceFile[]) {
     const manifest = files.find(f => f.path === pluginFile), own = manifest && vendorPart(readObject(pluginFile,manifest.bytes).extensions);
     if (own?.api !== undefined) checkVersion(own);
+    const news = own ? unknownNames(own) : [];
+    if (news.length) throw new PluginError("incompatible","이 CCC가 모르는 기능을 씁니다: " + news.join(", ").slice(0,200) + ". CCC를 업데이트하세요.");
 }
 
 type Own = Pick<Plugin,"title" | "permissions" | "settings" | "main" | "provides" | "sessionState" | "server" | "views" | "state" | "domains">;

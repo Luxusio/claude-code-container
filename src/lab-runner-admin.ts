@@ -114,7 +114,7 @@ function renderLabRunnerStatus(snapshot: LabRunnerSnapshot): string {
     lines.push("startup policy: lazy; this status check does not start labs or VMs");
     lines.push(`shell: ${snapshot.startCommands.shell}`);
     lines.push(`run: ${snapshot.startCommands.run}`);
-    lines.push("mcp: call lab_status inside the default or lab-runner container for container-QEMU provider readiness");
+    lines.push("mcp: call devices or status inside the default or lab-runner container for container-QEMU provider readiness");
     lines.push("");
     return lines.join("\n");
 }

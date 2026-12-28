@@ -8,7 +8,7 @@ What the server must keep, the one place in the code that ensures it, and the te
 | The connection for agents listens on loopback only. | `listen` in `server/composition/agent-hosts.ts` | `system-requirements` |
 | The page answers only for its own Host. It changes something only for its own Origin. `/control` and `/hooks/` refuse every page and ask for a key or a signature. | `answer` in `web/presentation/server.ts`, `server/composition/outside-requests.ts` | `web-page`: "serves one private address" |
 | Requests of agents need a key and one of the two host names that CCC gives them. A request with an Origin is refused. | `agent/adapters/server.ts`, names in `agent/adapters/launch.ts` | `system-requirements` |
-| Folders and files of state are for this user only. | `preparePrivateDirectory` in `terminal/adapters/state.ts`, `featureDirectory` in `server/adapters/json-store.ts`, `writeJsonFileAtomically` | `system-requirements` |
+| Folders and files of state are for this user only. | `preparePrivateDirectory` in `terminal/adapters/state.ts`, `featureDirectory` in `feature-directory.ts`, `writeJsonFileAtomically` | `system-requirements` |
 | A state file that others could read or write is not used. | `private-json.ts` | `terminal-recovery`: "tells a missing, unsafe, damaged" |
 | The local socket and the key of the terminals are for this user only. | `terminal/composition/owner-process.ts` | `terminal-owner`: "keeps the socket, key and journal private" |
 | A plugin gets only the [documented variables](../plugin/GUIDE__plugins.md#rules). | `environment` in `plugin/adapters/process.ts` | `system-requirements` |
@@ -77,6 +77,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `plugins/secrets.json` | Secrets that the user entered for a plugin | Secret. [The plugin needs it at its next start](../integration/GUIDE__integrations.md) |
 | `plugins/state.json` | Installed versions, permissions, settings, last problem | No |
 | `git/points.json` | Commits and branches at a moment that the user marked, with the user's note | The note only |
+| `git-changes/` | Copy of the settings and the state of one run of Git that changes something, and the programs it needs, while it runs; what a stopped run left is brought back or removed by the next one | Values of the settings of the repository |
 | `git/trust.json` | Digests of Git commands that the user allowed | No |
 | `images/` | Images pasted into sessions on this computer | The image. [The CLI reads it from there](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `inbox/notices.json` | Open notices and answers that were not delivered | Text. [A question must survive a restart](../dashboard/GUIDE__screens-and-inbox.md) |
@@ -85,6 +86,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `shown/<project>.json` | Which files sessions showed the user, and what the user said about places in pictures | Names and comments. The files lie in `attachments/` with those that the user attached |
 | `threads/<project>.json` | Session of the main conversation, what cannot be computed about a thread, turns that are left, decisions of the user | Decisions as sessions wrote them down. No other text of a conversation. [Without the file every conversation is still there](../agent/DESIGN__main-and-threads.md) |
 | `tasks/images/<project>/` | Pictures that an agent put on the page of a task | Copies of files from the folder of the session. [Removed with the last task that shows them](../task/GUIDE__tasks.md) |
+| `tools/chosen.json` | Program files that the user chose for the AI tools | Paths on this computer. [A chosen file is the only one that is started](../environment/DESIGN__ai-tools.md) |
 | `applet/applets.json` | The apps on 홈: name, project, skill or instructions, inputs and the automation that runs them | What the user gave an app last |
 | `applet/proposals.json` | Up to 20 apps that an agent designed from a sentence | Instructions that the agent wrote |
 | `board/starts.json` | Which issue was started from a board, with its automation, run and sessions | Address and key of the issue, no title or text |
@@ -115,3 +117,5 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `messages/<project>.json` | Messages that wait for a session | Text. [A queued message must not vanish](../agent/REQ__session-delegation.md#why-the-queue-is-on-disk) |
 | `reports/<session>.json` | The result that an agent reported for an automation | Text of the agent. Gone when CCC forgets or the user removes the session |
 | `reports/<session>.input.json` | Input of a skill that an automation called, if it is more than plain words | Can hold text of messages and issues. Gone with the report |
+| `tools/chosen.json` | Program files that the user chose for Claude, Codex and other tools of this computer | No |
+| `workspaces/<note>.json` | What a command is about to move, make or delete in a workspace of `ccc @<branch>`: folders, branch and Git links | The earlier `.gitmodules` of a folder that becomes a repository, with a login if the user wrote one there. The next command puts it back if this one is stopped. Gone when the command ends |

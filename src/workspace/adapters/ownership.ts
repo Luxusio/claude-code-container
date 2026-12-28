@@ -12,6 +12,7 @@ import {
     assertNestedRepositoryIdentity, captureNestedRepositoryIdentity, pinnedNestedRepositoryEnvironment,
     withSanitizedGitRepositoryEnvironment,
 } from "./repository-identity.js";
+import { commitWithoutRef } from "./lost-commits.js";
 import { formerRepository, repositoryAroundWorkspace } from "./repository-notices.js";
 import { scanDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
 import { isNestedTrackedGitlink, isOwnedTrackedWorkspaceRepository, isUntrackedNestedRepository } from "./submodules.js";
@@ -58,7 +59,16 @@ export function assertWorkspaceBranch(
             throw new Error(`Unable to verify workspace branch '${expectedBranch}' in '${repository.name}'.`);
         }
         // The commits stay on that branch, whatever happens to the folder.
-        if (options.allowAnyBranch) continue;
+        const found = options.allowMissingRepositories && actualBranch !== "HEAD" ? commitWithoutRef(repository.path) : undefined;
+        if (options.allowAnyBranch) {
+            if (found?.kind !== "unknown") continue;
+            throw new Error(`Workspace repository '${repository.name}' is on the branch '${actualBranch}', which has no commit, and Git does not say what it had before.`
+                + ` Save what is there with \`git -C ${pasteableArgument(repository.path)} commit --allow-empty -m "Keep"\`, then run this command again.`);
+        }
+        if (found?.kind === "lost") {
+            throw new Error(`The branch '${actualBranch}' of workspace repository '${repository.name}' was deleted, and its last commit ${found.commit} is on no other one.`
+                + ` Bring it back with \`git -C ${pasteableArgument(repository.path)} ${found.command}\`, or use -f to delete the workspace.`);
+        }
         if (actualBranch === "HEAD") {
             const git = `git -C ${pasteableArgument(repository.path)}`;
             const rebasing = ["rebase-merge", "rebase-apply"].some(name => existsSync(join(identity.gitDirectory.realpath, name)));

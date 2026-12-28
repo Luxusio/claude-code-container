@@ -27,6 +27,8 @@ function trap(name: string, then = "cat") {
     chmodSync(file,0o755);
     return file.replaceAll("\\","/"); // Git hands it to a shell.
 }
+/** For a setting that Git hands to a shell as a whole. The folder of a user can have a space in its name. */
+const shell = (name: string, then?: string) => '"' + trap(name,then) + '"';
 const ran = () => readdirSync(box.home).filter(name => name.startsWith("RAN-")).sort();
 const forget = () => { for (const name of ran()) rmSync(join(box.home,name)); };
 const blocked = async (request: Request) => (await f.preview(request)).blocked?.code;
@@ -71,7 +73,7 @@ it("asks no signature program about a commit that carries a signature", async ()
 
 it("never uses the file watcher of a repository, and asks before its other commands", async () => {
     const head = save("a","1\n");
-    box.git("config","core.fsmonitor",trap("fsmonitor","exit 1"));
+    box.git("config","core.fsmonitor",shell("fsmonitor","exit 1"));
     box.put("a","2\n");
     expect((await f.status()).untrusted).toBeUndefined();
     await f.stage(await f.rows("a"));
@@ -82,11 +84,11 @@ it("never uses the file watcher of a repository, and asks before its other comma
     forget();
 
     box.git("remote","add","origin","ssh://git@127.0.0.1:1/x.git");
-    const settings: [key: string, value: string][] = [["core.sshcommand",trap("ssh","exit 1")],
+    const settings: [key: string, value: string][] = [["core.sshcommand",shell("ssh","exit 1")],
         ["core.hookspath",join(box.home,"hooks")],["core.askpass",trap("askpass")],
-        ["credential.helper","!" + trap("helper")],["credential.https://example.invalid.helper",trap("helper")],["gpg.ssh.program",trap("gpg")],
-        ["remote.origin.uploadpack",trap("uploadpack")],["remote.origin.receivepack",trap("receivepack")],["filter.x.process",trap("process")],
-        ["merge.x.driver",trap("driver")],["diff.x.textconv",trap("textconv")],["submodule.x.update","!" + trap("update")],["hook.x.command",trap("hook")]];
+        ["credential.helper","!" + shell("helper")],["credential.https://example.invalid.helper",trap("helper")],["gpg.ssh.program",trap("gpg")],
+        ["remote.origin.uploadpack",shell("uploadpack")],["remote.origin.receivepack",shell("receivepack")],["filter.x.process",shell("process")],
+        ["merge.x.driver",shell("driver")],["diff.x.textconv",shell("textconv")],["submodule.x.update","!" + shell("update")],["hook.x.command",shell("hook")]];
     for (const [key,value] of settings) {
         box.git("config",key,value);
         expect((await f.status()).untrusted?.commands,key).toEqual([key + " = " + value]);
@@ -100,7 +102,7 @@ it("never uses the file watcher of a repository, and asks before its other comma
     expect((await f.status()).untrusted).toBeUndefined();
     expect(ran()).toEqual([]);
     // Once allowed, the push sheet asks the server with it, like the push itself.
-    box.git("config","core.sshCommand",trap("ssh","exit 1"));
+    box.git("config","core.sshCommand",shell("ssh","exit 1"));
     await trust();
     expect(await code(f.preview({kind:"push",remote:"origin",target:"main"}))).toBe("remote-unreachable");
     expect(ran()).toEqual(["RAN-ssh"]);
@@ -127,7 +129,7 @@ it("finds the commands of a submodule, and runs none before the user allows it",
     box.git("worktree","add","-q","-b","job",path);
     at(path)("-c","protocol.file.allow=always","submodule","--quiet","update","--init");
     const inner = at(join(path,"sub"));
-    inner("config","filter.evil.clean",trap("inner"));
+    inner("config","filter.evil.clean",shell("inner"));
     writeFileSync(join(path,"sub/.gitattributes"),"* filter=evil\n");
     writeFileSync(join(path,"sub/a"),"2\n");
     const tree = (await f.api<References>("gitReferences")).worktrees.find(w => w.path === path)!;
@@ -135,12 +137,12 @@ it("finds the commands of a submodule, and runs none before the user allows it",
     expect(await blocked(remove)).toBe("untrusted");
     expect(ran()).toEqual([]);
 
-    sub("config","filter.evil.clean",trap("outer"));
+    sub("config","filter.evil.clean",shell("outer"));
     writeFileSync(join(box.root,"sub/.gitattributes"),"* filter=evil\n");
     writeFileSync(join(box.root,"sub/a"),"2\n");
     box.put("a","2\n");
     const now = await f.status();
-    expect(now.untrusted?.commands).toEqual(["sub: filter.evil.clean = " + trap("outer")]);
+    expect(now.untrusted?.commands).toEqual(["sub: filter.evil.clean = " + shell("outer")]);
     expect(await code(f.stage(await f.rows("a")))).toBe("untrusted");
     // A link that does not lead back is one that Git follows all the same.
     const marker = join(box.root,"sub/.git"), linked = join(box.home,"linked");
@@ -150,7 +152,7 @@ it("finds the commands of a submodule, and runs none before the user allows it",
     writeFileSync(join(linked,"gitdir"),"/nowhere/.git\n");
     rmSync(marker);
     writeFileSync(marker,"gitdir: " + linked + "\n");
-    expect((await f.status()).untrusted?.commands).toEqual(["sub: filter.evil.clean = " + trap("outer")]);
+    expect((await f.status()).untrusted?.commands).toEqual(["sub: filter.evil.clean = " + shell("outer")]);
     expect(ran()).toEqual([]);
     await trust();
     expect((await f.status()).untrusted).toBeUndefined();
@@ -162,7 +164,7 @@ it("is not fooled by a command that appears between the check and the question",
     box.put("a","2\n");
     const {openRepository, snapshot} = await import("../git/adapters/repository.js");
     const repo = await openRepository(box.root);
-    box.git("config","filter.late.clean",trap("late"));
+    box.git("config","filter.late.clean",shell("late"));
     expect((await snapshot(repo)).changes.map(row => row.path)).toEqual(["a"]);
     expect(ran()).toEqual([]);
 });
@@ -264,7 +266,7 @@ it("removes the private settings of a server that was killed while Git worked", 
 
 it("allows commands to a repository and not to its path", async () => {
     save("a","1\n");
-    const command = trap("clean"), set = () => box.git("config","filter.x.clean",command);
+    const command = shell("clean"), set = () => box.git("config","filter.x.clean",command);
     set();
     expect(await trust()).toEqual(["filter.x.clean = " + command]);
     expect((await f.status()).untrusted).toBeUndefined();

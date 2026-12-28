@@ -41,7 +41,7 @@ describe("complete clipboard attachment application", () => {
         const image = Object.freeze({ synthetic: "image" });
         const f = fixture(image);
         const result = await f.app.maybeAttachCodexClipboardImage("project", ["codex", "inspect this"], enabled);
-        expect(result).toEqual({ args: ["codex", "--image", relativeImage, "inspect this"], relativeImagePath: relativeImage });
+        expect(result).toEqual({ args: ["codex", `--image=${relativeImage}`, "inspect this"], relativeImagePath: relativeImage });
         expect(f.events).toEqual(["clock", ["relative", ...directories, "clipboard-42.png"], "reader",
             ["read", enabled.clipboardUrl, enabled.clipboardToken], ["host", "project", relativeImage],
             ["mkdir", "project", ...directories], ["write", `project/${relativeImage}`, image]]);
@@ -61,7 +61,7 @@ describe("complete clipboard attachment application", () => {
         args[1] = "new prompt";
         finish(image);
         const result = await pending;
-        expect(result.args).toEqual(image ? ["codex", "--image", relativeImage, "old prompt"] : args);
+        expect(result.args).toEqual(image ? ["codex", `--image=${relativeImage}`, "old prompt"] : args);
         expect(result.args).not.toBe(args);
         expect(f.events).not.toContain("clock");
         expect(f.events).not.toContain("reader");

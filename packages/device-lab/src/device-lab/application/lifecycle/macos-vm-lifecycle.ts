@@ -1,5 +1,7 @@
+import { bootLimitMs } from "../../../../providers/domain/operation-limits.mjs";
 import {addressWasFound, reachedAsync, type MachineState} from "../../../../providers/domain/lifecycle/machine-state.mjs";
-import {brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
+import {sshTargetFault} from "../../../../providers/domain/ssh-target.mjs";
+import {brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosSize, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosLifecycleRequest, BrokerMacosLifecycleInput, BrokerMacosLifecycleResponse, BrokerMacosProviderResult, BrokerMacosIpObservation, BrokerMacosPlannedCommand, BrokerMacosRollback , BrokerMacosBoot, BrokerMacosPublication, BrokerMacosHelperPreparation} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosVmLifecyclePorts} from "../../ports/lifecycle/macos-vm-lifecycle.js";
 
@@ -18,8 +20,12 @@ export function createBrokerMacosRecord(ownerId: string, parsed: BrokerMacosLife
 export function planBrokerMacosCreateCommand<Effect>(ownerId: string, parsed: BrokerMacosLifecycleRequest, ports: Pick<BrokerMacosVmLifecyclePorts<Effect>, "prepareCreate">, create = parsed.create || {}): BrokerMacosPlannedCommand<Effect> {
     const provider = create.provider === "auto" || !create.provider ? "tart" : String(create.provider);
     if (!["tart","vz","utmctl"].includes(provider)) return {kind: "unavailable", error: "unsupported-provider-command", missing: ["provider"]};
-    if (provider !== "tart") return {kind: "metadata-only", purpose: "definition-only"};
+    const fault = sshTargetFault({host: create.sshHost, user: create.sshUser});
+    if (fault) return {kind: "unavailable", error: `invalid-macos-vm-ssh-${fault}`, missing: []};
     const image = typeof create.image === "string" && create.image ? create.image : null;
+    // Only a machine made here can be given a size.
+    if ((provider !== "tart" || !image) && brokerMacosSize(create)) return {kind: "unavailable", error: "macos-vm-size-needs-tart-image", missing: ["image"]};
+    if (provider !== "tart") return {kind: "metadata-only", purpose: "definition-only"};
     if (!image) return {kind: "metadata-only", purpose: "image-unset"};
     return ports.prepareCreate({provider, image, instance: brokerMacosInstance(ownerId,parsed,create)});
 }
@@ -31,6 +37,8 @@ export function planBrokerMacosExistingCommand<Effect>(_ownerId: string, parsed:
         return {kind: "metadata-only", purpose: "stopped-definition-delete"};
     }
     if (!instance) return {kind: "unavailable", error: "missing-provider-metadata", missing: ["providerInstance"]};
+    const fault = parsed.command === "device_start" ? sshTargetFault((device as {ssh?: Record<string, unknown> | null} | null)?.ssh) : null;
+    if (fault) return {kind: "unavailable", error: `invalid-macos-vm-ssh-${fault}`, missing: []};
     const headless = parsed.command === "device_start" && provider === "tart"
         ? (typeof parsed.headless === "boolean" ? parsed.headless : Boolean(device && typeof device === "object" && (device as Record<string,unknown>).headless === true))
         : false;
@@ -51,7 +59,7 @@ export async function waitForBrokerMacosBoot<Effect>(parsed: BrokerMacosLifecycl
     if (command.kind !== "ready" || command.provider !== "tart" || !command.bootEligible) return {ok: true, ready: false, skipped: true};
     const instance = brokerMacosField(device,"providerInstance");
     if (!instance) return {ok: false, reason: "missing-target", instance: null};
-    const timeout = Number.isFinite(parsed.bootTimeoutMs) ? Math.min(600000,Math.max(1000,Number(parsed.bootTimeoutMs))) : 300000;
+    const timeout = bootLimitMs(parsed.backend, parsed.bootTimeoutMs);
     const deadline = ports.now() + Math.min(timeout, ports.remainingMs ? ports.remainingMs() : Infinity);
     const remainingMs = () => Math.min(deadline - ports.now(), ports.remainingMs ? ports.remainingMs() : Infinity);
     const attempts: BrokerMacosIpObservation[] = [];
@@ -92,6 +100,17 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
             execution = await ports.execute(command.effect,{timeoutMs, outputLimit: ports.outputLimit, ...(provisioned && ports.remainingMs ? {remainingMs: ports.remainingMs} : {})});
             if (!brokerMacosCommandSucceeded(execution)) return {kind: "provider-failed", error: execution.typedCreateInvalidResult === true ? "hyper-v-create-invalid-result" : "provider-command-failed", plan, execution};
             if (provisioned && ports.remainingMs && !(ports.remainingMs() >= 1)) return {kind: "provider-failed", error: "macos-tart-create-budget-exhausted", plan, execution};
+            const size = brokerMacosSize(parsed.create);
+            if (provisioned && size) {
+                const instance = brokerMacosInstance(ownerId,parsed,parsed.create || {});
+                const limit = Math.min(ports.commandTimeoutMs, ports.remainingMs ? ports.remainingMs() : Infinity);
+                const sized = await ports.execute(ports.prepareResize(command.effect,instance,size),{timeoutMs: limit, outputLimit: ports.outputLimit, ...(ports.remainingMs ? {remainingMs: ports.remainingMs} : {})});
+                if (!brokerMacosCommandSucceeded(sized)) {
+                    const rollback = await rollbackBrokerMacosCreate(ports,createRecord(ownerId,parsed),null,command);
+                    return rollback.ok ? {kind: "provider-failed", error: "macos-vm-size-failed", plan, execution: sized}
+                        : {kind: "rollback-failed", error: "macos-vm-size-rollback-failed", stateError: "macos-vm-size-failed", rollback};
+                }
+            }
         }
         let persistedParsed = parsed;
 
@@ -112,7 +131,7 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
     async function existing(input: BrokerMacosLifecycleInput<Effect>): Promise<BrokerMacosLifecycleResponse<Effect>> {
         const {ownerId,parsed,plan} = input;
         const starting = parsed.command === "device_start";
-        const startDeadline = starting ? ports.now() + (Number.isFinite(parsed.bootTimeoutMs) ? Math.min(600000, Math.max(1000, Number(parsed.bootTimeoutMs))) : 300000) : Infinity;
+        const startDeadline = starting ? ports.now() + bootLimitMs(parsed.backend, parsed.bootTimeoutMs) : Infinity;
         const remainingMs = () => Math.max(0, Math.min(startDeadline - ports.now(), ports.remainingMs ? ports.remainingMs() : Infinity));
         let expected = input.expectedDevice;
         const command = plan?.providerCommand;

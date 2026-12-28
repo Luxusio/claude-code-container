@@ -470,6 +470,7 @@ require('node:module').syncBuiltinESMExports();`);
         let failRecordStop = false;
         let responseOverride: Record<string, unknown> | undefined;
         let holdUpload = false;
+        let answersWithUserFile = false;
         const helperRequests: Array<Record<string, unknown>> = [];
         const responder = trackResponder(() => {
             let files: string[] = [];
@@ -509,7 +510,7 @@ require('node:module').syncBuiltinESMExports();`);
                     if (request.command === "oversized-response") response.padding = "x".repeat(2 * 1024 * 1024);
                 }
                 if (request.type === "screenshot") {
-                    const imageName = `${request.id}.png`;
+                    const imageName = answersWithUserFile ? "family.png" : `${request.id}.png`;
                     writeFileSync(join(started.device.helper.downloadsDir, imageName), "fakepng");
                     const externalImagePath = join(homeDir, `external-${imageName}`);
                     writeFileSync(externalImagePath, "host-secret-image");
@@ -651,6 +652,9 @@ require('node:module').syncBuiltinESMExports();`);
         expect(Buffer.from(screenshotContent.data || "", "base64").toString("utf8")).toBe("fakepng");
         expect(readdirSync(started.device.helper.downloadsDir).filter(name => name.endsWith(".png"))).toEqual([]);
         expect(readdirSync(join(started.device.helper.scratchDir, "outbox"))).toEqual([]);
+        answersWithUserFile = true;
+        await client.callTool({ name: "screenshot", arguments: { deviceId: "windows-win-helper", timeoutMs: 1000 } });
+        expect(readdirSync(started.device.helper.downloadsDir).filter(name => name.endsWith(".png"))).toEqual(["family.png"]);
 
         const mismatchedResponse = await client.callTool({
             name: "exec",

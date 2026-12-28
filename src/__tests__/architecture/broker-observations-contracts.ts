@@ -39,7 +39,7 @@ function requiredSynchronousContracts(metadata: MetadataObservationPorts,
     };
     const previewCopy: typeof preview = { ...preview,
         // @ts-expect-error Native provider intent evidence cannot be a Promise.
-        existingPlan: async () => ({ key: Symbol("native") }),
+        createPlan: async () => ({ key: Symbol("native") }),
     };
     const { read: omitted, ...incomplete } = metadata; void omitted;
     // @ts-expect-error There is no default owner state reader.

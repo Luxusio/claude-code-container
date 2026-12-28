@@ -82,10 +82,10 @@ describe("tool preference compatibility facade", () => {
         expect(detect.resolveTool({})).toBe(registry.getDefaultTool());
     });
 
-    it("CCC_TOOL wins over a saved preference, unknown values fall through", () => {
+    it("CCC_TOOL wins over a saved preference, unknown values are refused", () => {
         detect.setDefaultToolPreference("codex");
         expect(detect.resolveTool({ CCC_TOOL: "opencode" })).toBe(registry.getToolByName("opencode"));
-        expect(detect.resolveTool({ CCC_TOOL: "unknown-xyz" })).toBe(registry.getToolByName("codex"));
+        expect(() => detect.resolveTool({ CCC_TOOL: "unknown-xyz" })).toThrow("unknown-xyz");
         process.env.CCC_TOOL = "agy";
         expect(detect.resolveTool(process.env)).toBe(registry.getToolByName("agy"));
     });
@@ -95,7 +95,7 @@ describe("tool preference compatibility facade", () => {
         fixture.homeReads = 0;
         expect(detect.resolveTool({ CCC_TOOL: "agy" })).toBe(registry.getToolByName("agy"));
         expect(fixture.homeReads).toBe(0);
-        expect(detect.resolveTool({ CCC_TOOL: "unknown-xyz" })).toBe(registry.getToolByName("codex"));
+        expect(detect.resolveTool({ CCC_TOOL: "" })).toBe(registry.getToolByName("codex"));
         expect(fixture.homeReads).toBeGreaterThan(0);
     });
 

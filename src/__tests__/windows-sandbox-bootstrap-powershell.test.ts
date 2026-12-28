@@ -7,6 +7,8 @@ import { windowsHelperBootstrapScript, windowsHelperScript } from "@ccc/device-l
 
 const powershell = process.platform === "win32" ? "powershell.exe" : "pwsh";
 const available = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 120000, windowsHide: true }).status === 0;
+/** Windows PowerShell reads a file without it in the letters of the computer's language. */
+const mark = "\ufeff";
 const ps = (value: string) => `'${value.replaceAll("'", "''")}'`;
 function fixture() {
     const root = mkdtempSync(join(tmpdir(), "ccc-bootstrap-"));
@@ -23,9 +25,9 @@ function execute(path: string, extra: string[] = []) {
 function bootstrapFixture(mode: string) {
     const f = fixture();
     const bootstrap = join(f.root, "bootstrap.ps1");
-    writeFileSync(bootstrap, windowsHelperBootstrapScript({ guestToolsDir: f.tools, guestHelperScript: f.script, guestDownloadsDir: f.downloads }));
+    writeFileSync(bootstrap, mark + windowsHelperBootstrapScript({ guestToolsDir: f.tools, guestHelperScript: f.script, guestDownloadsDir: f.downloads }));
     const harness = join(f.root, "harness.ps1");
-    writeFileSync(harness, `
+    writeFileSync(harness, mark + `
 $ErrorActionPreference='Stop'
 $global:Mode=${ps(mode)}
 $global:State=${ps(join(f.root, "live"))}
@@ -144,6 +146,38 @@ describe.skipIf(!available)("generated Sandbox PowerShell bootstrap", () => {
             rmSync(f.root, { recursive: true, force: true });
         }
     });
+});
+
+describe.skipIf(!available)("recordings of the generated helper", () => {
+    it("hands out a finished recording again and still refuses an unknown one", () => {
+        const f = fixture();
+        const outbox = join(f.root, "outbox"), request = join(f.root, "one-shot.json");
+        writeFileSync(f.script, windowsHelperScript({ guestInboxDir: join(f.root, "inbox"), guestOutboxDir: outbox, guestUploadsDir: join(f.root, "uploads"), guestDownloadsDir: f.downloads }));
+        const ask = (id: string, type: string, sessionId: string) => {
+            writeFileSync(request, JSON.stringify({ id, type, sessionId }));
+            expect(execute(f.script, ["-OnceRequestPath", request]).status).toBe(0);
+            return JSON.parse(readFileSync(join(outbox, `${id}.json`), "utf8"));
+        };
+        try {
+            const archivePath = join(f.downloads, "finished.zip");
+            writeFileSync(archivePath, "archive");
+            writeFileSync(join(f.downloads, "unfinished.zip.partial"), "archive");
+            for (const type of ["record_stop", "record_status"]) {
+                expect(ask(type, type, "finished")).toMatchObject({ ok: true, recording: { sessionId: "finished", active: false, archivePath } });
+            }
+            expect(ask("unfinished-stop", "record_stop", "unfinished")).toMatchObject({ ok: false, error: "No recording active: unfinished" });
+            expect(ask("unfinished-status", "record_status", "unfinished").recording).toBeNull();
+        } finally { rmSync(f.root, { recursive: true, force: true }); }
+    });
+});
+
+it("publishes a recording archive only when it is complete, and looks for it when the recorder is gone", () => {
+    const helper = windowsHelperScript({ guestInboxDir: "in", guestOutboxDir: "out", guestUploadsDir: "up", guestDownloadsDir: "down" });
+    expect(helper).toContain("CreateFromDirectory($SourcePath, $PartialPath,");
+    expect(helper).toContain("Move-Item -Force -LiteralPath $PartialPath -Destination $DestinationPath");
+    const part = (from: string, to: string) => helper.slice(helper.indexOf(from), helper.indexOf(to, helper.indexOf(from)));
+    expect(part("'record_stop' {", "default {")).toContain('} elseif (-not (Test-Path -LiteralPath $ArchivePath)) { throw "No recording active: $SessionId" }');
+    expect(part("'record_status' {", "'record_stop' {")).toContain("(Test-Path -LiteralPath $ArchivePath)");
 });
 
 it("keeps both generated programs compatible with the single-instance contract", () => {

@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Args } from "../../git/adapters/process.js";
@@ -8,7 +8,8 @@ import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } fr
 import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
-import { clone, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
+import { movedBack, tryMove } from "./moving.js";
+import { clone, correctMarker, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
 const query = (common: string, args: Args<"safe" | "note">) => run(args,common,{GIT_DIR:common});
@@ -19,7 +20,8 @@ const remotes = {GIT_ALLOW_PROTOCOL:"file:http:https:ssh"};
 
 function remoteFailure(err: string) {
     const reason = explain(err);
-    if (/authentication failed|could not read (username|password)|permission denied|terminal prompts disabled|access denied|403|401/i.test(err))
+    // Git repeats the address, which can contain any word and number, and a folder of this computer can refuse access as well.
+    if (/authentication failed for|could not read (username|password) for|terminal prompts disabled|the requested url returned error: 40[13]\b|permission denied \([a-z,-]+\)|^remote: .*access denied/im.test(err))
         return new RepositoryError("login-required","Git has no working login for this repository. Sign in with your usual Git or SSH setup, then try again.");
     if (/host key verification failed/i.test(err)) return new RepositoryError("host-unknown","SSH does not know this server yet. Connect to it once in a terminal and check its key.");
     return new RepositoryError("remote-unreachable","The remote repository could not be read. " + reason);
@@ -299,7 +301,7 @@ function present(file: string) {
     return stat !== undefined;
 }
 /** What `git worktree add` writes for a new worktree, but could not with private settings. Repeatable until the files are there. */
-async function handOver(path: string) {
+export async function handOver(path: string) {
     const {common,directory} = linked(path), set = (key: string, value: string) => query(common,["config","--replace-all",key,value]);
     const on = async (key: string) => (await run(["config","--get","--file",join(common,"config"),"--no-includes","--type=bool",key],common)).out.trim() === "true";
     const source = join(common,"config.worktree"), target = join(directory,"config.worktree");
@@ -463,13 +465,7 @@ export const nativeGit: Git = {
         mkdirSync(join(common,"worktrees"),{recursive:true}); // Git would otherwise make it beside the private settings
         await view({directory:common,common},undefined,async ({read}) => {
             await read(["worktree","add","--quiet","--no-checkout",path,branch]);
-            // Git before 2.48 writes the place of the settings into the new folder.
-            const marker = join(path,".git"), target = resolve(path,line(marker).replace(/^gitdir: /,"")), directory = real(target);
-            if (!directory || directory === target) return;
-            // Git hides this file on Windows, and there a hidden file can be written but not created anew.
-            const text = Buffer.from("gitdir: " + directory + "\n");
-            writeFileSync(marker,text,{flag:"r+"});
-            truncateSync(marker,text.length);
+            correctMarker(path,common);
         });
     },
     async complete(directory) {
@@ -495,11 +491,10 @@ export const nativeGit: Git = {
     },
     removeWorktree:(common, path, force) => view({directory:common,common},undefined,async ({lasting}) => {
         const windows = process.platform === "win32";
+        if (!existsSync(path) && movedBack(path)) throw new RepositoryError("changed","The folder of this working copy was found again: " + path + ". Look at it once more.");
         // A program that works in there keeps its folder. Git would find out only after it has deleted the rest.
         if (windows && existsSync(path)) {
-            const aside = join(dirname(path),".ccc-removing-" + randomUUID().slice(0,8));
-            try { renameSync(path,aside); } catch { throw new RepositoryError("files-open","Another program uses this folder or a file in it."); }
-            renameSync(aside,path);
+            await tryMove(path);
             absoluteLink(path);
         }
         const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path);

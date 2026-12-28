@@ -63,7 +63,7 @@ export function createBrokerDeviceStatus<Connection, Receipt>(ports: BrokerDevic
         return {kind: "refused", reason, error, ownerId, backend: request.backend, deviceId: request.deviceId, ...(detail ? {detail} : {})};
     }
     async function execute(ownerId: string, request: DeviceStatusRequest, params: unknown, deadline = Number.POSITIVE_INFINITY): Promise<DeviceStatusOutcome<Connection, Receipt>> {
-        const preview = ports.preview(ownerId, request, params);
+        const preview = await ports.preview(ownerId, request, params);
         if (preview.kind === "refused") return preview;
         const plan = preview.plan;
         const hyperV = deviceStatusHyperV(request.backend);

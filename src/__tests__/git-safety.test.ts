@@ -1,12 +1,13 @@
 import { realProgram } from "./helpers/programs.js";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { surviving } from "../git/adapters/lock.js";
+import { closed } from "../git/adapters/links.js";
 import { change } from "../git/adapters/process.js";
 import type { LostCommit, References, Request, Status } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -17,11 +18,11 @@ afterEach(() => { process.env.PATH = path; box.close(); });
 
 const save = (name: string, content: string, message = name) => { box.put(name,content); box.git("add","-f",name); box.git("commit","-qm",message); return box.git("rev-parse","HEAD"); };
 const at = (cwd: string) => (...args: string[]) => execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
-const hook = (name: string, body: string) => { const file = join(box.root,".git/hooks",name); mkdirSync(join(box.root,".git/hooks"),{recursive:true}); writeFileSync(file,"#!/bin/sh\n" + body); chmodSync(file,0o755); };
+const hook = (name: string, body: string) => box.hook(name,body);
 /** Another program that acts directly before CCC's own Git command, once. */
 function before(command: string, script: string) {
     const bin = join(box.home,"bin"), real = realProgram("git");
-    mkdirSync(bin); writeFileSync(join(bin,"git"),`#!/bin/sh\ncase " $* " in *" ${command} "*) if mkdir ${box.home}/once 2>/dev/null; then (unset GIT_INDEX_FILE GIT_REFLOG_ACTION; PATH=$(dirname ${real}):$PATH; ${script}) >/dev/null 2>&1; fi;; esac\nexec ${real} "$@"\n`);
+    mkdirSync(bin); writeFileSync(join(bin,"git"),`#!/bin/sh\ncase " $* " in *" ${command} "*) if mkdir "${box.home}/once" 2>/dev/null; then (unset GIT_INDEX_FILE GIT_REFLOG_ACTION; PATH="$(dirname "${real}"):$PATH"; ${script}) >/dev/null 2>&1; fi;; esac\nexec "${real}" "$@"\n`);
     chmodSync(join(bin,"git"),0o755); process.env.PATH = bin + delimiter + path;
 }
 const blockedBy = async (request: Request) => (await f.preview(request)).blocked?.code;
@@ -269,19 +270,19 @@ it("removes a working copy only after naming what would be lost with it", async 
 });
 
 it("runs no command from the configuration of the repository until the user allows it", async () => {
-    save("a","1\n"); save("b","1\n"); const proof = join(box.home,"PWNED").replaceAll("\\","/");
-    box.git("config","filter.x=y.clean","touch " + proof + "; cat"); box.git("config","merge.z.driver","touch " + proof); box.put(".git/info/attributes","a filter=x=y\nb merge=z\n"); box.put("a","2\n");
-    const now = await f.status(); expect(now.changes.map(r => r.path)).toEqual(["a"]); expect(now.untrusted?.commands).toEqual(["filter.x=y.clean = touch " + proof + "; cat","merge.z.driver = touch " + proof]);
+    save("a","1\n"); save("b","1\n"); const proof = join(box.home,"PWNED").replaceAll("\\","/"), touch = `touch "${proof}"`;
+    box.git("config","filter.x=y.clean",touch + "; cat"); box.git("config","merge.z.driver",touch); box.put(".git/info/attributes","a filter=x=y\nb merge=z\n"); box.put("a","2\n");
+    const now = await f.status(); expect(now.changes.map(r => r.path)).toEqual(["a"]); expect(now.untrusted?.commands).toEqual(["filter.x=y.clean = " + touch + "; cat","merge.z.driver = " + touch]);
     await f.api("gitDiff",{id:now.changes[0].id}); await f.api("gitRepositories"); expect(await blockedBy({kind:"commit",message:"x"})).toBe("untrusted"); expect(await code(f.stage(now.changes))).toBe("untrusted");
     expect(existsSync(proof)).toBe(false);
     expect(await code(f.api("gitTrust",{id:"0".repeat(24)}))).toBe("changed"); await f.api("gitTrust",{id:now.untrusted!.id});
     const allowed = await f.status(); expect(allowed.untrusted).toBeUndefined(); expect(existsSync(proof)).toBe(true); await f.stage(allowed.changes);
     // Another command needs another answer.
-    rmSync(proof); box.git("config","filter.x=y.clean","touch " + proof + "; cat #"); box.put("a","3\n"); expect((await f.status()).untrusted).toBeDefined(); expect(existsSync(proof)).toBe(false);
+    rmSync(proof); box.git("config","filter.x=y.clean",touch + "; cat #"); box.put("a","3\n"); expect((await f.status()).untrusted).toBeDefined(); expect(existsSync(proof)).toBe(false);
     // What the user has set up for all repositories is not asked about.
     box.git("config","--unset","filter.x=y.clean"); box.git("config","--unset","merge.z.driver"); box.git("config","--global","filter.x=y.clean","cat"); box.git("config","filter.x=y.clean","cat"); expect((await f.status()).untrusted).toBeUndefined();
     // One working copy can have a configuration of its own, and Git asks for its status before it removes it.
-    const copy = join(box.home,"copy"); box.git("worktree","add","-q","--detach",copy); box.git("config","extensions.worktreeConfig","true"); at(copy)("config","--worktree","filter.w.clean","touch " + proof);
+    const copy = join(box.home,"copy"); box.git("worktree","add","-q","--detach",copy); box.git("config","extensions.worktreeConfig","true"); at(copy)("config","--worktree","filter.w.clean",touch);
     expect(await blockedBy({kind:"worktree-remove",worktree:(await list())[1].id})).toBe("untrusted");
 });
 
@@ -304,7 +305,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
         // Only a command that prints nothing at all is given up.
         const run = (script: string) => {
             writeFileSync(join(box.root,".git/hooks/pre-commit"),"#!/bin/sh\n" + script + "\n",{mode:0o755});
-            return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500});
+            return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500,closed:closed({commonDir:join(box.root,".git"),gitDir:join(box.root,".git")},({path}) => new Error(path))});
         };
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }
@@ -331,10 +332,10 @@ function deaf(command: string, question: string, answer = 3) {
     mkdirSync(bin);
     writeFileSync(join(bin,"git"),`#!/bin/sh
 case " $* " in
-    *" ${command} "*) ${real} "$@"; code=$?; mkdir ${box.home}/ran; exit $code;;
-    *" ${question} "*) if [ -d ${box.home}/ran ] && mkdir ${box.home}/once 2>/dev/null; then exit ${answer}; fi;;
+    *" ${command} "*) "${real}" "$@"; code=$?; mkdir "${box.home}/ran"; exit $code;;
+    *" ${question} "*) if [ -d "${box.home}/ran" ] && mkdir "${box.home}/once" 2>/dev/null; then exit ${answer}; fi;;
 esac
-exec ${real} "$@"
+exec "${real}" "$@"
 `);
     chmodSync(join(bin,"git"),0o755);
     process.env.PATH = bin + delimiter + path;
@@ -371,4 +372,24 @@ it("still refuses for certain if Git gives no answer before the commit", async (
     expect(await code(f.run(request,ids,id))).toBe("git-failed");
     expect(await code(f.run(request,ids,id))).toBe("git-failed");
     expect(box.git("rev-parse","HEAD")).toBe(start);
+});
+
+it("asks for a name before a merge commit that the user wants although none is needed", async () => {
+    const head = save("a","1\n"); box.git("switch","-qc","side"); save("a","2\n"); box.git("switch","-q","main");
+    writeFileSync(join(box.home,"gitconfig"),"[user]\n\tuseConfigOnly = true\n");
+    const merge = (mode: "ff" | "no-ff") => f.preview({kind:"merge",source:"refs/heads/side",mode});
+    expect((await merge("no-ff")).blocked?.code).toBe("no-author"); expect((await merge("ff")).blocked).toBeUndefined(); expect(box.git("rev-parse","HEAD")).toBe(head);
+});
+
+it.runIf(process.platform !== "linux")("solves a conflict in a folder whose name has other letters on the disk", async () => {
+    box.git("config","core.ignoreCase","true"); save("Src/f","base\n"); box.git("switch","-qc","side"); save("Src/f","side\n"); box.git("switch","-q","main"); save("Src/f","main\n");
+    renameSync(join(box.root,"Src"),join(box.root,"x")); renameSync(join(box.root,"x"),join(box.root,"src"));
+    await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"}); const [row] = (await f.status()).changes.filter(r => r.layer === "conflict");
+    expect(await f.api("gitConflict",{id:row.id})).toMatchObject({path:"Src/f"}); await settle(); expect(box.get("src/f")).toBe("side\n");
+});
+
+it.skipIf(process.platform === "win32")("does not write through a folder that became a link while a conflict was open", async () => {
+    save("d/f","base\n"); box.git("switch","-qc","side"); save("d/f","side\n"); box.git("switch","-q","main"); save("d/f","main\n"); await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"});
+    const away = join(box.home,"away"); renameSync(join(box.root,"d"),away); symlinkSync(away,join(box.root,"d")); const before = readFileSync(join(away,"f"),"utf8");
+    await expect(settle()).rejects.toMatchObject({code:expect.any(String)}); expect(readFileSync(join(away,"f"),"utf8")).toBe(before);
 });

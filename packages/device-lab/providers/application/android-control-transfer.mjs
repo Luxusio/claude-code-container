@@ -1,3 +1,4 @@
+import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { androidActionPlan, androidOrientationPlan } from "../domain/android-control-transfer.mjs";
 /** @typedef {import('../ports/android-control-transfer.mjs').AndroidControlOperation} Operation */
 /** @typedef {import('../ports/android-control-transfer.mjs').AndroidControlArguments} Arguments */
@@ -33,7 +34,7 @@ export function createAndroidControlTransfer(ports) {
             /** @type {Result|{kind:'thrown',error:unknown}} */
             let primary;
             try {
-                const command = ports.upload(target, stage.stagedPath, remote.path, 300_000);
+                const command = ports.upload(target, stage.stagedPath, remote.path, operationLimitMs(input.helperTimeoutMs, TRANSFER_USUAL_MS));
                 primary = command.ok
                     ? { kind: 'completed', completion: {kind:'uploaded',localPath:stage.path,remotePath:remote.path}, evidence:command.evidence }
                     : { kind: "command-failure", evidence:command.evidence };
@@ -49,7 +50,7 @@ export function createAndroidControlTransfer(ports) {
             /** @type {Result|{kind:'thrown',error:unknown}} */
             let primary;
             try {
-                const command = ports.download(target, remote.path, stage.stagedPath, 300_000);
+                const command = ports.download(target, remote.path, stage.stagedPath, operationLimitMs(input.helperTimeoutMs, TRANSFER_USUAL_MS));
                 if (!command.ok) primary = { kind: "command-failure", evidence:command.evidence };
                 else {
                     const committed = ports.commitOutput(handle);

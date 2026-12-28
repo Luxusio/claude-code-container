@@ -20,7 +20,7 @@ import { isDeepStrictEqual } from "node:util";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
 import { probeProcessLiveness, readProcessStartToken, recordedStartEnded, startTokenAgrees } from "@ccc/device-lab/providers/state/process-identity.mjs";
 import { isBrokerServeCommand } from "@ccc/device-lab/providers/domain/broker-command.mjs";
-import { fixedPsEnvironment } from "@ccc/device-lab/providers/domain/process-identity.mjs";
+import { fixedPsEnvironment, processAnswerMs } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { readDeviceLabStateFile } from "@ccc/device-lab/providers/state/state-file.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken } from "@ccc/device-lab/providers/state/windows-system-powershell.mjs";
 
@@ -1137,7 +1137,7 @@ export function parseWindowsNetstatListenerForTest(output, port) {
 }
 
 function discoverWindowsBrokerPortProcess(port) {
-    const netstatTimeout = macosCreateTimeoutMs(1500);
+    const netstatTimeout = macosCreateTimeoutMs(5000);
     if (netstatTimeout < 1) return null;
     const netstatPath = canonicalWindowsSystemExecutablePath("netstat.exe");
     const netstat = netstatPath ? spawnSync(netstatPath, ["-ano", "-p", "tcp"], {
@@ -1148,7 +1148,7 @@ function discoverWindowsBrokerPortProcess(port) {
     const listener = netstat.status === 0 ? parseWindowsNetstatListenerForTest(netstat.stdout, port) : null;
     if (!listener) return null;
     const powershell = canonicalWindowsPowerShellPath();
-    const identityTimeout = macosCreateTimeoutMs(1500);
+    const identityTimeout = macosCreateTimeoutMs(processAnswerMs("win32"));
     if (identityTimeout < 1) return null;
     const script = [
         `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${listener.pid}"`,
@@ -1187,7 +1187,7 @@ function discoverBrokerPortProcess(port, onObservation) {
 }
 
 function readBrokerProcessStartToken(pid, platform = process.platform) {
-    const remainingMs = () => macosCreateTimeoutMs(platform === "win32" ? 1500 : 1000);
+    const remainingMs = () => macosCreateTimeoutMs(platform === "win32" ? processAnswerMs("win32") : 1000);
     return remainingMs() < 1 ? null : readProcessStartToken(Number(pid), { platform, remainingMs });
 }
 

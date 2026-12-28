@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync,
     renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
 import { open as openHandle, type FileHandle } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 /**
  * Files in folders that a program in a container can write. Between any two steps of CCC such a program can put a link, a pipe or
@@ -55,44 +56,75 @@ export interface Held {
 }
 /** Errors of the system name the way to a file, not the number under which it is open. */
 function plainly(error: unknown, {at,path}: Held) {
-    const found = error as NodeJS.ErrnoException;
-    if (at === path || typeof found?.path !== "string" || !found.path.startsWith(at)) return error;
-    found.path = path + found.path.slice(at.length);
-    found.message = found.message.replaceAll(at,path);
+    const found = error as NodeJS.ErrnoException & {dest?: unknown};
+    if (at === path || typeof found?.path !== "string") return error;
+    const whole = (name: string) => at === "." ? isAbsolute(name) ? name : join(path,name) : name.startsWith(at) ? path + name.slice(at.length) : name;
+    for (const key of ["path","dest"] as const) {
+        const name = found[key];
+        if (typeof name !== "string") continue;
+        found[key] = whole(name);
+        found.message = found.message.replaceAll("'" + name + "'","'" + whole(name) + "'");
+    }
     return error;
 }
+/** Whether what is open under `at` really lies `depth` folders below the root, by the names that lead there. */
+function checkWay(at: string, target: string, depth: number, root: string) {
+    let up = at, path = target;
+    for (let n = 0; n < depth; n++, up += "/..", path = dirname(path)) {
+        const {dev,ino} = lstatSync(path,{bigint:true}); // a link has a number of its own
+        if (identity(up) !== dev + ":" + ino) throw new UnsafeFile("link",target);
+    }
+    if (identity(up) !== identity(root)) throw new UnsafeFile("link",target);
+}
+/** The folders that this thread works in, the innermost last. */
+const entered: {target: string; fd: number}[] = [];
+function enter({target,fd}: {target: string; fd: number}) {
+    process.chdir(target);
+    const {dev,ino} = fstatSync(fd,{bigint:true});
+    if (identity(".") !== dev + ":" + ino) throw new UnsafeFile("link",target);
+}
+/** macOS looks up a number of a folder as a path again, so a swap at that moment leads elsewhere. The working folder stays the same one.
+ *  It belongs to the whole process, so nothing may pause here, and only the main thread may change it. */
+function standing<T>(target: string, fd: number, use: () => T): T {
+    const outer = entered.at(-1);
+    let back = "/";
+    if (!outer) try { back = process.cwd(); } catch { /* it was deleted */ }
+    entered.push({target,fd});
+    try { enter({target,fd}); return use(); }
+    finally {
+        entered.pop();
+        if (outer) enter(outer); else process.chdir(back);
+    }
+}
+const stands = () => process.platform === "darwin" && isMainThread;
 function hold(root: string, folder: string): {held: Held; fd?: number} {
-    const target = locate(root,folder);
+    const target = locate(root,folder), real = realpathSync.native(root), depth = partsOf(folder).length;
     const checked = {at:target,path:target,verify() { if (realpathSync.native(target) !== target) throw new UnsafeFile("link",target); }};
     if (process.platform !== "darwin" && process.platform !== "linux") return {held:checked};
     const fd = openSync(target,constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
+        const held = (at: string) => ({at,path:target,verify() { /* cannot change */ }});
+        if (stands()) {
+            standing(target,fd,() => { checkWay(".",target,depth,real); });
+            return {held:held("."),fd};
+        }
         const {dev,ino} = fstatSync(fd,{bigint:true});
         const at = process.platform === "linux" ? "/proc/self/fd/" + fd : "/.vol/" + dev + "/" + ino;
-        let above: string;
-        try {
-            if (identity(at) !== dev + ":" + ino) return {held:checked,fd};
-            above = identity(at + "/..".repeat(partsOf(folder).length));
-        } catch { return {held:checked,fd}; } // for example a network volume
-        if (above !== identity(realpathSync.native(root))) throw new UnsafeFile("link",target);
-        return {held:{at,path:target,verify() { /* cannot change */ }},fd};
+        try { if (identity(at) !== dev + ":" + ino) return {held:checked,fd}; }
+        catch { return {held:checked,fd}; } // for example a network volume
+        checkWay(at,target,depth,real);
+        return {held:held(at),fd};
     } catch (error) { closeSync(fd); throw error; }
 }
 const gone = (path: string) => Object.assign(new Error("ENOENT: no such file or directory, '" + path + "'"),{code:"ENOENT",errno:-2,syscall:"open",path});
 /** macOS answers a call with EINVAL too if the folder is deleted meanwhile. That code says nothing, so look for the folder. */
 const settled = (error: unknown, held: Held, fd: number | undefined) =>
     fd === undefined || !/^E[A-Z\d]+$/.test(codeOf(error) ?? "") || leads(held.path,fd) ? plainly(error,held) : gone(held.path);
-/** Calls `use` with a folder below `root` that stays the same one, even if a program swaps a folder on the way for a link after the check. */
+/** Calls `use` with a folder below `root` that stays the same one, even if a program swaps a folder on the way for a link after the check.
+ *  `use` must not pause, and may name other files only by their full path. */
 export function within<T>(root: string, folder: string, use: (held: Held) => T): T {
     const {held,fd} = hold(root,folder);
-    try { return use(held); }
-    catch (error) { throw settled(error,held,fd); }
-    finally { if (fd !== undefined) closeSync(fd); }
-}
-/** The same for work with pauses. */
-export async function withinSlowly<T>(root: string, folder: string, use: (held: Held) => Promise<T>): Promise<T> {
-    const {held,fd} = hold(root,folder);
-    try { return await use(held); }
+    try { return fd !== undefined && held.at === "." ? standing(held.path,fd,() => use(held)) : use(held); }
     catch (error) { throw settled(error,held,fd); }
     finally { if (fd !== undefined) closeSync(fd); }
 }
@@ -178,14 +210,13 @@ function realBelow(root: string, path: string) {
 export async function openFile(path: string, root?: string): Promise<FileHandle> {
     if (root !== undefined) {
         const {root:real,folder,name} = realBelow(root,path);
-        return withinSlowly(real,folder,async held => {
-            for (let n = 0; n < attempts; n++) {
-                const file = await openHandle(join(held.at,name),readingHere).catch((error: unknown) => { throw refusal(error,path); });
-                try { if (isOf(held,name,file.fd)) return file; } catch (error) { await file.close(); throw error; }
-                await file.close();
-            }
-            throw new UnsafeFile("changing",path);
-        });
+        for (let n = 0; n < attempts; n++) {
+            const file = await openHandle(join(real,...partsOf(folder),name),readingHere).catch((error: unknown) => { throw refusal(error,path); });
+            // Whatever way led there: only the file that the checked folder has under this name is given out.
+            try { if (within(real,folder,held => isOf(held,name,file.fd))) return file; } catch (error) { await file.close(); throw error; }
+            await file.close();
+        }
+        throw new UnsafeFile("changing",path);
     }
     const file = await openHandle(path,reading).catch((error: unknown) => { throw refusal(error,path); });
     try {
@@ -224,19 +255,14 @@ const kindOf = (e: Dirent): Found["kind"] => e.isDirectory() ? "folder" : e.isFi
 /** Reads all files below `folder`, one after the other. `take`: says how many bytes of a file are wanted at most, nothing to leave it out,
  *  and is asked about folders and links too. */
 export async function readTree(root: string, folder: string, take: (found: Found) => number | undefined, use: (path: string, bytes: Buffer) => void): Promise<void> {
-    await withinSlowly(root,folder,async held => {
-        for (const e of listIn(held)) {
-            const path = folder ? folder + "/" + e.name : e.name, kind = kindOf(e), most = take({path,kind});
-            if (most === undefined) continue;
-            if (kind === "folder") { await readTree(root,path,take,use); continue; }
-            const fd = openIn(held,e.name);
-            let file: Buffer;
-            try { file = readAll(fd,most,join(held.path,e.name)); } finally { closeSync(fd); }
-            use(path,file);
-            // Others get their turn between two files.
-            await new Promise(done => setImmediate(done));
-        }
-    });
+    for (const e of within(root,folder,listIn)) {
+        const path = folder ? folder + "/" + e.name : e.name, kind = kindOf(e), most = take({path,kind});
+        if (most === undefined) continue;
+        if (kind === "folder") { await readTree(root,path,take,use); continue; }
+        use(path,within(root,folder,held => readIn(held,e.name,most)).bytes);
+        // Others get their turn between two files.
+        await new Promise(done => setImmediate(done));
+    }
 }
 
 /** Makes the folders on the way to `path` that are missing, and that one. */
@@ -253,14 +279,25 @@ function fill(fd: number, bytes: string | Uint8Array, flush = false) {
     writeFileSync(fd,bytes);
     if (flush) fsyncSync(fd);
 }
+/** Opens a new file of a held folder, never one that a link of this name leads to. */
+function openNew(held: Held, name: string, mode: number) {
+    const target = join(held.at,name);
+    held.verify();
+    // Windows follows a link that leads to no file yet, and creates that one. The other systems refuse by themselves.
+    if (process.platform !== "win32") return openSync(target,"wx",mode);
+    if (lstatSync(target,{throwIfNoEntry:false}))
+        throw Object.assign(new Error("EEXIST: file already exists, open '" + target + "'"),{code:"EEXIST",syscall:"open",path:target});
+    const fd = openSync(target,"wx",mode);
+    try { if (!isOf(held,name,fd)) throw new UnsafeFile("changing",join(held.path,name)); }
+    catch (error) { closeSync(fd); throw error; }
+    return fd;
+}
 /** Creates a file that must not exist. */
 export function createBelow(root: string, path: string, bytes: string | Uint8Array, {mode = 0o666,folders,flush}: Writing = {}) {
     const {folder,name} = parted(path);
     makeFolders(root,folder,folders);
-    within(root,folder,({at,verify}) => {
-        const target = join(at,name);
-        verify();
-        const fd = openSync(target,"wx",mode);
+    within(root,folder,held => {
+        const target = join(held.at,name), fd = openNew(held,name,mode);
         try { try { fill(fd,bytes,flush); } finally { closeSync(fd); } }
         catch (error) {
             try { unlinkSync(target); } catch { /* already deleted */ }
@@ -294,8 +331,7 @@ export function overwriteBelow(root: string, path: string, bytes: string | Uint8
         try { fd = openIn(held,name,constants.O_WRONLY | quiet | noLink); }
         catch (error) {
             if (codeOf(error) !== "ENOENT") throw error;
-            held.verify();
-            fd = openSync(join(held.at,name),"wx",mode);
+            fd = openNew(held,name,mode);
         }
         try {
             ftruncateSync(fd);
@@ -310,7 +346,8 @@ export function renameBelow(root: string, path: string, to: string) {
     within(root,folder,({at,verify}) => { verify(); renameSync(join(at,name),join(at,to)); });
 }
 /** Deletes a file, a link or a folder with all that is in it. What a link leads to stays. Nothing there is no error. */
-export function removeBelow(root: string, path: string) {
+export function removeBelow(from: string, path: string) {
+    const root = resolve(from); // the working folder can change below
     const {folder,name} = parted(path);
     const absent = (error: unknown) => ["ENOENT","ENOTDIR"].includes(codeOf(error) ?? "");
     try {

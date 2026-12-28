@@ -10,6 +10,8 @@ export function createDeviceLabAdminTestFixture() {
     let restoreEnvironment: (() => void) | undefined;
     let restoreToolRouting: (() => void) | undefined;
     const nodeTools = new Map<string, { program: string; script: string }>();
+    const endedEmulators = new Set<string>();
+    let stubbornEmulators = false;
     const originalPath = process.env.PATH;
     let homeDir: string | null = null;
 
@@ -119,12 +121,21 @@ export function createDeviceLabAdminTestFixture() {
         if (!restoreToolRouting) {
             const originalSpawn = childProcess.spawnSync;
             const spy = vi.spyOn(childProcess, "spawnSync").mockImplementation(((command: string, args: string[] = [], options: Record<string, unknown> = {}) => {
-                // The emulator of the fixtures is the one of their records.
-                if (command === nodeTools.get("adb")?.program && args[2] === "emu" && args[3]?.startsWith("avd")) {
+                // The emulator of the fixtures is the one of their records, until it was told to end.
+                const adb = command === nodeTools.get("adb")?.program;
+                if (adb && args[0] === "devices" && endedEmulators.size > 0) {
+                    return { status: 0, signal: null, pid: 0, stdout: "List of devices attached\n\n", stderr: "", output: [null, "", ""] };
+                }
+                if (adb && args[2] === "emu" && args[3]?.startsWith("avd")) {
+                    if (endedEmulators.has(args[1])) return { status: 1, signal: null, pid: 0, stdout: "", stderr: "device not found", output: [null, "", ""] };
                     return { status: 0, signal: null, pid: 0, stdout: `avd-${args[1]}\r\nOK\r\n`, stderr: "", output: [null, "", ""] };
                 }
                 const tool = [...nodeTools.values()].find(({ program }) => program === command);
-                if (tool) return originalSpawn(process.execPath, [tool.script, ...args], options);
+                if (tool) {
+                    const answer = originalSpawn(process.execPath, [tool.script, ...args], options);
+                    if (adb && args[2] === "emu" && args[3] === "kill" && answer.status === 0 && !stubbornEmulators) endedEmulators.add(args[1]);
+                    return answer;
+                }
                 return originalSpawn(command, args, options);
             }) as typeof childProcess.spawnSync);
             restoreToolRouting = () => spy.mockRestore();
@@ -142,6 +153,8 @@ export function createDeviceLabAdminTestFixture() {
         restoreToolRouting?.();
         restoreToolRouting = undefined;
         nodeTools.clear();
+        endedEmulators.clear();
+        stubbornEmulators = false;
         if (homeDir) rmSync(homeDir, { recursive: true, force: true });
         homeDir = null;
         restoreEnvironment?.();
@@ -163,5 +176,7 @@ export function createDeviceLabAdminTestFixture() {
         writeTool,
         writeNodeTool,
         nodeToolPath,
+        /** They take "emu kill" and go on running. */
+        keepEmulatorsRunning: () => { stubbornEmulators = true; },
     };
 }

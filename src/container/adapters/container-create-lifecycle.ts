@@ -5,10 +5,15 @@ import type { ContainerCreateLifecyclePorts, ContainerCreateResult } from "../po
 type NativeCreatePorts = "prepareCreate" | "create" | "removeRejected" | "explicitlyAbsent"
     | "reportCreating" | "reportLabWarning" | "reportCreateFailure";
 
+/** The first container of a new image is unpacked during this call, which takes minutes on a slow disk. */
+const CREATE_TIMEOUT_MS = 10 * 60_000;
+
 export interface NativeContainerCreateLifecycleContext {
     createCli: string;
     prepareRunArgs(): string[];
     beforeCreating?(): void;
+    /** The engine answered that it made no running container. */
+    afterRefusedCreate?(): void;
     createFailureHint: string;
     labWarning(): { unsupportedReason?: string } | null;
     explicitlyNotFound(result: ReturnType<typeof spawnSync>): boolean;
@@ -34,13 +39,16 @@ export function createNativeContainerCreatePorts(
     if (context.beforeCreating !== undefined && typeof context.beforeCreating !== "function") {
         throw new TypeError("Container create lifecycle requires a callable beforeCreating context method.");
     }
+    if (context.afterRefusedCreate !== undefined && typeof context.afterRefusedCreate !== "function") {
+        throw new TypeError("Container create lifecycle requires a callable afterRefusedCreate context method.");
+    }
     const invocation = getRuntimeInvocation();
     const runner = bindNativeRuntimeInvocation(invocation);
     return {
         reportCreating: (name, debug) => {
             if (debug) console.error(`[ccc:debug] Container ${name} not found, creating`);
             context.beforeCreating?.();
-            console.log("Creating container...");
+            console.error("Creating container...");
         },
         reportLabWarning: () => {
             const warning = context.labWarning();
@@ -49,18 +57,27 @@ export function createNativeContainerCreatePorts(
                 console.warn("[ccc] no lab state volume is mounted; device-lab reports linux-vm as unsupported/SKIP.");
             }
         },
-        reportCreateFailure: () => { console.error(context.createFailureHint); },
+        reportCreateFailure: (reason) => {
+            if (reason === "timeout") {
+                console.error(`[ccc] ${invocation.runtime} did not finish creating the container within ${CREATE_TIMEOUT_MS / 60_000} minutes. `
+                    + "It may still be working on it. Wait a moment and run the same command again.");
+                return;
+            }
+            context.afterRefusedCreate?.();
+            console.error(context.createFailureHint);
+        },
         // Preparation captures native argv before inward source assertions.
         prepareCreate: () => ({ cli: context.createCli, args: runWithNativeRuntimeInvocation(invocation, () => context.prepareRunArgs()) }),
         create: (prepared: { cli: string; args: string[] }, captureFailure?: (cause: unknown) => undefined): ContainerCreateResult => {
             const result = runner.spawnSync(prepared.args, {
-                timeout: 30_000, killSignal: "SIGKILL",
+                timeout: CREATE_TIMEOUT_MS, killSignal: "SIGKILL",
                 encoding: "utf-8",
                 stdio: ["inherit", "pipe", "inherit"],
             });
             if (result.error || result.status !== 0) {
                 captureFailure?.(result.error ?? new Error(`Runtime exited with status ${result.status}`));
-                return { kind: "failed" };
+                const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+                return { kind: "failed", reason: timedOut ? "timeout" : "refused" };
             }
             const containerId = (result.stdout ?? "").trim().split(/\s+/)
                 .find(token => /^[a-f0-9]{64}$/i.test(token)) ?? null;

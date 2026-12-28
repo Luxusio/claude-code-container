@@ -30,8 +30,10 @@ function Write-CccJson {
 function Compress-CccDirectory {
     param([string]$SourcePath, [string]$DestinationPath)
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    if (Test-Path -LiteralPath $DestinationPath) { Remove-Item -Force -LiteralPath $DestinationPath }
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($SourcePath, $DestinationPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    $PartialPath = $DestinationPath + '.partial'
+    if (Test-Path -LiteralPath $PartialPath) { Remove-Item -Force -LiteralPath $PartialPath }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($SourcePath, $PartialPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    Move-Item -Force -LiteralPath $PartialPath -Destination $DestinationPath
 }
 function Invoke-CccRequest {
     param([string]$RequestPath)
@@ -300,23 +302,27 @@ function Invoke-CccRequest {
               $Response.recording = @{ sessionId = $SessionId; active = $false; state = $Entry.job.State; archivePath = $ArchivePath; provider = 'windows-helper-frame-archive' }
             }
           } else {
-            $Response.recording = $null
+            # The host may not have received the first answer about a finished recording.
+            $ArchivePath = if ($SessionId) { Join-Path $Downloads ($SessionId + '.zip') } else { $null }
+            $Response.recording = if ($ArchivePath -and (Test-Path -LiteralPath $ArchivePath)) { @{ sessionId = $SessionId; active = $false; state = 'Completed'; archivePath = $ArchivePath; provider = 'windows-helper-frame-archive' } } else { $null }
           }
         }
         'record_stop' {
           $SessionId = $Request.sessionId
-          if (-not $SessionId -or -not $Recordings.ContainsKey($SessionId)) { throw "No recording active: $SessionId" }
-          $Entry = $Recordings[$SessionId]
-          Stop-Job -Job $Entry.job -ErrorAction SilentlyContinue | Out-Null
-          Wait-Job -Job $Entry.job -Timeout 3 -ErrorAction SilentlyContinue | Out-Null
-          Remove-Job -Job $Entry.job -Force -ErrorAction SilentlyContinue | Out-Null
+          if (-not $SessionId) { throw "No recording active: $SessionId" }
           $ArchivePath = Join-Path $Downloads ($SessionId + '.zip')
-          if (Test-Path $ArchivePath) { Remove-Item -Force -Path $ArchivePath }
-          if (-not (Get-ChildItem -Path $Entry.frameDir -ErrorAction SilentlyContinue | Select-Object -First 1)) {
-            @{ sessionId = $SessionId; provider = 'windows-helper-frame-archive'; note = 'No frames captured before stop.' } | ConvertTo-Json | Set-Content -Path (Join-Path $Entry.frameDir 'metadata.json') -Encoding UTF8
-          }
-          Compress-CccDirectory -SourcePath $Entry.frameDir -DestinationPath $ArchivePath
-          $Recordings.Remove($SessionId)
+          if ($Recordings.ContainsKey($SessionId)) {
+            $Entry = $Recordings[$SessionId]
+            Stop-Job -Job $Entry.job -ErrorAction SilentlyContinue | Out-Null
+            Wait-Job -Job $Entry.job -Timeout 3 -ErrorAction SilentlyContinue | Out-Null
+            Remove-Job -Job $Entry.job -Force -ErrorAction SilentlyContinue | Out-Null
+            if (Test-Path $ArchivePath) { Remove-Item -Force -Path $ArchivePath }
+            if (-not (Get-ChildItem -Path $Entry.frameDir -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+              @{ sessionId = $SessionId; provider = 'windows-helper-frame-archive'; note = 'No frames captured before stop.' } | ConvertTo-Json | Set-Content -Path (Join-Path $Entry.frameDir 'metadata.json') -Encoding UTF8
+            }
+            Compress-CccDirectory -SourcePath $Entry.frameDir -DestinationPath $ArchivePath
+            $Recordings.Remove($SessionId)
+          } elseif (-not (Test-Path -LiteralPath $ArchivePath)) { throw "No recording active: $SessionId" }
           $Response.recording = @{ sessionId = $SessionId; active = $false; archivePath = $ArchivePath; provider = 'windows-helper-frame-archive' }
         }
         default { throw "Unknown request type: $($Request.type)" }

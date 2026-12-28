@@ -3,7 +3,7 @@
 // used without CCC_PROFILE is the reserved profile "default"
 // (doc/common/REQ__ccc-home-layout.md).
 
-import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, type Stats } from "fs";
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, type Stats } from "fs";
 import { createHash } from "crypto";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
@@ -198,7 +198,12 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
         }
         // A file that the user copied here has the rights of the umask, so on many Linux systems the group may write to it.
         if (before?.isFile() && before.nlink === 1 && before.uid === owner && (before.mode & 0o022) === 0o020) {
-            chmodSync(file, before.mode & 0o7755);
+            // The file that was looked at, also if its name leads somewhere else by now.
+            const descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+            try {
+                if (!same(before, fstatSync(descriptor))) throw new Error("CCC Claude settings file changed; preserved.");
+                fchmodSync(descriptor, before.mode & 0o7755);
+            } finally { closeSync(descriptor); }
             before = lstatSync(file);
         }
         if (before) {

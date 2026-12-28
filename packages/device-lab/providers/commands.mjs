@@ -1,4 +1,5 @@
 import { deviceShell } from "@ccc/device-lab/device-lab/domain/device-shell.js";
+import { OPERATION_MAXIMUM_MS } from "./domain/operation-limits.mjs";
 import { batchInvocation, quoteBatchArgument } from "@ccc/device-lab/windows-batch.js";
 import { deviceProgram } from "@ccc/device-lab/program-search.js";
 import { spawnSync } from "child_process";
@@ -8,7 +9,7 @@ import { DISPLAY, PACKAGE_ROOT } from "./context.mjs";
 import { hiddenWindowsPowerShellArgs } from "./state/windows-system-powershell.mjs";
 
 export const DEVICE_COMMAND_TIMEOUT_MS = 120_000;
-export const DEVICE_COMMAND_MAX_TIMEOUT_MS = 600_000;
+export const DEVICE_COMMAND_MAX_TIMEOUT_MS = OPERATION_MAXIMUM_MS;
 export const DEVICE_COMMAND_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 export const DEVICE_COMMAND_MAX_BUFFER_LIMIT_BYTES = 64 * 1024 * 1024;
 

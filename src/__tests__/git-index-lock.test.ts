@@ -27,9 +27,8 @@ beforeEach(() => { box = gitSandbox(); });
 afterEach(() => { disk.full = false; box.close(); });
 
 it("leaves no lock behind when the disk is full after a commit whose hook staged something", async () => {
-    const f = box.feature(), hook = join(box.root,".git/hooks/pre-commit");
-    writeFileSync(hook,"#!/bin/sh\necho formatted > new.txt\ngit add new.txt\n");
-    chmodSync(hook,0o755);
+    const f = box.feature();
+    box.hook("pre-commit","echo formatted > new.txt\ngit add new.txt\n");
     box.put("new.txt","raw\n");
     await f.stage(await f.rows("new.txt"));
     disk.full = true;

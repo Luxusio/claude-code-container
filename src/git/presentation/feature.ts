@@ -13,19 +13,20 @@ import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
 import { change } from "../adapters/process.js";
-import type { Plan, Surroundings } from "../adapters/plan.js";
+import { asking, type Plan, type Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, noRepository, openRepository, operation, publicStatus, repositoryAbove, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
-import { changing, read, writeWithout } from "../adapters/run.js";
+import { changing, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
+import { askedLinks, straysIn } from "../adapters/links.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
 import { createQueue } from "../application/queue.js";
 import type { Point, RepositorySummary, Request, Worktree } from "../domain/model.js";
 import { schemas } from "./schemas.js";
 
-const notAllowed = "이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.";
+const notAllowed = "이 저장소의 설정이나 훅에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.";
 /** The shared part for working copies speaks to several pages, so it only gives a code and the words of Git. */
 async function inKorean<T>(work: () => Promise<T>): Promise<T> {
     try { return await work(); }
@@ -41,7 +42,8 @@ const pointLimit = 1000;
 export const gitFeature = (outside = outsideUsers): FeatureFactory => context => {
     const {projects,sessions,events,operations} = context;
     const serial = createQueue(), copies = nativeWorkingCopies(context,outside);
-    const looks = new Map<string,Promise<Snapshot>>();
+    /** Looks that go on now, by folder. Several questions share one. */
+    const looks = new Map<string,{common: string; task: Promise<Snapshot>}>();
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string}>();
 
@@ -52,9 +54,13 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const found = projects.resolve(project,checkout);
         return {id:found.checkout.id,repo:await openRepository(found.cwd)};
     };
+    function startLook(repo: Repository) {
+        const task: Promise<Snapshot> = snapshot(repo).finally(() => { if (looks.get(repo.cwd)?.task === task) looks.delete(repo.cwd); });
+        looks.set(repo.cwd,{common:repo.common,task});
+        return task;
+    }
     const look = (repo: Repository) => {
-        const task = looks.get(repo.cwd) ?? snapshot(repo).finally(() => looks.delete(repo.cwd));
-        looks.set(repo.cwd,task);
+        const task = looks.get(repo.cwd)?.task ?? startLook(repo);
         return task;
     };
     /** For what changes nothing. A folder that goes away meanwhile lets Git fail in many ways, so the registry looks at it again. */
@@ -65,16 +71,15 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             throw error;
         }
     }
-    /** Sessions that may still run, by checkout. */
+    /** Sessions that may still run, by checkout. `unlocated`: an older client did not say where one works. */
     async function active(project: string) {
+        let unlocated = false;
         const map = new Map<string,{id: string; title: string; project: string}[]>();
-        const first = projects.list(true).find(p => p.id === project)?.checkouts[0]?.id;
         for (const s of (await sessions.list(project)).sessions) if (s.state === "running" || s.state === "unknown") {
-            // A session from the user's own terminal does not say where it works. It was opened in the project folder.
-            const used = "checkouts" in s.refs ? [...s.refs.checkouts,s.refs.cwdRef] : [first ?? ""];
-            for (const id of new Set(used)) map.set(id,[...map.get(id) ?? [],{id:s.id,title:s.title,project}]);
+            if (!("checkouts" in s.refs)) { unlocated = true; continue; }
+            for (const id of new Set([...s.refs.checkouts,s.refs.cwdRef])) map.set(id,[...map.get(id) ?? [],{id:s.id,title:s.title,project}]);
         }
-        return map;
+        return {map,unlocated};
     }
     function around(project: string, checkout: string): Surroundings {
         return {
@@ -90,7 +95,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                         sessions:here.map(({id,title,project}) => ({id,title,project}))};
                 });
             },
-            sessions:() => active(project).then(map => map.get(checkout) ?? [],() => undefined),
+            sessions:() => active(project).then(({map,unlocated}) => map.get(checkout) ?? (unlocated ? undefined : []),() => undefined),
             copies,
             connect(path) {
                 try {
@@ -126,7 +131,8 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         };
     }
     async function changed(project: string, checkout: string, repo: Repository, data: Record<string,string | boolean>) {
-        for (const [id,{common}] of stamps) if (common === repo.common) stamps.delete(id);
+        // A look that began before the change may show the time before it.
+        for (const map of [stamps,looks]) for (const [id,{common}] of map) if (common === repo.common) map.delete(id);
         events.publish({type:"git.changed",project,data:{checkout,repository:repo.common,...data}});
     }
 
@@ -138,7 +144,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return known === now.stamp ? {unchanged:true} : publicStatus(now);
     }
     async function gitRepositories({project}: In<"gitRepositories">): Promise<{repositories: RepositorySummary[]}> {
-        const found = projects.list(true).find(p => p.id === project), used = await active(project).catch(() => new Map());
+        const found = projects.list(true).find(p => p.id === project), used = await active(project).then(({map}) => map,() => new Map<string,unknown[]>());
         return {repositories:await Promise.all((found?.checkouts ?? []).map(async c => {
             const base = {checkout:c.id,name:basename(c.path),path:c.path,sessions:(used.get(c.id) ?? []).length};
             try {
@@ -146,7 +152,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     const {repo} = await locate(place);
                     return {repo,now:await look(repo)};
                 });
-                return {...base,common:repo.common,branch:now.branch,detached:now.detached,head:now.head,changes:new Set(now.changes.map(r => r.path)).size,truncated:now.truncated,
+                return {...base,common:repo.common,branch:now.branch,detached:now.detached,head:now.head,changes:new Set(now.changes.map(r => r.path)).size,truncated:now.truncated || now.unlisted > 0,
                     ahead:now.ahead,behind:now.behind,...(now.operation ? {operation:now.operation.kind} : {})};
             } catch (error) { return {...base,problem:(error as {code?: string}).code ?? "not-readable"}; }
         }))};
@@ -168,7 +174,13 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal): Promise<Plan> {
         // A plan may run filters and merge drivers, so the question whether they are allowed comes first.
         const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}}});
-        if (!trusted(repo)) return stop("untrusted",notAllowed);
+        // No hook runs in a push that nobody looks at.
+        const settled = (found: Repository): found is Trusted<Repository> =>
+            trusted(found) || (!found.refused.length && request.kind === "push" && !!request.unattended);
+        if (!settled(repo)) return stop("untrusted",notAllowed);
+        const strays = straysIn(repo), links = strays.length ? askedLinks(strays) : undefined;
+        if (links) return asking(repo.commonDir,links.settings,links.lines,"이 저장소의 .git 안에 저장소 밖으로 이어지는 링크가 있어 Git이 그곳의 파일도 바꿉니다. 내용을 확인하고 허용하면 다음부터 묻지 않습니다.");
+        if (strays.length) return stop("not-permitted",strayText(strays.find(({to}) => to === undefined)!));
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
         const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;
@@ -220,7 +232,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
 
     context.services.git = {async summary(project,checkout) {
         const {repo} = await locate({project,checkout}), now = await look(repo), kind = now.operation?.kind;
-        return {head:now.head,...(now.branch ? {branch:now.branch} : {}),dirty:now.changes.length > 0 || now.truncated,...(kind && kind !== "am" ? {operation:kind} : {})};
+        return {head:now.head,...(now.branch ? {branch:now.branch} : {}),dirty:now.changes.length + now.unlisted > 0,...(kind && kind !== "am" ? {operation:kind} : {})};
     },async unfinished(project,checkout) {
         const {repo} = await locate({project,checkout}), now = await operation(repo,""), kind = now?.kind;
         return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
@@ -229,14 +241,17 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     context.services.git.publish = async (project,checkout) => {
         const place = {project,checkout}, {id,repo} = await locate(place);
         // Even the question which branch is the default one goes to an address that these settings name.
-        if (!trusted(repo)) throw new ServerError("untrusted",notAllowed);
+        if (repo.refused.length) throw new ServerError("untrusted",notAllowed);
         const now = await look(repo);
         if (!now.branch || !now.head) throw new ServerError("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.");
         const {remote,base} = await destination(repo,now.branch), request = {kind:"push" as const,remote,target:now.branch,upstream:true,unattended:true};
         if (now.branch === base) throw new ServerError("not-permitted","기본 브랜치 " + base + "에는 바로 올리지 않습니다. 따로 만든 브랜치에서 작업하세요.");
-        const {ids,facts,blocked,confirm} = await gitPreview({...place,request}), sent = {checkout:id,branch:now.branch,base,head:now.head,dirty:now.changes.length > 0};
-        if (blocked?.code === "up-to-date") return sent;
-        if (blocked) throw new ServerError(blocked.code,blocked.message);
+        const {ids,facts,blocked,confirm} = await gitPreview({...place,request}), sent = {checkout:id,branch:now.branch,base,head:now.head,dirty:now.changes.length + now.unlisted > 0};
+        const isThere = blocked?.code === "up-to-date";
+        if (blocked && !isThere) throw new ServerError(blocked.code,blocked.message);
+        // The remote took a while to answer. By now the folder can be on another branch.
+        if (facts.branch !== now.branch || facts.head !== now.head) throw new ServerError("changed","원격에 묻는 동안 이 폴더의 브랜치나 커밋이 바뀌었습니다. 보낸 내용은 없습니다. 다시 시도하세요.");
+        if (isThere) return sent;
         if (confirm) throw new ServerError("diverged","원격의 " + now.branch + " 브랜치에 이 폴더에 없는 커밋이 있습니다. 확인하고 직접 올리세요.");
         if (!facts.targetSha && !facts.commitCount) throw new ServerError("nothing","올릴 커밋이 없습니다." + (sent.dirty ? " 커밋하지 않은 변경만 있습니다." : ""));
         await gitRun({...place,requestId:randomUUID(),request,seen:ids});
@@ -283,7 +298,15 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 }
                 events.publish({type:"git.changed",project});
             }),
-            gitTrust:action(schemas.gitTrust,async input => { allow(await at(input),input.id); events.publish({type:"git.changed",project:input.project}); }),
+            gitTrust:action(schemas.gitTrust,async input => {
+                const {id,repo} = await locate(input);
+                if (input.request) {
+                    const {preview,allow:agree} = await planned(input,repo,id,input.request);
+                    if (!agree || preview.untrusted?.id !== input.id) throw new ServerError("changed","확인한 뒤 내용이 바뀌었습니다. 다시 확인하세요.");
+                    agree();
+                } else allow(repo,input.id);
+                events.publish({type:"git.changed",project:input.project});
+            }),
             gitCancel:action(schemas.gitCancel,({requestId}) => { const stop = stops.get(requestId); stop?.abort(); return {stopped:stop !== undefined}; }),
             gitConflict:question(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
             gitPreview:question(schemas.gitPreview,gitPreview),

@@ -11,6 +11,7 @@ import {
 } from "./git-link-files.js";
 import { isSourceWorktreeManagementRoot, isValidWorktree, managementGitdirBackpointer } from "./git-links.js";
 import { currentRef, currentRefArguments, managedHeadIs, worktreeRegistryEntryMatches } from "./git-queries.js";
+import { isBranchMissing, noticeLostCommit } from "./lost-commits.js";
 import {
     assertQuarantinedIdentity, createPrivateQuarantine, deleteRest, type QuarantineLocation, removePrivateQuarantine,
     rollbackQuarantinedPath, UndeletableRestError,
@@ -124,6 +125,7 @@ export function removeRegisteredWorktree(
     assertSource();
     assertDirectoryIdentity(worktreePath, expectedIdentity);
     assertDirectoryIdentity(dirname(worktreePath), parentIdentity);
+    if (registration.expectedRef === "HEAD" || registration.expectedOid === noCommit) noticeLostCommit(sourceRepository, worktreePath);
     quarantine = createPrivateQuarantine(worktreePath, quarantineBase, {
         links: {
             repository: sourceIdentity.commonDirectory.realpath,
@@ -480,11 +482,8 @@ export function missingWorktreeManagementMatches(
     }
 }
 
-/** What Git lists as the commit of a branch that has none yet. */
+/** What Git lists as the commit of a branch that is not there. */
 const noCommit = "0".repeat(40);
-/** Whether somebody only gave the working tree the name of a new branch. */
-const isUnborn = (repositoryPath: string, ref: string) => ref.startsWith("refs/heads/")
-    && hostGit("git", ["show-ref", "--verify", "--quiet", ref], { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }).status === 1;
 
 export function captureExistingWorktreeRegistrationFence(
     repositoryPath: string,
@@ -507,7 +506,7 @@ export function captureExistingWorktreeRegistrationFence(
         cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
     })) : "";
     const expectedRef = observedRef === "HEAD" || observedRef.startsWith("refs/heads/") ? observedRef : `refs/heads/${branch}`;
-    const unborn = head.status !== 0 && !head.error && expectedRef === observedRef && isUnborn(repositoryPath, expectedRef);
+    const unborn = head.status !== 0 && !head.error && expectedRef === observedRef && isBranchMissing(repositoryPath, expectedRef);
     if (!unborn && (head.error || head.status !== 0)) {
         throw new Error(`Unable to capture worktree HEAD ownership: ${worktreePath}`);
     }
@@ -609,7 +608,7 @@ export function worktreeRegistrationMatches(
         );
         const expectedRef = fence?.expectedRef ?? `refs/heads/${branch}`;
         const unborn = expectedOid === noCommit;
-        const matches = (!requireBranchRef || expectedRef === "HEAD" || (unborn ? isUnborn(repositoryPath, expectedRef) : (
+        const matches = (!requireBranchRef || expectedRef === "HEAD" || (unborn ? isBranchMissing(repositoryPath, expectedRef) : (
             branchResult.status === 0
             && (branchResult.stdout ?? "").trim() === expectedOid
         )))

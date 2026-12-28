@@ -26,7 +26,7 @@ export async function pointState(checkout: string, name: string, cwd: string): P
             const actual = await maybe({cwd:folder},["rev-parse","--verify","--quiet","HEAD"]).catch(() => undefined);
             return actual ? {path,recorded,actual,state:actual === recorded ? "same" : "different"} : {path,recorded,state:"unreadable"};
         }));
-        return {checkout,name,head:now.head,branch:now.branch,changes:new Set(now.changes.map(c => c.path)).size,...(now.truncated || truncated ? {more:true} : {}),
+        return {checkout,name,head:now.head,branch:now.branch,changes:new Set(now.changes.map(c => c.path)).size,...(now.truncated || now.unlisted || truncated ? {more:true} : {}),
             ...(now.operation ? {operation:now.operation.kind} : {}),submodules};
     } catch (error) { return {checkout,name,problem:(error as {code?: string}).code ?? "not-readable",submodules:[]}; }
 }

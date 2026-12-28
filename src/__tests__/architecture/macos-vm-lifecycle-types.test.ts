@@ -18,7 +18,7 @@ const ports:MacosVmLifecyclePorts<typeof child>={
     owner:()=>"owner",deviceId:()=>"unit",timestamp:()=>"now",monotonicNow:()=>17.25,runtimeId:()=>"claim",
     validateSshKey:()=>({ok:true,path:null}),helperMetadata:()=>({}),
     providerPlan:()=>nativePlan,tartPlan:()=>({plan:nativePlan}),
-    instanceState:()=>"unknown",cloneInstance:()=>observation,deleteInstance:()=>observation,stopInstance:()=>observation,
+    instanceState:()=>"unknown",cloneInstance:()=>observation,resizeInstance:()=>observation,deleteInstance:()=>observation,stopInstance:()=>observation,
     launchProvider:()=>({child,startCommand:plan.startCommand}),waitProviderStart:async()=>null,waitBoot:async()=>({ready:false,skipped:true}),
     waitGuestHelper:async()=>({ok:true}),provisionHelper:()=>({ok:true}),signalRecording:()=>({signaled:false}),waitRecordingExit:async()=>true,
     interruptGuestRecording:()=>undefined,

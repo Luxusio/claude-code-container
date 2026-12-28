@@ -15,6 +15,11 @@ export interface ServerProgram {
 }
 /** Time after the end of its input, and again after the request to end. */
 const patience = 2000;
+/** Time to read the last output after the program itself ended. Another program can hold its output open for ever. */
+const lastOutput = 500;
+function letGo(child: ChildProcess) {
+    setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); },lastOutput).unref();
+}
 
 /** On macOS and Linux it leads a group, so that what it started, such as the server behind `npx`, ends with it. */
 class GroupTransport implements Transport {
@@ -32,10 +37,13 @@ class GroupTransport implements Transport {
             const told = (error: Error) => this.onerror?.(error);
             child.once("spawn",resolve);
             child.on("error",error => { reject(error); told(error); });
+            child.once("exit",() => {
+                // Programs that it left behind belong to it.
+                void endTree(child.pid);
+                letGo(child);
+            });
             this.closed = new Promise(done => {
                 child.once("close",() => {
-                    // Programs that it left behind belong to it.
-                    void endTree(child.pid);
                     this.child = undefined;
                     this.buffer.clear();
                     done();
@@ -82,8 +90,14 @@ class GroupTransport implements Transport {
 
 /** Windows knows no groups. The children are found only while the program itself lives, so all of them end before the SDK ends it alone. */
 class TreeTransport extends StdioClientTransport {
+    private get child() { return (this as unknown as {_process?: ChildProcess})._process; }
+    override async start() {
+        await super.start();
+        const {child} = this;
+        child?.once("exit",() => { letGo(child); });
+    }
     override async close() {
-        const {_process:child} = this as unknown as {_process?: ChildProcess};
+        const {child} = this;
         const end = setTimeout(() => { if (child?.exitCode === null && child.signalCode === null) void endTree(child.pid); },patience * 0.75);
         try { await super.close(); } finally { clearTimeout(end); }
     }

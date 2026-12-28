@@ -995,7 +995,7 @@ describe("macOS VM backend with fake Tart provider", () => {
         expect(passwordExec?.isError).not.toBe(true);
         const passwordLog = readFileSync(logPath, "utf-8");
         expect(passwordLog).toContain("scp -P 2222 -o BatchMode=no -o PubkeyAuthentication=no -o StrictHostKeyChecking=no");
-        expect(passwordLog).toContain("ssh -p 2222 -o BatchMode=no -o PubkeyAuthentication=no -o StrictHostKeyChecking=no admin@127.0.0.1 whoami");
+        expect(passwordLog).toContain("ssh -p 2222 -o BatchMode=no -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -- admin@127.0.0.1 whoami");
 
         const imageCreate = await handleMacosTool("device_base_image_create", {
             backend: "macos-vm",

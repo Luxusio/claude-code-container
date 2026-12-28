@@ -14,7 +14,9 @@ export function createDeviceAdminCleanup<Backend extends CleanupBackend>(ports: 
         const effects: CleanupStopEffect[] = [];
         const active = lifecycleActive(match.device);
         if (match.backend.stateKey === "android" || match.backend.stateKey === "android-device") {
-            if (recordingOpen(match.device)) effects.push({ kind: "android-recording-stop", emulator: match.backend.stateKey === "android", device: match.device });
+            if (recordingOpen(match.device)) effects.push(match.backend.stateKey === "android"
+                ? { kind: "android-recording-stop", emulator: true, device: match.device }
+                : { kind: "android-recording-stop", emulator: false, ownerId, device: match.device });
             if (match.backend.stateKey === "android" && active) effects.push({ kind: "android-emulator-stop", emulator: true, device: match.device });
         } else if (match.backend.stateKey === "ios" && active) {
             effects.push({ kind: "ios-simulator-stop", device: match.device });

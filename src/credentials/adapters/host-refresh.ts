@@ -100,8 +100,10 @@ export function createNativeHostCredentialRefreshPorts(selectRuntime: () => stri
                     hostSshRoot,
                     "/tmp/.ssh-copy",
                 ],
-                { stdio: "ignore" },
+                { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
             );
+            const kept = String(installed.stdout ?? "").trim();
+            if (kept) console.error(`[ccc] Git settings in the container were replaced with the ones of this computer. The earlier file is ${kept} in the container.`);
             return { get status() { return installed.status; } };
         },
         reportSshRefreshFailure(stage) {

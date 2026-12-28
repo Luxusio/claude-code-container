@@ -369,12 +369,22 @@ describe("guarded stale session reset", () => {
             else if (history === "guardian-unknown") f.observations.set(snapshot.observation.guardian.pid, { status: "unknown" });
             else f.dead(snapshot.observation.guardian.pid);
         }
-        let historicalReads = 0;
-        f.ports.responsibility!.observationStore.read = () => { historicalReads++; throw new Error(`historical ${history}`); };
+        f.ports.responsibility!.observationStore.read = () => { throw new Error(`historical ${history}`); };
         expect(f.recover()).toEqual([]);
         expect(f.removals).toEqual([`/claims/${old}`]);
         expect(f.cleanups).toEqual([]);
-        expect(historicalReads).toBe(0);
+        expect(f.left.size).toBe(0);
+    });
+
+    it.each([[true, 1], [false, 0]] as const)("leaves the duty of a dead parent to whoever ends last (it had one: %s)", (cleanupEnabled, notes) => {
+        const f = fixture([old], { [old]: monitored(7) });
+        f.dead(7);
+        f.attach(old, { lastAcknowledged: { generation, sequence: 1, containerId: fullId, cleanupEnabled } });
+        expect(f.recover()).toEqual([]);
+        expect(f.cleanups).toEqual([]);
+        expect(f.left.size).toBe(notes);
+        f.app.stopLeftContainer("project");
+        expect(f.leftStops).toEqual(cleanupEnabled ? [fullId] : []);
     });
 
     it.each(["active", "unknown", "present-without-token-proof", "malformed"] as const)("keeps a %s main record protective", state => {
@@ -650,12 +660,17 @@ describe("obligation transfer retains a responsible successor", () => {
             expect(f.names).toContain(old);
             expect(f.left.size).toBe(0);
         });
-        it("tells that the other one is about to name its container", () => {
-            const { f } = beside({ lastAcknowledged: null });
-            f.alive(8, "owner-start");
-            expect(f.app.isPeerPublishing("project")).toBe(true);
-            f.dead(8);
-            expect(f.app.isPeerPublishing("project")).toBe(false);
+        it("ends also beside one that names no container yet, but not beside one that is dead", () => {
+            for (const change of [{ lastAcknowledged: null }, { registration: "pending" as const },
+                { pending: { kind: "update" as const, generation, sequence: 2, containerId: fullId, cleanupEnabled: true } }]) {
+                const { f, peer, end } = beside(change);
+                f.alive(peer.observation.guardian.pid, "guardian-start");
+                f.observations.set(8, { status: "unknown" });
+                expect(end).toThrow(/session-cleanup-responsibility-incomplete/);
+                f.alive(8, "owner-start");
+                expect(end()).toMatchObject({ responsibilityTransferred: true });
+                expect(f.left.get("project")?.containerId).toBe(fullId);
+            }
         });
     });
     it("qualified current true same-authority peer carries the obligation while its predecessor retires", () => {

@@ -99,113 +99,139 @@ export interface VersionHint {
 
 // The paths are those of the system that was scanned: Windows separates them with "\\".
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
+const depthOf = (path: string) => path.split(/[\\/]/).length;
 
-// Extract version hints from scanned files
-export function extractVersionHints(files: Map<string, string>): VersionHint[] {
-    const hints: VersionHint[] = [];
+type Found = Omit<VersionHint, "source">;
 
+/**
+ * A version that a range of npm, pip, Poetry or RubyGems allows, as `places` numbers ("20", "3.11"), or undefined.
+ * mise takes the newest release that starts with these numbers.
+ */
+export function allowedVersion(range: string, places: 1 | 2): string | undefined {
+    const text = range.split("||")[0].replace(/(\d[\w.]*)\s+-\s+(?=\d)/g, ">=$1 <=");
+    const found: {sign: string; numbers: number[]}[] = [];
+    for (const [, sign = "", version] of text.matchAll(/(?:(~=|~>|===?|!=|>=|<=|[<>=^~])\s*|(?<![\w.*+-]))v?(\d+(?:\.(?:\d+|[*xX]))*)/g)) {
+        const parts = version.split(".");
+        const wild = parts.findIndex(part => !/^\d+$/.test(part));
+        found.push({sign, numbers: parts.slice(0, wild < 0 ? undefined : wild).map(Number)});
+    }
+    const is = (...signs: string[]) => found.find(one => signs.includes(one.sign))?.numbers;
+
+    const named = is("", "=", "==", "===");
+    if (named) return named.join(".");
+    const near = is("~", "~=", "~>");
+    if (near) return near.slice(0, 2).join(".");
+
+    const below = is("<");
+    const upTo = is("<=");
+    // The last version line before the one that is not allowed any more: <23.0.0 gives 22, <3.12 gives 3.11.
+    const before = (limit: number[]) => {
+        const numbers = [...limit];
+        while (numbers.at(-1) === 0) numbers.pop();
+        if (!numbers.length) return undefined;
+        numbers[numbers.length - 1] -= 1;
+        return numbers.join(".");
+    };
+    const highest = below ? before(below) : upTo?.join(".");
+    const above = is(">");
+    const lowest = is("^", ">=") ?? (above?.length === 1 ? [above[0] + 1] : above);
+    if (!lowest) return highest;
+
+    const line = lowest.slice(0, places);
+    const limit = below ?? upTo;
+    // The limit lies within this line, so its newest release may be too new.
+    if (limit && limit.length > line.length && line.every((number, at) => number === limit[at])) {
+        return lowest.length >= limit.length ? lowest.join(".") : highest;
+    }
+    return line.join(".");
+}
+
+// "3" would be the newest Python there is, which nobody asked for with ">=3".
+function pythonVersion(range: string | undefined): string | undefined {
+    const version = range && allowedVersion(range, 2);
+    return version && /\./.test(version) ? version : undefined;
+}
+const first = (text: string, ...patterns: RegExp[]): string | undefined => {
+    for (const pattern of patterns) {
+        const match = text.match(pattern);
+        if (match) return match[1];
+    }
+    return undefined;
+};
+const found = (tool: string, version: string | undefined): Found[] => version ? [{tool, version}] : [];
+const line = (tool: string) => (content: string) => found(tool, content.trim());
+
+function gradleJava(content: string): Found[] {
+    return found("java", first(content,
+        /JavaLanguageVersion\.of\(\s*["']?(\d+)/,
+        /\bjvmToolchain\(\s*(\d+)/,
+        /\b(?:source|target)Compatibility\s*(?:=|\()?\s*(?:JavaVersion\.)?(?:VERSION_|toVersion\(\s*)?["']?(\d+(?:[._]\d+)?)/,
+    )?.replace("_", "."));
+}
+
+// Files that are there to name a version, each with how it says so
+const VERSION_ONLY_FILES: Record<string, (content: string) => Found[]> = {
+    ".nvmrc": content => found("node", content.trim().replace(/^v/, "")),
+    ".node-version": content => found("node", content.trim().replace(/^v/, "")),
+    ".python-version": line("python"),
+    ".ruby-version": line("ruby"),
+    ".java-version": content => found("java", content.trim() && `temurin-${content.trim()}`),
+    ".terraform-version": line("terraform"),
+    "rust-toolchain": content => found("rust", first(content, /channel\s*=\s*["']([^"']+)/) ?? content.trim()),
+    "rust-toolchain.toml": content => found("rust", first(content, /channel\s*=\s*["']([^"']+)/)),
+    ".sdkmanrc": content => found("java", first(content, /^java=(.+)$/m)?.trim()),
+    // asdf and mise
+    ".tool-versions": content => content.split(/\r?\n/).flatMap(text => {
+        const match = text.match(/^(\w+)\s+(.+)$/);
+        return match ? found(match[1], match[2].trim()) : [];
+    }),
+    "volta.json": content => found("node", JSON.parse(content).node?.replace(/^v/, "")),
+    ".volta.json": content => found("node", JSON.parse(content).node?.replace(/^v/, "")),
+    "global.json": content => found("dotnet", JSON.parse(content).sdk?.version),
+};
+
+// Files that name a version among other things
+const MANIFEST_FILES: Record<string, (content: string) => Found[]> = {
+    "package.json": content => {
+        const range = JSON.parse(content).engines?.node;
+        return typeof range === "string" ? found("node", allowedVersion(range, 1)) : [];
+    },
+    "pyproject.toml": content => found("python", pythonVersion(first(content,
+        /^\s*requires-python\s*=\s*["']([^"']+)/m, /^\s*python\s*=\s*["']([^"']+)/m))),
+    "setup.py": content => found("python", pythonVersion(first(content, /python_requires\s*=\s*["']([^"']+)/))),
+    "setup.cfg": content => found("python", pythonVersion(first(content, /^\s*python_requires\s*=\s*(.+)$/m))),
+    "Pipfile": content => found("python", pythonVersion(first(content, /^\s*python(?:_full)?_version\s*=\s*["']([^"']+)/m))),
+    "Gemfile": content => found("ruby", allowedVersion(first(content, /^\s*ruby[\s(]+["']([^"']+)/m) ?? "", 2)),
+    "go.mod": content => found("go", first(content, /^go\s+(\d+\.\d+)/m)),
+    // Edition 2024 needs a newer Rust than the default.
+    "Cargo.toml": content => found("rust", first(content, /rust-version\s*=\s*["'](\d+\.\d+)/)
+        ?? (/^\s*edition\s*=\s*["']2024["']/m.test(content) ? "stable" : undefined)),
+    "pom.xml": content => found("java", first(content,
+        /<maven\.compiler\.release>\s*([\d.]+)\s*</, /<java\.version>\s*([\d.]+)\s*</,
+        /<maven\.compiler\.(?:target|source)>\s*([\d.]+)\s*</, /<release>\s*(\d+)\s*</)),
+    "build.gradle": gradleJava,
+    "build.gradle.kts": gradleJava,
+};
+
+/** What the files say about versions: nearest to the top first, and a version file before a manifest beside it. */
+function versionHints(files: Map<string, string>): VersionHint[] {
+    const hints: (VersionHint & {depth: number; rank: number})[] = [];
     files.forEach((content, path) => {
-        const filename = fileName(path);
-
-        // Plain version files (direct content)
-        if (filename === ".nvmrc" || filename === ".node-version") {
-            const v = content.trim().replace(/^v/, "");
-            if (v) hints.push({tool: "node", version: v, source: path});
-        }
-        if (filename === ".python-version") {
-            const v = content.trim();
-            if (v) hints.push({tool: "python", version: v, source: path});
-        }
-        if (filename === ".ruby-version") {
-            const v = content.trim();
-            if (v) hints.push({tool: "ruby", version: v, source: path});
-        }
-        if (filename === ".java-version") {
-            const v = content.trim();
-            if (v) hints.push({tool: "java", version: `temurin-${v}`, source: path});
-        }
-        if (filename === "rust-toolchain" && !path.endsWith(".toml")) {
-            const v = content.trim();
-            if (v) hints.push({tool: "rust", version: v, source: path});
-        }
-        if (filename === ".terraform-version") {
-            const v = content.trim();
-            if (v) hints.push({tool: "terraform", version: v, source: path});
-        }
-
-        // .tool-versions (asdf/mise format)
-        if (filename === ".tool-versions") {
-            content.split(/\r?\n/).forEach(line => {
-                const match = line.match(/^(\w+)\s+(.+)$/);
-                if (match) hints.push({tool: match[1], version: match[2].trim(), source: path});
-            });
-        }
-
-        // package.json engines.node
-        if (filename === "package.json") {
+        const name = fileName(path);
+        for (const [rank, readers] of [VERSION_ONLY_FILES, MANIFEST_FILES].entries()) {
+            if (!Object.hasOwn(readers, name)) continue;
             try {
-                const pkg = JSON.parse(content);
-                if (pkg.engines?.node) {
-                    const v = pkg.engines.node.match(/\d+/);
-                    if (v) hints.push({tool: "node", version: v[0], source: path});
-                }
-            } catch { /* ignore */ }
-        }
-
-        // volta.json
-        if (filename === "volta.json" || filename === ".volta.json") {
-            try {
-                const v = JSON.parse(content);
-                if (v.node) hints.push({tool: "node", version: v.node.replace(/^v/, ""), source: path});
-            } catch { /* ignore */ }
-        }
-
-        // global.json (.NET SDK)
-        if (filename === "global.json") {
-            try {
-                const v = JSON.parse(content).sdk?.version;
-                if (v) hints.push({tool: "dotnet", version: v, source: path});
-            } catch { /* ignore */ }
-        }
-
-        // .sdkmanrc (SDKMAN JVM)
-        if (filename === ".sdkmanrc") {
-            const m = content.match(/^java=(.+)$/m);
-            if (m) hints.push({tool: "java", version: m[1].trim(), source: path});
-        }
-
-        // pyproject.toml
-        if (filename === "pyproject.toml") {
-            const match = content.match(/requires-python\s*=\s*["']>=?(\d+\.\d+)/);
-            if (match) hints.push({tool: "python", version: match[1], source: path});
-        }
-
-        // go.mod
-        if (filename === "go.mod") {
-            const match = content.match(/^go\s+(\d+\.\d+)/m);
-            if (match) hints.push({tool: "go", version: match[1], source: path});
-        }
-
-        // Cargo.toml rust-version
-        if (filename === "Cargo.toml") {
-            const match = content.match(/rust-version\s*=\s*["'](\d+\.\d+)/);
-            if (match) hints.push({tool: "rust", version: match[1], source: path});
-        }
-
-        // rust-toolchain.toml
-        if (filename === "rust-toolchain.toml") {
-            const match = content.match(/channel\s*=\s*["']([^"']+)/);
-            if (match) hints.push({tool: "rust", version: match[1], source: path});
+                for (const {tool, version} of readers[name](content)) hints.push({tool, version, source: path, depth: depthOf(path), rank});
+            } catch { /* Not the JSON it should be: it says nothing. */ }
         }
     });
+    return hints.sort((a, b) => a.depth - b.depth || a.rank - b.rank).map(({tool, version, source}) => ({tool, version, source}));
+}
 
-    // Deduplicate: keep first occurrence per tool
+// The first version that the files name for each tool
+export function extractVersionHints(files: Map<string, string>): VersionHint[] {
     const seen = new Set<string>();
-    return hints.filter(h => {
-        if (seen.has(h.tool)) return false;
-        seen.add(h.tool);
-        return true;
-    });
+    return versionHints(files).filter(({tool}) => !seen.has(tool) && seen.add(tool));
 }
 
 
@@ -237,25 +263,39 @@ function miseVersion(tool: string, value: unknown): string | undefined {
         const major = version.match(/^(?:(?:temurin-)?1\.)?(\d+)/);
         if (major) version = `temurin-${major[1]}`;
     }
+    // rvm and rbenv also write ruby-3.3.0 and 3.3.0@gemset.
+    if (tool === "ruby") version = version.replace(/^ruby-(?=\d)/, "").replace(/@.*$/, "");
+    // Any other name is one of pyenv's virtual environments, which only that computer has.
+    if (tool === "python" && !/^(?:\d|(?:pypy|graalpy|miniconda|miniforge|mambaforge|anaconda|stackless|jython|micropython)[\d.-])/.test(version)) return undefined;
     if (/^(?:latest|lts|lts\/[a-z]+|stable|beta|nightly)$/.test(version)) return version;
     return /^[A-Za-z0-9][\w.+-]*$/.test(version) && /\d/.test(version) ? version : undefined;
 }
 
+export interface DetectedTools {
+    readonly tools: Map<string, string>;
+    /** Those that the project uses without naming a version that can be read. */
+    readonly assumed: Set<string>;
+}
+
 // Tools and versions for mise.toml
-export function detectMiseTools(files: Map<string, string>): Map<string, string> {
+export function detectMiseTools(files: Map<string, string>): DetectedTools {
     const tools = new Map<string, string>();
-    for (const hint of extractVersionHints(files)) {
+    for (const hint of versionHints(files)) {
         const tool = ASDF_NAMES.get(hint.tool) ?? hint.tool;
         const version = miseVersion(tool, hint.version);
         if (version && MISE_TOOLS.has(tool) && !tools.has(tool)) tools.set(tool, version);
     }
+    const assumed = new Set<string>();
     const names = new Set([...files.keys()].map(fileName));
     for (const {tool, version, files: shownBy} of DEFAULT_TOOLS) {
-        if (!tools.has(tool) && shownBy.some(name => names.has(name))) tools.set(tool, version);
+        if (tools.has(tool) || !shownBy.some(name => names.has(name))) continue;
+        tools.set(tool, version);
+        assumed.add(tool);
     }
-    return tools;
+    return {tools, assumed};
 }
 
-export function formatMiseConfig(tools: Map<string, string>): string {
-    return "[tools]\n" + [...tools].map(([tool, version]) => `${tool} = "${version}"\n`).join("");
+export function formatMiseConfig({tools, assumed}: DetectedTools): string {
+    return "[tools]\n" + [...tools].map(([tool, version]) => `${tool} = "${version}"`
+        + (assumed.has(tool) ? " # the project names no version; change it if this one does not fit" : "") + "\n").join("");
 }

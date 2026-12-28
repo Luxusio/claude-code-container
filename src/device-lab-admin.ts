@@ -68,13 +68,14 @@ import { isDeepStrictEqual } from "util";
 import {
     deviceBrokerCli,
     deviceBrokerCliAsync,
-    DEVICE_BROKER_HYPER_V_MAX_BOOT_TIMEOUT_MS,
     DEVICE_BROKER_HYPER_V_CLEANUP_RESERVE_MS,
     ensureHyperVHostNetworkForSetup,
     invokeHostDeviceBrokerOwnerRpc,
     type HostDeviceBrokerOwnerRpcResult,
 } from "@ccc/device-lab/device-lab-broker.js";
 
+import { snapshotInvocationLimits } from "@ccc/device-lab/device-lab/domain/lifecycle/hyper-v-snapshots.js";
+import { bootLimitMs } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
 import { readPhysicalLeaseStateFile } from "@ccc/device-lab/device-lab-ownership-state.js";
 import { DeviceLabProjectEnumerationError, enumerateDeviceProjectIds } from "@ccc/device-lab/device-lab-project-state.js";
 export { DeviceLabProjectEnumerationError } from "@ccc/device-lab/device-lab-project-state.js";
@@ -236,9 +237,9 @@ const REBOOT_OPTIONS = new Set(["force", "startIfStopped", "waitForBoot", "bootT
 function lifecycleUsage(action?: DeviceLifecycleAction): string {
     if (action === "create") return "Usage: ccc devices create <backend> <name-for-VM-or-device-id> [--name <name>] [provider options]";
     if (action === "start") return "Usage: ccc devices start <device-id> [--minimized|--no-minimized] [provider options]";
-    if (action === "stop") return "Usage: ccc devices stop <device-id>";
+    if (action === "stop") return "Usage: ccc devices stop <device-id> [--force]";
     if (action === "reboot") return "Usage: ccc devices reboot <device-id> [--force] [--start-if-stopped] [--wait-for-boot|--no-wait-for-boot] [--boot-timeout-ms <ms>]";
-    if (action === "delete") return "Usage: ccc devices delete <device-id>";
+    if (action === "delete") return "Usage: ccc devices delete <device-id> [--force]";
     if (action === "status") return "Usage: ccc devices status <device-id>";
     return "Usage: ccc devices <create|start|stop|reboot|delete|status> ...";
 }
@@ -320,14 +321,17 @@ function parseDeviceLifecycleArgs(args: string[], cwd: string, profile?: string)
         if (matches.length > 1) return { ok: false, message: `Device id is ambiguous across backends: ${deviceId}` };
         const match = matches[0];
         if (!match) return { ok: false, message: `Device not found for current owner: ${deviceId}` };
-        if ((action === "status" || action === "stop" || action === "delete") && args.length !== 2) {
+        const hyperV = match.backend.name === "windows-vm" || match.backend.name === "linux-vm";
+        const force = (action === "stop" || action === "delete") && args.length === 3 && args[2] === "--force";
+        if ((action === "status" || action === "stop" || action === "delete") && args.length !== 2 && !force) {
             return { ok: false, message: lifecycleUsage(action) };
         }
-        if (action === "delete" && match.device.status !== "stopped" && match.device.status !== "detached") {
+        if (force && !hyperV) return { ok: false, message: `Device ${action} --force is supported only for windows-vm and linux-vm: ${deviceId}` };
+        if (action === "delete" && !force && match.device.status !== "stopped" && match.device.status !== "detached") {
             return { ok: false, message: `Refusing to delete ${deviceId} while status is ${match.device.status || "unknown"}; run 'ccc devices stop ${deviceId}' first.` };
         }
         const options: { ok: true; params: Record<string, unknown> } | { ok: false; message: string } = action !== "start" && action !== "reboot"
-            ? { ok: true, params: {} }
+            ? { ok: true, params: force ? { force: true } : {} }
             : parseLifecycleOptions(args.slice(2));
         if (!options.ok) return options;
         if (action === "start") {
@@ -335,7 +339,7 @@ function parseDeviceLifecycleArgs(args: string[], cwd: string, profile?: string)
             if (!validated.ok) return validated;
         }
         if (action === "reboot") {
-            if (match.backend.name !== "windows-vm" && match.backend.name !== "linux-vm") {
+            if (!hyperV) {
                 return { ok: false, message: `Device reboot is supported only for windows-vm and linux-vm: ${deviceId}` };
             }
             const unsupported = Object.keys(options.params).filter((key) => !REBOOT_OPTIONS.has(key));
@@ -1340,12 +1344,13 @@ export async function devicesCliAsync(
             return 1;
         }
         const invoke = hooks.invokeOwnerRpc || invokeHostDeviceBrokerOwnerRpc;
+        const tool = `device_snapshot_${parsed.action}` as const;
         const result = await invoke("broker.device.tool.invoke", {
-            tool: `device_snapshot_${parsed.action}`,
+            tool,
             backend: parsed.backend,
             deviceId: parsed.deviceId,
             ...parsed.params,
-        }, { ...deviceBrokerSharing(), cwd, profile, trustedCliPaths: [join(packageRoot(), "dist", "index.js")], rpcTimeoutMs: 150000 });
+        }, { ...deviceBrokerSharing(), cwd, profile, trustedCliPaths: [join(packageRoot(), "dist", "index.js")], rpcTimeoutMs: snapshotInvocationLimits(tool).rpcTimeoutMilliseconds });
         if (!result.ok) {
             console.error(formatSnapshotError(parsed.action, result));
             return 1;
@@ -1361,12 +1366,8 @@ export async function devicesCliAsync(
             return 1;
         }
         const invoke = hooks.invokeOwnerRpc || invokeHostDeviceBrokerOwnerRpc;
-        const hyperVBootTimeoutMs = (parsed.backend === "windows-vm" || parsed.backend === "linux-vm")
-            && (parsed.action === "start" || parsed.action === "reboot")
-            && parsed.params.waitForBoot !== false
-            ? Number.isFinite(parsed.params.bootTimeoutMs)
-                ? Math.min(DEVICE_BROKER_HYPER_V_MAX_BOOT_TIMEOUT_MS, Math.max(1000, Number(parsed.params.bootTimeoutMs)))
-                : 5 * 60 * 1000
+        const bootTimeoutMs = (parsed.action === "start" || parsed.action === "reboot") && parsed.params.waitForBoot !== false
+            ? bootLimitMs(parsed.backend, parsed.params.bootTimeoutMs)
             : 0;
         const result = await invoke("broker.command.invoke", {
             backend: parsed.backend,
@@ -1390,12 +1391,15 @@ export async function devicesCliAsync(
                         // could time out mid-containment and lose the reply carrying
                         // scrubContainmentFailed. The MCP client already includes it; the host CLI
                         // did not, and windows-vm taking the reserve is what made that gap bite.
-                        ? (10 * 60 * 1000) + 120000 + hyperVBootTimeoutMs
-                            + (hyperVBootTimeoutMs > 0 ? DEVICE_BROKER_HYPER_V_CLEANUP_RESERVE_MS : 0) + 15000
-                    : 300000,
+                        ? (10 * 60 * 1000) + 120000 + bootTimeoutMs
+                            + (bootTimeoutMs > 0 ? DEVICE_BROKER_HYPER_V_CLEANUP_RESERVE_MS : 0) + 15000
+                    : 300000 + bootTimeoutMs,
         });
         if (!result.ok) {
             console.error(formatLifecycleError(parsed.action, result));
+            if (parsed.action === "stop" && parsed.params.force !== true && (parsed.backend === "windows-vm" || parsed.backend === "linux-vm")) {
+                console.error(`If the guest does not shut down, 'ccc devices stop ${parsed.deviceId} --force' turns the VM off; what the guest has not saved is lost.`);
+            }
             return 1;
         }
         const returnedDevice = brokerRpcDevice(result);

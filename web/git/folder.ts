@@ -2,6 +2,7 @@ import type { Outcome, References, RepositorySummary, Request, Status } from "..
 import { RequestError, type App, type Change, type Scope, type Send } from "../app/contract";
 import { createIntent, mayBeDone } from "../app/change";
 import type { Choices } from "./choices";
+import { isPartial } from "./facts";
 import type { Git } from "./git";
 import { requests } from "./words";
 
@@ -220,7 +221,7 @@ export class Folder {
         const before = this.status, listed = this.repositories.find(r => r.checkout === this.checkout);
         this.status = next;
         if (listed) Object.assign(listed,{problem:undefined,branch:next.branch,detached:next.detached,head:next.head,changes:this.changes,
-            truncated:next.truncated,operation:next.operation?.kind});
+            truncated:isPartial(next),operation:next.operation?.kind});
         return this.host.status(before,this.own.has(this.checkout));
     }
     /** Changed files by what happened to them, each file once. */

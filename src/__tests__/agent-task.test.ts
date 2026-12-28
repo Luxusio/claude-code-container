@@ -245,9 +245,9 @@ it("adds the report to the commands of a task only, without a question to the us
     const url = "http://127.0.0.1:1", prompt = {text:"x",mode:"terminal" as const};
     const claude = (reports?: boolean) => { const args = nativeArguments("claude",url,undefined,{...prompt,reports}); return JSON.parse(args[args.indexOf("--settings") + 1]) as {hooks: {Stop: unknown[]}; permissions?: unknown}; };
     const list = ["task_list","task_add","task_update","automation_guide","automation_show","automation_try","automation_save",
-        "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add","file_show","folder_request","read_agent_inbox","report_agent_message","notify_operator"].map(t => "mcp__ccc_agent__" + t);
+        "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add","file_show","folder_request","read_agent_inbox","report_agent_message","notify_operator","ask_user"].map(t => "mcp__ccc_agent__" + t);
     expect([claude().hooks.Stop.length,claude().permissions]).toEqual([1,{allow:list}]);
-    expect([claude(true).hooks.Stop.length,claude(true).permissions]).toEqual([2,{allow:[...list,"mcp__ccc_agent__finish_task","mcp__ccc_agent__ask_user","mcp__ccc_agent__task_input"]}]);
+    expect([claude(true).hooks.Stop.length,claude(true).permissions]).toEqual([2,{allow:[...list,"mcp__ccc_agent__finish_task","mcp__ccc_agent__task_input"]}]);
     const codex = (reports?: boolean) => nativeArguments("codex",url,undefined,{...prompt,reports}).join("\n");
     expect(codex()).not.toContain("finish_task");
     expect(codex(true)).toContain('mcp_servers.ccc_agent.tools.finish_task.approval_mode="approve"');
@@ -265,6 +265,7 @@ it("puts only plain words behind a command of Claude, because skills can run the
         expect(message(risky)).toEqual({message:expect.stringMatching(/^\/ops:cause Read the input [\w ]+ first\.$/),kept:risky});
     expect(message("a\n`b`","codex")).toEqual({message:assigned("$ops:cause a\n`b`")});
     expect(called("claude",{command:"review"},"x").message).toBe("/review x");
+    expect([message(" "),called("codex",skill,"")]).toEqual([{message:"/ops:cause"},{message:assigned("$ops:cause")}]);
 });
 
 local("hands the input of a skill over with a tool, keeps it until the report, and asks for the result when the agent stops", async () => {
@@ -305,4 +306,25 @@ local("offers automations only where the user speaks, and knows whose words bega
     writeFileSync(join(home,"go"),"");
     await vi.waitFor(() => expect(s.registry.askedByUser(given.session)).toBe(true));
     await s.service.wait(project,own.session);
+});
+
+local("keeps the answer of a job that was cancelled just as it ended", async () => {
+    const owner = ownerClient({launcher}), client = randomUUID(), jobs = delegatedJobs(owner,project,client,undefined,20);
+    servers.push({stop:() => owner.close()});
+    const run = (id: string, script: string) => {
+        const finish = vi.fn();
+        jobs.launch(id,"claude",finish,async () => ({label:"Job",size:{cols:80,rows:24},
+            command:{file:process.execPath,args:["-e",script],cwd:home,env:{PATH:process.env.PATH!,HOME:home},mode:"pipe"},
+            refs:{checkouts:[client],cwdRef:client,environment:"local",profile:"default",runtime:"claude"}}));
+        return finish;
+    };
+    const done = randomUUID(), again = vi.fn(), answer = run(done,`console.log(JSON.stringify({type:"result",result:"ok"}))`);
+    await vi.waitFor(() => expect(answer.mock.calls).toEqual([[true,"ok"]]),{timeout:5000});
+    // The next server resumes it and hears the request before the end.
+    jobs.resume(done,"claude",again)();
+    await vi.waitFor(() => expect(again).toHaveBeenCalledWith(true,"ok"),{timeout:10000});
+    const running = randomUUID(), first = run(running,"setInterval(()=>{},1000)"), stopped = vi.fn();
+    await vi.waitFor(async () => expect(await owner.call("settled",{project,id:running,wait:0})).toMatchObject({state:"running"}),{timeout:10000});
+    jobs.resume(running,"claude",stopped)();
+    for (const finish of [first,stopped]) await vi.waitFor(() => expect(finish).toHaveBeenCalledWith(false,expect.any(String)),{timeout:10000});
 });

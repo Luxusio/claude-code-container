@@ -12,7 +12,7 @@ beforeEach(() => { box = gitSandbox(); f = box.feature(); });
 afterEach(() => box.close());
 
 const save = (name: string, content: string, message = name) => { box.put(name,content); box.git("add","-A"); box.git("commit","-qm",message); return box.git("rev-parse","HEAD"); };
-const hook = (name: string, body: string) => { const file = join(box.root,".git/hooks",name); mkdirSync(join(box.root,".git/hooks"),{recursive:true}); writeFileSync(file,"#!/bin/sh\n" + body); chmodSync(file,0o755); };
+const hook = (name: string, body: string) => box.hook(name,body);
 const commit = (message: string) => ({kind:"commit" as const,message});
 const conflicting = () => {
     save("f","base\n"); box.git("switch","-qc","side"); const side = save("f","side\n"); save("s","1\n");

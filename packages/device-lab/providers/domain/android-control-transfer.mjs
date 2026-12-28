@@ -15,6 +15,7 @@
  * @property {unknown} [localPath]
  * @property {unknown} [remotePath]
  * @property {unknown} [orientation]
+ * @property {unknown} [helperTimeoutMs]
  */
 /** @typedef {{ x: unknown; y: unknown }} Point */
 /** @typedef {{ x1: unknown; y1: unknown; x2: unknown; y2: unknown; durationMs: unknown }} Swipe */

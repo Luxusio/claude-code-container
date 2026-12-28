@@ -1,0 +1,41 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { containerEngineFailureHint } from "../container-runtime.js";
+import { formatContainerStartupError } from "../container-restart-guidance.js";
+import { ContainerEngineUnavailableError } from "../runtime/domain/container-runtime.js";
+
+const down = {status:1,stderr:"error during connect: this error may indicate that the docker daemon is not running"}, fine = {status:0,stderr:""};
+let readFromEngine: typeof import("../runtime/adapters/engine-wait.js").readFromEngine;
+const told = vi.spyOn(console,"error").mockImplementation(() => undefined), sleep = vi.fn();
+beforeEach(async () => { vi.resetModules(); ({readFromEngine} = await import("../runtime/adapters/engine-wait.js")); });
+afterEach(() => { vi.clearAllMocks(); });
+
+it("goes on when the engine answers again, and says once that it waits", () => {
+    const read = vi.fn().mockReturnValueOnce(down).mockReturnValueOnce(down).mockReturnValue(fine);
+    expect(readFromEngine(read,sleep)).toBe(fine);
+    expect([read.mock.calls.length,sleep.mock.calls.length,told.mock.calls.length]).toEqual([3,2,1]);
+});
+
+it("gives up after ten seconds in all, also when it is asked again", () => {
+    const read = vi.fn(() => down);
+    expect(readFromEngine(read,sleep)).toBe(down);
+    expect(sleep.mock.calls.reduce((all,[ms]) => all + (ms as number),0)).toBe(10_000);
+    sleep.mockClear();
+    expect(readFromEngine(read,sleep)).toBe(down);
+    expect(sleep).not.toHaveBeenCalled();
+});
+
+it("does not repeat what the engine answered", () => {
+    const missing = {status:1,stderr:"Error: No such container: x"}, read = vi.fn(() => missing);
+    expect(readFromEngine(read,sleep)).toBe(missing);
+    expect(read).toHaveBeenCalledOnce();
+});
+
+it("tells the user in plain words what to do, without a stack, also inside of another error", () => {
+    const reason = containerEngineFailureHint(down.stderr)!, wrapped = new Error("Container setup failed: " + reason,{cause:new ContainerEngineUnavailableError(reason)});
+    const text = formatContainerStartupError(wrapped);
+    expect(text).toBe("[ccc] " + reason);
+    expect(text).toMatch(/run the same command again/);
+    expect(formatContainerStartupError(wrapped,true)).toBe(wrapped);
+    const other = new Error("x",{cause:new Error("y")});
+    expect(formatContainerStartupError(other)).toBe(other);
+});

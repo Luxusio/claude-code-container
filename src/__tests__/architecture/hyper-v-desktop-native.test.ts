@@ -205,7 +205,7 @@ describe("Hyper-V owned transfer stage lifetime", () => {
     it("uses deviceId alone and passes exact repaired VM and private incarnation authority to native download", async () => {
         const f = fixture();
         expect(await f.invoke()).toMatchObject({ kind: "success" });
-        expect(f.ports.direct).toHaveBeenCalledWith("powershell", 30000, {
+        expect(f.ports.direct).toHaveBeenCalledWith("powershell", 300000, {
             selector: { kind: "id", id: "12345678-1234-1234-1234-123456789abc" }, expectedName: "owned-vm", expectedNotes: "owned-notes", credentialPath: "/owned/private/guest",
         }, { action: "download", localPath: "/owned/private/stage", remotePath: "/guest", maxBytes: 16 * 1024 * 1024 }, undefined);
     });
@@ -221,6 +221,6 @@ describe("Hyper-V owned transfer stage lifetime", () => {
         f.execution.mockResolvedValueOnce({ kind: "completed", action: "download", receipt: f.receipt, artifact: Buffer.alloc(9) });
         expect(await f.invoke("device_download", { maxFileBytes: 8 })).toMatchObject({ kind: "failure", category: "too-large" });
         expect(f.ports.writeDestination).not.toHaveBeenCalled();
-        expect(f.execution).toHaveBeenCalledExactlyOnceWith({ timeoutMs: 30000, outputLimit: 9 });
+        expect(f.execution).toHaveBeenCalledExactlyOnceWith({ timeoutMs: 300000, outputLimit: 9 });
     });
 });

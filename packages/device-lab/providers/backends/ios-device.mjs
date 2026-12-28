@@ -1,3 +1,4 @@
+import { TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { performIosControl } from "../adapters/ios-control-transfer.mjs";
 import { createIosPhysicalAttachment } from "../adapters/physical-attachment.mjs";
 import { createIosObservationAccess } from "../application/ios-observation-access.mjs";
@@ -286,7 +287,7 @@ function createAppManagement() {
         perform: (device, effect) => {
             const args = effect.kind === "install" ? ["devicectl", "device", "install", "app", "--device", device.udid, effect.path]
                 : ["devicectl", "device", "process", "launch", "--device", device.udid, effect.bundleId];
-            const command = effect.kind === "install" ? runWithTimeout(xcrun, args, 300000) : run(xcrun, args);
+            const command = effect.kind === "install" ? runWithTimeout(xcrun, args, TRANSFER_USUAL_MS) : run(xcrun, args);
             return { kind: command.status === 0 ? "succeeded" : "failed", command };
         },
         session: async id => {

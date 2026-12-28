@@ -1,13 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
 import { getRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "../../container-runtime.js";
 import { ATTACHED, FOLDERS_LABEL, hasFolders } from "../../container/adapters/attached-folders.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
+import { containerGitConfig, writtenGitConfig } from "../../container/domain/git-config.js";
 import { getContainerName, getCurrentImageId, inspectSessionContainerOwnership, isDockerRunning } from "../../docker.js";
 import { placeInContainer } from "../../folder-access.js";
 import { locksDir, normalizeProfile } from "../../home-layout.js";
@@ -140,18 +139,30 @@ export function observeContainer(root: string, profile: string, left = false): O
         kept};
 }
 
-const gitConfig = "/home/ccc/.gitconfig";
-/** Starting a container touches this file even without a change. Then it holds only the line of the image. */
+/** Undefined if there is no such ordinary file. Also works while the container is stopped. */
+function fileInside(id: string, path: string): Buffer | undefined {
+    const {error,status,stdout:archive} = runtimeSpawnSync(["cp",id + ":" + path,"-"],{timeout:10000,killSignal:"SIGKILL",maxBuffer:4 * 1024 * 1024}) as {error?: Error; status: number | null; stdout: Buffer};
+    if (error || status !== 0) return undefined;
+    // A tar archive: a header of 512 bytes with the size and the kind, then the content. Other entries can only describe the file.
+    for (let at = 0; at + 512 <= archive.length;) {
+        const size = Number.parseInt(archive.toString("latin1",at + 124,at + 136),8), kind = archive[at + 156];
+        if (!Number.isSafeInteger(size)) return undefined;
+        if (kind === 0 || kind === 48 /* "0" */) return archive.subarray(at + 512,at + 512 + size);
+        if (kind !== 120 && kind !== 103 /* "x" and "g" */) return undefined;
+        at += 512 + Math.ceil(size / 512) * 512;
+    }
+    return undefined;
+}
+/** Nothing in this file was set in the container. Starting one touches it even without a change. */
 function ownGitConfig(id: string) {
-    // A tar archive on stdout: a header of 512 bytes, then the file. Also works while the container is stopped.
-    const archive = runtimeSpawnSync(["cp",id + ":" + gitConfig,"-"],{timeout:10000,killSignal:"SIGKILL",maxBuffer:4 * 1024 * 1024});
-    return !archive.error && archive.status === 0 && /^\[safe\](\s+directory = \*)+\s*$/.test(archive.stdout.subarray(512).toString("utf8").replace(/\0+$/,""));
+    const now = fileInside(id,containerGitConfig);
+    if (!now) return false;
+    return /^\[safe\](\s+directory = \*)+\s*$/.test(now.toString("utf8")) || fileInside(id,writtenGitConfig)?.equals(now) === true;
 }
 export function containerFiles(id: string): Files | null {
     const details = inspect(id);
     const changes = containerChanges(runtimeSpawnSync,id);
     if (!details || changes === undefined) return null;
-    // CCC writes this file again only if the computer has one to copy. Otherwise settings made in the container are lost with it.
-    const copied = existsSync(join(homedir(),".gitconfig")) || ownGitConfig(id) ? [gitConfig] : [];
+    const copied = ownGitConfig(id) ? [containerGitConfig] : [];
     return changedFiles(changes,(details.Mounts ?? []).map(m => m.Destination),copied);
 }

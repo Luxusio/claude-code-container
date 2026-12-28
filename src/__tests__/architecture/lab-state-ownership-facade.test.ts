@@ -97,6 +97,7 @@ describe("Lab ownership actual public facade and retained native bindings", () =
     it("captures actual Podman extras and runner once while runtime changes during account probe", () => {
         preloadNativeRuntimeFixture(runtime, { runtime: "podman", flavor: "podman-rootless", rootless: true, remote: false });
         vi.stubEnv("CCC_PODMAN_CGROUPS", "disabled");
+        vi.stubEnv("CCC_SELINUX_RELABEL", "off");
         native.spawn.mockImplementation((_cli: string, args: string[]) => {
             if (args.includes("volume")) return success(volume + "\n");
             if (args.includes("ps") || args.includes("--mount")) return success();

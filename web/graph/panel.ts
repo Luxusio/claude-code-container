@@ -1,9 +1,10 @@
 import "./panel.css";
 import { helperWords } from "../../src/agent/domain/index.js";
-import { around, type EdgeKind, type Graph } from "../../src/dashboard/domain/index.js";
+import { around, type EdgeKind, type Graph, type Unread } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
+import { unreadLine } from "../app/unread";
 import { button, dot, empty, h, iconButton, input, row, select, setButton, setOptions, toggle, type Child } from "../ui";
 import { drawGraph, stateOf } from "./draw";
 import "../app/icons";
@@ -21,10 +22,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** That session, a chosen project, or "" for all. The first list decides whether the project the user comes from is there. */
     let chosen = own ? only(own) : first.project ?? "", asked = first.project;
     const aboutOwn = () => own !== undefined && chosen === only(own);
+    let unread: Unread[] = [];
     let graph: Graph = {sessions:[],checkouts:[],edges:[]};
     let projects: Map<string,string> | undefined, drawn: ReturnType<typeof drawGraph> | undefined;
     const kinds = new Set<EdgeKind>(["created","talks"]);
-    const canvas = h("div",{class:"graph-canvas"}), problem = h("div");
+    const canvas = h("div",{class:"graph-canvas"}), problem = h("div"), missing = unreadLine(app);
     const side = h("div",{class:"graph-side",hidden:true,ariaLabel:"선택한 항목",attrs:{role:"complementary"}});
     const search = input({type:"search",placeholder:"세션, 프로젝트, 폴더 찾기",label:"세션 관계에서 찾기",oninput:() => draw()});
     const project = select([everyProject],{label:"보여 줄 범위",onchange:turnTo});
@@ -43,7 +45,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const zooms = h("div",{class:"graph-zoom"},iconButton("minus","축소",() => scale(zoom / 1.25)),iconButton("plus","확대",() => scale(zoom * 1.25)),
         iconButton("fit","너비에 맞추기",fit));
     root.replaceChildren(h("div",{class:"graph"},
-        h("div",{class:"graph-bar"},project,search,h("div",{attrs:{role:"group","aria-label":"표시할 관계"}},...filters),ended,count,zooms),problem,
+        h("div",{class:"graph-bar"},project,search,h("div",{attrs:{role:"group","aria-label":"표시할 관계"}},...filters),ended,count,zooms),problem,missing.root,
         h("div",{class:"graph-body"},canvas,side)));
 
     function size({svg,drawing}: ReturnType<typeof drawGraph>) {
@@ -68,6 +70,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     /** Why the drawing is empty, with the way to change that. */
     function nothing(some: boolean) {
+        if (!some && unread.length) return empty("읽은 프로젝트에는 아직 세션이 없습니다.");
         if (!some) return empty("세션을 시작하면 세션끼리의 관계가 여기에 나타납니다.",{title:"아직 세션이 없습니다"});
         if (search.value.trim()) return empty("찾는 말에 맞는 세션이 없습니다.",{action:{label:"찾는 말 지우기",run() {
             search.value = "";
@@ -180,10 +183,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const session = own !== undefined && wanted === only(own) ? own : undefined;
             const from = session !== undefined || projects.some(p => p.id === wanted) ? wanted : "";
             // Sessions of different projects can talk to each other, so those of one session are looked for everywhere.
-            const graph = await app.request<Graph>("dashboardQuery",{query:"graph",...(from && session === undefined ? {project:from} : {})},signal);
-            return {projects,from,graph:session === undefined ? graph : around(graph,session)};
+            const graph = await app.request<Graph & {unread?: Unread[]}>("dashboardQuery",{query:"graph",...(from && session === undefined ? {project:from} : {})},signal);
+            return {projects,from,unread:graph.unread ?? [],graph:session === undefined ? graph : around(graph,session)};
         },
         draw(now) {
+            missing.show(unread = now?.unread ?? []);
             if (!now) {
                 // Another project is another drawing. It starts at its beginning.
                 drawn = undefined;

@@ -4,28 +4,28 @@ import { appendFile, lstat, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
+import { rowLimit } from "../domain/limits.js";
 import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
-import { digest, fileState } from "./files.js";
-import { maybe, read, text, type Place, type Trusted } from "./run.js";
-import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, trust, viewOf, type Setting } from "./settings.js";
+import { clear, digest, fileState, isOwnDirectory } from "./files.js";
+import { maybe, read, text, type Source, type Trusted } from "./run.js";
+import { commandsOf, hooksOf } from "./hooks.js";
+import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, submoduleNames, trust, viewOf, type Setting } from "./settings.js";
 
 export { digest, fileState } from "./files.js";
 
-export interface Repository extends Place { gitDir: string; commonDir: string; name: string; common: string;
-    /** Commands of the settings that the user has not allowed yet. */
-    refused: Setting[]; untrusted?: Status["untrusted"] }
+export interface Repository extends Source { name: string; common: string;
+    /** Hooks that the user has not allowed yet. */
+    refusedHooks: Setting[]; untrusted?: Status["untrusted"] }
 export interface Item extends Row { entry: Entry }
 export type Unseen = Omit<Item,"seen">;
 export interface Snapshot extends Omit<Status,"changes"> {
     changes: Item[];
     /** Every change, also those beyond the limit of the list. */
     all: Unseen[];
-    /** Changes of tracked files that cannot be named here. */
-    unlisted: number;
+    /** Those among `unlisted` that are new files. */
+    unlistedNew: number;
 }
-/** Per layer, so that many edited files never hide a staged one. */
-const rowLimit = 1000;
 
 const rowId = (layer: Layer, path: string) => digest(layer,path);
 
@@ -33,9 +33,19 @@ const rowId = (layer: Layer, path: string) => digest(layer,path);
 export const trusted = (repo: Repository): repo is Trusted<Repository> => !repo.untrusted;
 export function allow(repo: Repository, id: string) {
     if (repo.untrusted?.id !== id) throw new ServerError("changed","저장소 설정이 바뀌었습니다. 명령을 다시 확인하세요.");
-    trust(repo.commonDir,repo.refused);
+    trust(repo.commonDir,[...repo.refused,...repo.refusedHooks]);
 }
 
+/** Tools such as husky put the same few lines behind every name. */
+export function shownHooks(hooks: Setting[]) {
+    const beside = "hooks//", isBeside = ([key]: Setting) => key.startsWith(beside);
+    const list = (title: string, some: Setting[], from: number) => {
+        const same = new Map<string,string[]>();
+        for (const [key,value] of some) same.set(value,[...same.get(value) ?? [],clear(key.slice(from))]);
+        return [...same].map(([value,names]) => title + " " + names.join(", ") + ":\n" + value);
+    };
+    return [...list("훅",hooks.filter(hook => !isBeside(hook)),"hooks/".length),...list("훅이 쓰는 파일",hooks.filter(isBeside),beside.length)];
+}
 /** The nearest folder further up that has a repository, which then has this folder as well. */
 export async function repositoryAbove(folder: string): Promise<string | undefined> {
     for (let at = dirname(await realpath(folder)); ; at = dirname(at)) {
@@ -54,10 +64,12 @@ export async function openRepository(folder: string): Promise<Repository> {
     ]);
     const [directory,commonDir] = paths.out.toString("utf8").trimEnd().split("\n");
     if (!commonDir || !settings) throw new ServerError("not-readable","Git이 이 폴더를 사용할 수 없습니다. 폴더 소유자와 .git 항목을 확인하세요.");
-    const [gitDir,real] = await Promise.all([realpath(directory),realpath(commonDir)]), common = digest(real);
+    const [gitDir,real,submodules] = await Promise.all([realpath(directory),realpath(commonDir),submoduleNames(cwd)]), common = digest(real);
+    if (!isOwnDirectory(gitDir,real)) throw new ServerError("not-readable","이 저장소의 .git 폴더가 다른 저장소를 가리킵니다. 그 안의 commondir 파일을 지운 뒤 다시 여세요: " + join(gitDir,"commondir"));
     const refused = notAllowed(real,[...commandsIn(settings),...await submoduleCommands(cwd,gitDir)]);
-    return {cwd,gitDir,commonDir:real,name:basename(cwd),common,refused,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
-        ...(refused.length ? {untrusted:{id:commandsId(refused),commands:refused.map(([key,value]) => key + " = " + value)}} : {})};
+    const hooks = hooksOf(settings,cwd,real), refusedHooks = notAllowed(real,commandsOf(hooks)), asks = [...refused,...refusedHooks];
+    return {cwd,gitDir,commonDir:real,name:basename(cwd),common,settings,hooks,submodules,refused,refusedHooks,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
+        ...(asks.length ? {untrusted:{id:commandsId(asks),commands:[...refused.map(([key,value]) => key + " = " + value),...shownHooks(refusedHooks)]}} : {})};
 }
 
 const indexes = new Map<string,{state: string; hash: string}>();
@@ -229,10 +241,10 @@ export async function snapshot(repo: Repository): Promise<Snapshot> {
     const active = await operation(repo,status.branch);
     const refsHash = digest(refs.out,config,status.head,status.branch);
     return {repository:repo.name,common:repo.common,branch:status.branch,detached:status.detached,head:status.head,index,upstream:status.upstream,ahead:status.ahead,behind:status.behind,
-        changes,all,unlisted:status.unlisted,conflicts,truncated,operation:active,...(running ? {running} : {}),...(untrusted ? {untrusted} : {}),refs:refsHash,
+        changes,all,unlisted:status.unlisted,unlistedNew:status.unlistedNew,conflicts,truncated,operation:active,...(running ? {running} : {}),...(untrusted ? {untrusted} : {}),refs:refsHash,
         stamp:digest(refsHash,index,raw.out,JSON.stringify([active,running,untrusted]),...changes.map(c => c.seen))};
 }
-export const publicStatus = ({changes,all:_all,unlisted:_unlisted,...rest}: Snapshot): Status => ({...rest,changes:changes.map(({entry:_entry,...row}) => row)});
+export const publicStatus = ({changes,all:_all,unlistedNew:_unlistedNew,...rest}: Snapshot): Status => ({...rest,changes:changes.map(({entry:_entry,...row}) => row)});
 
 /** Commit ID of a name that Git itself listed or created. */
 export async function commitOf(repo: Repository, name: string) {

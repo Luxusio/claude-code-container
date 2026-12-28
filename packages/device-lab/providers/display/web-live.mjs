@@ -2,7 +2,7 @@
 // address, so person and agent see the same page and nothing is opened a second time.
 import { readdir, readFile, readlink } from "fs/promises";
 
-const ANSWER_MS = 15_000, DOUBLE_CLICK_MS = 500, DOUBLE_CLICK_DISTANCE = 4, WHEEL_STEP = 100;
+const ANSWER_MS = 15_000, OPEN_MS = 3000, DOUBLE_CLICK_MS = 500, DOUBLE_CLICK_DISTANCE = 4, WHEEL_STEP = 100;
 const BUTTON_BITS = { left: 1, right: 2, middle: 4 };
 const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 // Codes that a page reads as keyCode, for names of KeyboardEvent.key.
@@ -31,10 +31,11 @@ async function connect(address, onEvent, onClose) {
         waiting.clear();
         onClose();
     };
-    await new Promise((resolve, reject) => {
-        socket.addEventListener("open", resolve, { once: true });
-        socket.addEventListener("error", () => reject(new Error("web-browser-unavailable")), { once: true });
-    });
+    const opening = Promise.withResolvers();
+    socket.addEventListener("open", opening.resolve, { once: true });
+    socket.addEventListener("error", () => opening.reject(new Error("web-browser-unavailable")), { once: true });
+    const timer = setTimeout(() => { opening.reject(new Error("web-browser-silent")); socket.close(); }, OPEN_MS);
+    try { await opening.promise; } finally { clearTimeout(timer); }
     socket.addEventListener("close", close);
     socket.addEventListener("message", ({ data }) => {
         const message = JSON.parse(String(data));

@@ -74,6 +74,16 @@ export interface IdentityImageObservation {
     Config?: { User?: string; Labels?: Record<string, string> };
 }
 
+/** Which images of `images` were made for the same user but from another base, and are not from today: another CCC may be about to use a fresh one. */
+export function outdatedIdentityImages(images: readonly (IdentityImageObservation & { Created?: string })[], labels: Record<string, string>, now: number): { id: string; base: string }[] {
+    return images.flatMap(({ Id, Created, Config }) => {
+        const found = Config?.Labels ?? {}, base = found["ccc.identity.base"];
+        const same = Object.entries(labels).every(([key, value]) => key === "ccc.identity.base" || found[key] === value);
+        return same && /^sha256:[a-f0-9]{64}$/.test(base ?? "") && base !== labels["ccc.identity.base"]
+            && now - Date.parse(Created ?? "") > 24 * 3600_000 ? [{ id: Id, base }] : [];
+    });
+}
+
 export function matchesIdentityImage(image: IdentityImageObservation, labels: Record<string, string>): boolean {
     normalizeImageId(image.Id);
     if (image.Config?.User !== "ccc") return false;

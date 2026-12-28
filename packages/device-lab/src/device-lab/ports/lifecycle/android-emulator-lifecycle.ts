@@ -45,7 +45,7 @@ export interface BrokerAndroidEmulatorLifecyclePorts<Effect, Receipt> {
     readonly approvedAvdRoot: (recordedRoot: unknown) => string | null;
     readonly avdArtifacts: (ownerId: string, root: string) => { name: string }[] | PromiseLike<{ name: string }[]>;
     readonly removeAvdArtifacts: (name: string, ownerId: string, root: string, verifyInactive: () => boolean | PromiseLike<boolean>) => { removed: unknown } | PromiseLike<{ removed: unknown }>;
-    readonly claimDefinition: (ownerId: string, parsed: BrokerAndroidLifecycleRequest, device: Record<string, unknown>) => BrokerAndroidClaim;
+    readonly claimDefinition: (ownerId: string, parsed: BrokerAndroidLifecycleRequest, device: Record<string, unknown>) => BrokerAndroidClaim | PromiseLike<BrokerAndroidClaim>;
     readonly cleanupAuxiliary: (ownerId: string, parsed: BrokerAndroidLifecycleRequest, expectedDevice: unknown) => BrokerAndroidAuxiliaryCleanup | PromiseLike<BrokerAndroidAuxiliaryCleanup>;
     readonly transition: (ownerId: string, parsed: BrokerAndroidLifecycleRequest, expectedDevice: unknown, replace: (current: Record<string, unknown>) => unknown) => BrokerAndroidPublication;
     readonly stateErrorCode: (error: unknown) => string | null;

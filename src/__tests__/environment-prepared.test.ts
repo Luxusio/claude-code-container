@@ -1,13 +1,13 @@
 import { systemFolders } from "./helpers/programs.js";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Coordinator } from "../agent/adapters/server.js";
 import { bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "../container/adapters/container-mount-observations.js";
 import type { ContainerExecPorts, ContainerStartOptions } from "../container/ports/container-exec.js";
-import { _resetRuntimeCacheForTest, captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
-import { containerRunning, observeContainer } from "../environment/adapters/container.js";
+import { _resetRuntimeCacheForTest, _setRuntimeInfoForTest, captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
+import { containerFiles, containerRunning, observeContainer } from "../environment/adapters/container.js";
 import { projectToolsTrusted } from "../environment/adapters/mise.js";
 import { preparedContainerPorts } from "../environment/composition/prepared-container.js";
 import { preparedContainerVariable } from "../environment/domain/environment.js";
@@ -27,6 +27,8 @@ beforeEach(() => {
     vi.stubEnv("HOME",home);
     for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CCC_AGY_ACCOUNTS","CCC_DOCKER_SOCKET"]) vi.stubEnv(name,"");
     vi.spyOn(console,"error").mockImplementation(() => undefined);
+    // The computer may have no Docker.
+    _setRuntimeInfoForTest({runtime:"docker"});
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
@@ -46,6 +48,33 @@ function standin() {
     vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
     return {file,invocation:captureNativeRuntimeInvocation("docker")};
 }
+it.skipIf(process.platform === "win32")("names Git settings of the container among what is lost, also if this computer has some", () => {
+    const box = join(home,"box"), own = join(box,"home/ccc/.gitconfig"), written = join(box,"usr/local/lib/ccc/gitconfig");
+    const {file,invocation} = standin();
+    writeFileSync(file,`#!/bin/sh
+for word; do case $word in
+    diff) printf 'C /home/ccc/.gitconfig\\nA /tmp/x\\n'; exit;;
+    inspect) echo '[{"Id":"x","State":{"Running":false},"Config":{},"Mounts":[]}]'; exit;;
+    ${id}:*) path=\${word#*:}; exec tar -cf - -C "${box}\${path%/*}" "\${path##*/}";;
+esac; done
+`);
+    for (const path of [own,written]) mkdirSync(dirname(path),{recursive:true});
+    writeFileSync(join(home,".gitconfig"),"[user]\n\tname = Me\n");
+    const lost = () => runWithNativeRuntimeInvocation(invocation,() => containerFiles(id)!.total);
+    const settings = "[user]\n\tname = Me\n[safe]\n\tdirectory = *\n";
+    writeFileSync(own,"[safe]\n\tdirectory = *\n");
+    expect(lost()).toBe(1);
+    writeFileSync(own,settings);
+    expect(lost()).toBe(2);
+    writeFileSync(written,settings);
+    expect(lost()).toBe(1);
+    writeFileSync(own,settings + "[alias]\n\tst = status\n");
+    expect(lost()).toBe(2);
+    rmSync(own);
+    symlinkSync(written,own);
+    expect(lost()).toBe(2);
+});
+
 const intent = {runtime:"docker",target:"ccc-app",workdir:"/project/app",environment:[["A","1"],["MISE_TRUSTED_CONFIG_PATHS","/project/app"]],command:{kind:"command",arguments:["codex"]}} as never;
 
 it("lets an agent of the page join only the prepared container, without replacing it or installing its tools", async () => {

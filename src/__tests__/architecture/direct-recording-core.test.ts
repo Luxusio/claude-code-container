@@ -369,6 +369,20 @@ describe("direct recording generation and artifact outcomes", () => {
         expect(state.files.get(archive)).toBe("known archive bytes");
     });
 
+    it("gives a Sandbox recorder two minutes to pack a long recording before its stop counts as unanswered", async () => {
+        const { common } = repository({ active: true, runtimeId: "previous-runtime", sessionId: "owned-session", localPath: destination });
+        const allowed: number[] = [];
+        const ports: SandboxRecordingPorts = {
+            ...common, kind: "windows-sandbox",
+            helper: async (_device, _action, _request, timeoutMs) => { allowed.push(timeoutMs); return { error: "late" }; },
+            archivePath: () => null, copyArchive: unexpected,
+        };
+        const application = createDirectRecordingApplication(ports);
+        await application.request("device_record_video_stop", { deviceId: id });
+        await application.request("device_record_video_stop", { deviceId: id, helperTimeoutMs: 700 });
+        expect(allowed).toEqual([120000, 700]);
+    });
+
     it("reports missing-helper-record Sandbox status without throwing or clearing active metadata", async () => {
         const previous = { active: true, runtimeId: "previous-runtime", sessionId: "owned-session", localPath: destination };
         const { state, common } = repository(previous);

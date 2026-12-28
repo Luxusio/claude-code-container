@@ -1,4 +1,5 @@
 import { wdaLocalPort } from "@ccc/device-lab/device-lab/domain/broker-appium.js";
+import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { IOS_APPIUM_SESSION_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { performIosControl, createIosSimulatorNative } from "../adapters/ios-control-transfer.mjs";
@@ -70,8 +71,8 @@ function presentRecordingOutcome(outcome) {
 }
 
 
-const IOS_APPIUM_HTTP_TIMEOUT_MS = 5000;
-export const IOS_APPIUM_HTTP_MAX_TIMEOUT_MS = 300000;
+/** Whether a server or a session answers at all. */
+const IOS_APPIUM_STATUS_TIMEOUT_MS = 5000;
 export const IOS_APPIUM_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024;
 const IOS_APPIUM_ERROR_TEXT_LIMIT_BYTES = 32 * 1024;
 
@@ -169,13 +170,6 @@ function iosAppiumHttpError(status, text) {
     return new Error(`${prefix}${boundedIosAppiumErrorText(text, remaining)}`);
 }
 
-export function normalizeIosAppiumHttpTimeoutMs(timeoutMs) {
-    const requestedTimeoutMs = Number(timeoutMs);
-    return Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
-        ? Math.min(IOS_APPIUM_HTTP_MAX_TIMEOUT_MS, requestedTimeoutMs)
-        : IOS_APPIUM_HTTP_TIMEOUT_MS;
-}
-
 async function readBoundedIosAppiumResponse(response) {
     const declaredLength = response.headers.get("content-length");
     if (declaredLength !== null && /^\d+$/.test(declaredLength) && BigInt(declaredLength) > BigInt(IOS_APPIUM_RESPONSE_LIMIT_BYTES)) {
@@ -205,8 +199,8 @@ async function readBoundedIosAppiumResponse(response) {
 }
 
 export async function fetchIosAppiumJson(url, options = {}) {
-    const { timeoutMs = IOS_APPIUM_HTTP_TIMEOUT_MS, ...requestOptions } = options;
-    const boundedTimeoutMs = normalizeIosAppiumHttpTimeoutMs(timeoutMs);
+    const { timeoutMs, ...requestOptions } = options;
+    const boundedTimeoutMs = operationLimitMs(timeoutMs);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), boundedTimeoutMs);
     try {
@@ -250,7 +244,8 @@ export async function performIosAppiumEffect(effect) {
         platformName: "iOS", "appium:automationName": "XCUITest", "appium:deviceName": effect.deviceName,
         "appium:udid": effect.target, "appium:wdaLocalPort": wdaLocalPort(effect.serverUrl) ?? undefined, ...(effect.physical ? { "appium:realDevice": true } : {}),
     } } }), timeoutMs: IOS_APPIUM_SESSION_TIMEOUT_MS } : effect.kind === "active-app" ? { method: "POST", body: JSON.stringify({ script: "mobile: activeAppInfo", args: [] }), timeoutMs: effect.timeoutMs }
-        : { method: effect.kind === "delete-session" ? "DELETE" : "GET", ...("timeoutMs" in effect ? { timeoutMs: effect.timeoutMs } : {}) };
+        : { method: effect.kind === "delete-session" ? "DELETE" : "GET", timeoutMs: "timeoutMs" in effect && effect.timeoutMs !== undefined ? effect.timeoutMs
+            : effect.kind === "server-status" || effect.kind === "session-status" ? IOS_APPIUM_STATUS_TIMEOUT_MS : undefined };
     const response = await fetchIosAppiumJson(url, options);
     const value = response?.value ?? response;
     const result = effect.kind === "create-session" ? { sessionId: typeof value?.sessionId === "string" && value.sessionId ? value.sessionId : typeof response?.sessionId === "string" && response.sessionId ? response.sessionId : null }
@@ -689,7 +684,7 @@ function createAppManagement() {
                 : effect.kind === "uninstall" ? ["simctl", "uninstall", target, effect.bundleId]
                 : effect.kind === "permission" ? ["simctl", "privacy", target, effect.action, effect.service, effect.bundleId]
                 : ["simctl", "openurl", target, effect.url];
-            const command = effect.kind === "install" ? runWithTimeout(xcrun, args, 300000) : run(xcrun, args);
+            const command = effect.kind === "install" ? runWithTimeout(xcrun, args, TRANSFER_USUAL_MS) : run(xcrun, args);
             return { kind: command.status === 0 ? "succeeded" : "failed", command };
         },
         resolveAppContainer: (target, bundleId, type) => {

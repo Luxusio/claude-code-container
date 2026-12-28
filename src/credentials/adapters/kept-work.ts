@@ -73,7 +73,7 @@ export function reportKept(lines: string[], whose: string, spawnSync: BoundNativ
 
 /** Folders that can hold the only copy of what a session wrote. A mounted folder is never among the changes of a container,
  *  so `ccc-kept` below a profile folder is listed only if the container does not have the one of this computer. */
-const own = /^[AC] (\/home\/ccc\/(?:\.ccc-session-[^/\n]+|\.ccc-mac-[^/\n]+|(?:\.(?:claude|codex|gemini|gemini\/antigravity-cli)\/)?ccc-kept))$/gm;
+const own = /^[AC] (\/home\/ccc\/(?:\.ccc-session-[^/\n]+|\.ccc-mac-[^/\n]+|\.ccc-hidden-[^/\n]+|(?:\.(?:claude|codex|gemini|gemini\/antigravity-cli)\/)?ccc-kept))$/gm;
 
 /** Moves the work of sessions out of a stopped container that is about to be removed. Nothing but its own files tells whether
  *  it has any. Throws if some would be lost, unless the user asked to remove the container in any case. */
@@ -105,8 +105,12 @@ export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, r
         catch { /* It is not there, or somebody put something in it. */ }
     }
     if (paths?.length === 0) return;
-    const found = paths ? `The container still has work of earlier sessions in ${paths.slice(0, 3).join(", ")}. `
+    const hidden = paths?.filter(path => path.includes("/.ccc-hidden-")) ?? [];
+    // They can hold logins, so only the user decides about them. `reportLeftOut` named them.
+    const onlyHidden = paths !== undefined && hidden.length === paths.length;
+    const found = onlyHidden ? `Hidden files of earlier sessions are only in the container, in ${hidden.slice(0, 3).join(", ")}. `
+        : paths ? `The container still has work of earlier sessions in ${paths.slice(0, 3).join(", ")}. `
         : "CCC could not check whether the container still has work of earlier sessions. ";
     if (!force) throw new Error(found + "It was not removed. Copy what you need out of it, then " + removal(spawnSync, container, runtime));
-    console.error(`[ccc] ${found}${paths ? "This work is" : "If it has any, this work is"} removed with the container.`);
+    console.error(`[ccc] ${found}${onlyHidden ? "They are" : paths ? "This work is" : "If it has any, this work is"} removed with the container.`);
 }

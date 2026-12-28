@@ -66,7 +66,7 @@ describe("Mac desktop native failures through public presentation and readiness"
         const raw = await handleMacosTool("device_cursor_position", { deviceId: device.id, helperTimeoutMs: 700 });
         expect(native).toHaveBeenCalledTimes(1);
         expect(native.mock.calls[0].slice(0, 3)).toEqual(["/PRIVATE-NATIVE/ssh", [
-            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "PRIVATE-USER@PRIVATE-HOST", "'/tmp/PRIVATE-HELPER.sh' cursor_position",
+            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", "PRIVATE-USER@PRIVATE-HOST", "'/tmp/PRIVATE-HELPER.sh' cursor_position",
         ], 700]);
         expect(raw).toMatchObject({ isError: true, content: [{ type: "text", text: "Error: original SSH refusal" }] });
         expect(raw?.structuredContent).toEqual({ ok: false, error: "provider-command-failed", execution });

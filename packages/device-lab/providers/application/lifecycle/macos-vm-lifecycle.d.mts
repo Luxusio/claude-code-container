@@ -18,14 +18,14 @@ export interface MacosVmLifecycle<Result> {
     transitionCurrent(deviceId: string | undefined, lifecycle: MacosVmLifecycleClaim, updater: (current: MacosVmDevice) => MacosVmDevice): MacosVmTransition | {matched: false; found: boolean};
     rollbackStarted(deviceId: string | undefined, lifecycle: MacosVmLifecycleClaim, plan: MacosVmProviderPlan): MacosVmRollback;
     rollbackCreated(deviceId: string | undefined, plan: MacosVmProviderPlan, instance: string): MacosVmRollback;
-    clone(plan: MacosVmProviderPlan, source: string | null | undefined, target: string): {result: MacosVmCommandResult; cleanup: MacosVmCommandResult | null};
+    clone(plan: MacosVmProviderPlan, source: string | null | undefined, target: string, size?: MacosVmSize): {result: MacosVmCommandResult; cleanup: MacosVmCommandResult | null};
     cloneFailureEvidence(command: MacosVmCommandResult, cleanup: MacosVmCommandResult | null, target: string): MacosCloneFailureEvidence;
     cloneFailure(result: MacosVmCommandResult, cleanup: MacosVmCommandResult | null, target: string): Result;
 }
 export interface MacosVmNativeLifecycle extends Omit<MacosVmLifecycle<MacosVmLifecycleOutcome>,'clone'|'cloneFailure'|'cloneFailureEvidence'|'rollbackCreated'|'rollbackStarted'> {
     rollbackStarted(deviceId:string|undefined,lifecycle:MacosVmLifecycleClaim,plan:MacosVmNativePlan):MacosVmRollback;
     rollbackCreated(deviceId:string|undefined,plan:MacosVmNativePlan,instance:string):MacosVmRollback;
-    clone(plan:MacosVmNativePlan,source:string|null|undefined,target:string):{result:MacosVmNativeObservation;cleanup:MacosVmNativeObservation|null};
+    clone(plan:MacosVmNativePlan,source:string|null|undefined,target:string,size?:MacosVmSize):{result:MacosVmNativeObservation;cleanup:MacosVmNativeObservation|null};
     cloneFailure(result:MacosVmNativeObservation,cleanup:MacosVmNativeObservation|null,target:string):MacosVmLifecycleOutcome;
     cloneFailureEvidence(command:MacosVmNativeObservation,cleanup:MacosVmNativeObservation|null,target:string):MacosNativeCloneFailureEvidence;
 }

@@ -1,4 +1,4 @@
-import { finish, maximumOpen, needsAnswer, normalized, prune, type Answer, type Incoming, type Notice, type NoticeState } from "../domain/index.js";
+import { finish, maximumOpen, maximumAnswer, needsAnswer, normalized, prune, type Answer, type Incoming, type Notice, type NoticeState } from "../domain/index.js";
 
 export interface InboxPorts {
     store: {read(): Notice[]; update<T>(change: (notices: Notice[]) => T): T};
@@ -17,6 +17,8 @@ export type Handle = (answer: Answer, confirm: () => void) => Promise<void> | vo
 /** After a crash in the middle of `handle`: what really happened. Undefined means nobody can tell. */
 export type Reconcile = (answer: Answer) => Promise<"done" | "not-done" | undefined> | "done" | "not-done" | undefined;
 
+/** With these a receiver says that the same answer would never be taken. */
+const refusals = new Set(["gone","invalid","conflict","no-channel","unknown-session"]);
 const firstRetry = 5000, longestRetry = 300000;
 
 export function createInbox(ports: InboxPorts) {
@@ -72,7 +74,7 @@ export function createInbox(ports: InboxPorts) {
                 // Only storing it failed. Handing it over again would be a second answer.
                 if (handled && !confirmed) taken.add(id);
                 if (confirmed || handled) throw error;
-                if (code === "gone") settle(id,"undelivered");
+                if (code !== undefined && refusals.has(code)) settle(id,"undelivered");
                 else if (code === "unconfirmed") move(id,"delivering","unconfirmed");
                 else { move(id,"delivering","answered"); throw error; }
             }
@@ -139,6 +141,9 @@ export function createInbox(ports: InboxPorts) {
             if (!needsAnswer(before)) throw refuse("invalid","답변할 수 없는 알림입니다.");
             if (choice !== undefined && !before.choices?.some(c => c.id === choice) || text && !before.reply || choice === undefined && !text)
                 throw refuse("invalid","제시된 항목을 고르거나 답변을 입력하세요.");
+            // Both go out as one text.
+            const surplus = choice !== undefined && text ? choice.length + 1 + text.length - maximumAnswer : 0;
+            if (surplus > 0) throw refuse("invalid","고른 항목과 함께 보내기에는 글이 " + surplus.toLocaleString("ko") + "자 깁니다. 줄여서 다시 보내세요.");
             const saved = change(id,n => {
                 if (n.state !== "open" || n.revision !== request.revision) return false;
                 n.state = "answered";

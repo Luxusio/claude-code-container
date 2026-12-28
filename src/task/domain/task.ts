@@ -115,11 +115,13 @@ export function change(task: Task, wanted: Change, when: When) {
     const state = wanted.state ?? (by.kind === "agent" && wanted.finished?.length && before !== "done" ? "doing" : before);
     if (by.kind === "agent" && before === "done" && state === "done") throw new TaskError("invalid","This task is done. Set `state` to doing to go on with it, or add another one.");
     if (state !== "done" && (result || evidence?.length)) throw new TaskError("invalid","`result` and `evidence` belong to `state` done.");
-    if (state === "blocked" && !reason) throw new TaskError("invalid","Say in `reason` what the user has to do or decide.");
+    // One that is blocked already keeps its reason while something else of it changes.
+    const isBlocked = state === "blocked" && (before !== "blocked" || wanted.state === "blocked" || reason !== undefined);
+    if (isBlocked && !reason) throw new TaskError("invalid","Say in `reason` what the user has to do or decide.");
     let edited = setSteps(task,wanted,when);
     if (title !== undefined && title !== task.title) { task.title = title; edited = true; }
     if (edited) note(task,when,"edited");
-    if (state !== before || state === "blocked") {
+    if (state !== before || isBlocked) {
         for (const key of ["reason","result","evidence","asked"] as const) delete task[key];
         if (state === "done") finish(task,wanted,when);
         else {
