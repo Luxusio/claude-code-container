@@ -412,7 +412,7 @@ describe("authenticated macOS broker lifecycle", () => {
         expect(JSON.stringify(failed.body)).not.toContain("macos-recovery-private-secret");
         const beforeRepeated = runner.mock.calls.length;
         expect((await invoke(base, "device_start", { waitForBoot: false })).status).toBe(409);
-        expect(runner).toHaveBeenCalledTimes(beforeRepeated);
+        expect(runner.mock.calls.slice(beforeRepeated).map(([command]) => command.args?.[0])).toEqual(["list"]);
         expect(devices()).toEqual([pending]);
         const stopped = await cleanup(base);
         expect(stopped).toMatchObject({ status: 200, body: { ok: confirmed, result: { failed: confirmed ? 0 : 1 } } });

@@ -15,10 +15,10 @@ const nativePlan={available:true,missing:[],selectedProvider:"tart",providerInst
 const observation={ok:true,timedOut:false,detail:"",evidence:{status:0,stdout:"",stderr:""}};
 const ports:MacosVmLifecyclePorts<typeof child>={
     read:()=>[device],find:()=>device,claim:()=>({ok:true}),transition:()=>({matched:false,found:true}),
-    owner:()=>"owner",deviceId:()=>"unit",timestamp:()=>"now",now:()=>1,monotonicNow:()=>17.25,runtimeId:()=>"claim",claimTtlMs:()=>1000,parseLifecycleClaimedAt:value=>Date.parse(value),
+    owner:()=>"owner",deviceId:()=>"unit",timestamp:()=>"now",monotonicNow:()=>17.25,runtimeId:()=>"claim",
     validateSshKey:()=>({ok:true,path:null}),helperMetadata:()=>({}),
     providerPlan:()=>nativePlan,tartPlan:()=>({plan:nativePlan}),
-    cloneInstance:()=>observation,deleteInstance:()=>observation,stopInstance:()=>observation,
+    instanceState:()=>"unknown",cloneInstance:()=>observation,deleteInstance:()=>observation,stopInstance:()=>observation,
     launchProvider:()=>({child,startCommand:plan.startCommand}),waitProviderStart:async()=>null,waitBoot:async()=>({ready:false,skipped:true}),
     waitGuestHelper:async()=>({ok:true}),provisionHelper:()=>({ok:true}),signalRecording:()=>({signaled:false}),waitRecordingExit:async()=>true,
     interruptGuestRecording:()=>undefined,
@@ -41,14 +41,14 @@ void synchronousCreate;void synchronousImage;void positiveAsyncContract;
 function relativeStartBudgetContracts() {
     const budget: MacosVmStartBudget = { remainingMs: () => 123.75 };
     const remaining: number = budget.remainingMs();
-    const wall: number = ports.now(), elapsed: number = ports.monotonicNow();
+    const elapsed: number = ports.monotonicNow();
     const launched = ports.launchProvider(nativePlan, device, budget);
     if (launched) {
         const providerChild: typeof child = launched.child;
         const settled: Promise<MacosVmLifecycleOutcome | null> = ports.waitProviderStart(providerChild, budget);
         void settled;
     }
-    const boot = ports.waitBoot(nativePlan, Number.NaN, budget);
+    const boot = ports.waitBoot(nativePlan, Number.NaN, budget, launched?.child ?? null);
     const helper = ports.waitGuestHelper(device, budget);
     const provision = ports.provisionHelper(device, budget);
     const { monotonicNow, ...withoutElapsed } = ports;
@@ -74,7 +74,7 @@ function relativeStartBudgetContracts() {
     ports.provisionHelper(device);
     // @ts-expect-error Provisioning cannot replace the relative carrier with a Unix deadline.
     ports.provisionHelper(device, Date.now() + 1000);
-    void [remaining, wall, elapsed, boot, helper, provision, monotonicNow, deferredClock, textBudget, deferredBudget, uncheckedChild];
+    void [remaining, elapsed, boot, helper, provision, monotonicNow, deferredClock, textBudget, deferredBudget, uncheckedChild];
 }
 void relativeStartBudgetContracts;
 function negativeContracts(){
@@ -84,14 +84,6 @@ function negativeContracts(){
     // @ts-expect-error admitted creation identity is synchronous
     const deferredIdentity:typeof ports={...ports,deviceId:async()=>"macos-id"};
     void deferredIdentity;
-    const {parseLifecycleClaimedAt,...missingParse}=ports;void parseLifecycleClaimedAt;
-    // @ts-expect-error original claimed-at parsing requires its explicit native leaf
-    createMacosVmLifecycleApplication(missingParse);
-    // @ts-expect-error claimed-at parsing returns its native number synchronously
-    const asyncParse:typeof ports={...ports,parseLifecycleClaimedAt:async()=>1};
-    // @ts-expect-error claimed-at parsing cannot replace the native number with text
-    const textParse:typeof ports={...ports,parseLifecycleClaimedAt:()=>"1"};
-    void asyncParse;void textParse;
     const {launchProvider,...missingSpawn}=ports;void launchProvider;
     // @ts-expect-error launch is required even for applications used only to create
     createMacosVmLifecycleApplication(missingSpawn);

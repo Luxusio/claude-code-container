@@ -7,7 +7,6 @@ import {
     encodeHyperVNetworkState,
     hyperVDeterministicMacAddress,
     hyperVNetworkIntentProvenance,
-    hyperVNetworkManagementProvenance,
 } from "@ccc/device-lab/device-lab/broker/hyper-v/network-state.js";
 
 const TOKEN = "0123456789abcdef01234567";
@@ -120,34 +119,6 @@ describe("Hyper-V network v1 state codec", () => {
                 { ...allocation, deviceId: "second", address: "172.29.0.12", macAddress: derivedMac },
             ],
         })).toThrow("hyper-v-network-allocation-conflict");
-    });
-
-    it("projects management booleans into identity-carrying closed unions", () => {
-        const state = decodeHyperVNetworkState(completeState());
-
-        expect(hyperVNetworkManagementProvenance(state)).toEqual({
-            switch: {
-                kind: "managed",
-                identity: { switchName: "CCC Device Lab", switchId: SWITCH_ID },
-            },
-            gateway: {
-                kind: "managed",
-                identity: {
-                    switchName: "CCC Device Lab",
-                    switchId: SWITCH_ID,
-                    prefix: "172.29.0.0/24",
-                    gateway: "172.29.0.1",
-                },
-            },
-            nat: {
-                kind: "managed",
-                identity: {
-                    natName: `CCCDeviceLab-${TOKEN}`,
-                    natInstanceId: NAT_INSTANCE_ID,
-                    prefix: "172.29.0.0/24",
-                },
-            },
-        });
     });
 });
 

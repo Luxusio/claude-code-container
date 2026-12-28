@@ -1,5 +1,6 @@
 import { h } from "../element";
 import { toolIcon } from "./icon";
+import { setTip } from "./tip";
 import "./choice.css";
 
 export interface ChoiceOption { value: string; label: string; /** The tool whose mark stands there. */ logo?: string }
@@ -17,7 +18,7 @@ export function choice(label: string, options: ChoiceOption[], {name,value}: {na
         dim(of: string, why: string) {
             const one = made.find(m => m.box.value === of);
             one?.root.classList.toggle("dim",!!why);
-            if (one) one.root.title = why;
+            if (one) setTip(one.root,why);
         },
         focus() { (made.find(m => m.box.checked) ?? made[0])?.box.focus(); },
     };

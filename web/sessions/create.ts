@@ -9,8 +9,8 @@ import { installs, lacking } from "../app/installs";
 import { runtimes } from "../app/labels";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
-import { button, checkbox, choice, details, field, form, h, icon, input, loading, select, setOptions } from "../ui";
-import { leaveDialog } from "../ui/molecules/held";
+import { button, checkbox, choice, details, field, form, h, icon, input, loading, select, setOptions, alterOption, type Select } from "../ui";
+import { leaveDialog } from "../ui/organisms/held";
 import { createContainer, said } from "./container";
 import "./create.css";
 import { lastChoice, rememberChoice } from "./last-choice";
@@ -167,9 +167,10 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     /** For the wanted tool, or for the first one if there is no agent at all. */
     const install = h("div",{hidden:true});
     const environment = select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"},...more(extended.environments)]);
+    const closed = new Map(environment.offered.map(o => [o.value,o.blocked]));
     // What the user wants, also while another choice does not allow it. Otherwise a look at another tool would end in Local.
     const wanted = like?.refs.environment ? {environment:like.refs.environment,profile:like.refs.profile ?? "default"} : {...usual,...last.place};
-    if (![...environment.options].some(o => o.value === wanted.environment)) wanted.environment = usual.environment;
+    if (!environment.offered.some(o => o.value === wanted.environment)) wanted.environment = usual.environment;
     const profile = select([...profiles.map(p => ({value:p.id,label:p.name})),
         // Another profile in its place would be another login.
         ...(profiles.some(p => p.id === wanted.profile) ? [] : [{value:wanted.profile,label:wanted.profile,blocked:"사용할 수 없음"}])]);
@@ -195,7 +196,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const place = () => ({project:project.id,checkout:checkout.value,...(wanted.profile === usual.profile ? {} : {profile:wanted.profile})});
     const container = createContainer(app,project.name,target,place,{
         changed({state,label,instead,trouble}) {
-            [...environment.options].find(o => o.value === "docker")!.textContent = "Docker 컨테이너" + (label && " (" + label + ")");
+            alterOption(environment,"docker",{label:"Docker 컨테이너" + (label && " (" + label + ")")});
             if (open && state === "blocked") {
                 why.replaceChildren(instead + " 이 컴퓨터를 골랐습니다.",trouble ?? "");
                 return useLocal(true);
@@ -223,12 +224,13 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         project.loose && h("p",{class:"ui-quiet"},"만든 파일은 " + project.checkouts[0].path + " 폴더에 저장됩니다."),settings].filter(n => !!n));
     further.classList.add("further");
     further.querySelector("summary")!.replaceChildren(summary,h("span",{class:"change"},"변경"));
+    const nameIn = (list: Select) => list.offered.find(o => o.value === list.value)?.label ?? "";
     /** In one line all that differs from the usual, so nobody has to open the rest to find it. */
     function inLine() {
         const where = environment.value === "docker" ? "Docker에서 실행" : environment.value === "local" ? "이 컴퓨터에서 실행, 내 권한 전체"
-            : environment.selectedOptions[0].text + "에서 실행";
+            : nameIn(environment) + "에서 실행";
         const path = checkout.value !== usualCheckout && project.checkouts.find(c => c.id === checkout.value)?.path, more = [...others.values()].filter(o => o.box.checked).length;
-        return [where,environment.value === "docker" && (profile.value !== "default" || profile.selectedOptions[0]?.text.includes("@")) && "프로필 " + profile.selectedOptions[0]?.text,
+        return [where,environment.value === "docker" && (profile.value !== "default" || nameIn(profile).includes("@")) && "프로필 " + nameIn(profile),
             path && folderName(path),more && "폴더 " + more + "개 더"].filter(Boolean).join(" · ");
     }
 
@@ -240,10 +242,10 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         const own = docker ? connected?.profiles.find(p => p.name === profile.value)?.accounts ?? [] : [];
         // A profile has one login of each tool, so choosing the profile is choosing the account.
         const used = connected?.accounts.find(a => own.includes(a.id) && a.runtime === runtime.value);
-        for (const option of profile.options) {
+        for (const option of profile.offered) {
             const login = connected?.logins.find(l => l.runtime === runtime.value && l.source === option.value);
             const known = profiles.find(p => p.id === option.value);
-            if (known) option.textContent = known.name + (login?.email ? " · " + login.email : agent() && connected && !login ? " · 로그인 전" : "");
+            if (known) alterOption(profile,option.value,{label:known.name + (login?.email ? " · " + login.email : agent() && connected && !login ? " · 로그인 전" : "")});
         }
         account = used?.id;
         // The start decides for itself, because this can have changed since.
@@ -267,14 +269,12 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     }
     /** Only combinations that the server can start. */
     function limitPlaces() {
-        for (const option of environment.options) {
-            const external = option.value.includes("/");
-            option.disabled = option.value === "docker" ? runtime.value.includes("/") : external && agent();
-        }
+        for (const {value} of environment.offered) alterOption(environment,value,{blocked:value === "docker" && runtime.value.includes("/") ? "이 도구는 Docker에서 실행할 수 없음"
+            : value.includes("/") && agent() ? "AI 도구는 여기서 실행할 수 없음" : closed.get(value)});
     }
     function draw() {
         limitPlaces();
-        const possible = !replaced && [...environment.options].some(o => o.value === wanted.environment && !o.disabled);
+        const possible = !replaced && environment.offered.some(o => o.value === wanted.environment && !o.blocked);
         environment.value = possible ? wanted.environment : "local";
         drawTools();
         limitPlaces();

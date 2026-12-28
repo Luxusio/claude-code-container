@@ -2,6 +2,7 @@
 // things to do later, and the page of a task with what the agent put on it.
 // Real server, page, terminal owner and Git. Jira, GitLab and the Claude CLI are stand-ins.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/homes.mjs [screenshot folder]
+import { pickFrom } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -44,7 +45,7 @@ await sandbox(async ({serve,home,root,env}) => {
             await name.click();
             await menu.getByText("새 홈").click();
             await box.getByLabel("이름").fill(title);
-            await box.getByLabel("프로젝트",{exact:true}).selectOption("some");
+            await pickFrom(box.getByLabel("프로젝트",{exact:true}),"some");
             for (const p of projects) await box.getByLabel(p,{exact:true}).check();
             await shot("new-home-" + title);
             await box.getByRole("button",{name:"만들기"}).click();

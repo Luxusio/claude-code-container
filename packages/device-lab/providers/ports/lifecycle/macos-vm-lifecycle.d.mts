@@ -1,3 +1,4 @@
+import type {MachineState} from "../../domain/lifecycle/machine-state.mjs";
 /** Legacy records are mutable; raw native fields cross without serialization. */
 export interface MacosVmLifecycleInput {
     backend?: string; name?: string; deviceId?: string; sourceDeviceId?: string;
@@ -83,8 +84,7 @@ export interface MacosVmLifecyclePorts<Child extends MacosVmProcessHandle = Maco
     claim(device: MacosVmDevice): MacosVmClaimResult;
     transition(deviceId: string | undefined, expected: MacosVmDevice | null, replacement: MacosVmDevice | null): MacosVmTransition;
     owner(): string; deviceId(): string;
-    timestamp(): string; now(): number; monotonicNow(): number; runtimeId(): string; claimTtlMs(): number;
-    parseLifecycleClaimedAt(value: string): number;
+    timestamp(): string; monotonicNow(): number; runtimeId(): string;
     validateSshKey(path: string | null | undefined): {ok: true; path: string | null} | {ok: false; message: string};
     helperMetadata(device: Partial<MacosVmDevice>): {provisioning?: unknown; [key: string]: unknown};
     providerPlan(device: MacosVmDevice): MacosVmNativePlan;
@@ -92,9 +92,11 @@ export interface MacosVmLifecyclePorts<Child extends MacosVmProcessHandle = Maco
     cloneInstance(plan:MacosVmNativePlan,source:string|null|undefined,target:string):MacosVmNativeObservation;
     deleteInstance(plan:MacosVmNativePlan,instance:string):MacosVmNativeObservation;
     stopInstance(plan:MacosVmNativePlan):MacosVmNativeObservation;
+    /** What the tool says about the instance now. */
+    instanceState(plan:MacosVmNativePlan):MachineState;
     launchProvider(plan:MacosVmNativePlan,device:MacosVmDevice,budget:MacosVmStartBudget):{child:Child;startCommand:unknown}|null;
     waitProviderStart(child: Child, budget: MacosVmStartBudget): Promise<MacosVmLifecycleOutcome | null>;
-    waitBoot(plan: MacosVmNativePlan, timeoutMs: number, budget: MacosVmStartBudget): Promise<MacosVmBoot>;
+    waitBoot(plan: MacosVmNativePlan, timeoutMs: number, budget: MacosVmStartBudget, child: Child | null): Promise<MacosVmBoot>;
     waitGuestHelper(device: MacosVmDevice, budget: MacosVmStartBudget): Promise<MacosVmProvision>;
     provisionHelper(device: MacosVmDevice, budget: MacosVmStartBudget): MacosVmProvision;
     signalRecording(recording: MacosVmRuntime | null | undefined, signal: string): MacosVmSignal;

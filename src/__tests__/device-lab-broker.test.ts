@@ -3276,7 +3276,7 @@ try {
         const portProcessResolver = () => {
             resolutions += 1;
             const process = fakeBrokerPortProcess(stalePid, commandLine);
-            if (resolutions >= 3) process.processIdentity.startToken = `reused:${stalePid}`;
+            if (resolutions >= 3) process.processIdentity.startToken += "0";
             return process;
         };
 

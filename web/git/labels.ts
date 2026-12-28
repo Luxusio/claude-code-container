@@ -1,5 +1,5 @@
 import type { GraphRow } from "../../src/git/domain/model";
-import { h, icon } from "../ui";
+import { h, icon, bare } from "../ui";
 import type { Git } from "./git";
 import "./icons";
 
@@ -35,7 +35,7 @@ export function drawLabels(git: Git, refs: readonly Ref[], most: number) {
     const drawn = labels.slice(0,most).map(label => {
         const {refs:[ref]} = label, kinds = [...new Set(label.refs.map(r => r.kind))];
         const node = h("span",{class:["ref",...kinds,label.current && "now"].filter(Boolean).join(" "),
-            title:label.refs.map(r => signs[r.kind][1] + ": " + r.name).join("\n") + (label.current ? "\n현재 브랜치" : ref.kind === "head" || ref.kind === "remote" ? "\n더블클릭하면 전환합니다. 다른 브랜치에 끌어다 놓으면 합칠 수 있습니다." : ""),
+            tip:label.refs.map(r => signs[r.kind][1] + ": " + r.name).join("\n") + (label.current ? "\n현재 브랜치" : ref.kind === "head" || ref.kind === "remote" ? "\n더블클릭하면 전환합니다. 다른 브랜치에 끌어다 놓으면 합칠 수 있습니다." : ""),
             ondblclick(event) {
                 event.stopPropagation();
                 const item = branches.find(ref.kind,ref.name);
@@ -51,7 +51,7 @@ export function drawLabels(git: Git, refs: readonly Ref[], most: number) {
     });
     const rest = labels.slice(most);
     if (!rest.length) return drawn;
-    const more = h("button",{type:"button",class:"ref rest",tabIndex:-1,title:rest.map(l => l.name).join("\n"),onclick(event) {
+    const more = bare({class:"ref rest",tabIndex:-1,tip:rest.map(l => l.name).join("\n"),onclick(event) {
         event.stopPropagation();
         git.menu(more,rest.map(label => ({label:label.name,icon:signs[label.refs[0].kind][0],run:() => { setTimeout(() => openMenu(more,label)); }})));
     }},"+" + rest.length);

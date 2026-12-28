@@ -171,7 +171,7 @@ await sandbox(async t => {
     await row.getByRole("button",{name:"로컬에서 합치기"}).click();
     assert.match(await agree(),/develop 브랜치를 쓰는 폴더가 없습니다.*service--develop/);
     // The Git panel comes to the front with the new folder.
-    await t.until(() => page.locator('[data-panel="git"] select').first().evaluate(s => s.selectedOptions[0]?.text.endsWith("develop")),"Git shows the new folder");
+    await t.until(() => page.locator('[data-panel="git"] .ui-select').first().evaluate(s => s.textContent.endsWith("develop")),"Git shows the new folder");
     const target = (await api("repositoryList",{project})).folders.find(f => f.branch === "develop");
     await picture("git");
     await back();

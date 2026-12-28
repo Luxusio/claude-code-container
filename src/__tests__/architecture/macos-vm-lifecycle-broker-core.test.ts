@@ -170,6 +170,54 @@ describe("broker macOS launch reservation and recovery", () => {
         expect(f.current()).toBe(original);
     });
 
+    it.each([
+        { state: "running" as const, launches: 0 },
+        { state: "stopped" as const, launches: 1 },
+    ])("finishes an interrupted start of a machine that is $state", async ({ state, launches }) => {
+        const f = fixture({ ...device(), status: "starting", lifecycle: { runtimeId: "earlier-launch", operation: "start", claimedAt: timestamp } });
+        f.ports.observeMachine = () => state;
+        const result = await createBrokerMacosVmLifecycle(f.ports).start(f.input("device_start", { waitForBoot: true }));
+        expect(result).toMatchObject({ kind: "completed", success: true });
+        expect(f.trace.filter(step => step === "execute:device_start")).toHaveLength(launches);
+        expect(f.current()).toMatchObject({ status: "running", bootReady: true });
+        expect(f.current()?.lifecycle ?? null).toBeNull();
+    });
+
+    it.each([
+        { command: "device_stop", state: "stopped" as const, kind: "completed" },
+        { command: "device_stop", state: "absent" as const, kind: "completed" },
+        { command: "device_stop", state: "running" as const, kind: "operation-failed" },
+        { command: "device_stop", state: "unknown" as const, kind: "operation-failed" },
+        { command: "device_delete", state: "absent" as const, kind: "completed" },
+        { command: "device_delete", state: "stopped" as const, kind: "operation-failed" },
+    ])("settles a failed $command by the machine being $state", async ({ command, state, kind }) => {
+        const f = fixture({ ...device(), status: "running" });
+        f.ports.execute = () => native(false);
+        f.ports.observeMachine = () => state;
+        const app = createBrokerMacosVmLifecycle(f.ports);
+        expect(await (command === "device_stop" ? app.stop : app.delete)(f.input(command))).toMatchObject({ kind });
+        if (kind !== "completed") expect(f.current()).toMatchObject({ status: "running" });
+    });
+
+    it("forgets the address of the last start and keeps one of the user", async () => {
+        for (const [ssh, host] of [[{ user: "guest", host: "192.0.2.9", hostFound: true }, null], [{ user: "guest", host: "mac.example" }, "mac.example"]] as const) {
+            const f = fixture({ ...device(), ssh }), used: unknown[] = [];
+            f.ports.provisionGuestHelper = (_owner, _expected, prepared) => { used.push((prepared.ssh as { host?: unknown }).host); return { ok: true, skipped: false, helper: { status: "provisioned" } }; };
+            await createBrokerMacosVmLifecycle(f.ports).start(f.input());
+            expect(used).toEqual(host ? [host] : []);
+            expect((f.current()?.ssh as { host: unknown }).host).toBe(host);
+        }
+    });
+
+    it("ends the wait for the boot when the machine has ended", async () => {
+        const f = fixture();
+        f.ports.observeIp = () => ip(null, false);
+        f.ports.observeMachine = () => "stopped";
+        expect(await createBrokerMacosVmLifecycle(f.ports).start(f.input("device_start", { waitForBoot: true, bootTimeoutMs: 60000 })))
+            .toMatchObject({ kind: "operation-failed", boot: { ok: false, reason: "machine-ended" } });
+        expect(f.trace.filter(step => step.startsWith("sleep:"))).toHaveLength(1);
+    });
+
     it("uses a fresh operation identity for a new launch after confirmed recovery", async () => {
         const f = fixture(), app = createBrokerMacosVmLifecycle(f.ports);
         f.ports.execute = () => native(false);

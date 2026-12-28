@@ -12,7 +12,7 @@ const bare = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g,"");
 type Tokens = Map<string,string>;
 const read = (text: string): Tokens => new Map([...text.matchAll(/--([a-z0-9-]+):([^;}]+)/g)].map(([,name,value]) => [name,value]));
 /** The second one has the colors that the first view does not need. */
-const tokenFiles = ["app/tokens.css","app/work-tokens.css"];
+const tokenFiles = ["ui/tokens/tokens.css","ui/tokens/work-tokens.css"];
 const valuesIn = (file: string) => [/:root,\.theme-dark\{([^}]*)\}/,/:root\[data-theme=light\]\{([^}]*)\}/]
     .map(block => read(block.exec(bare(files.get(file)!))?.[1] ?? ""));
 const work = valuesIn(tokenFiles[1])[0];
@@ -222,7 +222,7 @@ it("every color of the page, its parts and its panels is a token", () => {
     // The check is worth nothing if it does not find the parts.
     expect([...new Set(all.map(p => p.file))]).toEqual(expect.arrayContaining(["app/app.css","app/activity.css","app/screen.css","app/settings.css",
         "sessions/create.css","sessions/parts/session.css","messages/panel.css","automation/panel.css","inbox/parts/notice.css","ui/atoms/atoms.css",
-        "ui/molecules/molecules.css","ui/molecules/dialog.css","git/panel.css","editor.ts"]));
+        "ui/molecules/molecules.css","ui/organisms/dialog.css","git/panel.css","editor.ts"]));
     expect(all.flatMap(p => ownColors(p).map(color => `${p.file} ${p.property}: ${color}`))).toEqual([]);
     // A mixed color has a contrast that no pair of tokens shows. It may only shine around something.
     expect(all.filter(p => p.value.includes("color-mix") && p.property !== "box-shadow")).toEqual([]);
@@ -247,7 +247,7 @@ it("every color that is painted is checked for its contrast or known to decorate
 
 it("an area that uses colors outside of the first view brings them along", () => {
     const area = (file: string) => file.split("/")[0];
-    const imports = /import "\.{1,2}\/app\/work-tokens\.css"/;
+    const imports = /import "\.{1,2}\/ui\/tokens\/work-tokens\.css"/;
     const brings = new Set([...files].filter(([,text]) => imports.test(text)).map(([file]) => area(file)));
     const names = (text: string) => [...bare(text).matchAll(/--([a-z0-9-]+)/g)].map(([,name]) => name);
     const uses = [...files].filter(([file,text]) => !tokenFiles.includes(file) && names(text).some(name => work.has(name)));
