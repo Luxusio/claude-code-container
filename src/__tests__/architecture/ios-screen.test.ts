@@ -32,6 +32,15 @@ describe("places on the screen of an iPhone", () => {
         expect(picture).toHaveBeenCalledTimes(2);
     });
 
+    it("describes the screen of a phone that refuses its picture, but does not guess where to tap", async () => {
+        const scale = createIosScreenScales(), picture = vi.fn<() => Promise<unknown>>(async () => { throw new Error("unable to capture screen"); });
+        const read = { info: async () => fakeIosScreenInfo, picture };
+        expect(await scale("one", read, true)).toBe(3);
+        await expect(scale("one", read)).rejects.toThrow("unable to capture screen");
+        await expect(scale("one", { ...read, info: async () => ({ screenSize: { width: 390, height: 844 } }) }, true)).rejects.toThrow("unable to capture screen");
+        expect(picture).toHaveBeenCalledTimes(3);
+    });
+
     it.each([
         ["mobile_tap", { x: 300, y: 600 }, [[100, 200]]],
         ["mobile_swipe", { x1: 300, y1: 600, x2: 30, y2: 60 }, [[100, 200], [10, 20]]],
