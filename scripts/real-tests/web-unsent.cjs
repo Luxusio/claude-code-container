@@ -1,0 +1,119 @@
+// What was typed and not sent outlives a browser that ends without a word, in the place where it was typed, and only there. A sent text
+// is gone, a second page neither shows nor overwrites what the first one is typing, and another key reads nothing.
+//   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-unsent.cjs
+const assert = require("node:assert/strict");
+const { chromium } = require(process.env.PW ?? "playwright-core");
+const { execFileSync } = require("node:child_process");
+const { join } = require("node:path");
+const { sandbox } = require("./web-support.cjs");
+
+/** The one that is open, so that none stays when a check fails. */
+let context;
+sandbox(async t => { try {
+    t.program("claude","setInterval(() => {},1000);");
+    const server = await t.serve(t.folder("one")), two = (await server.api("projectOpen",{path:t.folder("two")})).id;
+    const one = (await server.api("projectList")).projects.find(p => p.name === "one").id, profile = join(t.home,"browser");
+    const open = () => chromium.launchPersistentContext(profile,{executablePath:process.env.BIN,headless:true,viewport:{width:1300,height:850}});
+    const field = page => page.locator(".thread-main .talk-write textarea");
+    const at = async (context, project) => {
+        const page = await t.page(context,server.url + "#p/" + project);
+        await field(page).waitFor();
+        return page;
+    };
+    const value = page => field(page).inputValue(), go = async (page, project) => { await page.evaluate(id => { location.hash = "#p/" + id; },project); await t.delay(400); };
+    /** Ends every process of the browser at once, like a crash. */
+    const crash = async context => {
+        execFileSync("pkill",["-KILL","-f","--","--user-data-dir=" + profile]);
+        await context.close().catch(() => undefined);
+        await t.delay(300);
+        execFileSync("rm",["-f",...["SingletonLock","SingletonSocket","SingletonCookie"].map(name => join(profile,name))]);
+    };
+
+    context = await open();
+    let page = await at(context,one);
+    await field(page).pressSequentially("아직 보내지 않은 말");
+    await t.delay(700);
+    const second = await at(context,one);
+    assert.equal(await value(second),"","the other page is still typing it");
+    await field(second).fill("두 번째 창의 말");
+    await go(page,two);
+    await field(page).fill("다른 프로젝트의 말");
+    await t.delay(900);
+    await crash(context);
+
+    context = await open();
+    page = await at(context,one);
+    assert.equal(await value(page),"아직 보내지 않은 말\n\n두 번째 창의 말");
+    await go(page,two);
+    assert.equal(await value(page),"다른 프로젝트의 말");
+    console.log("PASS what was typed is there after a crash, in its place, also from two pages");
+
+    const raw = await page.evaluate(async () => {
+        const db = await new Promise(done => { const asked = indexedDB.open("ccc-written"); asked.onsuccess = () => done(asked.result); });
+        const rows = await new Promise(done => { const asked = db.transaction("tabs").objectStore("tabs").getAll(); asked.onsuccess = () => done(asked.result); });
+        db.close();
+        return rows.map(r => Object.keys(r).sort().join() + new TextDecoder().decode(r.sealed)).join();
+    });
+    assert(raw.includes("sealed") && !raw.includes("프로젝트"),"another program on this port could read it");
+    // Whoever left it as it was isn't asked before they leave.
+    let asked = 0;
+    page.on("dialog",d => { asked++; void d.accept(); });
+    await page.reload();
+    await field(page).waitFor();
+    assert.equal(await value(page),"다른 프로젝트의 말");
+    assert.equal(asked,0);
+    console.log("PASS it is sealed, and a reload keeps it without a question");
+
+    await field(page).fill("");
+    await go(page,one);
+    await field(page).fill("보낼 말");
+    await t.delay(700);
+    await field(page).press("Enter");
+    // There is no container here, so it is still on its way.
+    await page.locator(".thread-main .talk-bubble").getByText("보낼 말").waitFor();
+    await t.delay(400);
+    await crash(context);
+    context = await open();
+    page = await at(context,one);
+    assert.equal(await value(page),"","it is a message, not a draft again");
+    await server.api("environmentChoose",{choice:{environment:"local",profile:"default"}});
+    // The same message is still tried by the server for some seconds, and then can be sent once more.
+    await t.until(async () => {
+        const again = page.getByRole("button",{name:"다시 보내기"});
+        if (await again.count()) await again.click();
+        await t.delay(500);
+        return (await server.api("sessionList",{project:one})).sessions.length > 0;
+    },"the session of the message");
+    await t.delay(1500);
+    await crash(context);
+    context = await open();
+    page = await at(context,one);
+    assert.equal(await value(page),"","it was sent");
+    await go(page,two);
+    assert.equal(await value(page),"","it was deleted");
+    assert.equal(await page.getByRole("button",{name:"다시 보내기"}).count(),0);
+    console.log("PASS a message that was on its way can be sent again, and what was sent or deleted does not come back");
+
+    // The tip of a project does not come back over the conversation while the pointer rests after a click.
+    const tip = page.locator(".ui-tip:popover-open"), row = page.locator(".tree .project button").filter({hasText:"one"}).first();
+    await row.hover();
+    await tip.waitFor();
+    await page.mouse.down();
+    await page.mouse.up();
+    await t.delay(1500);
+    assert.equal(await tip.count(),0);
+    await page.mouse.move(700,500);
+    await row.hover();
+    await tip.waitFor();
+    console.log("PASS a click closes the tip until the pointer comes again");
+
+    // After an update a line stands beside a button. Both can be read.
+    const whole = await page.evaluate(() => {
+        const line = document.getElementById("status"), button = [...document.querySelectorAll("body>footer button")].find(b => b.textContent.includes("새 버전"));
+        button.hidden = false;
+        line.textContent = "CCC 서버에 다시 연결했습니다.";
+        return line.clientWidth > 0 && line.scrollWidth <= line.clientWidth && button.scrollWidth <= button.clientWidth;
+    });
+    assert(whole,"the line beside the button is cut");
+    console.log("PASS the line at the bottom is whole beside the button for a new version");
+} finally { await context?.close().catch(() => undefined); } });

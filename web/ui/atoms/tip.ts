@@ -55,18 +55,26 @@ function tipped(from: EventTarget | null) {
     }
     return undefined;
 }
-function turnTo(next: HTMLElement | undefined) {
+/** `silent`: without a word about it. */
+function turnTo(next: HTMLElement | undefined, silent = false) {
     if (next === over) return;
     if (over && owner === over) { hideTip(over); last = Date.now(); }
     clearTimeout(timer);
     over = next;
     // Whoever goes along a row of buttons waits only for the first.
-    if (next) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.dataset.tip) showTip(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
+    if (next && !silent) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.dataset.tip) showTip(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
 }
 function listen() {
     listening = true;
     const quiet = () => { clearTimeout(timer); if (over) hideTip(over); };
-    document.addEventListener("pointerover",event => { if (event.pointerType !== "touch") turnTo(tipped(event.target)); });
+    /** Where the user pressed last. What a click draws anew under the resting pointer is no other thing to explain. */
+    let pressed: {x: number; y: number} | undefined;
+    document.addEventListener("pointerdown",event => { pressed = {x:event.clientX,y:event.clientY}; },{capture:true,passive:true});
+    document.addEventListener("pointerover",event => {
+        if (event.pointerType === "touch") return;
+        if (pressed && Math.hypot(event.clientX - pressed.x,event.clientY - pressed.y) > 6) pressed = undefined;
+        turnTo(tipped(event.target),!!pressed);
+    });
     document.addEventListener("pointerout",event => { if (!event.relatedTarget) turnTo(undefined); });
     // With the keyboard only what has no words of its own.
     document.addEventListener("focusin",event => {

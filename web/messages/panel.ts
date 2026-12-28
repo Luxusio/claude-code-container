@@ -56,6 +56,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         written:d => !!(d.message.trim() || d.task.trim() || d.permit),
         join:(a,b) => ({message:joinTexts(a.message,b.message),task:joinTexts(a.task,b.task),permit:a.permit ?? b.permit}),
         moved:(_,to) => { if (to === key()) restore(); },
+        kept:{name:"messages",out:d => d.message.trim() || d.task.trim() ? {message:d.message,task:d.task} : undefined,unkept:d => !!d.permit,
+            in(value) { const {message = "",task = ""} = (value ?? {}) as Partial<{message: string; task: string}>; return {message,task}; }},
     });
     /** A repeated attempt with the same content is the same request. */
     const wishes = createIntents();
@@ -66,12 +68,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const draft = () => drafts.of(key()), edited = () => !!drafts.known(key())?.permit;
 
     const channel = quiet(""), message = textarea({label:"보낼 메시지",placeholder:"이 세션에 보낼 메시지",
-        oninput(value) { draft().message = value; enable(); }});
+        oninput(value) { draft().message = value; drafts.save(); enable(); }});
     const send = button("보내기",() => { void sendMessage(); },{kind:"main"});
     const compose = h("div",{class:"msgs-list"},message,h("div",{class:"ui-actions"},send));
     const messages = h("div",{class:"msgs-list"}), children = h("div",{class:"msgs-list"}), helpers = h("div",{class:"msgs-list"}),
         links = h("div",{class:"msgs-list"});
-    const task = textarea({label:"자식 세션이 할 일",placeholder:"자식 세션이 할 일",oninput(value) { draft().task = value; enable(); }});
+    const task = textarea({label:"자식 세션이 할 일",placeholder:"자식 세션이 할 일",oninput(value) { draft().task = value; drafts.save(); enable(); }});
     const runtime = select(agents.map(value => ({value,label:runtimes[value]})),{label:"도구",onchange:enable});
     const mode = select([{value:"job",label:"한 번 실행"},{value:"terminal",label:"대화형 터미널"}],{label:"방식",onchange:enable});
     const place = select([{value:"",label:"부모와 같은 곳"},...options(places)],{label:"실행 위치"});
@@ -291,7 +293,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Removes what was sent, unless the user went on writing. */
     function sent(id: string, field: "message" | "task", text: string) {
         const d = drafts.known(id);
-        if (d?.[field] === text) d[field] = "";
+        if (d?.[field] === text) { d[field] = ""; drafts.save(); }
         const element = field === "message" ? message : task;
         if (id === key() && element.value === text) element.value = "";
         enable();

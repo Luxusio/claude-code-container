@@ -1,4 +1,6 @@
-/** What the user wrote and has not sent, by the id of the thing it is for. It is never kept anywhere else: a panel that turns to another
+import { isSafe, keep as keepWritten, leave, onLeft, rename, take } from "./written";
+
+/** What the user wrote and has not sent, by the id of the thing it is for. It is never kept anywhere else in the page: a panel that turns to another
  *  thing shows the draft of that one, and what comes late changes the draft it was started for, not the one on screen. */
 export interface Drafts<T> {
     /** The draft of this thing, to be changed in place. A new one if there is none. */
@@ -12,6 +14,8 @@ export interface Drafts<T> {
     keep(which: (id: string, draft: T) => boolean): void;
     /** The thing has another id from now on. */
     move(from: string, to: string): void;
+    /** Call it after a draft was changed in place, so that it outlives the page. Only for a kind with `kept`. */
+    save(): void;
     /** Whether anything would be lost with the page. `counts`: leaves out what nobody can reach any more. */
     written(counts?: (id: string, draft: T) => boolean): boolean;
     each(run: (draft: T) => void): void;
@@ -26,31 +30,77 @@ interface Kind<T> {
     join(earlier: T, later: T): T;
     /** After the draft of a thing got another id. */
     moved?(from: string, to: string): void;
+    /** With this, drafts outlive the page. */
+    kept?: {
+        /** Of all kinds, only this one has it. */
+        name: string;
+        /** Undefined if nothing in it is worth keeping. */
+        out(draft: T): unknown;
+        in(value: unknown): T | undefined;
+        /** Whether something in it would be lost all the same. */
+        unkept?(draft: T): boolean;
+    };
 }
 const everywhere = new Set<Pick<Drafts<unknown>,"move">>();
 
-export function createDrafts<T>({fresh,written,join,moved}: Kind<T>): Drafts<T> {
-    const all = new Map<string,T>();
+export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Drafts<T> {
+    /** `own`: what these drafts have kept. Another part of the page may have written something for the same thing. */
+    const all = new Map<string,T>(), own = new Set<string>(), nameOf = (id: string) => kept!.name + " " + id;
+    function keepOne(id: string, value: unknown) {
+        if (value === undefined && !own.has(id)) return;
+        if (value === undefined) own.delete(id); else own.add(id);
+        keepWritten(nameOf(id),value);
+    }
+    /** With what an earlier page left for it. */
+    function found(id: string): T | undefined {
+        let draft = all.get(id);
+        const left = kept ? take(nameOf(id)).reverse() : [];
+        for (const value of left) {
+            const earlier = kept!.in(value);
+            if (earlier !== undefined) draft = draft === undefined ? earlier : join(earlier,draft);
+        }
+        if (draft !== undefined) all.set(id,draft);
+        // From now on it is in the record only if it is kept here.
+        if (left.length) { own.add(id); keepOne(id,draft === undefined ? undefined : kept!.out(draft)); }
+        return draft;
+    }
+    function save() { if (kept) for (const [id,draft] of all) keepOne(id,kept.out(draft)); }
+    function drop(id: string) {
+        all.delete(id);
+        if (kept && take(nameOf(id)).length) own.add(id);
+        keepOne(id,undefined);
+    }
+    const off = kept && onLeft(() => { for (const id of [...all.keys()]) { const before = all.get(id); if (found(id) !== before) moved?.(id,id); } save(); });
     const drafts: Drafts<T> = {
         of(id) {
-            const found = all.get(id) ?? fresh();
-            all.set(id,found);
-            return found;
+            const draft = found(id) ?? fresh();
+            all.set(id,draft);
+            return draft;
         },
-        known:id => all.get(id),
-        set(id,draft) { all.set(id,draft); },
-        forget(id) { all.delete(id); },
-        keep(which) { for (const [id,draft] of all) if (!which(id,draft)) all.delete(id); },
+        known:found,
+        set(id,draft) { all.set(id,draft); save(); },
+        forget:drop,
+        keep(which) { for (const [id,draft] of all) if (!which(id,draft)) drop(id); },
         move(from,to) {
-            const mine = all.get(from), there = all.get(to);
-            if (mine === undefined || from === to) return;
-            all.delete(from);
+            if (from === to) return;
+            const known = all.has(from), mine = known ? found(from) : undefined;
+            // Whoever shows the thing first takes what an earlier page left for it.
+            const isLeft = !!kept && !known && rename(nameOf(from),nameOf(to)), shown = all.has(to);
+            const there = known || shown ? found(to) : undefined;
+            if (mine === undefined) { if (isLeft && shown) moved?.(from,to); return; }
+            drop(from);
             all.set(to,there === undefined ? mine : join(mine,there));
+            save();
             moved?.(from,to);
         },
-        written:(counts = () => true) => [...all].some(([id,draft]) => written(draft) && counts(id,draft)),
+        save,
+        written:(counts = () => true) => [...all].some(([id,draft]) => (kept && isSafe() ? kept.unkept?.(draft) === true : written(draft)) && counts(id,draft)),
         each(run) { all.forEach(draft => { run(draft); }); },
-        end() { everywhere.delete(drafts); },
+        end() {
+            everywhere.delete(drafts);
+            off?.();
+            if (kept) for (const id of own) leave(nameOf(id));
+        },
     };
     everywhere.add(drafts);
     return drafts;
