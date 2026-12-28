@@ -13,7 +13,7 @@ A rule is one JSON document. The form and the code view edit the same document, 
 - **Projects the user allows.** `session.start`, `session.delegate`, `repository.prepare` and `issue.start` open sessions and run commands, so they only work in a project with `trusted` in `projects.json`. The page asks once when the user turns on or starts a rule for such a project: the server refuses with `trust-needed`, `web/app/change.ts` asks through `web/automation/trust.ts` and sends the same request again, so no screen needs code for it, and the project page shows the switch. A rule for every project is asked about when it gets to one: its run waits with `cause: "trust"`. Taking it back stops a run before its next such step, not a job that works already. Only the request `projectTrust` of the page sets it: no step, plugin or agent has a way to it.
 - Conditions may be nested (`all`, `any`, `not`). `not` holds if its tests do not all hold.
 - `failed` is a second list of steps. It runs once after the run failed, with `{{failure.step}}`, `{{failure.title}}` and `{{failure.message}}`. If it fails itself, nothing follows.
-- `events.count` tells how many events of the rule came lately, `time.check` whether it is a certain time of day or week. Both read `automation-events/<rule>.json`, or the clock.
+- `events.count` tells how many events of the rule came lately, `time.check` whether it is a certain time of day or week. Both read `automation-events/<rule>.json`, or the clock. Of an event over 4096 characters only single values are kept: first those the rule compares, then those nearest to the top. If a step compares a value that had no room, it fails and names the value. A trial leaves such events out.
 - An event that no part of this CCC publishes gives a warning, not an error, because outside programs may send their own.
 
 ## Triggers
@@ -29,6 +29,7 @@ A rule is one JSON document. The form and the code view edit the same document, 
 - An event that could not be stored does not hold up the others. CCC tries it again with the next rounds, for five minutes.
 - `issue.created` starts for each new issue of one project or repository, the oldest first, and looks back a week.
 - An event may have 256 KB. A larger one starts nothing: a webhook gets 413, and the Inbox names the rule. The server does not read such a body, so nobody checked who sent it. The notice says that, there is one for each rule, and only an enabled webhook rule with a secret gets it.
+- **Archived projects.** Nothing starts a rule of an archived project by itself, and its triggers do not run. The rule says so and the Inbox does not, because the user archived the project. A webhook gets 409. Runs that are open go on, and the user can still start one. When the project is back, the rule counts from then: what came meanwhile starts nothing (`resting` in the rule, event `rested`).
 
 ## Refused starts
 
