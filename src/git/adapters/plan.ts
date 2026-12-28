@@ -6,12 +6,13 @@ import type { WorkingCopies } from "../../repository/application/working-copies.
 import type { FileChange, Operation, Outcome, Preview, Request, Worktree } from "../domain/model.js";
 import type { Args } from "./process.js";
 import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
+import { commandsId, trust, type Setting } from "./settings.js";
 import { maybe, read, text, write, type Trusted, type WriteOptions, type Written } from "./run.js";
 
 /** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`.
  *  What is refused has nothing to run. */
-export type Plan = {preview: Preview & {blocked: NonNullable<Preview["blocked"]>}; run?: undefined}
-    | {preview: Preview & {blocked?: undefined}; run(): Promise<Outcome>};
+export type Plan = {preview: Preview & {blocked: NonNullable<Preview["blocked"]>}; run?: undefined; /** The user has read `untrusted`. */ allow?(): void}
+    | {preview: Preview & {blocked?: undefined}; run(): Promise<Outcome>; allow?: undefined};
 export interface Surroundings {
     /** Working copies with the sessions that use them. */
     worktrees(repo: Repository): Promise<Worktree[]>;
@@ -33,6 +34,9 @@ export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Pr
 /** A plan that can only say why not. */
 export const refusal = (ids: Preview["ids"], facts: Preview["facts"], {blocked}: {blocked: NonNullable<Preview["blocked"]>}): Plan =>
     ({preview:{ids,facts,warnings:[],blocked}});
+/** What is only in the way until the user has allowed these commands or links of the repository `common`. */
+export const asking = (common: string, settings: Setting[], commands: string[], message: string, facts: Preview["facts"] = {}): Plan =>
+    ({preview:{ids:{},facts,warnings:[],blocked:{code:"untrusted",message},untrusted:{id:commandsId(settings),commands}},allow:() => trust(common,settings)});
 /** The same reason, found only when the plan was carried out. */
 export const late = ({blocked}: {blocked: NonNullable<Preview["blocked"]>}) => new ServerError(blocked.code,blocked.message);
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});

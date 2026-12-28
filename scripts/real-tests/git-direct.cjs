@@ -97,10 +97,17 @@ sandbox(async t => {
     mkdirSync(join(hook,".."),{recursive:true});
     writeFileSync(hook,"#!/bin/sh\nexit 0\n");
     chmodSync(hook,0o755);
+    /** Reads what this repository wants to start, and allows it. */
+    const allow = async text => {
+        await panel.locator(".git-op",{hasText:"확인 필요"}).getByRole("button",{name:"내용 보기…"}).click();
+        const dialog = page.getByRole("dialog",{name:"이 컴퓨터에서 허용할 내용"});
+        await dialog.getByText(text,{exact:false}).waitFor();
+        await dialog.getByRole("button",{name:"허용",exact:true}).click();
+        await panel.locator(".git-op",{hasText:"확인 필요"}).waitFor({state:"hidden"});
+    };
+    await allow("훅 pre-commit:");
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
     await panel.getByRole("button",{name:"파일 1개 커밋",exact:true}).click();
-    await sheet.getByText("pre-commit").waitFor();
-    await agree("커밋");
     await until(() => git("log","-1","--format=%s") === "바로 커밋","committed with the hook");
     put("a.txt","3\n");
     git("add","a.txt");
@@ -115,14 +122,12 @@ sandbox(async t => {
     writeFileSync(hook,"#!/bin/sh\ntouch ran-unasked\n");
     put("a.txt","4\n");
     git("add","a.txt");
-    await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
-    await message.fill("다른 훅");
-    await panel.getByRole("button",{name:"파일 1개 커밋",exact:true}).click();
-    await sheet.getByText("pre-commit").waitFor();
+    await panel.locator(".git-op",{hasText:"확인 필요"}).waitFor();
+    await shot("hook");
     assert.equal(existsSync(file("ran-unasked")),false);
-    await sheet.getByRole("button",{name:"닫기"}).click();
-    await message.fill("");
+    // The content that was allowed before needs no new answer.
     writeFileSync(hook,"#!/bin/sh\nexit 0\n");
+    await panel.locator(".git-op",{hasText:"확인 필요"}).waitFor({state:"hidden"});
     git("reset","-q");
     git("checkout","-q","a.txt");
     await shot("wide");

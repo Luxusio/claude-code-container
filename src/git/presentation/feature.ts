@@ -13,13 +13,13 @@ import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
 import { change } from "../adapters/process.js";
-import type { Plan, Surroundings } from "../adapters/plan.js";
+import { asking, type Plan, type Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
 import { changing, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
-import { strayIn } from "../adapters/links.js";
+import { askedLinks, straysIn } from "../adapters/links.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
 import { createQueue } from "../application/queue.js";
@@ -173,8 +173,9 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const settled = (found: Repository): found is Trusted<Repository> =>
             trusted(found) || (!found.refused.length && request.kind === "push" && !!request.unattended);
         if (!settled(repo)) return stop("untrusted",notAllowed);
-        const stray = strayIn(repo.commonDir);
-        if (stray) return stop("not-permitted",strayText(stray));
+        const strays = straysIn(repo), links = strays.length ? askedLinks(strays) : undefined;
+        if (links) return asking(repo.commonDir,links.settings,links.lines,"이 저장소의 .git 안에 저장소 밖으로 이어지는 링크가 있어 Git이 그곳의 파일도 바꿉니다. 내용을 확인하고 허용하면 다음부터 묻지 않습니다.");
+        if (strays.length) return stop("not-permitted",strayText(strays.find(({to}) => to === undefined)!));
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
         const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;
@@ -287,7 +288,15 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 }
                 events.publish({type:"git.changed",project});
             }),
-            gitTrust:action(schemas.gitTrust,async input => { allow(await at(input),input.id); events.publish({type:"git.changed",project:input.project}); }),
+            gitTrust:action(schemas.gitTrust,async input => {
+                const {id,repo} = await locate(input);
+                if (input.request) {
+                    const {preview,allow:agree} = await planned(input,repo,id,input.request);
+                    if (!agree || preview.untrusted?.id !== input.id) throw new ServerError("changed","확인한 뒤 내용이 바뀌었습니다. 다시 확인하세요.");
+                    agree();
+                } else allow(repo,input.id);
+                events.publish({type:"git.changed",project:input.project});
+            }),
             gitCancel:action(schemas.gitCancel,({requestId}) => { const stop = stops.get(requestId); stop?.abort(); return {stopped:stop !== undefined}; }),
             gitConflict:question(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
             gitPreview:question(schemas.gitPreview,gitPreview),

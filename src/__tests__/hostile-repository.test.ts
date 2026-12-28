@@ -293,7 +293,7 @@ it("starts none of its programs for any request of the page before the user has 
     ran();
     const asks = (await quietly("gitStatus",f.status())).value!.untrusted!;
     // Only the hooks, which then run with the changes.
-    expect(asks.commands.filter(command => !command.startsWith("훅 "))).toEqual([]);
+    expect(asks.commands.filter(command => !/^훅(이 쓰는 파일)? /.test(command))).toEqual([]);
     await lookAtEverything();
     await quietly("gitTrust",f.api("gitTrust",{id:asks.id}));
     const requests = await changeEverything();
@@ -514,7 +514,7 @@ it("starts no alias in the place of a program for a made-up kind of address",asy
     expect(await started()).toEqual(["alias"]);
     try { worktrees.createWorkspace(box.root,"task"); } catch { /* one file cannot be written */ }
     expect(await started(),"create").toEqual([]);
-    await changeWith(box.root,["fetch","origin"],{closed:closed(join(box.root,".git"),path => new Error(path))});
+    await changeWith(box.root,["fetch","origin"],{closed:closed({commonDir:join(box.root,".git"),gitDir:join(box.root,".git")},({path}) => new Error(path))});
     expect(await started(),"fetch").toEqual([]);
     await ask(["ls-remote","--","origin"],{cwd:box.root,env:{GIT_ALLOW_PROTOCOL:undefined}});
     expect(await started(),"ls-remote").toEqual([]);

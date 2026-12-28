@@ -112,7 +112,13 @@ async function sandbox(run, {without = [],...extra} = {}) {
                 if (!response.ok) throw Object.assign(new Error(action + " " + value.code + " " + value.message),{code:value.code});
                 return value;
             };
-            return {url,api,text:() => hide(text),async end(signal) {
+            return {url,api,text:() => hide(text),
+                /** What the first project asks about its settings and hooks, as if the user had read and allowed it. */
+                async allowGit() {
+                    const [{id:project}] = (await api("projectList")).projects, {untrusted} = await api("gitStatus",{project});
+                    if (untrusted) await api("gitTrust",{project,id:untrusted.id});
+                },
+                async end(signal) {
                 // Ended already, for example by a check that failed after it had killed the server.
                 if (child.exitCode !== null || child.signalCode !== null) return;
                 const closed = once(child,"exit");

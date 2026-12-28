@@ -47,6 +47,8 @@ it("pushes, fetches and names what a forced push would remove", async () => {
 
 it("shows refusals of both sides and an unreachable remote as failures that changed nothing", async () => {
     save("1"); script(join(bare,"hooks/pre-receive"),"echo 보호된 브랜치; exit 1\n");
+    // The other side is a folder of this computer, so the user has to allow its hook first.
+    await f.api("gitTrust",{id:(await f.preview(push)).untrusted!.id,request:push});
     const refused = await f.go(push).catch(e => e);
     expect(refused).toMatchObject({code:"push-refused",details:{output:expect.stringContaining("보호된 브랜치")}});
     box.hook("pre-push","echo 테스트 실패; exit 1\n");

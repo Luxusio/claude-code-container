@@ -2,6 +2,7 @@ import { spawnSync as startProgram } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { join, resolve } from "node:path";
+import { isOwnDirectory } from "./files.js";
 import { strayIn } from "./links.js";
 import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./process.js";
 import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./settings.js";
@@ -125,11 +126,15 @@ export const hostGit = ((command: string, args: string[], options: GitOptions = 
     const directories = located.stdout.replace(/\r?\n$/, "").split(/\r?\n/).map((path) => resolve(cwd, path));
     if (directories.length !== 2) throw new Error(`Unable to locate the Git directory of '${cwd}'.`);
     const [directory, common] = directories;
-    const stray = writes ? strayIn(realpathSync(common)) : undefined;
-    if (stray) return failure(`fatal: Git would change a file outside of this repository through ${shown(stray)}. Delete this link or put a real file in its place.\n`);
-    const { own, refused } = observeRepositorySettings(cwd, env, common);
-    if (isFree) return start(withoutSettingHooks(local, own));
-    const filters = refusedFilters(own, refused);
+    const main = realpathSync(common), own = realpathSync(directory);
+    if (!isOwnDirectory(own, main)) return failure(`fatal: ${shown(directory)} names another Git directory, as only the one of a working copy may. Delete the file commondir in it.\n`);
+    const stray = writes ? strayIn({ commonDir: main, gitDir: own }) : undefined;
+    if (stray) return failure(stray.to === undefined
+        ? `fatal: Git cannot safely write here: ${shown(stray.path)}. Delete it or put a real file in its place.\n`
+        : `fatal: Git would change files outside of this repository through the link ${shown(stray.path)} to ${shown(stray.to)}. If you want that, make a change in the Git panel of CCC and allow the link there. Otherwise delete it.\n`);
+    const { own: settings, refused } = observeRepositorySettings(cwd, env, common);
+    if (isFree) return start(withoutSettingHooks(local, settings));
+    const filters = refusedFilters(settings, refused);
     if (args[0] === "checkout" && filters.length > 0) {
         console.warn(`[ccc] The settings of this repository name filters that you have not allowed. Files were created without them: ${
             filters.map(shown).join(", ")}. Allow them in the Git panel of CCC, then create the workspace again.`);
@@ -139,6 +144,6 @@ export const hostGit = ((command: string, args: string[], options: GitOptions = 
     // This one writes settings, so it needs the real file.
     if (args[0] === "submodule") return start(withoutFilters(guarded, filters));
     // A command that is added from now on has no effect either.
-    const view = { ...guarded, ...viewOf({ directory, common }, cwd, own, refused) };
+    const view = { ...guarded, ...viewOf({ directory, common }, cwd, settings, refused) };
     return start(args[0] === "checkout" ? withSettings(view, [withoutSubmodules.split("=") as [string, string]]) : view);
 }) as typeof startProgram;

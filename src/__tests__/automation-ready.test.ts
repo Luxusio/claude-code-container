@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { github, jira } from "../../scripts/real-tests/integration-standins.mjs";
@@ -8,6 +8,8 @@ import { localRegistry } from "../automation/adapters/steps.js";
 import { readyMade } from "../automation/domain/ready.js";
 import type { Definition } from "../automation/domain/rule.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
+import { commandsOf, hooksOf } from "../git/adapters/hooks.js";
+import { trust } from "../git/adapters/settings.js";
 import { gitFeature } from "../git/presentation/feature.js";
 import { createIntegrationFeature } from "../integration/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -117,16 +119,21 @@ it.each([true,false])("answers an alert in its thread, and proposes a fix only f
     if (fixable) expect(posted[1].input.text).toContain(g.url);
 });
 
-it("sends nothing to a folder of this computer, whose programs a session could have written", async () => {
+it("sends to a folder of this computer only if nothing there runs that the user has not allowed", async () => {
     await hub();
     agent = () => ({answer:""});
     git("remote","set-url","--push","origin",bare);
     git("switch","-qc","work"); git("commit","-q","--allow-empty","-m","mine");
+    expect((await push()).status).toBe("done");
+    git("commit","-q","--allow-empty","-m","more");
     const ran = join(home,"ran");
     mkdirSync(join(bare,"hooks"),{recursive:true});
     writeFileSync(join(bare,"hooks/pre-receive"),`#!/bin/sh\necho x >> '${ran}'\n`,{mode:0o755});
     expect(JSON.stringify(await push())).toContain("이 컴퓨터의 폴더로 보내는 원격");
     expect(existsSync(ran)).toBe(false);
+    trust(realpathSync(bare),commandsOf(hooksOf({own:[],user:new Set()},bare,realpathSync(bare),realpathSync(bare))));
+    expect((await push()).status).toBe("done");
+    expect(existsSync(ran)).toBe(true);
 });
 
 /** Runs only the step that sends the branch. */

@@ -305,7 +305,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
         // Only a command that prints nothing at all is given up.
         const run = (script: string) => {
             writeFileSync(join(box.root,".git/hooks/pre-commit"),"#!/bin/sh\n" + script + "\n",{mode:0o755});
-            return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500,closed:closed(join(box.root,".git"),path => new Error(path))});
+            return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500,closed:closed({commonDir:join(box.root,".git"),gitDir:join(box.root,".git")},({path}) => new Error(path))});
         };
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }

@@ -3,7 +3,7 @@ import { devNull } from "node:os";
 import { dirname } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import { freeze, type Seen } from "./frozen.js";
-import { closed } from "./links.js";
+import { closed, type Stray } from "./links.js";
 import { ask, change, missing, ruleOf, type Args, type Question, type WriteOptions } from "./process.js";
 
 export { redact, type WriteOptions, type Written } from "./process.js";
@@ -52,17 +52,19 @@ export async function maybe(...[place,args,options]: Asking) {
     return code === 0 ? out.toString("utf8").trimEnd() : undefined;
 }
 type Writing = Args<"change" | "note">;
-export const strayText = (path: string) => "이 저장소의 .git 안에 있는 링크 때문에 Git이 저장소 밖의 파일을 바꾸게 됩니다. 바꾼 것은 없습니다. "
-    + "링크를 지우거나 실제 파일로 바꾼 뒤 다시 시도하세요: " + path;
+export const strayText = ({path,to}: Stray) => to === undefined
+    ? "이 저장소의 .git 안에 Git이 안전하게 쓸 수 없는 항목이 있습니다. 바꾼 것은 없습니다. 지우거나 실제 파일로 바꾼 뒤 다시 시도하세요: " + path
+    : "이 저장소의 .git 안에 있는 링크 때문에 Git이 저장소 밖의 파일을 바꾸게 됩니다. 바꾼 것은 없습니다. "
+        + "Git 패널에서 다시 실행하면 링크를 확인하고 허용할 수 있습니다: " + path + " → " + to;
 async function begin(source: Source, args: Writing, options: WriteOptions, hooks: boolean) {
     const {cwd,commonDir} = source, state = changes.getStore(), isNote = ruleOf(args).kind === "note";
     // A note is for the real settings and starts nothing.
     const frozen = isNote ? undefined : freeze(source,args,hooks);
     try {
-        const look = closed(commonDir,path => new ServerError("not-permitted",strayText(path),{path}));
+        const look = closed(source,stray => new ServerError("not-permitted",strayText(stray),{path:stray.path}));
         if (state) state.begun = true;
-        return await change(cwd,args,{...options,closed:look,started:frozen?.started,env:{...frozen?.env,...options.env},
-            config:[...(frozen?.config ?? ["core.hooksPath=" + devNull]),...(options.config ?? [])]});
+        return await change(cwd,args,{...options,closed:look,started:frozen?.started,env:{...(frozen?.env ?? {GIT_DIR:source.gitDir,GIT_COMMON_DIR:commonDir}),...options.env},
+            config:[...(frozen ? [] : ["core.hooksPath=" + devNull]),...(options.config ?? [])]});
     } finally { frozen?.done(); }
 }
 /** A change with what the user has allowed, as it was when the repository was opened. */

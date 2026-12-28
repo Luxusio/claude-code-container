@@ -6,10 +6,10 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
 import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
-import { digest, fileState } from "./files.js";
+import { clear, digest, fileState, isOwnDirectory } from "./files.js";
 import { maybe, read, text, type Source, type Trusted } from "./run.js";
 import { commandsOf, hooksOf } from "./hooks.js";
-import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, trust, viewOf, type Setting } from "./settings.js";
+import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, submoduleNames, trust, viewOf, type Setting } from "./settings.js";
 
 export { digest, fileState } from "./files.js";
 
@@ -38,10 +38,14 @@ export function allow(repo: Repository, id: string) {
 }
 
 /** Tools such as husky put the same few lines behind every name. */
-function shownHooks(hooks: Setting[]) {
-    const same = new Map<string,string[]>();
-    for (const [key,value] of hooks) same.set(value,[...same.get(value) ?? [],key.slice("hooks/".length)]);
-    return [...same].map(([value,names]) => "훅 " + names.join(", ") + ":\n" + value);
+export function shownHooks(hooks: Setting[]) {
+    const beside = "hooks//", isBeside = ([key]: Setting) => key.startsWith(beside);
+    const list = (title: string, some: Setting[], from: number) => {
+        const same = new Map<string,string[]>();
+        for (const [key,value] of some) same.set(value,[...same.get(value) ?? [],clear(key.slice(from))]);
+        return [...same].map(([value,names]) => title + " " + names.join(", ") + ":\n" + value);
+    };
+    return [...list("훅",hooks.filter(hook => !isBeside(hook)),"hooks/".length),...list("훅이 쓰는 파일",hooks.filter(isBeside),beside.length)];
 }
 /** The folder itself must be the top of a working copy. A repository further up is not used silently. */
 export async function openRepository(folder: string): Promise<Repository> {
@@ -55,10 +59,11 @@ export async function openRepository(folder: string): Promise<Repository> {
     ]);
     const [directory,commonDir] = paths.out.toString("utf8").trimEnd().split("\n");
     if (!commonDir || !settings) throw new ServerError("not-readable","Git이 이 폴더를 사용할 수 없습니다. 폴더 소유자와 .git 항목을 확인하세요.");
-    const [gitDir,real] = await Promise.all([realpath(directory),realpath(commonDir)]), common = digest(real);
+    const [gitDir,real,submodules] = await Promise.all([realpath(directory),realpath(commonDir),submoduleNames(cwd)]), common = digest(real);
+    if (!isOwnDirectory(gitDir,real)) throw new ServerError("not-readable","이 저장소의 .git 폴더가 다른 저장소를 가리킵니다. 그 안의 commondir 파일을 지운 뒤 다시 여세요: " + join(gitDir,"commondir"));
     const refused = notAllowed(real,[...commandsIn(settings),...await submoduleCommands(cwd,gitDir)]);
     const hooks = hooksOf(settings,cwd,real), refusedHooks = notAllowed(real,commandsOf(hooks)), asks = [...refused,...refusedHooks];
-    return {cwd,gitDir,commonDir:real,name:basename(cwd),common,settings,hooks,refused,refusedHooks,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
+    return {cwd,gitDir,commonDir:real,name:basename(cwd),common,settings,hooks,submodules,refused,refusedHooks,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
         ...(asks.length ? {untrusted:{id:commandsId(asks),commands:[...refused.map(([key,value]) => key + " = " + value),...shownHooks(refusedHooks)]}} : {})};
 }
 

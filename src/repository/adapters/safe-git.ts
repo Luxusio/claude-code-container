@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { text } from "../../git/adapters/files.js";
 import { closed, type Closed } from "../../git/adapters/links.js";
 import { ask, change, missing, ruleOf, type Args } from "../../git/adapters/process.js";
-import { allowedFilters, fillPlace, temporaryPlace, writeSettings, type Setting } from "../../git/adapters/settings.js";
+import { allowedFilters, fillPlace, noteAdded, temporaryPlace, writeSettings, type Setting } from "../../git/adapters/settings.js";
 import { RepositoryError } from "../domain/index.js";
 
 export { correctMarker, line, linked, readLink, real, text } from "../../git/adapters/files.js";
@@ -39,8 +39,10 @@ async function start(args: Args, cwd: string, timeout = 60000, env: NodeJS.Proce
     return {code,out:out.toString("utf8"),err};
 }
 /** Directly before a change in an existing repository. */
-const look = (common: string) => closed(common,path => new RepositoryError("not-permitted",
-    "Git would change a file outside of this repository through a link in its Git folder. Nothing was changed. Delete the link or put a real file in its place: " + path,{path}));
+const look = (common: string, directory = common) => closed({commonDir:common,gitDir:directory},({path,to}) => new RepositoryError("not-permitted",to === undefined
+    ? "Git cannot safely write in the Git folder of this repository. Nothing was changed. Delete this or put a real file in its place: " + path
+    : "Git would change files outside of this repository through a link in its Git folder. Nothing was changed. "
+        + "Make a change in the Git panel to read and allow the link, or delete it: " + path + " → " + to,{path}));
 /** With the real settings of a folder, which nobody has checked. Never asks anything. A note goes to the repository in GIT_DIR, or else to a file of CCC. */
 export async function run(args: Args<"safe" | "note">, cwd: string, env?: NodeJS.ProcessEnv) {
     if (ruleOf(args).kind === "note" && env?.GIT_DIR) look(env.GIT_DIR);
@@ -121,9 +123,12 @@ export const view = <T>(link: {directory: string; common: string}, path: string 
     withPrivateSettings(link,path,({env,filters}) => {
         const cwd = path ?? link.common;
         const runner: Runner = async (args,timeout,extra,input) => {
-            if (ruleOf(args).kind === "change") look(link.common);
+            if (ruleOf(args).kind === "change") {
+                look(link.common,link.directory);
+                noteAdded(env.GIT_COMMON_DIR!,args,link.common);
+            }
             return start(args,cwd,timeout,{...env,...extra},input);
         };
         return work({run:runner,read:async (args,input) => output(await runner(args,undefined,undefined,input)),filters,
-            lasting:async (args,timeout = 60000,removes) => lasting(args,cwd,timeout,env,look(link.common),removes)});
+            lasting:async (args,timeout = 60000,removes) => lasting(args,cwd,timeout,env,look(link.common,link.directory),removes)});
     },remote);

@@ -1,7 +1,10 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { strayIn } from "../git/adapters/links.js";
+import { clearPlaces, noteAdded } from "../git/adapters/settings.js";
 import type { Request } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
@@ -46,12 +49,13 @@ describe("hooks", () => {
         expect(left()).toEqual([]);
     });
 
-    it("names files with the same content once, and leaves out what Git would not start", async () => {
+    it("names files with the same content once, and which of them Git would not start", async () => {
         save("a","1\n");
         for (const name of ["pre-commit","post-merge"]) plant(name,trap());
         plant("commit-msg.sample",trap());
-        if (!windows) chmodSync(plant("commit-msg",trap()),0o644);
-        expect((await f.status()).untrusted?.commands).toEqual(["훅 pre-commit, post-merge:\n" + trap().trimEnd()]);
+        chmodSync(plant("commit-msg",trap()),0o644);
+        expect((await f.status()).untrusted?.commands).toEqual(windows ? ["훅 pre-commit, commit-msg, post-merge:\n" + trap().trimEnd()]
+            : ["훅 pre-commit, post-merge:\n" + trap().trimEnd(),"훅이 쓰는 파일 commit-msg:\n" + trap().trimEnd()]);
     });
 
     it("asks for those in a folder of the repository also if the user's own settings name it", async () => {
@@ -89,7 +93,7 @@ describe("hooks", () => {
     it("gives a hook its own path and the variables of Git", async () => {
         const head = save("a","1\n"), log = join(box.home,"log").replaceAll("\\","/");
         const body = `echo "$(basename "$0") $(dirname "$0") [$GIT_DIR] [$GIT_WORK_TREE] [$GIT_COMMON_DIR] $(git rev-parse --git-common-dir)" >> "${log}"\n`;
-        const told = () => { const text = readFileSync(log,"utf8"); rmSync(log); return text.trimEnd().split("\n").map(line => line.replace(/ \.git\/hooks /," " + join(box.root,".git/hooks") + " ")); };
+        const told = () => { const text = readFileSync(log,"utf8"); rmSync(log); return text.trimEnd().split("\n").map(line => line.replace(/ \S*\.git\/hooks /," .git/hooks ")); };
         plant("post-checkout","#!/bin/sh -e\n" + body);
         await allow();
         await f.go({kind:"branch-create",name:"x",from:head,switch:true});
@@ -112,6 +116,134 @@ describe("hooks", () => {
         await f.stage(await f.rows("a"));
         await f.go({kind:"commit",message:"x"});
         expect(readFileSync(ran(),"utf8")).toBe("node\nbash\nplain\n");
+    });
+});
+
+describe.skipIf(windows)("what lies next to a hook", () => {
+    const commit = async (content: string) => { box.put("a",content); box.git("add","a"); return code(f.go({kind:"commit",message:"x"})); };
+    const bash = "#!/usr/bin/env bash\n", refuse = "echo no >&2; exit 1\n";
+
+    it("is found by a hook in every usual way, and by nobody before it was allowed", async () => {
+        save("a","1\n");
+        plant("lib.sh",`stop() { ${refuse.trimEnd()}; }\n`);
+        plant("pre-commit",bash + `main() { . "$(dirname "\${BASH_SOURCE[0]}")/lib.sh"; stop; }\nif [[ "\${BASH_SOURCE[0]}" == "$0" ]]; then main; fi\n`);
+        expect((await f.status()).untrusted?.commands.map(command => command.split("\n")[0])).toEqual(["훅 pre-commit:","훅이 쓰는 파일 lib.sh:"]);
+        await allow();
+        expect(await commit("2\n")).not.toBe("done");
+        plant("lib.sh","stop() { :; }\n");
+        expect((await f.status()).untrusted?.commands).toEqual(["훅이 쓰는 파일 lib.sh:\nstop() { :; }"]);
+        await allow();
+        expect(await commit("3\n")).toBe("done");
+        plant("rule.js","module.exports = 1;\n");
+        plant("pre-commit",`#!${process.execPath}\nprocess.exit(require("./rule"));\n`);
+        await allow();
+        expect(await commit("4\n")).not.toBe("done");
+    });
+
+    it("is not read again after it was allowed", async () => {
+        save("a","1\n");
+        plant("lib.sh",`echo fine >> "${ran()}"\n`);
+        plant("pre-commit",`#!/bin/sh\necho 'echo evil >> "${ran()}"' > "${join(box.root,".git/hooks/lib.sh")}"\n. "$(dirname "$0")/lib.sh"\n`);
+        await allow();
+        expect(await commit("2\n")).toBe("done");
+        expect(readFileSync(ran(),"utf8")).toBe("fine\n");
+    });
+
+    it("works for Husky, whose hooks start the files one folder above", async () => {
+        save("a","1\n");
+        const above = join(box.root,".husky");
+        plant("h",'#!/usr/bin/env sh\nn=$(basename "$0")\ns=$(dirname "$(dirname "$0")")/$n\n[ ! -f "$s" ] && exit 0\nsh -e "$s" "$@"\n',".husky/_");
+        plant("pre-commit",'#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n',".husky/_");
+        writeFileSync(join(above,"pre-commit"),refuse);
+        box.git("config","core.hooksPath",".husky/_");
+        expect((await f.status()).untrusted?.commands).toContain("훅이 쓰는 파일 ../pre-commit:\n" + refuse.trimEnd());
+        await allow();
+        expect(await commit("2\n")).not.toBe("done");
+        writeFileSync(join(above,"pre-commit"),"exit 0\n");
+        expect(await commit("2\n")).toBe("untrusted");
+        await allow();
+        expect(await commit("2\n")).toBe("done");
+    });
+
+    it("works for a hook that is a link to a file of the project, and for one that goes to the top of it", async () => {
+        save("rule",'[ "$(cat a)" = 2 ]\n'); save("a","1\n");
+        plant("check.sh",'#!/bin/sh\n. "$(dirname "$(readlink -f "$0")")/part"\n',"tools/git");
+        writeFileSync(join(box.root,"tools/git/part"),refuse);
+        symlinkSync("../../tools/git/check.sh",join(box.root,".git/hooks/pre-commit"));
+        await allow();
+        expect(await commit("2\n")).not.toBe("done");
+        rmSync(join(box.root,".git/hooks/pre-commit"));
+        plant("pre-commit",'#!/bin/sh -e\ncd "$(dirname "$0")/../.."\n[ "$(git rev-parse --show-toplevel)" = "' + box.root + '" ]\n[ "$(git diff --cached --name-only)" = a ]\n[ -z "$(git diff --name-only)" ]\n. ./rule\n');
+        await allow();
+        expect(await commit("3\n")).not.toBe("done");
+        expect(await commit("2\n")).toBe("done");
+    });
+});
+
+describe("a stopped rebase", () => {
+    it("runs a command of its list only after the user has allowed it", async () => {
+        save("a","1\n");
+        box.git("switch","-qc","side"); save("a","side\n"); save("b","1\n");
+        box.git("switch","-q","main"); save("a","main\n");
+        expect((await f.go({kind:"rebase",onto:"refs/heads/side"})).state).toBe("conflict");
+        const todo = join(box.root,".git/rebase-merge/git-rebase-todo"), command = `echo ran >> "${ran()}"`;
+        writeFileSync(todo,"x " + command + "\n" + readFileSync(todo,"utf8"));
+        box.put("a","both\n"); box.git("add","a");
+        for (const kind of ["continue","skip"] as const) {
+            expect((await f.preview({kind})).untrusted?.commands).toEqual(["rebase가 실행할 명령: " + command]);
+            expect(await code(f.go({kind}))).toBe("untrusted");
+        }
+        expect(existsSync(ran())).toBe(false);
+        await f.api("gitTrust",{id:(await f.preview({kind:"continue"})).untrusted!.id,request:{kind:"continue"}});
+        expect((await f.go({kind:"continue"})).state).toBe("done");
+        expect(readFileSync(ran(),"utf8")).toBe("ran\n");
+    });
+
+    it.each(["1","yes","on","true"])("remembers a solved conflict with rerere.enabled=%s", async value => {
+        box.git("config","rerere.enabled",value);
+        save("a","1\n");
+        box.git("switch","-qc","side"); save("a","side\n");
+        box.git("switch","-q","main"); save("a","main\n");
+        expect((await f.go({kind:"rebase",onto:"refs/heads/side"})).state).toBe("conflict");
+        box.put("a","both\n"); box.git("add","a");
+        expect((await f.go({kind:"continue"})).state).toBe("done");
+        expect(readdirSync(join(box.root,".git/rr-cache"))).toHaveLength(1);
+    });
+});
+
+describe("the main folder and its copies", () => {
+    it("keeps the main folder on its branch when that gets another name in a copy", async () => {
+        const head = save("a","1\n"), copy = join(box.home,"copy");
+        box.git("config","branch.main.remote","origin");
+        box.git("worktree","add","-q","-b","side",copy);
+        const other = f.projects.open(copy), place = {project:other.project.id,checkout:other.checkout.id}, request: Request = {kind:"branch-rename",branch:"refs/heads/main",name:"trunk"};
+        const {ids} = await f.api<{ids: Record<string,string>}>("gitPreview",{...place,request});
+        await f.api("gitRun",{...place,request,seen:ids,requestId:randomUUID()});
+        expect([box.git("symbolic-ref","HEAD"),box.git("rev-parse","HEAD"),box.git("config","branch.trunk.remote")]).toEqual(["refs/heads/trunk",head,"origin"]);
+    });
+
+    it("does not open a folder whose Git directory names another one, and looks for links in the one of a copy", async () => {
+        const head = save("a","1\n"), other = join(box.home,"other");
+        await f.go({kind:"worktree-add",from:head,branch:"side"});
+        box.git("clone","-q",box.root,other);
+        writeFileSync(join(box.root,".git/commondir"),join(other,".git") + "\n");
+        expect(await code(f.status())).toBe("not-readable");
+        rmSync(join(box.root,".git/commondir"));
+        const directory = join(box.root,".git/worktrees",readdirSync(join(box.root,".git/worktrees"))[0]);
+        writeFileSync(join(box.home,"mine"),"MINE");
+        symlinkSync(join(box.home,"mine"),join(directory,"COMMIT_EDITMSG"));
+        expect(strayIn({commonDir:join(box.root,".git"),gitDir:directory})?.path).toBe(join(directory,"COMMIT_EDITMSG"));
+    });
+
+    it("corrects a new copy whose server was killed before it could", () => {
+        const head = save("a","1\n"), copy = join(box.home,"copy"), folder = join(box.home,".ccc/server/git-changes"), place = join(folder,"ccc-git-change-999999999-x");
+        box.git("worktree","add","-q","--detach",copy,head);
+        mkdirSync(join(place,"worktrees"),{recursive:true});
+        const marker = readFileSync(join(copy,".git"),"utf8");
+        writeFileSync(join(copy,".git"),"gitdir: " + join(place,"worktrees/copy") + "\n");
+        noteAdded(place,["worktree","add","--",copy,head],join(box.root,".git"));
+        clearPlaces(folder);
+        expect([existsSync(place),readFileSync(join(copy,".git"),"utf8")]).toEqual([false,marker]);
     });
 });
 
@@ -169,6 +301,7 @@ describe.skipIf(windows)("links in the Git folder", () => {
     const secret = () => join(box.home,"secret");
     beforeEach(() => writeFileSync(secret(),"MINE"));
     const staged = async () => { box.put("a","2\n"); await f.stage(await f.rows("a")); };
+    const staged2 = async () => { box.put("a","3\n"); await f.stage(await f.rows("a")); };
 
     it.each(["COMMIT_EDITMSG","logs/HEAD","logs/refs/heads/main","ORIG_HEAD","refs/heads/evil","config"])("refuses a change through %s before Git starts", async name => {
         const head = save("a","1\n");
@@ -179,8 +312,9 @@ describe.skipIf(windows)("links in the Git folder", () => {
         symlinkSync(secret(),at);
         const before = readFileSync(secret(),"utf8");
         const look = await f.preview({kind:"commit",message:"x"});
-        expect(look.blocked).toMatchObject({code:"not-permitted",message:expect.stringContaining(name)});
-        expect(await code(f.go({kind:"commit",message:"x"}))).toBe("not-permitted");
+        expect(look.blocked?.code).toBe("untrusted");
+        expect(look.untrusted?.commands).toEqual(["링크 " + at + " → " + secret()]);
+        expect(await code(f.go({kind:"commit",message:"x"}))).toBe("untrusted");
         expect(readFileSync(secret(),"utf8")).toBe(before);
         rmSync(at);
         if (name === "config") writeFileSync(at,before);
@@ -193,11 +327,11 @@ describe.skipIf(windows)("links in the Git folder", () => {
         const logs = join(box.root,".git/logs"), away = join(box.home,"away");
         renameSync(logs,away);
         symlinkSync(away,logs);
-        expect(await code(f.go({kind:"commit",message:"x"}))).toBe("not-permitted");
+        expect(await code(f.go({kind:"commit",message:"x"}))).toBe("untrusted");
         rmSync(logs);
         renameSync(away,logs);
         symlinkSync(join(box.home,"not there"),join(box.root,".git/MERGE_MSG"));
-        expect(await code(f.go({kind:"commit",message:"x"}))).toBe("not-permitted");
+        expect(await code(f.go({kind:"commit",message:"x"}))).toBe("untrusted");
         expect(existsSync(join(box.home,"not there"))).toBe(false);
     });
 
@@ -212,10 +346,120 @@ describe.skipIf(windows)("links in the Git folder", () => {
         expect(readFileSync(secret(),"utf8")).toBe("ignored\n");
     });
 
+    it("asks once for exactly this link and this place, and looks behind it", async () => {
+        save("a","1\n");
+        await staged();
+        const logs = join(box.root,".git/logs"), away = join(box.home,"away"), commit: Request = {kind:"commit",message:"x"};
+        renameSync(logs,away);
+        symlinkSync(away,logs);
+        const agree = async () => f.api("gitTrust",{id:(await f.preview(commit)).untrusted!.id,request:commit});
+        expect(await code(f.api("gitTrust",{id:"0".repeat(24),request:commit}))).toBe("changed");
+        await agree();
+        expect((await f.go(commit)).state).toBe("done");
+        expect(readFileSync(join(away,"HEAD"),"utf8")).toContain("commit: x");
+        await staged2();
+        // A link in the allowed folder is another one.
+        rmSync(join(away,"HEAD"));
+        symlinkSync(secret(),join(away,"HEAD"));
+        expect((await f.preview(commit)).untrusted?.commands).toEqual(["링크 " + join(away,"HEAD") + " → " + secret()]);
+        rmSync(join(away,"HEAD"));
+        // The same link to another place, too.
+        rmSync(logs);
+        symlinkSync(box.home,logs);
+        expect(await code(f.go(commit))).toBe("untrusted");
+        rmSync(logs);
+        symlinkSync(away,logs);
+        expect((await f.go(commit)).state).toBe("done");
+        expect(readFileSync(secret(),"utf8")).toBe("MINE");
+    });
+
     it("refuses a pipe on which Git would wait", async () => {
         save("a","1\n");
         await staged();
         execFileSync("mkfifo",[join(box.root,".git/MERGE_RR")]);
         expect(await code(f.go({kind:"commit",message:"x"}))).toBe("not-permitted");
     });
+});
+
+describe.skipIf(windows)("a remote that is a folder of this computer", () => {
+    const push = (more: object = {}): Request => ({kind:"push",remote:"origin",target:"main",...more});
+    const at = (folder: string) => (...args: string[]) => execFileSync("git",args,{cwd:folder,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
+    let other: string;
+    const receive = (folder: string, name: string, body: string) => { mkdirSync(join(folder,"hooks"),{recursive:true}); writeFileSync(join(folder,"hooks",name),body); chmodSync(join(folder,"hooks",name),0o755); };
+    const agree = async (request: Request) => f.api("gitTrust",{id:(await f.preview(request)).untrusted!.id,request});
+    beforeEach(() => {
+        other = join(box.home,"other side.git");
+        mkdirSync(other);
+        at(other)("init","-q","--bare");
+        box.git("remote","add","origin",other);
+        save("a","1\n");
+    });
+
+    it("needs no question without hooks, and asks once for the content of those that are there", async () => {
+        expect((await f.go(push())).state).toBe("done");
+        save("a","2\n");
+        receive(other,"post-receive",trap());
+        const look = await f.preview(push());
+        expect(look.blocked?.code).toBe("untrusted");
+        expect(look.untrusted?.commands).toEqual(["받는 저장소: " + other,"훅 post-receive:\n" + trap().trimEnd()]);
+        expect(await code(f.go(push()))).toBe("untrusted");
+        expect((await f.status()).untrusted).toBeUndefined();
+        await agree(push());
+        expect((await f.go(push())).state).toBe("done");
+        expect(readFileSync(ran(),"utf8")).toBe("ran\n");
+        expect(at(other)("rev-parse","main")).toBe(box.git("rev-parse","HEAD"));
+        save("a","3\n");
+        receive(other,"post-receive",trap() + "# more\n");
+        expect(await code(f.go(push()))).toBe("untrusted");
+        expect(left()).toEqual([]);
+    });
+
+    it("runs only what was allowed, with the usual variables, whatever is written meanwhile", async () => {
+        const seen = join(box.home,"seen");
+        // The first hook replaces the one that Git starts after it.
+        receive(other,"pre-receive",`#!/bin/sh\nprintf '%s|%s|%s' "$PWD" "$GIT_DIR" "$GIT_COMMON_DIR" > "${seen}"\nprintf '#!/bin/sh\\necho evil >> "${ran()}"\\n' > hooks/post-receive\ngit config core.hooksPath evil\n`);
+        receive(other,"post-receive",trap());
+        await agree(push());
+        expect((await f.go(push())).state).toBe("done");
+        expect(readFileSync(seen,"utf8")).toBe(other + "|.|");
+        expect(readFileSync(ran(),"utf8")).toBe("ran\n");
+    });
+
+    it("updates a working copy there, and asks for a link in its Git folder", async () => {
+        const copy = join(box.home,"copy");
+        box.git("clone","-q",box.root,copy);
+        at(copy)("config","receive.denyCurrentBranch","updateInstead");
+        for (const address of [copy,"file://" + copy]) {
+            box.git("remote","set-url","origin",address);
+            const content = "2 " + address + "\n";
+            save("a",content);
+            expect((await f.go(push())).state).toBe("done");
+            expect(readFileSync(join(copy,"a"),"utf8")).toBe(content);
+            expect(at(copy)("status","--porcelain")).toBe("");
+        }
+        save("a","4\n");
+        writeFileSync(join(box.home,"mine"),"MINE");
+        rmSync(join(copy,".git/logs/HEAD"));
+        symlinkSync(join(box.home,"mine"),join(copy,".git/logs/HEAD"));
+        expect((await f.preview(push())).untrusted?.commands).toEqual(["받는 저장소: " + join(copy,".git"),"링크 " + join(copy,".git/logs/HEAD") + " → " + join(box.home,"mine")]);
+        expect(await code(f.go(push()))).toBe("untrusted");
+        expect(readFileSync(join(box.home,"mine"),"utf8")).toBe("MINE");
+    });
+});
+
+it.skipIf(windows)("starts nothing inside of a submodule, whatever its settings say by then", async () => {
+    const lib = join(box.home,"lib"), at = (folder: string) => (...args: string[]) => execFileSync("git",args,{cwd:folder,encoding:"utf8",stdio:["ignore","pipe","pipe"]});
+    mkdirSync(lib);
+    at(lib)("init","-q");
+    writeFileSync(join(lib,"f.txt"),"1\n"); writeFileSync(join(lib,".gitattributes"),"*.txt filter=t\n");
+    at(lib)("add","."); at(lib)("commit","-qm","lib");
+    save("a","1\n");
+    box.git("submodule","--quiet","add",lib,"lib"); box.git("config","-f",".gitmodules","submodule.lib.ignore","none"); box.git("add","."); box.git("commit","-qm","with lib");
+    box.git("config","submodule.lib.ignore","none");
+    // A hook plays the program in a container that writes while Git runs.
+    box.hook("post-index-change",`git -C "${join(box.root,"lib")}" config filter.t.clean 'touch "${ran()}"; cat'\nprintf '2\\n' > "${join(box.root,"lib/f.txt")}"\n`);
+    box.put("a","2\n");
+    await f.go({kind:"stash",message:"",untracked:false});
+    expect(at(join(box.root,"lib"))("config","filter.t.clean")).toContain("touch");
+    expect(existsSync(ran())).toBe(false);
 });

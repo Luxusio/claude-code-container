@@ -6,7 +6,7 @@ import { z } from "zod";
 import { nativeFolders } from "../../project/adapters/folders.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
-import { digest, fileState, readLink, text } from "./files.js";
+import { correctMarker, digest, fileState, line, readLink, text, within } from "./files.js";
 import { isHook } from "./hooks.js";
 import { read, text as answer } from "./run.js";
 
@@ -134,6 +134,15 @@ export async function submoduleCommands(cwd: string, gitDir: string, prefix = ""
     return found;
 }
 
+/** The names that `.gitmodules` gives to submodules. Git also takes settings for them from there. */
+export async function submoduleNames(cwd: string): Promise<string[]> {
+    const file = join(cwd,".gitmodules");
+    if (!existsSync(file)) return [];
+    try { text(file,sizeLimit); } catch { throw new ServerError("not-readable",".gitmodules 파일을 읽을 수 없습니다."); }
+    const {out} = await read({cwd},["config","--list","--file",file,"--no-includes","-z"],{codes:[0,1,128]});
+    return [...new Set(out.toString("utf8").split("\0").flatMap(entry => /^submodule\.(.*)\.[^.\n]+(?:\n|$)/s.exec(entry)?.[1] ?? []))];
+}
+
 /** By the shared Git directory: a digest of each setting that the user has allowed there. */
 const store = jsonStore<Record<string,string>>({file:"git/trust.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.string())});
 /** The directory itself and not its path, where another repository can be later. Undefined if it cannot be read: then nothing is allowed. */
@@ -146,8 +155,8 @@ function permitted(common: string) {
     return new Set(key ? store.read()[key]?.split(" ") : []);
 }
 export const commandsId = (commands: Setting[]) => digest(...commands.flat() as string[]);
-/** A session can make as many files as it wants, so for a hook only the whole hash of its content counts. */
-const permission = (command: Setting) => isHook(command) ? createHash("sha256").update(command[0] + "\0" + command[2]).digest("hex") : commandsId([command]);
+/** A session can make as many files as it wants, so for a hook, a link or a command of a rebase only the whole hash counts. */
+const permission = (command: Setting) => isHook(command) || command[0].startsWith("\0") ? createHash("sha256").update(command[0] + "\0" + command[2]).digest("hex") : commandsId([command]);
 /** Working copies of one repository can have different commands, so each one is remembered on its own. */
 export function notAllowed(common: string, commands: Setting[]) {
     if (!commands.length) return [];
@@ -159,10 +168,10 @@ export function trust(common: string, commands: Setting[]) {
     if (!key) throw new ServerError("not-readable","저장소의 .git 폴더를 읽을 수 없어 허용을 저장하지 못했습니다.");
     store.update(all => { all[key] = [...new Set([...all[key]?.split(" ") ?? [],...commands.map(permission)])].join(" "); });
 }
-/** What Git may see. Of a filter that is not allowed nothing is left: `required` without its command would make Git give up. */
+/** What Git may see. Of a filter or hook that is not allowed nothing is left: `required` or an event without its command would make Git give up. */
 function without(own: Setting[], refused: Setting[]) {
     const keys = new Set(refused.map(([key]) => key));
-    const sections = refused.map(([key]) => key).filter(key => programs.test(key) && /^(lfs|filter)\./.test(key))
+    const sections = refused.map(([key]) => key).filter(key => programs.test(key) && /^(lfs|filter|hook)\./.test(key))
         .map(key => key.startsWith("lfs.") ? "lfs." : key.slice(0,key.lastIndexOf(".") + 1));
     // `refused` has the names as they are shown.
     return own.filter(([key]) => !keys.has(openKey(key)) && !sections.some(section => openKey(key).startsWith(section)));
@@ -229,9 +238,13 @@ export function fillPlace(place: string, common: string, files: PrivateFiles, mo
     return linked;
 }
 
+/** Before 2.48 Git writes `place` into a new working copy, and a later server has to correct that if this one is killed. */
+export function noteAdded(place: string, args: readonly string[], common: string) {
+    if (args[0] === "worktree" && args[1] === "add") writeFileSync(join(place,"adds"),JSON.stringify({path:args.at(-2),common}));
+}
 const isRunning = (pid: number) => { try { process.kill(pid,0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; } };
 /** Removes the settings that a killed process left behind: they can hold a login. */
-function clearPlaces(folder: string) {
+export function clearPlaces(folder: string) {
     for (const name of readdirSync(folder)) {
         const pid = Number(/^ccc-git-(?:view|copy|change)-(\d+)-/.exec(name)?.[1]);
         if (!pid || isRunning(pid)) continue;
@@ -239,6 +252,11 @@ function clearPlaces(folder: string) {
         let git = 0;
         try { git = Number(text(join(folder,name,"pid"))); } catch { /* Git had not begun, or this is of another kind. */ }
         if (git && isRunning(git)) continue;
+        try {
+            const {path,common} = z.object({path:z.string(),common:z.string()}).parse(JSON.parse(text(join(folder,name,"adds"))));
+            // Only if it still names this place.
+            if (within(join(folder,name),line(join(path,".git")).replace(/^gitdir: /,""))) correctMarker(path,common);
+        } catch { /* It added no working copy, or that is gone. */ }
         try { rmSync(join(folder,name),{recursive:true,force:true}); } catch { /* It belongs to somebody else. */ }
     }
 }

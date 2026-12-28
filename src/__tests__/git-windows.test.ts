@@ -148,7 +148,7 @@ windows("ends Git with everything it started, at the limit and when the user can
     const stop = new AbortController();
     setTimeout(() => stop.abort(),1500);
     from = Date.now();
-    expect((await change(box.root,["fetch",url],{signal:stop.signal,closed:closed(join(box.root,".git"),path => new Error(path))})).cancelled).toBe(true);
+    expect((await change(box.root,["fetch",url],{signal:stop.signal,closed:closed({commonDir:join(box.root,".git"),gitDir:join(box.root,".git")},({path}) => new Error(path))})).cancelled).toBe(true);
     expect(Date.now() - from).toBeLessThan(10000);
     expect(await running()).toBe(0);
 });

@@ -263,7 +263,12 @@ connects follow the same rule, because Git on this computer would send the user'
 - Hooks are files and not settings, but they follow the same rule (`src/git/adapters/hooks.ts`). A hook is allowed by its
   whole content, once: the same content runs without a question from then on, and another content is asked about again. The
   question shows the text of a hook in the repository and the path of any other one. Hooks in a folder that the user's own
-  settings name, outside of the repository, need no question. What a hook starts from other files is not part of the answer.
+  settings name, outside of the repository, need no question. The files next to a hook are asked about in the same way, and
+  so are those one folder above for Husky (`.husky/_`). Other files of the project that a hook starts are not part of the
+  answer, and the question says so. More than 500 files in the folder of the hooks are too many to look at.
+- What only one request needs is asked when it is previewed (`Preview.untrusted`, answered by `gitTrust` with that request): links
+  that lead out of the Git directory, `exec` lines of a stopped rebase, and what a repository on this computer runs when it
+  receives a push.
 - The question shows no login. Logins in addresses, values of headers and secrets are replaced by `•••`. A change of a hidden
   part is asked about again.
 - Until then the panel only reads, without these settings, and nothing is written, fetched or pushed.
@@ -277,13 +282,15 @@ connects follow the same rule, because Git on this computer would send the user'
 - Reading and changing use a copy of the settings from the moment of the check, so a command that is added later has no effect.
   A change gets a private folder of its own in `~/.ccc/server/git-changes` (`frozen.ts`), which Git takes for the shared Git
   directory: the allowed settings and the allowed content of the hooks are in there, everything else leads to the real
-  directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. A shell hook finds its own path in
-  `$0` as usual, and every hook gets the variables that Git itself gives. A hook in another language runs from a copy with the
-  same name. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of
+  directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. Hooks and the
+  files next to them run from a copy in which they find each other, with the project around them as links (`hook-tree.ts`), and
+  they get the variables that Git itself gives. Edits inside of submodules are not looked for, because Git would start itself
+  there with other settings. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of
   a process that was killed, once its Git has ended too. Fetch and push do not enter submodules.
 - Before every change CCC looks for links in the Git directory that lead out of it, and for pipes (`links.ts`). Git would write
-  through them. If there is one, nothing is changed and the answer names it. `hooks` and `info` may lead elsewhere, because Git
-  only reads them.
+  through them. A link is asked about once, for exactly this link and this place, and what is behind it follows the same rule.
+  So a repository of `git-new-workdir` or `repo`, or `objects` on another disk, works after one answer. A pipe is refused. `hooks`
+  and `info` may lead elsewhere, because Git only reads them. A `.git` folder that names another one in `commondir` is not opened.
 - Only a command that writes settings gets the real file. It starts no program.
 
 What still runs without this question when the user stages, commits, switches, merges, rebases, fetches or pushes, also in
@@ -294,7 +301,6 @@ Docker projects:
 - **The address of a remote** (`remote.*.url` and `pushurl`). The push sheet shows it, Fetch does not. Git asks the credential
   helper only for the login of that host. A helper that answers for every host gives its login to any address, so limit it to
   one host (`credential.https://<host>.helper`). A `.lfsconfig` in the files can name an LFS server in the same way.
-- If a remote is a folder on this computer, the hooks and settings of that folder, as with any push there.
 
 ## One way to run Git
 

@@ -29,6 +29,8 @@ export interface SheetOptions {
 export interface SheetHost {
     preview(request: Request): Promise<Preview>;
     run(request: Request, seen: Record<string,string>): Promise<Outcome>;
+    /** Shows what this request would start or change on this computer, and allows it if the user wants that. */
+    allow(request: Request, wanted: NonNullable<Preview["untrusted"]>): Promise<unknown>;
     /** Gives Git the name and the address of the user. */
     author(name: string, email: string): Promise<unknown>;
     /** Present lines of a changed file. */
@@ -135,6 +137,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         if (changed && request?.kind === "commit" && changed.read.length) void show(changed.read,contents);
         if (blocked?.code === "no-author") body.append(askAuthor());
         else if (blocked) body.append(notice({kind:"state",text:blocked.message}));
+        const {untrusted} = preview;
+        if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(look,tell))));
         else if (confirm) body.append(h("div",{class:"git-confirm"},checkbox(confirm.message + " 확인했습니다.",{onchange(checked) {
             sure = checked;
             allow();
