@@ -43,14 +43,21 @@ function lending(address: string, patience = 60_000) {
 const wait = (ms: number) => new Promise(done => { setTimeout(done,ms); });
 /** How many points of a picture are red. The browser itself reads the JPEG. */
 async function redIn(jpeg: Buffer) {
-    const {PNG} = await import("pngjs"), {chromium} = await import("playwright-core"), viewer = await chromium.launch({executablePath:installed,chromiumSandbox:process.getuid?.() !== 0});
-    const page = await viewer.newPage({viewport:{width:1280,height:800}});
-    await page.setContent(`<body style="margin:0"><img src="data:image/jpeg;base64,${jpeg.toString("base64")}">`);
-    const {data} = PNG.sync.read(await page.screenshot());
-    await viewer.close();
-    let red = 0;
-    for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 80) red++;
-    return red;
+    const {chromium} = await import("playwright-core"), viewer = await chromium.launch({executablePath:installed,chromiumSandbox:process.getuid?.() !== 0});
+    try {
+        return await (await viewer.newPage()).evaluate(async address => {
+            const image = new Image();
+            image.src = address;
+            await image.decode();
+            const canvas = document.createElement("canvas"), draw = canvas.getContext("2d")!;
+            [canvas.width,canvas.height] = [image.width,image.height];
+            draw.drawImage(image,0,0);
+            const {data} = draw.getImageData(0,0,canvas.width,canvas.height);
+            let red = 0;
+            for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 80) red++;
+            return red;
+        },"data:image/jpeg;base64," + jpeg.toString("base64"));
+    } finally { await viewer.close(); }
 }
 const box = "<body style='margin:0;background:#f00'>MAILWORD";
 it.skipIf(!installed)("password: plain, placeholder, label with a colon, role, name with quotes", async () => {
@@ -185,6 +192,12 @@ it.skipIf(!installed)("the picture has nothing of other sites, however a page ho
         expect(seen.text).not.toContain("MAILWORD");
         expect(await redIn(seen.picture!)).toBe(0);
     }
+});
+it.skipIf(!installed)("the picture has what the agreed site shows", async () => {
+    const a = await serve("A"), b = await start();
+    pages["A/"] = box;
+    await b.open(a + "/");
+    expect(await redIn((await b.see()).picture!)).toBeGreaterThan(100_000);
 });
 it.skipIf(!installed)("the log has the lines of the agreed site only", async () => {
     const other = await serve("MAIL"), third = await serve("CDN"), a = await serve("A"), l = lending(a);
