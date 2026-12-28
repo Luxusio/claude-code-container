@@ -1,5 +1,5 @@
 import { blockedReasons } from "../../account/domain/index.js";
-import { callable, control, isControl } from "../domain/control.js";
+import { approval, callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
 import { allSteps, scope, type StepDefinition } from "../domain/rule.js";
 import { admissible, asks, causes, failureOf, isAfter, isUntouched, next, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
@@ -8,6 +8,8 @@ import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/eng
 import { accepted, completed } from "./input.js";
 
 const largest = 262144, maxCalls = 200, maxTries = 3, maxFailed = 100, maxHeard = 200;
+/** The last time that a date can hold. */
+const lastMoment = 8.64e15;
 /** How long a wait without a time takes at most before the step looks again. That reads numbers and never calls a model. */
 const lookAgain = 900000, noticeAgain = 60000;
 /** Pause of a step whose events came during its look twice in a row or more. It doubles each time. */
@@ -28,8 +30,14 @@ const output = (value: unknown): Json => {
     if (text.length > largest) throw new AutomationError("too-large","단계 결과가 너무 큽니다.");
     return JSON.parse(text) as Json;
 };
+/** Whether something can end this wait: the user, its time, or the next look at a limit or an event. */
+function endable({reason,until,choices,fixed}: JsonObject): boolean {
+    const timed = typeof until === "number" && Math.abs(until) <= lastMoment, offered = choices ?? [];
+    if (until !== undefined && until !== null && !timed || !Array.isArray(offered) || !offered.every(isObject)) return false;
+    return reason === "time" ? timed : reason === "answer" ? !fixed || offered.length > 0 : reason === "approval" || reason === "limit" || reason === "event";
+}
 /** A plugin may give back anything. Undefined: it says nothing about what happened. */
-const outcome = (value: unknown): StepOutcome | undefined => isObject(value) && (!("wait" in value) || isObject(value.wait)) ? value as unknown as StepOutcome : undefined;
+const outcome = (value: unknown): StepOutcome | undefined => isObject(value) && (!("wait" in value) || isObject(value.wait) && endable(value.wait)) ? value as unknown as StepOutcome : undefined;
 /** Something was written already. Failing or looking it up again would not make its result smaller. */
 function written(value: unknown): {output: Json; note?: string} {
     try { return {output:output(value)}; } catch { /* keep the small parts, such as IDs and addresses */ }
@@ -94,7 +102,7 @@ export function createEngine(ports: EnginePorts) {
     }
     /** `since`: number of events when the attempt began. */
     function suspend(id: string, path: string, given: Omit<Wait,"id">, since = events) {
-        const {reason,question,choices} = given, before = runs.read(id)!, cause = causes.find(c => c === given.cause);
+        const {reason,question} = given, choices = reason === "approval" && !given.choices?.length ? approval : given.choices, before = runs.read(id)!, cause = causes.find(c => c === given.cause);
         const account = blockedReasons.find(r => r === given.account);
         const looks = reason === "limit" || reason === "event";
         const key = id + "|" + path, count = events - since;
@@ -251,7 +259,7 @@ export function createEngine(ports: EnginePorts) {
             let result: StepOutcome;
             try {
                 const given = outcome(await interruptible<unknown>(work,signal));
-                if (!given) throw new AutomationError("output","단계가 결과를 돌려주지 않았습니다: " + a.operation);
+                if (!given) throw new AutomationError("output","단계가 알맞은 결과를 돌려주지 않았습니다. 플러그인을 업데이트하거나 만든 사람에게 알려 주세요: " + a.operation);
                 result = given;
             }
             catch (error) {

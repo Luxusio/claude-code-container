@@ -115,6 +115,26 @@ it("fails a step of a plugin that gives nothing back, and looks a write up befor
     expect(writes).toHaveLength(4);
 });
 
+it("fails a step whose wait nothing could end, and offers the usual choices for an approval without any", async () => {
+    const s = await serve(), rule = enable(s,define([step("make","fake/blind")],{limit:20}));
+    const waits = [{reason:"time",key:"k"},{reason:"time",key:"k",until:"soon"},{reason:"event",key:"k",until:NaN},{reason:"limit",key:"k",until:1e300},{reason:"later",key:"k"},{key:"k"},
+        {reason:"answer",key:"k",question:"?",choices:"a"},{reason:"answer",key:"k",question:"?",choices:[null]},{reason:"answer",key:"k",question:"?",fixed:true}];
+    for (const [n,wait] of waits.entries()) {
+        write.mockResolvedValueOnce({wait} as never);
+        const run = await send(s,"A-" + n);
+        expect(s.run(run),JSON.stringify(wait)).toMatchObject({rule,activities:{make:{state:"failed",error:{code:"output"}}}});
+    }
+    // No time at all is fine where CCC looks again by itself.
+    write.mockResolvedValueOnce({wait:{reason:"event",key:"k",until:null}} as never);
+    expect(status(s.run(await send(s,"B-1")))).toMatchObject({status:"event",wait:{until:clock + 900000}});
+    write.mockResolvedValueOnce({wait:{reason:"approval",key:"k",question:"?"}});
+    const asked = await send(s,"B-2"), {wait} = status(s.run(asked));
+    s.engine.answer(asked,wait!.id,{choice:"approve"});
+    await s.engine.idle();
+    expect(write.mock.lastCall![1].answer).toEqual({choice:"approve"});
+    expect(state(s,asked)).toBe("done");
+});
+
 it("fills in the account of the rule for code as well, in the preview and in the run", async () => {
     const s = await serve(), seen: unknown[] = [];
     context.services.contributions!.registerBuiltin("who","1",{steps:[{id:"who/am",title:"누구",effect:"read",input:{type:"object",properties:{environment:{type:"string"},profile:{type:"string"}}},output:{type:"object"},

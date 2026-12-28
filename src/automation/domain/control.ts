@@ -19,6 +19,8 @@ export const controls: OperationInfo[] = [
         output:{type:"object",properties:{approved:{type:"boolean"}}}},
 ];
 export const isControl = (id: string) => controls.some(c => c.id === id);
+/** What an approval offers if its step names no choices. The Inbox shows the same. */
+export const approval = [{id:"approve",label:"승인"},{id:"reject",label:"거절"}];
 /** A code step has its own conditions and values. It may only wait. */
 export const callable = (id: string) => id !== "condition" && id !== "transform" && id !== "code";
 
@@ -35,7 +37,7 @@ export function control(id: string, input: JsonObject, context: {startedAt: numb
         case "ask": return answer ? {output:{...answer}} : {wait:{reason:"answer",key:"ask",question:String(input.question),
             ...(Array.isArray(input.choices) && input.choices.length ? {choices:input.choices as unknown as Wait["choices"]} : {})}};
         case "approve":
-            if (!answer) return {wait:{reason:"approval",key:"approve",question:String(input.question),choices:[{id:"approve",label:"승인"},{id:"reject",label:"거절"}]}};
+            if (!answer) return {wait:{reason:"approval",key:"approve",question:String(input.question),choices:approval}};
             return answer.choice === "approve" ? {output:{approved:true}} : {output:{approved:false},stop:"승인이 거절되어 끝냈습니다."};
     }
     throw new AutomationError("step-missing","단계를 찾을 수 없습니다: " + id);
