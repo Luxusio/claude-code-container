@@ -66,7 +66,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         session(chosen: boolean) {
             const terminal = buttons.get("terminal");
             if (!terminal) return;
-            setButton(terminal,{blocked:chosen ? "" : "스레드나 세션을 먼저 여세요. 터미널은 그 아래에 열립니다."});
+            setButton(terminal,{blocked:chosen ? "" : "터미널은 스레드 안에서 열립니다. 스레드의 ⋯ 메뉴에서 ‘터미널로 보기’를 누르세요."});
         },
         /** The relations stand beside the usual tools as long as there are some, else with the rarely used ones. */
         related(some: boolean) {

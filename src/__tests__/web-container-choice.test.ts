@@ -58,7 +58,7 @@ it.each([["engine-missing",true],["engine-unavailable",true],["engine-forbidden"
         () => ({project:"a",checkout:"c",profile:"default"}),() => ({project:"a"}),{changed:vi.fn(),local:vi.fn()});
     container.show(true);
     await settle();
-    expect(inPage(container.root).textContent.includes("AI에게 맡기기")).toBe(offered);
+    expect(inPage(container.root).textContent.includes("Docker 문제를 AI에게 맡기기")).toBe(offered);
     container.end();
 });
 
@@ -83,7 +83,10 @@ it("repeats the request of a container whose answer was lost, also when an earli
     form.sent[1].refuse("unconfirmed");
     await settle();
     inPage(form.container.root).all.find(e => e.dataset.action === "check")!.press();
+    // The answer is there at once and the same. The user sees for a moment that it was asked for.
     await settle();
+    expect(form.container.state().state).toBe("checking");
+    await vi.waitFor(() => { expect(form.container.state().state).toBe("prepare"); });
     void form.container.ensure().catch(() => undefined);
     await settle();
     expect(form.sent).toHaveLength(3);

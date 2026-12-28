@@ -287,7 +287,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await picture("outdated");
   await page.evaluate(()=>{Object.assign(window.server,{container:{state:"unavailable",reason:"engine"},operation:null});window.emit([],true);});
   await root.getByText(/Docker가 꺼져 있거나 응답하지 않습니다/).waitFor();
-  await button("AI에게 맡기기").waitFor();
+  await button("Docker 문제를 AI에게 맡기기").waitFor();
   assert.equal(await button("중지").count()+await button("준비").count()+await button("교체").count(),0);
   await page.setViewportSize({width:360,height:800});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=360),"fits a narrow page");

@@ -81,7 +81,7 @@ export function createFolders(app: App, changed: () => void) {
             icon("folder"),h("span",{class:"clip"},folderName(path)),h("small",{class:"ui-quiet clip"},project ? "연결됨" : path)))),h("li",{class:"part"},"홈 폴더")] : []),...entries.map(entry => h("li",{},bare(open(entry.name),
             icon("folder"),h("span",{class:"clip"},entry.name),
             (entry.project || entry.repository) && h("small",{class:"ui-quiet"},entry.project ? "연결됨" : "Git")))));
-        if (!entries.length) list.append(h("li",{},h("p",{},"안에 다른 폴더가 없습니다.")));
+        if (!entries.length) list.append(h("li",{},h("p",{},"안에 다른 폴더가 없습니다. 파일은 여기에 보이지 않습니다.")));
         note.textContent = cut ? "폴더가 많아 일부만 보여줍니다. 찾는 폴더가 없으면 경로를 입력하세요." : "";
         list.scrollTop = 0;
         rove(buttons()[0]);

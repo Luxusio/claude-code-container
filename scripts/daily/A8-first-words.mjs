@@ -86,16 +86,12 @@ await task("A8","처음 쓰는 Claude와 Codex에 말하기",async t => {
         await other.keyboard.insertText("안녕 반가워");
         await other.keyboard.press("Enter");
         await log(other).getByText("안녕 반가워").waitFor({timeout:1000});
-        await other.getByRole("button",{name:"실행 환경 열기"}).waitFor({timeout:10000});
+        await other.getByRole("button",{name:"이 컴퓨터에서 실행"}).waitFor({timeout:10000});
+        await other.getByText("아직 보내지 않았습니다").waitFor();
         await t.picture(other,"docker-off");
     });
-    await t.step("this computer is chosen, and the words are sent again",async () => {
-        await other.getByRole("button",{name:"실행 환경 열기"}).click();
-        await other.locator(".ui-select:visible").filter({hasText:"Docker 컨테이너"}).first().click();
-        await other.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"이 컴퓨터"}).click();
-        await other.getByText("컨테이너 없이 내 계정 권한으로").waitFor();
-        await other.locator(".tree .project").click();
-        await other.getByRole("button",{name:"다시 보내기"}).click();
+    await t.step("this computer is chosen, and the words are sent",async () => {
+        await other.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
     });
     await t.step("the conversation leads to the questions of Claude, and the words arrive once after them",async () => {
         await other.getByText("시작하기 전에 답할 것이 있습니다").waitFor({timeout:20000});
@@ -118,6 +114,8 @@ await task("A8","처음 쓰는 Claude와 Codex에 말하기",async t => {
         await other.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Codex"}).click();
         await field(other,"내 일").fill("코덱스야 안녕");
         await other.keyboard.press("Enter");
+        // It is a new conversation, so it is asked for its place too.
+        await other.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
         await other.getByText("시작하기 전에 답할 것이 있습니다").waitFor({timeout:20000});
         assert.equal(await log(other).getByText("코덱스야 안녕",{exact:true}).count(),1);
         await t.picture(other,"codex-asks-first");
