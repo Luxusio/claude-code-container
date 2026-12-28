@@ -22,6 +22,8 @@ await task("A3","Windows 앱 설치",async t => {
     const press = (window, button, seconds = 60) => { const r = hands("press",window,button,seconds); assert.equal(r.status,0,r.stdout + r.stderr); console.log("   " + r.stdout.trim()); };
     /** The X of the window. */
     const close = () => { const r = hands("close","CCC"); assert.equal(r.status,0,r.stdout + r.stderr); };
+    /** The console of the test machine lies in front of what a program opens. */
+    const front = () => { const r = hands("front","CCC"); assert.equal(r.status,0,r.stdout + r.stderr); };
     /** As a double click: the program belongs to nobody and shows its window. */
     const start = (file, ...args) => { const child = spawn(file,args,{env:t.env,cwd:t.home,detached:true,stdio:"ignore"}); child.unref(); started.push(child.pid); return child; };
     const opened = () => until(() => t.server() && alive(t.server().identity.pid),"the server",60000);
@@ -86,8 +88,10 @@ await task("A3","Windows 앱 설치",async t => {
         });
         const same = async word => {
             const {page,leave} = await app();
-            await page.locator(".tree .project").first().click();
-            await page.locator(".thread-main-button").first().click();
+            // CCC opens where the user was, and the window takes the input because the one before is gone.
+            await page.locator(".xterm-screen").first().waitFor();
+            front();
+            await until(() => page.locator('[data-action="claim"]').isVisible().then(shown => !shown),"the window takes the input by itself",10000);
             await page.locator(".xterm-screen").first().click();
             await page.keyboard.type("echo %KEPT%-" + word);
             await page.keyboard.press("Enter");
@@ -98,7 +102,9 @@ await task("A3","Windows 앱 설치",async t => {
         await t.step("the Start menu opens it with the same session",async () => {
             // The Start menu starts the shortcut.
             execFileSync("powershell.exe",["-NoProfile","-Command",`Start-Process -FilePath '${link.replaceAll("'","''")}'`],{env:t.env,windowsHide:true});
-            await delay(8000);
+            await delay(4000);
+            front();
+            await delay(5000);
             assert.match(look("start-menu"),/\{CCC\}/);
             close();
             press("실행 중인 세션이 1개","계속 실행하고 종료",20);
@@ -132,9 +138,14 @@ await task("A3","Windows 앱 설치",async t => {
             press("CCC","제거|Uninstall",30);
             await delay(4000);
             look("removal-question");
-            press("실행 중인 세션이 1개",".*(?:종료|제거).*",60);
+            // The app is open and closes first. Then the removal asks about the session itself.
+            press("실행 중인 세션이 1개","계속 실행하고 종료",30);
+            await delay(5000);
+            look("removal-session");
+            press("실행 중인 세션이 1개","세션을 끝내고 제거",60);
             await until(() => !existsSync(root) && !existsSync(link),"the app is gone",60000);
             look("removed");
+            press("CCC","닫기|Close",30);
             assert(existsSync(join(t.home,".ccc/server")) && existsSync(project));
             await until(() => !t.running().length,"nothing of CCC runs");
         });
