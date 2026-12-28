@@ -10,6 +10,7 @@ import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "chil
 import { randomBytes, createHash, timingSafeEqual } from "crypto";
 import { StringDecoder } from "string_decoder";
 import {
+    appendFileSync,
     constants,
     fstatSync,
     lstatSync,
@@ -26,6 +27,7 @@ import {
     closeSync,
     mkdirSync,
     linkSync,
+    renameSync,
     unlinkSync,
 } from "fs";
 import { join, dirname, basename, relative, isAbsolute, sep, resolve } from "path";
@@ -874,17 +876,32 @@ export function parseClipboardImagePathText(input: string): string[] {
     return [];
 }
 
-/** Texts from containers that look like the path of an image. Whoever wrote them there must not get such a file of this computer. */
-const pathsFromContainers = new Set<string>();
-const pathIn = (text: string) => text.trim().replace(/^['"]+|['"]+$/g, "").trim();
-function rememberTextOfContainer(text: string): void {
-    const path = pathIn(text);
-    if (!isImageFilePath(path)) return;
-    pathsFromContainers.delete(path);
-    pathsFromContainers.add(path);
-    if (pathsFromContainers.size > 1000) pathsFromContainers.delete(pathsFromContainers.values().next().value!);
+/** A mark for each of the last texts from containers. Whoever wrote them there must not get a file of this computer that they name.
+ *  On the disk, because the clipboard outlives this server. No container sees this folder. */
+const containerTexts = () => join(cccHome(), "run", "clipboard.texts");
+const mostContainerTexts = 1000;
+/** Systems differ in what they cut off or change around a text, so none of that counts. */
+const markOfText = (text: string) => createHash("sha256").update(text.replace(/[\s\p{C}\p{Z}'"]+/gu, "")).digest("hex");
+function marksOfContainers(): string[] {
+    try { return readFileSync(containerTexts(), "utf-8").split("\n").filter(Boolean); }
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+    }
 }
-const isFromContainer = (text: string) => pathsFromContainers.has(pathIn(text));
+function rememberTextOfContainer(text: string): void {
+    const mark = markOfText(text), marks = marksOfContainers(), path = containerTexts();
+    if (marks.at(-1) === mark) return;
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    if (marks.length < 2 * mostContainerTexts) { appendFileSync(path, mark + "\n", { mode: 0o600 }); return; }
+    const fresh = `${path}.${process.pid}`;
+    writeFileSync(fresh, [...marks.slice(1 - mostContainerTexts), mark, ""].join("\n"), { mode: 0o600 });
+    renameSync(fresh, path);
+}
+/** In doubt it is one. Then it stays a text. */
+function isFromContainer(text: string): boolean {
+    try { return marksOfContainers().includes(markOfText(text)); } catch { return true; }
+}
 
 export function buildImageFileClipboardFallbackFromPaths(
     paths: string[],
@@ -1461,7 +1478,8 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                 try {
                     const text = await readClipboardUpload(req);
                     rememberTextOfContainer(text);
-                    await writeClipboardText(text, plat);
+                    // Once more afterwards: of several at the same time, the last one stays in the clipboard.
+                    try { await writeClipboardText(text, plat); } finally { rememberTextOfContainer(text); }
                     res.writeHead(204);
                     res.end();
                 } catch (error) {

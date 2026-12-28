@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, writeFileSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, join } from "path";
-import { overwriteBelow, readBelow, readFileNow } from "@ccc/safe-files";
+import { overwriteBelow, readBelow, readFileNow, UnsafeFile } from "@ccc/safe-files";
 import { withCodexConfigLock } from "../../codex-config-lock.js";
 import { getClaudeJsonFile, getCodexConfigFile } from "../../utils.js";
 import { LIVE_WEB_VARIABLE } from "../domain/live-web.js";
@@ -17,6 +17,13 @@ function readOptionalDocument(file: string): (() => string) | undefined {
 
 export function readHostMcpDocument(): (() => string) | undefined {
     return readOptionalDocument(join(homedir(), ".claude.json"));
+}
+
+const isLink = (file: string) => { try { return lstatSync(file).isSymbolicLink(); } catch { return false; } };
+/** Nobody chose this at the moment, so the session starts without it. */
+function leaveOut(file: string): void {
+    console.warn(`[ccc] ${file} is a link, so CCC left it unchanged. Codex starts without the MCP servers that CCC adds. `
+        + "Replace the link with an ordinary file, or delete it, then start again.");
 }
 
 function isPermissionError(error: unknown): boolean {
@@ -70,12 +77,18 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
             // A container writes in this folder. Through a link of it CCC would read and change a file somewhere else.
             let existingText = "";
             try { existingText = readBelow(dirname(codexConfigFile), basename(codexConfigFile), longest).toString("utf-8"); }
-            catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw codexConfigAccessError("read", codexConfigFile, error); }
+            catch (error) {
+                if (error instanceof UnsafeFile && error.trouble === "link" && isLink(codexConfigFile)) { leaveOut(codexConfigFile); return undefined; }
+                if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw codexConfigAccessError("read", codexConfigFile, error);
+            }
             return {binding: codexConfigFile, existingText};
         },
         publishCodexProfile: (file, text) => {
             try { overwriteBelow(dirname(file), basename(file), text, {mode: 0o600, flush: true}); }
-            catch (error) { throw codexConfigAccessError("write", file, error); }
+            catch (error) {
+                if (error instanceof UnsafeFile && error.trouble === "link" && isLink(file)) leaveOut(file);
+                else throw codexConfigAccessError("write", file, error);
+            }
             return undefined;
         },
         publishClaudeProfile: (file, text) => {

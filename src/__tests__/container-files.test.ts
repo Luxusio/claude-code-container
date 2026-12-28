@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,6 +13,9 @@ import { profileClaudeDir, profileCodexDir } from "../home-layout.js";
 import { maybeUnfinished } from "../inbox/adapters/conflicts.js";
 import { placeSkills, removeSkills, type CliPlace } from "../plugin/adapters/skill-copies.js";
 import type { Plugin } from "../plugin/domain/index.js";
+import { createFileFeature } from "../files/presentation/feature.js";
+import { nativeProjects } from "../project/composition/native.js";
+import { createTalkFeature } from "../talk/presentation/feature.js";
 import { nativeFolders } from "../project/adapters/folders.js";
 import { seenFrom } from "../talk/adapters/find.js";
 import { talkFiles } from "../talk/adapters/files.js";
@@ -23,6 +26,12 @@ import { codexLine } from "../talk/domain/codex.js";
 import { plainName } from "../talk/domain/files.js";
 import { taskImages } from "../task/adapters/images.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+
+const exchange = vi.hoisted(() => ({fault:undefined as Error | undefined}));
+vi.mock("@ccc/safe-files",async original => {
+    const actual = await original<typeof import("@ccc/safe-files")>();
+    return {...actual,exchangeIn:(...all: Parameters<typeof actual.exchangeIn>) => { if (exchange.fault) throw exchange.fault; actual.exchangeIn(...all); }};
+});
 
 /** What a container can leave in the folders that CCC reads and writes, against each part of CCC that does so. */
 const windows = process.platform === "win32", project = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -203,10 +212,20 @@ describe("a database of another tool", () => {
         db.close();
         expect(await rowsOf(join(home,"none.db"),wanted,home)).toEqual([]);
     });
-    it("cannot keep CCC busy: a view is no table, and nobody waits for ever", async () => {
+    it("cannot keep CCC busy: a view is no table", async () => {
         const endless = "with recursive n(id) as (select 1 union all select id + 1 from n) select id from n";
         await expect(rowsOf(make(join(home,"view.db"),"create view t as " + endless),wanted,home)).rejects.toThrow("No table t");
-        await expect(rowsOf(make(join(home,"slow.db"),"create table t (id text)"),wanted,home,1)).rejects.toThrow("in time");
+    });
+    it.skipIf(windows)("ends by itself while SQLite waits, even if nobody ends it",{timeout:10_000}, async () => {
+        const path = make(join(home,"slow.db"),"create table t (id text)");
+        pipe(path + "-journal");
+        const started = Date.now();
+        await expect(rowsOf(path,wanted,home,300)).rejects.toThrow("in time");
+        expect(Date.now() - started).toBeLessThan(1000);
+        const kill = vi.spyOn(ChildProcess.prototype,"kill").mockReturnValue(true);
+        await expect(rowsOf(path,wanted,home,300)).rejects.toThrow("in time");
+        expect(kill).toHaveBeenCalled();
+        expect(Date.now() - started).toBeGreaterThan(1300);
     });
     it("is not read behind a link or from a pipe",{timeout:5000}, async () => {
         make(join(outside,"a.db"),"create table t (id text)"); mkdirSync(join(home,"in")); link(outside,join(home,"in/linked"));
@@ -221,8 +240,8 @@ it("runs no module of the project when it repairs the rights of the settings of 
 
 it("tells what Codex adds itself from what the user writes about it", () => {
     const user = (...parts: string[]) => codexLine({timestamp:at,type:"response_item",payload:{type:"message",role:"user",content:parts.map(text => ({type:"input_text",text}))}},1).map(t => "text" in t ? t.text : t);
-    for (const own of ["<environment_context>\n  <cwd>/x</cwd>\n</environment_context>","# AGENTS.md instructions for /x\n\n<INSTRUCTIONS>\na\n</INSTRUCTIONS>","<skill>\n<name>a</name>\n</skill>"]) expect(user(own)).toEqual([]);
-    for (const mine of ["<div>이거 왜 깨져?</div>","<skill> 태그가 뭐야?","# AGENTS.md instructions 가 뭐야?","<Button> 고쳐 줘"]) expect(user(mine)).toEqual([mine]);
+    for (const own of ["<environment_context>\n  <cwd>/x</cwd>\n</environment_context>","# AGENTS.md instructions for /x\n\n<INSTRUCTIONS>\na\n</INSTRUCTIONS>","<skill>\n<name>a</name>\n</skill>","<user_action>\n  <context>User initiated a review task.</context>\n  <action>review</action>\n</user_action>\n"]) expect(user(own)).toEqual([]);
+    for (const mine of ["<div>이거 왜 깨져?</div>","<skill> 태그가 뭐야?","# AGENTS.md instructions 가 뭐야?","<Button> 고쳐 줘","<user_action> 태그가 뭐야?"]) expect(user(mine)).toEqual([mine]);
     expect(user("<image name=[Image #1]>","</image>","이 화면 고쳐 줘")).toEqual(["이 화면 고쳐 줘"]);
 });
 
@@ -230,11 +249,36 @@ it("cuts the name of a file between letters, not within one", () => {
     const name = plainName("😀".repeat(200) + ".png");
     expect(Buffer.from(name).toString()).toBe(name);
     expect(plainName("a\ud83d.png")).toBe("a_.png");
+    const long = plainName("😀".repeat(60) + "." + "가".repeat(11));
+    expect(Buffer.byteLength(long)).toBeLessThanOrEqual(255);
+    expect([long.endsWith("." + "가".repeat(11)),plainName(long)]).toEqual([true,long]);
 });
 
 it("names the files of a project as the folder of the session sees them", () => {
     expect(seenFrom("/p","/p",["a","b/c"])).toEqual(["a","b/c"]);
     expect(seenFrom("/p","/p/web/app",["web/app/a.ts","web/b.ts","web/app2/c","app/d","web/app"])).toEqual(["a.ts","../b.ts","../app2/c","../../app/d","../app"]);
+});
+
+it("proposes files after an @ as the folder of the session sees them", async () => {
+    const root = join(home,"work"), folder = "web/app";
+    put(join(root,"web/app/near.ts")); put(join(root,"web/near-by.ts"));
+    const projects = nativeProjects(), {project:found,checkout} = projects.open(root), session = randomUUID();
+    const sessions = {list:() => Promise.resolve({sessions:[{id:session,source:"ccc",refs:{cwdRef:checkout.id,folder}}]})};
+    const {actions} = createTalkFeature({projects,sessions,services:{},events:{publish:vi.fn()}} as never);
+    expect(await actions!.talkFind.run({project:found.id,session,query:"near"} as never)).toEqual({files:["near.ts","../near-by.ts"]});
+});
+
+it("says that another program has a file open when Windows does not let it be replaced", async () => {
+    const root = join(home,"work"), path = put(join(root,"a.txt"),"old");
+    const projects = nativeProjects(), {project:found,checkout} = projects.open(root), {actions} = createFileFeature({projects} as never);
+    const at = {project:found.id,checkout:checkout.id,path:"a.txt"}, {revision} = await actions!.fileRead.run(at as never) as {revision: string};
+    vi.spyOn(process,"platform","get").mockReturnValue("win32");
+    for (const code of ["EPERM","EACCES","EBUSY"]) {
+        exchange.fault = Object.assign(new Error(code),{code,syscall:"rename"});
+        try { await expect((async () => actions!.fileWrite.run({...at,text:"new",revision} as never))()).rejects.toMatchObject({code:"busy"}); }
+        finally { exchange.fault = undefined; }
+    }
+    expect(readFileSync(path,"utf8")).toBe("old");
 });
 
 it.skipIf(windows)("says that the name of a new project is too long", () => {

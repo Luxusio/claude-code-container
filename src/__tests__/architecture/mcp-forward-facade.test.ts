@@ -111,12 +111,18 @@ describe("private native facade, real lock and direct filesystem publication", (
         expect(statSync(claudeTarget).ino).toBe(claudeBefore.ino); expect(statSync(claudeTarget).mode).toBe(claudeBefore.mode);
         expect(JSON.parse(readFileSync(claudeTarget, "utf8")).theme).toBe("keep");
     });
-    it("neither reads nor writes a Codex config through a link, which a container can make", context => {
-        const { codex } = prepare("linked"); mkdirSync(dirname(codex), { recursive: true });
+    it("neither reads nor writes a Codex config through a link, which a container can make, and starts without it", context => {
+        const { claude, codex } = prepare("linked"); mkdirSync(dirname(codex), { recursive: true });
         const target = join(f.home, "codex-target"); writeFileSync(target, 'model = "keep"\n');
         fileSymlinkOrSkip(context, target, codex);
-        expect(() => api.buildMcpConfig("linked")).toThrow(`Unable to read Codex config at ${codex}: A link is in the way`);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        expect(api.buildMcpConfig("linked")).toEqual(["host"]);
+        expect(warn.mock.calls).toEqual([[expect.stringMatching(/is a link.*Replace the link/)]]);
+        expect(warn.mock.calls[0][0]).toContain(codex);
+        warn.mockRestore();
         expect(readFileSync(target, "utf8")).toBe('model = "keep"\n');
+        expect(lstatSync(codex).isSymbolicLink()).toBe(true);
+        expect(JSON.parse(readFileSync(claude, "utf8")).mcpServers.host).toBeDefined();
         expect(existsSync(lockPath("linked"))).toBe(false);
     });
     it("refuses exact container marker with no Codex publication or restoration", () => {

@@ -17,9 +17,13 @@ export interface Wanted {
 const longestMs = 15_000, longestAnswer = 32 * 1024 * 1024;
 
 /** Reads as SQL what the file says it has. Only real tables count: a view could count for ever. */
-const reader = `const {DatabaseSync} = require("node:sqlite");
+const reader = `const {DatabaseSync} = require("node:sqlite"), {Worker} = require("node:worker_threads");
+// This process ends by itself as well, also while it waits inside of SQLite and when the one that asked is gone.
+const watch = new Worker("setTimeout(() => process.kill(process.pid,'SIGKILL')," + Number(process.argv[1]) + ")",{eval:true}), watched = new Promise(done => watch.once("online",done));
 let given = "";
-process.stdin.setEncoding("utf8").on("data",part => { given += part; }).on("end",() => {
+process.stdin.setEncoding("utf8").on("data",part => { given += part; }).on("end",async () => {
+    await watched;
+    watch.unref();
     const {path,wanted} = JSON.parse(given), db = new DatabaseSync(path,{readOnly:true,timeout:2000}), name = n => '"' + n.replaceAll('"','""') + '"', rows = [];
     for (const {table,must,columns,optional = {},where,whereIfThere = {}} of wanted) {
         const isTable = db.prepare("select 1 from sqlite_master where type = 'table' and name = ?").get(table);
@@ -44,7 +48,7 @@ export async function rowsOf(path: string, wanted: readonly Wanted[], root?: str
     // The update of Node.js may have removed the running one.
     if (!existsSync(process.execPath)) throw new Error("Node.js was updated. Restart the CCC server to read " + path);
     return new Promise((done,failed) => {
-        const child = spawn(process.execPath,["--no-warnings","-e",reader],{cwd:dirname(process.execPath),stdio:["pipe","pipe","pipe"],windowsHide:true,
+        const child = spawn(process.execPath,["--no-warnings","-e",reader,String(limit + 1000)],{cwd:dirname(process.execPath),stdio:["pipe","pipe","pipe"],windowsHide:true,
             env:process.platform === "win32" ? {SystemRoot:process.env.SystemRoot} : {}});
         const parts: Buffer[] = [];
         let size = 0, problem = "", why: Error | undefined;

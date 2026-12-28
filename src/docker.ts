@@ -822,13 +822,20 @@ export function prepareCodexConfigForContainer(containerName: string, profile?: 
         }
         return { kind: probe && result.status === 1 ? "repair-required" : "ready" };
     }
+    /** Whoever forwards the settings leaves such a file out and tells the user. Codex starts all the same. */
+    const isLink = (configFile: string) => {
+        try { return lstatSync(configFile).isSymbolicLink() === true; } catch { return false; }
+    };
     createOrderedCodexConfigPreparation({
         resolveConfig: getCodexConfigFile,
         hasHostIdentity: () => typeof process.getuid === "function",
         inspectParent: configFile => lstatSync(dirname(configFile)),
         inspectConfig: (configFile, inspection) => {
             try {
-                return { kind: "present", metadata: lstatSync(configFile) };
+                const metadata = lstatSync(configFile);
+                // To open the folder nothing has to be known about the file behind a link.
+                if (inspection === "allow-missing" && metadata.isSymbolicLink()) return { kind: "missing", failure: new Error("Codex config is a link") };
+                return { kind: "present", metadata };
             } catch (error) {
                 if (inspection === "allow-missing" && (error as { code?: unknown } | null | undefined)?.code === "ENOENT") {
                     return { kind: "missing", failure: error };
@@ -841,7 +848,10 @@ export function prepareCodexConfigForContainer(containerName: string, profile?: 
         probeDirectory: (target, configFile) => run(target, configFile, "directory access check", directoryProbe, false, true),
         repairDirectory: (target, configFile, mappedUid) => run(target, configFile, "directory ACL grant", codexConfigDirectoryAclScript(mappedUid), true),
         verifyDirectory: (target, configFile) => run(target, configFile, "directory access verification", directoryProbe),
-        probeConfig: (target, configFile) => run(target, configFile, "config access check", configProbe, false, true),
+        probeConfig: (target, configFile) => {
+            const observed = run(target, configFile, "config access check", configProbe, false, true);
+            return observed.kind === "repair-required" && isLink(configFile) ? { kind: "ready" } : observed;
+        },
         repairConfig: (target, configFile, mappedUid) => run(target, configFile, "config ACL grant", codexConfigFileAclScript(mappedUid), true),
         verifyConfig: (target, configFile) => run(target, configFile, "config access verification", configProbe),
     }).prepare(containerName, profile);

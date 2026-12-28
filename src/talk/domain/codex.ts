@@ -25,7 +25,7 @@ function done(item: Record<string,unknown>, at: number): Told[] {
 const own = [
     /^\s*<(?:environment_context|environments_instructions|user_instructions|skills_instructions|plugins_instructions|recommended_plugins|(?:catalog_)?apps_instructions|user_shell_command|turn_aborted|subagent_notification|agent_message_board_notification|codex_internal_context|goal_context|hook_prompt|realtime_delegation|image_resize_notice|collaboration_mode|multi_agent_mode|model_switch|external_[\w.-]+)[\s>]/,
     // Words that a user could write as well count only as a whole.
-    /^\s*<(skill|tools|permissions instructions)>[\s\S]*<\/\1>\s*$/,
+    /^\s*<(skill|tools|user_action|permissions instructions)>[\s\S]*<\/\1>\s*$/,
     /^\s*# AGENTS\.md instructions[\s\S]*<\/INSTRUCTIONS>\s*$/,
     // Around each picture.
     /^\s*<\/?image(?:\s[^>]*)?>\s*$/,

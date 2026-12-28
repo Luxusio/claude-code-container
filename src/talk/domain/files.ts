@@ -15,8 +15,10 @@ export function sameWords(said: string) {
 export function plainName(name: string) {
     const clean = name.replace(/\p{Cs}/gu,"_").normalize("NFC").replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g,"_").replace(/^[.\s-]+/,"").trim();
     const dot = clean.lastIndexOf("."), end = dot > 0 && clean.length - dot <= 12 ? clean.slice(dot) : "";
-    // By whole characters: half of one gets another name on the disk.
-    return ([...clean.slice(0,clean.length - end.length)].slice(0,60).join("") || "file") + end;
+    // By whole characters: half of one gets another name on the disk. Most systems allow 255 bytes.
+    let stem = "", left = 255 - Buffer.byteLength(end);
+    for (const letter of [...clean.slice(0,clean.length - end.length)].slice(0,60)) if ((left -= Buffer.byteLength(letter)) >= 0) stem += letter; else break;
+    return (stem || "file") + end;
 }
 export const nameOf = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
 export const isPicture = (path: string) => /\.(png|jpe?g|gif|webp)$/i.test(path);
