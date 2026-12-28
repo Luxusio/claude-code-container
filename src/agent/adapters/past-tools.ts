@@ -50,7 +50,7 @@ function workspace(uris: string) {
 }
 /** The app notes beside each conversation what the user did with it. Names are taken out first, because they can say anything. */
 async function noted(place: Place, path: string) {
-    const words = (await wholeFile(place,path).catch(() => "")).replace(/"(?:[^"\\]|\\.)*"/g,"");
+    const words = (await wholeFile(place,path).catch(() => "")).replace(/"(?:[^"\\]|\\[\s\S])*"?/g,"");
     if (!/(?:^|\s)archived:\s*true\b/.test(words)) return undefined;
     return Number(/archival_status_timestamp:\s*\{\s*seconds:\s*(\d+)/.exec(words)?.[1] ?? 0) * 1000;
 }

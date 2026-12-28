@@ -211,12 +211,24 @@ describe("direct macOS captured start allowance", () => {
         expect(f.read()).toMatchObject({ status: "running", bootReady: false, runtime: { providerPid: 71 } });
     });
 
+    it.each([
+        ["running", "running"], ["unknown", "running"], ["stopped", "stopped"], ["absent", "stopped"],
+    ] as const)("turns nothing off after a start that failed: a machine found %s is recorded as %s", (found, status) => {
+        const f = startLeaves();
+        f.replace({ id: "unit", status: "starting", lifecycle: { runtimeId: "old", operation: "start", claimedAt: "2026-10-10T12:00:00.000Z", previousStatus: "stopped" } });
+        f.ports.instanceState = () => found;
+        expect(createMacosVmLifecycleApplication(f.ports).recoverStale("unit").error).toBeUndefined();
+        expect(f.trace.filter(step => step.startsWith("stop "))).toEqual([]);
+        expect(f.read()).toMatchObject({ status, bootReady: false });
+        expect(f.read()?.lifecycle).toBeUndefined();
+    });
+
     it.each([0, 999, 1000000])("recovers a claim its command left at age %s, since the caller holds the operation lock", age => {
         const f = startLeaves(), claimedAt = "2026-10-10T12:00:00.000Z";
         f.replace({ id: "unit", status: "starting", lifecycle: { runtimeId: "old", operation: "start", claimedAt } });
         f.shiftWall(age);
+        f.ports.instanceState = () => "stopped";
         createMacosVmLifecycleApplication(f.ports).recoverStale("unit");
-        expect(f.trace).toContain("stop ccc-owner-unit");
         expect(f.read()?.lifecycle).toBeUndefined();
         expect(f.read()).toMatchObject({ status: "stopped", lastLifecycleRecovery: { claimedAt, recoveredAt: new Date(Date.parse(claimedAt) + age).toISOString() } });
     });

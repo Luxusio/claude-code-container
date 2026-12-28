@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createConnection, type Change, type Connection } from "../../web/app/connection.js";
+import { explain } from "../../web/app/errors.js";
 import { builtAssets } from "../web/adapters/assets.js";
 import type { PageAddress } from "../web/adapters/address.js";
 import { startPage } from "../web/presentation/server.js";
@@ -33,7 +34,7 @@ afterEach(async () => { timers.forEach(clearTimeout); for (const close of closer
 
 // fetch notices a closed connection a moment later.
 const closing = (server: Server) => { const close = () => new Promise<void>(done => { server.close(() => setTimeout(done,50)); server.closeAllConnections(); }); closers.push(close); return close; };
-async function serve(address?: PageAddress, api = async () => ({status:200,body:{ok:true}})) {
+async function serve(address?: PageAddress, api: () => Promise<{status: number; body: object}> = async () => ({status:200,body:{ok:true}})) {
     const page = await startPage({assets:builtAssets(join(home,"assets")),address});
     page.serve({api});
     return {...page,end:closing(page.server)};
@@ -46,6 +47,11 @@ async function visit(page: Awaited<ReturnType<typeof serve>>) {
     return {connection,changes};
 }
 const outcome = (task: Promise<unknown>) => task.then(() => "ok",(error: {code: string}) => error.code);
+it("a refusal knows the project it was about, and so does the way out", async () => {
+    const {connection} = await visit(await serve(undefined,async () => ({status:409,body:{code:"environment-not-ready",kind:"state",message:"not ready"}})));
+    const seen = await Promise.all([{project:"p",checkout:"c",text:"private"},{}].map(params => connection.request("x" as never,params as never).then(() => undefined,error => explain(error)?.next)));
+    expect(seen).toEqual([{label:"실행 환경 열기",panel:"environments",scope:{project:"p",checkout:"c"}},{label:"실행 환경 열기",panel:"environments"}]);
+});
 const eventually = (connection: Connection) => vi.waitFor(() => expect(connection.online()).toBe(true));
 
 it("follows the next server to its new path, without telling it to anyone in between", async () => {

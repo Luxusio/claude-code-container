@@ -129,7 +129,7 @@ const own = process.platform !== "win32";
 /** Windows gives the number of a program that has ended to another one, which must not be ended in its place. */
 const endAll = (child: ChildProcess, signal: NodeJS.Signals) => own || (child.exitCode === null && child.signalCode === null) ? endTree(child.pid,signal) : Promise.resolve();
 /** Addresses may carry a login. */
-export const redact = (value: string) => value.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi,"$1");
+export const redact = (value: string) => value.replace(/([a-z0-9+.-]:\/\/)[^\s/@]*@/gi,"$1");
 
 export interface Question {
     cwd: string;
@@ -266,7 +266,7 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
             const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
             release();
             // Of a progress line only its last state is worth reading.
-            ok({code,timedOut,cancelled,output:redact(all).replace(/[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
+            ok({code,timedOut,cancelled,output:redact(all).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
         });
     });
 }

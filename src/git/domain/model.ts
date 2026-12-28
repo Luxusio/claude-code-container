@@ -110,6 +110,8 @@ export interface Worktree {
     branch?: string;
     locked?: string;
     missing: boolean;
+    /** Its drive does not answer, so nobody knows whether the folder is there. */
+    away?: true;
     /** Registered inside a container. Only that container knows whether the folder exists. */
     container: boolean;
     /** Branches that an unfinished rebase or bisect in this copy will still move. */

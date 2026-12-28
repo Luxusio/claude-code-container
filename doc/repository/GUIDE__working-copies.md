@@ -34,6 +34,7 @@ The first clone runs under one lock per address, into a partial folder that is r
 | `base-missing`, `base-ambiguous` | Nothing, or several different commits, under this name. `details.candidates` lists what can be chosen. |
 | `default-missing` | The remote names no default branch |
 | `folder-missing` | The connected folder is gone. Connect its new place or remove the copy. |
+| `folder-away` | The drive of the folder does not answer. Nothing is removed or forgotten until it does. |
 | `files-changed` | An interrupted copy has files that are not as in its start commit. Move or delete them, then continue. |
 | `last-folder` | The copy is the only folder of the project. Connect another folder first. |
 | `filter-local` | Files need a Git filter that only the settings of the repository define and that the user has not allowed |

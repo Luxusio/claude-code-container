@@ -151,7 +151,7 @@ describe("trusted current-image proof of inherited stopped mounts", () => {
             expect(markerPath).toMatch(/^\/project\/repo-id\/\.ccc-mount-identity-[a-f0-9]{32}$/);
             expect(argv).toEqual([
                 "run", "--rm", "--pull", "never", "--cidfile", cidPath, "--network", "none", "--read-only", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges", "--user", "0:0", "--workdir", "/", "--env", "LD_PRELOAD=", "--env", "LD_LIBRARY_PATH=",
+                "--security-opt", "no-new-privileges", ...runtime.selinuxRunArgs(), "--user", "0:0", "--workdir", "/", "--env", "LD_PRELOAD=", "--env", "LD_LIBRARY_PATH=",
                 "--volumes-from", `${exactId}:ro`, "--entrypoint", "/usr/bin/cat", imageId, "--", markerPath,
             ]);
             expect(options).toMatchObject({ encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 15000, killSignal: "SIGKILL", maxBuffer: 4096 });
@@ -170,6 +170,11 @@ describe("trusted current-image proof of inherited stopped mounts", () => {
         for (const directory of helperDirectories) expect(existsSync(directory)).toBe(false);
         return { result, order, ticket };
     }
+    it("may read the folders of the host with SELinux, too", () => {
+        vi.stubEnv("CCC_SELINUX_RELABEL", "force");
+        try { expect(inheritedProof().result.kind).toBe("verified"); } finally { vi.unstubAllEnvs(); }
+        expect(calls.find(([command]) => command === "run")!.join(" ")).toContain("--security-opt label=disable");
+    });
     it("falls back from retryable cp to the trusted read-only inherited target and settles only its own helper", () => {
         const f = inheritedProof();
         expect(f.result.kind).toBe("verified"); expect(f.order).toEqual(["cp", "begin", "run", "settle"]);

@@ -251,6 +251,22 @@ await import(${JSON.stringify(pathToFileURL(args.at(-1)!).href)});`);
     try { await expect(begin(removed)).rejects.toMatchObject({code:"restart-needed"}); } finally { removed.close(); }
 });
 
+it.runIf(process.platform === "linux")("says that the terminal library is missing if npm did not compile it, and works once it did",async () => {
+    const library = join(home,"node-pty"), from = dirname(dirname(createRequire(import.meta.url).resolve("node-pty"))), use = join(home,"use.mjs"), {command,args} = launcher;
+    for (const part of ["package.json","lib"]) cpSync(join(from,part),join(library,part),{recursive:true});
+    writeFileSync(use,`import Module from "node:module";
+const {_resolveFilename} = Module;
+Module._resolveFilename = function(name,...rest) { return _resolveFilename.call(this,name.replace(/^node-pty(?=\\/|$)/,${JSON.stringify(library)}),...rest); };`);
+    const client = alone(command,["--import",use,...args]), file = join(home,".ccc/server/pty/owner.log");
+    try {
+        await expect(begin(client)).rejects.toMatchObject({code:"owner-library-missing",details:{file}});
+        expect(readFileSync(file,"utf8")).toContain("npm install -g --allow-scripts=node-pty claude-code-container");
+        // The same server goes on after the repair.
+        cpSync(join(from,"build/Release"),join(library,"build/Release"),{recursive:true});
+        expect(await begin(client)).toMatchObject({state:"running"});
+    } finally { client.close(); }
+});
+
 it.runIf(process.platform === "darwin")("a running owner opens terminals although an update replaced or moved the program of node-pty",async () => {
     // Only this owner gets the copy of node-pty that the test damages.
     const library = join(home,"node-pty"), from = dirname(dirname(createRequire(import.meta.url).resolve("node-pty"))), use = join(home,"use.mjs"), {command,args} = launcher;

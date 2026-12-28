@@ -79,7 +79,7 @@ function renderDesktopControl(outcome) {
     const evidence = /** @type {X11Evidence} */ (outcome.evidence);
     if (outcome.kind === "failed") return evidence.invalidWindowList ? textResult(false, "window-list-invalid-result") : fail(evidence.receipt);
     const { name, args } = outcome;
-    const { x, y, button = "left", key, text, direction, amount = 3 } = args;
+    const { x, y, button = "left", key, text, direction, amount = 1 } = args;
     const { stdout, stderr, status } = evidence.receipt;
     if (name === "display_window_list") return jsonResult(evidence.windows);
     if (name === "display_cursor_position") return jsonResult(evidence.cursor);

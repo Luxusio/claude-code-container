@@ -32,7 +32,7 @@ function world(): World {
         list:() => Promise.resolve(sessions),past:() => Promise.resolve({talks:[],incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
         kept:{read:() => Promise.resolve({entries:[],more:false})},asks:() => [],shown:() => [],hand:(_,_from,text) => Promise.resolve(text),
         work:(_,all) => Promise.resolve(all.map(s => ({session:s.id,project,asks:false,runs:s.state === "running",begun:true,tasks:threads.find(t => t.session.id === s.id)?.tasks ?? []}))),
-        registry:() => ({prompted:() => undefined,askedByUser:id => byUser.has(id),mayLeaveTo:() => true,instruct:(to,text,id) => { post(to,text,id); },tell:(to,text,id) => { post(to,text,id); },reached:id => letters.get(id)?.state,notifications:() => []}),
+        registry:() => ({prompted:() => undefined,wrote:() => undefined,askedByUser:id => byUser.has(id),mayLeaveTo:() => true,instruct:(to,text,id) => { post(to,text,id); },tell:(to,text,id) => { post(to,text,id); },reached:id => letters.get(id)?.state,notifications:() => []}),
         place:() => "local",
         begin:({title}) => { const talk = "t" + (threads.length + 1), session = open(title,talk); threads.push({title,talk,session,tasks:[],owed:false,facts:0,taken:0}); return Promise.resolve(session.id); },
         rest:(_,id) => { const s = sessions.find(s => s.id === id)!; s.state = "exited"; lose(id); return Promise.resolve(true); },

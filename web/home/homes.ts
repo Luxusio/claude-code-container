@@ -38,18 +38,23 @@ function createHomes(app: App) {
     }
     app.onEvents(["dashboard.changed"],() => void load().catch(() => { /* the page of 홈 reads it as well, and says why it cannot */ }));
 
-    /** Changes a home, by default the one that is shown. Without a home of their own the user gets the first one. */
+    const changed = (error: unknown) => error instanceof RequestError && error.code === "changed";
+    /** Changes a home, by default the one that is shown. Without a home of their own the user gets the first one, and everything that
+     *  is changed meanwhile goes into that as well. */
     async function save(send: Send, change: (doc: DashboardDocument) => DashboardDocument, id = current()?.id) {
+        const isOwn = id !== undefined && id !== standard?.id;
         for (let left = 3;; left--) {
             await load();
-            const found = all.find(h => h.id === id), from = found?.doc ?? blank("내 홈"), doc = change(from), of = {kind:"dashboard",id:doc.id};
+            const found = all.find(h => h.id === id) ?? (isOwn ? undefined : all[0]);
+            if (!found && isOwn) throw new RequestError("not-found","이 홈은 그 사이 삭제되었습니다. 다른 홈을 고른 뒤 다시 하세요.",undefined,{kind:"state"});
+            const from = found?.doc ?? blank("내 홈"), doc = change(from), of = {kind:"dashboard",id:doc.id};
             try {
                 await send("dashboardSave",{...of,base:found?.revision ?? 0,doc});
                 if (!all.length) await send("dashboardSelect",of);
                 break;
             } catch (error) {
                 // Somebody else changed it. The change is made in what they left.
-                if (!(error instanceof RequestError) || error.code !== "changed" || !left) throw error;
+                if (!changed(error) || !left) throw error;
             }
         }
         await load();
@@ -72,9 +77,18 @@ function createHomes(app: App) {
         async add(send: Send, title: string, settings: Partial<Settings>) {
             await load();
             if (!all.length) await save(send,doc => doc);
-            const doc = {...blank(title),home:settings};
-            await send("dashboardSave",{kind:"dashboard",id:doc.id,base:0,doc});
-            wanted = doc.id;
+            for (let left = 3;; left--) {
+                const doc = {...blank(title),home:settings};
+                try {
+                    await send("dashboardSave",{kind:"dashboard",id:doc.id,base:0,doc});
+                    wanted = doc.id;
+                    break;
+                } catch (error) {
+                    // Another new one has just got this ID.
+                    if (!changed(error) || !left) throw error;
+                    await load();
+                }
+            }
             await load();
         },
         /** Exactly the home the user was asked about, as it was then. The one that is shown may be another by now. */

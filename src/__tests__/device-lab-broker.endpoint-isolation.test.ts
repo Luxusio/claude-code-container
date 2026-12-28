@@ -18,6 +18,7 @@ import {
 } from "@ccc/device-lab/device-lab-broker.js";
 import { isolateDeviceLabTestEnvironment } from "./helpers/device-lab-test-environment.js";
 import { close, listen } from "./helpers/host-broker-test-fixture.js";
+import { verifiedBrokerProcessForTest } from "../../device-lab-mcp/src/broker.mjs";
 
 describe("broker endpoint configuration contract", () => {
     it.each([undefined, ""])("keeps the ordinary runtime when configuration is %j", value => {
@@ -136,6 +137,24 @@ describe("host broker endpoint and runtime isolation", () => {
             expect(readFileSync(runtimeFile(), "utf8")).toBe(sentinel);
             expect(spawnImpl).not.toHaveBeenCalled();
             expect(terminateProcess).not.toHaveBeenCalled();
+        });
+    });
+
+    it.each([
+        ["keeps how the broker was started in the record", true],
+        ["learns how the broker was started when there is no record", false],
+    ])("%s, which the status does not tell", async (_name, recorded) => {
+        await withBroker(async ({ port, status, cliPath, options }) => {
+            const args = [cliPath, "devices", "broker", "serve", "--port", String(port)];
+            if (recorded) writeRuntime(`runtime-${port}.json`, { name: "ccc-device-broker", managedBy: "ccc-host", pid: process.pid,
+                port, host: "127.0.0.1", platform: process.platform, startedAt: status.broker.startedAt,
+                processStartToken: status.broker.process.startToken, command: process.execPath, args, cwd: options.cwd });
+            const record = () => JSON.parse(readFileSync(runtimeFile(`runtime-${port}.json`), "utf8"));
+            for (let start = 0; start < 2; start++) {
+                expect(await ensureHostDeviceBroker(options)).toMatchObject({ ok: true, reused: true });
+                expect(record()).toMatchObject({ command: process.execPath, args, ...(recorded ? { cwd: options.cwd } : {}) });
+            }
+            expect(verifiedBrokerProcessForTest(record(), port, status.broker, options.portProcessResolver as any, undefined)).not.toBeNull();
         });
     });
 

@@ -3,7 +3,8 @@ import { failure } from "../app/failure";
 import type { Session } from "../app/store";
 import { button, effects, form, h, leaveDialog } from "../ui";
 import { runtimes } from "./parts/state";
-import { placeOf, samePlace, whyNot } from "./resume";
+import { scopeOf } from "../app/where";
+import { samePlace, whyNot } from "./resume";
 import { startSession, undecided } from "./start";
 
 /** Why the conversation cannot be copied. Empty if it can. */
@@ -25,6 +26,6 @@ export async function forkSession(app: App, session: Session) {
         effects([{text:"두 세션이 같은 폴더에서 일합니다. 같은 파일을 함께 바꾸면 서로의 변경을 덮어쓸 수 있습니다.",tone:"wait"},
             {text:"따로 일하게 하려면 새 작업 사본을 만들고 거기서 새 세션을 시작하세요. 이 대화는 옮겨지지 않습니다."}]),copy],
         async submit() { made = await start(); },
-        failed:error => failure(app,error,{scope:placeOf(session),why:whyNot(session,error)})});
+        failed:error => failure(app,error,{scope:scopeOf(session),why:whyNot(session,error)})});
     if (accepted && made) app.select({project:made.project,session:made.id});
 }

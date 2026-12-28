@@ -14,6 +14,8 @@ export interface BrokerAppiumPorts<Runtime> {
     commandTimeoutMs: number;
     usesDefaultCommandRunner: boolean;
     strictAppiumPortOwnership: boolean;
+    /** Where a file of the project lies on this computer, or null for a path that leaves the project. */
+    projectFile(path: string): string | null;
     readDevices(ownerId: string, stateKey: string): unknown[];
     stateFailure(error: unknown, target: { backend: string; stateKey: string }): BrokerAppiumRefusal;
     notFound(ownerId: string, backend: string, deviceId: string): BrokerAppiumRefusal;

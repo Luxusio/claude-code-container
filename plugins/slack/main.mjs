@@ -4,6 +4,8 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { all, ask, authors, escape, linkTo, problem, readable } from "./client.mjs";
 
 const mark = "ccc_message", hour = 3600;
+/** Seconds that a start looks back when it begins again. */
+const again = 600;
 const channelId = { type: "string", pattern: "^[CGD][A-Z0-9]{5,20}$", title: "채널", "x-ccc-choices": "slack/channel" };
 const time = { type: "string", pattern: "^\\d{9,12}\\.\\d{6}$" };
 const text = { type: "string", title: "내용", minLength: 1, maxLength: 20000 };
@@ -137,8 +139,8 @@ export function activate(context) {
     const owner = randomUUID(), watched = new Map();
     const place = settings => "read-" + createHash("sha256").update(JSON.stringify([settings.channel, settings.from, settings.contains, settings.without])).digest("hex").slice(0, 24) + ".json";
     const load = file => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return undefined; } };
-    function save(file, at) {
-        writeFileSync(file + "." + owner, JSON.stringify({ at, owner }), { mode: 0o600 });
+    function save(file, at, late) {
+        writeFileSync(file + "." + owner, JSON.stringify({ at, late, owner }), { mode: 0o600 });
         renameSync(file + "." + owner, file);
     }
     const words = value => String(value ?? "").split(",").map(w => w.trim()).filter(Boolean);
@@ -180,24 +182,32 @@ export function activate(context) {
             watched.set(file, me);
             async function follow() {
                 // The first time only what comes from now on counts.
-                let at = load(file)?.at ?? (Date.now() / 1000).toFixed(6), failures = 0, isKnown = false;
-                save(file, at);
+                const earlier = load(file), known = earlier?.at;
+                let at = known ?? (Date.now() / 1000).toFixed(6), failures = 0, isKnown = false;
+                // The newest message that was left out because it was too old. A file of an earlier version does not name it.
+                let late = earlier?.late ?? [at, (Date.now() / 1000 - hour).toFixed(6)].sort()[0];
+                save(file, at, late);
+                // CCC may have ended before it stored what was reported last. It knows the messages it has, so telling them again is safe.
+                let from = known === undefined ? at : (Number(known) - again).toFixed(6);
                 while (!signal.aborted) {
                     let rest = 10;
                     try {
                         const bot = await whoami(signal);
-                        const { found } = await all(context.settings, "conversations.history", { channel, oldest: at }, "messages", { signal, pages: 10 });
+                        const { found } = await all(context.settings, "conversations.history", { channel, oldest: from }, "messages", { signal, pages: 10 });
                         const old = (Date.now() / 1000 - hour).toFixed(6);
-                        let late = 0;
-                        for (const m of found.filter(m => m.ts > at).sort((a, b) => a.ts < b.ts ? -1 : 1)) {
+                        let newest = at, left = late, count = 0;
+                        for (const m of found.filter(m => m.ts > from).sort((a, b) => a.ts < b.ts ? -1 : 1)) {
                             if (signal.aborted) return;
                             const event = fits(bot, m);
-                            if (event && m.ts < old) late++;
-                            else if (event) emit(event);
-                            at = m.ts;
+                            // What was reported before is told again however old it is by now.
+                            if (event && (m.ts >= old || m.ts <= at && m.ts > late)) emit(event);
+                            else if (event && m.ts > late) { count++; left = m.ts; }
+                            if (m.ts > newest) newest = m.ts;
                         }
-                        save(file, at);
-                        if (late) await told("late:" + file, "completed", "Slack에 1시간 넘게 지난 글 " + late + "개가 있습니다", "CCC가 쉬는 동안 온 글이라 자동으로 시작하지 않았습니다: " + linkTo(bot.url, channel, at));
+                        save(file, newest, left);
+                        from = at = newest;
+                        late = left;
+                        if (count) await told("late:" + file, "completed", "Slack에 1시간 넘게 지난 글 " + count + "개가 있습니다", "CCC가 쉬는 동안 온 글이라 자동으로 시작하지 않았습니다: " + linkTo(bot.url, channel, at));
                         failures = 0;
                         isKnown = false;
                     } catch (error) {

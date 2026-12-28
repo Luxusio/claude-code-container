@@ -28,7 +28,7 @@ function fixture() {
         claimSingleton: () => { locked = true; return { ok: true }; },
         releaseSingleton: () => { locked = false; effects.push("release-singleton"); return undefined; },
         updateSingletonRuntimeId: (_owner, _item, _claimed, actual) => { effects.push(`registered:${actual}`); return undefined; },
-        helperPaths: () => ({ minimizeWatchdogCancelPath: "cancel", minimizeWatchdogResultPath: "result" }), removeMarker: () => undefined,
+        helperPaths: () => ({ minimizeWatchdogCancelPath: "cancel", minimizeWatchdogResultPath: "result" }), resetHelperMarkers: () => undefined,
         snapshotWindows: () => ({ ok: true, handles: [101] }),
         launchWatchdog: () => ({ ok: true }), waitForMinimizeConfirmation: () => ({ ok: true }),
         cancelWatchdog: () => ({ attempted: false, ok: true, cancelPath: "cancel" }),
@@ -102,7 +102,7 @@ describe("broker Windows Sandbox lifecycle application", () => {
     it("blocks a preexisting requested runtime before claiming or canceling markers", async () => {
         const f = fixture(), before = f.read();
         f.ports.listRuntime = () => ({ ok: true, ids: [guid] });
-        f.ports.removeMarker = () => { f.effects.push("remove-marker"); return undefined; };
+        f.ports.resetHelperMarkers = () => { f.effects.push("remove-marker"); return undefined; };
         expect(await f.app.start(f.input("device_start"))).toMatchObject({
             kind: "refused", category: "provider-failed", error: "windows-sandbox-runtime-already-present", facts: { invoked: false, mutatesHost: false },
         });

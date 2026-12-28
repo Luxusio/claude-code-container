@@ -24,7 +24,7 @@ import { createTalk } from "../talk/view";
 import { choose, choice, offer, watchChoice } from "../talk/choice";
 import "./view.css";
 
-const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜"};
+const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜",away:"드라이브가 응답하지 않음"};
 
 /** Why a session is not in the list. Only a list that was read can tell that it is gone. */
 const absent = {

@@ -134,6 +134,99 @@ describe.each(["deleted","emptied"])("a folder of a workspace that somebody %s",
     });
 });
 
+describe.each(["one","several"])("a workspace folder that somebody deleted (%s)", kind => {
+    const make = () => {
+        const source = kind === "one" ? repository(join(folder,"one")) : several(), path = getWorkspacePath(source,"topic");
+        const checkouts = kind === "one" ? [[source,path]] : ["app","lib"].map(name => [join(source,name),join(path,name)]);
+        return {source,path,checkouts,refusal:() => open(source,"topic").then(() => "",(error: Error) => error.message)};
+    };
+    const registrations = (repo: string) => git(repo,"worktree","list","--porcelain");
+    const kept = (repo: string) => readdirSync(join(repo,".git")).filter(name => name.startsWith(".ccc-worktree-quarantine-")).length;
+    it.each(["deleted","emptied"])("is made again on its branch (%s)", async state => {
+        const {source,path,checkouts} = make();
+        await open(source,"topic");
+        const mine = checkouts.map(([,checkout]) => { git(checkout,"commit","--quiet","--allow-empty","-m","mine"); return commit(checkout); });
+        rmSync(path,{recursive:true}); if (state === "emptied") mkdirSync(path);
+        await open(source,"topic");
+        expect(checkouts.map(([,checkout]) => commit(checkout))).toEqual(mine);
+        expect(checkouts.map(([repo]) => kept(repo))).toEqual(mine.map(() => 1));
+        expect(removeWorkspace(source,"topic").errors).toEqual([]);
+    });
+    it("stays registered when it cannot be made again", async () => {
+        const {source,path,checkouts,refusal} = make();
+        await open(source,"topic");
+        rmSync(path,{recursive:true});
+        const [repo] = checkouts.at(-1)!, before = registrations(repo);
+        // The branch is in use at another place too.
+        git(repo,"worktree","add","--quiet","-f",join(folder,"elsewhere"),"topic");
+        expect(await refusal()).toContain("elsewhere");
+        expect(existsSync(path)).toBe(false);
+        for (const [repo] of checkouts) expect(kept(repo)).toBe(0);
+        expect(registrations(repo)).toContain(before.split("\n\n")[1]);
+    });
+    it.each(["locked","moved","detached"])("says what is in the way (%s)", async state => {
+        const {source,path,checkouts,refusal} = make(), [repo,checkout] = checkouts[0];
+        await open(source,"topic");
+        if (state === "locked") git(repo,"worktree","lock",checkout);
+        else if (state === "detached") { git(checkout,"checkout","--quiet","--detach"); git(checkout,"commit","--quiet","--allow-empty","-m","mine"); }
+        const lost = commit(checkout);
+        // Made in a container, where the folder has another name.
+        const place = state === "moved" ? "/project/elsewhere" : checkout;
+        if (state === "moved") writeFileSync(join(repo,".git","worktrees",readdirSync(join(repo,".git","worktrees"))[0],"gitdir"),place + "/.git\n");
+        rmSync(path,{recursive:true});
+        // On a drive that is not connected now.
+        const other = join(folder,"drive"), away = join(folder,"away");
+        git(repo,"worktree","add","--quiet","--detach",other); git(other,"commit","--quiet","--allow-empty","-m","other");
+        const elsewhere = commit(other);
+        renameSync(other,away);
+        const said = await refusal();
+        if (state !== "detached") expect(() => assertWorkspaceBranch(path,"topic",spawnSync,source)).toThrow(`git -C ${pasted(repo)} worktree remove --force -- ${pasted(place)}`);
+        else { const keep = `branch <name> ${lost}`; expect(said).toContain(keep); git(repo,...keep.replace("<name>","rescued").split(" ")); }
+        const commands = [...said.matchAll(/git -C \S+ (worktree .*)/g)].map(([,command]) => command);
+        expect(commands).toEqual([state === "locked" ? `worktree unlock -- ${pasted(checkout)}` : `worktree remove --force -- ${pasted(place)}`]);
+        for (const command of commands) git(repo,...command.split(" "));
+        await open(source,"topic");
+        expect(git(checkout,"symbolic-ref","--short","HEAD")).toBe("topic");
+        renameSync(away,other);
+        expect(commit(other)).toBe(elsewhere);
+    });
+});
+
+describe("a branch that only a remote has", () => {
+    /** A clone whose remotes each have a branch `topic` with a commit of its own. */
+    function clone(...remotes: string[]) {
+        const source = repository(join(folder,"work")), commits: Record<string,string> = {};
+        for (const remote of remotes) {
+            const server = repository(join(folder,"server-" + remote.replace("/","-")));
+            git(server,"checkout","--quiet","-b","topic"); git(server,"commit","--quiet","--allow-empty","-m",remote);
+            commits[remote] = commit(server);
+            git(source,"remote","add",remote,server); git(source,"fetch","--quiet",remote);
+        }
+        return {source,commits,path:getWorkspacePath(source,"topic")};
+    }
+    it.each([[["upstream"],"upstream"],[["team/fork"],"team/fork"],[["upstream","origin"],"origin"]])("is followed on %j", async (remotes,followed) => {
+        const {source,commits,path} = clone(...remotes);
+        await open(source,"topic");
+        expect(commit(path)).toBe(commits[followed]);
+        expect(git(path,"rev-parse","--symbolic-full-name","@{upstream}")).toBe(`refs/remotes/${followed}/topic`);
+    });
+    it("is chosen by the user if several have it", async () => {
+        const {source,commits,path} = clone("first","second");
+        const refused = await open(source,"topic").then(() => "",(error: Error) => error.message);
+        expect(refused).toContain(`git -C ${pasted(source)} branch --track topic refs/remotes/first/topic`);
+        expect([existsSync(path),git(source,"branch","--list","topic")]).toEqual([false,""]);
+        git(source,"branch","--quiet","--track","topic","refs/remotes/second/topic");
+        await open(source,"topic");
+        expect(commit(path)).toBe(commits.second);
+    });
+    it("is that of the remote which Git is told to prefer", async () => {
+        const {source,commits,path} = clone("first","second");
+        git(source,"config","checkout.defaultRemote","second");
+        await open(source,"topic");
+        expect(commit(path)).toBe(commits.second);
+    });
+});
+
 describe("the branch of a workspace", () => {
     it.each(["one","several"])("is found beside a tag of the same name (%s)", async kind => {
         const source = kind === "one" ? repository(join(folder,"one")) : several();

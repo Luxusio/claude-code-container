@@ -44,7 +44,7 @@ async function changeOnce(send: Send, call: object): Promise<unknown> {
 
 /** Shows a view of a plugin (MCP Apps). It runs under another address and reaches the tools of its own plugin only through here. */
 export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}: Choice, first: Scope): Panel {
-    let scope = first, isLeaving = false, visible = false, disposed = false, loading = false, again = false, ready = false, typed = false, running = 0, asked = 0;
+    let scope = first, isLeaving = false, visible = false, disposed = false, loading = false, again = false, ready = false, typed = false, asking = false, running = 0, asked = 0;
     let current: Opened | undefined, frame: HTMLIFrameElement | undefined, slow = 0, stopEvents: (() => void) | undefined;
     let lifetime = new AbortController(), recent: number[] = [];
     const answers = new Map<number,() => void>();
@@ -54,14 +54,19 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     };
     const tell = (method: string, params: object) => { if (ready) post({method,params}); };
 
-    async function confirmLink(value: unknown) {
+    async function confirmLink(value: unknown, signal: AbortSignal) {
         const url = typeof value === "string" && URL.canParse(value) ? new URL(value) : undefined;
         if (!url || !/^https?:$/.test(url.protocol)) throw new Refused(wrongInput,"열 수 없는 주소입니다.");
         if (isLoopback(url)) {
             app.say("이 링크는 작업 컴퓨터에서만 열립니다: " + url.href,"error");
             throw new Refused(refusedCode,"작업 컴퓨터에서만 열립니다.");
         }
-        if (!await app.confirm({title:"링크를 열까요?",text:title + " 화면이 열려는 주소입니다.\n" + url.href,action:"열기"})) throw new Refused(refusedCode,"사용자가 열지 않았습니다.");
+        // A second question would take the key that was meant for the first.
+        if (asking) throw new Refused(refusedCode,"다른 링크를 열지 묻고 있습니다. 답한 뒤 다시 시도하세요.");
+        asking = true;
+        try {
+            if (!await app.confirm({title:"링크를 열까요?",text:title + " 화면이 열려는 주소입니다.\n" + url.href,action:"열기",signal})) throw new Refused(refusedCode,"사용자가 열지 않았습니다.");
+        } finally { asking = false; }
         window.open(url,"_blank","noopener,noreferrer");
         return {};
     }
@@ -92,7 +97,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
                 hostCapabilities:{openLinks:{},serverTools:{},serverResources:{}},
                 hostContext:{...lookOf(root),...connected(),...size(),toolInfo:{tool:shown.tool},displayMode:"inline",availableDisplayModes:["inline"],locale:document.documentElement.lang || "ko",
                     timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,platform:"web",userAgent:"ccc"}};
-            case "ui/open-link": return confirmLink(params.url);
+            case "ui/open-link": return limited(() => confirmLink(params.url,signal));
             case "tools/call": return limited(async () => callTool(shown,params,signal));
             case "resources/read": return limited(() => app.request("pluginRead",{project:scope.project,plugin,revision:shown.revision,uri:params.uri},signal));
             default: throw new Refused(noMethod,"CCC가 지원하지 않는 요청입니다.");

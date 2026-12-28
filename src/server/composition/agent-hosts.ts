@@ -1,4 +1,3 @@
-import { once } from "node:events";
 import { noted } from "../../failure/adapters/incidents.js";
 import type { Coordinator, SavedCoordinator } from "../../agent/adapters/server.js";
 import type { Projects } from "../../project/application/projects.js";
@@ -10,6 +9,7 @@ import { delegatedJobs, firstQuestion, sessionEnd } from "../adapters/jobs.js";
 import { agentsDirectory, coordinatorIsPublished, coordinatorIsSaved, folderIsServed, publishCoordinator, readCoordinator,
     withdrawCoordinator } from "../adapters/state.js";
 import type { InboxService } from "../presentation/services.js";
+import { agentPorts, type AgentPort } from "./agent-ports.js";
 import { agentLinks } from "./agent-links.js";
 import type { delegation } from "./delegation.js";
 import { placeOf } from "./session-place.js";
@@ -19,6 +19,7 @@ interface Host extends HostedProject {
     /** The folder under which `ccc agent` finds this coordinator. */
     root: string;
     project: string;
+    address: AgentPort;
 }
 interface Ports {
     projects: Projects;
@@ -35,7 +36,8 @@ interface Ports {
 export function agentHosts({projects,owner,client,sessions,inbox,coordinate,report}: Ports) {
     const hosts = new Map<string,Host>();
     const links = agentLinks({name:id => projects.list(true).find(p => p.id === id)?.name ?? "",inbox,report});
-    let closing = false;
+    const ports = agentPorts(owner);
+    let closing = false, renewing = false;
 
     /** An earlier version did not store where its agents run. What they may start depends on it. */
     async function completePlaces(project: string, saved: SavedCoordinator) {
@@ -54,19 +56,6 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
                 s.place ??= {};
             }
         }
-    }
-    /** Running agents know the port of the earlier server. Keep it, or say that they lost messaging. */
-    async function listen({server}: Coordinator, root: string, known?: number) {
-        const at = async (wanted: number) => {
-            server.listen(wanted,"127.0.0.1");
-            await once(server,"listening");
-        };
-        if (known === undefined) await at(0);
-        else await at(known).catch(async () => {
-            console.error("Agents that already run in " + root + " cannot exchange messages: their port is in use. They keep running.");
-            await at(0);
-        });
-        return (server.address() as {port: number}).port;
     }
     /** Terminals that ended while no server ran are closed now, and the others are watched. */
     async function catchUp(project: string, agents: Coordinator, watch: (session: string) => void) {
@@ -88,11 +77,12 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
         if (await folderIsServed(root)) return;
         const jobs = delegatedJobs(owner,project,client,report), {saved,known} = links(project);
         if (saved) await completePlaces(project,saved);
-        let port = 0;
-        const agents = coordinate(project,jobs,saved,() => port);
+        let address: AgentPort = {port:0};
+        const agents = coordinate(project,jobs,saved,() => address.port);
         // The earlier server may have ended before it knew whether they opened. The owner tells it below.
         for (const s of agents.registry.saved()) if (s.phase === "open" && s.request) agents.registry.doubt(s.id);
-        port = await listen(agents,root,known);
+        // Running agents know the port of the earlier server. Keep it, or say that they lost messaging.
+        address = await ports.listen(agents,known,() => { console.error("Agents that already run in " + root + " cannot exchange messages: their port is in use. They keep running."); });
         const watch = (session: string) => {
             void sessionEnd(owner,project,session,() => agents.registry.confirm(session)).then(end => {
                 if (end && !closing) agents.close(session,end.known ? "closed" : "unknown");
@@ -100,19 +90,21 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
             void firstQuestion(owner,{project,id:session,client},() => !closing && agents.registry.isStarting(session))
                 .then(asks => { if (asks) agents.registry.held(session); }).catch(report);
         };
-        hosts.set(project,{coordinator:agents,port,root,watch,project});
+        hosts.set(project,{coordinator:agents,get port() { return address.port; },address,root,watch,project});
         agents.save();
         await catchUp(project,agents,watch);
-        publishCoordinator(root,{port,admin:agents.admin});
+        publishCoordinator(root,{port:address.port,admin:agents.admin});
     }
     function hasAgents(project: string) {
         try { return readCoordinator(project)?.sessions.some(s => s.phase === "open" || s.phase === "running") ?? false; }
         catch { return false; } // the file stays as it is until the project is used again
     }
     async function hostAll() {
+        await projects.look();
         for (const project of projects.list(true)) {
             const known = hosts.get(project.id);
-            const checkout = project.checkouts.find(c => c.path === known?.root && c.state === "ready") ?? project.checkouts.find(c => c.state === "ready");
+            // Its agents stay where they are while the drive of their folder does not answer.
+            const checkout = project.checkouts.find(c => c.path === known?.root && (c.state === "ready" || c.state === "away")) ?? project.checkouts.find(c => c.state === "ready");
             if (closing || !checkout) continue;
             if (!known) {
                 // Archiving hides a project. Agents that still work in it keep their connection.
@@ -162,6 +154,14 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
             for (const {coordinator} of hosts.values()) {
                 closeEnded(coordinator);
                 coordinator.registry.look();
+            }
+            if (!renewing) {
+                renewing = true;
+                void ports.renew(Array.from(hosts.values(),h => ({...h,moved() {
+                    h.coordinator.save();
+                    withdrawCoordinator(h.root,h.coordinator.admin);
+                    void publishAgain(h).catch(report);
+                }}))).catch(report).finally(() => { renewing = false; });
             }
             for (const h of hosts.values()) if (!coordinatorIsPublished(h.root,h.coordinator.admin)) void publishAgain(h).catch(report);
         },

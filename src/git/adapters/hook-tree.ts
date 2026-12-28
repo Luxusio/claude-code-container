@@ -54,7 +54,7 @@ function repositoryIn(at: string, base: string): (() => void) | undefined {
     // Git reads its own format only from the file itself, never from one that is included. It writes a new value into the last section
     // of that name, so ours comes first, unless it has to win.
     const ours = `[core]\n\tbare = false\n\tworktree = ${JSON.stringify(slashes(base))}\n`;
-    const written = /^\s*(worktree|bare\s*=\s*true)\b/im.test(settings) ? settings + "\n" + ours : ours + settings;
+    const written = /^[ \t]*(worktree|bare[ \t]*=[ \t]*true)\b/im.test(settings) ? settings + "\n" + ours : ours + settings;
     writeFileSync(join(at,"config"),written);
     // Git takes no link here.
     writeFileSync(join(at,"HEAD"),head);

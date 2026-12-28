@@ -14,7 +14,7 @@ interface Folder extends FolderFacts {
     head?: string; branch?: string; ahead?: number; behind?: number; changes?: number; operation?: string; emptySubmodules?: number;
 }
 interface Repository { id: string; kind: "folder" | "managed"; name: string; url?: string }
-interface Other { copy: string; path: string; branch: string; state: string; missing: boolean }
+interface Other { copy: string; path: string; branch: string; state: string; missing: boolean; /** Its drive does not answer. */ away?: boolean }
 interface Overview { folders: Folder[]; repositories: Repository[]; others: Other[] }
 interface Provider { id: string; title: string }
 interface Candidate { ref: string; sha: string }
@@ -448,11 +448,11 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                     !alone && make("연결 해제",() => disconnect(folder),"quiet"))));
     }
     function otherRow(other: Other) {
-        const make = inRow(other.copy), {path,branch,state,missing} = other;
-        const stopped = missing ? "폴더 없음" : state === "planned" ? "준비가 중단됨" : state === "removing" ? "정리가 중단됨" : undefined;
+        const make = inRow(other.copy), {path,branch,state,missing,away} = other;
+        const stopped = away ? "드라이브가 응답하지 않음" : missing ? "폴더 없음" : state === "planned" ? "준비가 중단됨" : state === "removing" ? "정리가 중단됨" : undefined;
         return h("div",{class:"repos-folder"},folderPlace({path,state:"ready"},{title:branch,marks:[stopped ? badge(stopped,"wait") : badge("연결 해제됨")]}),
             h("div",{class:"ui-actions"},state === "planned" && make("이어서 준비",() => resume(other)),
-                state === "ready" && !missing && make("다시 연결",() => connectFolder(path)),
+                state === "ready" && !missing && !away && make("다시 연결",() => connectFolder(path)),
                 h("div",{class:"repos-apart"},make("정리",() => clean(other.copy,path),"quiet"),
                     make("목록에서 빼기",() => forget(other),"quiet"))));
     }

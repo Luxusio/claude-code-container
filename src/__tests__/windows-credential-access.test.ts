@@ -94,7 +94,7 @@ describe("Windows credential access repair with modeled Windows bindings", () =>
         expect(nativeCalls().some(([, args]) => args.includes("ccc-credential-verify"))).toBe(false);
     });
 
-    it.each(["same user", "other user", "inspection failure", "linked private directory"])("qualifies private state repair against %s", fault => {
+    it.each(["same user", "same user in the machine of Podman", "other user", "inspection failure", "linked private directory"])("qualifies private state repair against %s", fault => {
         native.spawn.mockImplementation((...rawCall) => {
             const [command, args] = nativeCall(rawCall);
             if (command === "trusted-powershell.exe") return result();
@@ -102,14 +102,15 @@ describe("Windows credential access repair with modeled Windows bindings", () =>
             if (args[0] === "inspect" && args.includes("{{json .Mounts}}")) return result(0, JSON.stringify([{ Destination: "/home/ccc/.codex", Source: "C:\\Users\\fixture\\.codex", Type: "bind", RW: true }]));
             if (args.at(-1) === "id -u; id -g") return result(0, "1000\n1000\n");
             if (args[0] === "ps") return result(0, "active-container\n");
-            if (args[0] === "inspect") return fault === "inspection failure" ? result(1) : result(0, JSON.stringify([{ Id: "active-container", Mounts: [{ Type: "bind", Source: "/run/desktop/mnt/host/c/Users/fixture/.codex", Destination: "/home/ccc/.codex" }] }]));
+            if (args[0] === "inspect") return fault === "inspection failure" ? result(1) : result(0, JSON.stringify([{ Id: "active-container", Mounts: [{ Type: "bind", Source: `${fault.endsWith("Podman") ? "/mnt" : "/run/desktop/mnt/host"}/c/Users/fixture/.codex`, Destination: "/home/ccc/.codex" }] }]));
             if (args[1] === "active-container") return result(0, fault === "other user" ? "1001\n" : "1000\n");
             return result();
         });
         if (fault === "linked private directory") native.stat.mockImplementation((path: string) => ({ isDirectory: () => true, isSymbolicLink: () => path.endsWith("app-server-control") }));
-        if (fault === "same user") {
+        if (fault.startsWith("same user")) {
             expect(repair).not.toThrow();
-            const activeUser = nativeCalls().findIndex(([, args]) => args[1] === "active-container");
+            const activeUser = nativeCalls().findIndex(([, args]) => args[0] === "exec" && args[1] === "active-container");
+            expect(activeUser).toBeGreaterThan(-1);
             const repairIndex = nativeCalls().findIndex(([, args]) => args.includes("-i"));
             expect(repairIndex).toBeGreaterThan(activeUser);
             expect(nativeCalls()[repairIndex][1].slice(-2)).toEqual(["1000", "1000"]);

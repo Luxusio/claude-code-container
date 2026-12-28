@@ -1,4 +1,5 @@
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from "node:child_process";
+import { CccError } from "../../failure/domain/index.js";
 
 export const ISOLATED_NETWORK = "ccc-isolated";
 const ICC = "com.docker.network.bridge.enable_icc";
@@ -19,7 +20,7 @@ export function ensureIsolatedNetwork(run: Run): string {
         const result = call(["inspect", "--format", `{{.Driver}} {{index .Options "${ICC}"}}`, ISOLATED_NETWORK]);
         if (result.error || result.status !== 0) return false;
         if (result.stdout.trim() !== "bridge false") {
-            throw new Error(`The Docker network ${ISOLATED_NETWORK} lets containers reach each other. Remove it with "docker network rm ${ISOLATED_NETWORK}" and start again.`);
+            throw new CccError("container", `The Docker network ${ISOLATED_NETWORK} lets containers reach each other. Remove it with "docker network rm ${ISOLATED_NETWORK}" and start again.`);
         }
         return true;
     };
@@ -27,7 +28,7 @@ export function ensureIsolatedNetwork(run: Run): string {
     const created = call(["create", "--driver", "bridge", "--opt", `${ICC}=false`, "--label", "ccc.managed=true", ISOLATED_NETWORK]);
     // Another CCC may have created it in between, so the network itself decides.
     if (!inspect()) {
-        throw new Error(`The Docker network ${ISOLATED_NETWORK} could not be created: ${(created.stderr || created.error?.message || "unknown error").trim()}`);
+        throw new CccError("failed", `The Docker network ${ISOLATED_NETWORK} could not be created: ${(created.stderr || created.error?.message || "unknown error").trim()}`);
     }
     return ISOLATED_NETWORK;
 }

@@ -41,7 +41,7 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts, ag
         assign:async request => accounts.assign(request),
         async usageOf(id) {
             const found = accounts.usageById(id);
-            return found && {state:found.state,windows:found.windows};
+            return found && {state:found.state,windows:found.windows,...(found.checkedAt === undefined ? {} : {checkedAt:found.checkedAt})};
         },
         usage:async () => accounts.usageRows().map(({runtime,...row}) => ({provider:runtimeFacts[runtime].tool,...row})),
     };

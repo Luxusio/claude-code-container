@@ -77,7 +77,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
         if (!error) return [];
         const {code,message:original,details:more} = error;
         // The program of the user may speak Korean too, and must not be taken for CCC.
-        const program = code === "code", failed = {kind:kindOf(code) ?? "outside",action:"automationRun",original:program ? "" : original} as const;
+        const program = code === "code", failed = {kind:kindOf(code) ?? "outside",action:"automationRun",...(r.project ? {about:{project:r.project}} : {}),original:program ? "" : original} as const;
         const words = explain(new RequestError(code,"",more,failed)), next = words?.next;
         const shown = words && (program ? {...words,title:"TypeScript 코드 오류"} : words);
         // What a program or a plugin said itself is not in the words of CCC, and the user may need it.

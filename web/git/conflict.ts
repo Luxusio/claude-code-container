@@ -1,5 +1,5 @@
 import type { Conflict, ConflictSide } from "../../src/git/domain/model";
-import { button, h, textarea } from "../ui";
+import { button, h, marked, textarea } from "../ui";
 
 export interface Block { from: number; to: number; ours: string[]; base?: string[]; theirs: string[]; /** It has the line between the sides more than once, so nobody can tell where one ends. */ unclear?: true }
 /** Conflict blocks that Git wrote into the file. */
@@ -42,7 +42,7 @@ export class ConflictView {
     private readonly saveButton = button("이 내용으로 해결",() => this.save());
     constructor(readonly root: HTMLElement, private readonly resolve: (conflict: Conflict, how: Resolution) => Promise<void>) {}
     get dirty() { return this.data !== undefined && this.data.result.editable && this.text.value !== this.original; }
-    get edit() { return {seen:this.data!.seen,text:this.text.value}; }
+    get edit() { return {path:this.data!.path,seen:this.data!.seen,text:this.text.value}; }
     set edit({text}) {
         this.text.value = text;
         this.count();
@@ -77,7 +77,7 @@ export class ConflictView {
         if (rows.at(-1) === "") rows.pop();
         let first = -1, plain: string[] = [];
         const flush = () => {
-            if (plain.length) node.append(h("span",{},plain.join("\n") + "\n"));
+            if (plain.length) node.append(h("span",{},...marked(plain.join("\n") + "\n")));
             plain = [];
         };
         rows.forEach((line,i) => {
@@ -87,7 +87,7 @@ export class ConflictView {
             }
             if (first < 0) first = i;
             flush();
-            node.append(h("mark",{},line + "\n"));
+            node.append(h("mark",{},...marked(line + "\n")));
         });
         flush();
         if (first > 2) requestAnimationFrame(() => { node.scrollTop = (first - 2) * lineHeight; });

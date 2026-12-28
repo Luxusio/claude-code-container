@@ -1,4 +1,5 @@
 import type { WindowsCodexRecoveryPorts } from "../ports/windows-codex-recovery.js";
+import { CccError } from "../../failure/domain/index.js";
 
 export function createWindowsCodexRecovery<P, S>(ports: WindowsCodexRecoveryPorts<P, S>): { readonly run: () => undefined } {
     function run(): undefined {
@@ -7,7 +8,7 @@ export function createWindowsCodexRecovery<P, S>(ports: WindowsCodexRecoveryPort
             for (const peer of ports.privateStatePeers(context)) {
                 const user = ports.privatePeerUser(context, peer);
                 if (user.kind === "unknown" || user.uid !== principal.uid) {
-                    throw new Error("Codex private state is still used by a container with another user; stop that container before retrying");
+                    throw new CccError("in-use", "Codex private state is still used by a container with another user; stop that container before retrying");
                 }
             }
             ports.repairPrivateState(context);

@@ -41,6 +41,12 @@ async function shown() {
         projects(query = "",taken: string[] = []) { const {blocks,more} = list.projects(query,taken.map(name => connected(name,name)),newSession); return [...blocks.flatMap(b => b.rows),...(more ? [more] : [])]; }};
 }
 
+it("says when it leaves out earlier conversations", async () => {
+    answer = {folders:[{...folder("/scratch",...numbered(5)),loose:true,older:true}],unplaced:0,incomplete:false};
+    const {list,press} = await shown(), words = () => list.loose("").map(r => inPage(r).textContent).join(" ");
+    expect(words()).not.toContain("200"); press(list.loose(""),"o:loose"); expect(words()).toContain("최근 대화 200개까지만");
+});
+
 it("shows a folder with conversations as a project, and its conversations only to who searches", async () => {
     answer = {folders:[folder("C:\\w\\shop",...numbered(5)),folder("C:\\w\\one",talk("x","하나"))],unplaced:0,incomplete:false};
     const {keys,projects} = await shown();

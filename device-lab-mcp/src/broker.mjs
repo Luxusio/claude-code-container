@@ -4,6 +4,8 @@ import { brokerUsers } from "./adapters/broker-users.mjs";
 import { supervisionErrorDetail } from "./domain/broker-supervision.mjs";
 import { isBrokerMacosTartImageCreate, brokerMacosTartCreateRpcTimeoutMs, BROKER_MACOS_TART_CREATE_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/lifecycle/macos-vm-lifecycle.js";
 import { fileURLToPath } from "url";
+import { createIosScreenScales, IOS_SCREEN_INFO, iosPlaceInPoints, iosSourceInPixels } from "@ccc/device-lab/providers/domain/ios-screen.mjs";
+import { pngSize } from "@ccc/device-lab/providers/adapters/png.mjs";
 import { createWaitBudget } from "@ccc/device-lab/providers/wait-budget.mjs";
 import { AsyncLocalStorage } from "async_hooks";
 import { createHash, createHmac, randomBytes } from "crypto";
@@ -437,10 +439,10 @@ function readBrokerRuntime() {
 export function implicitBrokerProbeOptions(options = {}, behavior = {}) {
     const endpoint = brokerEndpoints.getStore() || selectedBrokerEndpoint(options);
     const allowDefault = behavior?.allowDefault !== false;
-    // Public operation args are later merged with this route. Keep their deadline intact.
-    const probeTimeout = Number.isFinite(options.brokerProbeTimeoutMs)
-        ? { brokerProbeTimeoutMs: normalizeProbeOptions(options).timeoutMs }
-        : { timeoutMs: Number.isFinite(options.timeoutMs) ? normalizeProbeOptions(options).timeoutMs : 1000 };
+    // Operation args are merged with this route, so the time of a look for the broker has a name of its own:
+    // as `timeoutMs` it would become the time of the operation.
+    const asked = Number.isFinite(options.brokerProbeTimeoutMs) || Number.isFinite(options.timeoutMs);
+    const probeTimeout = { brokerProbeTimeoutMs: asked ? normalizeProbeOptions(options).timeoutMs : 1000 };
     const defaultProbe = (autolaunchDefault = true) => {
         const probe = normalizeProbeOptions({ ...options, probe: true });
         return {
@@ -2351,7 +2353,6 @@ export const BROKER_DEVICE_TOOL_PARAM_KEYS = [
     "action",
     "serial",
     "host",
-    "port",
     "pairHost",
     "udid",
     "pairPort",
@@ -2422,10 +2423,9 @@ export const BROKER_DEVICE_TOOL_PARAM_KEYS = [
 function brokerDeviceToolParams(tool, options = {}) {
     return {
         tool,
-        ...Object.fromEntries(BROKER_DEVICE_TOOL_PARAM_KEYS.map((key) => [
-            key,
-            key === "port" && Number.isInteger(options.devicePort) ? options.devicePort : options[key],
-        ])),
+        ...Object.fromEntries(BROKER_DEVICE_TOOL_PARAM_KEYS.map((key) => [key, options[key]])),
+        // `port` is the way to the broker. A port of the device has its own name on this side.
+        port: options.devicePort,
     };
 }
 
@@ -2623,7 +2623,11 @@ export async function observeBrokerInventory(args) {
         devices:Array.isArray(payload?.devices) ? payload.devices : null,payloadReceipt:payload};
 }
 export async function invokeBrokerLifecycle(args) { return brokerObservation(await brokerCommand(args)); }
-export async function ensureMobileSession(args) { return brokerObservation(await brokerAppium({...args,action:'ensure-session'})); }
+export async function ensureMobileSession(args) {
+    const receipt = await brokerAppium({...args,action:'ensure-session'});
+    const session = receipt.result?.appium?.sessionId;
+    return {...brokerObservation(receipt), ...(typeof session === 'string' ? {session} : {})};
+}
 export async function observeMobileSessionStatus(args) { return brokerObservation(await brokerAppium({...args,action:'status'})); }
 
 /** @param {unknown} value */
@@ -2637,8 +2641,27 @@ function decodeClipboardText(value) {
         return Buffer.from(decoded,'utf8').toString('base64').replace(/=+$/, '') === normalized.replace(/=+$/, '') ? decoded : value;
     } catch { return value; }
 }
+const iosScreenScales = createIosScreenScales();
+const PLACE_EFFECTS = new Set(['tap','double-tap','long-press','swipe','drag']);
+/** The scale of the iPhone's screen when the effect names or shows places on it.
+ * @param {import('./ports/device-request.mjs').MobileEffectTarget} args @param {import('./domain/device-request.mjs').MobileEffect} effect */
+async function mobileScreenScale(args, effect) {
+    if (!args.backend.startsWith('ios') || !(PLACE_EFFECTS.has(effect.kind) || effect.kind === 'read-source' && effect.pixels)) return {scale:1};
+    let failed;
+    const read = async frame => {
+        const receipt = await brokerAppium({...args,action:'request',...frame});
+        if (!receipt.ok) { failed = receipt; throw new Error('ios-screen-unread'); }
+        return receipt.result?.response?.body?.value;
+    };
+    try {
+        return {scale: await iosScreenScales(args.mobileSession, {
+            info: () => read({method:'POST',path:'/execute/sync',body:IOS_SCREEN_INFO}),
+            picture: async () => pngSize(await read({method:'GET',path:'/screenshot'})),
+        }, effect.kind === 'read-source')};
+    } catch (error) { return {failed: failed ?? {ok:false,error:'ios-screen-size-unknown',detail:error.message}}; }
+}
 /** Native frames for one admitted effect; sequencing and budgets remain in application.
- * @param {import('./ports/device-request.mjs').DeviceArguments & {backend:string,deviceId:string}} args
+ * @param {import('./ports/device-request.mjs').MobileEffectTarget} args
  * @param {import('./domain/device-request.mjs').MobileEffect} effect
  * @returns {Promise<import('./ports/device-request.mjs').MobileObservation>} */
 export async function executeMobileEffect(args, effect) {
@@ -2646,6 +2669,9 @@ export async function executeMobileEffect(args, effect) {
     const shell = (command,values) => post('/execute/sync',{script:'mobile: shell',args:[{command,args:values}]});
     const keycode = code => post('/appium/device/press_keycode',{keycode:code});
     const android = args.backend.startsWith('android');
+    const screen = await mobileScreenScale(args,effect);
+    if (screen.failed) return {kind:'failed',localBudgetExhausted:isLocalObservationBudgetExhaustion(screen.failed),receipt:screen.failed};
+    if (screen.scale !== 1 && PLACE_EFFECTS.has(effect.kind)) effect = iosPlaceInPoints(effect,screen.scale);
     let frame;
     switch (effect.kind) {
     case 'read-source': frame={method:'GET',path:'/source'}; break;
@@ -2688,6 +2714,7 @@ export async function executeMobileEffect(args, effect) {
     const receipt=await brokerAppium({...args,action:'request',...frame});
     if (!receipt.ok) return {kind:'failed',localBudgetExhausted:isLocalObservationBudgetExhaustion(receipt),receipt};
     const body=receipt.result?.response?.body;
+    if (effect.kind === 'read-source' && screen.scale !== 1 && body) body.value=iosSourceInPixels(body.value,screen.scale);
     const value=body?.value ?? body;
     const screenshot=body?.value ?? body?.screenshot;
     return {kind:'completed',receipt,

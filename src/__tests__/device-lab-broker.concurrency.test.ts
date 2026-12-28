@@ -15,7 +15,7 @@ async function withBrokers(hold: (command: Command) => boolean, check: (computer
 }) => Promise<void>) {
     const home = mkdtempSync(join(tmpdir(), "ccc-broker-concurrency-"));
     const restore = isolateDeviceLabTestEnvironment(home);
-    const servers: ReturnType<typeof createDeviceBrokerServer>[] = [], calls: string[] = [];
+    const servers: ReturnType<typeof createDeviceBrokerServer>[] = [], calls: string[] = [], emulators: string[] = [];
     let release!: () => void, reached!: () => void;
     const released = new Promise<void>(resolve => { release = resolve; }), held = new Promise<void>(resolve => { reached = resolve; });
     try {
@@ -23,7 +23,8 @@ async function withBrokers(hold: (command: Command) => boolean, check: (computer
             const ownerId = deviceLabOwnerId(cwd);
             const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, providerPaths: { adb: "/fake/adb", emulator: "/fake/emulator", xcrun: "/fake/xcrun" },
                 commandRunner: ((command: Command) => {
-                    const answer = { ...command, status: 0, stderr: "", stdout: command.args?.[0] === "devices" ? "List of devices attached\n" : "" };
+                    if (command.provider === "emulator") emulators.push(`emulator ${(command.args || []).join(" ")}\n`);
+                    const answer = { ...command, status: 0, stderr: "", stdout: command.args?.[0] === "devices" ? "List of devices attached\n" : command.provider === "process-inventory" ? emulators.join("") : "" };
                     calls.push(`${cwd} ${(command.args || []).join(" ")}`);
                     if (!hold(command)) return answer;
                     reached();

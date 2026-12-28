@@ -54,6 +54,7 @@ const sharedPolicies = new Map([
 /** Pure rules that a provider and the broker have to read the same way. Each file is named by itself. */
 const sharedProviderRules = [
     "providers/domain/lifecycle/machine-state.mjs", // what a look at a machine means
+    "providers/domain/lifecycle/macos-side-instances.mjs", // which further VMs a macOS record holds
     "providers/domain/recorded-file.mjs", // what a look at a recording's file means
     "providers/domain/operation-limits.mjs", // how long a device operation may take
     "providers/domain/macos-vm-size.mjs", // the memory and processors of a macOS machine

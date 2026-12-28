@@ -193,6 +193,10 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     /** The trigger does not offer this event again, so the user has to know. */
     const tooLarge = (rule: Rule, more = "", at = moment()) => tellAbout(rule,"dropped",`${at}에 ${maxEvent / 1024}KB보다 큰 이벤트를 받지 못했습니다. 이 이벤트로는 실행하지 않습니다.${more}`);
+    /** Whether the rule heard this event before that time. A memory that cannot be read must not hold up the event: its ID keeps a run from starting twice. */
+    function heardBefore(rule: string, event: string, time: number) {
+        try { return pastEvents.read(rule).some(e => e.id === event && e.at < time); } catch (error) { report(error); return false; }
+    }
     function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string, off = false, backlog = false) {
         const text = JSON.stringify(event.data ?? {});
         if (!event.id || event.id.length > 500) throw new AutomationError("invalid","이벤트 ID가 없거나 너무 깁니다.");
@@ -371,7 +375,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function begins(id: string, {key,rule,trigger,type,values}: Watched) {
         if (values.problems.length) return troubled(rule,values.problems[0],0);
         const abort = new AbortController(), {signal} = abort;
-        const current = () => !signal.aborted && !stopped;
+        const current = () => !signal.aborted && !stopped, start = canonical(rule.versions.find(v => v.version === rule.active)!.definition.trigger as unknown as Json);
+        /** The rule, as long as it has been on with this start. Its trigger may begin again meanwhile, and does not report the same twice. */
+        const meant = () => {
+            const now = stopped ? undefined : rules.list().find(r => r.id === id), active = now && activeVersion(now);
+            return now?.enabled && now.on === rule.on && !rules.resting(now) && active && canonical(active.definition.trigger as unknown as Json) === start ? now : undefined;
+        };
         watchers.set(id,{key,abort});
         let heard = false;
         /** When it last looked at everything. What it reports later was not there then. */
@@ -390,8 +399,10 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 if (first && event.at === undefined) { first.push(incoming); return; }
                 later(failed => {
                     // What was there before the user turned the rule on is not new.
-                    const from = current() ? rules.list().find(r => r.id === id) : undefined;
+                    const from = meant();
                     if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
+                    // It was heard before the user changed the rule, and did not start it then.
+                    if (trigger.plugin.revision && event.at !== undefined && event.at < from.since && heardBefore(id,incoming.id,from.since)) return;
                     const {asked,declined} = beforeOf(id);
                     if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,{there,backlog:false,since},failed);
                 });
@@ -604,12 +615,14 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
 
     const hookAddress = (rule: string, origin = context.origin()) => origin + "/hooks/automation/" + rule, movedKey = (rule: string) => "automation:webhook:" + rule;
+    /** Whether senders that know this address still reach CCC. */
+    const reaches = (told: string) => told === context.origin() || context.origins?.().includes(told) === true;
     /** The server keeps its port. When another program took it, senders would fail without a word. */
     function addresses() {
         for (const rule of rules.list()) if (hasSecret(rule.id)) try {
             const told = toldOrigin(rule.id);
             if (!told) tellOrigin(rule.id,context.origin());
-            else if (told === context.origin()) services.inbox?.close(movedKey(rule.id));
+            else if (reaches(told)) services.inbox?.close(movedKey(rule.id));
             else if (rule.enabled && activeVersion(rule)?.definition.trigger.type === "webhook") services.inbox?.raise({key:movedKey(rule.id),kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),
                 source:{feature:"automation",id:rule.id + "|address"},text:"이전 포트를 쓸 수 없어 Webhook 주소가 바뀌었습니다. 보내는 쪽의 주소를 바꾸세요: " + hookAddress(rule.id)});
         } catch (error) { report(error); }
@@ -712,7 +725,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         webhook: {
             address(rule: string) {
                 const told = hasSecret(rule) ? toldOrigin(rule) : undefined;
-                return {url:hookAddress(rule),ready:hasSecret(rule),...(told && told !== context.origin() ? {before:hookAddress(rule,told)} : {})};
+                return {url:hookAddress(rule),ready:hasSecret(rule),...(told && !reaches(told) ? {before:hookAddress(rule,told)} : {})};
             },
             renew(rule: string) { const secret = renewSecret(rule,context.origin()); services.inbox?.close(movedKey(rule)); return {url:hookAddress(rule),secret}; },
             /** The user gave the sender the new address. */

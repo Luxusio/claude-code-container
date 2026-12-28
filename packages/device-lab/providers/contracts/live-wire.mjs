@@ -6,6 +6,8 @@ export const LIVE_WIRE_VERSION = 1;
 const EVENT = 1, FRAME = 2;
 const LINE_LIMIT = 64 * 1024;
 const MESSAGE_LIMIT = 64 * 1024 * 1024;
+/** What an event tells is short. Only pictures are large. */
+const EVENT_LIMIT = 1024 * 1024;
 
 function message(kind, ...parts) {
     const head = Buffer.alloc(5);
@@ -30,7 +32,8 @@ export function readLiveMessages(onMessage) {
             if (size < 5) return;
             if (parts[0].length < 5) parts = [Buffer.concat(parts)];
             const length = parts[0].readUInt32LE(0);
-            if (length < 1 || length > MESSAGE_LIMIT) throw new Error("live-wire-invalid");
+            // Before the rest arrives: whoever sends too much is not waited for.
+            if (length < 1 || length > (parts[0][4] === EVENT ? EVENT_LIMIT : MESSAGE_LIMIT)) throw new Error("live-wire-invalid");
             if (size < length + 4) return;
             const all = parts.length === 1 ? parts[0] : Buffer.concat(parts), kind = all[4], body = all.subarray(5, length + 4), rest = all.subarray(length + 4);
             parts = rest.length ? [rest] : [];

@@ -34,3 +34,9 @@ export function newDeviceIdFault(id) {
 export function sameDeviceFolder(one, other) {
     return typeof one === "string" && typeof other === "string" && one.toLowerCase() === other.toLowerCase();
 }
+
+/** What to say when a new device cannot have this id beside the ones there are, or null.
+ * @param {{id?: unknown}[]} devices @param {string} id @returns {string | null} */
+export function newDeviceFault(devices, id) {
+    return newDeviceIdFault(id) ?? (devices.some(device => sameDeviceFolder(device.id, id)) ? `Device already exists for this owner: ${id}` : null);
+}

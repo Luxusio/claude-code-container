@@ -6,6 +6,7 @@ import { javascript } from "@codemirror/lang-javascript";
 import { markdown } from "@codemirror/lang-markdown";
 import { json } from "@codemirror/lang-json";
 import { onTheme, theme } from "./app/theme";
+import { differences } from "./files/text";
 import { setTip } from "./ui/atoms/tip";
 import "./ui/tokens/work-tokens.css";
 
@@ -91,8 +92,8 @@ export function edit(parent: HTMLElement, filename: string, doc: string, update:
     const recolor = onTheme(() => view.dispatch({effects:look.reconfigure(brightness())}));
     return {
         text: () => view.state.doc.toString(),
-        /** Takes over content from the disk. Undo still leads back to the earlier text. */
-        replace: (text: string) => view.dispatch({changes:{from:0,to:view.state.doc.length,insert:text}}),
+        /** Takes over content from the disk. The cursor stays at its text, and undo still leads back to the earlier one. */
+        replace: (text: string) => view.dispatch({changes:differences(view.state.doc.toString(),text)}),
         focus: () => view.focus(),
         dispose: () => { recolor(); view.destroy(); },
     };

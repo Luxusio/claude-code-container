@@ -201,7 +201,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (after) remember(after);
         } catch (error) { report(error); }
     }
-    const connected = (project: string, checkout: string) => projects.list(true).find(p => p.id === project)?.checkouts.some(c => c.id === checkout && c.state === "ready") === true;
+    /** While its drive does not answer, the work in a folder is not lost, so nobody begins it again elsewhere. */
+    const connected = (project: string, checkout: string) => projects.list(true).find(p => p.id === project)?.checkouts.some(c => c.id === checkout && (c.state === "ready" || c.state === "away")) === true;
     const untrusted = (id: string) => {
         const found = projects.list(true).find(p => p.id === id);
         return found && !found.trusted ? trustText(found.name) + " 프로젝트 화면에서 허용하면 이어서 진행합니다." : undefined;
@@ -377,14 +378,15 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
 
     /** The configured service that hosts this folder, with the branch that is checked out. A connection that cannot be used now is not a missing one.
      *  `off`: none was found, but one is turned off or gives no answer, and nobody knows whether it hosts the folder.
-     *  Several may lead to one service with different accounts. `first` is the one that is meant if it hosts the folder. */
-    async function hosted(project: string, checkout: string, first?: string): Promise<{branch?: string; connection?: Connection; repository?: string; /** The server of a remote without a connection. */ host?: string; off?: IntegrationError}> {
+     *  Several may lead to one service with different accounts. `first` goes before the others if it hosts the folder. `chosen`: the user named it, so no other account takes its place. */
+    async function hosted(project: string, checkout: string, first?: string, chosen = false): Promise<{branch?: string; connection?: Connection; repository?: string; /** The server of a remote without a connection. */ host?: string; off?: IntegrationError}> {
         const {remote,branch} = await describeCheckout(projects.resolve(project,checkout).cwd);
         const all = [...settings.read().connections].sort((a,b) => Number(b.id === first) - Number(a.id === first));
-        for (const c of all) {
+        const fit = all.flatMap(c => {
             const repository = remote && secrets.has(c) ? repositoryAt(c,remote) : undefined;
-            if (repository) return {branch,connection:c,repository};
-        }
+            return repository ? [{connection:c,repository}] : [];
+        });
+        if (fit.length) return {branch,...chosen && fit[0].connection.id === first ? fit[0] : await reaching(fit)};
         // Only the plugin knows how its addresses look, so it is asked for the repository.
         const silent: {c: Connection; error: IntegrationError}[] = [];
         for (const c of remote ? all.filter(c => isPlugin(c.kind) && hosts(c)) : []) try {
@@ -401,6 +403,19 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         const sure = silent.find(({c}) => c.baseUrl.split(" ").some(a => sameHost(a,remote!)));
         if (sure) throw sure.error;
         return {branch,host:remote && hostOf(remote),...(silent.length ? {off:silent[0].error} : {})};
+    }
+    /** Of several accounts at one service: the first that may write to the repository, or else the first that sees it. */
+    async function reaching(all: {connection: Connection; repository: string}[]) {
+        let seeing: typeof all[number] | undefined;
+        if (all.length > 1) for (const at of all) try {
+            if (await open(at.connection).mayWrite!(at.repository)) return at;
+            seeing ??= at;
+        } catch (error) {
+            if (!(error instanceof IntegrationError)) throw error;
+            // Without a clear answer no other account takes its place. Its next question tells the user why.
+            if (error.code !== "not-found" && error.code !== "refused") return seeing ?? at;
+        }
+        return seeing ?? all[0];
     }
     /** What waits for the review of the user, everywhere. Contacts each service once, and a few times more for what its list leaves out. */
     async function reviews(): Promise<ReviewsOf[]> {
@@ -577,7 +592,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (!record.checkouts?.some(c => c.checkout === input.checkout)) throw new IntegrationError("not-found","이 이슈의 작업 폴더가 아닙니다.");
             const {requestId,repository,source,target,title,body} = input;
             return mergeRequest({requestId,by:"page"},connection(input.connection),{repository,source,target,title,body},async () => {
-                const {branch,connection:at,repository:now,host,off} = await hosted(record.plan!.project,input.checkout,input.connection);
+                const {branch,connection:at,repository:now,host,off} = await hosted(record.plan!.project,input.checkout,input.connection,true);
                 if (!at) throw off ?? new IntegrationError("not-configured",missingFor(host));
                 if (branch !== source) throw new IntegrationError("changed","작업 폴더의 브랜치가 바뀌었습니다. 다시 확인하세요.");
                 // Whoever works in the folder can change its remote. Only the repository that the user saw is used.
@@ -588,7 +603,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         async placeOf(project: string | undefined, checkout: string, name?: string): Promise<{connection: Connection; repository: string; branch: string}> {
             if (project === undefined) throw new IntegrationError("refused","프로젝트가 있는 실행에서만 작업 폴더를 쓸 수 있습니다.");
             const named = name?.trim() ? choose(name,() => true) : undefined;
-            const {connection:at,repository,branch,host,off} = await hosted(project,checkout,named?.id);
+            const {connection:at,repository,branch,host,off} = await hosted(project,checkout,named?.id,true);
             if (!at || !repository) throw off ?? new IntegrationError("refused",missingFor(host));
             // One that has only issues can say no more than where the issue is.
             if (named && at.id !== named.id && (hosts(named) || isPlugin(named.kind) && !added(named))) throw secrets.has(named) || isPlugin(named.kind)

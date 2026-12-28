@@ -4,3 +4,5 @@ export function newDeviceIdFault(id: string): string | null;
 export function deviceNameSlug(value: unknown, options: { fallback: string; kept?: string; limit?: number }): string;
 /** Whether two ids lead to one folder on Windows and macOS. */
 export function sameDeviceFolder(one: unknown, other: unknown): boolean;
+/** What to say when a new device cannot have this id beside the ones there are, or null. */
+export function newDeviceFault(devices: {id?: unknown}[], id: string): string | null;
