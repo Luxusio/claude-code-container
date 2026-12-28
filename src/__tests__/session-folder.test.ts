@@ -71,10 +71,11 @@ inContainer("has the source or the finished copy after an interruption at any st
     async function interrupted(at: number) {
         const root = join(home,"step-" + at), container = folderContainer(root), count = join(root,"count");
         const {session,profile} = earlier(1,container);
-        // Every program that changes something. Nothing changes between them.
+        // Every program that changes something. Nothing changes between them. It gives back the lock of the shell first:
+        // it lives a moment longer than the shell that it kills, and the next attempt leaves a locked folder alone.
         const counted = ["cp","mv","rm","mkdir","chmod"].reduce((text,name) => {
             writeFileSync(join(root,name),`#!/bin/sh\n/bin/${name} "$@"; s=$?\nread -r n <"${count}"; n=$((n + 1)); echo "$n" >"${count}"\n`
-                + `if [ "$n" = ${at} ]; then kill -9 $PPID; fi\nexit $s\n`,{mode:0o700});
+                + `if [ "$n" = ${at} ]; then exec 9<&-; kill -9 $PPID; sleep 0.2; fi\nexit $s\n`,{mode:0o700});
             return text.replaceAll(new RegExp(`/bin/${name}(?= )`,"g"),join(root,name));
         },retryEarlier);
         for (const [name,text] of Object.entries(work)) { mkdirSync(join(session,name,".."),{recursive:true}); writeFileSync(join(session,name),text); }
