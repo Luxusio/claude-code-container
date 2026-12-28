@@ -16,13 +16,13 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-function shown(more: Partial<Session>) {
+function shown(more: Partial<Session>, talk: Promise<unknown> = new Promise(() => undefined)) {
     const session = {id:"s",project:"p",source:"ccc",title:"s",label:"s",state:"running",mode:"pty",origin:"user",refs:{runtime:"claude"},...more} as Session;
     const store = {project:() => undefined,session:() => session,sessions:() => [session],visits:() => 0,view:() => ({project:"p",session:"s"}),on:() => () => undefined,loadSessions:async () => undefined};
     // Offline, so the line about tasks is not loaded.
     setPage({store,terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
     const failed = vi.fn();
-    const request = async (action?: string) => { if (action === "talkRead") return new Promise<never>(() => undefined); throw Object.assign(new Error("no"),{code:"invalid"}); };
+    const request = async (action?: string) => { if (action === "talkRead") { const now = talk; talk = new Promise(() => undefined); return now; } throw Object.assign(new Error("no"),{code:"invalid"}); };
     const change = async ({run}: Change<unknown>) => ({value:await run(request),told:false});
     const app = {failed,confirm:async () => true,request,change,onEvents:() => () => undefined};
     const root = new StandInElement("div");
@@ -40,6 +40,15 @@ it("offers for a session from outside only to remove it, and only once it does n
     expect(outside("unknown").actions).toEqual(["stop 제거"]);
     expect(outside("unknown").root.textContent).toContain("CCC는 이 세션이 끝났는지 모릅니다");
     expect(outside("exited").root.textContent).toContain("출력은 더 이상 보관하지 않습니다");
+});
+
+it("shows what CCC itself asks above the terminal, and leaves the questions of its tool to that", async () => {
+    const own = {id:"a",at:1,tool:"folder_request",about:{folder:"/x/data",description:"읽으려고"},own:true}, there = {id:"b",at:2,tool:"Bash",about:{command:"rm x"}};
+    const {root} = shown({},Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[],asks:[own,there]})), above = root.querySelector(".talk-above")!;
+    expect(above.hidden).toBe(true);
+    await vi.waitFor(() => { expect(above.hidden).toBe(false); });
+    expect(above.textContent).toContain("data 폴더를 열어 줄까요?");
+    expect(above.textContent).not.toContain("rm x");
 });
 
 it("ends a session of its own that may still run, and says how long its output is kept", () => {

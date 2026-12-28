@@ -329,6 +329,19 @@ describe("what a CLI asks", () => {
         expect(decided).toHaveBeenLastCalledWith({allow:false});
         expect([asks.read("s"),asks.pending("s")]).toEqual([[],false]);
     });
+    it("tells when CCC itself begins and ends to ask, and since when", async () => {
+        let now = 1000; const changed = vi.fn(), asks = createAsks(() => now,changed);
+        void asks.wait("s",choice,new AbortController().signal);
+        expect([asks.since("s"),changed.mock.calls.length]).toEqual([undefined,0]);
+        asks.ask("s",ask,() => undefined);
+        now = 2000; asks.ask("s",{...ask,id:"c"},() => undefined);
+        expect(asks.read("s").map(a => [a.id,"own" in a])).toEqual([["b",false],["a",true],["c",true]]);
+        expect(asks.since("s")).toBe(1000);
+        await asks.answer("s","a",{allow:true});
+        expect(asks.since("s")).toBe(2000);
+        await asks.answer("s","c",{allow:false});
+        expect([asks.since("s"),changed.mock.calls]).toEqual([undefined,[["s"],["s"],["s"],["s"]]]);
+    });
     it("is gone when it was answered in the terminal, and stays while its hook only asks again", async () => {
         let now = 1000; const asks = createAsks(() => now), stop = new AbortController(), waiting = asks.wait("s",choice,stop.signal);
         stop.abort(); await waiting;

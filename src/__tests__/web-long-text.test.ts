@@ -90,7 +90,7 @@ it("says that a text is too long for a session instead of cutting it", async () 
     type(field,long.slice(5));
     labelled(root,"보내기").press();
     await settle();
-    expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5));
+    expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5),expect.any(Function));
     talk.dispose();
 });
 
