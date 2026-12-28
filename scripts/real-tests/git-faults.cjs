@@ -1075,7 +1075,7 @@ sandbox(async t => {
             await t.delay(1500);
             assert.equal(v.count("gitRun"),1);
             assert.equal(await v.notice.getByText(refused).count(),0);
-            await v.row("a.txt").last().click();
+            await v.row("a.txt").first().click();
             await v.panel.locator(".git-code .plus",{hasText:"LINE 33"}).locator(".gutter").click();
             await v.button("선택한 1줄 스테이징").dblclick();
             await t.until(() => git("diff","--cached").includes("+LINE 33"),"staged");
