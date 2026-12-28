@@ -156,7 +156,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return;
         }
         const text = q.kind === "prompt" ? input({label:"답",value:q.value,max:4096}) : undefined;
-        const answer = (accept: boolean) => view?.send({type:"answer",accept,text:text?.value ?? ""});
+        // Once: the app can ask the next question before a second press arrives, and nobody has read that one.
+        let isAnswered = false;
+        const answer = (accept: boolean) => { if (!isAnswered) view?.send({type:"answer",accept,text:text?.value ?? ""}); isAnswered = true; };
+        text?.addEventListener("keydown",event => {
+            if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            answer(true);
+        });
         const yes = button(q.kind === "beforeunload" ? "나가기" : "확인",() => answer(true),{kind:"main"});
         question.replaceChildren(h("div",{},h("strong",{},q.kind === "beforeunload" ? "앱이 이 페이지에서 나갈지 묻습니다" : "앱이 묻습니다"),q.message && h("p",{},q.message),text),
             h("div",{class:"ui-actions"},q.kind !== "alert" && button("취소",() => answer(false)),yes));
