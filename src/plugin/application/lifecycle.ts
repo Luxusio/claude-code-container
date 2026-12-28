@@ -211,6 +211,23 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         if (first) await load(id,first).catch(error => { if (!wanted) throw error; });
         if (wanted && wanted !== active) await load(id,wanted);
     }
+    /** A start can fail for a reason that passes, such as a busy computer. What the user confirmed must not stay off for that.
+     *  After the last wait it starts again with the next server, or when the user turns it on. */
+    function again(id: string, error: unknown, waits = ports.restart) {
+        if (ended || !waits.length || ["restart-needed","duplicate"].includes(codeOf(error))) return;
+        ports.later(waits[0],() => {
+            if (ended) return;
+            void serial(id,async () => {
+                // Turned off, removed, or another start came first.
+                if (find(id)?.enabled && !registry.has(id)) await resume(id);
+            }).catch((failure: unknown) => {
+                if (!(failure instanceof CccError)) ports.report(failure);
+                again(id,failure,waits.slice(1));
+            });
+        });
+    }
+    /** A start that the user or the server asks for. Fails like the first try. */
+    const lasting = (id: string, start: Promise<void>) => start.catch((error: unknown) => { again(id,error); throw error; });
     /** The source can be read again. Problems of a certain version stay. */
     const readable = (plugin: Installed) => { if (plugin.problem && !plugin.problem.revision) delete plugin.problem; };
     /** Whether a container can write in the connected folder of this plugin, or could since it was connected. Keeps a yes. */
@@ -339,7 +356,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 Object.assign(e,{enabled:true,follow:isLatest(e,saved)});
             });
             follow(id);
-            await load(id,revision);
+            await lasting(id,load(id,revision));
         }),
         /** Where skills, servers and views are offered. */
         choose(id: string, projects: Installed["projects"]) {
@@ -366,7 +383,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             }
             change(id,e => { e.enabled = true; });
             follow(id);
-            await resume(id);
+            await lasting(id,resume(id));
         }),
         /** Stays on this version until the user reads the source again. */
         restore:(id: string, revision: string) => serial(id,async () => {
@@ -450,8 +467,8 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                     catch (error) { problem(plugin.id,error,version.revision); }
                 follow(plugin.id);
             }
-            await Promise.all(enabled.filter(e => e.active || e.wanted).map(e => serial(e.id,async () => {
-                if (find(e.id)?.enabled) await resume(e.id);
+            await Promise.all(enabled.filter(e => e.wanted || confirmed(e)).map(e => serial(e.id,async () => {
+                if (find(e.id)?.enabled) await lasting(e.id,resume(e.id));
             }).catch(error => { if (!(error instanceof CccError)) ports.report(error); /* else recorded as its problem */ })));
         },
         /** Asks no store, which may be unreadable: nothing may keep the server or a plugin running. */

@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import { mountAssistant } from "../../web/assistant/panel.js";
+import { runDetail } from "../../web/automation/runs.js";
+import { mountNotices } from "../../web/inbox/panel.js";
+import { mount as mountLive } from "../../web/live/panel.js";
+import { mount as mountMessages } from "../../web/messages/panel.js";
 import { createTalk } from "../../web/talk/view.js";
+import { mountItem } from "../../web/tasks/item.js";
 import { inPage, standInPage, StandInElement } from "./helpers/page-elements.js";
 
 // What the user writes for an agent stays, however long it is and whatever is drawn meanwhile.
@@ -86,4 +91,57 @@ it("says that a text is too long for a session instead of cutting it", async () 
     await settle();
     expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5));
     talk.dispose();
+});
+
+/** One session, a task of it, a notice and an open app, as every page asks for them. */
+function everywhere() {
+    const session = {id:"s",title:"s",state:"running",refs:{runtime:"claude"},agent:{phase:"open",job:false,queued:0}}, sent: string[] = [];
+    const task = {id:"t",project:"p",title:"일",state:"doing",session:"s",steps:[],log:[],pieces:[],shown:{state:"doing"}};
+    const notice = {id:"n",title:"질문",kind:"question",state:"open",feature:"agent",answerable:true,reply:true,attention:true,read:false,at:1,revision:1};
+    const answers: Record<string,object> = {messageList:{session:{id:"s",receives:true,queued:0,delegates:false,parentMissing:false},others:[],elsewhere:[],messages:[]},
+        projectList:{projects:[{id:"p",name:"p"}]},settingsRead:{},inboxList:{notices:[notice]},taskList:{tasks:[task]},taskRead:{task},sessionList:{sessions:[session]},boardOf:{},liveList:{screens:[{id:"1",kind:"web",title:"앱",address:""}]}};
+    setPage({store:{on:() => () => undefined,sessions:() => [session],session:() => session,projects:() => []}} as never);
+    const send = async (action: string) => { sent.push(action); return {}; };
+    return {sent,app:{onEvents:() => () => undefined,failed:vi.fn(),say:vi.fn(),request:async (action: string) => answers[action],
+        change:async ({run}: {run(s: typeof send): unknown}) => ({value:await run(send),told:true})} as unknown as App};
+}
+const scope = {project:"p",session:"s"};
+it.each<[string,string,string,number,(root: HTMLElement,app: App) => {setVisible?(next: boolean): void} | void]>([
+    ["a message to a session","보낼 메시지","보내기",8192,(root,app) => mountMessages(root,app,scope)],
+    ["the work of a child","자식 세션이 할 일","자식 만들기",8192,(root,app) => mountMessages(root,app,scope)],
+    ["an answer in the inbox","질문 답변","답변 보내기",8192,(root,app) => mountNotices(root,app)],
+    ["an answer on the first page","질문 답변","답변 보내기",8192,(root,app) => mountNotices(root,app,{count() {},shows:() => true,key:() => "k"})],
+    ["a word about a task","이 작업에 대해 말하기","보내기",8192,(root,app) => { const item = mountItem(root,app,() => undefined); item.show("t"); return item; }],
+    ["a word about an app","고칠 점 말하기","보내기",6000,(root,app) => mountLive(root,app,scope)],
+    ["another answer to the main agent","다른 답","답 보내기",8192,root => {
+        const {app:own} = app(), panel = mountAssistant(root,own); return panel; }],
+    ["an answer to an automation","답변","답변 보내기",8192,(root,app) => {
+        const wait = {id:"w",reason:"answer"}, activity = {path:"a",state:"waiting",attempts:[],wait}, act = async () => undefined;
+        root.append(...[runDetail({id:"r",name:"r",status:"answer",wait,createdAt:1,event:{type:"manual"},steps:[{id:"a",operation:"o",activity}]} as never,
+            {app,title:() => "",startedBy:() => "",act,leave() {},replies:new Map()})].flat().filter(c => !!c)); }],
+])("keeps %s that is too long, and says so at its button",async (_what,label,name,most,open) => {
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
+    vi.stubGlobal("HTMLElement",StandInElement);
+    const create = document.createElement.bind(document);
+    Object.assign(document,{createElement(tag: string) {
+        const made = inPage(create(tag)), {classList} = made;
+        Object.defineProperties(made,{childNodes:{get:() => made.children},
+            classList:{get:() => ({...classList,contains:(name: string) => made.className.split(" ").includes(name)})}});
+        return made;
+    }});
+    vi.stubGlobal("WebSocket",class extends EventTarget { send() {} close() {} });
+    const {app:own,sent} = everywhere(), root = inPage(document.createElement("div")), panel = open(root as unknown as HTMLElement,own);
+    panel?.setVisible?.(true);
+    await settle(20);
+    const field = labelled(root,label), long = "가".repeat(most + 7);
+    const button = root.all.filter(e => e.tag === "button" && (e.textContent === name || e.attributes.get("aria-label") === name)).at(-1)!;
+    type(field,long);
+    expect(field.value).toBe(long);
+    expect(button.attributes.get("aria-description")).toContain("7자를 줄이거나 나누어 보내세요.");
+    button.press();
+    await settle();
+    expect(sent).toEqual([]);
+    type(field,long.slice(7));
+    expect(button.attributes.get("aria-disabled")).toBeUndefined();
+    panel?.setVisible?.(false);
 });

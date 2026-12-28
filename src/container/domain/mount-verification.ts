@@ -21,6 +21,8 @@ export interface RequiredMountContract {
     sourceKind: "none" | "filesystem" | "path" | "daemon" | "volume";
     /** Another login has another source here. A session joins a running container all the same, without what the source offers. */
     perLogin?: boolean;
+    /** Containers of earlier versions could write there. One that runs is used as it is, and is made anew once it has stopped. */
+    earlierWritable?: boolean;
 }
 
 export interface ObservedMountContract {
@@ -79,6 +81,10 @@ export function classifyRequiredMount(
         return policy === "safe-defer" && required.presence === "additive"
             ? { kind: "deferred", reason: `missing mount ${path}`, containerPath: path }
             : { kind: "mismatch", reason: `missing mount ${path}`, containerPath: path };
+    }
+    if (required.earlierWritable && required.readonly && observed.writable === true && policy === "safe-defer") {
+        const rest = classifyRequiredMount({ ...required, readonly: false }, observed, evidence, policy);
+        return rest.kind === "verified" ? { kind: "deferred", reason: `mount access changed for ${path}`, containerPath: path } : rest;
     }
     if (required.readonly !== undefined && observed.writable !== !required.readonly) {
         return { kind: "mismatch", reason: `mount access changed for ${path}`, containerPath: path };

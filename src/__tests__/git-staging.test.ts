@@ -219,3 +219,25 @@ it("leaves the index as it was when a file cannot be put aside", async () => {
     await expect(f.go({kind:"stash",message:"",untracked:false,files:[row.id]})).rejects.toMatchObject({code:"stash-failed"});
     expect([readFileSync(join(box.root,".git/index")).equals(before),box.get("new")]).toEqual([true,"1\n2\n3\n"]);
 });
+
+it("names the staged files that Git ignores without the stage", async () => {
+    box.put(".gitignore","*.log\n"); box.put("a","1\n"); box.git("add","-A"); box.git("commit","-qm","first");
+    box.put("b.log","x\n"); box.put("c","x\n"); box.git("add","-f","b.log","c");
+    const staged = [...await f.rows("b.log"),...await f.rows("c")];
+    expect((await f.preview({kind:"unstage",files:staged.map(r => r.id)})).facts.ignored).toEqual(["b.log"]);
+    expect((await f.preview({kind:"unstage",files:(await f.rows("c")).map(r => r.id)})).facts.ignored).toBeUndefined();
+});
+
+it("does not say that a stash takes the change of a submodule back", async () => {
+    const lib = box.home + "/lib"; mkdirSync(lib);
+    const inLib = (...args: string[]) => execFileSync("git",args,{cwd:lib,stdio:"ignore"});
+    inLib("init","-q"); inLib("commit","-q","--allow-empty","-m","1");
+    box.put("a","1\n"); box.git("add","-A"); box.git("submodule","--quiet","add",lib,"sub"); box.git("commit","-qm","first");
+    box.git("-C","sub","commit","-q","--allow-empty","-m","2");
+    const only = {kind:"stash" as const,message:"",untracked:true};
+    expect((await f.preview({...only,files:(await f.rows("sub")).map(r => r.id)})).blocked?.code).toBe("submodule");
+    expect((await f.preview(only)).blocked?.code).toBe("submodule");
+    box.put("a","2\n");
+    const both = await f.preview(only);
+    expect(both.blocked).toBeUndefined(); expect(both.warnings.join()).toContain("sub");
+});

@@ -29,6 +29,18 @@ it("tells a setup that was stopped in the middle from one that nobody wrote down
     expect(observeContainerSetup(id).state).toBe("unknown");
 });
 
+it("leaves a setup with a failed step due, but no longer counts it as stopped in the middle", () => {
+    const setup = observeContainerSetup(id);
+    setup.begin();
+    setup.postpone(id);
+    expect(observeContainerSetup(id).state).toBe("unknown");
+    setup.begin();
+    container(id, "2026-01-02T00:00:00Z");
+    setup.postpone(id);
+    container(id, "2026-01-01T00:00:00Z");
+    expect(observeContainerSetup(id).state).toBe("begun");
+});
+
 it("sets up again after another start or for a container that took the place", () => {
     observeContainerSetup(id).finish(id);
     container(id, "2026-01-02T00:00:00Z");

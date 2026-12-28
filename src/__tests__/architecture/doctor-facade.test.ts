@@ -19,7 +19,7 @@ vi.mock("fs", () => ({ existsSync: (path: string) => { record("exists", path); r
     readdirSync: () => deny("unexpected readdir") }));
 vi.mock("../../docker.js", () => ({
     getContainerName: (path: string) => { record("name", path); return "container"; },
-    isDockerRunning: () => { record("daemon"); return native.daemon; },
+    engineTrouble: () => { record("daemon"); return native.daemon ? undefined : { problem: "docker is not running.", help: "Start it." }; },
     isImageExists: () => { record("image"); return true; },
     getImageLabel: (...args: unknown[]) => { record("label", ...args); return null; },
     isContainerRunning: (...args: unknown[]) => { record("running", ...args); return native.running; },

@@ -7,6 +7,7 @@ import { createTexts } from "../app/drafts";
 import { createReading } from "../app/reading";
 import { mountNotices } from "../inbox/panel";
 import { button, checkbox, details, h, iconButton, menu, row, setButton, textarea, timeText } from "../ui";
+import { unsendable } from "../ui/atoms/input";
 import { dot } from "../ui/atoms/badge";
 import { addIcons } from "../ui/atoms/icon";
 import { atOnce } from "../ui/atoms/toggle";
@@ -22,11 +23,13 @@ interface Known { task?: Opened; origin?: Origin; session?: Listed; project?: st
 const mostFiles = 8;
 
 /** One piece of work: what the agent wrote down about it, what it needs from the user and where it goes on. */
-export function mountItem(root: HTMLElement, app: App, back: () => void): Panel & {show(id: string | undefined): void} {
+export function mountItem(root: HTMLElement, app: App, back: () => void): Panel & {show(id: string | undefined): void;
+    /** All tasks of these projects, as the list has them now. */
+    listed(tasks: ReadonlySet<string>, projects: ReadonlySet<string>): void} {
     const reading = createReading(app), problem = h("div"), asks = h("div"), live = h("div",{class:"item-live",hidden:true}), title = h("h2"), meta = h("p",{class:"ui-quiet"}), needs = h("div",{class:"item-needs",hidden:true}), body = h("div",{class:"item-body"});
     const steps = h("section",{hidden:true}), ways = h("section"), log = h("section",{class:"item-log"}), options = iconButton("more","작업 메뉴"), pictures = new Map<string,string>();
     let id: string | undefined, visible = false, life = new AbortController(), notices = 0, sending = false;
-    const field = textarea({rows:1,max:8192,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => drawWrite()}), send = iconButton("up","보내기",() => say());
+    const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => drawWrite()}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
     const write = h("div",{class:"item-write"},h("div",{},field,send));
     root.replaceChildren(h("div",{class:"item"},h("div",{class:"item-main"},h("div",{class:"item-top"},button("작업 목록",back,{kind:"quiet",icon:"back"}),options),title,meta,problem,
@@ -72,7 +75,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         if (!t) return [];
         const done = t.state === "done";
         return [done ? {label:"다시 열기",icon:"undo",run:() => void actions.change(t,{state:"todo"},"다시 열었습니다.")} : {label:"완료로 표시",icon:"check",run:() => void actions.change(t,{state:"done"},"완료로 표시했습니다.")},
-            {label:"수정",icon:"edit",run:() => void actions.edit(t)},{label:"삭제",icon:"close",danger:true,async run() { if (await actions.remove(t)) back(); }}];
+            {label:"수정",icon:"edit",run:() => void actions.edit(t)},{label:"삭제",icon:"close",danger:true,async run() { if (await actions.remove(t)) { gone.add(t.id); back(); } }}];
     });
 
     function drawNeeds() {
@@ -87,12 +90,13 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         write.hidden = !t?.session;
         field.disabled = !runs;
         field.placeholder = runs ? "이 작업에 대해 말하기" : "세션이 끝나서 말할 수 없습니다";
-        setButton(send,{busy:sending,blocked:!runs ? "세션이 끝났습니다." : field.value.trim() ? "" : "할 말을 입력하세요."});
+        setButton(send,{busy:sending,blocked:!runs ? "세션이 끝났습니다." : unsendable(field.value,8192,"할 말을 입력하세요.")});
     }
     const by = (e: Entry, t: TaskRow) => e.by.kind === "user" ? "사용자" : app.sessionName?.(t.project,e.by.session) ?? "에이전트";
     function draw(now: Known | undefined) {
         const t = now?.task, focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
         options.hidden = !t;
+        if (t) { gone.delete(t.id); homes.set(t.id,t.project); } else if (now && id) gone.add(id);
         title.textContent = t?.title ?? (now ? "삭제된 작업입니다" : "");
         if (!now || !t) {
             for (const part of [meta,body,steps,ways,log]) part.replaceChildren();
@@ -105,7 +109,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         body.replaceChildren(...(t.result ? [h("section",{},h("h3",{},"결과"),h("p",{},t.result))] : []),...(told.length ? [h("p",{class:"ui-quiet"},"에이전트가 정리한 내용"),...told] : []),
             ...(t.evidence?.length ? [h("section",{},h("h3",{},"확인한 방법"),...drawPieces(app,t.project,[{type:"checks",items:t.evidence.map(text => ({text,ok:true}))}],pictures,life.signal))] : []),
             ...(files?.paths.length ? [h("section",{},h("h3",{},"지금 바뀐 파일",h("span",{},String(files.paths.length))),h("ul",{class:"item-files"},...files.paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more! > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
-            ...(mayGive(t,!!session && sessionState(session).life !== "ended") ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.why === "ended" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(t),{kind:"main"})))]
+            ...(mayGive(t,!!session && sessionState(session).life !== "ended") ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.state === "attention" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(t),{kind:"main"})))]
                 : !told.length && !t.result ? [h("p",{class:"ui-quiet"},"에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
         steps.hidden = !t.steps.length;
         steps.replaceChildren(h("h3",{},"단계",h("span",{},t.steps.filter(s => s.done).length + "/" + t.steps.length)),...t.steps.map(s => {
@@ -145,6 +149,8 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
     const saying = createIntent();
     /** What was written about each task and not sent. */
     const drafts = createTexts();
+    /** Deleted tasks, whose text can go nowhere any more, and the project of each task that was shown. */
+    const gone = new Set<string>(), homes = new Map<string,string>();
     const keep = () => { if (id) if (field.value.trim()) drafts.set(id,field.value); else drafts.forget(id); };
     async function say() {
         const t = found.value()?.task, text = field.value.trim();
@@ -163,7 +169,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
     field.addEventListener("keydown",event => {
         if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
-        void say();
+        send.click();
     });
     function forget() {
         life.abort();
@@ -171,7 +177,10 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         pictures.clear();
     }
     const panel = reading.panel({});
-    return {...panel,dirty:() => !!field.value.trim() || drafts.written() || !!waiting.dirty?.(),
+    return {...panel,dirty:() => !!field.value.trim() && !gone.has(id!) || drafts.written(task => !gone.has(task)) || !!waiting.dirty?.(),
+        listed(tasks,projects) {
+            for (const [task,project] of homes) if (tasks.has(task)) gone.delete(task); else if (projects.has(project)) gone.add(task);
+        },
         show(next) {
             if (next === id) return;
             forget();

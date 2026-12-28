@@ -155,7 +155,8 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     const {repo} = await locate(place);
                     return {repo,now:await look(repo)};
                 });
-                return {...base,common:repo.common,branch:now.branch,detached:now.detached,head:now.head,changes:new Set(now.changes.map(r => r.path)).size,truncated:now.truncated || now.unlisted > 0,
+                const standIn = copies.standIn(c.path);
+                return {...base,...(standIn ? {standIn} : {}),common:repo.common,branch:now.branch,detached:now.detached,head:now.head,changes:new Set(now.changes.map(r => r.path)).size,truncated:now.truncated || now.unlisted > 0,
                     ahead:now.ahead,behind:now.behind,...(now.operation ? {operation:now.operation.kind} : {})};
             } catch (error) { return {...base,problem:(error as {code?: string}).code ?? "not-readable"}; }
         }))};
