@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { called, compare, imported, parse, repository, sources } from "./guard.js";
+import { called, compare, imported, look, parse, repository, sources } from "./guard.js";
 
 const symbols = (text: string) => [...imported(parse("x.ts",text),"fs","child_process")].map(found => found.symbol);
 
@@ -29,7 +29,7 @@ it("finds calls, and only files of the product",() => {
     expect(files.filter(file => /__tests__|dist\/|\.d\.m?ts$/.test(file))).toEqual([]);
 });
 it("refuses a new place and a list that is longer than needed",() => {
-    const guard = {rule:"Do not.",files:["src/index.ts"],find:(tree: ReturnType<typeof parse>) => [{symbol:"x",node:tree.statements[0]}]};
+    const guard = look({rule:"Do not.",files:["src/index.ts"],find:(tree: ReturnType<typeof parse>) => [{symbol:"x",node:tree.statements[0]}]});
     expect(compare(guard,{})).toMatchObject({more:[expect.stringMatching(/^x: 1 instead of 0, at src\/index\.ts:\d+$/)],fewer:[]});
     expect(compare(guard,{"src/index.ts":{x:1}})).toMatchObject({more:[],fewer:[]});
     expect(compare(guard,{"src/index.ts":{x:2},"src/gone.ts":{y:1}}).fewer).toHaveLength(2);
