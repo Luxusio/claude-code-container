@@ -164,10 +164,9 @@ await task("D4","개발 서버 보기",async t => {
     await close("in a container",there,there.one,there.two,viewer);
     await t.step("ccc rm takes the containers away",async () => {
         for (const folder of [shop,cafe]) {
-            const terminal = t.terminal(folder), {text} = await terminal.run("ccc rm");
-            // A container that the page prepared is kept until somebody stops it, and the refusal says how.
-            assert.match(text,/ccc .*rm --force/);
-            assert.equal((await terminal.run("ccc rm --force")).code,0);
+            // No session is left in it. That the page prepared it keeps nobody from removing it.
+            const terminal = t.terminal(folder), {text,code} = await terminal.run("ccc rm");
+            assert.equal(code,0,text);
             terminal.close();
         }
         assert.equal(containers(),"");

@@ -66,13 +66,13 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
         await until(() => t.server() && t.server().identity.pid !== before,"the next server",10000);
         await page.getByText("서버를 다시 시작했습니다.",{exact:false}).first().waitFor({timeout:10000});
         await t.picture(page,"applied");
-        // The new page starts empty, so the browser asks before words that were not sent are lost.
+        // Words that were not sent come back in the new page, so nothing is asked.
         let asked = "";
         page.once("dialog",d => { asked = d.type(); void d.accept(); });
         await page.getByRole("button",{name:"새 버전으로 새로고침"}).click();
         await page.locator(".sys-panel dd").getByText(next).first().waitFor({timeout:10000});
         await t.picture(page,"reloaded");
-        assert.equal(asked,"beforeunload","the browser asked first");
+        assert.equal(asked,"","nothing is asked");
         assert.equal(await page.getByRole("button",{name:"다시 시작해서 적용"}).isVisible(),false);
     });
     await t.step("the session lives, with the whole talk",async () => {
@@ -82,6 +82,8 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
         await t.picture(page,"project-after");
         await page.locator("body").getByText("안녕",{exact:true}).filter({visible:true}).first().click();
         await answered("오래 걸리는 일");
+        assert.equal(await field.inputValue(),"쓰다 만 글");
+        await field.fill("");
         await say("업데이트한 뒤");
         await answered("업데이트한 뒤");
         await t.picture(page,"talk-after");

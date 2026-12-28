@@ -427,6 +427,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
         nativeGit:{
             link:() => nativeGit.link(box.root),
             status:() => nativeGit.status(box.root),
+            open:() => nativeGit.open(box.root),
             enclosing:() => nativeGit.enclosing(join(box.root,"sub module")),
             firstCommit:() => nativeGit.firstCommit(box.root),
             emptySubmodules:() => nativeGit.emptySubmodules(box.root),
