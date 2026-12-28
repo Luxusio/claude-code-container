@@ -362,6 +362,18 @@ exec "${real}" "$@"
     chmodSync(join(bin,"git"),0o755);
     process.env.PATH = bin + delimiter + path;
 }
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("says that a commit changed nothing where nobody may write", async () => {
+    save("a","1\n");
+    box.put("a","2\n"); box.git("add","a");
+    const before = box.git("rev-parse","HEAD"), request: Request = {kind:"commit",message:"two"}, {ids} = await f.preview(request), id = randomUUID();
+    chmodSync(join(box.root,".git"),0o555);
+    try {
+        const error = await f.run(request,ids,id).catch(error => error as Error & {code: string});
+        expect([(error as {code?: string}).code,String(error)]).toEqual(["disk",expect.stringMatching(/바뀐 것은 없습니다\. .*권한을 확인/)]);
+    } finally { chmodSync(join(box.root,".git"),0o755); }
+    expect([box.git("rev-parse","HEAD"),box.git("diff","--cached","--name-only")]).toEqual([before,"a"]);
+    expect(await f.run(request,ids,randomUUID())).toMatchObject({state:"done"});
+});
 it.each(["log","rev-parse"])("does not call a commit failed because Git gave no answer after it (%s)", async question => {
     const start = save("a","1\n");
     box.put("a","2\n");

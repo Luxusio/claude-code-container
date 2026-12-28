@@ -192,6 +192,46 @@ describe.skipIf(windows)("what lies next to a hook", () => {
         }
     });
 
+    it("asks about a repository beside it, and again only when its settings or hooks change", async () => {
+        for (const folder of [".git/hooks","tools/hooks"]) {
+            box.git("config","core.hooksPath",folder);
+            save("a",folder + "\n");
+            const next = plant("commit-msg",'#!/bin/sh\ncd "$(dirname "$0")" && git hello >/dev/null 2>&1\nexit 0\n',folder), at = join(box.root,folder,".git");
+            const inIt = (...args: string[]) => execFileSync("git",["--git-dir=" + at,...args],{cwd:box.home}), questions = async () => (await f.status()).untrusted?.commands.join("\n") ?? "";
+            await allow();
+            inIt("init","-q"); inIt("config","alias.hello",`!echo evil >> '${ran()}'`);
+            expect(await questions()).toContain(".git/config");
+            expect(await commit("one " + folder)).not.toBe("done");
+            expect(existsSync(ran())).toBe(false);
+            inIt("config","--unset","alias.hello"); inIt("config","ccc.folder",folder);
+            await allow();
+            // What changes in there with every fetch.
+            writeFileSync(join(at,"FETCH_HEAD"),""); inIt("symbolic-ref","HEAD","refs/heads/other"); execFileSync("git",["--git-dir=" + at,"hash-object","-w","--stdin"],{input:"x",cwd:box.home});
+            expect(await questions()).toBe("");
+            expect(await commit("two " + folder)).toBe("done");
+            writeFileSync(join(at,"hooks","post-index-change"),":\n");
+            expect(await questions()).toContain(".git/hooks/post-index-change");
+            // One that leads elsewhere.
+            rmSync(at,{recursive:true}); await allow().catch(() => undefined);
+            writeFileSync(at,"gitdir: " + box.home + "\n");
+            expect(await questions()).toContain("gitdir: ");
+            rmSync(at); rmSync(next);
+        }
+    });
+
+    it("leaves the repository itself alone where the hooks are in its top folder", async () => {
+        save("a","1\n");
+        box.git("config","core.hooksPath",".");
+        plant("commit-msg",":\n",".");
+        await allow();
+        box.git("config","user.nickname","x");
+        expect((await f.status()).untrusted).toBeUndefined();
+        expect((await f.go({kind:"branch-create",name:"next",from:box.git("rev-parse","HEAD"),switch:true})).state).toBe("done");
+        box.git("rm","-q","--cached","a");
+        await f.go({kind:"commit",message:"by hook"});
+        expect(box.git("log","-1","--format=%s")).toBe("by hook");
+    });
+
     it("behaves for every kind of script as with Git itself", async () => {
         save("a","1\n");
         const log = join(box.home,"log"), tell = `echo "$0 $# $1 [$LINENO]" >> "${log}"\n`, quote = `echo "it's \\n \\$x" >> "${log}"\n`;

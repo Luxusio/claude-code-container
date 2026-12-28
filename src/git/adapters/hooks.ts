@@ -36,6 +36,8 @@ export interface Hooks {
     ways: string[];
     /** There is too much next to the hooks to look at it. */
     crowded?: true;
+    /** They are in the top folder of the working copy, so that the `.git` there is the one of this repository. */
+    top?: true;
 }
 export const noHooks: Hooks = {own:false,list:[],others:[],ways:[]};
 
@@ -92,20 +94,26 @@ function look(path: string, inside: (path: string) => boolean): HookFile | undef
 /** Git puts these examples next to the hooks of a new repository and starts none of them. Nothing else is left out. */
 export const samples = ["applypatch-msg","commit-msg","fsmonitor-watchman","post-update","pre-applypatch","pre-commit","pre-merge-commit","pre-push","pre-rebase","pre-receive",
     "prepare-commit-msg","push-to-checkout","sendemail-validate","update"].map(name => name + ".sample");
+/** Of a repository that lies among the hooks only what can start a program there: its settings and its hooks. The rest changes with every fetch. */
+export const insideGit = ["config","config.worktree","commondir","hooks"];
+const inGit = new RegExp(`(^|/)\\.git/(?!(${insideGit.join("|").replaceAll(".","\\.")})$|hooks/)`);
+const isSample = (way: string) => samples.includes(way.replace(/^(.*\/)?\.git\/hooks\//,""));
+/** A path from the folder of the hooks that nobody is asked about. The same as a condition of `find`: `leftOut` in hook-start.ts. */
+const isLeftOut = (way: string, top: boolean) => top && way === ".git" || inGit.test(way);
 const isFolder = (path: string) => statSync(path,{throwIfNoEntry:false})?.isDirectory() === true;
 /** Every file in this folder and below, from there, also behind a link to a folder. Undefined: more than can be looked at. */
-function filesIn(folder: string, below = "", above = [realOf(folder)]): string[] | undefined {
+function filesIn(folder: string, top: boolean, below = "", above = [realOf(folder)]): string[] | undefined {
     const found: string[] = [];
     let entries;
     try { entries = readdirSync(join(folder,below),{withFileTypes:true}); } catch { return found; }
     for (const entry of entries) {
         const way = below + entry.name;
-        if (entry.name === ".git" || samples.includes(way) && !isFolder(join(folder,way))) continue;
+        if (isLeftOut(way,top) || isSample(way) && !isFolder(join(folder,way))) continue;
         if (entry.isDirectory() || entry.isSymbolicLink() && isFolder(join(folder,way))) {
             const real = realOf(join(folder,way));
             // A link back up shows nothing new.
             if (above.includes(real)) continue;
-            const more = filesIn(folder,way + "/",[...above,real]);
+            const more = filesIn(folder,top,way + "/",[...above,real]);
             if (!more) return undefined;
             found.push(...more);
         } else found.push(way);
@@ -130,12 +138,12 @@ export function hooksOf({hooksPath}: Settings, cwd: string, common: string, rece
     const main = basename(common) === ".git" ? dirname(common) : common, base = [cwd,main].find(top => within(top,folder)) ?? folder;
     // Husky keeps the files that the user writes one folder above its own, and starts them from there.
     const above = basename(folder) === "_" && folder !== base ? readFiles(dirname(folder)) : [];
-    const below = filesIn(folder), ways = [...below ?? [],...above.map(name => "../" + name)], used = new Set(list.map(({path}) => path)), others: Neighbour[] = [];
+    const top = folder === cwd || folder === main, below = filesIn(folder,top), ways = [...below ?? [],...above.map(name => "../" + name)], used = new Set(list.map(({path}) => path)), others: Neighbour[] = [];
     for (const way of ways) {
         const path = join(folder,way), file = used.has(path) ? undefined : look(path,inside);
         if (file) others.push({...file,way});
     }
-    return {own,list,folder,base,others,ways,...(below ? {} : {crowded:true})};
+    return {own,list,folder,base,others,ways,...(below ? {} : {crowded:true}),...(top ? {top} : {})};
 }
 function readFiles(folder: string) {
     return readdirSync(folder,{withFileTypes:true}).filter(entry => !entry.isDirectory()).map(({name}) => name).slice(0,countLimit);
