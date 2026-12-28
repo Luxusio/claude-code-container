@@ -1,4 +1,4 @@
-import { forCauses } from "../../environment/domain/engine-causes.js";
+import { forCauses } from "../../environment/domain/index.js";
 import { blockedText, type BlockedReason } from "../../account/domain/index.js";
 
 /** What a refused start means for whoever wanted it.
