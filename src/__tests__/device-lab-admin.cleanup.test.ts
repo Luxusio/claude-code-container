@@ -1241,7 +1241,9 @@ describe("device-lab admin cleanup and stop commands", () => {
         const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
         expect(cleanupOwnerDevices(cwd).results).toMatchObject([{ id: "windows-vm-1", status: "skipped", reason: "virtual-machine-left-running" }]);
         expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ccc devices stop windows-vm-1"));
-        expect(stopAllProjectDevices()).toMatchObject({ ok: true, text: expect.stringContaining("ccc devices stop windows-vm-1") });
+        const all = stopAllProjectDevices();
+        expect(all).toMatchObject({ ok: false, text: expect.stringContaining("ccc devices stop windows-vm-1") });
+        expect(all.text).toContain("still running: 1");
     });
 
     it("stops an owned device without mutating other owner devices", () => {

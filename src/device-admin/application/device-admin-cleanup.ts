@@ -122,7 +122,8 @@ export function createDeviceAdminAllProjectCleanup<Backend extends CleanupBacken
     const cleanup = createDeviceAdminCleanup(ports);
     function allProjects(timeoutMs = 5000): CleanupAllProjectsResult {
         const projects = ports.enumerateOwnerIds().map(ownerId => ({ ownerId, results: cleanup.project(ownerId, timeoutMs) }));
-        return { ok: projects.every(({ results }) => results.every(result => result.status !== "failed")), projects };
+        const stopped = (result: CleanupDeviceResult) => result.status !== "failed" && result.reason !== VIRTUAL_MACHINE_LEFT_RUNNING;
+        return { ok: projects.every(({ results }) => results.every(stopped)), projects };
     }
 
     return { allProjects };
