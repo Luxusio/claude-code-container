@@ -15,7 +15,7 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); 
 function page(services: Partial<FeatureContext["services"]> = {}, refs: object = {}) {
     const project = randomUUID(), ids = Object.fromEntries(["claude","codex","antigravity","shell"].map(r => [r,randomUUID()]));
     const sessions = {list:async () => ({sessions:Object.entries(ids).map(([runtime,id]) => ({id,refs:{runtime,...refs}}))})};
-    const actions = createPageFeature(() => 1000)({sessions,services} as unknown as FeatureContext).actions!;
+    const actions = createPageFeature(() => 1000)({sessions,services,events:{publish() {}}} as unknown as FeatureContext).actions!;
     const call = async (name: string, input: object): Promise<any> => actions[name].run(actions[name].input.parse(input) as never);
     return {call,ids,usage:(runtime: string) => call("pageUsage",{project,session:ids[runtime]})};
 }

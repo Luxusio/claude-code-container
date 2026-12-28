@@ -956,6 +956,12 @@ function discardHelperOutput(path) {
     try { rmSync(path, { force: true }); } catch { /* the guest may still hold it; it goes with the device */ }
 }
 
+/** The guest says where its answer lies. Only what bears the name CCC gave it goes, never a file of the user in the same folder. */
+const HANDED_OVER = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\.png|-.+)|recording-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.zip)$/i;
+function discardHandedOver(path) {
+    if (HANDED_OVER.test(basename(path))) discardHelperOutput(path);
+}
+
 async function windowsHelperRequest(device, type, payload = {}, requestedTimeoutMs = OPERATION_USUAL_MS) {
     const timeoutMs = operationLimitMs(requestedTimeoutMs);
     const deadline = Date.now() + timeoutMs;
@@ -1332,7 +1338,7 @@ const windowsDesktopPorts = {
     },
     copyDownload: (source, destination) => {
         const result = copyWindowsSandboxFile(source, destination, "windows-helper-download", WINDOWS_SANDBOX_OUTPUT_LIMIT_BYTES);
-        discardHelperOutput(source);
+        discardHandedOver(source);
         return { ok: result.ok, evidence: { kind: "copy", result } };
     },
 };
@@ -1377,7 +1383,7 @@ const windowsAccessPorts = {
             const reason = (carrier && "code" in carrier ? carrier.code : undefined)
                 || (carrier && "message" in carrier ? carrier.message : undefined) || String(error);
             return { kind: "invalid", reason: String(reason) };
-        } finally { discardHelperOutput(path); }
+        } finally { discardHandedOver(path); }
     },
 };
 const windowsAccess = createDesktopDeviceAccess(windowsAccessPorts);
@@ -1406,7 +1412,7 @@ const windowsRecordingNative = {
     verifiedArchivePath: (helper, path, name) => verifiedHelperOutputPath(helper, path, name),
     copyFile: (source, destination) => {
         const result = copyWindowsSandboxFile(source, destination, "windows-helper-recording", WINDOWS_SANDBOX_OUTPUT_LIMIT_BYTES);
-        if (result.ok) discardHelperOutput(source);
+        if (result.ok) discardHandedOver(source);
         return result;
     },
 };

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
 import { createBrokerRecordingApplication } from "../../../packages/device-lab/src/device-lab/application/broker-recording.js";
 import { recordingLaunchPlan, type BrokerRecordingRequest } from "../../../packages/device-lab/src/device-lab/domain/broker-recording.js";
@@ -459,6 +460,19 @@ describe("a broker recording that went wrong", () => {
             kind: "stopped", warning: "recording-file-incomplete", detail: expect.stringContaining(activeRecording.remotePath),
         });
         expect(pulls).toBe(3); expect(effects).not.toContain("remove");
+    });
+    it.each([["present", "stopped-with-copy-failure"], ["missing", "stopped"]] as const)("says where the part of a video is when the next copy fails and the device has it %s", async (state, kind) => {
+        const { ports, device } = stoppedFixture();
+        let pulls = 0;
+        ports.publish = (_owner, _state, _id, _expected, replacement) => { device.recording = replacement; return { found: true, matched: true, currentRecording: replacement, device }; };
+        ports.pullAndroidRecording = () => pulls++ === 0 ? { ok: true, refusal: null, receipt: {} } : failedPull;
+        ports.recordedFile = () => state === "present" ? { state, bytes: 10 } : { state };
+        ports.artifactWhole = () => false; ports.pause = async () => undefined;
+        const stopped = await createBrokerRecordingApplication(ports).stop(owner, request("device_record_video_stop"));
+        assert(stopped.kind === "stopped" || stopped.kind === "stopped-with-copy-failure");
+        expect(stopped).toMatchObject({ kind, detail: expect.stringContaining(String(stopped.recording.localPath)) });
+        expect(stopped.recording.localPath).toEqual(expect.any(String));
+        expect(device.recording === null).toBe(state === "missing");
     });
     it("keeps where the video of an ended iOS recorder is until the recording is stopped", async () => {
         const { ports, device } = fixture();

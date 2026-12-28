@@ -1,7 +1,8 @@
 import { releaseLocksOfEndedContainers } from "./device-lab-container-locks.js";
 import { createDeviceAdminPhysicalTransition } from "./device-admin/application/device-admin-delete.js";
 import type { DeviceAdminPhysicalTransitionPorts } from "./device-admin/ports/device-admin-delete.js";
-export { physicalLeaseMatchesOwnerDevice } from "./device-admin/domain/device-admin-delete.js";
+import { physicalLeaseMatchesOwnerDevice } from "./device-admin/domain/device-admin-delete.js";
+export { physicalLeaseMatchesOwnerDevice };
 import { createDeviceAdminCleanup } from "./device-admin/application/device-admin-cleanup.js";
 import type { DeviceAdminCleanupPorts } from "./device-admin/ports/device-admin-cleanup.js";
 import { MACHINE_STOP_LIMIT_MS, VIRTUAL_MACHINE_LEFT_RUNNING, windowsSandboxClaimMatchesOwnerDevice } from "./device-admin/domain/device-admin-cleanup.js";
@@ -274,11 +275,17 @@ function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: nu
     const machineStopLimit = Math.max(timeoutMs, MACHINE_STOP_LIMIT_MS);
     const failed = (why: string) => { ok = false; reason ??= why; };
     /** Runs the stop. The tool also fails when the machine is off already, so then the machine is looked at. */
-    const stop = (tool: string | null, args: string[], look: (tool: string) => MachineState, limitMs = timeoutMs) => {
+    const stop = (tool: string | null, args: string[], look: (tool: string) => MachineState, limitMs = timeoutMs, endsWithinMs = 0) => {
         const result = runCommand(tool, args, limitMs);
         if (!tool || !result) return failed("provider-tool-missing");
         commands.push(result);
-        if (!reached("stop", result.status === 0, () => look(tool))) failed("provider-stop-failed");
+        const until = Date.now() + (result.status === 0 ? endsWithinMs : 0);
+        let off = reached("stop", result.status === 0 && endsWithinMs === 0, () => look(tool));
+        while (!off && Date.now() < until) {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+            off = reached("stop", false, () => look(tool));
+        }
+        if (!off) failed("provider-stop-failed");
     };
     let adb: string | null | undefined, emulator: MachineState | undefined;
     for (const effect of effects) {
@@ -295,12 +302,22 @@ function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: nu
                 if (emulator === "unknown") { failed("android-emulator-identity-unavailable"); break; }
             }
             if (effect.kind === "android-emulator-stop") {
-                stop(adb, ["-s", serial, "emu", "kill"], tool => emulatorAtSerial(tool, serial, device.avdName, timeoutMs));
+                // It answers before the emulator has saved its state and ended.
+                stop(adb, ["-s", serial, "emu", "kill"], tool => emulatorAtSerial(tool, serial, device.avdName, timeoutMs), timeoutMs, machineStopLimit);
                 break;
             }
-            // It fails when nothing records. Whether the recording ended shows on its own process.
-            const result = runCommand(adb, ["-s", serial, "shell", "pkill", "-2", "screenrecord"], timeoutMs);
-            if (result) commands.push(result);
+            const tool = adb;
+            const stopRecorder = () => {
+                // It fails when nothing records. Whether the recording ended shows on its own process.
+                const result = runCommand(tool, ["-s", serial, "shell", "pkill", "-2", "screenrecord"], timeoutMs);
+                if (result) commands.push(result);
+            };
+            if (effect.emulator) { stopRecorder(); break; }
+            // Another project may have the phone by now. The one that records is then its recorder.
+            withSharedMutationLock(physicalLeaseMutationLockFile("android-device", serial), () => {
+                const lease = readPhysicalLeaseStateFile(physicalLeaseLockFile("android-device", serial), "android-device", serial);
+                if (!lease || physicalLeaseMatchesOwnerDevice(effect.ownerId, device, lease)) stopRecorder();
+            });
             break;
         }
         case "ios-simulator-stop": {

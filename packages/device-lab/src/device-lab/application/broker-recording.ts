@@ -174,6 +174,8 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
                 const pull = () => ports.pullAndroidRecording({ownerId, target: match, recording: stoppedRecording}, serial, remotePath, localPath);
                 const look = () => ports.recordedFile({ownerId, target: match, recording: stoppedRecording}, serial, remotePath);
                 let artifactCopy = await pull(), copiedBytes = -1;
+                // A later copy that fails must not hide what an earlier one brought.
+                let partial = artifactCopy.ok;
                 for (let left = 10; artifactCopy.ok && !ports.artifactWhole(localPath) && left > 0; left--) {
                     await ports.pause(500);
                     // A file that did not grow is not copied again.
@@ -182,6 +184,7 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
                     copiedBytes = file.state === "present" ? file.bytes : -1;
                     artifactCopy = await pull();
                 }
+                partial = partial && !artifactCopy.ok;
                 executions.push(artifactCopy);
                 const missing = !artifactCopy.ok && (await look()).state === "missing";
                 // A guard refusal is about whose recording it is, so force does not pass it.
@@ -192,6 +195,9 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
                     if (!transition.matched) {
                         return {kind: "refused", reason: "conflict", error: "recording-runtime-state-conflict", ownerId, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, found: transition.found, currentRecording: transition.currentRecording, signal, executions};
                     }
+                    if (missing && partial) return {kind: "stopped", ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions,
+                        warning: "recording-file-incomplete", detail: `The recording broke off and may not play. What was copied is ${localPath}; the device does not have the rest any more.`,
+                        recording: {...stoppedRecording, artifactCopyPending: false}, device: transition.device};
                     return {kind: "stopped", ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions,
                         ...(missing
                             ? {warning: "recording-file-missing" as const, detail: `There is no video: ${remotePath} is not on the device. A new recording can be started.`}
@@ -199,7 +205,8 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
                         recording: {...stoppedRecording, artifactCopyPending: false, ...(missing ? {artifactLost: true} : {}), localPath: null}, device: transition.device};
                 }
                 if (!artifactCopy.ok) {
-                    return {kind: "stopped-with-copy-failure", error: "recording-artifact-copy-failed", remedy: RECORDING_COPY_REMEDY, ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions, recording: stoppedRecording, device: retained.device};
+                    return {kind: "stopped-with-copy-failure", error: "recording-artifact-copy-failed", remedy: RECORDING_COPY_REMEDY, ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions, recording: stoppedRecording, device: retained.device,
+                        ...(partial ? {detail: `Only a part of the video was copied to ${localPath}. The whole one was left on the device as ${remotePath}: stop the recording again to copy it.`} : {})};
                 }
                 const copiedRecording = {...stoppedRecording, artifactCopied: true};
                 const copied = transitionOwnerRecordingRuntime(ownerId, match.stateKey, String(parsed.deviceId), stoppedRecording, copiedRecording, match);

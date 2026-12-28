@@ -141,9 +141,9 @@ function reboot(args = {}) {
     const status = ports.providerStatus();
     if (!status.available) return { ok: false, error: "lab-provider-unsupported", ownerId: ctx.owner, lab: publicLab(loaded.lab), providerStatus: status };
     const stopped = loaded.lab.runtimeState === "running"
-        ? stop({ labId: loaded.lab.id, force: args.force === true })
+        ? stop({ labId: loaded.lab.id, force: args.force === true, timeoutMs: args.timeoutMs })
         : { ok: true, ownerId: ctx.owner, lab: publicLab(loaded.lab), stopped: false };
-    if (!stopped.ok) return { ok: false, error: "lab-reboot-stop-failed", stop: stopped };
+    if (!stopped.ok) return { ok: false, error: "lab-reboot-stop-failed", stop: stopped, ...("hint" in stopped && stopped.hint ? { hint: stopped.hint } : {}) };
     const started = start({ labId: loaded.lab.id });
     if (!started.ok) return { ok: false, error: "lab-reboot-start-failed", stop: stopped, start: started };
     return { ok: true, ownerId: ctx.owner, lab: started.lab, rebooted: true, stop: stopped, start: started };
@@ -162,7 +162,6 @@ function stop(args = {}) {
     if (observed.status !== "match" && observed.status !== "exited") {
         return { ok: false, error: "lab-stop-process-identity-unverified", reason: observed.status, labId: loaded.lab.id };
     }
-    let asked = false, powerCut = false;
     if (observed.status === "match") {
         if (ports.legacyKillAvailable()) {
             try {
@@ -171,12 +170,20 @@ function stop(args = {}) {
                 const failure = /** @type {{code?:unknown,message?:unknown}} */ (error);
                 if (failure?.code !== "ESRCH") return { ok: false, error: "lab-stop-failed", message: failure.message };
             }
-        } else if (args.force === true || !(asked = ports.requestPowerDown(loaded.lab))
-            || !ports.waitRuntimeExit(/** @type {import('../domain/qemu-lifecycle.mjs').QemuRuntime} */ (runtime), qemuCommandTimeout(args.timeoutMs, GUEST_SHUTDOWN_MS)).exited) {
-            powerCut = asked;
-            const signaled = ports.signalRuntime(/** @type {import('../domain/qemu-lifecycle.mjs').QemuRuntime} */ (runtime), args.force ? "SIGKILL" : "SIGTERM");
-            if (!signaled.signaled && signaled.reason !== "runtime-process-exited") {
-                return { ok: false, error: "lab-stop-process-identity-unverified", reason: signaled.reason, labId: loaded.lab.id };
+        } else {
+            const own = /** @type {import('../domain/qemu-lifecycle.mjs').QemuRuntime} */ (runtime);
+            if (args.force !== true) {
+                const asked = ports.requestPowerDown(loaded.lab);
+                if (!asked || !ports.waitRuntimeExit(own, qemuCommandTimeout(args.timeoutMs, GUEST_SHUTDOWN_MS)).exited) {
+                    return { ok: false, error: "lab-stop-guest-still-running", labId: loaded.lab.id, hint: asked
+                        ? "The system in the machine was asked to shut down and is still running. Wait and stop it again, give it longer with timeoutMs, or use force to cut its power; unsaved work in it is lost then."
+                        : "The machine is still running: its system could not be asked to shut down. Shut it down from inside, or use force to cut its power; unsaved work in it is lost then." };
+                }
+            } else {
+                const signaled = ports.signalRuntime(own, "SIGKILL");
+                if (!signaled.signaled && signaled.reason !== "runtime-process-exited") {
+                    return { ok: false, error: "lab-stop-process-identity-unverified", reason: signaled.reason, labId: loaded.lab.id };
+                }
             }
         }
         const exited = ports.waitRuntimeExit(/** @type {import('../domain/qemu-lifecycle.mjs').QemuRuntime} */ (runtime), qemuCommandTimeout(args.timeoutMs, 1000));
@@ -184,8 +191,7 @@ function stop(args = {}) {
     }
     const lab = { ...loaded.lab, runtimeState: "stopped", updatedAt: ports.clock(), runtime: null };
     ports.writeLab(ctx, lab);
-    return { ok: true, ownerId: ctx.owner, lab: publicLab(lab), stopped: true,
-        ...(powerCut ? { warning: "The system of the machine did not shut down in time, and its power was cut. Give a longer timeoutMs to let it finish." } : {}) };
+    return { ok: true, ownerId: ctx.owner, lab: publicLab(lab), stopped: true };
 }
 
 /** @param {QemuLifecycleArguments} [args] */
