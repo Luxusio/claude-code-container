@@ -2,6 +2,7 @@ import { workspaceMark } from "./workspace-command.js";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { namedPlace } from "../../real-path.js";
 import { formatWorkspaceSiblingBasename, iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import { assertWorkspaceBranchIsExclusive } from "./branch-conflicts.js";
 import { pathExistsStrict, sameObservedPath } from "./file-identity.js";
@@ -394,7 +395,7 @@ export function assertWorkspaceRootOwnership(
             if (lstatSync(gitFile).isFile()) {
                 const match = readFileSync(gitFile, "utf-8").trim().match(/^gitdir:\s*(.+)$/);
                 if (match) {
-                    const managementEntry = resolve(dirname(gitFile), match[1].trim());
+                    const managementEntry = namedPlace(workspacePath, match[1].trim());
                     const sourceIdentity = captureNestedRepositoryIdentity(resolvedSource);
                     if (isSourceWorktreeManagementRoot(
                         dirname(managementEntry),
