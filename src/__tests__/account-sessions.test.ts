@@ -15,6 +15,9 @@ import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client
 import { standinLogins } from "./helpers/login-standin.js";
 import { launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
+// Where a container reaches this computer depends on the engine, which these tests do without.
+vi.mock("../docker.js",async original => ({...await original<object>(),isDockerDesktop:() => false}));
+
 // Real terminal owner, session processes, requests and state. A script stands for `ccc`, so no container is started.
 let home: string, owner: OwnerClient;
 beforeEach(() => {

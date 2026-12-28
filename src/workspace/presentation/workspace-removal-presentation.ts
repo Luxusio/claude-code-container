@@ -1,3 +1,4 @@
+import { workspaceMark } from "../adapters/workspace-command.js";
 import { commandsToFreeBranch, type WorkspaceRemovalProgress, type WorkspaceStrandedRegistration } from "../domain/removal-result.js";
 
 export function workspaceRemovalAdvice(
@@ -31,7 +32,7 @@ export function strandedBranchNotice(
             lines.push(`      ${locked ? "locked, " : ""}held by: ${selectTerminalSafeLiteral()(path)}`);
         }
     }
-    lines.push("Run these, or the next `ccc @" + `${branch}\` will refuse:`);
+    lines.push(`Run these, or the next \`ccc ${workspaceMark(branch)}\` will refuse:`);
     for (const entry of stranded) lines.push(...commandsToFreeBranch(entry, selectPasteableArgument()).map((command) => `  ${command}`));
     return lines.join("\n");
 }
@@ -46,7 +47,7 @@ export function workspaceRemovalFailureNote(error: unknown, force: boolean): str
         + "\nMove what you want to keep out of the workspace, then delete the workspace"
         + " directory yourself."
         // Manual deletion leaves registrations. The next command takes over its own, and names the others.
-        + "\nTo make the workspace again, run `ccc @<branch>` in the source folder. If Git still"
+        + `\nTo make the workspace again, run \`ccc ${workspaceMark("<branch>")}\` in the source folder. If Git still`
         + " holds the branch for a deleted folder, it names the commands that free it.";
 }
 

@@ -102,16 +102,19 @@ async function connect(address, linked) {
     let last = 0;
     const send = value => socket.send(JSON.stringify(value));
     const call = (method,params) => new Promise((done,fail) => { const id = ++last; waiting.set(id,{done,fail}); send({id,method,params}); });
+    let subscribed;
     /** Subscribes to a conversation of the user. Those of helpers of the agent have a parent. Before its first prompt there is nothing to subscribe to. */
     async function follow(id) {
         if (thread === id) return;
         const {thread:found} = await call("thread/read",{threadId:id,includeTurns:false});
         if (found.parentThreadId || found.ephemeral) return;
-        const isSwitch = thread !== undefined;
+        const earlier = thread, isSwitch = earlier !== undefined;
         thread = id;
         busy = found.status?.type === "active";
         turn = undefined;
         wake();
+        // Codex says nothing when the screen goes back to a conversation that is still loaded. Without a client it unloads one after a while.
+        if (subscribed === earlier && isSwitch) { subscribed = undefined; await call("thread/unsubscribe",{threadId:earlier}).catch(() => undefined); }
         if (isSwitch) await ask("/conversation",{id}).catch(() => undefined);
     }
     /** What the app server said last about each conversation. The screen opens one that is not loaded, or begins a turn in one that rests.
@@ -123,7 +126,6 @@ async function connect(address, linked) {
         // A helper of the agent is no conversation of the user.
         following = following.then(() => follow(id)).catch(() => undefined).then(() => { if (target === id) target = thread; });
     };
-    let subscribed;
     async function subscribe() {
         if (!thread || subscribed === thread) return;
         const id = thread, before = turns, answer = await call("thread/resume",{threadId:id}).catch(() => undefined);

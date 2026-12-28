@@ -46,11 +46,11 @@ export interface Listed {
     settings: {key: string; value?: unknown; saved?: boolean}[]; contributions: {kind: string; id: string}[];
 }
 /** The feature behind the real request handler. Sessions are a list the test controls. */
-export function serverWith(limits: Partial<Limits> = {}, live: {id: string; state: string; refs?: object}[] = []) {
+export function serverWith(limits: Partial<Limits> = {}, live: {id: string; state: string; refs?: object}[] = [], earlierFolders = () => Promise.resolve<string[] | undefined>([])) {
     const report = vi.fn(), events = createEvents(Date.now,report), projects = nativeProjects();
     const sessions = {list:async () => ({sessions:live.map(s => ({title:"Shell",refs:{runtime:"shell"},...s}))}),start:vi.fn(async () => ({id:"new"}))};
     const context = {projects,sessions,events,operations:nativeOperations(),services:{},origin:() => "http://127.0.0.1:1",report} as unknown as FeatureContext;
-    const feature = pluginFeature({launcher:pluginLauncher,limits:{grace:1500,restart:[100,300,900],...limits}})(context);
+    const feature = pluginFeature({launcher:pluginLauncher,earlierFolders,limits:{grace:1500,restart:[100,300,900],...limits}})(context);
     const handle = sessionApi({projects,owner:{} as never,sessions:sessions as never,events,features:[feature],changed:async () => undefined});
     const call = async (action: string, params: object = {}) => { const {status,body} = await handle({action,...params}); return {status,...body as {code?: string; message?: string; value?: unknown; plugins: Listed[]}}; };
     const list = async () => (await call("pluginList")).plugins;

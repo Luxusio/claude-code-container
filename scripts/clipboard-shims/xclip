@@ -172,11 +172,15 @@ case "$TARGET" in
     *) echo "xclip: only UTF-8 text copy is supported" >&2; exit 1 ;;
 esac
 _copied() {
-    if [ "$FILES" = 0 ]; then cat; else cat -- "$@"; fi
+    [ "$FILES" != 0 ] || { cat; return; }
+    for _file in "$@"; do
+        # A socket cannot be opened by this name.
+        case "$_file" in /dev/stdin|/dev/fd/0) cat ;; *) cat -- "$_file" ;; esac
+    done
 }
 if [ "$FILES" != 0 ]; then
     for _file in "$@"; do
-        [ -f "$_file" ] && [ -r "$_file" ] || { echo "xclip: $_file: cannot be read" >&2; exit 1; }
+        [ -r "$_file" ] && [ ! -d "$_file" ] || { echo "xclip: $_file: cannot be read" >&2; exit 1; }
     done
 fi
 _status=$(if [ "$TRIM" = 1 ]; then _copied "$@" | _without_last_break; else _copied "$@"; fi | curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 \

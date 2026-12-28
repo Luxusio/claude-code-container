@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "crypto";
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "fs";
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join, normalize, posix, resolve } from "path";
 import { createBelow, readBelow, removeBelow, UnsafeFile } from "@ccc/safe-files";
-import { containerEngineFailureHint, getRuntimeInfo, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, selinuxRunArgs } from "../../container-runtime.js";
+import { containerEngineFailureHint, getRuntimeInfo, isContainerHostRemote, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, selinuxRunArgs } from "../../container-runtime.js";
 import { readFromEngine } from "../../runtime/adapters/engine-wait.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { windowsDriveSource } from "../../runtime/domain/windows-source.js";
@@ -13,6 +13,7 @@ import type { LiveSourceProof, MountVerification, ObservedMountContract, Require
 import type { ContainerMountSourceFacts, ContainerMountVerificationPorts } from "../ports/container-mount-verification.js";
 import type { RuntimeBindGuard } from "../../runtime/ports/runtime-bind-authority.js";
 import { beginRuntimeBindCreation, settleRuntimeBindCreation } from "../../runtime/adapters/runtime-bind-authority.js";
+import { sameFile } from "../../file-identity.js";
 import { cccHome } from "../../home-layout.js";
 
 const CONTAINER_MANAGER_SOCKET = "/var/run/docker.sock";
@@ -62,9 +63,71 @@ function getDirectoryMountChallenge(
         markerName,
         markerContent: randomBytes(32).toString("hex"),
     };
-    createBelow(challenge.root, markerName, challenge.markerContent, { mode: 0o600 });
+    try { createBelow(challenge.root, markerName, challenge.markerContent, { mode: 0o600 }); }
+    catch (error) {
+        if (["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new UnwritableFolder(expected.realpath, { cause: error });
+        throw error;
+    }
     session.directoryChallenges.set(containerPath, challenge);
     return challenge;
+}
+
+/** The user may not write into this folder, for example one of a settings manager or one on a disk that can only be read. */
+class UnwritableFolder extends Error {
+    constructor(readonly folder: string, options: ErrorOptions) { super(`CCC may not write into ${folder}`, options); }
+}
+
+/** Whether the container has this very folder, told without a file of CCC in it. */
+function compareUnwritableFolder(containerId: string, containerPath: string, expected: BindMountSourceIdentity, readonly: boolean): LiveSourceProof {
+    // Only names and numbers are asked for, and the folder may be closed for the user of the container.
+    const ask = (...command: string[]) => {
+        const result = readFromEngine(() => runtimeSpawnSync(["exec", "--user", "root", containerId, ...command],
+            { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 }));
+        const engineFailure = result.status !== 0 ? containerEngineFailureHint(result.stderr) : undefined;
+        if (engineFailure) throw new ContainerEngineUnavailableError(engineFailure);
+        return result.error || result.signal || result.status !== 0 ? null : result.stdout ?? "";
+    };
+    const unavailable: LiveSourceProof = { kind: "retryable", reason: `container exec unavailable for ${containerPath}` };
+    const seen = ask("stat", "-c", "%d:%i", containerPath);
+    if (seen === null) return unavailable;
+    if (seen.trim() === `${expected.dev}:${expected.ino}`) return { kind: "verified", via: "identity" };
+    if (!isContainerHostRemote()) return { kind: "mismatch", reason: `bind source identity changed for ${containerPath}` };
+    // The engine runs in a virtual machine, where the folder has other numbers. What nobody can change through the container is told by its names.
+    if (!readonly) return { kind: "retryable", reason: `${containerPath} cannot be checked, because CCC may not write into ${expected.realpath}` };
+    const names = ask("find", containerPath, "-mindepth", "1", "-maxdepth", "1", "-printf", "%f\\0");
+    if (names === null) return unavailable;
+    let own: string[];
+    try { own = readdirSync(expected.realpath); }
+    catch { return { kind: "retryable", reason: `${containerPath} cannot be checked, because CCC may neither write nor read ${expected.realpath}` }; }
+    const sorted = (list: string[]) => JSON.stringify(list.map(name => name.normalize("NFC")).sort());
+    return sorted(names.split("\0").filter(Boolean)) === sorted(own)
+        ? { kind: "verified", via: "identity" }
+        : { kind: "retryable", reason: `the container shows other files for ${containerPath}` };
+}
+
+/** Before an old container goes: a new one that CCC could not check would leave the user with none. */
+export function assertBindSourcesCanBeProved(mounts: readonly RequiredContainerMount[]): void {
+    const session = createMountVerificationSession();
+    try {
+        for (const { hostPath, containerPath, readonly, sourceProof } of mounts) {
+            if (sourceProof?.kind !== "filesystem") continue;
+            const refuse = (cause: unknown, advice: string): never => {
+                throw new Error(`${cause instanceof Error ? cause.message : String(cause)}, so CCC could not check a new container with it. `
+                    + `Nothing was removed. ${advice}, then try again: ${hostPath}`, { cause });
+            };
+            try {
+                if (!lstatSync(sourceProof.identity.realpath).isDirectory()) readMountedSource(sourceProof.identity.realpath);
+                else getDirectoryMountChallenge(session, sourceProof.identity, containerPath);
+            } catch (error) {
+                if (!(error instanceof UnwritableFolder)) refuse(error, "Make this file one that you can read");
+                else if (isContainerHostRemote()) {
+                    if (!readonly) refuse(error, "Give yourself the right to write into this folder");
+                    try { readdirSync(sourceProof.identity.realpath); }
+                    catch (failure) { refuse(failure, "Give yourself the right to read this folder"); }
+                }
+            }
+        }
+    } finally { cleanupMountVerificationSession(session); }
 }
 
 export type BindMountSourceIdentity = {
@@ -80,6 +143,7 @@ export type RequiredContainerMount = {
     type?: "bind" | "tmpfs" | "volume";
     presence: "core" | "additive" | "optional";
     perLogin?: boolean;
+    earlierWritable?: boolean;
     sourceProof?:
         | {
             kind: "filesystem";
@@ -114,7 +178,7 @@ export function captureBindMountSourceIdentity(path: string): BindMountSourceIde
     const after = lstatSync(canonical, { bigint: true });
     if (after.isSymbolicLink()
         || (!after.isDirectory() && !after.isFile())
-        || !sameFileIdentity(before, after)) {
+        || !sameFile(before, after)) {
         throw new Error(`bind mount source changed while it was being validated: ${path}`);
     }
     return {
@@ -300,6 +364,7 @@ function proveContainerSeesCurrentBindSource(
     finalProofAttempt = false,
     canExec: (id: string, timeoutMs: number) => boolean,
     readMarker: (id: string, path: string) => DirectoryMountMarkerResult = readDirectoryMountMarker,
+    compareUnwritable?: () => LiveSourceProof,
 ): LiveSourceProof {
     let verification: LiveSourceProof = {
         kind: "retryable",
@@ -386,7 +451,7 @@ function proveContainerSeesCurrentBindSource(
         }
     } catch (error) {
         if (error instanceof ContainerEngineUnavailableError) throw error;
-        verification = {
+        verification = error instanceof UnwritableFolder && compareUnwritable ? compareUnwritable() : {
             kind: "retryable",
             reason: error instanceof UnsafeFile
                 ? `the file for ${containerPath} cannot be checked. ${error.message}${error.trouble === "large" ? ` (more than ${MOUNTED_FILE_LIMIT / 1024 / 1024} MiB)` : ""}`
@@ -596,13 +661,6 @@ function containerManagerSocketTargetsCurrentDockerDaemon(containerId: string): 
         : { kind: "mismatch", reason: "container manager socket targets a different daemon" };
 }
 
-export function sameFileIdentity(
-    left: { dev?: number | bigint; ino?: number | bigint },
-    right: { dev?: number | bigint; ino?: number | bigint },
-): boolean {
-    return left.dev === right.dev && left.ino === right.ino;
-}
-
 export type InspectedContainerMount = {
     Source: string;
     Destination: string;
@@ -687,6 +745,7 @@ export function createNativeContainerMountObservations(context: NativeContainerM
         presence: required.presence,
         sourceKind: required.type === "volume" ? "volume" as const : required.sourceProof?.kind ?? "none" as const,
         ...(required.perLogin ? { perLogin: true } : {}),
+        ...(required.earlierWritable ? { earlierWritable: true } : {}),
     }));
 
     function requiredAt(path: string): RequiredContainerMount {
@@ -773,9 +832,11 @@ export function createNativeContainerMountObservations(context: NativeContainerM
         proveFilesystem(path, finalAttempt) {
             const required = requiredAt(path);
             if (required.sourceProof?.kind !== "filesystem") throw new Error(`filesystem proof not configured: ${path}`);
+            const { identity } = required.sourceProof;
             return proveContainerSeesCurrentBindSource(
-                context.containerId, required.hostPath, path, required.sourceProof.identity,
-                session, finalAttempt, context.canExecContainer,
+                context.containerId, required.hostPath, path, identity,
+                session, finalAttempt, context.canExecContainer, undefined,
+                () => compareUnwritableFolder(context.containerId, path, identity, required.readonly === true),
             );
         },
         proveDaemon: () => containerManagerSocketTargetsCurrentDockerDaemon(context.containerId),

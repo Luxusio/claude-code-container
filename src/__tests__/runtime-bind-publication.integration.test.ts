@@ -104,7 +104,7 @@ else if (command === 'inspect') {
     else output({Id: id, Image: image, State: {Running: true}, Mounts: [], Config: {Labels: {}}, HostConfig: {}});
 } else if (command === 'ps') output('');
 else if (command === 'run') output(args.includes(oldImage) ? previousUid + ':' + previousGid : uid + ':' + gid + ':/home/ccc:ccc');
-else if (command === 'info') output(args.includes('{{.ID}}') ? 'inert-daemon' : '');
+else if (command === 'info') output(args.includes('{{.ID}}') ? 'inert-daemon' : args.includes('{{json .SecurityOptions}}') ? '[]' : 'Ubuntu');
 else if (command === 'rm') { try { (await import('node:fs')).unlinkSync(join(root, 'materialized')); } catch {} }
 else if (command === 'exec' && args.at(-1)?.includes('printf "%s:%s:%s:%s"')) output(uid + ':' + gid + ':ccc:/home/ccc');
 `);
@@ -260,8 +260,7 @@ if (mode === 'hold') {
         // The folder of the user itself is nowhere in a container, only what the tools of both share in it.
         const mounted = witnesses().find(w => w.args.some(arg => arg.includes("/home/ccc/.gemini")))!.args.join("\n");
         expect(mounted).toContain(join(home, ".ccc/tools/default/home/.gemini"));
-        expect(mounted).toContain(join(home, ".gemini/tmp"));
-        expect(mounted).not.toMatch(new RegExp(home + "/(?:\\.gemini|\\.config/opencode|\\.agents|\\.omx)(?:[:,]|$)", "m"));
+        expect(mounted).not.toMatch(new RegExp(home + "/(?:\\.gemini|\\.config/opencode|\\.agents|\\.omx)(?:[:,/]|$)", "m"));
     });
 
     it("caller SIGKILL and a late native effect leave durable uncertainty that a later successful helper cannot clear", async () => {

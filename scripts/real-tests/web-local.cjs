@@ -34,8 +34,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await page.locator("dialog [data-action=use-folder]").click();
     assert.equal(await page.locator("dialog .project-name input").inputValue(),"two","the folder names the project");
     await page.locator("dialog button[type=submit]").click();
-    await page.locator("dialog").getByRole("heading",{name:"two에 새 세션"}).waitFor();
-    await page.keyboard.press("Escape");
+    // The project shows its main conversation, without a dialog before it.
     await page.locator("dialog").waitFor({state:"detached"});
     await page.locator(".tree .project button[aria-current]").getByText("two",{exact:true}).waitFor();
     await t.start(page,"one");

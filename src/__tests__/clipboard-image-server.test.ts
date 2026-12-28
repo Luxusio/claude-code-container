@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter, once } from "events";
 import { PassThrough, Writable } from "stream";
 import { createServer, request, type Server } from "http";
-import { resolve, join } from "path";
+import { basename, resolve, join } from "path";
 import { fileURLToPath } from "url";
 import { createHash } from "crypto";
 import { tmpdir } from "os";
@@ -562,6 +562,29 @@ describe("macOS native image fallback reaches the Codex reader", () => {
             const { readClipboardImagePng } = await import("../codex-clipboard-image.js");
             expect(await readClipboardImagePng(`http://127.0.0.1:${port}`, token)).toEqual(png);
         } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it.runIf(originalProcessPlatform !== "win32")("takes the copied files from the answer of the helper itself", async () => {
+        const path = join(fixtureHome, "one\nline break.png");
+        writeFileSync(path, png);
+        nativeSnapshotOverride = { changeCount: 1, targets: ["text/plain"], text: "names", files: [join(fixtureHome, "note.txt"), path] };
+        await start("darwin");
+        expect((await get("image/png")).body).toEqual(png);
+        expect(native.ask).not.toHaveBeenCalled();
+    });
+
+    it("gives the picture of a copied file, not the icon that comes with it, before the helper is there", async () => {
+        const path = join(fixtureHome, "photo.png"), icon = `«data PNGf${Buffer.concat([png, Buffer.from("icon")]).toString("hex")}»`;
+        writeFileSync(path, png); rmSync(helperBinary);
+        let file = path;
+        native.ask.mockImplementation((command, args) => command === "pbpaste" ? { status: 0, stdout: Buffer.from(basename(file)) }
+            : command === "pngpaste" ? { status: 0, stdout: Buffer.from("icon") }
+                : { status: 0, stdout: Buffer.from(args.join(" ").includes("PNGf") ? icon : file) });
+        await start("darwin");
+        expect((await get("image/png")).body).toEqual(png);
+        file = join(fixtureHome, "note.txt");
+        await vi.waitFor(async () => expect((await get("text")).body.toString()).toBe("note.txt"));
+        expect((await get("image/png")).status).toBe(204);
     });
 
     it("delivers file snapshot bytes without a share and refuses path arguments and oversized files", async () => {

@@ -6,9 +6,9 @@ export type Kind = "input" | "state" | "outside" | "unsure" | "defect";
 
 /** The kind of every code. A test fails for a code of the source that is missing here, and for one that nobody uses. */
 export const codes = {
-    input:["base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
+    input:["address-changed","address-other","address-taken","base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
         "answered","attachment-large","different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
-            "folder-connected","folder-taken",
+            "folder-connected","folder-taken","folder-too-wide",
         "id-changed","image-large","image-type","incompatible","input","invalid","is-command","invalid-name","manifest-invalid","name-invalid","name-taken","no-remote","not-allowed",
         "output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large","tool-file-broken","tool-file-missing",
         "unauthorized","unknown-account","unknown-checkout","unknown-profile","unknown-project","unknown-repository","unsupported",
@@ -27,7 +27,7 @@ export const codes = {
         "overwrites","owner-absent","owner-incompatible","page-missing","permission-review","place-unknown","project-needed","remains","replace-needed",
             "repository-empty","request-used","restart-needed","root-commit",
         "review-needed","running","same","sessions","several-addresses","source-missing","staged","stale-lease","state-newer","step-missing",
-            "stopped","submodule-work",
+            "stopped","submodule","submodule-work",
         "target-folder","unavailable","unfinished","unknown-copy","unknown-provider","unknown-session","trust-needed","unpushed","untrusted","up-to-date","used-elsewhere",
             "whole-file"],
     outside:["abort-failed","account-changed","account-limit","account-login",

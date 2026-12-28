@@ -122,7 +122,7 @@ export function createRules(ports: RulePorts) {
             let open: string | undefined;
             // What a container says about the words of the user proves nothing outside of it.
             const contained = (d: Definition | undefined) => {
-                if (confined && d && reachesComputer(d)) throw new AutomationError("review-needed","컨테이너 안의 세션이 만든, 컨테이너 밖의 이 컴퓨터에서 일할 수 있는 자동화입니다. 자동화 화면에서 내용을 확인한 뒤 직접 켜세요.");
+                if (confined && d && reachesComputer(d)) throw new AutomationError("review-needed","컨테이너 안의 세션이 만든, 컨테이너 밖에서 일할 수 있는 자동화입니다. 자동화 화면에서 내용을 확인한 뒤 직접 켜세요.");
             };
             const id = "id" in at ? at.id : ports.uuid("rule|" + at.requestId);
             return store.update(rules => {

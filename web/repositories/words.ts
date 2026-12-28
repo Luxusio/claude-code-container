@@ -24,6 +24,9 @@ register("repository",{...taken,...withTraces({
     "links-broken":"폴더 위치와 Git 연결 정보가 다릅니다. CCC는 이 정보를 고치지 않습니다. 그 폴더에서 git worktree repair를 실행한 뒤 다시 시도하세요.",
     "different-repository":"같은 저장소가 아닙니다. 기존 연결을 해제하고 새 폴더로 연결하세요.",
     "url-invalid":"저장소 주소를 확인하세요. 예: https://host/group/name.git. 주소에 로그인 정보는 넣지 않습니다.",
+    "address-changed":"이 저장소는 CCC에서 다른 주소로 바꾼 저장소입니다. 바꾼 주소로 추가하세요.",
+    "address-other":"이 주소에는 다른 저장소가 있습니다. 주소를 확인하세요. 다른 저장소를 쓰려면 원격 저장소 추가를 누르세요.",
+    "address-taken":"CCC가 이 주소의 저장소를 이미 따로 복제해 두었습니다. 그 저장소를 쓰려면 원격 저장소 추가를 누르고 이 주소를 입력하세요.",
     "login-required":"이 컴퓨터의 Git 로그인으로 저장소를 열 수 없습니다. 평소 쓰는 Git 또는 SSH 로그인을 확인하세요.",
     "host-unknown":"SSH가 아직 이 서버를 모릅니다. 터미널에서 한 번 접속해 서버 키를 확인하세요.",
     "remote-unreachable":"원격 저장소를 읽을 수 없습니다. 주소와 네트워크를 확인하세요.",
@@ -54,6 +57,10 @@ register("repository",{...taken,...withTraces({
     "unknown-provider":"이 저장소 서비스는 지금 사용할 수 없습니다. 설정에서 연결을 확인하세요.",
     unconfirmed:"끝났는지 확인하지 못했습니다. 목록에서 현재 상태를 확인하세요.",
 }),
+    // `to`: where a link in the Git folder leads. The Git panel can allow it. Anything else there has to go.
+    "not-permitted":{next:{label:"변경 열기",panel:"git"},text:({path,to}) => !path ? "이 저장소에서 Git이 안전하게 쓸 수 없는 항목을 찾았습니다. 바꾼 것은 없습니다. 저장소의 .git 폴더를 확인하세요."
+        : to ? "이 저장소의 .git 안에 있는 링크 때문에 Git이 저장소 밖의 파일을 바꾸게 됩니다. 바꾼 것은 없습니다. 변경 화면에서 아무 작업이나 실행해 링크를 확인하고 허용하거나, 링크를 지운 뒤 다시 시도하세요.\n링크: " + path + " → " + to
+        : "이 저장소의 .git 안에 Git이 안전하게 쓸 수 없는 항목이 있습니다. 바꾼 것은 없습니다. 지우거나 실제 파일로 바꾼 뒤 다시 시도하세요.\n항목: " + path},
     "git-failed":details => "원인을 해결한 뒤 다시 시도하세요." + (details.reason ? "\nGit의 답: " + details.reason : "") + traces(details),
     "provider-failed":({service}) => (service ? service + "에서 답을 받지 못했습니다. " : "") + "설정에서 연결을 확인하세요.",
     "filter-local":{next:{label:"변경 열기",panel:"git"},text:details => "이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 허용하지 않은 프로그램을 실행하지 않습니다. "

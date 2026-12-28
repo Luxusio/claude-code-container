@@ -144,7 +144,25 @@ await sandbox(async t => {
     await status(/원격 저장소를 읽을 수 없습니다/);
     await panel.getByRole("button",{name:/마지막으로 받은 origin\/develop/}).click();
     await status(/offline 브랜치로 만들었습니다/);
+    // The server has moved it. The new address is taken only if the same repository is there.
+    const move = async (name, to) => {
+        await section(name).getByRole("button",{name:"주소 바꾸기"}).click();
+        await panel.getByLabel("새 주소").fill("file://" + at(to));
+        await panel.getByRole("button",{name:"바꾸기",exact:true}).click();
+    };
+    git(home,"init","-q",at("strange"));
+    git(at("strange"),"commit","-q","--allow-empty","-m","another first one");
+    await move("service","strange");
+    await atField("새 주소",/다른 저장소가 있습니다/);
+    await picture("address");
+    await cancel();
+    await move("service","away.git");
+    await status(/저장소 주소를 바꿨습니다/);
+    await section("away").getByText(/away\.git/).waitFor();
     renameSync(at("away.git"),at("service.git"));
+    await move("away","service.git");
+    await status(/저장소 주소를 바꿨습니다/);
+    await section("service").waitFor();
 
     // A real shell in the copy, chosen by checkout ID.
     const {folders} = await api("repositoryList",{project}), copy = folders.find(f => f.branch === "feature/login");

@@ -3,7 +3,9 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, s
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { forgetToolFolders, ownToolFolder, toolBinds, type ToolBind } from "../credentials/adapters/tool-folders.js";
+import { forgetToolFolders, toolBind } from "../credentials/adapters/tool-folders.js";
+import { ownToolFolder } from "../home-layout.js";
+import { getAllCredentialMounts } from "../tool-registry.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 let home: string;
@@ -11,38 +13,55 @@ beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); vi.stubEnv("
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 const at = (path: string) => join(home,path), text = (path: string) => readFileSync(path,"utf8");
 const put = (path: string, content: string) => { mkdirSync(dirname(at(path)),{recursive:true}); writeFileSync(at(path),content); };
-const start = (hostDir: string, profile?: string) => { mkdirSync(at(hostDir),{recursive:true}); return toolBinds({hostDir,containerDir:"/home/ccc/" + hostDir},at(hostDir),profile); };
-/** Where a file of the container really lies: in the bind whose place is the longest beginning of its path. */
-function real(binds: ToolBind[], path: string) {
-    const full = "/home/ccc/" + path, found = binds.filter(b => full === b.containerPath || full.startsWith(b.containerPath + "/")).sort((a,b) => b.containerPath.length - a.containerPath.length)[0];
-    return join(found.hostPath,full.slice(found.containerPath.length));
-}
+const start = (hostDir: string, profile?: string) => { mkdirSync(at(hostDir),{recursive:true}); return toolBind({hostDir,containerDir:"/home/ccc/" + hostDir},at(hostDir),profile); };
 const own = (hostDir: string, ...rest: string[]) => join(ownToolFolder(hostDir),...rest);
 
-it("shares the login and the conversations of Gemini and Antigravity, and nothing that can name a program", () => {
-    put(".gemini/settings.json","{\"mine\":1}");
-    put(".gemini/antigravity-cli/antigravity-oauth-token","stand-in");
-    const binds = start(".gemini");
-    for (const path of ["oauth_creds.json","google_accounts.json","tmp/one/chats/session-1.jsonl","ccc-kept/x","antigravity-cli/conversations/a","antigravity-cli/brain/a","antigravity-cli/antigravity-oauth-token"])
-        expect(real(binds,".gemini/" + path),path).toBe(at(".gemini/" + path));
-    for (const path of ["settings.json",".env","extensions/x/gemini-extension.json","commands/x.toml","policies/x.toml","skills/x/SKILL.md","GEMINI.md","config/mcp_config.json","history/one/.gitconfig","tmp/bin/rg",
-        "antigravity-cli/settings.json","antigravity-cli/plugins/x/hooks.json","antigravity-cli/bin/agentapi","something-new"])
-        expect(real(binds,".gemini/" + path),path).toBe(own(".gemini",path));
-    expect(text(own(".gemini","settings.json"))).toBe("{\"mine\":1}");
-    // Every place that Docker needs is there, so it makes none in the folder of the user.
-    for (const {containerPath,hostPath} of binds) { expect(existsSync(hostPath),hostPath).toBe(true); expect(existsSync(own(containerPath.slice("/home/ccc/".length))) || containerPath.endsWith("/tmp/bin")).toBe(true); }
-    expect(existsSync(at(".gemini/tmp/bin"))).toBe(true);
+it("gives a container one folder per tool, whatever this computer has, and no login of it", () => {
+    vi.spyOn(console,"error").mockImplementation(() => undefined);
+    const folders = [".gemini",".local/share/opencode",".config/opencode",".agents",".omx"];
+    const mounted = () => folders.map(folder => start(folder)), always = folders.map(folder => ({hostPath:own(folder),containerPath:"/home/ccc/" + folder}));
+    expect(mounted()).toEqual(always);
+    const logins = [".gemini/oauth_creds.json",".gemini/google_accounts.json",".gemini/mcp-oauth-tokens.json",".gemini/antigravity-cli/antigravity-oauth-token",".local/share/opencode/auth.json",".local/share/opencode/opencode.db"];
+    for (const login of logins) put(login,"stand-in");
+    put(".gemini/settings.json","{\"mine\":1}"); put(".config/opencode/opencode.json","{}"); put(".config/opencode/node_modules/x/index.js","x");
+    expect(mounted()).toEqual(always);
+    for (const login of logins) expect(existsSync(join(ownToolFolder(""),login)),login).toBe(false);
+    expect([text(own(".gemini","settings.json")),text(own(".config/opencode","opencode.json"))]).toEqual(["{\"mine\":1}","{}"]);
+    expect(existsSync(own(".config/opencode","node_modules"))).toBe(false);
+    // Signed in inside, and signed out or in again on this computer.
+    writeFileSync(own(".gemini","oauth_creds.json"),"inside"); unlinkSync(at(logins[0])); rmSync(at(".gemini/tmp"),{recursive:true,force:true});
+    expect(mounted()).toEqual(always);
+    expect(text(own(".gemini","oauth_creds.json"))).toBe("inside");
 });
 
-it("shares the database and login of OpenCode, but neither its programs and repositories nor its settings", () => {
-    put(".config/opencode/opencode.json","{}"); put(".config/opencode/node_modules/x/index.js","x"); put(".local/share/opencode/auth.json","{}");
-    const data = start(".local/share/opencode"), settings = start(".config/opencode");
-    for (const path of ["auth.json","opencode.db","opencode.db-wal","storage/a"]) expect(real(data,".local/share/opencode/" + path)).toBe(at(".local/share/opencode/" + path));
-    for (const path of ["bin/gopls","snapshot/a/config","worktree/a"]) expect(real(data,".local/share/opencode/" + path)).toBe(own(".local/share/opencode",path));
-    expect(real(settings,".config/opencode/opencode.json")).toBe(own(".config/opencode","opencode.json"));
-    expect(text(own(".config/opencode","opencode.json"))).toBe("{}");
-    expect(existsSync(own(".config/opencode","node_modules"))).toBe(false);
-    for (const folder of [".agents",".omx"]) expect(start(folder)).toEqual([{hostPath:own(folder),containerPath:"/home/ccc/" + folder}]);
+it("puts no folder of a tool inside of another one, which Docker Desktop on Windows cannot always read", () => {
+    const places = [...new Set(getAllCredentialMounts().map(mount => mount.containerDir))];
+    expect(places.length).toBeGreaterThan(5);
+    // Claude's folder for the connection to an editor has always been one, and two levels work.
+    expect(places.filter(inner => places.some(outer => inner.startsWith(outer + "/")))).toEqual(["/home/ccc/.claude/ide"]);
+});
+
+it("copies the conversations of Gemini and Antigravity once, so that those of containers go on there", () => {
+    const talks = [".gemini/tmp/one/chats/session-1.json",".gemini/antigravity-cli/conversations/a.pb",".gemini/antigravity-cli/brain/a/x"];
+    for (const file of talks) put(file,"before");
+    put(".gemini/tmp/bin/rg","program");
+    start(".gemini");
+    const inside = (file: string) => join(ownToolFolder(""),file);
+    for (const file of talks) expect(text(inside(file)),file).toBe("before");
+    expect(existsSync(own(".gemini","tmp/bin"))).toBe(false);
+    unlinkSync(inside(talks[0])); writeFileSync(inside(talks[1]),"went on");
+    put(talks[1],"other"); put(".gemini/tmp/two/chats/session-2.json","later");
+    start(".gemini");
+    expect([existsSync(inside(talks[0])),text(inside(talks[1])),existsSync(own(".gemini","tmp/two"))]).toEqual([false,"went on",false]);
+});
+
+it("takes away a folder that is gone on this computer, unless a container has something in it", () => {
+    put(".agents/skills/a/SKILL.md","a"); put(".agents/skills/b/SKILL.md","b");
+    start(".agents");
+    writeFileSync(own(".agents","skills/b/mine"),"inside");
+    rmSync(at(".agents/skills"),{recursive:true});
+    start(".agents");
+    expect([existsSync(own(".agents","skills/a")),existsSync(own(".agents","skills/b/SKILL.md")),text(own(".agents","skills/b/mine"))]).toEqual([false,false,"inside"]);
 });
 
 it("brings later changes of this computer, keeps what a container changed otherwise, and never writes back", () => {
@@ -72,7 +91,7 @@ it("copies no login and no link that leads away, and writes through none that a 
     expect(existsSync(own(".gemini","gemini-credentials.json"))).toBe(false);
     expect(lstatSync(own(".gemini","away"),{throwIfNoEntry:false})).toBeUndefined();
     expect(text(own(".gemini","skills/a/auth.md"))).toBe("kept");
-    expect(readlinkSync(own(".gemini","skills/b"))).toBe("../../.agents/skills/b");
+    expect(readlinkSync(own(".gemini","skills/b")).replaceAll("\\","/")).toBe("../../.agents/skills/b");
     rmSync(own(".gemini","skills"),{recursive:true}); symlinkSync(home,own(".gemini","skills"));
     unlinkSync(own(".gemini","settings.json")); symlinkSync(at("secret"),own(".gemini","settings.json"));
     put(".gemini/settings.json","22"); put(".gemini/skills/a/auth.md","changed");
@@ -80,9 +99,6 @@ it("copies no login and no link that leads away, and writes through none that a 
     expect(text(at("secret"))).toBe("secret");
     expect(existsSync(at("a"))).toBe(false);
     expect([text(own(".gemini","settings.json")),text(own(".gemini","skills/a/auth.md"))]).toEqual(["22","changed"]);
-    // An earlier container could have left a link in the place of a shared folder.
-    rmSync(at(".gemini/tmp"),{recursive:true}); symlinkSync(home,at(".gemini/tmp"));
-    expect(start(".gemini").map(b => b.hostPath)).not.toContain(at(".gemini/tmp"));
 });
 
 it("copies the list of conversations once, whole, and leaves the one of the container alone", () => {
@@ -99,18 +115,7 @@ it("copies the list of conversations once, whole, and leaves the one of the cont
     expect(count()).toEqual({n:1});
 });
 
-it("takes away the empty place of a login that this computer no longer has", () => {
-    const token = "antigravity-cli/antigravity-oauth-token";
-    put(".gemini/" + token,"stand-in"); start(".gemini");
-    expect(text(own(".gemini",token))).toBe("");
-    unlinkSync(at(".gemini/" + token));
-    expect(start(".gemini").map(b => b.hostPath)).not.toContain(at(".gemini/" + token));
-    expect(existsSync(own(".gemini",token))).toBe(false);
-    writeFileSync(own(".gemini",token),"signed in inside"); start(".gemini");
-    expect(text(own(".gemini",token))).toBe("signed in inside");
-});
-
 it("leaves the folder of a profile with settings of its own as it is", () => {
     const folder = at(".ccc/profiles/work/shared/.gemini");
-    expect(toolBinds({hostDir:".gemini",containerDir:"/home/ccc/.gemini"},folder,"work")).toEqual([{hostPath:folder,containerPath:"/home/ccc/.gemini"}]);
+    expect(toolBind({hostDir:".gemini",containerDir:"/home/ccc/.gemini"},folder,"work")).toEqual({hostPath:folder,containerPath:"/home/ccc/.gemini"});
 });

@@ -83,7 +83,7 @@ describe("multi removal facade retains native ownership", () => {
         init(join(destination, "beta", "module")); git(join(destination, "beta"), "update-index", "--add", "--cacheinfo", `160000,${git(join(destination, "beta", "module"), "rev-parse", "HEAD")},module`); git(join(destination, "beta"), "commit", "-m", "module");
         expect(spawnSync("git", ["worktree", "remove", join(destination, "beta")], { cwd: beta, encoding: "utf8" }).stderr).toContain("submodules");
         expect(removeWorkspace(source, branch)).toEqual({ removed: [], errors: ["beta: contains submodules, use --force to delete it"] });
-        expect(removeWorkspace(source, branch, { force: true })).toEqual({ removed: [], errors: [expect.stringMatching(/^beta\/module: .*nowhere else/)] });
+        expect(removeWorkspace(source, branch, { force: true })).toEqual({ removed: [], errors: [expect.stringMatching(/^beta[\\/]module: .*nowhere else/)] });
         const elsewhere = join(source, "beta-module.git"); git(source, "clone", "-q", "--bare", join(destination, "beta", "module"), elsewhere);
         git(join(destination, "beta", "module"), "remote", "add", "origin", elsewhere); git(join(destination, "beta", "module"), "fetch", "-q", "origin");
         expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
@@ -97,6 +97,16 @@ describe("multi removal facade retains native ownership", () => {
         expect(() => assertRemovableWorkspace(destination, branch, source, (path, name, from, options) => { assertWorkspaceBranch(path, name, spawnSync, from, options); return undefined; })).not.toThrow();
         expect(removeWorkspace(source, branch).errors).toEqual([expect.stringMatching(/^notes\.md: /)]);
         expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
+    });
+    it("names a way to delete the rest that works after the folder of a repository was emptied", () => {
+        createWorkspace(source, "emptied"); const folder = getWorkspacePath(source, "emptied"), alpha = join(folder, "alpha");
+        rmSync(alpha, { recursive: true }); mkdirSync(alpha);
+        expect(() => removeWorkspace(source, "emptied")).toThrow(/delete the folder/);
+        const said = () => { try { assertWorkspaceReady(folder, spawnSync, source); return ""; } catch (error) { return (error as Error).message; } };
+        expect(said()).toContain(`To delete the rest of the workspace, first delete what is empty (${JSON.stringify(alpha)}), then run: ccc rm @<branch>`);
+        rmSync(alpha, { recursive: true });
+        expect(said()).toContain("To delete the rest of the workspace: ccc rm @<branch>");
+        expect(removeWorkspace(source, "emptied").errors).toEqual([]); expect(existsSync(folder)).toBe(false);
     });
     it.each([
         ["a plain folder", (folder: string) => mkdirSync(folder), /contains no worktree of [^]*delete its content yourself/],

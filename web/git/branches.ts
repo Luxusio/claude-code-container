@@ -9,6 +9,8 @@ export type Reference = {branch: Branch; remote: boolean} | {tag: Tag} | {tree: 
 const iconOf = (item: Reference) => "tag" in item ? "tag" : "stash" in item ? "stash" : "tree" in item ? "folder" : item.remote ? "cloud" : "git";
 type Item = {group: string; key: string; count: number} | Reference;
 
+const keyOf = (item: Item) => "group" in item ? "group " + item.key : "branch" in item ? item.branch.ref : "tag" in item ? item.tag.ref : "tree" in item ? "tree " + item.tree.id : "stash " + item.stash.sha;
+
 function track(text = "") {
     return text.replace("ahead ","↑").replace("behind ","↓").replace("gone","원격에 없음").replace(",","");
 }
@@ -76,6 +78,7 @@ export class Branches {
             ...group("태그","tag",refs.tags.filter(t => has(t.name)).map(tag => ({tag}))),
             ...group("Stash","stash",refs.stashes.filter(s => has(s.message)).map(stash => ({stash}))),
         ];
+        this.list.keep(this.items.map(keyOf));
         this.list.reset(this.items.length);
     }
     private drawItem(i: number) {
@@ -125,7 +128,7 @@ export class Branches {
     }
     private key(event: KeyboardEvent) {
         if (event.target !== this.body) return;
-        const next = this.list.target(event.key), {at} = this.list, item = this.items[at], line = this.list.row(at);
+        const next = this.list.target(event.key), at = this.list.current ?? -1, item: Item | undefined = this.items[at], line = this.list.row(at);
         if (next !== undefined) this.list.go(next);
         else if (item && "group" in item && event.key === "Enter") this.toggle(item.key);
         else if (item && line && !("group" in item) && (event.key === "Enter" || wantsMenu(event))) this.menu(item,line);

@@ -54,11 +54,19 @@ sandbox(async t => {
     const path = l(".folders input"), chosen = await path.inputValue();
     await path.fill(join(t.home,"nowhere"));
     await l(".start button[type=submit]").click();
-    await l(".start .ui-notice").waitFor();
+    await l(".start .ui-notice").getByText(/경로에 폴더가 없습니다/).waitFor();
+    await t.delay(600); // the list looks for the typed folder too
+    assert.equal(await l(".start .ui-notice").count(),1);
     assert.deepEqual((await server.api("projectList")).projects,[]);
     await path.fill(chosen);
+    assert.equal(await l(".start .ui-notice").count(),0,"it was about the other path");
     await tabTo("shop-api에서 시작");
     await press("Enter");
+    // The main conversation is there at once, and takes what is typed.
+    await l(".thread-main").waitFor();
+    await t.until(() => page.evaluate(() => !!document.activeElement.closest(".thread-main") && document.activeElement.matches("textarea")),"the focus in the main conversation");
+    assert.equal(await l("dialog").count(),0);
+    await t.newSession(page,"shop-api");
     await l("dialog").waitFor();
     await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
     assert.equal(await l("dialog .further").evaluate(e => e.open),false,"one line says where it runs, nobody has to choose");
