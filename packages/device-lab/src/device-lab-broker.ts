@@ -59,7 +59,7 @@ import type { BrokerWindowsSandboxLifecyclePorts } from "./device-lab/ports/life
 import { ownProcessStartToken } from "./device-lab/adapters/own-process.js";
 import { createBrokerRequestQueue } from "./device-lab/application/broker-request-queue.js";
 import { brokerRequestLanes } from "./device-lab/domain/broker-request-lanes.js";
-import { bootLimitMs, BOOT_MAXIMUM_MS, deviceStopLimitMs, operationLimitMs, operationProcessLimitMs, OPERATION_USUAL_MS } from "../providers/domain/operation-limits.mjs";
+import { bootLimitMs, BOOT_MAXIMUM_MS, deviceStopLimitMs, MACHINE_COMMAND_MS, operationLimitMs, operationProcessLimitMs, OPERATION_USUAL_MS } from "../providers/domain/operation-limits.mjs";
 import { brokerIosSimulatorPrefix, IOS_SIMULATOR_INVENTORY_LIMIT_BYTES, iosSimulatorOwnerRefusal, resolveOwnedIosSimulator, simulatorsOfInventory } from "./device-lab/domain/ios-simulator-target.js";
 import { createBrokerIosSimulatorLifecycle, createBrokerIosRecord, rollbackBrokerIosCreate } from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
 import { createBrokerMacosVmLifecycle, createBrokerMacosRecord, rollbackBrokerMacosCreate } from "./device-lab/application/lifecycle/macos-vm-lifecycle.js";
@@ -678,6 +678,7 @@ type NormalizedBrokerOptions = {
     providerPaths: Record<string, string>;
     commandTimeoutMs: number;
     explicitCommandTimeoutMs?: number;
+    machineTimeoutMs: number;
     macosCreateRemainingMs?: () => number;
     macosStartRemainingMs?: () => number;
     requestBodyTimeoutMs: number;
@@ -1390,6 +1391,7 @@ function normalizeBrokerOptions(options: DeviceBrokerOptions = {}): NormalizedBr
         startedAt,
         providerPaths: options.providerPaths || {},
         commandTimeoutMs,
+        machineTimeoutMs: Number.isFinite(options.commandTimeoutMs) ? commandTimeoutMs : MACHINE_COMMAND_MS,
         ...(Number.isFinite(options.commandTimeoutMs) ? {explicitCommandTimeoutMs: commandTimeoutMs} : {}),
         requestBodyTimeoutMs,
         hyperVMonotonicNow: options.hyperVMonotonicNow || (() => performance.now()),
@@ -6689,7 +6691,7 @@ function brokerOwnerCleanupApplication(normalized: NormalizedBrokerOptions) {
         equal: isDeepStrictEqual,
         publish: (ownerId, stateKey, deviceId, expected, replacement) => publishLifecycleDevice(deviceOptions, ownerId, stateKey, deviceId, expected, () => replacement),
         withDeviceOperation: (ownerId, stateKey, deviceId, operation) => withOwnerDeviceOperation(ownerId, stateKey, deviceId, () => {
-            deviceOptions = { ...normalized, cleanupDeadlineAt: Math.min(normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY, normalized.hyperVMonotonicNow() + deviceStopLimitMs(stateKey, normalized.commandTimeoutMs)) };
+            deviceOptions = { ...normalized, cleanupDeadlineAt: Math.min(normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY, normalized.hyperVMonotonicNow() + deviceStopLimitMs(stateKey, normalized.commandTimeoutMs, normalized.machineTimeoutMs)) };
             return operation();
         }, { remaining: () => (normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY) - normalized.hyperVMonotonicNow() }),
         withLeaseGuard: (ownerId, stateKey, record, operation) => withOwnerPhysicalLeaseReleaseGuard(ownerId, stateKey, record, guard => {
@@ -9962,6 +9964,7 @@ function brokerWindowsLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
         sleep: milliseconds => sleep(milliseconds),
         get platform() { return normalized.platform; },
         get commandTimeoutMs() { return normalized.commandTimeoutMs; },
+        get machineTimeoutMs() { return normalized.machineTimeoutMs; },
         outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT,
     };
 }
@@ -10059,6 +10062,7 @@ function brokerIosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerIos
         sleep,
         stateErrorCode: ownerDeviceStateErrorCode,
         get commandTimeoutMs() { return cleanupExitBudget(normalized, normalized.commandTimeoutMs); },
+        get machineTimeoutMs() { return cleanupExitBudget(normalized, normalized.machineTimeoutMs); },
         outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT,
     };
 }
@@ -10221,7 +10225,7 @@ function brokerMacosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerM
             assertCleanupDeadline(normalized);
             return claimRepository.transitionLifecycle(owner, state, id, expected, replace);
         },
-        stateErrorCode: ownerDeviceStateErrorCode, commandTimeoutMs: normalized.commandTimeoutMs,
+        stateErrorCode: ownerDeviceStateErrorCode, commandTimeoutMs: normalized.commandTimeoutMs, machineTimeoutMs: normalized.machineTimeoutMs,
         createTimeoutMs: Math.min(BROKER_MACOS_TART_CLONE_TIMEOUT_MS, normalized.explicitCommandTimeoutMs ?? BROKER_MACOS_TART_CLONE_TIMEOUT_MS),
         ...(remaining ? {remainingMs: remaining} : {}),
         outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT,
@@ -10997,7 +11001,7 @@ async function cleanupVirtualStopLocked(ownerId: string, target: { backend: stri
     const parsed = admitCommandParams(params);
     if (!parsed.ok) return { attempted: false, ok: false, error: parsed.error, changed: false };
     const cleanupObservation: NonNullable<NormalizedBrokerOptions["cleanupObservation"]> = { changed: false };
-    const deadline = Math.min(normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY, normalized.hyperVMonotonicNow() + deviceStopLimitMs(target.stateKey, normalized.commandTimeoutMs));
+    const deadline = Math.min(normalized.cleanupDeadlineAt ?? Number.POSITIVE_INFINITY, normalized.hyperVMonotonicNow() + deviceStopLimitMs(target.stateKey, normalized.commandTimeoutMs, normalized.machineTimeoutMs));
     let response: BrokerRpcResult;
     const options: NormalizedBrokerOptions = { ...normalized, cleanupObservation, cleanupDeadlineAt: deadline,
         commandRunner: (command, settings) => {
