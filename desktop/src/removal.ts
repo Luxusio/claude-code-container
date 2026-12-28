@@ -1,3 +1,4 @@
+import type { Prepared } from "./containers.js";
 import type { Session, State } from "./server.js";
 
 export interface RemovalPorts {
@@ -9,6 +10,12 @@ export interface RemovalPorts {
     ask?(sessions: Session[]): Promise<boolean>;
     /** Resolves with the sessions that are still there. */
     end(sessions: Session[]): Promise<Session[]>;
+    /** Containers that go on without a session. `ending`: those of the sessions that end before. */
+    prepared?(ending: Session[]): Promise<Prepared[]>;
+    /** Whether they are stopped as well. */
+    askPrepared?(prepared: Prepared[]): Promise<"stop" | "leave" | "cancel">;
+    /** Resolves with those that may still run. */
+    stopPrepared?(prepared: Prepared[]): Promise<Prepared[]>;
     /** Server and owner of the terminals. */
     stop(): Promise<void>;
     /** Whether something of an ended session still stops its container and its devices. */
@@ -27,14 +34,21 @@ export const removal = {ready:0,busy:1,refused:2} as const;
 const cleaningTime = 60000;
 
 /** Ends what CCC left running, so that its files can be deleted. The data in ~/.ccc stays as it is. */
-export async function prepareRemoval({inUse,state,ask,end,stop,cleaning,unfinished,endRest,pause,now = Date.now}: RemovalPorts): Promise<number> {
+export async function prepareRemoval({inUse,state,ask,end,prepared,askPrepared,stopPrepared,stop,cleaning,unfinished,endRest,pause,now = Date.now}: RemovalPorts): Promise<number> {
     if (!inUse()) return removal.ready;
     const {sessions} = await state();
-    if (sessions.length) {
-        if (!ask || !await ask(sessions)) return removal.refused;
-        if ((await end(sessions)).length) return removal.busy;
+    if (sessions.length && (!ask || !await ask(sessions))) return removal.refused;
+    // Without Docker nobody can tell, and that is no reason to keep CCC. With nobody to ask they stay as they are.
+    let idle = askPrepared && prepared ? await prepared(sessions).catch(() => []) : [];
+    if (idle.length) {
+        const answer = await askPrepared!(idle);
+        if (answer === "cancel") return removal.refused;
+        if (answer === "leave") idle = [];
     }
+    if (sessions.length && (await end(sessions)).length) return removal.busy;
+    const left = idle.length ? await stopPrepared?.(idle).catch(() => idle) : [];
     await stop();
+    if (left?.length) await unfinished?.();
     const ended = async (patience: number) => {
         for (let waited = 0; inUse(); waited += 250) {
             if (waited >= patience) return false;
@@ -45,7 +59,7 @@ export async function prepareRemoval({inUse,state,ask,end,stop,cleaning,unfinish
     if (await ended(5000)) return removal.ready;
     // Looking takes time itself.
     for (const until = now() + cleaningTime; await cleaning();) {
-        if (now() >= until) { await unfinished?.(); break; }
+        if (now() >= until) { if (!left?.length) await unfinished?.(); break; }
         await pause(1000);
     }
     // What sessions started beside them, such as the program for devices, waits for the next session. There will be none.
