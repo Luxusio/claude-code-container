@@ -1,6 +1,6 @@
-import type { FileChange, OperationKind, RequestKind } from "../../src/git/domain/model";
+import type { FileChange, RequestKind } from "../../src/git/domain/model";
 
-export const operations: Record<OperationKind,string> = {merge:"병합",rebase:"Rebase","cherry-pick":"Cherry-pick",revert:"Revert",am:"패치 적용"};
+export { operations } from "../../src/git/domain/words";
 export const layers = [["conflict","충돌"],["staged","스테이징됨"],["unstaged","스테이징 안 됨"],["untracked","새 파일"]] as const;
 export const layerName = (layer: string) => layers.find(([id]) => id === layer)?.[1] ?? "";
 export const short = (sha = "") => sha.slice(0,8);

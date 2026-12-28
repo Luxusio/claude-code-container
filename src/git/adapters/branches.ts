@@ -4,12 +4,12 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { lastValue } from "./settings.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
-import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withHooks, withNote, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, nameBeside, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withHooks, unmerged, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
 import { text as fileText } from "./files.js";
 import { hooksAhead, hooksAlong } from "./hooks-ahead.js";
 import { aliases } from "./reading.js";
-import { commitOf, digest, fileState, followedBy, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
+import { commitOf, digest, fileState, followedBy, identify, indexHash, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
 import { restIn, strangeText, unasked } from "./stopped.js";
 import { absent, applied, displaced, hidden, protect, written as files, type Target } from "./unsaved.js";
@@ -104,7 +104,7 @@ export async function createBranch({repo,now,around}: Context, request: Of<"bran
     const remote = remotes.find(r => there?.startsWith(r + "/")), {restore} = request;
     if (tracked && !remote) throw new ServerError("invalid","원격 브랜치를 선택하세요.");
     const reason = !from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.")
-        : awaited(list.filter(w => !w.here),ref) ?? (enters ? unfinished(now) ?? newborn(now) ?? await inTheWay(repo,now,await files(repo,now.head,from)) : undefined);
+        : await nameBeside(repo,name) ?? awaited(list.filter(w => !w.here),ref) ?? (enters ? unfinished(now) ?? newborn(now) ?? await inTheWay(repo,now,await files(repo,now.head,from)) : undefined);
     const left = enters && !reason ? await loose(repo,now,from!) : undefined;
     return plan({from:from ?? "gone",name:taken ?? "free",...(enters ? {head:now.head,branch:now.branch,sessions:sessionIds(sessions)} : {})},
         {...left?.facts,target:name,targetSha:from},async () => {
@@ -126,7 +126,7 @@ export async function renameBranch({repo,around}: Context, request: Of<"branch-r
         // Git moves them only in the settings that it was given.
         if (repo.settings.own.some(([key]) => key.startsWith(old))) await write(repo,["config","--rename-section",old.slice(0,-1),"branch." + name]);
         return {state:"done",branch:name,head:sha};
-    },{...(!sha || !request.branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.") : awaited(list,"refs/heads/" + name) ?? {}),warnings:["원격에 있는 브랜치 이름은 바뀌지 않습니다."]});
+    },{...(!sha || !request.branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.") : await nameBeside(repo,name,request.branch) ?? awaited(list,"refs/heads/" + name) ?? {}),warnings:["원격에 있는 브랜치 이름은 바뀌지 않습니다."]});
 }
 /** The expected commit is part of the deletion, so a branch that moved meanwhile stays. */
 export const dropBranch = (repo: Context["repo"], ref: string, at: string) => write(repo,["update-ref","-d",ref,at]);
@@ -163,12 +163,24 @@ async function firstPull(repo: Context["repo"], now: Snapshot, sha: string, targ
     return plan(ids,{branch:now.branch,head:now.head,target,targetSha:sha,fastForward:true,commits:incoming.commits,commitCount:incoming.total},() => begin(repo,now,sha),
         {...(unfinished(now) ?? newborn(now) ?? await protect(repo,writes)),warnings:sessionWarning(sessions)});
 }
+/** Git has noted a merge, but the stage is what it was, although the other side brings something. Another Git had the index. */
+async function neverApplied(repo: Repository, now: Snapshot, other: string) {
+    if ((await operation(repo,""))?.kind !== "merge" || await unmerged(repo) || await indexHash(repo) !== now.index) return false;
+    const before = await maybe(repo,["rev-parse","--verify","--quiet",now.head + "^{tree}"]);
+    return await merged(repo,[now.head,other],async (tree,conflicts) => conflicts.length > 0 || tree !== before) === true;
+}
 export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge">): Promise<Plan> {
     const [sha,sessions] = await Promise.all([commitOf(repo,source),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"};
     const change = async (repo: Context["repo"]): Promise<Outcome> => {
         const title = "Merge " + (source.startsWith("refs/heads/") ? "branch '" + short(source) + "'" : source.startsWith("refs/remotes/") ? "remote-tracking branch '" + short(source) + "'" : "commit '" + sha + "'") + (now.branch ? " into " + now.branch : "");
-        return settle(repo,await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]),undefined,now);
+        const written = await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]);
+        if (written.code !== 0 && await neverApplied(repo,now,sha!)) {
+            // Ended without touching a file. Going on would commit it as merged, with nothing of the other side.
+            await write(repo,["merge","--quit"]);
+            throw refused("git-refused","Git이 병합을 시작했지만 내용을 넣지 못해 취소했습니다. 다른 프로그램이 이 저장소를 바꾸는 중이면 끝난 뒤 다시 시도하세요. " + await aftermath(repo,now),written);
+        }
+        return settle(repo,written,undefined,now);
     }, run = () => change(repo);
     if (!sha) return plan(ids,{target:short(source)},run,blocked("missing","병합할 커밋이 없습니다."));
     if (!now.head) return firstPull(repo,now,sha,short(source),ids,sessions);

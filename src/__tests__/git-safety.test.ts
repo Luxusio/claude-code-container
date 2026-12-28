@@ -450,3 +450,38 @@ it("names the commits that aborting a rebase takes away, without the copies of t
     expect([facts.lost?.map(commit => commit.subject),facts.commitCount]).toEqual([["made in between","solved"],2]);
     await f.go({kind:"abort"}); expect(box.git("rev-parse","HEAD")).toBe(before);
 });
+
+it("ends a merge that Git noted but could not apply, because another program held the index", async () => {
+    save("a","1\n");
+    box.git("switch","-qc","side"); save("b","2\n");
+    box.git("switch","-q","main"); save("c","3\n");
+    const head = box.git("rev-parse","HEAD"), lock = join(box.root,".git/index.lock"), request = {kind:"merge" as const,source:"refs/heads/side",mode:"ff" as const};
+    writeFileSync(lock,"");
+    expect(await code(f.go(request))).toBe("git-refused");
+    rmSync(lock);
+    const now = await f.status();
+    expect([now.operation,now.head]).toEqual([undefined,head]);
+    expect((await f.go(request)).state).toBe("done");
+    expect(box.git("show","HEAD:b")).toBe("2");
+});
+
+it("refuses a name that Git cannot keep beside the one of another branch, and says which", async () => {
+    const from = save("a","1\n");
+    box.git("branch","feature/one"); box.git("branch","other");
+    const why = async (request: Request) => (await f.preview(request)).blocked?.message;
+    const create = (name: string) => why({kind:"branch-create",name,from}), rename = (branch: string, name: string) => why({kind:"branch-rename",branch:"refs/heads/" + branch,name});
+    expect(await create("feature")).toMatch(/feature\/one/);
+    expect(await create("feature/one/more")).toMatch(/feature\/one/);
+    expect(await create("feature/two")).toBeUndefined();
+    expect(await create("features")).toBeUndefined();
+    expect(await rename("other","feature")).toMatch(/feature\/one/);
+    // It gives its own name up.
+    expect(await rename("other","other/one")).toBeUndefined();
+    expect((await f.go({kind:"branch-rename",branch:"refs/heads/feature/one",name:"feature"})).state).toBe("done");
+});
+
+it("says of a stash that is deleted what its message is", async () => {
+    save("a","1\n"); box.put("a","2\n"); box.git("stash","push","-qm","반쯤 한 일");
+    const stash = box.git("rev-parse","stash@{0}");
+    expect((await f.preview({kind:"stash-drop",stash})).facts.target).toContain("반쯤 한 일");
+});
