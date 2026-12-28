@@ -53,6 +53,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 - Limits: 8 running and 16 listed sessions per project and kind, 64 running in total. A start in a full list removes the session that ended longest ago and is not archived.
 - What is stored about a session, and what is not, is [listed below](#what-is-on-disk).
 - Deleting or damaging `~/.ccc/run` or `~/.ccc/server/{pty,state}` is repaired by the living process within seconds, also if only the socket is gone. New clients wait for that. A sign of life in the other folder prevents a second owner or server.
+- On Linux the owner also holds the port of each project under which agents reach the server. It stays as long as a terminal runs or a server needs it. An owner of an earlier version does not know this, and the server then listens itself until that owner has ended.
 - A second `ccc agent serve` adds its folder to the running server, prints the same address and ends. A silent but living server or owner is never replaced.
 - An earlier CCC version that still serves a folder keeps its agents. Shells work there, agent sessions answer `older-server`.
 - A Docker session needs the project's container to run already. CCC claims it so that other commands do not stop it. No socket is added.

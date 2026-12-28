@@ -185,6 +185,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     }
     /** Nobody types into the main agent, so there only a prompt that CCC knows is from the user. Agents of an earlier version do not send what tells it. */
     const wrote = (id: string, prompt: string | undefined, isMain: boolean) => prompt !== undefined && (sent.get(id)?.get(prompt) ?? !isMain);
+    /** The port that agents know, if another process holds it for this server. */
+    let held: number | undefined;
+    const portNow = () => { const address = server.address(); return held ?? (address && typeof address === "object" ? address.port : undefined); };
     /** The state that is stored for certain. */
     let previous = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -211,11 +214,11 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     /** `again`: the stored copy is gone, so write it although nothing changed. False: it could not be stored and is tried again soon. */
     function save(again = false): boolean {
         if (!ready) return true;
-        const address = server.address();
-        if (!continuity || detached || !address || typeof address === "string") return true;
+        const port = portNow();
+        if (!continuity || detached || port === undefined) return true;
         // Before the records, which would otherwise wait without their texts after a restart.
         if (unkept) try { keep(unkept); } catch { /* It is tried again. */ }
-        const state: SavedCoordinator = {port:address.port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
+        const state: SavedCoordinator = {port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
             sessions:registry.saved() as SavedSession[], messages:registry.savedMessages() as SavedMessage[], external:Object.fromEntries(external), commitRule:saving.saved()};
         const text = JSON.stringify(state);
         if (text === previous && !again) return true;
@@ -340,7 +343,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         const authorization = req.headers.authorization ?? "";
         const key = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
         const caller = keys.get(digest(key));
-        if ((!caller && key !== admin) || req.headers.origin || !isCoordinatorHost(req.headers.host, req.socket.localPort) || req.method !== "POST") {
+        if ((!caller && key !== admin) || req.headers.origin || !isCoordinatorHost(req.headers.host, held ?? req.socket.localPort) || req.method !== "POST") {
             res.writeHead(403).end();
             return;
         }
@@ -529,6 +532,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     return {server, admin, registry, /** What the user writes to a session outside of its terminal. */ said, asks, external: () => Array.from(external), close, save,
         /** Terminals of the user whose `ccc agent open` does not listen now. It may be reconnecting, or it was ended without saying so. */
         silent: () => Array.from(external).filter(([id]) => !signals.has(id)),
+        /** Agents reach this server through a port that another process holds. */
+        behind(port: number) { held = port; },
         /** Identity for a terminal that this server starts itself. */
         open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place, beginning?: Beginning) {
             return admit(registry.open(provider, parent, environment, request, place, beginning));

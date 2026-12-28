@@ -5,7 +5,8 @@ What the server must keep, the one place in the code that ensures it, and the te
 | Requirement | Ensured in | Test |
 | --- | --- | --- |
 | The page listens on loopback only. | `startPage` in `web/presentation/server.ts` | `system-requirements` |
-| The connection for agents listens on loopback only. | `listen` in `server/composition/agent-hosts.ts` | `system-requirements` |
+| The connection for agents listens on loopback only. | `listen` in `server/composition/agent-ports.ts` | `system-requirements` |
+| On Linux nobody else gets the port that agents know while the server is away. The owner of the terminals holds it and leads it to a private socket of the server. | `terminal/adapters/held-ports.ts` | `agent-ports` |
 | The page answers only for its own Host. It changes something only for its own Origin. `/control` and `/hooks/` refuse every page and ask for a key or a signature. | `answer` in `web/presentation/server.ts`, `server/composition/outside-requests.ts` | `web-page`: "serves one private address" |
 | Requests of agents need a key and one of the two host names that CCC gives them. A request with an Origin is refused. | `agent/adapters/server.ts`, names in `agent/adapters/launch.ts` | `system-requirements` |
 | Folders and files of state are for this user only. | `preparePrivateDirectory` in `terminal/adapters/state.ts`, `featureDirectory` in `feature-directory.ts`, `writeJsonFileAtomically` | `system-requirements` |
