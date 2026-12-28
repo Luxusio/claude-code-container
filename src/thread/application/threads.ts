@@ -355,7 +355,8 @@ export function createThreads(ports: Ports) {
         },
         /** The main session gives a thread more work. One that is not open goes on in its conversation. */
         async message(project: string, by: string, id: string, text: string, message: string, reopen = false) { return send(project,by,id,text,message,{reopen}); },
-        /** Whether these words are in the conversation of a session that has ended. If nobody can tell, they count as taken, so that nothing is said twice. */
+        /** Whether these words are in the conversation of a session that has ended. If its record cannot be
+         *  read, they count as taken, so that nothing is said twice. A session that never told of a conversation ended before it began one. */
         async took(session: ListedSession, text: string) {
             const conversation = ports.conversations([session.id]).get(session.id);
             if (conversation === undefined) return false;

@@ -95,8 +95,11 @@ sandbox(async t => { try {
     await server.api("environmentChoose",{choice:{environment:"local",profile:"default"}});
     // The same message is still tried by the server for some seconds, and then can be sent once more.
     await t.until(async () => {
-        const again = page.getByRole("button",{name:"다시 보내기"});
-        if (await again.count()) await again.click();
+        // Without a container the page asks whether it may run on this computer.
+        for (const name of ["다시 보내기","이 컴퓨터에서 실행"]) {
+            const next = page.getByRole("button",{name});
+            if (await next.count()) await next.first().click();
+        }
         await t.delay(500);
         return (await server.api("sessionList",{project:one})).sessions.length > 0;
     },"the session of the message");
