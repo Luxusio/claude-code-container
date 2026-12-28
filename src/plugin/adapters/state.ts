@@ -17,8 +17,8 @@ const manifest = z.object({name:text,title:text,version:z.string(),description:z
     needs:z.array(z.object({plugin:text,from:text.optional()})).default([]),
     servers:z.record(z.string(),z.discriminatedUnion("type",[z.object({type:z.literal("stdio"),command:text,args:z.array(z.string()),env:texts,cwd:text}),z.object({type:z.literal("streamable-http"),url:text,headers:texts})]))});
 const source = z.discriminatedUnion("type",[z.object({type:z.literal("folder"),path:text}),z.object({type:z.literal("git"),url:text,ref:text.optional(),commit:text}),z.object({type:z.literal("file"),name:text})]);
-export const stateStore = () => jsonStore<State>({file:"plugins/state.json",version:2,initial:() => ({plugins:[],holds:[],settings:{}}),migrate:content => content,schema:z.object({
-    plugins:z.array(z.object({id:text,source,enabled:z.boolean(),projects:z.union([z.literal("all"),z.array(text)]),follow:z.boolean(),active:text.optional(),waiting:text.optional(),wanted:text.optional(),declined:text.optional(),
+export const stateStore = () => jsonStore<State>({file:"plugins/state.json",version:3,initial:() => ({plugins:[],holds:[],settings:{}}),migrate:content => content,schema:z.object({
+    plugins:z.array(z.object({id:text,source,contained:z.literal(true).optional(),enabled:z.boolean(),projects:z.union([z.literal("all"),z.array(text)]),follow:z.boolean(),active:text.optional(),waiting:text.optional(),wanted:text.optional(),declined:text.optional(),
         versions:z.array(z.object({revision:z.string().regex(/^[a-f0-9]{64}$/),manifest,at:z.number(),approved:z.boolean(),ran:z.boolean(),contributions:storedContributions,source,omitted:z.array(z.string()),
             doubtful:z.array(z.string())})),
         problem:z.object({code:text,message:z.string(),at:z.number(),revision:text.optional()}).optional()})),

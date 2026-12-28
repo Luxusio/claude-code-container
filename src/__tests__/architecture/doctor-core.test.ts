@@ -111,6 +111,11 @@ describe("semantic doctor diagnosis", () => {
         expect(report.checks).toContainEqual({ kind: "claude", status: "ok", launcher: { kind: "ready", description: "Claude" } });
         expect(report.ok).toBe(true);
     });
+    it("says why the engine could not be found out, and observes nothing else", () => {
+        const deny = (): never => { throw new Error("downstream observation"); };
+        expect(fixture({ runtimeInfo: () => { throw new Error("docker did not answer"); }, daemonRunning: deny })())
+            .toEqual({ ok: false, checks: [{ kind: "runtime-unknown", status: "error", reason: "docker did not answer" }] });
+    });
     it.each(["runtimeVersion", "image", "miseCache", "lockNames", "claudeLauncherReport"] as const)
     ("propagates unexpected exceptions from %s", leaf => {
         const failure = new Error(`native ${leaf}`);

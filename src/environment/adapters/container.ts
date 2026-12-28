@@ -130,9 +130,11 @@ export function observeContainer(root: string, profile: string, left = false): O
     if (!found.containerId) return {state:"none",claims};
     const details = inspect(found.containerId);
     if (!details) return {state:"unverified",reason:"container-inspection-unavailable",claims,kept};
+    const present = projectIsIn(details,root);
+    if (found.running && present === undefined) return {state:"unverified",reason:"container-inspection-unavailable",claims,kept};
     const base = details.Config.Labels?.["ccc.identity.base"], current = getCurrentImageId();
     // Preparing an empty one attaches its folders.
-    return {state:found.running && projectIsIn(details,root) ? "running" : "stopped",id:found.containerId,claims,
+    return {state:found.running && present ? "running" : "stopped",id:found.containerId,claims,
         // Without the current image nobody can tell. The next preparation fetches it.
         ...(current ? {outdated:base !== current} : {}),
         socket:holdsSocket(details),

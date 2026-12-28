@@ -28,20 +28,27 @@ export const boundOf = (place: TalkPlace) => place.environment === "docker" ? fo
 export const isGone = (error: unknown) => ["ENOENT","ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 /** How old the list of files may be in which a conversation is missing. Somebody who waits for its first words asks again all the time. */
 const patience = 1000;
+/** How long a further file of a conversation may stay unseen. */
+const fresh = 5000;
 /** The conversations that somebody looks at. Nothing of them is stored. */
 export function talkFiles(kept = 12, codex = codexFiles()) {
     const open = new Map<string,Transcript>();
     async function find(place: TalkPlace, id: string) {
-        const folder = folderOf(place), bound = boundOf(place);
-        if (place.runtime === "claude") { const path = await claudeFile(folder,id); return path === undefined ? undefined : transcript(path,claudeLine,bound); }
-        // The further files of a long conversation have other names.
-        const path = (await codex.of(folder,id,patience)).filter(p => p.replace(/\.zst$/,"").endsWith("-" + id + ".jsonl")).at(-1);
-        return path === undefined ? undefined : transcript(path,codexLine,bound);
+        const folder = folderOf(place), bound = boundOf(place), known = open.get(id);
+        if (place.runtime === "claude") {
+            if (known) return known;
+            const path = await claudeFile(folder,id);
+            return path === undefined ? undefined : transcript([path],claudeLine,bound);
+        }
+        // Codex goes on with a long conversation in further files.
+        const paths = await codex.of(folder,id,patience,fresh);
+        if (known && (!paths.length || known.goOn(paths))) return known;
+        return paths.length ? transcript(paths,codexLine,bound) : undefined;
     }
     return {
         async read(place: TalkPlace, id: string) {
             for (let again = false;; again = true) {
-                const found = open.get(id) ?? await find(place,id);
+                const found = await find(place,id);
                 // A CLI writes its file with the first prompt.
                 if (!found) return undefined;
                 open.delete(id);

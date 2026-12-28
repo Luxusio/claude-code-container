@@ -39,7 +39,7 @@ import type { HyperVDesktopTransferPorts } from "./device-lab/ports/hyper-v-desk
 import { desktopRecord, type DesktopOutcome, type DesktopFailureCategory } from "./device-lab/domain/hyper-v-desktop-transfer.js";
 import type { BrokerHyperVSnapshotPorts } from "./device-lab/ports/lifecycle/hyper-v-snapshots.js";
 import { createBrokerHyperVSnapshotApplication } from "./device-lab/application/lifecycle/hyper-v-snapshots.js";
-import { iosSessionPreparationMs } from "./device-lab/domain/ios-session-time.js";
+import { iosSessionPreparationMs, opensIosSession } from "./device-lab/domain/ios-session-time.js";
 import { isSnapshotTool, snapshotInvocationLimits, type SnapshotAllowance } from "./device-lab/domain/lifecycle/hyper-v-snapshots.js";
 import { createBrokerRecordingApplication } from "./device-lab/application/broker-recording.js";
 type BrokerAppiumVerification = {ok: true; serverUrl: string; port?: number; [field: string]: unknown} | {ok: false; error: string; [field: string]: unknown};
@@ -104,7 +104,7 @@ import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceL
 import { isBrokerServeCommand } from "../providers/domain/broker-command.mjs";
 import { macosTartSizeArguments } from "../providers/domain/macos-vm-size.mjs";
 import { isAndroidWifiSerial } from "../providers/domain/android-wireless.mjs";
-import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts, processAnswerMs, windowsSystemModulesOnly } from "../providers/domain/process-identity.mjs";
+import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts, processAnswerMs, readablePsEnvironment, windowsSystemModulesOnly } from "../providers/domain/process-identity.mjs";
 import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, deviceRuntimeStartTokenAgrees, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
 import { copyFileAtomically, withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, canonicalWindowsSystemExecutablePath, canonicalWindowsSystemExecutablePathAsync, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken, terminateWindowsProcessByStartTokenAsync, windowsHandleBoundTerminationScript, windowsStartTokenExpression } from "./windows-system-powershell.js";
@@ -2166,7 +2166,7 @@ function discoverCommandBrokerPortProcess(command: string, args: string[], platf
     if (!Number.isInteger(pid) || pid <= 0) return null;
     const psTimeout = Math.min(5000, brokerProcessRemainingMs(remainingMs));
     if (!psTimeout) return { pid, commandLine: "" };
-    const ps = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "command="], { encoding: "utf8", windowsHide: true, timeout: psTimeout });
+    const ps = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "command="], { encoding: "utf8", windowsHide: true, timeout: psTimeout, env: readablePsEnvironment("darwin") });
     if (ps.status !== 0 || ps.error || ps.signal) return remainingMs && !brokerProcessRemainingMs(remainingMs) ? { pid, commandLine: "" } : null;
     const commandLine = ps.stdout.trim();
     if (!brokerProcessRemainingMs(remainingMs)) return { pid, commandLine };
@@ -8273,7 +8273,7 @@ async function defaultBrokerDeviceToolRunner(ownerId: string, parsed: DeviceTool
             },
         };
     }
-    if (normalized.platform === "darwin" && match.backend?.startsWith("ios-") && iosSessionPreparationMs(parsed.tool, match.backend) > 0) {
+    if (normalized.platform === "darwin" && opensIosSession(parsed.tool, match.backend)) {
         // The provider starts the Appium of the broker, and the first use installs it.
         const failure = await brokerAppiumApplication(normalized).prepareRuntime();
         if (failure && !resolveExecutablePath("appium")) {

@@ -2,6 +2,7 @@ import type { SpawnOptions } from "child_process";
 import { chmodSync, readFileSync, readdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ownerId } from "@ccc/device-lab/providers/context.mjs";
 import { cleanupFakeMacosMcpContext, createFakeMacosMcpContext, type FakeMacosMcpContext } from "./helpers/fake-macos-mcp-fixture.js";
 import * as processIdentity from "@ccc/device-lab/providers/state/process-identity.mjs";
 import { updateMacosDevice } from "@ccc/device-lab/providers/state/macos-state.mjs";
@@ -149,7 +150,7 @@ if (command.includes("screencapture") && command.includes("-v")) {
         const deviceId = JSON.parse((created?.content as Array<{ text: string }>)[0].text).device.id as string;
         const identity = { pid: 999999, startToken: "captured-birth", commandHash: "a".repeat(64) };
         const recording = { runtimeId: "captured-recorder", pid: identity.pid, processIdentity: identity, active: false };
-        const restoreRecovery = { candidateProviderInstance: "retained-native-candidate", phase: "prepared" };
+        const restoreRecovery = { candidateProviderInstance: `ccc-${ownerId()}-retained-native-candidate`, phase: "prepared" };
         updateMacosDevice(deviceId, device => ({ ...device, status: "running", recording, restoreRecovery }));
         // The fixture already owns these two native observations. Signal succeeds,
         // but exit identity is unavailable; a nonexistent PID alone proves nothing.

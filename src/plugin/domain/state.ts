@@ -26,6 +26,8 @@ export interface Installed {
     id: string;
     /** Where to look for a new version. */
     source: Source;
+    /** A container could write in the connected folder at some time. That stays so when its session is gone: nobody knows what it left there. */
+    contained?: true;
     enabled: boolean;
     /** Where its skills, servers and views are offered. `main` works for all of CCC. */
     projects: "all" | string[];
@@ -63,15 +65,16 @@ export function added(plugin: Installed, manifest: Plugin): Added {
         main:manifest.main !== undefined && known?.main === undefined,servers:runs(manifest) && !runs(known)};
 }
 const isMore = ({permissions,provides,domains,main,servers}: Added) => main || servers || permissions.length + provides.length + domains.length > 0;
-/** Whether the user has to see this version before its code runs. `contained`: a container can write in the connected folder. */
-export function needsReview(plugin: Installed, version: Version, contained: boolean): boolean {
+/** Whether the user has to see this version before its code runs. `contained`: a container can write in the connected folder, or could. */
+export function needsReview(plugin: Installed, version: Version, contained = plugin.contained === true): boolean {
     const current = confirmed(plugin);
     if (!current) return true;
     // Code from elsewhere: looking for an update never runs one, also not an earlier version that came back.
     if (plugin.source.type !== "folder") return ![current.revision,plugin.wanted].includes(version.revision);
     // A connected folder is what the user works on. It is loaded with every saved change.
     // Unless what runs in a container could save them too. It would get out of there that way.
-    return !version.approved && (contained || isMore(added(plugin,version.manifest)));
+    // What already waits for the user goes on waiting, whatever changed around it.
+    return !version.approved && (contained || plugin.waiting === version.revision || isMore(added(plugin,version.manifest)));
 }
 export interface FileChange { path: string; change: "added" | "changed" | "removed" }
 export function changedFiles(before: readonly {path: string; sha256: string}[], after: readonly {path: string; sha256: string}[]): FileChange[] {

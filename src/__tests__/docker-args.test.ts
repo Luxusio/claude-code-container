@@ -518,12 +518,14 @@ describe("buildDockerRunArgs — volume mounts", () => {
             deviceLabStateHostDir: "/home/user/.ccc/devices",
             deviceLabOwnerId: "0123456789abcdef",
             deviceLabOwnerAuthFile: "/home/user/.ccc/devices/broker/auth/0123456789abcdef.json",
+            containerDevicesHostDir: "/home/user/.ccc/container-devices/0123456789abcdef",
         }));
         const mounts = extractVolumeMounts(args);
         expect(mounts).toContain(
             "/home/user/.ccc/devices:/home/ccc/.ccc/devices:ro",
         );
-        expect(mounts).toContain(`${join("/home/user/.ccc/devices", "owners", "0123456789abcdef")}:/home/ccc/.ccc/devices/owners/0123456789abcdef`);
+        expect(mounts).toContain(`${join("/home/user/.ccc/devices", "owners", "0123456789abcdef")}:/home/ccc/.ccc/devices/owners/0123456789abcdef:ro`);
+        expect(mounts).toContain("/home/user/.ccc/container-devices/0123456789abcdef:/home/ccc/.ccc/own-devices");
         expect(mounts).toContain("/home/user/.ccc/devices/broker/auth/0123456789abcdef.json:/run/ccc-device-broker-auth/owner.json:ro");
         expect(args).toContain("/home/ccc/.ccc/devices/owners:rw,noexec,nosuid,nodev,mode=0711");
         expect(args).toContain("/home/ccc/.ccc/devices/broker/auth:rw,noexec,nosuid,nodev,mode=0711");

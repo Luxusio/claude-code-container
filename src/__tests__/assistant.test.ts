@@ -2,15 +2,19 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { assistantState, conversationLog } from "../assistant/adapters/store.js";
 import { createAssistant, type Order } from "../assistant/application/index.js";
+import { createAssistantFeature } from "../assistant/presentation/feature.js";
 import { automaticTurns, handover, nextPrompt, type Entry, type Place } from "../assistant/domain/index.js";
-import type { SessionWork } from "../board/domain/index.js";
+import type { Seen, SessionWork } from "../board/domain/index.js";
+import { createEvents } from "../server/application/events.js";
+import type { FeatureContext } from "../server/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The real conversation, files and rules. Stand-ins: the CLI, the sessions and their tasks. */
-let home: string, now: number, opened: (Place | undefined)[], alive: Set<string>, continues: boolean, begun: boolean, work: Map<string,SessionWork>, made: {rule: string; name: string}[];
+let home: string, now: number, opened: (Place | undefined)[], alive: Set<string>, continues: boolean, begun: boolean, work: Map<string,SessionWork & Partial<Seen>>, made: {rule: string; name: string}[];
 const report = vi.fn(), asked = vi.fn(), closed = vi.fn(), refuses = vi.fn();
 beforeEach(() => {
     home = temporaryHome(); vi.stubEnv("HOME",home);
@@ -94,6 +98,52 @@ it("shows that a new session is stuck at a question of its CLI, until it begins"
     await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"report",state:"attention",why:"setup"}));
     expect(await ask(a)).toEqual({op:"none"});
     begun = true; expect(await a.progress([place])).toMatchObject([{state:"doing"}]);
+});
+
+it("tells that a session ended its turn without a report, and does not count it as working", async () => {
+    const a = await begin(); await turn(a,"맡김");
+    for (let i = 0; i < 8; i++) { const at = {project:"p1",session:"r" + i}; a.noted(at,"started","일","work:r" + i); work.set(at.session,{...at,runs:true,asks:false,tasks:[]}); }
+    await expect(a.room()).rejects.toMatchObject({code:"limit"}); expect(await a.working()).toBe(8);
+    work.set("r0",{...work.get("r0")!,rests:now}); a.follow();
+    // It may go on by itself in a moment.
+    expect(await ask(a)).toEqual({op:"none"}); await expect(a.room()).rejects.toMatchObject({code:"limit"});
+    now += 61000; a.follow();
+    expect((await handed(a)).text).toContain("ended its turn without a report"); await a.room(); expect(await a.working()).toBe(7);
+    a.follow(); await ask(a,true); expect(talk(a).filter(e => e.kind === "report")).toMatchObject([{session:"r0",state:"attention",why:"quiet"}]);
+    // Only a report makes it done, and work that goes on is told again when it rests again.
+    work.set("r0",{...place,session:"r0",runs:true,asks:false,tasks:[]}); expect(await a.working()).toBe(8);
+});
+
+it("follows a session that was opened again as the same work", async () => {
+    const a = await begin(); await turn(a,"맡김"); a.noted({...place,linked:true},"started","일","work:1");
+    const next = {...place,session:"s2",runs:true,asks:false,tasks:[]}; work.set("s1",next); work.set("s2",next);
+    a.noted(await a.standing({...place,session:"s2"}),"asked","하나 더","work:2"); a.noted(await a.standing(place),"asked","또 하나","work:3");
+    expect(assistantState(0).read().works).toMatchObject([{session:"s2",moved:expect.any(Number)}]); expect(await a.working()).toBe(1); expect(a.wakes("s2")).toBe(false);
+    work.set("s2",done({...place,session:"s2"})); a.follow(); await handed(a);
+    expect(talk(a).filter(e => e.kind === "report")).toMatchObject([{session:"s2",state:"done"}]);
+});
+
+it("keeps the choice of the user together with the words that they wrote beside it", async () => {
+    type Answered = {id: string; choice?: string; text?: string};
+    const tools = new Map<string,(input: object) => unknown>(), onAnswer = vi.fn<(feature: string, take: (answer: Answered) => void) => void>();
+    const services = {inbox:{onAnswer,raise() {},close() {}}} as unknown as FeatureContext["services"];
+    createAssistantFeature({services,events:createEvents(Date.now,report),report,projects:{},sessions:{}} as unknown as FeatureContext);
+    services.assistant!.tools({registerTool:(name: string, _about: unknown, run: (input: object) => unknown) => { tools.set(name,run); }} as unknown as McpServer);
+    const question = () => { tools.get("ask_user")!({question:"어느 쪽?",choices:["왼쪽","오른쪽"]}); return conversationLog(report).entries().at(-1)!.id; };
+    for (const [given,wanted] of [[{choice:"1",text:" 급합니다 "},"오른쪽\n급합니다"],[{choice:"0"},"왼쪽"],[{text:"둘 다"},"둘 다"]] as const) {
+        const id = question(); onAnswer.mock.calls[0][1]({id,...given});
+        expect(conversationLog(report).find(id)).toMatchObject({answer:wanted});
+    }
+});
+
+it("knows from the session itself whether it rests, also of one that was opened again and got no prompt", async () => {
+    const long = Date.now() - 100000, listed = [["r","ready"],["w","working"],["h","ready"],["n",undefined],["o",undefined]].map(([id,state]) => ({id,...(state ? {activity:{state,since:long}} : {}),...(id === "h" ? {subagents:[{id:"x",state:"running"}]} : {})}));
+    const works = listed.map(({id}) => ({project:"p1",session:id,...(id === "o" ? {moved:long} : {})}));
+    assistantState(automaticTurns).update(s => { s.agreed = 1; s.works = works as Place[]; });
+    const services = {tasks:{work:async (project: string, ids: string[]) => ids.map(session => ({project,session,runs:true,asks:false,tasks:[]}))}} as unknown as FeatureContext["services"];
+    const feature = createAssistantFeature({services,events:createEvents(Date.now,report),report,projects:{list:() => []},sessions:{list:async () => ({sessions:[]})},
+        agents:() => [{project:"p1",registry:{list:() => listed,prompted:() => long - 1}}]} as unknown as FeatureContext);
+    expect(await feature.actions!.assistantRead.run({size:40} as never)).toMatchObject({working:3});
 });
 
 it("stops going on by itself after a number of turns, until the user writes or lets it", async () => {
@@ -374,7 +424,7 @@ function earlier(content: object, entries: Entry[]) {
 it("tries again after an update what had got no answer before", async () => {
     earlier({stopped:true},[{id:"0",at:1,kind:"user",text:"어제 일",reach:"read"},{id:"1",at:1,kind:"answer",text:"네"},{id:"2",at:1,kind:"user",text:"고쳐 줘",reach:"read"},{id:"3",at:1,kind:"system",what:"failed"},
         {id:"4",at:1,kind:"report",...place,state:"attention",why:"waiting",reach:"read"}]);
-    const a = start(); a.start(); expect(JSON.parse(readFileSync(join(home,".ccc/server/assistant/state.json"),"utf8"))).toMatchObject({version:2,content:{lost:["2"],notice:"3"}});
+    const a = start(); a.start(); expect(JSON.parse(readFileSync(join(home,".ccc/server/assistant/state.json"),"utf8"))).toMatchObject({version:3,content:{lost:["2"],notice:"3"}});
     expect((await a.status()).notice).toBe("3");
     a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(1));
     expect(await turn(a,"고쳤습니다")).toMatchObject({ids:["2"]}); expect(await ask(a)).toEqual({op:"none"});
@@ -384,7 +434,7 @@ it("says after an update that the turn before it got no answer", async () => {
     earlier({},[{id:"1",at:1,kind:"system",what:"turns"},{id:"2",at:1,kind:"user",text:"고쳐 줘",reach:"read"}]);
     const a = start(); a.start();
     await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
-    expect(JSON.parse(readFileSync(join(home,".ccc/server/assistant/state.json"),"utf8"))).toMatchObject({version:2,content:{lost:["2"]}});
+    expect(JSON.parse(readFileSync(join(home,".ccc/server/assistant/state.json"),"utf8"))).toMatchObject({version:3,content:{lost:["2"]}});
     a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(1)); expect(await handed(a)).toMatchObject({ids:["2"]});
 });
 

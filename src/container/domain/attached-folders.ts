@@ -1,7 +1,8 @@
 /** A folder of the computer that stands at `target` in a container. */
 export interface AttachedFolder { host: string; target: string; readonly?: boolean }
-/** `identity`: which folder it was, because another one may be at the same path later. */
-export interface Recorded extends AttachedFolder { identity: string }
+/** `identity`: which folder it was, because another one may be at the same path later. `mount`: how the kernel names what was attached; earlier versions did not
+ *  write that down. */
+export interface Recorded extends AttachedFolder { identity: string; mount?: string }
 
 const within = (path: string, folder: string) => path.startsWith(folder + "/");
 const depth = (path: string) => path.split("/").length;

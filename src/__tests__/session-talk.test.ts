@@ -77,7 +77,7 @@ describe("a conversation file", () => {
         const folder = mkdtempSync(join(tmpdir(),"talk-")), path = join(folder,"a.jsonl"); folders.push(folder);
         const line = (id: string, text: string) => JSON.stringify({type:"user",uuid:id,timestamp:at,message:{content:text}}) + "\n";
         writeFileSync(path,line("a","하나"));
-        const file = transcript(path,claudeLine), first = await file.read();
+        const file = transcript([path],claudeLine), first = await file.read();
         expect(first.entries).toHaveLength(1);
         expect((await file.read()).version).toBe(first.version);
         const bytes = Buffer.from(line("b","둘")), cut = bytes.indexOf(Buffer.from("둘")) + 1;
@@ -162,6 +162,16 @@ it("shows steps in a row as one line, and what was sent until the conversation h
 it("does not show a message twice when the conversation has it before its CLI says so", () => {
     const own = [{id:"a",text:"같은 말",at:5000,sent:true},{id:"b",text:"같은 말",at:6000,sent:true}], said = own.map(o => ({id:o.id,text:o.text,at:o.at,reach:"handed" as const}));
     expect(pending(own,{entered:[],said,entries:[{id:"0",kind:"user",at:1000,text:"같은 말",files:0},{id:"1",kind:"user",at:5500,text:"같은 말",files:0}]}).map(o => o.id)).toEqual(["b"]);
+});
+it("shows the second of two equal messages while it waits", () => {
+    const own = [{id:"a",text:"계속",at:5000,sent:true},{id:"b",text:"계속",at:5100,sent:true}], entries = [{id:"0",kind:"user" as const,at:6000,text:"계속",files:0}];
+    const said = [{id:"b",text:"계속",at:5100,reach:"handed" as const}];
+    expect(pending(own,{entered:["a"],said:[{...said[0],reach:"waiting"}],entries}).map(o => o.id + o.state)).toEqual(["bwaiting"]);
+    // Its CLI took the first one, and nobody knows of the second one yet.
+    expect(pending(own,{entered:["a"],said,entries}).map(o => o.id)).toEqual(["b"]);
+    expect(pending(own,{entered:["a"],said,entries:[...entries,{...entries[0],id:"1",at:7000}]})).toEqual([]);
+    // Also in a window that wrote neither.
+    expect(pending([],{entered:["a"],said:[{...said[0],reach:"waiting"}],entries}).map(o => o.id)).toEqual(["b"]);
 });
 
 describe("files of the project after an @", () => {

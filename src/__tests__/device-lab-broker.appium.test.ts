@@ -2480,6 +2480,22 @@ describe("device-lab host broker Appium session authority", () => {
         } finally { vi.unstubAllEnvs(); await close(broker); cleanupOwner(ownerId); }
     });
 
+    it.each(["device_screenshot", "mobile_screenshot", "mobile_session_status", "mobile_launch_app", "mobile_get_clipboard"])("does not ask for Appium when a simulator can do %s without it", async tool => {
+        const cwd = "/project/broker-ios-without-appium";
+        const ownerId = deviceLabOwnerId(cwd);
+        vi.stubEnv("PATH", dirname(process.execPath));
+        const commandRunner = vi.fn(command => ({ mode: command.mode, provider: command.provider, executable: command.executable, args: command.args, status: 1, stdout: "", stderr: "no network" }));
+        const broker = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, platform: "darwin", commandRunner });
+        const baseUrl = await listen(broker);
+        writeBrokerDevices(ownerId, "ios", [{ id: "phone", backend: "ios-simulator", status: "running", udid: "UDID" }]);
+        try {
+            const response = await fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.device.tool.invoke", params: { tool, backend: "ios-simulator", deviceId: "phone", bundleId: "com.example.App" } }) });
+            expect(JSON.stringify(await response.json())).not.toContain("appium-runtime");
+            expect(commandRunner).not.toHaveBeenCalled();
+        } finally { vi.unstubAllEnvs(); await close(broker); cleanupOwner(ownerId); }
+    });
+
     it.each([false, null])("reuses an existing session while status ready is %s without exposing observations", async (ready) => {
         const cwd = "/project/broker-appium-ready-compatibility-reuse";
         const ownerId = deviceLabOwnerId(cwd);

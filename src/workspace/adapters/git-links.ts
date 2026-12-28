@@ -194,8 +194,10 @@ export function primarySourceRepositoryForWorktree(
     // The folder that a workspace was made from stands beside it and gave it its name.
     for (const name of iterateWorkspaceSourceBasenames(basename(worktreePath))) {
         const candidate = join(dirname(worktreePath), name);
-        const isSource = listed[0]?.bare ? listed.some(({ path }) => sameObservedPath(path, candidate))
-            : pathExistsStrict(join(candidate, ".git")) && lstatSync(join(candidate, ".git")).isFile() && separateGitDirectory(candidate) === realpathSync(commonGitDirectory);
+        const git = join(candidate, ".git");
+        // Also a folder around a bare repository, whose `.git` file leads to it.
+        const isSource = listed[0]?.bare && listed.some(({ path }) => sameObservedPath(path, candidate))
+            || pathExistsStrict(git) && lstatSync(git).isFile() && separateGitDirectory(candidate) === realpathSync(commonGitDirectory);
         if (isSource && isValidWorktree(worktreePath, candidate)) return candidate;
     }
     return null;

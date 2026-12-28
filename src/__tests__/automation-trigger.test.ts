@@ -144,6 +144,37 @@ it("starts nothing by itself for an archived project, and counts from when it is
     expect(count()).toEqual([2,3,2]);
 });
 
+it("goes on while the list of projects cannot be read", async () => {
+    const s = create();
+    await s.open();
+    const event = draft("event",{event:"build.done"}), free = enable(s,event), clocked = enable(s,draft("schedule",{every:60,zone:"UTC"}));
+    const [own,resting] = [1,2].map(() => { const id = enable(s,event); s.rules.save(id,s.rules.read(id).revision,{name:"규칙",project,draft:event}); return id; });
+    s.rules.activate(own,s.rules.read(own).revision);
+    context.projects.archive(project,true);
+    s.rules.activate(resting,s.rules.read(resting).revision);
+    s.publishRules();
+    context.projects.archive(project,false);
+    s.publishRules();
+    const all = [free,own,resting,clocked], count = () => all.map(id => runsOf(s,id).length);
+    const {list:projects} = context.projects, broken = () => { throw new Error("damaged list"); };
+    context.projects.list = broken;
+    const step = async (n: number) => { context.events.publish({type:"build.done",project,data:{n}}); clock += 3600000; s.round(); await s.engine.idle(); };
+    await step(1);
+    expect(count()).toEqual([1,1,1,1]);
+    // What was known last holds.
+    context.projects.list = projects;
+    context.projects.archive(project,true);
+    s.round();
+    context.projects.list = broken;
+    await step(2);
+    expect(count()).toEqual([2,1,1,2]);
+    context.projects.list = projects;
+    expect(report.mock.calls.length).toBeGreaterThan(0);
+    expect(report.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(new Set(report.mock.calls.map(([e]) => (e as Error).message))).toEqual(new Set(["damaged list"]));
+    report.mockReset();
+});
+
 it("recognises an address however a rule writes it, and leaves other values alone", () => {
     const fields: Declared[] = [{key:"url",title:"주소",type:"text"},{key:"query",title:"조건",type:"text"},{key:"size",title:"개수",type:"number"},
         {key:"kind",title:"종류",type:"choice",choices:["a","b"]}];

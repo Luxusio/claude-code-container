@@ -65,7 +65,12 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
         ask(asks,root,wish);
         return waits;
     }
+    /** Takes away what could not be taken away before. */
+    function retry(project: string, root: string) {
+        for (const {path} of leavingFolders(root)) void change({root,path,open:false}).then(() => { forgetFolder(root,path); changed(project); }).catch(report);
+    }
     return {
+        retry,
         tools(server: McpServer, project: string, session: string) {
             const line = (max: number) => z.string().trim().min(1).max(max);
             server.registerTool("folder_request",{
@@ -78,7 +83,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
         },
         /** `leaving`: the user took it back, but a container may still have it. */
         list:(root: string) => [...allowedFolders(root),...leavingFolders(root).map(f => ({...f,leaving:true as const}))],
-        /** A program that has a file of it open keeps that file until it ends. */
+        /** Throws while a program in a container still uses it. The folder stays on the list as `leaving` then. */
         async close(project: string, root: string, path: string) {
             takeFolder(root,path);
             changed(project);
@@ -94,8 +99,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
                 if (own?.source !== "ccc" || own.state !== "running") forget(wish.id);
                 else if (asks) ask(asks,projects.resolve(wish.project,own.refs.cwdRef).checkout.path,wish);
             } catch (error) { report(error); }
-            for (const project of projects.list(true)) for (const {path:root,state} of project.checkouts) if (state === "ready") for (const {path} of leavingFolders(root))
-                void change({root,path,open:false}).then(() => { forgetFolder(root,path); changed(project.id); }).catch(report);
+            for (const project of projects.list(true)) for (const {path:root,state} of project.checkouts) if (state === "ready") retry(project.id,root);
         },
     };
 }

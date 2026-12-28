@@ -2,44 +2,28 @@ import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { quoted } from "./hooks.js";
 
-/** A folder that stands for `base`. `open`: the folders in it, from there, whose files a hook may give a new content. */
-export interface Stand { root: string; base: string; open: string[] }
+/** A folder that stands for `base`. */
+export interface Stand { root: string; base: string }
 
 /**
  * The `git` that a hook finds first. It works in the real folder in the place of the one in the tree (hook-tree.ts), so that nothing
- * that it does is lost. Before that it takes along what the hook has written on the way up from its own folder, because Git reads
- * those files in the real place. It removes nothing: what a hook has deleted there goes at the end (`keep`), also a file that was
- * taken along and is named in `carried`.
+ * that it does is lost. It moves no file: what a hook has replaced on the way up from its own folder is put into the real place
+ * once Git has ended (`keep`), because only then nobody else works on these files.
  */
 export function gitFor(place: string, stands: Stand[]) {
     const bin = join(place,"bin");
     mkdirSync(bin,{mode:0o700});
-    const all = stands.map(({root,base,open}) => ({at:quoted(realpathSync(root)),to:quoted(base === "/" ? "" : base),ways:open.map(way => quoted(way ? way + "/" : "")).join(" ")}));
+    const all = stands.map(({root,base}) => ({at:quoted(realpathSync(root)),to:quoted(base === "/" ? "" : base)}));
     const moved = (value: string) => all.map(({at,to}) => `${at}|${at}/*) ${value}=${to}\${${value}#${at}};;`).join(" ");
     const path = join(bin,"git");
     writeFileSync(path,`#!/bin/sh
 # Git of CCC for a hook: it works in the real folder.
-carry() {
-    at=$1 to=$2; shift 2
-    for way do
-        for from in "$at/$way"* "$at/$way".[!.]*; do
-            name=\${from#"$at/"}
-            if [ "$name" = .git ] || [ -L "$from" ]; then continue
-            elif [ -f "$from" ] && [ -f "$to/$name" ]; then cat "$from" > "$to/$name" && ln -sf "$to/$name" "$from"
-            elif [ -e "$from" ] && [ ! -e "$to/$name" ]; then mv "$from" "$to/$name" && ln -s "$to/$name" "$from" && printf '%s\\n' "$name" >> "$at/../carried"
-            fi
-        done
-    done
-}
 real= rest=$PATH:
 while [ -n "$rest" ]; do
     folder=\${rest%%:*} rest=\${rest#*:}
     if [ "$folder" != ${quoted(bin)} ] && [ -f "$folder/git" ] && [ -x "$folder/git" ]; then real=$folder/git; break; fi
 done
 if [ -z "$real" ]; then echo "git: not found" >&2; exit 127; fi
-{
-${all.map(({at,to,ways}) => `carry ${at} ${to} ${ways}`).join("\n")}
-} 2>/dev/null
 here=$(pwd -P)
 case $here in ${moved("here")} esac
 if [ "$here" != "$(pwd -P)" ]; then cd "\${here:-/}" || exit 1; fi

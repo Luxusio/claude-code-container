@@ -90,6 +90,8 @@ sandbox(async t => {
             if (await found.isVisible()) await found.click();
         };
         await choose(first);
+        // The terminal takes the focus once it is there. After the Git panel was opened, that would bring the session to the front of a narrow window.
+        if (first.startsWith("s:")) await page.waitForFunction(() => document.activeElement?.closest('[data-panel="session"]'));
         await page.locator('[data-tool="git"]').click();
         await panel.locator(".git-bar").waitFor();
         return {context,page,panel,sent,choose,show,tab,sheet:page.locator(".git-sheet"),notice:panel.locator(".git-notice"),

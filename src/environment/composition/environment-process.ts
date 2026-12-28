@@ -52,7 +52,7 @@ if (mode === "observe" || mode === "files") {
     const {log} = console;
     console.log = console.error;
     const {changeFolder} = await import("./folder-change.js");
-    log(JSON.stringify(await changeFolder(JSON.parse(first) as FolderChange).then(changed => ({changed}),(error: unknown) => ({problem:reason(error)}))));
+    log(JSON.stringify(await changeFolder(JSON.parse(first) as FolderChange).then(changed => ({changed}),(error: unknown) => ({problem:reason(error),...(error instanceof Error && error.name === "FolderInUseError" ? {inUse:true} : {})}))));
 } else if (mode === "shell") {
     const {endWithShell} = await import("./page-shell.js");
     await endWithShell(first,second,Number(third),fourth).finally(() => process.exit());

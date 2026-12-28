@@ -1,4 +1,5 @@
-import { existsSync } from "fs";
+import { existsSync, mkdirSync } from "fs";
+import { join } from "path";
 import { isDeepStrictEqual } from "util";
 import { createOwnerDeviceRepository } from "../../application/owner-device-repository.mjs";
 import { assertOwnerDeviceStateWritable, readOwnerDeviceStateFile } from "../../state/owner-device-state.mjs";
@@ -28,4 +29,19 @@ export function createFileOwnerDeviceRepositoryPorts(binding) {
 /** @param {{stateFile: string, mutationLockFile: string}} binding */
 export function createFileOwnerDeviceRepository(binding) {
     return createOwnerDeviceRepository(createFileOwnerDeviceRepositoryPorts(binding));
+}
+
+/** The folder of a backend below `root`, or null where there is no `root`.
+ * @param {string} root @param {string} backend @returns {string | null} */
+export function ownDeviceFolder(root, backend) {
+    if (!existsSync(root)) return null;
+    const folder = join(root, backend);
+    // The host may have records of a backend that this container has not used yet.
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    return folder;
+}
+
+/** @param {string} own @param {string} other @returns {string} */
+export function recordedDevicesFile(own, other) {
+    return existsSync(own) ? own : other;
 }
