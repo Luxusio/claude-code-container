@@ -1,6 +1,6 @@
 import type { Ask } from "../../agent/application/index.js";
 import { mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
-import { forUserOnly, meaningOf, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
+import { forUserOnly, meaningOf, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
@@ -63,11 +63,8 @@ interface Ports {
 }
 
 /** A thread that ended its turn without a word about its task is asked about after this time. */
-const quiet = 60_000;
 /** News of several threads that come close together wake the main session once. */
 const together = 3000;
-/** One message wakes a session this often. If its hook does not take the message, more turns would not help. */
-const tries = 2;
 const inbox = new Set(["input","conflict","limit"]);
 const isTalk = (runtime: string) => (talkRuntimes as readonly string[]).includes(runtime);
 /** One question to a tool that ends with its answer. */
@@ -84,7 +81,6 @@ interface Look { main?: {tool: string} & ({session: ListedSession; talk?: undefi
 
 export function createThreads(ports: Ports) {
     const {now,report} = ports, words = new Map<string,{at: number; words: Words}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
-    const woken = new Map<string,{message: string; times: number}>();
     const store = (project: string) => ports.store(project);
     /** Places that a thread was promised while its session opens. `session`: it is noted there now. */
     const promised = new Map<string,Set<{session?: string}>>(), starting = new Map<string,Promise<{thread: string}>>();
@@ -267,10 +263,7 @@ export function createThreads(ports: Ports) {
         isMain,
         /** Whether CCC may begin a turn of this idle session for the messages that wait there, the oldest first. Counts the turn. */
         wakes(project: string, session: string, waiting: {id: string; from: string}[]) {
-            const first = waiting[0];
-            if (!first) return false;
-            const before = woken.get(session), times = before?.message === first.id ? before.times : 0;
-            if (times >= tries) return false;
+            if (!waiting.length) return false;
             let state = store(project).read();
             // The user answered a question or wrote to it. That is worth a turn wherever it is.
             const byUser = waiting.some(m => m.from === operator);
@@ -280,8 +273,6 @@ export function createThreads(ports: Ports) {
                 store(project).update(s => { if (byUser) s.turns = automaticTurns; s.turns--; });
                 ports.changed(project);
             } else if (!byUser && !waiting.some(m => m.from === mainAgent)) return false;
-            woken.set(session,{message:first.id,times:times + 1});
-            for (const old of [...woken.keys()].slice(0,-500)) woken.delete(old);
             return true;
         },
         /** For the next prompt of a session. */

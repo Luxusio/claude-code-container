@@ -191,6 +191,17 @@ it("asks about the step that waits, not about the same command that ran before",
     } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
+it("says when it does not give everything that the user is asked to allow", async () => {
+    const {host,url,id,key} = await openClaude(), command = claudeHooks(url).PermissionRequest.find(waits)!.hooks[0];
+    const long = "echo a; ".repeat(1000), cases: [Record<string,unknown>,boolean][] = [[{command:"echo a"},false],[{command:long + "rm -r x"},true],[{a:long,b:long,c:"rm -r x"},true],[{["n".repeat(120)]:"x"},true]];
+    for (const [tool_input,isCut] of cases) {
+        const asked = run(command,{hook_event_name:"PermissionRequest",tool_name:"Bash",tool_input,agent_id:"helper-1"},{CCC_AGENT_URL:url,CCC_AGENT_KEY:key});
+        await vi.waitFor(() => { expect(host.asks.read(id)).toMatchObject([{tool:"Bash",agent:"helper-1"}]); },{timeout:15000,interval:20});
+        expect(host.asks.read(id)[0].cut ?? false).toBe(isCut);
+        host.asks.settle(id,() => true); await asked;
+    }
+},30000);
+
 // windows-agents.test.ts has the one for the shells of Windows.
 it.skipIf(process.platform === "win32")("learns what is left of a Claude account from the status line only, and shows the one of the user", async () => {
     const heard: [string,LimitWindow[]][] = [], {host,url} = await serve({limits:(session,windows) => void heard.push([session,windows])});

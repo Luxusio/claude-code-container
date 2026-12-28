@@ -41,12 +41,14 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
     // The conversation can have it before its CLI says so.
     const has = finder(now.entries ?? []);
     const mine = [...own], known = new Set(mine.map(o => o.id)), out: ReturnType<typeof pending> = [];
-    for (const o of mine) {
-        const said = now.said.find(s => s.id === o.id);
-        if (!said && now.entered.includes(o.id) || has(o.text,o.at)) continue;
-        out.push({...o,state:said ? said.reach : o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending"});
+    // The others were written in another window.
+    const all: Own[] = [...mine,...now.said.filter(s => !known.has(s.id)).map(({id,text,at}) => ({id,text,at,sent:true}))].sort((a,b) => a.at - b.at);
+    for (const o of all) {
+        const reach = now.said.find(s => s.id === o.id)?.reach;
+        // One that waits is not in the conversation. An equal one is another message.
+        const isThere = reach !== "waiting" && reach !== "kept" && has(o.text,o.at);
+        if (isThere || !reach && now.entered.includes(o.id)) continue;
+        out.push({...o,state:reach ?? (o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending")});
     }
-    // Written in another window.
-    for (const s of now.said) if (!known.has(s.id) && !(s.reach !== "waiting" && s.reach !== "kept" && has(s.text,s.at))) out.push({id:s.id,text:s.text,at:s.at,sent:true,state:s.reach});
-    return out.sort((a,b) => a.at - b.at);
+    return out;
 }

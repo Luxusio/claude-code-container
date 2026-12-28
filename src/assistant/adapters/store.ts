@@ -15,8 +15,8 @@ const state = z.object({
     turns:z.int(),
     /** The last entry that the user saw. */
     seen:z.string().optional(),
-    /** Sessions that got work from the main agent. `told`: what the conversation said about each last. */
-    works:z.array(place.extend({linked:z.boolean().optional(),at:z.number().optional(),told:z.string().optional()})),
+    /** Sessions that got work from the main agent. `told`: what the conversation said about each last. `moved`: when it was seen that the session was opened again. */
+    works:z.array(place.extend({linked:z.boolean().optional(),at:z.number().optional(),moved:z.number().optional(),told:z.string().optional()})),
     /** Work that came back, and whether an automation was offered for it. */
     repeats:z.array(z.object({id:z.string(),project:z.string(),offered:z.string().optional(),
         work:z.array(z.object({id:z.string(),session:z.string(),request:z.string(),text:z.string(),at:z.number()}))})).optional(),
@@ -33,8 +33,8 @@ const state = z.object({
     fresh:z.boolean().optional(),
 });
 export type AssistantState = z.infer<typeof state>;
-export const assistantState = (turns: number) => jsonStore<AssistantState>({file:"assistant/state.json",version:2,schema:state,initial:() => ({turns,works:[]}),
-    migrate:content => typeof content === "object" && content ? {...content,...turnsBefore(conversationLog(() => undefined).entries(),"stopped" in content && content.stopped === true)} : content});
+export const assistantState = (turns: number) => jsonStore<AssistantState>({file:"assistant/state.json",version:3,schema:state,initial:() => ({turns,works:[]}),
+    migrate:(content,version) => version === 1 && typeof content === "object" && content ? {...content,...turnsBefore(conversationLog(() => undefined).entries(),"stopped" in content && content.stopped === true)} : content});
 
 /** The conversation, one line for each entry. A later line with the same ID replaces the earlier one, so an answer costs one line and
  *  a crash can cut off no more than the last one. */
