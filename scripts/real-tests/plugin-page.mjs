@@ -9,6 +9,7 @@ import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { turnOn } from "./plugin-kit.cjs";
+import { trialHome } from "./trial-home.cjs";
 
 const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
 const example = fileURLToPath(new URL("../../packages/plugin-sdk/example",import.meta.url));
@@ -20,7 +21,7 @@ const ofPlugin = frame => !!frame.parentFrame() && new URL(frame.parentFrame().u
 const titleOf = frame => Promise.race([frame.evaluate(() => document.title).catch(() => ""),new Promise(done => setTimeout(done,1000,""))]);
 await sandbox(async t => {
     const one = t.folder("one"), folder = t.folder("notes");
-    execFileSync("/usr/bin/git",["-C",one,"init","-q"],{env:{HOME:t.home}});
+    execFileSync("/usr/bin/git",["-C",one,"init","-q"],{env:trialHome(t.home)});
     cpSync(example,folder,{recursive:true});
     /** Changes a file of the connected folder, like an editor does. */
     function edit(path, ...changes) {

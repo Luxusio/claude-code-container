@@ -7,6 +7,7 @@ const { execFileSync } = require("node:child_process");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 /** What each panel asks for when it reads. */
 const pages = {inbox:"inboxList",graph:"dashboardQuery",dashboard:"dashboardList",automation:"automationList",accounts:"accountList",
@@ -17,7 +18,7 @@ const contents = {git:"변경된 파일이 없습니다",files:"a.txt",messages:
 const wanted = process.argv.slice(2);
 
 sandbox(async t => {
-    const one = t.folder("one"), git = (...args) => execFileSync("/usr/bin/git",args,{cwd:one,env:{HOME:t.home,PATH:"/usr/bin:/bin"},stdio:"ignore"});
+    const one = t.folder("one"), git = (...args) => execFileSync("/usr/bin/git",args,{cwd:one,env:{...trialHome(t.home),PATH:"/usr/bin:/bin"},stdio:"ignore"});
     writeFileSync(join(one,"a.txt"),"a\n");
     git("init","-b","main");
     git("add",".");

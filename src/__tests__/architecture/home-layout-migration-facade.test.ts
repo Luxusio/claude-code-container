@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { HomeLayoutMigrationOptions } from "../../home-layout.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const interception = vi.hoisted(() => ({
     hooks: new Map<string, (args: unknown[], native: (...args: unknown[]) => unknown) => unknown>(),
@@ -107,7 +108,7 @@ describe("home layout migration actual native facade", () => {
         seed(); const lock = path(".layout-migration.lock");
         const child = spawn(process.execPath, ["--input-type=module", "-e",
             'import {openSync,closeSync,unlinkSync} from "node:fs"; const lock=process.argv[1]; closeSync(openSync(lock,"wx",0o600)); process.send("held"); process.once("message",()=>{unlinkSync(lock);process.exit(0)});', lock],
-        { stdio: ["ignore", "ignore", "pipe", "ipc"], env: { ...process.env, HOME: home, USERPROFILE: home } });
+        { stdio: ["ignore", "ignore", "pipe", "ipc"], env: { ...process.env, ...trialHome(home) } });
         try {
             const ready = await once(child, "message"); expect(ready[0]).toBe("held");
             expect(layout.migrateHomeLayout(options)).toEqual({ status: "busy" });

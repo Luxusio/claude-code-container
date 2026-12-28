@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { delay, task } from "./kit.mjs";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 await task("A8","처음 쓰는 Claude와 Codex에 말하기",async t => {
     // Like Docker Desktop that nobody has started: the command is there, and nothing answers.
@@ -76,9 +77,9 @@ await task("A8","처음 쓰는 Claude와 Codex에 말하기",async t => {
     await t.step("the server ends with Ctrl+C",() => first.stop());
 
     // Another person, whose home is empty too.
-    const home = join(t.home,"h2"), folder = join(home,"내 일"), windows = t.windows ? {USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local"),CODEX_HOME:join(home,".codex")} : {};
+    const home = join(t.home,"h2"), folder = join(home,"내 일"), windows = t.windows ? {CODEX_HOME:join(home,".codex")} : {};
     for (const path of [folder,...Object.values(windows)]) mkdirSync(path,{recursive:true});
-    const second = await t.step("from a project folder: the project is there",() => t.serve(folder,{env:{HOME:home,...windows}}));
+    const second = await t.step("from a project folder: the project is there",() => t.serve(folder,{env:{...trialHome(home),...windows}}));
     const other = await open(second.url);
     await t.step("words are not lost while Docker is off, and the page says within 10 seconds what to do",async () => {
         await field(other,"내 일").click();

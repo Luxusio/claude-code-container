@@ -4,6 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {expect, it} from "vitest";
 import {deviceLabTestHomeEnvironment} from "../helpers/device-lab-test-environment.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const compositionUrl = new URL("../../../dist/container/composition/container-exec.js", import.meta.url).href;
 const sessionUrl = new URL("../../../dist/session.js", import.meta.url).href;
@@ -189,7 +190,7 @@ setTimeout(() => {
 const result = await waiter;
 await owner;
 console.log(JSON.stringify({result, timerRan, ownerReleased, waiterEntered}));
-`], {cwd: root, env: {...process.env, HOME: root, USERPROFILE: root, CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
+`], {cwd: root, env: {...process.env, ...trialHome(root), CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
     let stdout = "", stderr = "";
     child.stdout.on("data", data => { stdout += String(data); });
     child.stderr.on("data", data => { stderr += String(data); });
@@ -331,7 +332,7 @@ console.log(JSON.stringify({
  claimExists: existsSync(claim), cleared: cleanup.getCurrentSession().lockFile === null,
  unrelated: readFileSync(unrelated, 'utf8'), commandCalls, restoreCalls, disposalCalls
 }));
-`], {cwd: root, env: {...process.env, HOME: root, USERPROFILE: root, CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
+`], {cwd: root, env: {...process.env, ...trialHome(root), CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
     let stdout = "", stderr = "";
     child.stdout.on("data", data => { stdout += String(data); });
     child.stderr.on("data", data => { stderr += String(data); });
@@ -522,7 +523,7 @@ while(Date.now()<until){if(sessionLockLiveness(guardianClaim)==='stale')break;aw
 assert.equal(sessionLockLiveness(guardianClaim),'stale','owned guardian identity did not exit');
 console.log(JSON.stringify({retained,pending,mutationIntents,markerRead,removed,stopped,claimsRetired:true,
  ...(retryScenario?{retryStarts,secondDispatches,expectedAtRetry,ownTargetAtRetry}:{})}));
-`], {cwd: root, env: {...process.env, HOME: root, USERPROFILE: root, CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
+`], {cwd: root, env: {...process.env, ...trialHome(root), CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
     let stdout = "", stderr = "";
     child.stdout.on("data", data => { stdout += String(data); }); child.stderr.on("data", data => { stderr += String(data); });
     const completed = new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });

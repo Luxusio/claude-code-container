@@ -2,6 +2,7 @@
 // A local stand-in answers them, in a temporary HOME: no login and no real API.
 //   node scripts/real-tests/skill-screen.mjs
 import { strict as assert } from "node:assert";
+import { trialHome } from "./trial-home.cjs";
 import http from "node:http"; import {spawn} from "node:child_process"; import fs from "node:fs"; import {join} from "node:path"; import os from "node:os";
 const seen=[]; const srv=http.createServer((q,r)=>{let b="";q.on("data",d=>b+=d).on("end",()=>{seen.push({url:q.url,b});
   if(q.url.includes("/v1/messages")&&!q.url.includes("count_tokens")){const ev=(t,d)=>r.write(`event: ${t}\ndata: ${JSON.stringify({type:t,...d})}\n\n`);r.writeHead(200,{"content-type":"text/event-stream"});
@@ -17,7 +18,7 @@ for(const extra of [false,true]){const root=fs.mkdtempSync(join(fs.realpathSync(
   fs.writeFileSync(join(f,"SKILL.md"),"---\nname: release-note\ndescription: Writes a release note from the changes.\n---\n\nMARKER-BODY. Write the release note.\n\nInput: $ARGUMENTS\n");
   if(extra){fs.mkdirSync(join(f,"agents"));fs.writeFileSync(join(f,"agents/ccc.json"),JSON.stringify({version:1,name:"SCREEN-MARKER",fields:[{id:"period",label:"기간",type:"choice",options:["이번 주","지난주"]}]}))}}
  fs.mkdirSync(join(home,".codex"));fs.writeFileSync(join(home,".codex/config.toml"),`model="gpt-5"\nmodel_provider="local"\n[model_providers.local]\nname="local"\nbase_url="${base}/v1"\nwire_api="responses"\nenv_key="FAKE"\n[projects."${work}"]\ntrust_level="trusted"\n`);
- const env={PATH:process.env.PATH,HOME:home,CODEX_HOME:join(home,".codex"),FAKE:"x",ANTHROPIC_API_KEY:"stand-in",ANTHROPIC_BASE_URL:base,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1",TERM:"dumb"};
+ const env={PATH:process.env.PATH,...trialHome(home),CODEX_HOME:join(home,".codex"),FAKE:"x",ANTHROPIC_API_KEY:"stand-in",ANTHROPIC_BASE_URL:base,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1",TERM:"dumb"};
  const git=await run("git",["init","-q"],work,env);
  for(const [n,c,a] of [["claude","claude",["-p","--output-format","stream-json","--verbose","/release-note 기간: 이번 주"]],["codex","codex",["exec","--skip-git-repo-check","$release-note 기간: 이번 주"]]]){
   seen.length=0;const r=await run(c,a,work,env);const all=seen.map(s=>s.b).join("\n");

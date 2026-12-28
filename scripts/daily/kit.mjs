@@ -14,6 +14,7 @@ import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-pr
 import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 const require = createRequire(import.meta.url), windows = process.platform === "win32";
 // npm unpacks this program of node-pty without the right to run it. CCC sees to that itself, for its own copy.
@@ -331,17 +332,16 @@ function clean(home) {
     // Git for Windows gives users its `cmd` folder only. The Unix programs beside it are there on machines of GitHub and in Git Bash.
     const others = env[path].split(delimiter).filter(f => !windows || !/\\Git\\(?:usr|mingw64)\\/i.test(f + "\\"));
     env[path] = [windows ? prefix : join(prefix,"bin"),join(tools,"node_modules/.bin"),dirname(process.execPath),...others].join(delimiter);
-    Object.assign(env,{...windows ? {} : {HOME:home},GIT_CONFIG_GLOBAL:join(home,".gitconfig"),LANG:"ko_KR.UTF-8",TZ:"Asia/Seoul",USER:process.env.USER ?? process.env.USERNAME ?? "day"});
+    Object.assign(env,trialHome(home),{GIT_CONFIG_GLOBAL:join(home,".gitconfig"),LANG:"ko_KR.UTF-8",TZ:"Asia/Seoul",USER:process.env.USER ?? process.env.USERNAME ?? "day"});
     if (windows) {
         // Windows has no HOME and no SHELL, only Git Bash has. The many modules of GitHub's machines would make every first PowerShell slow.
         for (const name of Object.keys(env)) if (/^(?:HOME|SHELL|MSYS.*|MINGW.*|EXEPATH|PSModulePath)$/i.test(name)) delete env[name];
         const drive = parse(home).root.slice(0,2);
         // Codex asks Windows itself for the folder of the user, which is still that of this account.
         env.CODEX_HOME = join(home,".codex");
-        Object.assign(env,{HOMEDRIVE:drive,HOMEPATH:home.slice(2),USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
+        Object.assign(env,{HOMEDRIVE:drive,HOMEPATH:home.slice(2)});
         // Codex asks Windows itself for the folder of the user, whatever USERPROFILE says.
         env.CODEX_HOME = join(home,".codex");
-        for (const folder of [env.APPDATA,env.LOCALAPPDATA]) mkdirSync(folder,{recursive:true});
     }
     if (process.platform === "darwin") env.SHELL = "/bin/zsh"; // The machines of GitHub have an older one.
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김하루\n\temail = day@example.com\n");

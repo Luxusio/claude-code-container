@@ -11,6 +11,7 @@ import {
     cleanupFakeIosMcpContext, createFakeIosMcpContext, fakeIosFixtureDiagnostics,
     joinFakeIosFixtureChild, observeFakeIosFixtureAllocation, TIMEOUT, type FakeIosMcpContext, type FakeIosLifetimeEffects,
 } from "./helpers/fake-ios-mcp-fixture.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const contexts: FakeIosMcpContext[] = [];
 const children: ChildProcess[] = [];
@@ -33,7 +34,7 @@ async function appium(value: FakeIosMcpContext, selectedPort?: number) {
     return observeFakeIosFixtureAllocation(value, async () => {
     const requested = selectedPort ?? await port();
     const child = spawn(process.execPath, [join(value.binDir, "appium"), "server", "--address", "127.0.0.1", "--port", String(requested)], {
-        env: { ...process.env, HOME: value.homeDir, FAKE_IOS_LOG: value.logPath }, stdio: "ignore",
+        env: { ...process.env, ...trialHome(value.homeDir), FAKE_IOS_LOG: value.logPath }, stdio: "ignore",
     });
     children.push(child);
     const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));

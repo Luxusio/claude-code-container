@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 // Use the normal build output, with an explicit override for isolated graphs.
 // This fixture never substitutes Source modules for genuine emitted code.
@@ -399,7 +400,7 @@ process.on('message', async message => {
         if (!mode.startsWith("recover") && mode !== "query") writeFileSync(alias, options.endpoint ?? endpointA);
         const child = spawn(process.execPath, [ownerScript, mode], {
             cwd: root,
-            env: { HOME: home, USERPROFILE: home, PATH: binA + ":" + dirname(process.execPath) + systemFolders + (options.extraPath ? ":" + options.extraPath : ""),
+            env: { ...trialHome(home), PATH: binA + ":" + dirname(process.execPath) + systemFolders + (options.extraPath ? ":" + options.extraPath : ""),
                 DOCKER_CONTEXT: "mutable", DOCKER_CONFIG: join(root, "config-a"),
                 TMPDIR: root, TMP: root, TEMP: root, CCC_DEVICE_BROKER_AUTO_START: "0",
                 ...(mode === "older-ack-failed" || mode === "guardian-race" || mode === "recover-race" || mode.startsWith("delayed-") ? {NODE_OPTIONS: "--require " + JSON.stringify(ipcFaultPreload)} : {}) },
@@ -892,7 +893,7 @@ process.on('message', async message => {
             : invalid === "oversized" ? { ...invocation, transport: { ...invocation.transport, host: "x".repeat(8193) } }
             : { ...invocation, version: "1" };
         const child = spawn(process.execPath, [join(distribution!, "session-ownership-guardian.js"), String(process.pid)], {
-            cwd: root, env: { HOME: home, USERPROFILE: home, PATH: binB, CCC_DEVICE_BROKER_AUTO_START: "0" },
+            cwd: root, env: { ...trialHome(home), PATH: binB, CCC_DEVICE_BROKER_AUTO_START: "0" },
             stdio: ["ignore", "pipe", "pipe", "ipc"],
         });
         const owner: Owner = { child, messages: [], output: "" };

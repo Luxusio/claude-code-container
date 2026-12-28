@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync } from "fs";
-import { homedir } from "os";
 import { join, resolve } from "path";
+import { cccHome } from "../../../../providers/state/ccc-home.mjs";
 import { assertDeviceLabPathWithinRoot, readDeviceLabStateFile } from "../../../device-lab-state-file.js";
 import { quarantineAndRemoveDirectory, type QuarantinedCleanupError } from "../../../device-lab-safe-cleanup.js";
 import { writeJsonFileAtomically } from "../../../device-lab-shared-state.js";
@@ -23,7 +23,7 @@ function isHyperVBackend(
 }
 
 function brokerPrivateRoot(): string {
-    return join(homedir(), ".ccc/device-broker-private");
+    return join(cccHome(), "device-broker-private");
 }
 
 function assertNoSymlinkPathComponents(file: string, label: string): void {

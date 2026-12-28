@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { trialHome } from "./trial-home.cjs";
 
 const base = process.env.CCC_TEST_IDENTITY_IMAGE;
 if (!base) { console.log('SKIP: set CCC_TEST_IDENTITY_IMAGE to an immutable CCC image ID'); process.exit(0); }
@@ -58,7 +59,7 @@ try {
             console.log(JSON.stringify({ image: first, reused: true }));
         `, moduleUrl, fixtureBase, JSON.stringify(identity)], {
             encoding: 'utf8', timeout: 1200000, maxBuffer: 32 * 1024 * 1024,
-            env: { ...process.env, HOME: home, CCC_RUNTIME: 'docker', container: '' },
+            env: { ...process.env, ...trialHome(home), CCC_RUNTIME: 'docker', container: '' },
         });
         assert.equal(child.error, undefined, child.error?.message);
         assert.equal(child.status, 0, child.stderr);

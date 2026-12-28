@@ -9,10 +9,11 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { pageStyles } from "../lib/page-styles.mjs";
+import { trialHome } from "./trial-home.cjs";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PW || "playwright-core");
 const home = realpathSync(mkdtempSync("/tmp/ccc-p-")), shots = process.argv[2];
-process.env.HOME = home;
+Object.assign(process.env,trialHome(home));
 for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CCC_AGY_ACCOUNTS"]) delete process.env[name];
 const from = path => import("../../src/" + path);
 const {standinLogins} = await from("__tests__/helpers/login-standin.ts");

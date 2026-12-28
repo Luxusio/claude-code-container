@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const part = process.env.PART;
 if (!part) {
@@ -53,7 +54,7 @@ const pids = new Set();
 /** One run of the app. `answers`: the button for each dialog that comes. */
 async function open(answers = []) {
     const pagePort = await freePort(), mainPort = await freePort(), from = Date.now();
-    execFileSync("open",["-n","-g","--env","HOME=" + home,"--env","ZDOTDIR=" + home,"--env","CCC_DESKTOP_UNSEEN=1",bundle,"--args","--user-data-dir=" + join(home,"app"),"--remote-debugging-port=" + pagePort,"--inspect=127.0.0.1:" + mainPort]);
+    execFileSync("open",["-n","-g",...Object.entries(trialHome(home)).flatMap(([name,value]) => ["--env",name + "=" + value]),"--env","ZDOTDIR=" + home,"--env","CCC_DESKTOP_UNSEEN=1",bundle,"--args","--user-data-dir=" + join(home,"app"),"--remote-debugging-port=" + pagePort,"--inspect=127.0.0.1:" + mainPort]);
     const targets = port => fetch("http://127.0.0.1:" + port + "/json/list").then(r => r.json(),() => []);
     const main = await debug((await until("main process",async () => (await targets(mainPort))[0])).webSocketDebuggerUrl);
     await main.run(`globalThis.electron = process.getBuiltinModule("module").createRequire("/")("electron"); globalThis.asked = []; globalThis.answers = ${JSON.stringify(answers)};
@@ -190,7 +191,7 @@ async function serverLife() {
 
     step("a server that the user started in a terminal is used and left alone");
     const runtime = join(bundle,"Contents/Resources/runtime");
-    const other = spawnSync("/bin/sh",["-c",`"${runtime}/bin/node" "${runtime}/ccc/dist/index.js" agent serve >/dev/null 2>&1 & echo $!`],{cwd:project,env:{HOME:home,PATH:"/usr/bin:/bin",SHELL:"/bin/sh"},encoding:"utf8"});
+    const other = spawnSync("/bin/sh",["-c",`"${runtime}/bin/node" "${runtime}/ccc/dist/index.js" agent serve >/dev/null 2>&1 & echo $!`],{cwd:project,env:{...trialHome(home),PATH:"/usr/bin:/bin",SHELL:"/bin/sh"},encoding:"utf8"});
     pids.add(Number(other.stdout));
     const typed = await until("server of the terminal",server);
     app = await open();

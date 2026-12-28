@@ -51,6 +51,7 @@ import {
 } from "fs";
 import { constants as osConstants, homedir, tmpdir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
+import { cccHome } from "../state/ccc-home.mjs";
 
 const PROVIDERS = [
     {
@@ -484,7 +485,7 @@ function macosHostKeyArgs(device) {
 /** The key file for this VM that ssh is given, or no path when ssh may not have the one its record names. */
 function macosKey(device) {
     return usableVmKey(device.ssh.keyPath, { readable: join(homedir(), ".ssh"), project: process.cwd(),
-        copy: join(homedir(), ".ccc/device-broker-private/vm-keys", `${ownerId()}-${device.id}`) });
+        copy: join(cccHome(), "device-broker-private/vm-keys", `${ownerId()}-${device.id}`) });
 }
 
 function macosKeyRefusal(device) {
@@ -513,7 +514,7 @@ function sshBaseArgs(device, portFlag = "-p") {
 
 /** ssh runs this program on the computer, so it is kept where no container looks in. */
 export function materializeMacosSshAskpass(options = {}) {
-    const askpassPath = join(homedir(), ".ccc/device-broker-private", "ssh-askpass.sh");
+    const askpassPath = join(cccHome(), "device-broker-private", "ssh-askpass.sh");
     return writeMacosExecutableArtifact(
         askpassPath,
         "#!/bin/sh\nprintf '%s\\n' \"$CCC_MACOS_SSH_PASSWORD\"\n",

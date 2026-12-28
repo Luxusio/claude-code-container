@@ -7,6 +7,7 @@ import { dirname, join, relative, resolve } from "path";
 import { tmpdir } from "os";
 import { fileURLToPath } from "url";
 import { spawnSync } from "child_process";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const native = vi.hoisted(() => ({
     sourceRoot: "", home: "", contents: new Map<string, string>(), reads: [] as string[],
@@ -451,7 +452,7 @@ describe("fixed compiled Clipboard policy fingerprint", () => {
         unlinkSync(missing);
         const result = spawnSync(process.execPath, [join(root, "clipboard-server.js"), "--serve"], {
             cwd: root, timeout: 120000, encoding: "utf8", env: {
-                ...process.env, HOME: native.home, USERPROFILE: native.home, NODE_OPTIONS: "",
+                ...process.env, ...trialHome(native.home), NODE_OPTIONS: "",
             },
         });
         expect(result.status).not.toBe(0);

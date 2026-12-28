@@ -29,6 +29,7 @@ import { readDeviceRuntimeProcessStartToken } from "@ccc/device-lab/device-lab-p
 import { close, listen } from "./helpers/host-broker-test-fixture.js";
 import { freePort } from "./helpers/fake-broker-mcp-fixture.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 async function waitForBrokerHealth(port: number, timeoutMs = 60000, exited: () => boolean = () => false) {
     const deadline = Date.now() + timeoutMs;
@@ -2246,7 +2247,7 @@ process.send('entry-waiting');
 
     it("keeps top-level ccc devices broker serve alive instead of exiting after dispatch", async () => {
         const port = await freePort();
-        const env = { ...process.env, HOME: process.env.HOME };
+        const env = { ...process.env, ...trialHome(process.env.HOME) };
         delete env.VITEST;
         const child = spawn(
             process.execPath,

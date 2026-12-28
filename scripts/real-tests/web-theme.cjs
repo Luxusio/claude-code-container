@@ -10,10 +10,11 @@ const { join } = require("node:path");
 const { sandbox, center, section } = require("./web-support.cjs");
 const { turnOn, viewIn, writeKit } = require("./plugin-kit.cjs");
 const { faint } = require("./theme-look.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 const pictures = process.argv[2];
 sandbox(async t => {
-    const root = t.folder("app"), kit = t.folder("kit"), env = {HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
+    const root = t.folder("app"), kit = t.folder("kit"), env = {...trialHome(t.home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
     const git = (...args) => execFileSync("/usr/bin/git",args,{cwd:root,env,stdio:["ignore","pipe","pipe"]});
     writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n");
     const code = "// 설명\nexport function login(name: string) {\n    const count = 3;\n    return name + \"님\" + count;\n}\n";

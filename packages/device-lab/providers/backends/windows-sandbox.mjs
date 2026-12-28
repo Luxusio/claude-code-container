@@ -13,8 +13,9 @@ import { createDesktopDeviceAccess } from "../application/desktop-device-access.
 import { randomUUID } from "crypto";
 import { spawn } from "child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "fs";
-import { homedir, hostname, uptime } from "os";
+import { hostname, uptime } from "os";
 import { basename, dirname, join } from "path";
+import { cccHome } from "../state/ccc-home.mjs";
 import { commandPath, run, runWithTimeout } from "../commands.mjs";
 import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalInputPath, validateLocalOutputPath } from "../policy/files.mjs";
@@ -77,11 +78,11 @@ export function windowsSandboxRuntimeDelta(previousIds = [], currentIds = []) {
 
 
 function windowsSingletonLockPath() {
-    return join(homedir(), ".ccc/devices/host-locks/windows-sandbox.json");
+    return join(cccHome(), "devices/host-locks/windows-sandbox.json");
 }
 
 function windowsSingletonMutationLockPath() {
-    return join(homedir(), ".ccc/devices/host-locks/windows-sandbox.mutation.lock");
+    return join(cccHome(), "devices/host-locks/windows-sandbox.mutation.lock");
 }
 
 function currentBootId() {

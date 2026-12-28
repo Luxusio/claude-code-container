@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 process.chdir(join(dirname(fileURLToPath(import.meta.url)),"../.."));
 process.env.PW ||= "/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core";
@@ -106,7 +107,7 @@ let home;
 await sandbox(async t => {
     home = t.home;
     const app = t.folder("app"), folder = t.folder("memo-plugin");
-    const git = (...args) => execFileSync("/usr/bin/git",["-C",app,"-c","user.name=T","-c","user.email=t@example.org",...args],{env:{HOME:home,GIT_CONFIG_NOSYSTEM:"1"},stdio:"pipe"});
+    const git = (...args) => execFileSync("/usr/bin/git",["-C",app,"-c","user.name=T","-c","user.email=t@example.org",...args],{env:{...trialHome(home),GIT_CONFIG_NOSYSTEM:"1"},stdio:"pipe"});
     git("init","-q","-b","main"); writeFileSync(join(app,"a.txt"),"a\n"); git("add","."); git("commit","-qm","first");
     source(folder,"1.0.0");
 

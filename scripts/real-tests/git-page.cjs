@@ -7,9 +7,10 @@ const { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writ
 const { createServer } = require("node:net");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
-    const root = t.folder("app"), env = {...process.env,HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"}, put = (name,text) => { mkdirSync(join(root,name,".."),{recursive:true}); writeFileSync(join(root,name),text); };
+    const root = t.folder("app"), env = {...process.env,...trialHome(t.home),GIT_CONFIG_NOSYSTEM:"1"}, put = (name,text) => { mkdirSync(join(root,name,".."),{recursive:true}); writeFileSync(join(root,name),text); };
     const git = (...args) => execFileSync("git",args,{cwd:root,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
     writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n");
     const lines = Array.from({length:40},(_,i) => `const value${i} = ${i};`);

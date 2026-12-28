@@ -12,6 +12,7 @@ import { localShell } from "../terminal/adapters/shell.js";
 import { Hold } from "../terminal/application/hold.js";
 import { nobody, TerminalError } from "../terminal/domain/session.js";
 import { launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const local = it.skipIf(process.platform === "win32");
 const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
@@ -118,7 +119,7 @@ local("prints only the reason of a refused agent command", () => {
     writeFileSync(join(bin,"docker"),"#!/bin/sh\nexit 1\n",{mode:0o755});
     execFileSync("git",["init","-q",folder]);
     const {stderr,status} = spawnSync(process.execPath,["--import",import.meta.resolve("tsx"),entry,"agent","spawn","claude","task"],
-        {cwd:folder,encoding:"utf8",env:{HOME:home,PATH:bin + systemFolders,DOCKER_HOST:"unix:///nonexistent"}});
+        {cwd:folder,encoding:"utf8",env:{...trialHome(home),PATH:bin + systemFolders,DOCKER_HOST:"unix:///nonexistent"}});
     expect(status).toBe(1);
     expect(stderr.trim()).toBe("[ccc] Run ccc agent serve first in the same project.");
 });

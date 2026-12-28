@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const androidModule = "@ccc/device-lab/providers/domain/android-control-transfer.mjs";
 const observationModule = "@ccc/device-lab/providers/domain/device-observation.mjs";
@@ -125,7 +126,7 @@ process.stdout.write('legacy package helpers passed');
 `);
         const child = spawnSync(process.execPath, [program], {
             cwd: root, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
-            env: { HOME: root, USERPROFILE: root, PATH: "", TMPDIR: root, TEMP: root, TMP: root },
+            env: { ...trialHome(root), PATH: "", TMPDIR: root, TEMP: root, TMP: root },
         });
         expect(child.error).toBeUndefined();
         expect(child.signal).toBeNull();
@@ -191,7 +192,7 @@ void [args, command, start, stop, remove, available, missing, helper, passwordCo
         }));
         const child = spawnSync(process.execPath, [require.resolve("typescript/bin/tsc"), "--project", join(root, "tsconfig.json"), "--pretty", "false"], {
             cwd: root, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
-            env: { HOME: root, USERPROFILE: root, PATH: "", TMPDIR: root, TEMP: root, TMP: root },
+            env: { ...trialHome(root), PATH: "", TMPDIR: root, TEMP: root, TMP: root },
         });
         expect(child.error).toBeUndefined();
         expect(child.signal).toBeNull();

@@ -5,6 +5,7 @@ import {createRequire} from "node:module";
 import {join} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 // Real Source-loaded Node processes, private native files and an inert runtime
 // executable. No Docker/Podman engine, container payload or user process runs.
@@ -185,7 +186,7 @@ if (mode === 'hold') {
     });
 
     function environment(mode: string): NodeJS.ProcessEnv {
-        return {...process.env, HOME: home, USERPROFILE: home, TMPDIR: join(root, "tmp"), TMP: join(root, "tmp"), TEMP: join(root, "tmp"),
+        return {...process.env, ...trialHome(home), TMPDIR: join(root, "tmp"), TMP: join(root, "tmp"), TEMP: join(root, "tmp"),
             CCC_BIND_WITNESS_MODE: mode, container: "", CCC_DISABLE_PROXY: "1"};
     }
 
