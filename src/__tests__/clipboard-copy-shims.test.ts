@@ -158,6 +158,14 @@ describe.skipIf(process.platform === "win32")("actual clipboard copy shell clien
         const result = await run("xclip", ["-sel", "clip", join(fixtureRoot, "missing")]);
         expect(result.code).toBe(1); expect(result.stderr).toContain("missing"); expect(captured).toEqual([]);
     });
+    it("xsel without a mode prints when nothing comes in, and copies otherwise", async () => {
+        responseStatus = 200; responseBody = Buffer.from("kept\n");
+        expect((await run("xsel", ["-b"], Buffer.alloc(0))).stdout).toEqual(responseBody);
+        expect(captured.map(request => request.method)).toEqual(["GET"]);
+        captured.length = 0;
+        expect((await run("xsel", ["-b"])).code).toBe(0);
+        expectWrite(sample);
+    });
     it("xsel clears the clipboard", async () => {
         expect((await run("xsel", ["-bc"])).code).toBe(0);
         expectWrite(Buffer.alloc(0));
@@ -216,7 +224,7 @@ describe.skipIf(process.platform === "win32")("actual clipboard copy shell clien
         expectWrite(sample);
     });
 
-    it.each([["wl-copy", []], ["xclip", ["-selection", "clipboard"]], ["xsel", ["-b"]]])(
+    it.each([["wl-copy", []], ["xclip", ["-selection", "clipboard"]], ["xsel", ["-b", "-i"]]])(
         "%s supports empty stdin as clear", async (name, args) => {
             const result = await run(name as string, args as string[], Buffer.alloc(0));
             expect(result.code, result.stderr).toBe(0);
