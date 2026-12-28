@@ -208,7 +208,7 @@ describe("private native guardian evidence store", () => {
     it("remembers what ended sessions left until it is done, and reads what is whole of a damaged list", () => {
         const { leftDuties } = createSessionClaimsStore({ directory: () => root, platform: () => process.platform });
         const one = { containerId: fullId, runtimeInvocation: fixture().begin().runtimeInvocation, projectPath: "/project" };
-        const duties = [one, { ...one, containerId: "c".repeat(64), profile: "work" }];
+        const duties = [one, { ...one, containerId: "c".repeat(64), profile: "work", failedSince: 5 }];
         expect(leftDuties.read("project")).toEqual([]);
         leftDuties.write("project", duties);
         expect(leftDuties.read("project")).toEqual(duties);

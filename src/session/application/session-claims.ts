@@ -9,6 +9,8 @@ import type { LeftDuty, SessionClaimsPorts, SessionClaimResponsibilityPorts } fr
 import type { SessionCleanupPeerVetoes, SessionCleanupSettlement } from "../ports/session-cleanup.js";
 import type { SessionOwnershipBinding, SessionOwnershipReceipt } from "../ports/session-ownership.js";
 
+/** So long later sessions try again to stop a container that an earlier one left. */
+const dutyPatience = 24 * 3600_000;
 const incomplete = (detail: string, cause?: unknown) => new CleanupResponsibilityIncomplete(detail, cause);
 
 function sameRuntime(left: NativeRuntimeInvocation, right: NativeRuntimeInvocation): boolean {
@@ -308,18 +310,21 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         settleSnapshot(qualifiedSnapshot(receipt, binding, runtimeInvocation));
     }
 
-    /** After a session has ended or did not start: does what earlier ones left, unless a session still runs. What fails stays for the next one. */
+    /** After a session has ended or did not start: does what earlier ones left, unless a session still runs. What fails stays for the
+     *  next one for a while. It is no failure of the session that ends now, and an engine that is gone may never answer again. */
     function settleLeftDutiesInHeldLifecycleLock(prefix: string): void {
         const { leftDuties } = responsibility(), duties = leftDuties.read(prefix);
         if (!duties.length || getActiveSessionsForContainer(prefix).length) return;
-        const failures: unknown[] = [];
         for (const duty of duties) {
+            let kept: LeftDuty[] = [];
             try { leftDuties.settle(duty); }
-            catch (error) { failures.push(error); continue; }
-            leftDuties.write(prefix, otherDuties(prefix, duty.containerId, duty.runtimeInvocation));
+            catch (error) {
+                const now = leftDuties.now(), failedSince = Math.min(duty.failedSince ?? now, now), givenUp = now - failedSince >= dutyPatience;
+                if (!givenUp) kept = [{ ...duty, failedSince }];
+                leftDuties.reportFailure(duty, error, givenUp);
+            }
+            leftDuties.write(prefix, [...otherDuties(prefix, duty.containerId, duty.runtimeInvocation), ...kept]);
         }
-        if (failures.length > 1) throw new AggregateError(failures, "Several containers of earlier sessions could not be stopped.");
-        if (failures.length) throw failures[0];
     }
 
     function settleLeftDuties(prefix: string): void {

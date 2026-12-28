@@ -12,10 +12,11 @@ import { captureNativeSessionFile, captureNativeSessionOwnership, nativeSessionO
     removeCapturedNativeSessionOwnership } from "./session-ownership.js";
 
 function leftDuty(value: unknown): LeftDuty {
-    const { containerId, runtimeInvocation, projectPath, profile } = value as Record<string, unknown>;
+    const { containerId, runtimeInvocation, projectPath, profile, failedSince } = value as Record<string, unknown>;
     if (typeof containerId !== "string" || !/^[a-f0-9]{64}$/.test(containerId) || typeof projectPath !== "string" || !projectPath
         || (profile !== undefined && typeof profile !== "string")) throw new Error("Invalid duty of an ended session.");
-    return { containerId, runtimeInvocation: decodeNativeSessionRuntimeInvocation(runtimeInvocation), projectPath, ...(profile === undefined ? {} : { profile }) };
+    return { containerId, runtimeInvocation: decodeNativeSessionRuntimeInvocation(runtimeInvocation), projectPath, ...(profile === undefined ? {} : { profile }),
+        ...(typeof failedSince === "number" ? { failedSince } : {}) };
 }
 
 export function createSessionClaimsStore(location: { directory(): string; platform(): string }) {
