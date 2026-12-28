@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { freemem } from "node:os";
@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { featureDirectory } from "../../../feature-directory.js";
 import { ServerError } from "../../../server/adapters/errors.js";
 import { Unfit } from "../../ports/index.js";
-import { adbOf, type Adb } from "./adb.js";
+import { adbOf, ownPort, ownServer, type Adb } from "./adb.js";
 import type { Sdk } from "./sdk.js";
 
 const name = "ccc-clean", firstBootMs = 8 * 60_000, bootMs = 3 * 60_000;
@@ -33,9 +33,11 @@ const isFree = (port: number) => new Promise<boolean>(done => {
     server.listen(port,"127.0.0.1",() => { server.close(() => { done(true); }); });
 });
 const taken = new Set<number>();
+/** Every adb server looks for emulators up to 5585. Above that only ours knows them. The emulator takes up to 5682. */
+const ports = Array.from({length:40},(_,i) => 5600 + i * 2);
 /** The emulator takes this port and the next one, and is called after it. */
 async function freePort() {
-    for (let port = 5584; port >= 5556; port -= 2) if (!taken.has(port)) {
+    for (const port of ports) if (!taken.has(port)) {
         taken.add(port);
         if (await isFree(port) && await isFree(port + 1)) return port;
         taken.delete(port);
@@ -46,10 +48,11 @@ export interface Emulator { adb: Adb; serial: string; close(): Promise<void> }
 
 async function run(sdk: Sdk, args: string[], limit: number, gone: () => void): Promise<Emulator> {
     if (freemem() < needed) throw new Unfit("The computer has too little free memory for an Android now. Ask the user to close something, or try again later.");
+    await ownServer.start(sdk.adb);
     const port = await freePort(), serial = "emulator-" + port, adb = adbOf(sdk.adb,serial);
     let said = "", over = false;
     const child: ChildProcess = spawn(sdk.emulator,["-avd",name,"-port",String(port),"-no-window","-no-audio","-no-boot-anim","-no-metrics","-gpu","swiftshader","-memory","2048",...slowly,...args],
-        {env:{...process.env,ANDROID_AVD_HOME:home(),ANDROID_SDK_ROOT:sdk.root,ANDROID_HOME:sdk.root},stdio:["ignore","pipe","pipe"],windowsHide:true});
+        {env:{...process.env,ANDROID_ADB_SERVER_PORT:String(ownPort),ANDROID_AVD_HOME:home(),ANDROID_SDK_ROOT:sdk.root,ANDROID_HOME:sdk.root},stdio:["ignore","pipe","pipe"],windowsHide:true});
     for (const stream of [child.stdout!,child.stderr!]) stream.on("data",(data: Buffer) => { said = (said + data.toString()).slice(-4000); });
     const ended = new Promise<void>(done => { child.once("error",error => { said += error.message; done(); }); child.once("exit",() => { done(); }); }).then(() => { over = true; taken.delete(port); });
     const close = async () => {
@@ -108,10 +111,12 @@ export const emulator = {
     },
     /** Those that a server left behind which ended suddenly. They are known by their folder. */
     async sweep(sdk: Sdk) {
-        const list = await new Promise<string>(done => { execFile(sdk.adb,["devices"],{timeout:10_000,windowsHide:true},(_error,out) => { done(out); }); });
-        await Promise.all([...list.matchAll(/^(emulator-\d+)\t/gm)].map(async ([,serial]) => {
-            const adb = adbOf(sdk.adb,serial), path = await adb(["emu","avd","path"],5000).catch(() => "");
-            if (resolve(path.split("\n")[0].trim()) === resolve(folder())) await adb(["emu","kill"],5000).catch(() => undefined);
+        await Promise.all(ports.map(async port => {
+            if (taken.has(port) || await isFree(port)) return;
+            const adb = adbOf(sdk.adb,"emulator-" + port), path = await adb(["emu","avd","path"],5000).catch(() => "");
+            if (!taken.has(port) && resolve(path.split("\n")[0].trim()) === resolve(folder())) await adb(["emu","kill"],5000).catch(() => undefined);
         }));
     },
+    /** What is left after the last one. */
+    stop:(sdk: Sdk) => ownServer.stop(sdk.adb),
 };

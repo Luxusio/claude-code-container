@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { once } from "node:events";
 import { connect, type Socket } from "node:net";
@@ -31,11 +30,10 @@ async function open(port: number, until: number): Promise<Socket> {
     }
 }
 /** Writes into the field that has the focus, over what is there. adb itself types only plain letters. */
-export async function type(program_: string, serial: string, adb: Adb, text: string) {
+export async function type(adb: Adb, text: string) {
     if (!(await adb(["shell","ls",there]).catch(() => "")).trim()) await adb(["push",program,there],60_000);
     const id = randomInt(0x7fffffff).toString(16).padStart(8,"0");
-    const server = spawn(program_,["-s",serial,"shell","CLASSPATH=" + there,"app_process","/","com.genymobile.scrcpy.Server",release,"scid=" + id,"tunnel_forward=true","video=false","audio=false","control=true","cleanup=false","send_device_meta=false","clipboard_autosync=false"],
-        {stdio:"ignore",windowsHide:true});
+    const server = adb.keep(["shell","CLASSPATH=" + there,"app_process","/","com.genymobile.scrcpy.Server",release,"scid=" + id,"tunnel_forward=true","video=false","audio=false","control=true","cleanup=false","send_device_meta=false","clipboard_autosync=false"]);
     const failed = new Promise<never>((_done,no) => { server.once("error",no); server.once("exit",() => { no(new Unfit("Android does not take the text.")); }); });
     failed.catch(() => undefined);
     let port: string | undefined, socket: Socket | undefined;

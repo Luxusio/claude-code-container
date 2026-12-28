@@ -131,7 +131,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
                 if (own?.source === "ccc" && own.state === "running") services.delegation?.registry(project)?.tell(session,browser === "android" ? "CCC was restarted, so your Android is gone. Start a new one with device_borrow if you still need it." : "CCC was restarted, so you do not have the user's browser any more. Ask for it again if you still need it.",randomUUID());
             } catch (error) { report(error); }
         },
-        async stop() { leave(); await Promise.all([loans.stop(),clean.stop()]); },
+        async stop() { leave(); await Promise.all([loans.stop(),clean.stop().then(() => phones.stop())]); },
     };
 };
 export const createBorrowFeature: FeatureFactory = borrowFeature();

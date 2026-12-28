@@ -9,7 +9,7 @@ const keys: Record<string,number> = {enter:66,escape:111,back:4,home:3,tab:61,de
 const cut = (text: string) => text.length > mostSaid ? "(the beginning is cut)\n" + text.slice(-mostSaid) : text;
 
 /** Leads one Android with adb. */
-export function leadAndroid(program: string, serial: string, adb: Adb, close: () => Promise<void>): Device {
+export function leadAndroid(adb: Adb, close: () => Promise<void>): Device {
     let places = new Map<string,Place>(), app: string | undefined, since = "";
     const now = async () => (await adb(["shell","date","+%m-%d\\ %H:%M:%S.000"])).trim();
     const shell = (command: string, limit?: number) => adb(["shell",command],limit);
@@ -39,7 +39,7 @@ export function leadAndroid(program: string, serial: string, adb: Adb, close: ()
             case "type": {
                 const [x,y] = middle(ref!);
                 await shell("input tap " + x + " " + y);
-                await type(program,serial,adb,text);
+                await type(adb,text);
                 return;
             }
             case "key": {

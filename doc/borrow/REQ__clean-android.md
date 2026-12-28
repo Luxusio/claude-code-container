@@ -8,6 +8,7 @@ An agent borrows an Android that is as after its first start, does with it what 
 - The emulator of Android Studio is used, with the newest Android that is installed. CCC installs nothing. What is missing is told to the agent and on the settings page, with the way to get it.
 - The first start is saved once per version of the emulator and of Android. Each later one begins from there in seconds, and several run at once. None of them writes anything down.
 - It ends when the agent gives it back, its session ends, the user turns it off, the server ends, or nobody used it for 30 minutes. What a server left that ended suddenly is turned off at the next start. It is known by its folder, so an emulator of the user is never touched.
+- The emulators have an adb server of their own, on port 15037. It finds no phone, no emulator of the user and no device in the network, and their own adb does not find ours.
 - With less than 4 GB of free memory none is started.
 - An app comes from an `.apk` in the project. CCC installs a copy, so a link in the project leads nowhere else.
 - Text goes through the clipboard of the device with the server of scrcpy, because adb types only plain letters.
