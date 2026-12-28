@@ -4,8 +4,10 @@ import type { LiveLink, LivePorts } from "../ports/live.js";
 /** A page that asks for nothing during this time is gone. Then its screen is let go, with every key and button that it held. */
 const patience = 15_000;
 const startTime = 30_000;
+/** A screen waits until its pictures are shown. More than this lies there only when what sends it does not wait. */
+const most = {items:1000,letters:128 * 1024 * 1024};
 type Loose = {event: {type: string} & Record<string,unknown>} | {picture: Record<string,unknown> & {data: string}; frame: number};
-interface View { name: string; link: LiveLink; items: (Loose & {number: number})[]; last: number; ended: boolean; wake: Set<() => void>; rest?: () => void }
+interface View { name: string; link: LiveLink; items: (Loose & {number: number})[]; last: number; /** Of the pictures that wait. */ letters: number; ended: boolean; wake: Set<() => void>; rest?: () => void }
 
 /** The screens that people look at now. They live in this server only: a page that lost one opens it again. */
 export function createLiveViews<Place extends object>(ports: LivePorts<Place>) {
@@ -15,7 +17,9 @@ export function createLiveViews<Place extends object>(ports: LivePorts<Place>) {
         if (view.ended) return;
         if ("event" in item && item.event.type === "ended") view.ended = true;
         view.items.push({...item,number:++view.last});
+        if ("picture" in item) view.letters += item.picture.data.length;
         for (const wake of [...view.wake]) wake();
+        if (!view.ended && (view.items.length > most.items || view.letters > most.letters)) close(view,"lost");
     }
     function close(view: View, reason: string) {
         add(view,{event:{type:"ended",reason}});
@@ -46,7 +50,7 @@ export function createLiveViews<Place extends object>(ports: LivePorts<Place>) {
             if (!place || !listed || typeof listed === "string" || !screensOf(listed,session).some(s => s.id === screen)) throw ports.refuse("not-found","This screen does not exist any more.");
             const name = ports.name(place,screen), id = ports.id();
             for (const other of views.values()) if (other.name === name && !other.ended) close(other,"taken");
-            const view: View = {name,link:{send() {},close() {}},items:[],last:0,ended:false,wake:new Set()};
+            const view: View = {name,link:{send() {},close() {}},items:[],last:0,letters:0,ended:false,wake:new Set()};
             view.link = ports.connect(place,screen,{
                 event:event => add(view,{event}),
                 picture:(frame,picture,data) => add(view,{picture:{...picture,data:data.toString("base64")},frame}),
@@ -63,7 +67,9 @@ export function createLiveViews<Place extends object>(ports: LivePorts<Place>) {
             const view = find(id);
             while (view.items.length && view.items[0].number <= after) {
                 const item = view.items.shift()!;
-                if ("frame" in item) view.link.send({type:"shown",frame:item.frame});
+                if (!("frame" in item)) continue;
+                view.letters -= item.picture.data.length;
+                view.link.send({type:"shown",frame:item.frame});
             }
             if (!view.items.length && !view.ended) {
                 view.rest?.();
