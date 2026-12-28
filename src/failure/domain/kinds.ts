@@ -33,7 +33,7 @@ export const codes = {
     outside:["abort-failed","account-changed","account-limit","account-login",
         "activation-failed","activation-timeout","archive-refused","branch-failed",
         "cancel-ignored","commit-failed","crashed","disk",
-        "engine-missing","engine-unavailable","engine-unsupported","environment-unknown",
+        "engine-missing","engine-unavailable","engine-unsupported","engine-forbidden","engine-context-missing","engine-remote","engine-colima","environment-unknown",
             "events-dropped","plugin-error","failed","fetch-failed","flood","folder-not-attached","folder-not-shown","git-failed",
             "git-missing",
         "git-refused","git-slow","hang","host-unknown","attachment-undelivered","image-undelivered","job-failed","limited","links-not-saved","login","login-required","messages-unreadable","not-readable",

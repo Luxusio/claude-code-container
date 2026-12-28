@@ -275,11 +275,11 @@ function executableOnPath(runtime: RuntimeName, env: NodeJS.ProcessEnv, cwd: str
     return captureFailed();
 }
 
-function metadata(executable: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, explain?: (said: string) => string | undefined): unknown {
+function metadata(executable: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, lostContext?: (said: string) => string | undefined): unknown {
     const result = spawnSync(executable, args, { env: { ...env }, cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
         timeout: 5000, killSignal: "SIGKILL", maxBuffer: METADATA_LIMIT, shell: false, windowsHide: true });
-    const reason = result.status !== 0 ? explain?.(String(result.stderr ?? "")) : undefined;
-    if (reason) throw new ContainerEngineUnavailableError(reason);
+    const reason = result.status !== 0 ? lostContext?.(String(result.stderr ?? "")) : undefined;
+    if (reason) throw new ContainerEngineUnavailableError(reason, true);
     if (result.status !== 0 || result.error || typeof result.stdout !== "string" || Buffer.byteLength(result.stdout, "utf8") > METADATA_LIMIT) return captureFailed();
     try { return JSON.parse(result.stdout); } catch { return captureFailed(); }
 }

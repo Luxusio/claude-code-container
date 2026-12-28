@@ -10,6 +10,8 @@ import "../../web/repositories/panel.js";
 import "../../web/accounts/words.js";
 import { explainCode } from "../../web/environments/words.js";
 // They register the texts of their area.
+import { containerOf } from "../../web/sessions/place.js";
+import { refusal } from "../automation/domain/refusal.js";
 import "../../web/plugins/words.js";
 import "../../web/sessions/resume.js";
 
@@ -26,6 +28,14 @@ it("takes the kind from the server, and never calls an answer without one an err
         text:expect.stringContaining("Docker가 꺼져")});
     expect(explain(failure("something-new",{kind:"input"}))).toMatchObject({kind:"input",text:expect.stringMatching(/\(something-new\)$/)});
     expect(explain(failure("invalid"))?.kind).toBe("state");
+});
+
+it.each([["engine-forbidden",/권한이 없습니다.*usermod.*docker-users/],["engine-context-missing",/docker context use default/],
+    ["engine-remote",/다른 컴퓨터.*DOCKER_HOST/],["engine-colima",/colima start/]])("says why Docker cannot be reached and what to do, everywhere: %s",(code,text) => {
+    for (const shown of [explain(failure(code,{kind:"outside"})),explainCode(code)])
+        expect(shown).toMatchObject({title:"Docker를 사용할 수 없습니다",text:expect.stringMatching(text),next:{panel:"environments"}});
+    expect(containerOf({ready:false,reason:"unavailable",code}).text).toMatch(text);
+    expect(refusal(code)).toMatchObject({means:"user",about:"container",text:expect.stringMatching(text)});
 });
 
 it("names the next step, and the time when a limit ends", () => {

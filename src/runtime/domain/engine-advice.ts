@@ -12,8 +12,16 @@ export interface EngineConnection {
     readonly chosenBy: string | undefined;
 }
 
+/** The causes that have a remedy of their own on every surface. */
+export type EngineCause = "forbidden" | "remote" | "colima";
+const remoteHost = (address: string) => /^(?:tcp|ssh|https?):\/\//i.test(address) && URL.canParse(address) ? new URL(address).host : "";
+export function engineCause(said: string, {runtime, address, machine}: Pick<EngineConnection, "runtime" | "address" | "machine">): EngineCause | undefined {
+    if (runtime === "docker" && /permission denied while trying to connect|pipe\/[^\n]*access is denied/i.test(said)) return "forbidden";
+    if (!machine && remoteHost(address ?? "")) return "remote";
+    return runtime === "docker" && /\/\.colima\//.test(address ?? "") ? "colima" : undefined;
+}
+
 const starts: Array<[RegExp, string]> = [
-    [/\/\.colima\//, "Docker is set to use Colima. Start it with: colima start."],
     [/\/\.rd\//, "Docker is set to use Rancher Desktop. Open it and wait until it is ready."],
     [/\/\.orbstack\//, "Docker is set to use OrbStack. Open it and wait until it is ready."],
     [/\/\.docker\/(?:desktop|run)\//, "Open Docker Desktop and wait until it says that the engine is running."],
@@ -22,22 +30,20 @@ const starts: Array<[RegExp, string]> = [
 
 /** Why the engine cannot be reached and what to do, where more is known than that it does not run. */
 export function engineAdvice(said: string, engine: EngineConnection): string | undefined {
-    const {runtime, platform} = engine, address = engine.address ?? "", name = runtime === "docker" ? "Docker" : "Podman";
-    if (runtime === "docker" && /permission denied while trying to connect|pipe\/[^\n]*access is denied/i.test(said)) {
+    const {runtime, platform} = engine, address = engine.address ?? "", name = runtime === "docker" ? "Docker" : "Podman", cause = engineCause(said, engine);
+    if (cause === "forbidden") {
         return "Your user may not use Docker. " + (platform === "win32"
             ? "Add it to the group docker-users in Computer Management, then sign out of Windows and in again."
             : "On Linux, sudo usermod -aG docker \"$USER\" allows it from the next time you sign in. Whoever may use Docker can do on this computer what root can.");
     }
     if (engine.machine) return "Start the machine of Podman with: podman machine start.";
-    if (/^(?:tcp|ssh|https?):\/\//i.test(address)) {
-        let host: string;
-        try { host = new URL(address).host; } catch { return undefined; }
-        if (!host) return undefined;
+    if (cause === "remote") {
         const back = engine.chosenBy ? `Remove ${engine.chosenBy} from your environment`
             : runtime === "docker" ? "Run: docker context use default" : "Choose another one with: podman system connection default <name>";
-        return `${name} is set to use the computer ${host}${engine.chosenBy ? ` (${engine.chosenBy})` : ""}, which does not answer. `
+        return `${name} is set to use the computer ${remoteHost(address)}${engine.chosenBy ? ` (${engine.chosenBy})` : ""}, which does not answer. `
             + `Check that it is on, that you can reach it and that ${name} runs there. ${back} to use another ${name}.`;
     }
+    if (cause === "colima") return "Docker is set to use Colima. Start it with: colima start.";
     if (runtime !== "docker") return undefined;
     const start = starts.find(([place]) => place.test(address))?.[1];
     if (start) return start;

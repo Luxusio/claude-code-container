@@ -199,6 +199,9 @@ it("lets an agent on this computer repair Docker, and only that", async () => {
     container({state:"unavailable",reason:"engine-unavailable",claims:[]});
     await repair();
     expect((start.mock.lastCall![0].prompt as {text: string}).text).toContain("응답하지 않습니다");
+    container({state:"unavailable",reason:"engine-forbidden",claims:[]});
+    await repair();
+    expect((start.mock.lastCall![0].prompt as {text: string}).text).toContain("권한이 없습니다");
 });
 
 it("starts one preparation per request, blocks a second one and follows it across servers", async () => {

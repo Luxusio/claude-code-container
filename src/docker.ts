@@ -889,7 +889,8 @@ export function prepareCodexConfigForContainer(containerName: string, profile?: 
     }).prepare(containerName, profile);
 }
 
-function askEngine(): { runs: boolean; said: string } {
+/** `said`: the words of an engine that does not run, for `containerEngineCause`. */
+export function askEngine(): { runs: boolean; said: string } {
     const result = runtimeSpawnSync(["info"], {
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],

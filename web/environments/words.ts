@@ -1,3 +1,4 @@
+import { forCauses } from "../../src/environment/domain/engine-causes.js";
 import { kindOf } from "../../src/failure/domain/index.js";
 import { RequestError } from "../app/contract";
 import { explain, register } from "../app/errors";
@@ -7,6 +8,7 @@ export { phases } from "./parts/container";
 export const problems: Record<string,string> = register("environment",{
     "engine-missing":"Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 확인하세요.",
     "engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 확인하세요.",
+    ...forCauses(({text,way}) => text + " " + way),
     "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. Docker가 없으면 먼저 설치하고, CCC_RUNTIME=docker로 CCC 서버를 다시 시작하세요.",
     "replace-needed":"기존 컨테이너가 현재 CCC 설정과 맞지 않아 시작하지 않았습니다. 그대로 두었습니다. 계속하려면 교체하세요.",
     "container-unverified":"이 프로젝트의 컨테이너인지 확인하지 못해 그대로 두었습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.",

@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 import { validateNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
+import { engineCauseCodes } from "../../environment/domain/engine-causes.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { ServerError } from "./errors.js";
@@ -12,7 +13,7 @@ export type Answer = {id: number} & ({value: unknown} | {refused: {code: string;
 
 /** So long a thread is believed about which container engine this computer uses. */
 const trusted = 15000;
-const engineMayDiffer: ReadonlySet<string> = new Set(["engine-missing","engine-unavailable","engine-unsupported","environment-not-ready"]);
+const engineMayDiffer: ReadonlySet<string> = new Set(["engine-missing","engine-unavailable","engine-unsupported",...engineCauseCodes,"environment-not-ready"]);
 const native = () => new Worker(fileURLToPath(new URL("../composition/container-thread.js",import.meta.url)),{env:SHARE_ENV});
 
 /** Asks Docker without holding up the server, which also carries the input and output of every terminal meanwhile. */
