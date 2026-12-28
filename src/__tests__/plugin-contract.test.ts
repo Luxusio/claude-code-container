@@ -60,3 +60,9 @@ it.each(readdirSync(published))("still runs %s", async name => {
         finally { await running.stop(); }
     }
 });
+it("a server that does not start says the last cause, and how it can be started again", async () => {
+    const server = pluginServer({type:"stdio",command:"ccc-no-such-program",args:[],env:{},cwd:data} as never,{root:data,data},{report:() => undefined});
+    for (let i = 0; i < 3; i++) await expect(server.connect()).rejects.toMatchObject({code:"activation-failed"});
+    await expect(server.connect()).rejects.toMatchObject({code:"crashed",message:expect.stringMatching(/마지막 원인: .*ccc-no-such-program.*껐다가 켜면/)});
+    await server.stop();
+});

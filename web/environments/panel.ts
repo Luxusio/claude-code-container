@@ -1,6 +1,8 @@
 import "./panel.css";
 import { profilePicker, setProfiles } from "../accounts/parts/profile";
 import { questions } from "../accounts/parts/question";
+import type { Answers } from "../app/answers";
+import type { Project } from "../app/store";
 import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope, type ServerEvent } from "../app/contract";
 import { explain } from "../app/errors";
@@ -12,16 +14,11 @@ import { repairable, repairLabel, repairs } from "./repair";
 import { explainCode } from "./words";
 
 /** What the user chose. Without `profile` nobody picked one. */
-interface Choice { environment: string; profile?: string }
-interface List {
-    environments: {id: string; title: string; source: string; prepares: boolean}[]; profiles: string[];
-    standard: Choice; project: Choice | null; effective: Required<Choice>;
-}
+type List = Answers["environmentList"];
 interface Operation extends ContainerWork { id: string; state: "running" | "done" | "failed" | "unconfirmed"; code?: string; message?: string }
 interface State extends Review { operation: Operation | null; mise: string | null; /** What a new container gets. */ newSocket: boolean; /** The server was started with it, for all folders. */ socketAlways: boolean; /** Folders of the computer that the user opened for it. */ folders?: {path: string; readonly?: true}[] }
 /** A container whose folder is no longer connected or gone. */
 interface Left extends Review { name: string; path: string; profile: string; operation: Operation | null }
-interface Project { id: string; name: string; loose?: true; checkouts: {id: string; path: string; state: string}[] }
 
 const places: Record<string,string> = {docker:"Docker 컨테이너",local:"이 컴퓨터"};
 
@@ -318,9 +315,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         events:["environment.chosen","project.changed"],about:own,
         async read(wanted,signal) {
             // The folder of a session without a project is listed only if the user came from there.
-            const projects = (await app.request<{projects: Project[]}>("projectList",{},signal)).projects.filter(p => !p.loose || p.id === wanted);
+            const projects = (await app.request("projectList",{},signal)).projects.filter(p => !p.loose || p.id === wanted);
             const chosen = projects.find(p => p.id === wanted) ?? projects[0];
-            return {projects,project:chosen?.id,list:await app.request<List>("environmentList",chosen ? {project:chosen.id} : {},signal)};
+            return {projects,project:chosen?.id,list:await app.request("environmentList",chosen ? {project:chosen.id} : {},signal)};
         },
         draw(now) {
             if (now) {

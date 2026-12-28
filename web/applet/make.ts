@@ -54,7 +54,7 @@ export async function addFromSkill(app: App, skill: Skill, project: string) {
 export async function makeApplet(app: App, first = ""): Promise<void> {
     let projects: {id: string; name: string; loose?: true}[];
     // A folder that CCC made for one conversation goes with it, so an app could not stay there.
-    try { projects = (await app.request<{projects: typeof projects}>("projectList")).projects.filter(p => !p.loose); } catch (error) { return app.failed(error); }
+    try { projects = (await app.request("projectList")).projects.filter(p => !p.loose); } catch (error) { return app.failed(error); }
     if (!projects.length) return app.say("먼저 왼쪽에서 프로젝트를 만드세요. 앱은 프로젝트 안에서 일합니다.");
     const begin = createStep<{session: string}>();
     const chosen = await dialog<{skill: Skill; project: string}>("앱 만들기",close => {

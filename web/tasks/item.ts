@@ -33,9 +33,9 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
 
     /** The list of everything leaves out projects that were put away. Their tasks are still there. */
     async function rowOf(id: string, signal: AbortSignal) {
-        const listed = async (of: {project?: string}) => (await app.request<{tasks: TaskRow[]}>("taskList",of,signal)).tasks.find(t => t.id === id), row = await listed({});
+        const listed = async (of: {project?: string}) => (await app.request("taskList",of,signal)).tasks.find(t => t.id === id), row = await listed({});
         if (row) return row;
-        const {projects} = await app.request<{projects: {id: string; archived?: unknown}[]}>("projectList",{archived:true},signal);
+        const {projects} = await app.request("projectList",{archived:true},signal);
         return (await Promise.all(projects.filter(p => p.archived).map(p => listed({project:p.id})))).find(Boolean);
     }
     const found = reading.reader<string,Known>({of:() => id,place:problem,events:["task.changed","session.*","agent.*","inbox.changed","git.*","board.changed"],every:30000,
@@ -44,7 +44,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
             if (!row) return {};
             const {project,session:at} = row, own = {project,...(at ? {session:at} : {})};
             const [{task},{projects},origin,sessions] = await Promise.all([app.request<{task?: Opened}>("taskRead",{project,id},signal),
-                app.request<{projects: {id: string; name: string; loose?: true}[]}>("projectList",{archived:true},signal),
+                app.request("projectList",{archived:true},signal),
                 at ? app.request<Origin>("boardOf",own,signal) : {},at ? app.request<{sessions: Listed[]}>("sessionList",{project},signal) : {sessions:[]}]);
             const session = sessions.sessions.find(s => s.id === at), checkout = session?.refs.cwdRef, home = projects.find(p => p.id === project);
             // Without Git, or without the folder, there is nothing to list.

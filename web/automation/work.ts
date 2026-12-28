@@ -27,7 +27,7 @@ export interface Work {
     /** The sentence it was made from, until it is left. */
     said?: string;
     /** The sentence did not say when it starts. */
-    unclear?: true;
+    unclear?: "all" | "part";
     /** What the server was asked to create, while nobody knows whether it did. It answers the same request again with the rule of the first one. */
     asked?: Asked;
     /** What was sent last to be saved, for when its answer is lost. */
@@ -41,7 +41,7 @@ export interface Work {
 export interface Snapshot { value: Pick<Work,"name" | "project" | "draft">; text: string }
 /** The first attempt to create a rule, with the rules that the list had before it. The new one is none of `others`. */
 export interface Asked extends Snapshot { others: string[] }
-export interface Opened { rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[]; said?: string; unclear?: true }
+export interface Opened { rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[]; said?: string; unclear?: "all" | "part" }
 
 export const blank = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
 export const content = (w: Work) => JSON.stringify([w.name,w.project,w.draft]);

@@ -55,6 +55,17 @@ export const parts = {
         await save();
         assert.deepEqual((await t.calls("appletSave")).map(c => c.params.revision),[1,2]);
     },
+    async "what somebody else changed in an app is not taken for an earlier attempt to save"(t) {
+        await begin(t);
+        await t.on("appletSave",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await t.page.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        const save = async () => { await t.page.getByRole("button",{name:"저장",exact:true}).click(); await t.settle(); };
+        await save();
+        await t.on("appletList",{answer:{applets:[{...applet,name:"다른 이름",revision:2}]}});
+        await save();
+        assert.deepEqual((await t.calls("appletSave")).map(c => c.params.revision),[1,1]);
+    },
     async "an answer that did not reach the main agent can be sent again, and its note keeps the button"(t) {
         await begin(t);
         const entries = [{id:"q",at:1,kind:"question",text:"어느 쪽으로 할까요?",choices:["왼쪽","오른쪽"],answer:"왼쪽",reach:"unsure"},{id:"n",at:2,kind:"system",what:"failed"},{id:"m",at:3,kind:"answer",text:"그 사이의 말"}];

@@ -96,14 +96,15 @@ export const parts = {
         await begin(t,{scope:{create:true}});
         await t.on("automationSetup",{failure:{code:"unconfirmed",kind:"unsure"}});
         const press = async () => { await t.page.getByRole("button",{name:"만들기",exact:true}).click(); await t.settle(); }, field = t.page.getByRole("textbox",{name:"무엇을 자동으로 할까요?"});
-        await field.fill("가게 일을 매일 정리해 줘");
+        await field.fill("가게 프로젝트의 일을 매일 정리해 줘");
         await press();
         await t.page.getByRole("button",{name:"문장 고치기"}).click();
         await press();
         await t.page.getByRole("button",{name:"문장 고치기"}).click();
-        await field.fill("가게 일을 매주 정리해 줘");
+        await field.fill("가게 프로젝트의 일을 매주 정리해 줘");
         await press();
         const [first,again,other] = (await t.calls("automationSetup")).map(c => c.params.requestId);
+        assert.ok(first);
         assert.equal(first,again);
         assert.notEqual(again,other);
     },

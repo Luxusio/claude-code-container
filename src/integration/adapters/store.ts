@@ -44,7 +44,7 @@ const record = z.object({id:z.string(),connection:z.uuid(),service:z.string().op
     reason:z.enum(["mapping","copy","trust","limit","account","environment","service","unconfirmed"]).optional(),text:z.string().optional(),until:z.number().optional(),repair:z.enum(["login","setup"]).optional(),
     // An earlier CCC knew more reasons.
     account:z.enum(blockedReasons).optional().catch(undefined),
-    copy:z.int().positive().optional(),choice:z.enum(["keep","new"]).optional(),existing:z.array(z.string()).optional(),bases:z.object({base:z.string(),choices:z.array(z.string())}).optional(),onlyNew:z.boolean().optional(),
+    copy:z.int().positive().optional(),choice:z.enum(["keep","new"]).optional(),existing:z.array(z.string()).optional(),bases:z.object({base:z.string(),choices:z.array(z.string()),repository:z.string().optional()}).optional(),onlyNew:z.boolean().optional(),
     prepareId:z.uuid().optional(),startId:z.uuid().optional(),session:z.uuid().optional(),withdrawn:z.boolean().optional(),
     plan:z.object({solution:z.string(),project:z.uuid(),runtime,profile,environment,
         repositories:z.array(z.object({repository:z.string(),mode:z.enum(["shared","fork"]),base:z.string().optional()}))}).optional(),

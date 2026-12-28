@@ -36,8 +36,8 @@ function world() {
 it("waits for a base that is ambiguous or missing, offers the exact names, and starts after the mapping changed", async () => {
     const w = world();
     w.issue(1);
-    w.prepare.mockRejectedValueOnce(refused("base-ambiguous",{base:"develop",candidates:[{ref:"refs/heads/develop"},{ref:"refs/remotes/origin/develop"}]}));
-    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"mapping",text:expect.stringMatching(/develop.*고르세요/),bases:{base:"develop",choices:["refs/heads/develop","origin/develop"]}});
+    w.prepare.mockRejectedValueOnce(refused("base-ambiguous",{base:"develop",repository:w.mapping.solutions[0].repositories[0].repository,candidates:[{ref:"refs/heads/develop"},{ref:"refs/remotes/origin/develop"}]}));
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"mapping",text:expect.stringMatching(/develop.*고르세요/),bases:{base:"develop",choices:["refs/heads/develop","origin/develop"],repository:w.mapping.solutions[0].repositories[0].repository}});
     w.mapping.solutions[0].repositories[0].bases[0].branch = "origin/develop";
     await w.starter.pump(true);
     await w.settled();

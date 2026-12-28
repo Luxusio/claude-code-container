@@ -7,7 +7,10 @@ import { startSession } from "./start";
 /** Installs the command of a tool, after the user has seen what runs. It runs in a session, so the user watches it and can stop it. */
 export async function askInstall(app: App, tool: string) {
     if (!Object.hasOwn(installs,tool)) return;
-    const {name} = installs[tool], command = commandOf(tool), {store} = page(), view = store.view();
+    const {store} = page();
+    let platform: string | undefined;
+    try { ({platform} = store.options().platform ? store.options() : await store.loadOptions()); } catch (error) { return app.failed(error); }
+    const {name} = installs[tool], command = commandOf(tool,platform), view = store.view();
     const wanted = await dialog<true>(name + " 설치",close => {
         const start = button("설치 시작",() => close(true),{kind:"main"});
         start.autofocus = true;

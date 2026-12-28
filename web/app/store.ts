@@ -45,7 +45,7 @@ export interface Session {
     agent?: {phase: string; job?: boolean; queued: number; lost: number};
 }
 export type View = {page: string} | {project: string; session?: string};
-export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number }
+export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number; /** Of the computer where CCC runs. The page may be open on another one. */ platform?: string }
 
 /** The home that the user looks at on this device, kept so that the first drawing is right. `web/home/homes.ts` decides it.
  *  `elsewhere`: projects that belong to other homes only. */
@@ -116,7 +116,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     /** Whether its sessions are read with every poll. */
     const polled = (id: string) => projects.some(p => p.id === id && (!p.archived || "project" in view && view.project === id));
     const load = () => once("",async () => {
-        projects = (await connection.request<{projects: Project[]}>("projectList",{archived:true})).projects;
+        projects = (await connection.request("projectList",{archived:true})).projects;
         for (const id of sessions.keys()) if (!projects.some(p => p.id === id)) sessions.delete(id);
         // Nobody reads these again, so nothing would take the failure back.
         for (const [id,came] of reads) if (id && came === "failed" && !polled(id)) reads.delete(id);
@@ -141,7 +141,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     return {
         on(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         load, loadSessions,
-        async loadOptions() { options = await connection.request<Options>("pageOptions"); poll(); return options; },
+        async loadOptions() { options = await connection.request("pageOptions"); poll(); return options; },
         options: () => options,
         home: () => home,
         setHome(next: Home) {

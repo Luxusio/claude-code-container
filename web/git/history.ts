@@ -8,6 +8,8 @@ import { Points } from "./points";
 import { Recovery } from "./recovery";
 import { short } from "./words";
 
+/** The server looks for no more. */
+const found = 100;
 type Mode = "graph" | "recovery" | "points";
 interface Found { sha: string; subject: string; author: string; at: number }
 
@@ -22,6 +24,8 @@ export class History {
     private reading: Choice | undefined;
     /** The history has to be read once more after that. */
     private due = false;
+    /** The graph leaves out the oldest commits. */
+    private capped = false;
     private readonly waiting = loading("커밋 기록을 읽는 중");
     readonly graph: GraphView;
     readonly points: Points;
@@ -42,7 +46,7 @@ export class History {
             choices:git.choices,
             replaced:() => void this.reload(),
             reading:() => this.reading?.() ?? false,
-            absent:() => git.message.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요."),
+            absent:() => git.message.say(this.capped ? "이 커밋은 그래프에 표시하는 최근 커밋 30만 개에 없습니다. 더 오래된 커밋이거나, 어느 브랜치에도 없는 커밋입니다." : "이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요."),
             select:(sha,other,keys) => git.detail.choose(sha,other,keys),
             menu:(row,at) => this.commitMenu(row,at),
             labels:(refs,most) => drawLabels(git,refs,most),
@@ -108,6 +112,7 @@ export class History {
             if (!current()) return;
             this.reading = undefined;
             drawn = true;
+            if (page) this.capped = page.capped;
             if (page) setTip(this.search,page.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "");
             this.wait();
         },{again:() => this.reload(),repeat});
@@ -130,8 +135,10 @@ export class History {
             if (!current()) return;
             if (commits.length === 1) return void this.locate(commits[0].sha);
             if (!commits.length) return git.message.say(`"${words}"에 맞는 커밋이 없습니다.`);
-            git.menu(this.search,commits.slice(0,20).map(({sha,subject,author}) =>
-                ({label:`${short(sha)}  ${subject.slice(0,70)}  · ${author}`,run:() => void this.locate(sha)})));
+            const most = 20, more = commits.length - most;
+            git.menu(this.search,[...commits.slice(0,most).map(({sha,subject,author}) =>
+                ({label:`${short(sha)}  ${subject.slice(0,70)}  · ${author}`,run:() => void this.locate(sha)})),
+            ...(more > 0 ? [{label:commits.length < found ? `${more}개 더 있음` : `${more}개 이상 더 있음`,blocked:"검색어를 더 자세히 적으면 나머지를 찾을 수 있습니다.",run() { /* only says it */ }}] : [])]);
         },{choice:git.detail.leave()});
     }
     /** Shows a commit that was chosen elsewhere: its details, and its line as soon as the history was read. */

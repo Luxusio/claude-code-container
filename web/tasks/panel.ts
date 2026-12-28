@@ -18,7 +18,7 @@ function mountList(root: HTMLElement, app: App): Panel {
     root.replaceChildren(h("div",{class:"tasks"},h("header",{},h("h2",{},"작업"),add),problem,list));
     const found = reading.reader({of:() => "all",place:problem,events:["task.changed","session.*","agent.*","message.changed","inbox.changed","project.*"],every:30000,
         async read(_all,signal) {
-            const [{tasks},{projects}] = await Promise.all([app.request<{tasks: TaskRow[]}>("taskList",{},signal),app.request<{projects: Named[]}>("projectList",{},signal)]);
+            const [{tasks},{projects}] = await Promise.all([app.request("taskList",{},signal),app.request("projectList",{},signal)]);
             return {tasks,projects:projects.map(({id,name}) => ({id,name}))};
         },
         draw});

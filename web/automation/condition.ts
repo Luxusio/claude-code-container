@@ -4,7 +4,7 @@ import { button, choice, dialog, field, h, iconButton, input, notice, select, ty
 import { newId } from "../ui/element";
 import { flat, type Wording } from "./blocks";
 import { comparisons, type Schema, type Source } from "./model";
-import { offered, written } from "./values";
+import { basis, basisOf, offered, written } from "./values";
 
 /** Either an agent decides about a sentence of the user, or values are compared. */
 export type Condition = {phrase: string; when?: undefined} | {when: Test[]; phrase?: undefined};
@@ -60,13 +60,13 @@ export function askCondition(title: string, {judge,now,from,words,advanced}: Con
                 if (kindOf(schema) === "boolean") Object.assign(test,{is:"equals",to:next === "true"});
                 else {
                     test.is = next as Comparison["is"];
-                    if (next === "exists" || next === "missing") delete test.to; else test.to ??= "";
+                    if (next === "exists" || next === "missing") delete test.to; else test.to = Array.isArray(test.to) ? basisOf(test.is,basis(test.to)) : test.to ?? "";
                 }
                 draw();
             }});
-            const none = yes || test.is === "exists" || test.is === "missing", numeric = kindOf(schema) === "number" || kindOf(schema) === "integer";
-            const to = !none && (schema?.enum ? select(schema.enum.map(v => ({value:String(v),label:String(v)})),{label:"기준",value:written(test.to),onchange(v) { test.to = v; }})
-                : input({label:"기준",value:words.shown(written(test.to)),...(numeric ? {type:"number"} : {}),oninput(v) { test.to = numeric && v !== "" ? Number(v) : words.stored(v); }}));
+            const several = test.is === "one-of", none = yes || test.is === "exists" || test.is === "missing", numeric = !several && (kindOf(schema) === "number" || kindOf(schema) === "integer");
+            const to = !none && (schema?.enum && !several ? select(schema.enum.map(v => ({value:String(v),label:String(v)})),{label:"기준",value:written(test.to),onchange(v) { test.to = v; }})
+                : input({label:"기준",value:words.shown(basis(test.to)),...(numeric ? {type:"number"} : {}),oninput(v) { test.to = numeric && v !== "" ? Number(v) : basisOf(test.is,words.stored(v)); }}));
             return h("div",{class:"auto-test"},what,to,way,tests.length > 1 && iconButton("close",`조건 ${i + 1} 삭제`,() => { tests.splice(i,1); draw(); }));
         }
         function draw() {

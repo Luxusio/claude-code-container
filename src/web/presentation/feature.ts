@@ -17,7 +17,7 @@ export const createPageFeature = (now = Date.now): FeatureFactory => ({sessions,
             await Promise.race([look,new Promise(done => { setTimeout(done,2000).unref(); })]);
             const {defaultTool,inbox} = portableSettings();
             return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),
-                defaultTool,missing:localTools.missing(),refreshSeconds:inbox.refreshSeconds};
+                defaultTool,missing:localTools.missing(),refreshSeconds:inbox.refreshSeconds,platform:process.platform};
         }),
         pageSettings:reading(z.strictObject({}),() => ({...portableSettings(),...settingsProblem()})),
         pageSettingsPreview:reading(z.strictObject({candidate:z.unknown()}),({candidate}) => {

@@ -46,7 +46,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const found = reading.reader({of:() => homes.key(),place:problem,events:["automation.run","automation.rules","project.*"],every:60000,
         async read(_all,signal) {
             const [{rules},{projects}] = await Promise.all([app.request<{rules: RuleSummary[]}>("automationList",{},signal),
-                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+                app.request("projectList",{archived:true},signal)]);
             return {rules:activeRules(rules).filter(r => homes.shows(r.project)),names:projects.map(p => [p.id,p.name] as const)};
         },
         draw(now) {

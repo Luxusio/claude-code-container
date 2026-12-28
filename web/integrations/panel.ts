@@ -19,7 +19,7 @@ export interface Attempt {
 }
 /** What only looks. It ends with the panel, so nothing that changes something belongs here. */
 type Reading = "integrationState" | "integrationIssues" | "integrationMergeRequests" | "integrationConnectionTest" | "integrationPreview"
-    | "integrationRepositories" | "projectList";
+    | "integrationRepositories";
 export interface Host {
     request<T>(action: Reading, params?: object): Promise<T>;
     change: App["change"];
@@ -84,7 +84,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         reading = (async () => {
             while (stale && alive()) {
                 stale = false;
-                const [next,list] = await Promise.all([host.request<State>("integrationState"),host.request<{projects: Project[]}>("projectList")]);
+                const [next,list] = await Promise.all([host.request<State>("integrationState"),app.request("projectList",{},ending.signal)]);
                 if (!alive()) return;
                 const first = !state;
                 state = next;

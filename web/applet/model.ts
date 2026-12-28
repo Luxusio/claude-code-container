@@ -1,4 +1,5 @@
 import type { Applet as Saved, AppletDraft, AppletIcon, AppletInput } from "../../src/applet/domain/index.js";
+import { canonical, type Json } from "../../src/automation/domain/json.js";
 import type { DashboardDocument, WidgetEntry } from "../../src/dashboard/domain/index.js";
 import { mayBeDone } from "../app/change";
 import type { App, Send } from "../app/contract";
@@ -33,18 +34,19 @@ export function appletKind({name,icon,inputs}: Pick<Applet,"name" | "icon" | "in
     // Without anything to give, a small one has room for its button.
     return {title:name,icon,tint:looks[icon].tint,size:"medium",sizes:inputs.length ? ["medium","large"] : ["small","medium","large"]};
 }
-/** Saves one app, however often the user has to press for it. An attempt whose answer was lost may have changed it already, so then its
- *  revision is read again. More than that one step is the change of somebody else, and stays refused. */
+/** The server keeps texts without the spaces around them. */
+const content = ({name,icon,action,project,runtime,work,inputs}: AppletDraft) => canonical(JSON.parse(JSON.stringify({name,icon,action,project,runtime,work,inputs}),(_key,value: unknown) => typeof value === "string" ? value.trim() : value) as Json);
+/** Saves one app, however often the user has to press for it. An attempt whose answer was lost may have changed it already. If the server
+ *  has exactly what was sent, it goes on from there. Anything else is the change of somebody else, and stays refused. */
 export function createSave({id,revision}: Pick<Applet,"id" | "revision">) {
-    let isOpen = false;
+    let sent: AppletDraft | undefined;
     return async (send: Send, draft: AppletDraft) => {
-        if (isOpen) {
+        if (sent) {
             const now = (await send<{applets: Applet[]}>("appletList")).applets.find(a => a.id === id);
-            if (now?.revision === revision + 1) ({revision} = now);
+            if (now && content(now) === content(sent)) ({revision} = now);
         }
-        isOpen = true;
         try { ({revision} = await send<Applet>("appletSave",{id,revision,draft})); }
-        catch (error) { isOpen = mayBeDone(error); throw error; }
-        isOpen = false;
+        catch (error) { sent = mayBeDone(error) ? draft : undefined; throw error; }
+        sent = undefined;
     };
 }

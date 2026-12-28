@@ -1,6 +1,6 @@
 import "./panel.css";
 import type { App, Panel, Send } from "../app/contract";
-import { keepPut, setText } from "../app/dom";
+import { arrange, setText } from "../app/dom";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
 import { runtimes } from "../app/labels";
@@ -59,7 +59,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         events:["assistant.changed","task.changed","session.*","agent.*","inbox.changed","project.*","automation.rules"],
         async read(_all,signal) {
             const [now,{projects}] = await Promise.all([app.request<Conversation>("assistantRead",{},signal),
-                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+                app.request("projectList",{archived:true},signal)]);
             came ??= {...(now.seen === undefined ? {} : {seen:now.seen}),text:missedText(now.missed)};
             // Which of them the user saw last changes nothing that is drawn.
             const {seen:_seen,missed:_missed,...shown} = now;
@@ -223,8 +223,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             }
         }
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
-        for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
-        for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
+        arrange(log,wanted);
         if (found) log.scrollTop = 0;
         else if (stick) log.scrollTop = log.scrollHeight;
         else if (grew) log.scrollTop = log.scrollHeight - below;

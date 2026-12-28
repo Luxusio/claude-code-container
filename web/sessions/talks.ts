@@ -1,3 +1,4 @@
+import type { Answers } from "../app/answers";
 import type { App } from "../app/contract";
 import { folderName, icon } from "../app/dom";
 import { homeOfFolder, keyOf, placeIn, type Placed as KnownFolder } from "../app/family";
@@ -15,7 +16,7 @@ import { bare } from "../ui/atoms/bare";
 
 /** `project`: it is connected. `loose`: it stands for no project of the user, for example a folder that an app made for one conversation. */
 export interface TalkFolder extends KnownFolder { checkout?: string; loose?: true; talks: FoundTalk[] }
-interface Answer { folders: TalkFolder[]; unplaced: number; incomplete: boolean }
+type Answer = Answers["conversationFolders"];
 /** A project with all rows below it. */
 export interface Block { path: string; rows: HTMLElement[] }
 interface Placed { folder: TalkFolder; talk: FoundTalk }
@@ -79,7 +80,7 @@ export function keepOrder() {
  *  CCC connects the folder only when the user goes on in it, because a session needs that. `changed`: there is something else to draw. */
 export function createTalks(app: App, changed: () => void) {
     const open = new Set<string>();
-    let answer: Answer | undefined, failed = false, late = false, busy = false, reading = false, again = false, projects = "";
+    let answer: Answer | undefined, failed = false, late = false, reading = false, again = false, projects = "";
     setTimeout(() => { late = true; if (!answer && !failed) changed(); },patience);
 
     async function read() {
@@ -89,7 +90,7 @@ export function createTalks(app: App, changed: () => void) {
         reading = true;
         again = false;
         try {
-            answer = await app.request<Answer>("conversationFolders");
+            answer = await app.request("conversationFolders");
             failed = false;
         } catch { failed = true; } // the heading says so, and it is read again
         finally { reading = false; }
@@ -97,14 +98,17 @@ export function createTalks(app: App, changed: () => void) {
         if (again) void read();
     }
     onArchive(() => void read());
-    /** One thing at a time, and then the list as it is now. */
-    async function doing(work: () => Promise<unknown>) {
-        if (busy) return;
-        busy = true;
+    // After the server was away, what was read before or failed then says nothing.
+    app.onEvents([],(_events,gap) => { if (gap) void read(); });
+    const busy = new Set<string>();
+    /** Each thing once at a time, and then the list as it is now. Something is opened only after what was pressed before. */
+    async function doing(work: () => Promise<unknown>, what = "open") {
+        if (busy.has(what)) return;
+        busy.add(what);
         try { await work(); } catch (error) { app.failed(error); }
-        finally { busy = false; void read(); }
+        finally { busy.delete(what); void read(); }
     }
-    const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk));
+    const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk),talk.id);
     const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => openTalk(app,folder,talk));
     function talkRow({folder,talk}: Placed, alone = false) {
         const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
