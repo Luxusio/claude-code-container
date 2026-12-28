@@ -53,6 +53,9 @@
   "packages/device-lab/providers/state/shared-mutation-lock.mjs": {
     "fs": 1
   },
+  "packages/device-lab/providers/state/this-machine.mjs": {
+    "fs": 1
+  },
   "packages/device-lab/providers/state/windows-system-powershell.mjs": {
     "fs": 1
   },
@@ -101,9 +104,6 @@
   "packages/device-lab/src/device-lab/broker/hyper-v/vm-create-preflight.ts": {
     "fs": 1
   },
-  "packages/device-lab/src/host-control/hyper-v/powershell-assets.ts": {
-    "fs": 1
-  },
   "packages/device-lab/src/program-search.ts": {
     "fs": 1
   },
@@ -125,6 +125,9 @@
   "src/clipboard-startup-lock.ts": {
     "fs": 1
   },
+  "src/codex-clipboard-image.ts": {
+    "fs": 1
+  },
   "src/codex-state-ownership.ts": {
     "fs": 1
   },
@@ -144,6 +147,9 @@
     "fs": 1
   },
   "src/doctor.ts": {
+    "fs": 1
+  },
+  "src/folder-access.ts": {
     "fs": 1
   },
   "src/git/presentation/feature.ts": {
