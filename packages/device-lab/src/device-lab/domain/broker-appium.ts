@@ -118,6 +118,11 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
     return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+/** Appium has no question for a session, so its time limits are asked. Any answer but this one comes from a session that is there. */
+export function appiumSessionEnded(status: number | null, body: unknown): boolean {
+    return status === 404 && (typeof body === "string" ? body : JSON.stringify(body ?? null)).includes("invalid session id");
+}
+
 export function jsonBodySize(value: unknown) {
     try {
         const text = JSON.stringify(value);
@@ -134,6 +139,11 @@ export function safeText(value: unknown, maxLength = 512): value is string {
 /** Text that is typed: line breaks and tabs are keys, other control characters are not. */
 export function safeTypedText(value: unknown, maxLength: number): value is string {
     return typeof value === "string" && safeText(value.replace(/[\n\r\t]/g, " "), maxLength);
+}
+
+/** Backspace, Escape or Delete, pressed alone. */
+function safePressedKey(value: unknown) {
+    return value === "\b" || value === "\x1b" || value === "\x7f";
 }
 
 export function safeAbsolutePath(value: unknown) {
@@ -186,7 +196,10 @@ export function validateAndroidShellRequest(command: unknown, args: unknown): Ap
     if (command === "pm" && Array.isArray(args) && args.length === 2 && args[0] === "clear" && safeAppId(args[1])) {
         return { ok: true };
     }
-    return { ok: false, reason: "forbidden", error: "disallowed-appium-mobile-shell-command", allowed: ["settings put system accelerometer_rotation", "settings put system user_rotation", "settings put global airplane_mode_on", "svc wifi|data enable|disable", "am broadcast airplane mode", "am start -n <component>", "pm clear <package>"] };
+    if (command === "input" && Array.isArray(args) && args.length === 2 && args[0] === "keyevent" && typeof args[1] === "string" && /^[A-Za-z0-9_]{1,64}$/.test(args[1])) {
+        return { ok: true };
+    }
+    return { ok: false, reason: "forbidden", error: "disallowed-appium-mobile-shell-command", allowed: ["input keyevent <key>", "settings put system accelerometer_rotation", "settings put system user_rotation", "settings put global airplane_mode_on", "svc wifi|data enable|disable", "am broadcast airplane mode", "am start -n <component>", "pm clear <package>"] };
 }
 
 export function validateAppiumExecuteSyncBody(backend: string, body: unknown): AppiumRequestBodyValidation {
@@ -227,7 +240,7 @@ export function validateAppiumRequestBody(backend: string, method: DeviceBrokerA
     if (path === "/actions") return isPlainRecord(body) && Array.isArray(body.actions) && body.actions.length > 0 && body.actions.length <= 8
         ? { ok: true }
         : { ok: false, reason: "invalid", error: "invalid-appium-actions-body" };
-    if (path === "/keys") return isPlainRecord(body) && safeTypedText(body.text, 4096) && Array.isArray(body.value) && body.value.every((entry) => typeof entry === "string")
+    if (path === "/keys") return isPlainRecord(body) && (safeTypedText(body.text, 4096) || safePressedKey(body.text)) && Array.isArray(body.value) && body.value.every((entry) => typeof entry === "string")
         ? { ok: true }
         : { ok: false, reason: "invalid", error: "invalid-appium-keys-body" };
     if (path === "/back") return isPlainRecord(body) && Object.keys(body).length === 0

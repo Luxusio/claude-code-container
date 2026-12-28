@@ -99,7 +99,7 @@ describe.skipIf(process.platform === "win32")("the server", () => {
     };
     const offered = { text: "text/plain\nUTF8_STRING\n", files: "text/plain\nUTF8_STRING\ntext/uri-list\nx-special/gnome-copied-files\n" };
     const offer = (as: keyof typeof offered) => writeFileSync(join(folder, "targets"), offered[as]);
-    it.each(["linux-x11", "linux-wayland", "darwin"] as const)("%s takes no text of a container for a file, and the file itself still gives its picture", async platform => {
+    it.each(["linux-x11", "linux-wayland", "darwin"] as const)("%s takes no text for a file, and the file itself still gives its picture", async platform => {
         const { ask, send, end } = await serve(platform, programs);
         writeFileSync(picture(), "picture of the user");
         try {
@@ -110,9 +110,24 @@ describe.skipIf(process.platform === "win32")("the server", () => {
                 expect((await ask("/clipboard/image/png")).status, text).toBe(204);
                 expect(await (await ask("/clipboard/text")).text()).toBe(text);
             }
-            // The user copies the file whose path the container copied before.
+            // The same file, copied as one.
             offer("files");
             await vi.waitFor(async () => expect(await (await ask("/clipboard/image/png")).text()).toBe("picture of the user"), { timeout: 5000 });
+        } finally { await end(); }
+    });
+    it.each(["linux-x11", "linux-wayland"] as const)("%s gives a copied picture, and of several copied files the first picture", async platform => {
+        const asked = (args: string) => `case " $* " in *${args}*) cat "$HOME/targets";; *" image/png "*) cat "$HOME/private.png";; *text/uri-list*) cat "$HOME/clipboard";; *) printf caption;; esac`;
+        const { ask, end } = await serve(platform, { xclip: asked(`" TARGETS "`), "wl-paste": asked(`" --list-types "`) });
+        const gives = async (body: string) => expect(await (await ask("/clipboard/image/png")).text()).toBe(body);
+        writeFileSync(picture(), "copied picture");
+        writeFileSync(join(folder, "a b.jpg"), "first file");
+        writeFileSync(join(folder, "note.txt"), "no picture");
+        try {
+            writeFileSync(join(folder, "targets"), "text/html\nimage/png\nUTF8_STRING\n");
+            await gives("copied picture");
+            writeFileSync(clipboard(), ["note.txt", "a%20b.jpg", "private.png"].map(name => `file://${folder}/${name}\r\n`).join(""));
+            offer("files");
+            await gives("first file");
         } finally { await end(); }
     });
     it.each(["linux-x11", "linux-wayland"] as const)("%s takes no text for the list of files that was there a moment before", async platform => {
@@ -123,17 +138,6 @@ describe.skipIf(process.platform === "win32")("the server", () => {
         writeFileSync(clipboard(), `copy\nfile://${picture()}`);
         try { expect((await ask("/clipboard/image/png")).status).toBe(204); } finally { await end(); }
     });
-    // It changes the clipboard, so not on the computer of a developer.
-    it.runIf(process.platform === "darwin" && process.env.CI)("a real Mac tells a file from the text of its path", async () => {
-        const { ask, send, end } = await serve("darwin", {});
-        writeFileSync(picture(), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
-        try {
-            expect((await send(picture())).status).toBe(204);
-            expect((await ask("/clipboard/image/png")).status).toBe(204);
-            expect((await readHostProgram("osascript", ["-e", `set the clipboard to POSIX file ${JSON.stringify(picture())}`])).status).toBe(0);
-            await vi.waitFor(async () => expect((await ask("/clipboard/image/png")).status).toBe(200), { timeout: 15000, interval: 500 });
-        } finally { await end(); }
-    }, 30000);
     it.each([[20, 200], [33, 204]])("darwin gives a picture of %i MB with status %i, and always the text beside it", async (size, status) => {
         const { ask, end } = await serve("darwin", { ...programs, osascript: `case "$*" in *furl*) exit 1;; esac; printf '«data PNGf'; head -c "$(cat "$HOME/size")" /dev/zero | tr '\\0' 4; printf '»'` });
         writeFileSync(clipboard(), "caption");

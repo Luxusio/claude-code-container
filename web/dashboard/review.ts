@@ -2,6 +2,7 @@ import { duplicate, maximumFile, panelsOf, parseCode, type Change, type Dashboar
 import type { App, Panel } from "../app/contract";
 import { explain } from "../app/errors";
 import { page } from "../app/page";
+import { changesOf, type Given, type Settings } from "../app/setting";
 import { button, details, dot, form, h, notice, section, select, toggle, type Child, type Tone, askFile } from "../ui";
 import { refuse } from "./failure";
 import { createGrid } from "./grid";
@@ -24,13 +25,10 @@ function download(name: string, content: unknown) {
     setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 
-interface General { defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number} }
 interface Incoming {
     kind: Kind; doc: LayoutDocument | DashboardDocument; id: string; exists: boolean; revision: number; changes: Change[]; problems: Problem[];
 }
-interface Review { general: {current: General; incoming: Partial<General>}; documents: Incoming[] }
-const labels: [string, (g: Partial<General>) => unknown][] = [["기본 도구",g => g.defaultTool],["확인한 알림도 표시",g => g.inbox?.showRead],
-    ["프로젝트·세션 목록 갱신 주기(초)",g => g.inbox?.refreshSeconds],["잔여량 경고 기준(%)",g => g.usage?.warningPercent]];
+interface Review { general: {current: Settings; incoming: Given}; documents: Incoming[] }
 
 /** What a document that does not exist here would bring, in words. */
 function contents({kind,doc}: Incoming, catalog: Catalog): string[] {
@@ -77,7 +75,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
     let review: Review;
     try { review = await app.request<Review>("settingsReview",{file:read.doc}); }
     catch (error) { app.failed(error); return false; }
-    const {current,incoming} = review.general, general = labels.filter(([,get]) => get(incoming) !== undefined && get(incoming) !== get(current));
+    const {current,incoming} = review.general, general = changesOf(current,incoming);
     let useGeneral = general.length > 0;
     const items = review.documents.map(d => {
         const same = d.exists && !d.changes.length, blocked = d.problems.some(p => p.level === "error"), name = d.doc.title ?? d.id;
@@ -108,7 +106,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
         failed(error) { const failure = explain(error); return failure && notice(failure); },body:[
             h("p",{class:"ui-quiet"},"적용하기 전에는 아무것도 저장하거나 실행하지 않습니다. 파일에 있는 플러그인이나 자동화를 설치하거나 켜지 않습니다."),
             general.length > 0 && section("일반 설정",[
-                h("ul",{class:"dash-list"},...general.map(([label,get]) => h("li",{},label + ": " + String(get(current)) + " → " + String(get(incoming)))))],
+                h("ul",{class:"dash-list"},...general.map(({label,from,to}) => h("li",{},label + ": " + from + " → " + to)))],
             {actions:[toggle("가져오기",{checked:true,onchange(on) { useGeneral = on; }})]}),
             ...items.map(shown),!general.length && !items.length && h("p",{},"저장된 설정과 다른 내용이 없습니다.")]});
     if (applied) app.say("설정을 적용했습니다.");

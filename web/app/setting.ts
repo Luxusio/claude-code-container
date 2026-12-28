@@ -30,6 +30,14 @@ export const fields = {
 /** Lowest and highest number that the server accepts. */
 export const ranges = {seconds:[3,300],warning:[0,100]} as const;
 export type Name = keyof typeof fields;
+/** What a settings file holds: everything, some parts, or some values of a part. */
+export type Given = {[K in "defaultTool" | "inbox" | "usage" | "sessions"]?: Partial<Settings[K]>};
+/** What saving these values would change, for every setting that the user can see. */
+export function changesOf(current: Settings, given: Given): {label: string; from: string; to: string}[] {
+    const {defaultTool = current.defaultTool,inbox,usage,sessions} = given;
+    const next = {...current,defaultTool,inbox:{...current.inbox,...inbox},usage:{...current.usage,...usage},sessions:{nameFromPrompt:true,...current.sessions,...sessions}};
+    return Object.values<Field>(fields).filter(f => f.get(next) !== f.get(current)).map(f => ({label:f.label,from:f.say(f.get(current)),to:f.say(f.get(next))}));
+}
 
 /** Changes one setting and leaves the others as they are now, also if another window or a file changed them meanwhile. */
 export async function changeSetting(app: Pick<App,"change">, name: Name, value: Value) {

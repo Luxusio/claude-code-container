@@ -104,16 +104,24 @@ export function createAndroidEmulatorLifecycle(ports) {
      * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorStopBudget} budget
      * @returns {Promise<{kind:"confirmed"}|{kind:"conflict"}|{kind:"unconfirmed",reason:import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorStopFailureReason}>} */
     async function confirmStopped(deviceId, lifecycle, discovery, device, budget) {
+        /** @type {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorStopFailureReason} */
+        let last = "deadline-exhausted";
         while (budget.remaining() > 0) {
             if (!currentAndroidLifecycleDevice(deviceId, lifecycle)) return { kind: "conflict" };
             const observation = observeStop(discovery, device, budget);
             if (!currentAndroidLifecycleDevice(deviceId, lifecycle)) return { kind: "conflict" };
-            if (observation.kind === "unavailable") return { kind: "unconfirmed", reason: observation.reason };
             if (budget.remaining() <= 0) return { kind: "unconfirmed", reason: "deadline-exhausted" };
-            if (!observation.serialPresent && !observation.processActive) return { kind: "confirmed" };
+            // On its way out, an emulator is listed as offline for a moment and does not say its name.
+            if (observation.kind === "unavailable") {
+                if (observation.reason !== "target-unavailable" && observation.reason !== "identity-unavailable") return { kind: "unconfirmed", reason: observation.reason };
+                last = observation.reason;
+            } else {
+                if (!observation.serialPresent && !observation.processActive) return { kind: "confirmed" };
+                last = "deadline-exhausted";
+            }
             await budget.pause();
         }
-        return { kind: "unconfirmed", reason: "deadline-exhausted" };
+        return { kind: "unconfirmed", reason: last };
     }
 
     /** An emulator that was asked to end saves its state first. Killing it before that loses what the apps

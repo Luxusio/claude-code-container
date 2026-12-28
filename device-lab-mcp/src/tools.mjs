@@ -132,7 +132,7 @@ export const TOOLS = selected.map((operation) => {
     if (tool.name === "type") tool.description = "Type text into the focused device. Windows VM console typing supports ASCII only.";
     if (tool.name === "key") {
         schema.properties.key.minLength = 1;
-        schema.properties.key.description = "Desktop key or combination (Enter, Ctrl+C); Android ADB key name (KEYCODE_HOME); iOS Appium key value.";
+        schema.properties.key.description = "Desktop key or combination (Enter, Ctrl+C); Android ADB key name (KEYCODE_HOME); iOS: one character, Enter, Tab, Space, Backspace, Delete, ForwardDelete or Escape.";
         schema.properties.keyCode = mobileKey.properties.keyCode;
         schema.required = ["deviceId"];
         delete schema.anyOf;

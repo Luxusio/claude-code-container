@@ -8,8 +8,8 @@ import { createPreservedContentMerge, mergeWorktreeBackup, removeUnfinishedCopie
 import { checkOutBranch, committedContent } from "./git-queries.js";
 import { changeMove, forget, inodeOf, isMoved, type Creation, type Move } from "./moves.js";
 import { deleteRest } from "./quarantine.js";
-import { warnDisplacedWorktreeRegistration } from "./repository-notices.js";
-import { emptied } from "./stale-registration.js";
+import { noticeKeptSubmodules, warnDisplacedWorktreeRegistration } from "./repository-notices.js";
+import { emptied, holdsSubmodules } from "./stale-registration.js";
 import { terminalSafeLiteral } from "./terminal-text.js";
 
 // Finishes or undoes what a killed command of CCC left. What is on the disk decides, not how far that command says it was.
@@ -135,6 +135,9 @@ async function settleRegistration(move: Noted<Move>, checkout: string, commons: 
             mkdirSync(dirname(move.original),{recursive:true});
             return restore(move,report);
         }
+    } else if (holdsSubmodules(move.path)) {
+        noticeKeptSubmodules(checkout,move.path);
+        return forget(move);
     } else if (!move.foreign) {
         changeMove(move,{state:"deleting"});
         return deleteMoved(move,report);

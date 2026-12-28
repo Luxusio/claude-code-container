@@ -3,7 +3,7 @@
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [picture folder]
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
+const { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 
@@ -43,6 +43,21 @@ sandbox(async t => {
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
     for (const name of ["inner","gpg","fsmonitor"]) assert(!existsSync(mark(name)),name + " ran");
     console.log("PASS the page names every command and connection, also of a submodule, without a login, and none ran before");
+
+    // What is left when the server was killed during a rebase, Git went on alone, and the user worked there meanwhile.
+    const kept = join(t.home,".ccc/server/git-changes/ccc-git-kept-1"), lost = git("commit-tree","-m","lost","HEAD^{tree}");
+    mkdirSync(join(kept,"state"),{recursive:true}); put(join(kept,"state/HEAD"),lost + "\n");
+    put(join(kept,"state.json"),JSON.stringify({directory:join(root,".git"),before:{},real:{},commands:{}}));
+    await page.getByText("그때 만든 커밋: " + lost.slice(0,8)).waitFor(); await shot("kept");
+    await page.getByRole("button",{name:"브랜치로 남기기…"}).click();
+    await sheet.locator("input").first().fill("found"); await sheet.getByRole("button",{name:"만들기",exact:true}).click(); await sheet.waitFor({state:"detached"});
+    assert.equal(git("rev-parse","found"),lost);
+    if (git("branch","--show-current") !== "main") git("switch","-q","main");
+    await page.getByRole("button",{name:"알림 지우기"}).click();
+    await page.getByText("그때 만든 커밋").waitFor({state:"hidden"});
+    assert(!existsSync(kept));
+    git("branch","-q","-D","found");
+    console.log("PASS a result that was not put into the repository is shown, becomes a branch and is forgotten");
 
     const reference = text => panel.locator(".git-refs .git-row",{hasText:text});
     const menu = async (text,item) => { await reference(text).hover(); await reference(text).getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:item,exact:true}).click(); };

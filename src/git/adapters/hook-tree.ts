@@ -1,6 +1,7 @@
 import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, parse, relative } from "node:path";
 import { readLink, text, within } from "./files.js";
+import { gitFor } from "./hook-git.js";
 import { slashes, type Hook, type Hooks } from "./hooks.js";
 
 /** A folder in which some files have a fixed content, and everything else around them leads to the real place. */
@@ -30,10 +31,13 @@ function mirror(root: string, base: string) {
                 if (link(from,at)) around.add(from);
             }
         },
+        /** The folders whose files a hook may give a new content, from `base`. In `without` everything has a fixed one. */
+        open:(without: string) => [...made].filter(path => !within(without,path) && path !== join(base,".git")).map(path => relative(base,path)),
         /** Puts what a hook has changed next to itself where the user has it. */
         keep() {
-            const repository = join(base,".git");
-            // The files of `repositoryIn` are for Git and only say where the real repository is.
+            // `repositoryIn` answers for this one.
+            const repository = join(base,".git"), carried = join(dirname(root),"carried");
+            if (existsSync(carried)) for (const name of readFileSync(carried,"utf8").split("\n").filter(Boolean)) around.add(join(base,name));
             for (const path of made) if (path !== repository && isReal(path)) {
                 const at = join(root,relative(base,path)), names = new Set(readdirSync(at));
                 for (const name of names) if (join(path,name) !== repository && !made.has(join(path,name))) replace(join(at,name),join(path,name),fixed.get(join(path,name)));
@@ -66,22 +70,47 @@ function link(to: string, at: string) {
     // Windows needs an extra right for a link to a file. A hook then misses this one, and says so.
     try { symlinkSync(to,at,process.platform === "win32" && lstatSync(to).isDirectory() ? "junction" : undefined); return true; } catch { return false; /* As above. */ }
 }
-/** Git that a hook starts after it went up from its own folder: the real repository with its real files. */
-function repositoryIn(at: string, base: string) {
+/** Git that a hook starts after it went up from its own folder: the real repository with its real files. Answers what puts back
+ *  whatever a program has written in there. The `git` that a hook finds does not need it, but one that is started by its path does. */
+function repositoryIn(at: string, base: string): (() => void) | undefined {
     const found = readLink(base);
-    if (found.kind === "none" || found.kind === "broken") return;
+    if (found.kind === "none" || found.kind === "broken") return undefined;
     mkdirSync(at,{recursive:true});
-    // Git reads its own format only from the file itself, never from one that is included.
-    writeFileSync(join(at,"config"),text(join(found.common,"config"),1024 * 1024) + `\n[core]\n\tbare = false\n\tworktree = ${JSON.stringify(slashes(base))}\n`);
+    const {directory,common} = found, settings = text(join(common,"config"),1024 * 1024), head = text(join(directory,"HEAD"),4096);
+    // Git reads its own format only from the file itself, never from one that is included. It writes a new value into the last section
+    // of that name, so ours comes first, unless it has to win.
+    const ours = `[core]\n\tbare = false\n\tworktree = ${JSON.stringify(slashes(base))}\n`;
+    const written = /^\s*(worktree|bare\s*=\s*true)\b/im.test(settings) ? settings + "\n" + ours : ours + settings;
+    writeFileSync(join(at,"config"),written);
     // Git takes no link here.
-    copyFileSync(join(found.directory,"HEAD"),join(at,"HEAD"));
-    for (const from of new Set([found.directory,found.common])) for (const name of readdirSync(from)) if (name !== "commondir") link(join(from,name),join(at,name));
+    writeFileSync(join(at,"HEAD"),head);
+    for (const from of new Set([directory,common])) for (const name of readdirSync(from)) if (name !== "commondir") link(join(from,name),join(at,name));
+    const put = (to: string, was: string, now: string) => {
+        if (text(to,1024 * 1024) !== was) throw new Error("Two programs have changed it: " + to);
+        const next = to + ".ccc-" + process.pid;
+        writeFileSync(next,now,{mode:statSync(to).mode & 0o777});
+        renameSync(next,to);
+    };
+    return () => {
+        const now = (name: string) => text(join(at,name),1024 * 1024);
+        if (now("HEAD") !== head) put(join(directory,"HEAD"),head,now("HEAD"));
+        if (now("config") !== written) {
+            const rest = now("config").replace(ours,"");
+            if (rest === now("config")) throw new Error("Its settings cannot be told from those of CCC: " + common);
+            put(join(common,"config"),settings,written.startsWith(ours) ? rest : rest.trimEnd() + "\n");
+        }
+        for (const name of readdirSync(at)) if (!["HEAD","config"].includes(name) && !name.endsWith(".lock")) {
+            const to = join(existsSync(join(common,name)) ? common : directory,name);
+            // A folder that was there is a link, or holds the hooks.
+            if (!lstatSync(join(at,name)).isDirectory() || !existsSync(to)) replace(join(at,name),to);
+        }
+    };
 }
 /**
  * Puts the allowed content of the hooks, and of what lies next to them, where they find each other, and the project around it as it is.
- * Answers what to start for each hook. `keep` is for the time after Git has ended.
+ * Answers what to start for each hook, and with `first` a folder of programs for them. `keep` is for the time after Git has ended.
  */
-export function plantHooks({folder,base,list,others}: Hooks & {folder: string; base: string}, content: (path: string) => Buffer, place: string): {programs: Map<Hook,string>; keep(): void} {
+export function plantHooks({folder,base,list,others}: Hooks & {folder: string; base: string}, content: (path: string) => Buffer, place: string): {programs: Map<Hook,string>; first?: string; keep(): void} {
     const tree = mirror(join(place,"tree"),base), programs = new Map<Hook,string>();
     let far: ReturnType<typeof mirror> | undefined;
     const at = tree.folder(folder);
@@ -104,8 +133,10 @@ export function plantHooks({folder,base,list,others}: Hooks & {folder: string; b
         if (process.platform === "win32" || target === hook.path || within(folder,target)) { tree.put(hook.path,content(hook.path),true); continue; }
         symlinkSync(around(dirname(target)).put(target,content(hook.path),true),start);
     }
-    if (existsSync(join(base,".git"))) repositoryIn(join(place,"tree/.git"),base);
+    const back = existsSync(join(base,".git")) ? repositoryIn(join(place,"tree/.git"),base) : undefined;
     tree.surround(folder);
     far?.surround();
-    return {programs,keep() { tree.keep(); far?.keep(); }};
+    // On Windows most files are missing in the tree, and a program there does not find a script in the place of git.exe.
+    const first = process.platform === "win32" ? undefined : gitFor(place,[{root:join(place,"tree"),base,open:tree.open(folder)},...(far ? [{root:join(place,"far"),base:parse(base).root,open:[]}] : [])]);
+    return {programs,...(first ? {first} : {}),keep() { tree.keep(); far?.keep(); back?.(); }};
 }

@@ -1,4 +1,4 @@
-import type { Branch, Request, Worktree } from "../../src/git/domain/model";
+import type { Branch, Request, Status, Worktree } from "../../src/git/domain/model";
 import { checkbox, field, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
 
@@ -77,13 +77,14 @@ export class BranchActions {
                 next:{label:"되살리기",run:() => this.create(head,{name:branch.name})}}),
         });
     }
-    /** `way`: the user has chosen it already. */
-    merge(source: string, name: string, pull = false, way?: string) {
-        const ahead = pull && !!this.git.folder.status?.ahead;
+    /** `pull`: the state of the folder that this is a pull for. `way`: the user has chosen it already. */
+    merge(source: string, name: string, pull?: Status, way?: string) {
+        const ahead = !!pull?.ahead;
         const how = select(pull ? pullWays : mergeWays,{value:way ?? (ahead ? "ff" : undefined)});
         return this.git.ask({
             // There is only one way as long as nothing was committed here.
-            quick:pull && (!ahead || way !== undefined),
+            quick:!!pull && (!ahead || way !== undefined),
+            ...(pull ? {shown:{ids:{head:pull.head,branch:pull.branch}}} : {}),
             title:pull ? "Pull: " + name : "병합: " + name,
             action:pull ? "적용" : "병합",
             request:(): Request => how.value === "rebase" ? {kind:"rebase",onto:source} : {kind:"merge",source,mode:how.value as MergeMode},

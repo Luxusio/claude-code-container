@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, lstat, readFile, realpath } from "node:fs/promises";
+import { appendFile, lstat, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
 import { rowLimit } from "../domain/limits.js";
@@ -48,7 +49,7 @@ export function shownHooks(hooks: Setting[]) {
 }
 /** The nearest folder further up that has a repository, which then has this folder as well. */
 export async function repositoryAbove(folder: string): Promise<string | undefined> {
-    for (let at = dirname(await realpath(folder)); ; at = dirname(at)) {
+    for (let at = dirname(await realPathAsync(folder)); ; at = dirname(at)) {
         if (await lstat(join(at,".git")).then(m => m.isFile() || m.isDirectory(),() => false)) return at;
         if (at === dirname(at)) return undefined;
     }
@@ -56,7 +57,7 @@ export async function repositoryAbove(folder: string): Promise<string | undefine
 export const noRepository = (inside?: string) => new ServerError("not-a-repository","이 폴더는 Git 저장소의 최상위 폴더가 아닙니다.",inside ? {inside} : undefined);
 /** The folder itself must be the top of a working copy. A repository further up is not used silently. */
 export async function openRepository(folder: string): Promise<Repository> {
-    const cwd = await realpath(folder), marker = await lstat(join(cwd,".git")).catch(() => undefined);
+    const cwd = await realPathAsync(folder), marker = await lstat(join(cwd,".git")).catch(() => undefined);
     if (!marker?.isFile() && !marker?.isDirectory()) throw noRepository(await repositoryAbove(cwd));
     const [paths,settings] = await Promise.all([
         read({cwd},["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"],{codes:[0,128]}),
@@ -64,7 +65,7 @@ export async function openRepository(folder: string): Promise<Repository> {
     ]);
     const [directory,commonDir] = paths.out.toString("utf8").trimEnd().split("\n");
     if (!commonDir || !settings) throw new ServerError("not-readable","Git이 이 폴더를 사용할 수 없습니다. 폴더 소유자와 .git 항목을 확인하세요.");
-    const [gitDir,real,submodules] = await Promise.all([realpath(directory),realpath(commonDir),submoduleNames(cwd)]), common = digest(real);
+    const [gitDir,real,submodules] = await Promise.all([realPathAsync(directory),realPathAsync(commonDir),submoduleNames(cwd)]), common = digest(real);
     if (!isOwnDirectory(gitDir,real)) throw new ServerError("not-readable","이 저장소의 .git 폴더가 다른 저장소를 가리킵니다. 그 안의 commondir 파일을 지운 뒤 다시 여세요: " + join(gitDir,"commondir"));
     const refused = notAllowed(real,[...commandsIn(settings),...await submoduleCommands(cwd,gitDir)]);
     const hooks = hooksOf(settings,cwd,real), refusedHooks = notAllowed(real,commandsOf(hooks)), asks = [...refused,...refusedHooks];

@@ -13,7 +13,7 @@ import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rea
 import { createServer } from "http";
 import { AddressInfo } from "net";
 import { homedir, hostname, tmpdir, uptime } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { appiumWebDriverRequestTimeoutMs, createDeviceBrokerServer, discoverBrokerPortProcessForTest, DEVICE_BROKER_APPIUM_LOCK_MANIFEST_LIMIT_BYTES, DEVICE_BROKER_APPIUM_RESPONSE_LIMIT_BYTES, DEVICE_BROKER_COMMAND_OUTPUT_LIMIT, managedAppiumCommandLine, registerDeviceBrokerOwner } from "@ccc/device-lab/device-lab-broker.js";
 import { deviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
@@ -49,7 +49,7 @@ async function createFakeAppiumServer(sessionId = "BROKER-SESSION-1", options: {
                 ? 500
                 : req.method === "DELETE" && req.url === sessionPath ? options.deleteStatus || 200
                 : req.method === "GET" && req.url === "/status" ? options.statusStatus || 200
-                : req.method === "GET" && req.url === sessionPath ? options.inspectStatus || 200
+                : req.method === "GET" && req.url === `${sessionPath}/timeouts` ? options.inspectStatus || 200
                 : req.url === `${sessionPath}/source` ? options.commandStatus || 200 : 200;
             res.writeHead(status, { "content-type": "application/json" });
             if (req.method === "GET" && req.url === "/status") {
@@ -64,9 +64,9 @@ async function createFakeAppiumServer(sessionId = "BROKER-SESSION-1", options: {
                 return res.end(options.sessionRaw ?? JSON.stringify("sessionBody" in options ? options.sessionBody
                     : { value: { sessionId, capabilities: body?.capabilities?.alwaysMatch || {} } }));
             }
-            if (req.method === "GET" && req.url === sessionPath) {
+            if (req.method === "GET" && req.url === `${sessionPath}/timeouts`) {
                 options.onSessionInspected?.();
-                return res.end(JSON.stringify(status >= 400 ? { value: { error: "inspection failed" } } : { value: { sessionId } }));
+                return res.end(JSON.stringify(status >= 400 ? { value: { error: status === 404 ? "invalid session id" : "inspection failed" } } : { value: { implicit: 0 } }));
             }
             if (req.method === "GET" && req.url === `${sessionPath}/source`) return res.end(options.commandRaw
                 ?? JSON.stringify("commandBody" in options ? options.commandBody : { value: "<AppiumAUT />" }));
@@ -2455,13 +2455,29 @@ describe("device-lab host broker Appium session authority", () => {
             expect(persisted).toMatchObject({ runtimeId: previous.runtimeId, serverUrl: previous.serverUrl, serverPid: previous.serverPid });
             expect(upstream.requests).toEqual([
                 { method: "GET", url: "/status", body: null },
-                { method: "GET", url: sessionPath, body: null },
+                { method: "GET", url: `${sessionPath}/timeouts`, body: null },
                 { method: "GET", url: `${sessionPath}/source`, body: null },
                 { method: "POST", url: `${sessionPath}/actions`, body: actionsBody },
                 { method: "DELETE", url: sessionPath, body: null },
             ]);
             expect(commandRunner).not.toHaveBeenCalled();
         } finally { await close(broker); await upstream.close(); cleanupOwner(ownerId); }
+    });
+
+    it("installs its Appium before a Mac taps on an iPhone, and says when that failed", async () => {
+        const cwd = "/project/broker-ios-tap-installs-appium";
+        const ownerId = deviceLabOwnerId(cwd);
+        vi.stubEnv("PATH", dirname(process.execPath));
+        const commandRunner = vi.fn(command => ({ mode: command.mode, provider: command.provider, executable: command.executable, args: command.args, status: 1, stdout: "", stderr: "no network" }));
+        const broker = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, platform: "darwin", commandRunner });
+        const baseUrl = await listen(broker);
+        writeBrokerDevices(ownerId, "ios", [{ id: "phone", backend: "ios-simulator", status: "running", udid: "UDID" }]);
+        try {
+            const response = await fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.device.tool.invoke", params: { tool: "mobile_tap", backend: "ios-simulator", deviceId: "phone", x: 1, y: 2 } }) });
+            expect(await response.json()).toMatchObject({ ok: false, error: "appium-runtime-install-failed", tool: "mobile_tap", backend: "ios-simulator" });
+            expect(commandRunner.mock.calls.map(([command]) => command.provider)).toEqual(["npm-appium-runtime"]);
+        } finally { vi.unstubAllEnvs(); await close(broker); cleanupOwner(ownerId); }
     });
 
     it.each([false, null])("reuses an existing session while status ready is %s without exposing observations", async (ready) => {
@@ -2484,7 +2500,7 @@ describe("device-lab host broker Appium session authority", () => {
             expect(payload).not.toHaveProperty("sessionObservation");
             expect(upstream.requests).toEqual([
                 { method: "GET", url: "/status", body: null },
-                { method: "GET", url: "/session/REUSED", body: null },
+                { method: "GET", url: "/session/REUSED/timeouts", body: null },
             ]);
             expect(readFileSync(join(root, "devices.json"), "utf8")).toBe(before);
         } finally { await close(broker); await upstream.close(); cleanupOwner(ownerId); }
@@ -2501,7 +2517,7 @@ describe("device-lab host broker Appium session authority", () => {
         ] }));
         const statusBody = { value: { ready: false } };
         const upstream = await createFakeAppiumServer("REUSED", { statusBody,
-            statusStatus: failure === "status" ? 503 : 200, inspectStatus: 500,
+            statusStatus: failure === "status" ? 503 : 200, inspectStatus: 404,
             ...(failure === "status" ? { onStatus: recordSuccessor } : { onSessionInspected: recordSuccessor }) });
         const broker = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, commandRunner: vi.fn() });
         const baseUrl = await listen(broker);
@@ -2514,11 +2530,11 @@ describe("device-lab host broker Appium session authority", () => {
             expect(response.status).toBe(409);
             expect(payload).toMatchObject({ ok: false, error: "appium-runtime-state-conflict", currentAppium: successor });
             expect(payload.status).toEqual({ ok: failure !== "status", status: failure === "status" ? 503 : 200, body: statusBody });
-            expect(payload.session).toEqual(failure === "status" ? null : { ok: false, status: 500, body: { value: { error: "inspection failed" } } });
+            expect(payload.session).toEqual(failure === "status" ? null : { ok: false, status: 404, body: { value: { error: "invalid session id" } } });
             expect(payload).not.toHaveProperty("statusObservation");
             expect(payload).not.toHaveProperty("sessionObservation");
             expect(upstream.requests.map(request => `${request.method} ${request.url}`)).toEqual(failure === "status"
-                ? ["GET /status"] : ["GET /status", "GET /session/REUSED"]);
+                ? ["GET /status"] : ["GET /status", "GET /session/REUSED/timeouts"]);
             expect(JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices[0].appium).toEqual(successor);
         } finally { await close(broker); await upstream.close(); cleanupOwner(ownerId); }
     });
@@ -2864,7 +2880,7 @@ describe("device-lab host broker Appium session authority", () => {
             expect(fakeAppium.requests.map((request) => `${request.method} ${request.url}`)).toEqual(expect.arrayContaining([
                 "POST /session",
                 "GET /status",
-                "GET /session/ANDROID-BROKER-SESSION-1",
+                "GET /session/ANDROID-BROKER-SESSION-1/timeouts",
                 "GET /session/ANDROID-BROKER-SESSION-1/source",
                 "POST /session/ANDROID-BROKER-SESSION-1/actions",
                 "DELETE /session/ANDROID-BROKER-SESSION-1",

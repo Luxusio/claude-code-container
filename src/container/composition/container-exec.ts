@@ -191,8 +191,9 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         attachClipboardImage: maybeAttachCodexClipboardImage,
         installProjectTools(target, workdir) {
             // Keep download progress visible and retain the existing nonfatal shell.
-            runtimeSpawnSync(["exec", "-w", workdir, target, "sh", "-c",
+            const result = runtimeSpawnSync(["exec", "-w", workdir, target, "sh", "-c",
                 "mise trust -a >/dev/null 2>&1 || true; mise install -y || true"], { stdio: PROGRESS_STDIO });
+            return !result.error && !result.signal && result.status === 0;
         },
         startClipboardBridge(target, connection, readiness = { required: true }) {
             if (!connection.url) {

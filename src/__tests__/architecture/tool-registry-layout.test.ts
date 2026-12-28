@@ -1,3 +1,4 @@
+import { buildNpmToolInstallScript } from "../../tooling/domain/npm-tool-script.js";
 import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLAUDE_BIN_PATH } from "../../tooling/domain/tool-layout.js";
@@ -22,17 +23,17 @@ describe("shared tool launcher authority", () => {
                 needsNodeRuntime: true, updateCommand: ["claude", "update"], installCommand: "curl -fsSL https://claude.ai/install.sh | bash" },
             { name: "gemini", displayName: "Gemini CLI", binary: "gemini", defaultFlags: ["--yolo"],
                 credentialMounts: [{ hostDir: ".gemini", containerDir: "/home/ccc/.gemini" }],
-                needsNodeRuntime: false, updateCommand: ["gemini", "update"], installCommand: "npm install -g @google/gemini-cli" },
+                needsNodeRuntime: false, updateCommand: ["sh", "-c", buildNpmToolInstallScript({ cmd: "gemini", pkg: "@google/gemini-cli" }, "update")], installCommand: "npm install -g @google/gemini-cli" },
             { name: "codex", displayName: "Codex", binary: "codex", defaultFlags: ["--dangerously-bypass-approvals-and-sandbox"],
                 subcommands: ["exec", "e", "review", "login", "logout", "mcp", "plugin", "mcp-server", "app-server", "remote-control", "completion", "update", "doctor", "migrate-rollouts", "sandbox", "debug", "apply", "a", "resume", "fork", "cloud", "exec-server", "features", "help"],
                 subcommandsAcceptingDefaultFlags: ["exec", "e", "resume", "fork"], credentialMounts: [
                     { hostDir: ".ccc/codex", containerDir: "/home/ccc/.codex" }, { hostDir: ".omx", containerDir: "/home/ccc/.omx" },
                     { hostDir: ".agents", containerDir: "/home/ccc/.agents" }],
-                needsNodeRuntime: false, updateCommand: ["codex", "update"], installCommand: "npm install -g @openai/codex" },
+                needsNodeRuntime: false, updateCommand: ["sh", "-c", buildNpmToolInstallScript({ cmd: "codex", pkg: "@openai/codex" }, "update")], installCommand: "npm install -g @openai/codex" },
             { name: "opencode", displayName: "OpenCode", binary: "opencode", defaultFlags: ["--dangerously-skip-permissions"],
                 credentialMounts: [{ hostDir: ".local/share/opencode", containerDir: "/home/ccc/.local/share/opencode" },
                     { hostDir: ".config/opencode", containerDir: "/home/ccc/.config/opencode" }],
-                needsNodeRuntime: false, updateCommand: ["opencode", "upgrade"], installCommand: "npm install -g opencode-ai" },
+                needsNodeRuntime: false, updateCommand: ["sh", "-c", buildNpmToolInstallScript({ cmd: "opencode", pkg: "opencode-ai" }, "update")], installCommand: "npm install -g opencode-ai" },
             { name: "agy", displayName: "Antigravity CLI", binary: "agy", defaultFlags: [],
                 credentialMounts: [{ hostDir: ".gemini", containerDir: "/home/ccc/.gemini" }],
                 needsNodeRuntime: false, updateCommand: ["agy", "update"], installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /home/ccc/.local/bin" },

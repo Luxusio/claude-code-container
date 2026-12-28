@@ -23,6 +23,7 @@ import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForP
 import { inspectRecordedRuntime, processIsAlive, terminateRecordedRuntime } from "../adapters/recorded-runtime.mjs";
 import { appiumGenerationMatches, transitionAppiumGeneration } from "../state/runtime-generation.mjs";
 import { claimPhysicalLease, heartbeatPhysicalLease, releasePhysicalLease, releasePhysicalLeaseWithMutation, startPhysicalLeaseHeartbeat } from "../state/physical-lease-store.mjs";
+import { appiumInstallation } from "../adapters/appium-installation.mjs";
 import { withTargetStatus } from "../status.mjs";
 import { fetchIosAppiumJson, performIosAppiumEffect, iosAppiumDiscovery, iosDiscovery } from "./ios-simulator.mjs";
 
@@ -330,12 +331,12 @@ const iosWireless = createIosWirelessApplication({
     listDevices: discovery => hostIosDevices(discovery),
 });
 
-/** @param {string|null} executable @param {number} port
+/** @param {import("../adapters/appium-installation.mjs").AppiumInstallation|null} installation @param {number} port
  * @returns {import('../ports/ios-observation-access.mjs').IosAccessChild} */
-function spawnObservationAppium(executable, port) {
+function spawnObservationAppium(installation, port) {
     // Appium has no password, and listens on every network without an address.
-    const child = spawn(executable, ["server", "--address", "127.0.0.1", "--port", String(port), "--base-path", "/"], {
-        detached: true, stdio: "ignore", env: process.env, windowsHide: true,
+    const child = spawn(installation?.program, [...(installation?.args || []), "server", "--address", "127.0.0.1", "--port", String(port), "--base-path", "/"], {
+        detached: true, stdio: "ignore", env: process.env, cwd: installation?.cwd, windowsHide: true,
     });
     return {
         pid: child.pid,
@@ -346,7 +347,7 @@ function spawnObservationAppium(executable, port) {
 }
 
 function createObservationAccess() {
-    /** @type {string|null} */
+    /** @type {import("../adapters/appium-installation.mjs").AppiumInstallation|null} */
     let appium = null;
     /** @type {import('../ports/ios-observation-access.mjs').IosObservationAccessPorts<import('../ports/ios-observation-access.mjs').IosAccessDevice, import('../responses.mjs').IosAccessNativeResult>} */
     const observationPorts = {
@@ -355,7 +356,7 @@ function createObservationAccess() {
         discovery: () => iosRealDiscovery(),
         appiumDiscovery: discovery => {
             const observed = iosAppiumDiscovery(/** @type {ReturnType<typeof iosDiscovery>|undefined} */ (discovery));
-            appium = observed.appium;
+            appium = appiumInstallation("appium-xcuitest-driver");
             return observed;
         },
         backend: discovery => iosRealBackend(/** @type {ReturnType<typeof iosRealDiscovery>} */ (discovery)),

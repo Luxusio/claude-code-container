@@ -29,7 +29,7 @@ const terminal = (error: unknown, code: string) => error instanceof TerminalErro
 
 export interface SystemOptions { login?: LoginItem; ready?: UpdatePorts["ready"]; every?: number }
 export const systemFeature = (options: SystemOptions = {}): FeatureFactory => context => {
-    const {projects,owner,events,operations,services,server,report} = context;
+    const {projects,owner,sessions:listed,events,operations,services,server,report} = context;
     const {entry} = server;
     const login = options.login ?? loginItem(entry);
     const running = installation(entry) ?? {version:server.release,stamp:""};
@@ -100,10 +100,12 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
                 update.look();
                 const pending = update.pending();
                 const [facts,holds,start] = await Promise.all([ownerFacts(),held(),loginState()]);
+                // It still runs for a moment, but nobody has to decide about it any more.
+                const live = holds?.live.filter(s => !listed.isClosed(s.project,s.id)) ?? [];
                 // An owner that greets but does not list its sessions leaves the page as much in the dark as a silent one.
                 const owner = typeof facts === "string" ? {state:facts} : holds ? {state:"running" as const,...facts} : {state:"silent" as const};
                 return {id:server.id,release:running.version,startedAt:server.startedAt,now:Date.now(),pid:process.pid,node:process.versions.node,
-                    system:process.platform + " " + systemRelease(),owner,sessions:holds?.live ?? [],ended:holds?.ended ?? 0,
+                    system:process.platform + " " + systemRelease(),owner,sessions:live,ended:holds?.ended ?? 0,
                     ...(pending ? {update:{version:pending.version}} : {}),login:start};
             }),
             /** The same request ID answers the same way, also from the next server. */

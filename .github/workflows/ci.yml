@@ -56,7 +56,7 @@ jobs:
           os='["ubuntu-latest","windows-latest"]' parts='[1,2,3,4]' hyper_v=true
           if [ "$EVENT" != push ] || [[ "$REF" != refs/heads/* ]]; then os='["ubuntu-latest","windows-latest","macos-latest"]'; fi
           # Only for trying macOS. The others run in the branch that this one comes from.
-          case "$REF" in */claude/cause-checks-systems) os='["windows-latest","macos-latest"]';; esac
+          case "$REF" in */claude/cause-checks-systems) os='["macos-latest"]';; esac
           if [ "$full" = false ]; then
             os='["ubuntu-latest"]' parts='[1,2]'
             git diff --name-only "$base" HEAD | grep -qiE 'hyper-v|\.psm?1$|^\.github/' || hyper_v=false
@@ -247,6 +247,9 @@ jobs:
 
       - name: Start that image
         run: docker run --rm ccc bash -lc 'claude --version; node --version; git --version'
+
+      - name: Folders of a running container
+        run: node scripts/run-every-test.mjs src/__tests__/attached-folders.docker.test.ts
 
   podman:
     needs: scope

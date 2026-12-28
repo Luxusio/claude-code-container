@@ -119,7 +119,7 @@ export function holdState(place: string, {cwd,gitDir,commonDir}: {cwd: string; g
     // The copy and what is remembered of the real ones have to be from the same moment.
     if (["HEAD",...folders].some(name => contentOf(join(state,name)) !== real[name])) throw new ServerError("changed","방금 이 작업의 상태가 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.");
     const rest = restIn(state);
-    if (rest.strange) throw new ServerError("strategy",strangeText(rest.strange));
+    if (rest.strange) throw new ServerError("options",strangeText(rest.strange));
     if (unasked(commonDir,rest).length) throw new ServerError("changed","방금 rebase의 남은 작업에 실행할 명령이 추가됐습니다. 실행한 것은 없습니다. 내용을 다시 확인하세요.");
     const around: Surroundings = {place,common:commonDir,directory:gitDir,cwd,state};
     rest.commands.forEach((command,index) => {

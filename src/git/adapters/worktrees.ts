@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile, realpath } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
 import { dropBranch, realBranch, usedBy } from "./branches.js";
@@ -45,7 +46,7 @@ export async function worktrees(repo: Repository): Promise<Found[]> {
     const [list,known,main] = await Promise.all([worktreeList(args => text(repo,args)),registrations(repo),holds(repo.commonDir)]);
     return Promise.all(list.map(async (w,i) => {
         const folder = i === 0 ? await mainFolder(repo,w.path) : w.path, missing = !existsSync(folder);
-        const path = missing ? folder : await realpath(folder), held = i === 0 ? main : known.get(w.path)?.holds ?? [];
+        const path = missing ? folder : await realPathAsync(folder), held = i === 0 ? main : known.get(w.path)?.holds ?? [];
         return {id:digest(w.path),path,name:basename(path),main:i === 0,here:path === repo.cwd,head:w.head,...(w.branch ? {branch:w.branch} : {}),
             ...(w.locked === undefined ? {} : {locked:w.locked}),missing,...(held.length ? {holds:held} : {}),container:known.get(w.path)?.container || (missing && w.path.startsWith("/project/"))};
     }));
@@ -53,7 +54,7 @@ export async function worktrees(repo: Repository): Promise<Found[]> {
 
 /** Answers with a new copy, once Git knows it at this place. */
 async function made(repo: Repository, around: Surroundings, path: string): Promise<Outcome | undefined> {
-    const real = await realpath(path).catch(() => undefined), found = real && (await worktrees(repo)).find(w => w.path === real);
+    const real = await realPathAsync(path).catch(() => undefined), found = real && (await worktrees(repo)).find(w => w.path === real);
     if (!found) return undefined;
     const {checkout,note} = around.connect(real);
     return {state:"done",head:found.head,branch:found.branch?.replace("refs/heads/",""),checkout,...(note ? {note} : {})};

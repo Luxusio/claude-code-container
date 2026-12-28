@@ -2661,6 +2661,7 @@ export async function executeMobileEffect(args, effect) {
     }
     case 'type-text': frame=post('/keys',{text:effect.text,value:[...effect.text]}); break;
     case 'send-key': frame=post('/keys',{text:effect.key,value:[effect.key]}); break;
+    case 'send-key-name': frame=shell('input',['keyevent',effect.key]); break;
     case 'send-key-code': frame=keycode(effect.keyCode); break;
     case 'back': frame=post('/back',{}); break;
     case 'home': frame=android ? keycode(3) : post('/execute/sync',{script:'mobile: pressButton',args:[{name:'home'}]}); break;

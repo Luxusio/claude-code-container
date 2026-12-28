@@ -768,6 +768,24 @@ describe("direct Android stop requires trustworthy completion", () => {
             else expect(f.current()).toBeUndefined();
         });
 
+        it.each(["target-unavailable", "identity-unavailable"] as const)(`${operation} looks again while the emulator is on its way out (%s)`, async reason => {
+            const original = recoverable(), f = directLifecyclePorts(original); let observations = 0;
+            f.ports.observeAndroidEmulator = () => ++observations === 1 ? live() : observations < 4 ? { kind: "unavailable", reason } : absent();
+            const app = createAndroidEmulatorLifecycle(f.ports);
+            const result = operation === "stop" ? await app.stop({ deviceId: original.id }) : await app.delete({ deviceId: original.id, force: true });
+            expect(result).toMatchObject({ kind: operation === "stop" ? "stopped" : "deleted" });
+            expect(observations).toBe(4); expect(f.trace.filter(step => step === "stop-emulator")).toHaveLength(1);
+        });
+
+        it(`${operation} says what it saw last when the emulator stays unclear`, async () => {
+            const original = recoverable(), f = directLifecyclePorts(original); let observations = 0;
+            f.ports.observeAndroidEmulator = () => ++observations === 1 ? live() : { kind: "unavailable", reason: "target-unavailable" };
+            const app = createAndroidEmulatorLifecycle(f.ports);
+            const result = operation === "stop" ? await app.stop({ deviceId: original.id }) : await app.delete({ deviceId: original.id, force: true });
+            expect(result).toMatchObject({ kind: operation === "stop" ? "stop-unconfirmed" : "force-delete-stop-failed", reason: "target-unavailable", stateReverted: true });
+            expect(f.time()).toBe(30000);
+        });
+
         it(`${operation} rejects acknowledgement while the target remains and never renews the observation budget`, async () => {
             const original = recoverable(), f = directLifecyclePorts(original); let observations = 0;
             f.ports.observeAndroidEmulator = () => { observations++; return live(); };

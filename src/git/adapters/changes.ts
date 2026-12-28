@@ -182,6 +182,18 @@ export async function committed(repo: Repository, {message,amend}: Of<"commit">,
     return parents[0] === expected && sameMessage(body,message) ? {state:"done",head} : undefined;
 }
 
+/** Changes the index before a larger step. Answers how to take that back if the step itself then changed nothing. */
+async function prepareIndex(repo: Context["repo"], now: Snapshot, from: {entries: string; added: string}) {
+    const copy = join(repo.gitDir,"ccc-index-" + randomUUID()), done = () => rm(copy,{force:true});
+    try {
+        await copyFile(join(repo.gitDir,"index"),copy);
+        if (await indexHash(repo,{GIT_INDEX_FILE:copy}) !== now.index) throw new ServerError("changed","방금 스테이징이 바뀌었습니다. 다시 확인하세요.");
+        if (from.entries) await must(repo,["update-index","-z","--index-info"],"stash-failed",busy(repo),{input:from.entries});
+        if (from.added) await must(repo,["update-index","--add","-z","--stdin"],"stash-failed",busy(repo),{input:from.added});
+        const mine = await indexHash(repo);
+        return {done,back:() => installIndex(repo,copy,mine)};
+    } catch (error) { await done(); throw error; }
+}
 export async function stash({repo,now}: Context, {message,untracked,files:chosen}: Of<"stash">): Promise<Plan> {
     const picked = chosen && rowsOf(now,chosen,["staged","unstaged","untracked"]);
     const paths = new Set(picked?.flatMap(row => row ? row.from ? [row.from,row.path] : [row.path] : []));
@@ -197,14 +209,28 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     const active = now.operation?.waiting ? undefined : unfinished(now);
     const stored = new Set([...back.map(target => target.path),...rows.filter(row => row.layer === "untracked").map(row => row.path)]);
     const ids = {...(picked ? tokens(chosen!,picked) : {head:now.head,index:now.index}),...tokens(rows.map(r => r.id),rows)};
-    return plan(ids,listed(rows),async () => {
+    // Git finds a chosen file only by its name in the index, and gives up at one that `git add -N` has only announced.
+    const entries = picked ? rows.flatMap(({layer,code,path,from,entry}) => layer === "staged" && (code === "D" || code === "R") ? [entry.modes[0] + " " + entry.hashes[0] + "\t" + (from ?? path) + "\0"] : []).join("") : "";
+    const added = rows.filter(row => row.layer === "unstaged" && ["A","R","C"].includes(row.code)).map(row => row.path + "\0").join("");
+    const run = async (undo?: () => Promise<unknown>): Promise<Outcome> => {
         const before = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
         const written = await write(repo,["stash","push","--message",message || "CCC",...(untracked || (picked && loose.size) ? ["--include-untracked"] : []),
             ...(picked ? ["--pathspec-from-file=-","--pathspec-file-nul"] : [])],picked ? {input:literal([...paths])} : {});
         const head = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
-        if (!head || head === before) throw refused("stash-failed","변경을 stash에 넣지 못했습니다. " + await aftermath(repo,now),written);
+        // A file that only the index had left is as it was before by now, so there was nothing to keep.
+        if (entries && written.code === 0 && head === before && !(await snapshot(repo)).all.some(row => paths.has(row.path)))
+            return {state:"done",note:"파일 내용은 바뀐 것이 없어 스테이징만 되돌렸습니다. stash는 만들지 않았습니다."};
+        if (!head || head === before) {
+            await undo?.();
+            throw refused("stash-failed","변경을 stash에 넣지 못했습니다. " + await aftermath(repo,now),written);
+        }
         if (written.code !== 0) throw refused("stash-partial","변경은 stash에 넣었지만 작업 폴더를 정리하지 못했습니다. 변경 목록을 확인하세요.",written);
         return {state:"done",head};
+    };
+    return plan(ids,listed(rows),async () => {
+        if (!entries && !added) return run();
+        const prepared = await prepareIndex(repo,now,{entries,added});
+        try { return await run(prepared.back); } finally { await prepared.done(); }
     },{warnings:[...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(nameless && !picked ? [`이름을 표시할 수 없는 변경 ${nameless}개도 함께 들어갑니다.`] : [])],
         ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : active ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
         : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.")
@@ -306,7 +332,9 @@ export async function conflict({repo,now}: {repo: Repository; now: Snapshot}, id
     const file = await workingBytes(repo,row.path), result = decode(file.data,"결과",file.exists);
     const crlf = (result.text?.match(/\r\n/g)?.length ?? 0), lf = (result.text?.match(/\n/g)?.length ?? 0);
     return {id,seen:row.seen,path:row.path,kind:kinds[code] ?? "",base:await side(0,"공통 조상"),ours:await side(1,ours),theirs:await side(2,theirs),
-        result:{...result,crlf:crlf > 0,editable:(file.regular || !file.exists) && !row.submodule && !result.binary && !result.tooLarge && (result.text?.length ?? 0) <= editLimit && (crlf === 0 || crlf === lf)}};
+        result:{...result,crlf:crlf > 0,editable:(file.regular || !file.exists) && !row.submodule && !result.binary && !result.tooLarge && (result.text?.length ?? 0) <= editLimit && (crlf === 0 || crlf === lf)
+            // A text field makes a line end of a single CR.
+            && !/\r(?!\n)/.test(result.text ?? "")}};
 }
 export async function resolve({repo,now}: Context, request: Of<"resolve">): Promise<Plan> {
     const [row] = rowsOf(now,[request.file],["conflict"]), {choice} = request;

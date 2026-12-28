@@ -2,7 +2,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, unlinkSync } from "fs";
 import { basename, join } from "path";
 import type { NativeSessionFileReceipt } from "../ports/session-claim-observation.js";
 import type { SessionOwnershipReceipt } from "../ports/session-ownership.js";
-import type { LeftContainer } from "../ports/session-claims.js";
+import type { LeftDuty } from "../ports/session-claims.js";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { decodeNativeSessionRuntimeInvocation } from "./session-ownership.js";
 import { createWholeFile } from "./whole-file.js";
@@ -11,8 +11,15 @@ import { isUnfinishedClaim, sessionLockOwner } from "../domain/session-lock.js";
 import { captureNativeSessionFile, captureNativeSessionOwnership, nativeSessionOwnershipMatches,
     removeCapturedNativeSessionOwnership } from "./session-ownership.js";
 
+function leftDuty(value: unknown): LeftDuty {
+    const { containerId, runtimeInvocation, projectPath, profile } = value as Record<string, unknown>;
+    if (typeof containerId !== "string" || !/^[a-f0-9]{64}$/.test(containerId) || typeof projectPath !== "string" || !projectPath
+        || (profile !== undefined && typeof profile !== "string")) throw new Error("Invalid duty of an ended session.");
+    return { containerId, runtimeInvocation: decodeNativeSessionRuntimeInvocation(runtimeInvocation), projectPath, ...(profile === undefined ? {} : { profile }) };
+}
+
 export function createSessionClaimsStore(location: { directory(): string; platform(): string }) {
-    const leftFile = (prefix: string) => join(location.directory(), `${prefix}.left-container.json`);
+    const dutiesFile = (prefix: string) => join(location.directory(), `${prefix}.left-duties.json`);
     return {
         ensureDirectory(): undefined {
             mkdirSync(location.directory(), { recursive: true, mode: 0o700 });
@@ -72,20 +79,18 @@ export function createSessionClaimsStore(location: { directory(): string; platfo
             unlinkSync(path);
             return undefined;
         },
-        leftContainer: {
-            read(prefix: string): LeftContainer | undefined {
-                try {
-                    const { containerId, runtimeInvocation } = JSON.parse(Buffer.from(captureNativeSessionFile(leftFile(prefix), 65536).bytes, "base64").toString("utf8")) as Record<string, unknown>;
-                    if (typeof containerId !== "string" || !/^[a-f0-9]{64}$/.test(containerId)) return undefined;
-                    return { containerId, runtimeInvocation: decodeNativeSessionRuntimeInvocation(runtimeInvocation) };
-                } catch { return undefined; }
+        leftDuties: {
+            read(prefix: string): LeftDuty[] {
+                let saved: unknown;
+                try { saved = JSON.parse(Buffer.from(captureNativeSessionFile(dutiesFile(prefix), 1048576).bytes, "base64").toString("utf8")); }
+                catch { return []; }
+                return Array.isArray(saved) ? saved.flatMap(one => {
+                    try { return [leftDuty(one)]; } catch { return []; }
+                }) : [];
             },
-            write(prefix: string, left: LeftContainer): undefined {
-                writeJsonFileAtomically(leftFile(prefix), left);
-                return undefined;
-            },
-            clear(prefix: string): undefined {
-                try { unlinkSync(leftFile(prefix)); }
+            write(prefix: string, duties: readonly LeftDuty[]): undefined {
+                if (duties.length) { writeJsonFileAtomically(dutiesFile(prefix), duties); return undefined; }
+                try { unlinkSync(dutiesFile(prefix)); }
                 catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
                 return undefined;
             },

@@ -51,9 +51,15 @@ describe("runtime capability native facade", () => {
             ["docker", ["info", "--format", "{{.OperatingSystem}}"]], ["podman", ["info", "--format", "{{.Host.Remote}}"]],
             ["docker", ["info", "--format", "{{json .SecurityOptions}}"]], ["podman", ["info", "--format", "{{.Host.Security.Rootless}}"]],
         ]);
-        for (const call of native.trace) {
-            expect(call[3]).toEqual({ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL" });
+        for (const call of native.trace.slice(1)) {
+            expect(call[3]).toEqual({ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, killSignal: "SIGKILL" });
         }
+    });
+    it("takes the silence of an engine for no fact about it", () => {
+        native.spawn.mockReturnValue({ ...result(null, ""), error: Object.assign(new Error("spawnSync docker ETIMEDOUT"), { code: "ETIMEDOUT" }) });
+        const observations = createNativeRuntimeCapabilitiesObservations(() => null);
+        for (const observe of [observations.observeDockerOperatingSystem, observations.observeDockerSecurityOptions]) expect(observe).toThrow("docker did not answer within 30 seconds");
+        for (const observe of [observations.observePodmanRemote, observations.observePodmanRootless]) expect(observe).toThrow("podman did not answer within 30 seconds");
     });
     it.each([
         [0, "Docker version 27.1.1", "27.1.1"], [0, "podman version 5.2", "5.2"],

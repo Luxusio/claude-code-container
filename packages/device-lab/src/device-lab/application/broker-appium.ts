@@ -577,6 +577,7 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         }
     }
     return {
+        prepareRuntime: async () => { const prepared = await ensureBrokerAppiumRuntime(); return prepared.ok ? null : prepared; },
         start: (ownerId: string, params: unknown) => withAppiumDeviceOperation(ownerId, params, "start", () => startAppiumServerUnlocked(ownerId, params)),
         stop: (ownerId: string, params: unknown) => withAppiumDeviceOperation(ownerId, params, "stop", () => stopAppiumServerUnlocked(ownerId, params)),
         ensureSession: (ownerId: string, params: unknown) => withAppiumDeviceOperation(ownerId, params, "session", () => ensureAppiumWebDriverSessionUnlocked(ownerId, params)),

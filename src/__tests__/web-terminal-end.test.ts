@@ -64,3 +64,22 @@ it("takes from the list how a session without its owner ended, but nothing about
     gone.known("exited");
     expect(gone.status().state).toBe("gone");
 });
+
+it("ends a session although another window has taken the input meanwhile", async () => {
+    let lease = 1;
+    const asked: [string,{lease?: number}][] = [];
+    const request = async (name: string, input: {lease?: number}) => {
+        asked.push([name,input]);
+        if (name === "sessionClaim") return {lease:++lease};
+        if (name === "sessionStop" && input.lease !== lease) throw Object.assign(new Error("x"),{code:"stale-lease"});
+        return name === "sessionStop" ? {} : new Promise(() => undefined);
+    };
+    const view = openTerminal({project:"p",id:"s"},{request:request as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+    await view.claim();
+    expect(view.status().owner).toBe(true);
+    // Another window claims, and nothing tells this one.
+    lease++;
+    await view.stop();
+    expect(asked.filter(([name]) => name === "sessionStop")).toHaveLength(1);
+    view.dispose();
+});

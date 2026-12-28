@@ -110,8 +110,8 @@ process.stdout.write(JSON.stringify({found,missing,observed,real,overflow:errorR
         result(c,"xcrun",["simctl","launch","owned","com.example.App"],{...ok,stdout:"com.example.App: 123\n"});
         const container=join(c.homeDir,"ios-app-container");result(c,"xcrun",["simctl","get_app_container","owned","bundle"],{...ok,stdout:container+"\n"});expect(lstatSync(container).isDirectory()).toBe(true);
         const screenshot=join(c.homeDir,"screen space 한글.png");result(c,"xcrun",["simctl","io","owned","screenshot",screenshot],ok);expect(readFileSync(screenshot,"utf8")).toBe("fakepng");
-        result(c,"xcodebuild",["-version"],ok);result(c,"appium-xcuitest-driver",["a b","한글",'"quoted"',"C:\\fixture"],ok);
-        const log=readFileSync(c.logPath,"utf8");expect(log).toContain("xcrun simctl create "+name+" device type runtime\n");expect(log).toContain("xcodebuild -version\n");expect(log).toContain('appium-xcuitest-driver a b 한글 "quoted" C:\\fixture\n');
+        result(c,"xcodebuild",["-version"],ok);result(c,"xcodebuild",["a b","한글",'"quoted"',"C:\\fixture"],ok);
+        const log=readFileSync(c.logPath,"utf8");expect(log).toContain("xcrun simctl create "+name+" device type runtime\n");expect(log).toContain("xcodebuild -version\n");expect(log).toContain('xcodebuild a b 한글 "quoted" C:\\fixture\n');
     });
     it.each(["bootstatus","shutdown","delete"])("preserves %s replacement and one-shot failure effect order",{timeout:TIMEOUT},async command=>{
         const c=await allocate(),target=join(c.homeDir,"allocated state.json");
@@ -146,8 +146,8 @@ process.stdout.write(JSON.stringify({found,missing,observed,real,overflow:errorR
         expect(await request("GET","/status")).toEqual({status:200,text:'{"value":{"ready":true}}'});
         const body='{"capabilities":{"alwaysMatch":{"raw":"한글 quote \\"value\\""}}}';
         expect(await request("POST","/session",body)).toEqual({status:200,text:'{"value":{"sessionId":"IOS-SESSION-1"}}'});
-        expect(await request("GET","/session/IOS-SESSION-1")).toEqual({status:200,text:'{"value":{"sessionId":"IOS-SESSION-1"}}'});
-        writeFileSync(join(c.homeDir,"stale-ios-session"),"1");expect(await request("GET","/session/IOS-SESSION-1")).toEqual({status:404,text:'{"value":{"error":"stale"}}'});expect(existsSync(join(c.homeDir,"stale-ios-session"))).toBe(false);
+        expect(await request("GET","/session/IOS-SESSION-1/timeouts")).toEqual({status:200,text:'{"value":{"implicit":0}}'});
+        writeFileSync(join(c.homeDir,"stale-ios-session"),"1");expect(await request("GET","/session/IOS-SESSION-1/timeouts")).toEqual({status:404,text:'{"value":{"error":"invalid session id"}}'});expect(existsSync(join(c.homeDir,"stale-ios-session"))).toBe(false);
         expect(await request("GET","/session/IOS-SESSION-1/source")).toEqual({status:200,text:'{"value":"<AppiumAUT><XCUIElementTypeApplication name=\\"Test\\"/></AppiumAUT>"}'});
         writeFileSync(join(c.homeDir,"stale-ios-session-source-fail"),"1");expect(await request("GET","/session/IOS-SESSION-1/source")).toEqual({status:500,text:'{"value":{"error":"source failed"}}'});
         expect(await request("GET","/session/IOS-SESSION-1/screenshot")).toEqual({status:200,text:'{"value":"'+Buffer.from("fake-real-ios-png").toString("base64")+'"}'});
@@ -155,7 +155,7 @@ process.stdout.write(JSON.stringify({found,missing,observed,real,overflow:errorR
         expect(await request("POST","/session/IOS-SESSION-1/execute/sync",'{"script":"mobile: activeAppInfo"}')).toEqual({status:200,text:'{"value":{"bundleId":"com.example.Real","name":"Real"}}'});
         const target=join(c.homeDir,"allocated conflict.json");writeFileSync(target,"before");writeFileSync(join(c.homeDir,"fake-ios-real-state-conflict-path"),target);writeFileSync(join(c.homeDir,"fake-ios-real-state-conflict.json"),"after");
         expect(await request("DELETE","/session/IOS-SESSION-1")).toEqual({status:200,text:'{"value":null}'});expect(readFileSync(target,"utf8")).toBe("after");expect(existsSync(join(c.homeDir,"fake-ios-real-state-conflict-path"))).toBe(false);
-        expect(await request("GET","/session/IOS-SESSION-1")).toEqual({status:404,text:'{"value":{"error":"unknown route"}}'});
+        expect(await request("GET","/session/IOS-SESSION-1/timeouts")).toEqual({status:404,text:'{"value":{"error":"unknown route"}}'});
         expect(await request("POST","/session","{}")).toEqual({status:200,text:'{"value":{"sessionId":"IOS-SESSION-2"}}'});
         const log=readFileSync(c.logPath,"utf8");expect(log).toContain("appium-session-body "+body+"\n");expect(log).toContain('appium-command-body /session/IOS-SESSION-1/keys {"raw":"한글"}\n');
         const diagnostic=readFileSync(join(c.homeDir,"fake-ios-lifetime.jsonl"),"utf8");expect(Buffer.byteLength(diagnostic)).toBeLessThanOrEqual(8192);expect(diagnostic.trimEnd().split("\n").length).toBeLessThanOrEqual(64);

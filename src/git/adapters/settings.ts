@@ -40,10 +40,13 @@ const hint = new RegExp("\\[(http|url|credential|protocol|ssh|transfer|fetch)|in
     + "|program|filter|driver|textconv|external|uploadpack|receivepack|vcs|update|lfs","i");
 const sizeLimit = 1024 * 1024;
 
-export interface Settings { own: Setting[]; user: Set<string>;
+export interface Settings { own: Setting[]; /** In the order in which Git reads them, because an empty value can end a list. */ user: Setting[];
     /** The folder of the hooks, if a setting names one. `own`: only the repository does. */
     hooksPath?: {value: string; own: boolean} }
 const same = (key: string, value: string) => key + "\n" + value;
+const has = (list: Setting[], key: string, value: string) => list.some(entry => entry[0] === key && entry[1] === value);
+/** What counts for a setting with one value: the last word, and that of the repository comes last. */
+export const lastValue = ({own,user}: Settings, key: string) => [...user,...own].filter(entry => entry[0] === key).at(-1)?.[1];
 /** All settings in one moment, those of the repository apart. Undefined if Git refuses the folder. */
 export async function settingsOf(cwd: string): Promise<Settings | undefined> {
     const link = readLink(cwd);
@@ -55,7 +58,7 @@ export async function settingsOf(cwd: string): Promise<Settings | undefined> {
 }
 /** From what `git config --list --show-scope --null` prints. */
 export function settingsFrom(listed: string): Settings {
-    const parts = listed.split("\0"), user = new Set<string>(), own: Setting[] = [];
+    const parts = listed.split("\0"), user: Setting[] = [], own: Setting[] = [];
     let hooksPath: Settings["hooksPath"];
     for (let i = 0; i + 1 < parts.length; i += 2) {
         const entry = parts[i + 1], end = entry.indexOf("\n");
@@ -63,8 +66,8 @@ export function settingsFrom(listed: string): Settings {
         // These options are from CCC itself.
         if (parts[i] === "command") continue;
         const isOwn = ["local","worktree"].includes(parts[i]);
-        if (isOwn) own.push([key,value]); else user.add(same(key,value));
-        if (key === "core.hookspath") hooksPath = {value,own:isOwn && !user.has(same(key,value))};
+        (isOwn ? own : user).push([key,value]);
+        if (key === "core.hookspath") hooksPath = {value,own:isOwn && !has(user,key,value)};
     }
     return {own,user,...(hooksPath ? {hooksPath} : {})};
 }
@@ -98,7 +101,7 @@ export function commandsIn({own,user}: Settings): Setting[] {
         const command = programs.test(key) && value !== "" && (!key.startsWith("submodule.") || value.startsWith("!"));
         // An empty helper only ends the list of those before it. Any other empty value has a meaning, such as "off".
         const connection = connections.test(key) && !programs.test(key);
-        if ((command || connection) && !user.has(same(key,value))) found.set(same(key,value),open(key,value));
+        if ((command || connection) && !has(user,key,value)) found.set(same(key,value),open(key,value));
     }
     return [...found.values()];
 }
@@ -203,22 +206,27 @@ function alone(key: string, value: string) {
 }
 /** The programs that the user has set up for all repositories, for the same reason. */
 export function ownPrograms({user}: Settings, change: (setting: Setting) => Setting = setting => setting): Setting[] {
-    const all = [...user].map((entry): Setting => { const end = entry.indexOf("\n"); return [entry.slice(0,end),entry.slice(end + 1)]; });
-    const helpers = all.filter(([key]) => /^credential\.(.*\.)?helper$/s.test(key));
+    const helpers = user.filter(([key]) => /^credential\.(.*\.)?helper$/s.test(key));
     return [...(helpers.length ? [["credential.helper",""] as const,...helpers] : []),
-        ...all.filter(([key]) => /^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|gpg\.(.*\.)?program)$/s.test(key)).map(change)];
+        ...user.filter(([key]) => /^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|gpg\.(.*\.)?program)$/s.test(key)).map(change)];
 }
 
 /** Settings that name a list of patterns. Git gets a copy of the list. */
 const lists = ["core.excludesfile","core.attributesfile"];
 const escaped = (value: string) => '"' + value.replace(/[\\"]/g,"\\$&").replace(/\n/g,"\\n") + '"';
+function written(key: string, value: string) {
+    const [,section,sub,name] = partsOf(key);
+    return section ? "[" + section + (sub === undefined ? "" : " " + escaped(sub)) + "]\n\t" + name + " = " + escaped(value) + "\n" : "";
+}
+/** The settings of the user for all repositories as they count here, in one file: which others it names can depend on the Git directory. */
+export const userSettings = ({user}: Settings) => user.filter(([key]) => !/^include(if\..*)?\.path$/s.test(key)).map(([key,value]) => written(key,value)).join("");
 /** The text of a settings file, and the lists that it names, by the name of their setting. */
 export interface PrivateFiles { config: string; lists: Map<string,string> }
 export function writeSettings(settings: Setting[], place: string, base: string): PrivateFiles {
     const files: PrivateFiles = {config:"",lists:new Map()};
     for (const [key,value] of settings) {
-        const [,section,sub,name] = partsOf(key);
-        if (!section) continue;
+        const name = partsOf(key)[3];
+        if (!name) continue;
         let used = programs.test(key) ? alone(key,value) : value;
         if (lists.includes(key)) {
             let patterns = "";
@@ -227,7 +235,7 @@ export function writeSettings(settings: Setting[], place: string, base: string):
             files.lists.set(name,patterns);
             used = join(place,name);
         }
-        files.config += "[" + section + (sub === undefined ? "" : " " + escaped(sub)) + "]\n\t" + name + " = " + escaped(used) + "\n";
+        files.config += written(key,used);
     }
     return files;
 }

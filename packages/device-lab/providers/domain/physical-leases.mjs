@@ -23,5 +23,3 @@ export function samePhysicalState(left,right) { return JSON.stringify(left) === 
 export function samePhysicalLeaseIdentity(left,right) { return left.backend === right.backend && left.hardwareId === right.hardwareId && left.ownerId === right.ownerId && left.deviceId === right.deviceId && left.claimId === right.claimId && left.claimNonce === right.claimNonce; }
 /** @template {{hardwareId:string}} Lease @param {Lease[]} leases @param {string} hardwareId @param {Lease|null} lease */
 export function replacePhysicalAggregate(leases,hardwareId,lease) { const remaining = leases.filter(entry => entry.hardwareId !== hardwareId); return lease ? [...remaining,lease] : remaining; }
-/** @template {{hardwareId:string,ownerId:string,deviceId?:string|null}} Lease @param {Lease[]} leases @param {string} owner @param {string} hardwareId @param {string|null|undefined} deviceId */
-export function removePhysicalAggregate(leases,owner,hardwareId,deviceId) { return leases.filter(lease => lease.hardwareId !== hardwareId || lease.ownerId !== owner || Boolean(deviceId && lease.deviceId !== deviceId)); }
