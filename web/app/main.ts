@@ -369,6 +369,13 @@ document.addEventListener("keydown",event => {
     if (event.key === "Escape" && !typing && !event.isComposing) uncover();
 },true);
 document.querySelector(".content")!.addEventListener("pointerdown",uncover);
+// A file that is let go where nothing takes it would be opened by the browser, in a new tab or in place of this page.
+document.addEventListener("dragover",event => {
+    if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "none";
+});
+document.addEventListener("drop",event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
 window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
 
 draw();

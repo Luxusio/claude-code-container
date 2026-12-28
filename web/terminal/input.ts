@@ -187,15 +187,17 @@ export type Input = ReturnType<typeof createInput>;
 // eslint-disable-next-line no-control-regex
 export const pastedText = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,"");
 
+export const isImage = (file: {type: string}) => file.type.startsWith("image/");
+
 /** What a paste means. A terminal takes text and images. */
 export function pastedContent<T extends {name: string; type: string}>(text: string, files: T[]): {text: string} | {images: T[]} {
-    const images = files.filter(f => f.type.startsWith("image/"));
+    const images = files.filter(isImage);
     return images.length && meansFiles(text,files) ? {images} : {text};
 }
 
 /** What xterm sends by itself: answers to questions of the program and reports about the focus
  *  and about a mouse that moves without a pressed button. Never a key.
- *  The answer about the cursor is missing here, because Shift+F3 looks the same. */
+ *  The answer about the cursor is missing here, because Shift+F3 looks the same. The terminal knows when it was asked. */
 // eslint-disable-next-line no-control-regex
 const automatic = /^\x1b(?:\[[IO]|\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
 export const automaticAnswer = (data: string) => automatic.test(data);
