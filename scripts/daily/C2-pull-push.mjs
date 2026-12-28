@@ -21,6 +21,7 @@ await task("C2","받기와 올리기",async t => {
     const there = (branch = "main") => t.git(remote,"rev-parse",branch), here = () => git("rev-parse","HEAD"), clean = () => git("status","--porcelain") === "";
 
     const server = await t.serve(mine), {open} = await t.browser(), page = await open(server.url);
+    page.on("requestfinished",r => { const text = r.postData() ?? ""; if (text.includes("gitStatus")) console.log("LOOK " + new Date().toISOString().slice(14,23) + " " + Math.round(r.timing().responseEnd)); });
     const panel = page.locator('[data-panel="git"]'), bar = panel.locator(".git-bar"), notice = panel.locator(".git-notice"), op = panel.locator(".git-op"), sheet = page.locator("dialog[open]");
     const tool = name => bar.getByRole("button",{name,exact:true}), press = name => tool(name).click();
     const says = (text, where = notice) => where.getByText(text,{exact:false}).filter({visible:true}).first().waitFor({timeout:10000});
