@@ -6,6 +6,7 @@ import { createBelow, readBelow, removeBelow, UnsafeFile } from "@ccc/safe-files
 import { containerEngineFailureHint, getRuntimeInfo, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { readFromEngine } from "../../runtime/adapters/engine-wait.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
+import { windowsDriveSource } from "../../runtime/domain/windows-source.js";
 import { projectPathsEquivalent } from "../../utils.js";
 import { proveWslBindSourceIdentity } from "../../wsl-bind-source-proof.js";
 import type { LiveSourceProof, MountVerification, ObservedMountContract, RequiredMountContract } from "../../bind-mount-verification.js";
@@ -458,8 +459,9 @@ export function projectPathIdentityMatches(left: string, right: string): boolean
 
 function windowsBindSourceIdentity(path: string): string | null {
     const slashed = path.replace(/\\/g, "/").replace(/^\/\/\?\//, "");
-    const desktop = /^\/(?:run\/desktop\/mnt\/host|host_mnt)\/([a-z])\/(.+)$/i.exec(slashed);
-    if (desktop) return `${desktop[1].toLowerCase()}:/${desktop[2]}`.toLowerCase();
+    // Outside of Windows, /mnt/c is a folder like any other.
+    const known = process.platform === "win32" || !slashed.startsWith("/mnt/") ? windowsDriveSource(slashed) : undefined;
+    if (known) return known.toLowerCase();
     const drive = /^([a-z]):\/(.+)$/i.exec(slashed);
     return drive ? `${drive[1].toLowerCase()}:/${drive[2]}`.toLowerCase() : null;
 }

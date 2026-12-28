@@ -99,7 +99,7 @@ export function validateNativeRuntimeInvocation(value: unknown): NativeRuntimeIn
     } else if (input.runtime === "podman" && kind === "podman-local") {
         const source = record(input.transport, ["kind", "graphRoot", "runRoot", "storageDriver", "storageOptions", "transientStore"]);
         transport = Object.freeze({ kind, graphRoot: absolute(source.graphRoot), runRoot: absolute(source.runRoot),
-            storageDriver: string(source.storageDriver), storageOptions: validatedStorageOptions(source.storageOptions), transientStore: boolean(source.transientStore) });
+            storageDriver: string(source.storageDriver), storageOptions: validatedStorageOptions(source.storageOptions), transientStore: source.transientStore === null ? null : boolean(source.transientStore) });
     } else if (input.runtime === "podman" && kind === "podman-remote") {
         const source = record(input.transport, ["kind", "url", "identityFile", "machine", "tls"]);
         const tls = record(source.tls, ["caFile", "certFile", "keyFile"]);
@@ -173,7 +173,7 @@ export function compileNativeRuntimeInvocation(
             `--tlscacert=${transport.tls.caFile ?? ""}`, `--tlscert=${transport.tls.certFile ?? ""}`, `--tlskey=${transport.tls.keyFile ?? ""}`];
     } else if (transport.kind === "podman-local") {
         prefix = ["--remote=false", "--root", transport.graphRoot, "--runroot", transport.runRoot, "--storage-driver", transport.storageDriver,
-            ...transport.storageOptions.flatMap(option => ["--storage-opt", option]), `--transient-store=${transport.transientStore}`];
+            ...transport.storageOptions.flatMap(option => ["--storage-opt", option]), ...(transport.transientStore === null ? [] : [`--transient-store=${transport.transientStore}`])];
     } else {
         prefix = ["--remote=true", "--connection", CONNECTION_ALIAS];
         connection = Object.freeze({ URI: transport.url, Identity: transport.identityFile ?? "", IsMachine: transport.machine,
@@ -388,7 +388,7 @@ export function captureNativeRuntimeInvocation(runtime: RuntimeName, options: Na
             if (!host.serviceIsRemote) {
                 const store = metadataObject(info.store);
                 transport = { kind: "podman-local", graphRoot: absolute(store.graphRoot), runRoot: absolute(store.runRoot), storageDriver: string(store.graphDriverName),
-                    storageOptions: storageOptions(store.graphOptions), transientStore: Object.hasOwn(store, "transientStore") ? boolean(store.transientStore) : false };
+                    storageOptions: storageOptions(store.graphOptions), transientStore: Object.hasOwn(store, "transientStore") ? boolean(store.transientStore) : null };
             } else {
                 const alias = read("CONTAINER_CONNECTION");
                 let url = alias ? undefined : read("CONTAINER_HOST");

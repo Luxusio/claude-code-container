@@ -134,6 +134,7 @@ export {
     projectPathIdentityMatches,
 } from "./container/adapters/container-mount-observations.js";
 export type { BindMountSourceIdentity } from "./container/adapters/container-mount-observations.js";
+import { windowsDriveSource } from "./runtime/domain/windows-source.js";
 import type { MountPresencePolicy, MountVerification } from "./bind-mount-verification.js";
 
 const MANAGED_MCP_BUNDLES = ["device-lab-mcp"] as const;
@@ -1681,8 +1682,7 @@ const DESKTOP_AGENT = "/run/host-services/ssh-auth.sock";
 /** Where on this computer the agent was that a container was made with. Docker Desktop has names of its own for the folders of the computer. */
 function earlierAgentPlace(source: string, container: Record<string, unknown>, dockerDesktop: boolean, linux: boolean): string | undefined {
     if (process.platform === "win32") {
-        const drive = /^\/run\/desktop\/mnt\/host\/([a-z])\/(.*)$/.exec(source);
-        const place = drive ? `${drive[1].toUpperCase()}:\\${drive[2]}` : source;
+        const place = (windowsDriveSource(source) ?? source).replace(/^[a-z]:/, drive => drive.toUpperCase());
         return /^[A-Za-z]:[\\/]/.test(place) ? place.replace(/\//g, "\\") : undefined;
     }
     if (!linux) return undefined;
