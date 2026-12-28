@@ -28,7 +28,7 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
     const project = {id:"p",name:"p",checkouts:[{id:"c",path:"/p",state:"ready"}]}, answer = {threads,turns:1,stopped:false,most:3,decisions:[]}, select = vi.fn();
     let changed: (events: object[]) => void = () => undefined;
-    setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
+    setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
     const failed = vi.fn(), asked: string[] = [], change = createChange({allow:async () => false,failed,say() {},send:more.send as never,tell() {},projectName:() => undefined});
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
         request:async (action: string) => { asked.push(action); return action === "threadRead" ? structuredClone(answer) : {entries:[],more:false,readable:true}; }} as unknown as App;

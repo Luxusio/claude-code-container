@@ -7389,7 +7389,7 @@ type NativeHyperVProvisionMedia = ReturnType<typeof hyperVGuestProvisionMediaCom
 
 function nativeHyperVConnection(normalized: NormalizedBrokerOptions, provider: "powershell" | "ssh"): NativeHyperVConnection | null {
     const executable = provider === "ssh"
-        ? providerExecutable("ssh", normalized)
+        ? providerExecutable("ssh.exe", normalized) || providerExecutable("ssh", normalized)
         : providerExecutable("powershell.exe", normalized) || providerExecutable("pwsh", normalized) || providerExecutable("powershell", normalized);
     return executable ? { executable } : null;
 }
