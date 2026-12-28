@@ -10,7 +10,7 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 
 let home: string, project: string, file: string, notices: Map<string,NewNotice>;
 const folder = () => join(home,".ccc/server/state"), report = vi.fn();
-const links: SavedCoordinator = {port:43210,keys:[{hash:"a".repeat(64),id:randomUUID()}],sessions:[],messages:[],external:{}};
+const links: SavedCoordinator = {port:43210,keys:[{hash:"a".repeat(64),id:randomUUID()}],sessions:[],messages:[],external:{},commitRule:{}};
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
@@ -39,7 +39,7 @@ it("reads its own links and those without a version", () => {
 });
 
 it("leaves the links of a newer version where they are, says so once and forgets it when they fit again", () => {
-    const text = JSON.stringify({...links,version:2,messages:{later:"format"}}), read = reader();
+    const text = JSON.stringify({...links,version:3,messages:{later:"format"}}), read = reader();
     writeFileSync(file,text,{mode:0o600});
     for (let i = 0; i < 2; i++) expect(() => read(project)).toThrow(expect.objectContaining({code:"state-newer"}));
     expect([readFileSync(file,"utf8"),aside()]).toEqual([text,[]]);

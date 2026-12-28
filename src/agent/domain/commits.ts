@@ -26,15 +26,31 @@ export function firstTime() {
     };
 }
 /** One per coordinator. The whole rule goes out with the first prompt of a conversation, then one line, which also outlives a summary of the conversation. */
-export function commitRule(enabled: () => boolean) {
-    const told = firstTime();
+/** Sessions that know the rule, with the conversation in which they heard it, "" while that is not known. Kept, because an agent goes on with it after CCC
+ *  has started again or the conversation was opened in another session. */
+export type SavedCommitRule = Record<string,string>;
+const longest = 300;
+export function commitRule(enabled: () => boolean, saved: SavedCommitRule = {}) {
+    const heard = new Map(Object.entries(saved)), shows = new Map([...heard].filter(([,id]) => id));
     return {
         /** For the next prompt of a session. "" if there is nothing to say. */
         text(session: string) {
-            if (enabled()) return told.first(session) ? rule : reminder;
-            return told.forget(session) ? ended : "";
+            if (!enabled()) return heard.delete(session) ? ended : "";
+            const isNew = !heard.has(session);
+            if (isNew) heard.set(session,shows.get(session) ?? "");
+            for (const old of [...heard.keys()].slice(0,-longest)) heard.delete(old);
+            return isNew ? rule : reminder;
         },
-        conversation:told.conversation,
+        conversation(session: string, id: string) {
+            const before = shows.get(session), isKnown = [...heard].some(([other,of]) => other !== session && of === id);
+            shows.set(session,id);
+            for (const old of [...shows.keys()].slice(0,-longest)) shows.delete(old);
+            // The first one is reported together with its first prompt. Another one has heard nothing, unless it did in an earlier session.
+            if (isKnown || heard.has(session) && (before === undefined || before === id)) heard.set(session,id);
+            else heard.delete(session);
+            for (const [other,of] of [...heard]) if (other !== session && of === id) heard.delete(other);
+        },
+        saved:(): SavedCommitRule => Object.fromEntries(heard),
     };
 }
 /** Room that a prompt keeps for it. */
