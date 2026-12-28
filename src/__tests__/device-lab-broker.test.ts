@@ -3162,6 +3162,20 @@ try {
         expect(lstatSync(logPath as string)).toEqual(expect.objectContaining({ nlink: 1 }));
     });
 
+    it.each([false, true])("does not end a broker that is still starting when the caller goes on (exited: %s)", async exited => {
+        const child = Object.assign(new EventEmitter(), { pid: 45679, unref: vi.fn() });
+        const terminateProcess = vi.fn(() => ({ ok: true }));
+        const pending = ensureHostDeviceBroker({
+            cwd: "/project/broker-still-starting", processIdentityReader: () => null, processStartTokenReader: () => null,
+            bindHost: "127.0.0.1", probeHost: "127.0.0.1", port: 65533, cliPath: "/opt/ccc/dist/index.js",
+            timeoutMs: 1, startupTimeoutMs: 300, keepStarting: true, terminateProcess,
+            spawnImpl: (() => { if (exited) setTimeout(() => child.emit("exit", 1), 10); return child; }) as never,
+        });
+        expect(await pending).toMatchObject(exited ? { ok: false, error: "host-broker-health-timeout" } : { ok: true, starting: true, port: 65533 });
+        expect(terminateProcess).not.toHaveBeenCalled();
+        child.emit("exit", 0);
+    });
+
     it("keeps the event loop responsive while an asynchronous provider command runs", async () => {
         let timerObserved = false;
         const command = defaultProviderCommandRunnerAsync({

@@ -828,6 +828,8 @@ export interface HostDeviceBrokerOptions extends DeviceBrokerOptions {
     probeHost?: string;
     timeoutMs?: number;
     startupTimeoutMs?: number;
+    /** Do not wait longer than `startupTimeoutMs`, but let a broker that is still starting go on. The answer then says `starting`. */
+    keepStarting?: boolean;
     spawnImpl?: BrokerSpawn;
     portProcessResolver?: BrokerPortProcessResolver;
     processIdentityReader?: (pid: number, platform: NodeJS.Platform) => DeviceRuntimeProcessIdentity | null;
@@ -2331,10 +2333,10 @@ function retainRecentBrokerAttempt(attempts: unknown[], attempt: unknown) {
 
 export const retainRecentBrokerAttemptForTest = retainRecentBrokerAttempt;
 
-async function waitForHostBrokerReady(host: string, port: number, timeoutMs: number, cwd: string, expectedOwnerId: string, profile: string | undefined, statusTimeoutMs: number, healthTimeoutMs: number) {
+async function waitForHostBrokerReady(host: string, port: number, timeoutMs: number, cwd: string, expectedOwnerId: string, profile: string | undefined, statusTimeoutMs: number, healthTimeoutMs: number, ended = () => false) {
     const deadline = Date.now() + Math.max(1, timeoutMs);
     const attempts: unknown[] = [];
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && !ended()) {
         const remaining = Math.min(healthTimeoutMs, Math.max(1, deadline - Date.now()));
         const health = await probeHostBrokerHealth(host, port, remaining);
         retainRecentBrokerAttempt(attempts, health);
@@ -2599,102 +2601,113 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
         const spawnedProcessStartToken = generation?.token ?? null;
         child.unref();
 
-        const ready = await waitForHostBrokerReady(probeHost, port, startupTimeoutMs, normalized.cwd, ownerId, options.profile, statusProbeTimeoutMs, probeTimeoutMs);
-        if (!ready.available) {
-            const startupCleanup = startup.cleanup(generation);
-            return {
-                ok: false,
+        const keepStarting = options.keepStarting === true && startupTimeoutMs < DEVICE_BROKER_AUTO_START_TIMEOUT_MS;
+        const complete = async () => {
+            const ready = await waitForHostBrokerReady(probeHost, port, keepStarting ? DEVICE_BROKER_AUTO_START_TIMEOUT_MS : startupTimeoutMs,
+                normalized.cwd, ownerId, options.profile, statusProbeTimeoutMs, probeTimeoutMs, () => keepStarting && exited);
+            if (!ready.available) {
+                const startupCleanup = startup.cleanup(generation);
+                return {
+                    ok: false,
+                    ownerId,
+                    launched: true,
+                    reused: false,
+                    error: "host-broker-health-timeout",
+                    host: bindHost,
+                    probeHost,
+                    port,
+                    command,
+                    args,
+                    logPath,
+                    startupCleanup,
+                    attempts: [...prelaunchAttempts, ...ready.attempts],
+                };
+            }
+
+            const listener = portProcessResolver(port, normalized.platform);
+            const listenerIdentity = listener?.processIdentity
+                || (listener?.pid ? processIdentityReader(listener.pid, normalized.platform) : null);
+            const listenerStartToken = listener?.processStartToken
+                || listenerIdentity?.startToken
+                || (listener?.pid ? processStartTokenReader(listener.pid, normalized.platform) : null);
+            const verifiedIdentity = verifiedHostBrokerIdentity(ready.selected);
+            const listenerVerified = verifySpawnedHostBrokerListenerForTest(
+                pid,
+                spawnedProcessIdentity,
+                listener,
+                listenerIdentity,
+                port,
+                normalized.trustedCliPaths,
+                {
+                    spawned: spawnedProcessStartToken,
+                    listener: listenerStartToken,
+                    status: verifiedIdentity?.processStartToken,
+                },
+            );
+            if (exited || !listenerVerified || !verifiedIdentity || verifiedIdentity.pid !== pid) {
+                const startupCleanup = startup.cleanup(generation);
+                return {
+                    ok: false,
+                    ownerId,
+                    launched: true,
+                    reused: false,
+                    error: "host-broker-launch-process-unverified",
+                    host: bindHost,
+                    probeHost,
+                    port,
+                    command,
+                    args,
+                    logPath,
+                    startupCleanup,
+                    listener: listener ? { pid: listener.pid, processIdentity: listenerIdentity } : null,
+                    attempts: [...prelaunchAttempts, ...ready.attempts],
+                };
+            }
+
+            const runtime = {
+                name: DEVICE_BROKER_NAME,
+                managedBy: "ccc-host",
+                version: DEVICE_LAB_VERSION,
                 ownerId,
-                launched: true,
-                reused: false,
-                error: "host-broker-health-timeout",
+                pid,
                 host: bindHost,
                 probeHost,
+                hostCandidates: hostBrokerProbeCandidates(bindHost, probeHost),
                 port,
                 command,
                 args,
+                cwd: normalized.cwd,
+                profile: options.profile || null,
                 logPath,
-                startupCleanup,
-                attempts: [...prelaunchAttempts, ...ready.attempts],
+                startedAt: verifiedIdentity.startedAt,
+                processStartToken: verifiedIdentity.processStartToken || listenerStartToken || null,
             };
-        }
-
-        const listener = portProcessResolver(port, normalized.platform);
-        const listenerIdentity = listener?.processIdentity
-            || (listener?.pid ? processIdentityReader(listener.pid, normalized.platform) : null);
-        const listenerStartToken = listener?.processStartToken
-            || listenerIdentity?.startToken
-            || (listener?.pid ? processStartTokenReader(listener.pid, normalized.platform) : null);
-        const verifiedIdentity = verifiedHostBrokerIdentity(ready.selected);
-        const listenerVerified = verifySpawnedHostBrokerListenerForTest(
-            pid,
-            spawnedProcessIdentity,
-            listener,
-            listenerIdentity,
-            port,
-            normalized.trustedCliPaths,
-            {
-                spawned: spawnedProcessStartToken,
-                listener: listenerStartToken,
-                status: verifiedIdentity?.processStartToken,
-            },
-        );
-        if (exited || !listenerVerified || !verifiedIdentity || verifiedIdentity.pid !== pid) {
-            const startupCleanup = startup.cleanup(generation);
+            writeHostBrokerRuntime(runtimeFile, runtime);
             return {
-                ok: false,
+                ok: true,
                 ownerId,
                 launched: true,
                 reused: false,
-                error: "host-broker-launch-process-unverified",
+                runtime,
                 host: bindHost,
                 probeHost,
                 port,
-                command,
-                args,
-                logPath,
-                startupCleanup,
-                listener: listener ? { pid: listener.pid, processIdentity: listenerIdentity } : null,
+                verifiedProtocolVersion: verifiedHostBrokerProtocol(ready.selected),
+                ...(verifiedIdentity ? {
+                    verifiedBrokerPid: verifiedIdentity.pid,
+                    verifiedBrokerStartedAt: verifiedIdentity.startedAt,
+                    verifiedBrokerProcessStartToken: verifiedIdentity.processStartToken,
+                } : {}),
                 attempts: [...prelaunchAttempts, ...ready.attempts],
             };
-        }
-
-        const runtime = {
-            name: DEVICE_BROKER_NAME,
-            managedBy: "ccc-host",
-            version: DEVICE_LAB_VERSION,
-            ownerId,
-            pid,
-            host: bindHost,
-            probeHost,
-            hostCandidates: hostBrokerProbeCandidates(bindHost, probeHost),
-            port,
-            command,
-            args,
-            cwd: normalized.cwd,
-            profile: options.profile || null,
-            logPath,
-            startedAt: verifiedIdentity.startedAt,
-            processStartToken: verifiedIdentity.processStartToken || listenerStartToken || null,
         };
-        writeHostBrokerRuntime(runtimeFile, runtime);
-        return {
-            ok: true,
-            ownerId,
-            launched: true,
-            reused: false,
-            runtime,
-            host: bindHost,
-            probeHost,
-            port,
-            verifiedProtocolVersion: verifiedHostBrokerProtocol(ready.selected),
-            ...(verifiedIdentity ? {
-                verifiedBrokerPid: verifiedIdentity.pid,
-                verifiedBrokerStartedAt: verifiedIdentity.startedAt,
-                verifiedBrokerProcessStartToken: verifiedIdentity.processStartToken,
-            } : {}),
-            attempts: [...prelaunchAttempts, ...ready.attempts],
-        };
+        const completion = complete();
+        if (!keepStarting) return await completion;
+        // A broker that comes up later is recorded, and one that never does is ended, while the caller goes on.
+        completion.catch(() => { /* the caller has its answer, and the log says the rest */ });
+        return await Promise.race([completion, sleep(startupTimeoutMs).then(() => ({
+            ok: true, starting: true, ownerId, launched: true, reused: false, host: bindHost, probeHost, port, command, args, logPath, attempts: prelaunchAttempts,
+        }))]);
     } catch (error) {
         return {
             ok: false,
@@ -11776,7 +11789,7 @@ export async function deviceBrokerCliAsync(
     const readinessRecord = readiness as Record<string, unknown>;
     if (!args.includes("--verbose")) {
         if (!readiness.ok) {
-            const reason = "error" in readiness ? readiness.error : readiness.reason || "unknown";
+            const reason = "error" in readiness ? readiness.error : ("reason" in readiness && readiness.reason) || "unknown";
             console.error(`Broker: unavailable (${reason})`);
             if ("diagnostics" in readiness && Array.isArray(readiness.diagnostics)) {
                 for (const diagnostic of new Set(readiness.diagnostics)) console.error(String(diagnostic));
@@ -11797,7 +11810,7 @@ export async function deviceBrokerCliAsync(
     }, true));
     if (!readiness.ok) {
         console.error(`brokerReady: false`);
-        console.error(`brokerRepairError: ${"error" in readiness ? readiness.error : readiness.reason || "unknown"}`);
+        console.error(`brokerRepairError: ${"error" in readiness ? readiness.error : ("reason" in readiness && readiness.reason) || "unknown"}`);
         if ("diagnostics" in readiness && Array.isArray(readiness.diagnostics)) {
             for (const diagnostic of readiness.diagnostics) {
                 console.error(`brokerRepairDiagnostic: ${diagnostic}`);
