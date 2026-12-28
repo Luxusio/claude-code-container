@@ -26,6 +26,16 @@ async function copy(from: string, to: string) {
 const endPrograms = "$folder = $env:CCC_PROGRAMS.TrimEnd('\\') + '\\'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($folder,[StringComparison]::OrdinalIgnoreCase) }"
     + " | ForEach-Object { try { $_.Kill() } catch { } }";
 
+/** Names a process that ends what belongs to a session, see src/session/adapters/session-ownership.ts. */
+const findCleanup = "$ErrorActionPreference = 'Stop'; $folder = $env:CCC_PROGRAMS.TrimEnd('\\') + '\\'; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and"
+    + " $_.ExecutablePath.StartsWith($folder,[StringComparison]::OrdinalIgnoreCase) -and $_.CommandLine -like '*session-ownership-guardian*' } | Select-Object -First 1 -ExpandProperty ProcessId";
+/** What it writes. Undefined if it failed. */
+function powershell(script: string, folder: string, timeout: number) {
+    const shell = join(process.env.SystemRoot || "C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+    return new Promise<string | undefined>(done => { execFile(shell,["-NoLogo","-NoProfile","-NonInteractive","-Command",script],
+        {env:{...process.env,CCC_PROGRAMS:folder},timeout,windowsHide:true},(error,out) => done(error ? undefined : out)); });
+}
+
 /** The programs that run server and terminals. They go on after the app has ended.
  *  On macOS they are ordinary files in the app. On Windows the user moves, replaces or deletes the folder of the app while they
  *  run, so they get a copy in a place that belongs to CCC, one for every build. `build` is a file with the name of the build. */
@@ -56,12 +66,14 @@ export function runtime(resources: string, copies: string) {
                 catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
             });
         },
+        /** Whether an ended session still stops its container and its devices. True if that cannot be told. */
+        async cleaning() {
+            return windows && existsSync(copies) && (await powershell(findCleanup,copies,15000))?.trim() !== "";
+        },
         /** Ends all programs that run from the copies, whatever started them. Nothing else than CCC runs from there. */
         async endAll() {
             if (!windows || !existsSync(copies)) return;
-            const shell = join(process.env.SystemRoot || "C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
-            await new Promise<void>(done => { execFile(shell,["-NoLogo","-NoProfile","-NonInteractive","-Command",endPrograms],
-                {env:{...process.env,CCC_PROGRAMS:copies},timeout:60000,windowsHide:true},() => done()); });
+            await powershell(endPrograms,copies,60000);
         },
         /** Removes the copies of other builds. Call it only while no session runs: its hooks may be in one of them. */
         async tidy() {

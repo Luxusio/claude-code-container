@@ -45,10 +45,10 @@ describe("multi removal application boundaries", () => {
         }
         expect(f.trace).toEqual([]);
     });
-    it("relays opaque identities and original request in source order, publishing mutable results", () => {
+    it("relays opaque identities and original request with the repositories last, publishing mutable results", () => {
         const f = fixture(); const result = createMultiWorkspaceRemoval(f.ports)(request, f.workspace);
         expect(result).toEqual({ removed: ["repo", "copy"], errors: [] });
-        expect(f.trace).toEqual(["source", "destination:repo", "exists:workspace/repo", "refusal", "destination:copy", "exists:workspace/copy", "compare", "remaining", "destination:repo", "exists:workspace/repo", "assert", "match", "repo-identity", "registration", "remove-repo", "destination:copy", "exists:workspace/copy", "assert", "scan-workspace", "copy-identity", "remove-copy", "exists:workspace/copy", "exists:workspace", "assert", "remaining", "remove-workspace"]);
+        expect(f.trace).toEqual(["source", "destination:repo", "exists:workspace/repo", "refusal", "destination:copy", "exists:workspace/copy", "compare", "remaining", "destination:copy", "exists:workspace/copy", "assert", "scan-workspace", "copy-identity", "remove-copy", "exists:workspace/copy", "destination:repo", "exists:workspace/repo", "assert", "match", "repo-identity", "registration", "remove-repo", "exists:workspace", "assert", "remaining", "remove-workspace"]);
         result.removed.push("mutable"); result.errors = ["mutable"];
     });
     it("deletes nothing while a copied file differs, unless forced", () => {

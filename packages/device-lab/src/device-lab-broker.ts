@@ -40,7 +40,7 @@ import { isSnapshotTool, snapshotInvocationLimits, type SnapshotAllowance } from
 import { createBrokerRecordingApplication } from "./device-lab/application/broker-recording.js";
 type BrokerAppiumVerification = {ok: true; serverUrl: string; port?: number; [field: string]: unknown} | {ok: false; error: string; [field: string]: unknown};
 import { createBrokerAppiumApplication } from "./device-lab/application/broker-appium.js";
-import { validateAppiumParams, appiumParamError, brokerOwnedAppiumPid, brokerOwnedAppiumEndpoint, brokerOwnedAppiumPort, brokerOwnedAppiumRuntime } from "./device-lab/domain/broker-appium.js";
+import { validateAppiumParams, appiumParamError, brokerOwnedAppiumEndpoint, brokerOwnedAppiumPort, brokerOwnedAppiumRuntime, endableAppiumRuntime, isAppiumAssociation } from "./device-lab/domain/broker-appium.js";
 import { createBrokerOwnerApplication } from "./device-lab/application/broker-owner.js";
 import type { BrokerOwnerRegistration as DeviceBrokerOwnerRegistration } from "./device-lab/domain/broker-owner.js";
 import type { BrokerAuthQuarantine } from "./device-lab/ports/broker-owner.js";
@@ -6238,7 +6238,7 @@ async function terminateWindowsProcessTreeAsync(
 
 async function terminateBrokerOwnedAppiumAsync(appium: unknown, normalized?: NormalizedBrokerOptions, stillCurrent: () => boolean = () => true) {
     if (!stillCurrent()) return { attempted: false, ok: false, reason: "owner-device-state-conflict" };
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     if (!runtime) return { attempted: false, ok: true };
     if (normalized && !normalized.usesDefaultCommandRunner)
         return { attempted: false, ok: true, simulated: true, reason: "injected-command-runner" };
@@ -6312,12 +6312,9 @@ async function cleanupAppiumTerminationAsync(appium: unknown, normalized: Normal
     const authorized = () => cleanupExitBudget(normalized, 1) > 0 && stillCurrent();
     if (cleanupExitBudget(normalized, 1) <= 0) return refused("cleanup-operation-deadline-exceeded");
     if (!stillCurrent()) return refused("owner-device-state-conflict");
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     if (!runtime) {
-        const associationOnly = cleanupRecord(appium) && appium.serverPid == null && appium.pid == null
-            && appium.processIdentity == null && appium.processOwner == null && appium.startedBy == null
-            && (typeof appium.sessionId === "string" || typeof appium.serverUrl === "string");
-        return associationOnly ? { ok: true, ended: true, receipt: { attempted: false, ok: true } } : refused("runtime-process-metadata-unverified");
+        return isAppiumAssociation(appium) ? { ok: true, ended: true, receipt: { attempted: false, ok: true } } : refused("runtime-process-metadata-unverified");
     }
     const receipt = await terminateBrokerOwnedAppiumAsync(appium, normalized, authorized);
     if (!stillCurrent()) return { ok: false, ended: false, receipt: { ...receipt, ok: false, reason: "owner-device-state-conflict" } };
@@ -6408,7 +6405,7 @@ function terminateManagedAppiumPortListener(port: number, normalized: Normalized
 
 function terminateBrokerOwnedAppium(appium: unknown, normalized?: NormalizedBrokerOptions, stillCurrent: () => boolean = () => true) {
     if (!stillCurrent()) return { attempted: false, ok: false, reason: "owner-device-state-conflict" };
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     if (!runtime) return { attempted: false, ok: true };
     if (normalized && !normalized.usesDefaultCommandRunner) {
         return { attempted: false, ok: true, simulated: true, reason: "injected-command-runner" };
@@ -6480,7 +6477,7 @@ function terminateBrokerOwnedAppium(appium: unknown, normalized?: NormalizedBrok
 }
 
 async function terminateBrokerOwnedAppiumAndWait(appium: unknown, normalized: NormalizedBrokerOptions) {
-    const pid = brokerOwnedAppiumPid(appium);
+    const pid = endableAppiumRuntime(appium)?.pid;
     const signal = terminateBrokerOwnedAppium(appium, normalized);
     if (!signal.ok) return { ...signal, exited: false, exitVerified: true };
     if (!pid || process.platform === "win32") {
@@ -6492,7 +6489,7 @@ async function terminateBrokerOwnedAppiumAndWait(appium: unknown, normalized: No
     if (await waitForProcessExit(pid, DEVICE_BROKER_RECORDING_STOP_TIMEOUT_MS)) {
         return { ...signal, exited: true, exitVerified: true };
     }
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     const force = runtime ? signalDeviceRuntimeProcess(runtime, "SIGKILL") : { attempted: false, ok: false, reason: "runtime-process-metadata-missing" };
     const exited = force.ok && await waitForProcessExit(pid, 500);
     return {
@@ -6541,13 +6538,9 @@ function cleanupAppiumTermination(appium: unknown, normalized: NormalizedBrokerO
     const authorized = () => cleanupExitBudget(normalized, 1) > 0 && stillCurrent();
     if (cleanupExitBudget(normalized, 1) <= 0) return refused("cleanup-operation-deadline-exceeded");
     if (!stillCurrent()) return refused("owner-device-state-conflict");
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     if (!runtime) {
-        // A session association without process metadata has no owned process to terminate.
-        const associationOnly = cleanupRecord(appium) && appium.serverPid == null && appium.pid == null
-            && appium.processIdentity == null && appium.processOwner == null && appium.startedBy == null
-            && (typeof appium.sessionId === "string" || typeof appium.serverUrl === "string");
-        return associationOnly ? { ok: true, ended: true, receipt: { attempted: false, ok: true } }
+        return isAppiumAssociation(appium) ? { ok: true, ended: true, receipt: { attempted: false, ok: true } }
             : refused("runtime-process-metadata-unverified");
     }
     const receipt = terminateBrokerOwnedAppium(appium, normalized, authorized);
@@ -11266,7 +11259,8 @@ function brokerAppiumApplication(normalized: NormalizedBrokerOptions) {
         runtimeReceipt: runtime => new NativeAppiumRuntimeReceipt(runtime),
         launchServer: async (runtime, request) => {
             const remainingMs = normalized.usesDefaultCommandRunner ? captureBrokerNativeRemainingMs(() => request.timeoutMs) : undefined;
-            const args = ["server", "--port", String(request.port), "--base-path", "/"];
+            // Appium has no password, and listens on every network without an address.
+            const args = ["server", "--address", "127.0.0.1", "--port", String(request.port), "--base-path", "/"];
             if (request.backend.startsWith("android"))
                 args.push("--allow-insecure", "uiautomator2:adb_shell");
             const command: ProviderCommand = { mode: "detached", provider: "appium", executable: runtime.kind === "injected" ? runtime.executable : process.execPath,

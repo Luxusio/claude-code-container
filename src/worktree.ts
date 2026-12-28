@@ -2168,13 +2168,13 @@ function assertWorkspaceOwnership(
         throw new Error(`${terminalSafe(workspacePath)} is a Git repository of its own and not a workspace of ${terminalSafe(resolvedSource)}.`
             + " ccc does not delete it, also not with -f.");
     }
-    // A name like that of a workspace proves nothing: somebody else may have made the folder.
-    if (options.allowMissingRepositories && !sourceRepositories.some((source) => {
-        const destination = join(workspacePath, source.name);
-        return pathExistsStrict(destination) || registryContainsWorktree(source.path, destination);
-    })) {
+    // A name like that of a workspace proves nothing: somebody else may have made the folder, also after a
+    // workspace was deleted by hand that Git still lists. An empty folder holds nothing that could be lost.
+    const hasWorktree = sourceRepositories.some((source) => pathExistsStrict(join(workspacePath, source.name)));
+    if (options.allowMissingRepositories && !hasWorktree && readdirSync(workspacePath).length > 0) {
         throw new Error(`${terminalSafe(workspacePath)} contains no worktree of ${terminalSafe(resolvedSource)}, so ccc cannot tell whether it made this folder.`
-            + " It does not delete it, also not with -f. If you do not need the folder any more, delete it yourself.");
+            + " It does not delete it, also not with -f. If you do not need what is in the folder, delete its content yourself."
+            + " Then run this command again, which also removes the container of the workspace.");
     }
     for (const source of sourceRepositories) {
         const destination = join(workspacePath, source.name);
@@ -2183,7 +2183,8 @@ function assertWorkspaceOwnership(
             throw new Error(
                 `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`
                 + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${pasteableArgument(destination)} <branch>`
-                + "\nTo delete the rest of the workspace: ccc rm @<branch>",
+                + (hasWorktree ? "\nTo delete the rest of the workspace: ccc rm @<branch>"
+                    : "\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm @<branch>"),
             );
         }
         if (!isValidWorktree(destination, source.path)) {

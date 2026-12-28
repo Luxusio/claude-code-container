@@ -743,7 +743,8 @@ const controlTransfer = createIosControlTransfer({
 /** @param {string|null} executable @param {number} port
  * @returns {import('../ports/ios-observation-access.mjs').IosAccessChild} */
 function spawnObservationAppium(executable, port) {
-    const child = spawn(executable, ["server", "--port", String(port), "--base-path", "/"], {
+    // Appium has no password, and listens on every network without an address.
+    const child = spawn(executable, ["server", "--address", "127.0.0.1", "--port", String(port), "--base-path", "/"], {
         detached: true, stdio: "ignore", env: process.env, windowsHide: true,
     });
     return {

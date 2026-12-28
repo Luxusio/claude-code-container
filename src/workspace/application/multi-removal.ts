@@ -20,10 +20,12 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
     }
 
     return (request, workspaceIdentity) => {
-        const removed: string[] = [];
         const errors: string[] = [];
 
         const sourceEntries = ports.scanSource(request);
+        const deleted = new Set<string>();
+        /** In the order of the source, whatever was deleted first. */
+        const removed = () => sourceEntries.map(({ name }) => name).filter((name) => deleted.has(name));
 
         // Everything is checked before anything is deleted, so that a refusal leaves the workspace whole.
         for (const entry of sourceEntries) {
@@ -54,69 +56,62 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
                 errors.push(`${name}: is not in ${request.repositoryPath}. Copy what you want to keep, or use -f to delete it.`);
             }
         }
-        if (errors.length > 0) return { removed, errors };
+        if (errors.length > 0) return { removed: removed(), errors };
 
-        for (const entry of sourceEntries) {
-            const wsEntryPath = ports.destinationPath(request, entry.name);
-            if (!ports.pathExists(wsEntryPath)) {
-                continue;
-            }
-
-            if (entry.isGitRepo) {
+        // The worktrees go last: they prove whose folder this is, so a removal that is stopped by one of the files can be finished later.
+        for (const name of [...copiedEntries.map((entry) => entry.name), ...added]) {
+            const wsEntryPath = ports.destinationPath(request, name);
+            if (!ports.pathExists(wsEntryPath)) continue;
+            try {
                 ports.assertWorkspaceIdentity(request, workspaceIdentity);
-                if (!ports.worktreeMatches(entry.path, wsEntryPath)) {
-                    // Multi-repo mode's copy of the veto above, gated the same way for symmetry —
-                    // but say plainly that this is not reachable today for the shape it was
-                    // written for. `assertWorkspaceOwnership`, from `assertWorkspaceBranch`,
-                    // raises `Workspace repository '<name>' is not owned by its source
-                    // repository` on BOTH sides of the flag before this loop runs, so multi-repo
-                    // never produces the refusal below and -f never gets here. Measured, and
-                    // pinned by a test; relaxing that assert is a separate decision from the one
-                    // this gate implements.
-                    if (request.options?.force !== true) {
-                        errors.push(ports.unmanagedPathRefusal(wsEntryPath));
-                    }
+                if (ports.scanWorkspace(request).find((candidate) => candidate.name === name)?.isGitRepo) {
+                    errors.push(`${name}: became a Git repository before deletion`);
                     continue;
                 }
-                const entryIdentity = ports.captureWorktreeIdentity(wsEntryPath);
-                try {
-                    const registrationFence = ports.captureRegistration(
-                        request,
-                        entry.path,
-                        wsEntryPath,
-                        entryIdentity,
-                    );
-                    ports.removeRegisteredEntry(
-                        request,
-                        entry.path,
-                        wsEntryPath,
-                        entryIdentity,
-                        registrationFence,
-                        request.options?.force === true,
-                    );
-                    removed.push(entry.name);
-                } catch (error) {
-                    errors.push(ports.relayEntryError(entry.name, wsEntryPath, error));
+                ports.quarantineCopiedEntry(request, wsEntryPath, ports.captureCopiedIdentity(wsEntryPath));
+                if (ports.pathExists(wsEntryPath)) {
+                    errors.push(`${name}: path was recreated during deletion`);
+                    continue;
                 }
-            } else {
-                try {
-                    ports.assertWorkspaceIdentity(request, workspaceIdentity);
-                    const current = ports.scanWorkspace(request)
-                        .find((candidate) => candidate.name === entry.name);
-                    if (current?.isGitRepo) {
-                        errors.push(`${entry.name}: became a Git repository before deletion`);
-                        continue;
-                    }
-                    const entryIdentity = ports.captureCopiedIdentity(wsEntryPath);
-                    ports.quarantineCopiedEntry(request, wsEntryPath, entryIdentity);
-                    if (ports.pathExists(wsEntryPath)) {
-                        errors.push(`${entry.name}: path was recreated during deletion`);
-                        continue;
-                    }
-                    removed.push(entry.name);
-                } catch (error) {
-                    errors.push(ports.relayEntryError(entry.name, wsEntryPath, error));
+                if (sourceNames.has(name)) deleted.add(name);
+            } catch (error) {
+                errors.push(ports.relayEntryError(name, wsEntryPath, error));
+            }
+        }
+        if (errors.length > 0) return { removed: removed(), errors };
+
+        for (const entry of sourceEntries) {
+            if (!entry.isGitRepo) continue;
+            const wsEntryPath = ports.destinationPath(request, entry.name);
+            if (!ports.pathExists(wsEntryPath)) continue;
+            ports.assertWorkspaceIdentity(request, workspaceIdentity);
+            if (!ports.worktreeMatches(entry.path, wsEntryPath)) {
+                // Not reachable today: `assertWorkspaceOwnership` refuses such a repository on both sides of the flag
+                // before this runs. A test pins that.
+                if (request.options?.force !== true) {
+                    errors.push(ports.unmanagedPathRefusal(wsEntryPath));
                 }
+                continue;
+            }
+            const entryIdentity = ports.captureWorktreeIdentity(wsEntryPath);
+            try {
+                const registrationFence = ports.captureRegistration(
+                    request,
+                    entry.path,
+                    wsEntryPath,
+                    entryIdentity,
+                );
+                ports.removeRegisteredEntry(
+                    request,
+                    entry.path,
+                    wsEntryPath,
+                    entryIdentity,
+                    registrationFence,
+                    request.options?.force === true,
+                );
+                deleted.add(entry.name);
+            } catch (error) {
+                errors.push(ports.relayEntryError(entry.name, wsEntryPath, error));
             }
         }
 
@@ -124,7 +119,7 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
         try {
             if (ports.pathExists(request.destinationPath)) {
                 ports.assertWorkspaceIdentity(request, workspaceIdentity);
-                if (errors.length > 0) return { removed, errors };
+                if (errors.length > 0) return { removed: removed(), errors };
                 const remaining = ports.remainingNames(request);
                 if (remaining.length === 0) {
                     ports.quarantineWorkspace(request, workspaceIdentity);
@@ -135,7 +130,7 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
                         errors.push(
                             `Workspace ownership changed before deletion (${remainingRepositories.map(({ name }) => name).join(", ")}).`,
                         );
-                        return { removed, errors };
+                        return { removed: removed(), errors };
                     }
                     ports.quarantineWorkspace(request, workspaceIdentity);
                 } else {
@@ -150,6 +145,6 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
             );
         }
 
-        return { removed, errors };
+        return { removed: removed(), errors };
     };
 }

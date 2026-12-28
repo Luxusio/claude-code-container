@@ -404,6 +404,23 @@ export function brokerOwnedAppiumRuntime(appium: unknown) {
     };
 }
 
+/** An Appium that a tool of this project started for itself and recorded with its process, or the broker did. Both end with the device. */
+export function endableAppiumRuntime(appium: unknown) {
+    const owned = brokerOwnedAppiumRuntime(appium);
+    if (owned || !isPlainRecord(appium)) return owned;
+    const { runtimeId, serverPid, processIdentity } = appium;
+    return appium.authority === "direct-provider" && appium.processOwner === "device-lab-mcp" && appium.startedBy === "direct-provider"
+        && typeof runtimeId === "string" && Boolean(runtimeId) && typeof serverPid === "number" && Number.isInteger(serverPid) && serverPid > 0
+        && Boolean(processIdentity) ? { runtimeId, pid: serverPid, processIdentity } : null;
+}
+
+/** A session on an Appium that somebody else runs. There is no process of ours to end. */
+export function isAppiumAssociation(appium: unknown) {
+    if (!isPlainRecord(appium) || appium.serverPid != null || appium.pid != null || appium.processIdentity != null) return false;
+    const unowned = appium.processOwner == null && appium.startedBy == null || appium.processOwner === "external" && appium.startedBy === "existing-server";
+    return unowned && (typeof appium.sessionId === "string" || typeof appium.serverUrl === "string");
+}
+
 export function stringMetadataField(input: Record<string, unknown>, name: string, maxLength: number) {
     const value = input[name];
     if (value === undefined || value === null) return undefined;
