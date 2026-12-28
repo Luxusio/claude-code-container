@@ -151,6 +151,11 @@ export interface Answer {
     /** Git was stopped. After "size", `out` holds everything up to the limit. */
     stopped?: "time" | "size" | "cancelled";
 }
+/** Work that blocked this process can let the time run out although Git has long finished. Then its end is heard first. */
+const afterTime = (time: number, late: () => void) => {
+    let timer = setTimeout(() => { timer = setTimeout(late,250); },time);
+    return () => clearTimeout(timer);
+};
 /**
  * Runs Git and gives back its output. It takes no optional lock and contacts nobody, unless the caller names the
  * protocols. Rejects only if Git cannot be started.
@@ -169,10 +174,10 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
             // A program that got away from that may keep the output open. Nobody waits for it.
             void endAll(child,"SIGKILL").then(() => setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); },2000).unref());
         };
-        const timer = setTimeout(() => stop("time"),timeout), cancel = () => stop("cancelled");
+        const finished = afterTime(timeout,() => stop("time")), cancel = () => stop("cancelled");
         signal?.addEventListener("abort",cancel,{once:true});
         if (signal?.aborted) cancel();
-        const done = () => { clearTimeout(timer); signal?.removeEventListener("abort",cancel); };
+        const done = () => { finished(); signal?.removeEventListener("abort",cancel); };
         child.once("error",error => { done(); fail(error); });
         // Without a free file descriptor there are no streams, only the "error" event.
         const {stdin,stdout,stderr} = child as ChildProcess;
@@ -247,19 +252,19 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
             if (own) setTimeout(() => void endAll(child,"SIGKILL"),3000).unref();
         };
         const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };
-        const timer = setTimeout(end,timeout), watch = setInterval(() => {
+        const finished = afterTime(timeout,end), watch = setInterval(() => {
             const now = output.size() + (answer?.size() ?? 0);
             if (now !== size) { size = now; last = performance.now(); }
             if (size > diskLimit || performance.now() - last > idle) end();
         },Math.min(2000,idle));
         if (signal?.aborted) cancel(); else signal?.addEventListener("abort",cancel,{once:true});
-        const done = () => { clearTimeout(timer); clearInterval(watch); signal?.removeEventListener("abort",cancel); record?.end(); };
+        const done = () => { finished(); clearInterval(watch); signal?.removeEventListener("abort",cancel); record?.end(); };
         child.once("error",error => { done(); release(); fail(error); });
         // As above.
         child.stdin?.on("error",() => { /* a hook may refuse before the input was read */ });
         child.stdin?.end(input);
         child.once("exit",async code => {
-            clearTimeout(timer);
+            finished();
             // Until everything of it has ended, nobody else may change the repository.
             await stopping;
             done();
