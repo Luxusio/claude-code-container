@@ -1,6 +1,6 @@
 // F10: the window of the app closes, a second one is started, or the app is ended by force, while an AI works and half a sentence stands in the field.
 import { strict as assert } from "node:assert";
-import { alive, delay, kill, task, until } from "./kit.mjs";
+import { alive, delay, task, until } from "./kit.mjs";
 
 await task("F10","일하는 중에 앱 창 닫기와 다시 열기",async t => {
     if (!process.env.DAILY_APP) return t.skip("only with DAILY_APP");
@@ -13,8 +13,8 @@ await task("F10","일하는 중에 앱 창 닫기와 다시 열기",async t => {
     const said = text => log().getByText(text,{exact:true}).count(), question = "실행 중인 세션이";
     const others = () => t.running().filter(r => !r.command.includes("--user-data-dir") && !/CCC(?:\.exe)?"? --type=/.test(r.command));
     /** Opens the app again, as the user finds it. The conversation is one click away at most. */
-    const again = async () => { await t.serve(null); await t.app.page.locator(".tree .project",{hasText:"가게 shop"}).waitFor(); await delay(1500); await shown("again " + ++count);
-        if (!await field().isVisible()) await t.app.page.getByText("메뉴판 만들기",{exact:true}).filter({visible:true}).first().click(); await field().waitFor(); };
+    const again = async (has = field) => { await t.serve(null); await t.app.page.locator(".tree .project",{hasText:"가게 shop"}).waitFor(); await delay(1500); await shown("again " + ++count);
+        if (!await has().isVisible()) await t.app.page.getByText("메뉴판 만들기",{exact:true}).filter({visible:true}).first().click(); await has().waitFor(); };
     let count = 0;
     /** Work that takes about 20 seconds, and words that are not sent yet. */
     const work = async draft => { await say("오래 걸리는 일"); await delay(2000); await type(draft); await delay(700); };
@@ -36,7 +36,7 @@ await task("F10","일하는 중에 앱 창 닫기와 다시 열기",async t => {
         await again(); await draftIs("케이크도 넣어"); await finished(2); assert.equal(await said("오래 걸리는 일"),2); await shown("after closing");
     });
     await t.step("the app is ended by force in the middle of work",async () => {
-        await field().press("ControlOrMeta+a"); await t.app.page.keyboard.press("Backspace"); await work("빵도 넣어"); /* Chromium writes what a page keeps after up to 5 seconds. */ await delay(6000); kill(t.app.pid); await t.app.gone(); await until(() => !t.running().some(r => r.command.includes("--user-data-dir")),"its helpers end",10000);
+        await field().press("ControlOrMeta+a"); await t.app.page.keyboard.press("Backspace"); await work("빵도 넣어"); /* Chromium writes what a page keeps after up to 5 seconds. */ await delay(6000); process.kill(t.app.pid,"SIGKILL"); await t.app.gone(); await until(() => !t.running().some(r => r.command.includes("--user-data-dir")),"its helpers end",10000);
         assert.ok(others().length,"the work goes on");
         await again(); await draftIs("빵도 넣어"); await finished(3); assert.equal(await said("오래 걸리는 일"),3); await shown("after force");
     });
@@ -45,7 +45,8 @@ await task("F10","일하는 중에 앱 창 닫기와 다시 열기",async t => {
         // The program with the terminals stays for a while, so that their last output can be read.
         const left = () => t.running().filter(r => !r.command.includes("owner-process.js"));
         await until(() => !left().length,"nothing of CCC runs",20000).catch(error => { throw new Error(error.message + "\n" + left().map(r => r.pid + " " + r.command).join("\n")); });
-        await again(); await shown("ended"); await draftIs("차도 넣어"); assert.ok(await said("답: 메뉴판 만들기"));
-        await t.app.page.keyboard.press("ControlOrMeta+a"); await field().press("ControlOrMeta+a"); await t.app.page.keyboard.press("Backspace"); await say("이어서 하자"); await log().getByText("답: 이어서 하자").waitFor(); await shown("goes on");
+        await again(log); await log().getByText("답: 메뉴판 만들기").waitFor(); await shown("ended");
+        await t.app.page.getByRole("button",{name:/이어가기/}).filter({visible:true}).first().click(); await field().waitFor(); await delay(1500); await shown("taken up again"); await draftIs("차도 넣어");
+        await field().press("Enter"); await log().getByText("답: 차도 넣어").waitFor(); assert.ok(await said("답: 메뉴판 만들기")); await shown("goes on");
     });
 });
