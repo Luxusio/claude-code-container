@@ -222,7 +222,7 @@ function rpc(base,owner,token,params){return new Promise((resolve,reject)=>{cons
   if(!native&&command.input){try{const value=JSON.parse(command.input);if(value.operation)native=value;}catch{}}
   calls.push({provider:command.provider,args:command.args||[],...(native?{operation:native.operation}:{}),timeoutMs:runnerOptions?.timeoutMs});
   if(scenario.wallJump){monotonicNow+=0.125;wallNow+=scenario.wallJump*86400000;wallJumps++;}
-  if(scenario.phase==='provider'||!scenario.phase)race();
+  if(command.args?.[0]!=='list'&&(scenario.phase==='provider'||!scenario.phase))race();
   if(command.provider==='hyper-v-ssh'){
    if(reconciledRecordAtSsh===undefined)reconciledRecordAtSsh=controller(()=>JSON.parse(raw.readFileSync(ownerFile,'utf8')).devices.find(item=>item.id===id));
    if(scenario.phase==='after-ssh')race();

@@ -372,7 +372,9 @@ export function createMacosImageSnapshots(ports, lifecycle) {
             throw error;
         }
         const pendingRecovery = device.restoreRecovery;
-        const matchingCandidate = macosRestoreCandidate(device, snapshot);
+        const recordedCandidate = macosRestoreCandidate(device, snapshot);
+        // The machine is deleted for it, so it has to be there.
+        const matchingCandidate = recordedCandidate && ports.instanceState(tart.plan, recordedCandidate) !== "absent" ? recordedCandidate : undefined;
         const resumesPendingCandidate = Boolean(matchingCandidate);
         const restoreCandidate = matchingCandidate || `${tart.plan.providerInstance}-restore-${snapshot.id}-${ports.runtimeId()}`;
         let expectedRecording = device.recording;
@@ -410,76 +412,33 @@ export function createMacosImageSnapshots(ports, lifecycle) {
             }
             expectedRecording = null;
         }
-        /** @type {import("../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmNativeObservation | null} */
-        let activate = null;
-        if (pendingRecovery?.phase !== "activated" || !resumesPendingCandidate) {
-            if (!currentRecordingDevice(deviceId, claim.lifecycle, expectedRecording)) {
-                return lifecycle.conflict(deviceId, "snapshot-restore-primary", {
-                    found: Boolean(ports.find(deviceId)), matched: false
-                }, {
-                    ok: false,
-                    attempted: false,
-                    reason: "restore-candidate-preserved",
-                    candidateProviderInstance: restoreCandidate
-                });
-            }
-            const remove = ports.deleteInstance(tart.plan, tart.plan.providerInstance);
-            if (!currentRecordingDevice(deviceId, claim.lifecycle, expectedRecording)) {
-                return lifecycle.conflict(deviceId, "snapshot-restore-primary", {
-                    found: Boolean(ports.find(deviceId)), matched: false
-                }, {
-                    ok: false,
-                    attempted: false,
-                    reason: "restore-candidate-preserved",
-                    candidateProviderInstance: restoreCandidate
-                });
-            }
-            const activationClone = lifecycle.clone(tart.plan, restoreCandidate, tart.plan.providerInstance);
-            activate = activationClone.result;
-            if (!activate.ok) {
-                const current = currentRecordingDevice(deviceId, claim.lifecycle, expectedRecording);
-                if (!current) {
-                    return lifecycle.conflict(deviceId, "snapshot-restore-recovery", {
-                        found: Boolean(ports.find(deviceId)), matched: false
-                    }, {
-                        ok: false,
-                        attempted: false,
-                        reason: "restore-candidate-preserved",
-                        candidateProviderInstance: restoreCandidate
-                    });
-                }
-                const recovery = {
-                    ...(current.restoreRecovery || {}),
-                    snapshotId: snapshot.id,
-                    snapshotName: snapshot.name,
-                    candidateProviderInstance: restoreCandidate,
-                    failedAt: ports.timestamp(),
-                    error: !remove.ok
-                        ? `primary delete: ${ports.imageDiagnostic(remove, "operation")}; activation: ${ports.imageDiagnostic(activate, "operation")}`
-                        : ports.imageDiagnostic(activate, "operation")
-                };
-                const failed = lifecycle.replacement(current, null, {
-                    ...completionUpdates,
-                    status: "stopped",
-                    restoreRecovery: recovery
-                });
-                const transition = ports.transition(deviceId, current, failed);
-                if (!transition.matched) {
-                    return lifecycle.conflict(deviceId, "snapshot-restore-recovery", transition, {
-                        ok: false,
-                        attempted: false,
-                        reason: "restore-candidate-preserved",
-                        candidateProviderInstance: restoreCandidate
-                    });
-                }
-                const evidence = activationClone.cleanup
-                    ? lifecycle.cloneFailureEvidence(activate, activationClone.cleanup, tart.plan.providerInstance)
-                    : null;
-                return { kind: "restore-failed", cloneEvidence: evidence, error: recovery.error, candidate: restoreCandidate };
-            }
+        if (!currentRecordingDevice(deviceId, claim.lifecycle, expectedRecording)) {
+            return lifecycle.conflict(deviceId, "snapshot-restore-primary", {
+                found: Boolean(ports.find(deviceId)), matched: false
+            }, {
+                ok: false,
+                attempted: false,
+                reason: "restore-candidate-preserved",
+                candidateProviderInstance: restoreCandidate
+            });
+        }
+        const remove = ports.deleteInstance(tart.plan, tart.plan.providerInstance);
+        if (!currentRecordingDevice(deviceId, claim.lifecycle, expectedRecording)) {
+            return lifecycle.conflict(deviceId, "snapshot-restore-primary", {
+                found: Boolean(ports.find(deviceId)), matched: false
+            }, {
+                ok: false,
+                attempted: false,
+                reason: "restore-candidate-preserved",
+                candidateProviderInstance: restoreCandidate
+            });
+        }
+        const activationClone = lifecycle.clone(tart.plan, restoreCandidate, tart.plan.providerInstance);
+        const activate = activationClone.result;
+        if (!activate.ok) {
             const current = currentRecordingDevice(deviceId, claim.lifecycle, expectedRecording);
             if (!current) {
-                return lifecycle.conflict(deviceId, "snapshot-restore-activate", {
+                return lifecycle.conflict(deviceId, "snapshot-restore-recovery", {
                     found: Boolean(ports.find(deviceId)), matched: false
                 }, {
                     ok: false,
@@ -488,25 +447,64 @@ export function createMacosImageSnapshots(ports, lifecycle) {
                     candidateProviderInstance: restoreCandidate
                 });
             }
-            const activated = ports.transition(deviceId, current, lifecycle.replacement(current, claim.lifecycle, {
+            const recovery = {
+                ...(current.restoreRecovery || {}),
+                snapshotId: snapshot.id,
+                snapshotName: snapshot.name,
+                candidateProviderInstance: restoreCandidate,
+                failedAt: ports.timestamp(),
+                error: !remove.ok
+                    ? `primary delete: ${ports.imageDiagnostic(remove, "operation")}; activation: ${ports.imageDiagnostic(activate, "operation")}`
+                    : ports.imageDiagnostic(activate, "operation")
+            };
+            const failed = lifecycle.replacement(current, null, {
                 ...completionUpdates,
                 status: "stopped",
-                restoreRecovery: {
-                    ...current.restoreRecovery,
-                    phase: "activated",
-                    activatedAt: ports.timestamp()
-                }
-            }));
-            if (!activated.matched) {
-                return lifecycle.conflict(deviceId, "snapshot-restore-activate", activated, {
+                restoreRecovery: recovery
+            });
+            const transition = ports.transition(deviceId, current, failed);
+            if (!transition.matched) {
+                return lifecycle.conflict(deviceId, "snapshot-restore-recovery", transition, {
                     ok: false,
                     attempted: false,
                     reason: "restore-candidate-preserved",
                     candidateProviderInstance: restoreCandidate
                 });
             }
-            expectedRecording = null;
+            const evidence = activationClone.cleanup
+                ? lifecycle.cloneFailureEvidence(activate, activationClone.cleanup, tart.plan.providerInstance)
+                : null;
+            return { kind: "restore-failed", cloneEvidence: evidence, error: recovery.error, candidate: restoreCandidate };
         }
+        const placed = currentRecordingDevice(deviceId, claim.lifecycle, expectedRecording);
+        if (!placed) {
+            return lifecycle.conflict(deviceId, "snapshot-restore-activate", {
+                found: Boolean(ports.find(deviceId)), matched: false
+            }, {
+                ok: false,
+                attempted: false,
+                reason: "restore-candidate-preserved",
+                candidateProviderInstance: restoreCandidate
+            });
+        }
+        const activated = ports.transition(deviceId, placed, lifecycle.replacement(placed, claim.lifecycle, {
+            ...completionUpdates,
+            status: "stopped",
+            restoreRecovery: {
+                ...placed.restoreRecovery,
+                phase: "activated",
+                activatedAt: ports.timestamp()
+            }
+        }));
+        if (!activated.matched) {
+            return lifecycle.conflict(deviceId, "snapshot-restore-activate", activated, {
+                ok: false,
+                attempted: false,
+                reason: "restore-candidate-preserved",
+                candidateProviderInstance: restoreCandidate
+            });
+        }
+        expectedRecording = null;
         const cleanupOwner = currentRecordingDevice(deviceId, claim.lifecycle, expectedRecording);
         if (!cleanupOwner) {
             return lifecycle.conflict(deviceId, "snapshot-restore", {
@@ -564,7 +562,7 @@ export function createMacosImageSnapshots(ports, lifecycle) {
                 nativeStatus: cleanup.evidence
             });
         }
-        return completedOutcome({ device: transition.device, snapshot, native: activate?.evidence || null, ...(activate ? {} : {resumedActivation: true}) });
+        return completedOutcome({ device: transition.device, snapshot, native: activate.evidence });
     }
     /** @param {import("../ports/macos-image-snapshots.mjs").MacosImageInput} args
      * @returns {Promise<import("../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmLifecycleOutcome>} */

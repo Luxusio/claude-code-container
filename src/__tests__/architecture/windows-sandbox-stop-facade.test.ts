@@ -32,6 +32,7 @@ cp.spawnSync=function(command,args=[],options){
  const lookup=command==='where'?args[0]:command==='/bin/sh'&&args[0]==='-c'&&args[1]?.startsWith('command -v ')?args[1].slice(11):null;
  if(lookup!==null)return {status:lookup==='wsb'?0:1,stdout:lookup==='wsb'?'scope-safe-fake-wsb\\n':'',stderr:''};
  if(command==='scope-safe-fake-wsb'){
+  if(args[0]==='list')return {status:0,stdout:JSON.stringify([guid]),stderr:''};
   assert.deepEqual(args,['stop','--id',guid]); assert.equal(options.timeout,60000); assert.equal(options.windowsHide,true);
   fs.appendFileSync(log,JSON.stringify({kind:'enter',actor:mode,args,timeout:options.timeout})+'\\n');
   process.send?.('native-enter');
@@ -78,7 +79,7 @@ describe("actual public Sandbox facade with private native/state adapters", () =
         const f = fixture();
         try {
             const execution = f.execute(mode); expect(execution.status, execution.stderr).toBe(0); const value = output(execution.stdout);
-            expect(value.result.isError).not.toBe(true); expect(value.device).toMatchObject({ status: "stopped", sandboxId: guid, lifecycle: null, singletonClaimId: null, recording: { active: true, runtimeId: "recording" }, minimizeWatchdogLaunch: { pid: 17 }, helperSessionLaunch: { ok: true, minimizeWatchdogPid: null } });
+            expect(value.result.isError).not.toBe(true); expect(value.device).toMatchObject({ status: "stopped", sandboxId: guid, lifecycle: null, singletonClaimId: null, recording: null, minimizeWatchdogLaunch: null, helperSessionLaunch: { ok: true, minimizeWatchdogPid: null } });
             expect(value.lockExists).toBe(false); expect(value.cancelExists).toBe(true);
             const trace = readFileSync(f.log, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line)); expect(trace.filter(row => row.kind === "enter" || row.kind === "exit")).toEqual([{ kind: "enter", actor: mode, args: ["stop", "--id", guid], timeout: 60000 }, { kind: "exit", actor: mode }]);
         } finally { rmSync(f.home, { recursive: true, force: true }); }
@@ -139,6 +140,7 @@ cp.spawnSync=function(command,args=[],options={}){
   assert.equal(options.windowsHide,true);trace.push({command,args,timeout:options.timeout});
   if(args[0]==='list'){
    assert.deepEqual(args,['list','--raw']);lists++;
+   if(running)return {status:0,stdout:JSON.stringify([guid]),stderr:''};
    if(mode==='start-inventory-failure')return {status:8,stdout:'inventory stdout',stderr:'',error:new Error('inventory error')};
    if(!launched)return {status:0,stdout:'[]',stderr:''};
    if(mode==='start-ambiguous')return {status:0,stdout:JSON.stringify([other,third]),stderr:'inventory warning',error:new Error('inventory opaque')};
