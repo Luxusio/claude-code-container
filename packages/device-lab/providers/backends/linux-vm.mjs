@@ -429,7 +429,7 @@ const PUSH_STAGE = ".push-";
 
 function defaultSyncCommandRunner(command, args, runOptions = {}) {
     const result = spawnSync(command, args, { cwd: runOptions.cwd, env: runOptions.env, encoding: "utf8", timeout: runOptions.timeoutMs, maxBuffer: PROVIDER_COMMAND_MAX_BUFFER_BYTES });
-    const cut = result.error?.code === "ENOBUFS" ? `The command was stopped, because it wrote more than ${PROVIDER_COMMAND_MAX_BUFFER_BYTES / 1024 / 1024} MB. Write its output to a file in the guest instead.` : "";
+    const cut = result.error?.code === "ENOBUFS" ? `The command was stopped, because it wrote more than ${PROVIDER_COMMAND_MAX_BUFFER_BYTES / 1024 / 1024} MB. Have it write to a file and download that file.` : "";
     return {
         ok: result.status === 0,
         status: result.status,

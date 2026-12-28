@@ -92,6 +92,12 @@ describe("QEMU whole inward image/disk/target policy", () => {
         expect(f.trace.indexOf("now")).toBeLessThan(f.trace.indexOf("write"));
         expect(f.state.published).toMatchObject({extra:f.lab.extra,image:{disk:{path:f.lab.image.diskImage}}});
     });
+    it("forgets the snapshots of the disk it replaces, and names them",()=>{
+        const f=fixture();f.state.exists=true;
+        Object.assign(f.lab,{snapshots:[{id:"before",name:"before"}],activeSnapshot:"before"});
+        expect(f.app.materializeDisk({labId:"unit",force:true})).toMatchObject({ok:true,removedSnapshots:["before"]});
+        expect(f.state.published).toMatchObject({snapshots:[],activeSnapshot:null});
+    });
     it("keeps raw thrown command identity and completed overlay effect on publication failure",()=>{
         const f=fixture();f.state.throws="run";
         let commandFault:unknown;try{f.app.materializeDisk({labId:"unit"});}catch(error){commandFault=error;}expect(commandFault).toBe(f.fault);

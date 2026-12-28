@@ -40,6 +40,7 @@ import {
     mkdirSync,
     mkdtempSync,
     openSync,
+    readFileSync,
     renameSync,
     rmSync,
     unlinkSync,
@@ -555,7 +556,8 @@ async function waitForProviderStart(child, label, timeoutMs) {
         const timer = setTimeout(() => done(null), timeoutMs);
         child.once("error", (error) => done(textResult(false, `${label} failed to start: ${error.message}`)));
         child.once("exit", (code, signal) => {
-            done(textResult(false, `${label} exited before it was ready: ${signal || `exit ${code}`}`));
+            const output = macosStartOutput(child);
+            done(textResult(false, `${label} exited before it was ready: ${signal || `exit ${code}`}${output ? `\n${output}` : ""}`));
         });
     });
 }
