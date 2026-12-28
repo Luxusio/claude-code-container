@@ -5,9 +5,10 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { EventEmitter } from "events";
 import { PassThrough, Writable } from "stream";
+import { answering, type Answer } from "./helpers/clipboard-programs.js";
 
-const adapter = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), trusted: vi.fn(), home: "" }));
-vi.mock("child_process", () => ({ spawn: adapter.spawn, spawnSync: adapter.spawnSync }));
+const adapter = vi.hoisted(() => ({ spawn: vi.fn(), ask: vi.fn<(command: string, args: string[]) => Answer>(), trusted: vi.fn(), home: "" }));
+vi.mock("child_process", () => ({ spawn: adapter.spawn, spawnSync: () => { throw new Error("Nothing may hold up the server"); } }));
 vi.mock("os", async () => ({ ...await vi.importActual<typeof import("os")>("os"), platform: () => "win32", homedir: () => adapter.home }));
 vi.mock("@ccc/device-lab/windows-system-powershell.js", async () => ({
     ...await vi.importActual<typeof import("@ccc/device-lab/windows-system-powershell.js")>("@ccc/device-lab/windows-system-powershell.js"),
@@ -58,6 +59,7 @@ beforeEach(async () => {
     persistentInput = undefined;
     adapter.trusted.mockReturnValue(trustedPath);
     adapter.spawn.mockImplementation((_cmd: string, args: string[]) => {
+        if (args.includes("-o")) return answering(adapter.ask(_cmd, args));
         const proc = child();
         children.push(proc);
         const persistent = args.at(-1) === "-";
@@ -83,12 +85,12 @@ beforeEach(async () => {
         }) as typeof proc.stdin;
         return proc;
     });
-    adapter.spawnSync.mockImplementation((_cmd: string, args: string[]) => {
+    adapter.ask.mockImplementation((_cmd, args) => {
         let stdout: Buffer = Buffer.alloc(0);
         if (args.includes("TARGETS")) stdout = Buffer.from(nativeImage ? "image/png\n" : "UTF8_STRING\n");
         else if (args.includes("-t")) stdout = nativeImage ?? Buffer.alloc(0);
         else if (args.includes("-o")) stdout = nativeText;
-        return { status: 0, stdout, stderr: Buffer.alloc(0) };
+        return { status: 0, stdout };
     });
     mod = await import("../clipboard-server.js");
 });
@@ -142,7 +144,7 @@ describe("authenticated clipboard text copy (actual HTTP handler)", () => {
         try { expect((await upload.response).status).toBe(401); }
         finally { upload.abort(); }
         expect(adapter.spawn).not.toHaveBeenCalled();
-        expect(adapter.spawnSync).not.toHaveBeenCalled();
+        expect(adapter.ask).not.toHaveBeenCalled();
     });
 
     it.each(["", "\uFEFFtext with BOM", "  한글 😀 ' \" $(whoami) `x`\r\nlast\n\n"])("preserves exact stdin bytes: %j", async text => {
