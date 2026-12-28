@@ -209,6 +209,7 @@ const writers: Record<string,string[]> = {
     "plugin/adapters/skill-copies.ts":["plugins/skills/"],
     "plugin/composition/installed.ts":["plugins/data/<space>/","plugins/main/"],
     "project/adapters/store.ts":["projects.json"],
+    "server/adapters/agent-sockets.ts":[],
     "server/adapters/state.ts":["state/server.json","state/coordinator-<project>.json"],
     "server/composition/operations.ts":["operations/used-requests"],
     "system/adapters/login-item.ts":["system/login.log"],

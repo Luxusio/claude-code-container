@@ -14,6 +14,7 @@ import { lastingAbsence } from "../domain/absence.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
 import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
 import { ownerStatus } from "../adapters/owner-client.js";
+import { heldPorts } from "../adapters/held-ports.js";
 import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
 import { helperFile, journalFile, journalOwner, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
     removeStaleSockets, setJournalAside, showLife, endLife, withdrawDescriptor, writeJournal } from "../adapters/state.js";
@@ -46,6 +47,7 @@ async function main() {
     const directory = ownerDirectory();
     preparePrivateDirectory(directory);
     const id = randomUUID(), key = randomBytes(32).toString("hex");
+    const ports = heldPorts();
     let sessions: TerminalSessions | undefined;
     let server: Server | undefined;
     let lastUse = Date.now();
@@ -81,7 +83,7 @@ async function main() {
         save();
     };
     async function listen(manager: TerminalSessions) {
-        const next = ownerHttp(ownerListener(id,key,manager,() => { lastUse = Date.now(); },() => void shutdown()));
+        const next = ownerHttp(ownerListener(id,key,manager,ports,() => { lastUse = Date.now(); },() => void shutdown()));
         const socket = process.platform === "win32" ? "\\\\.\\pipe\\ccc-pty-" + randomUUID() : join(directory,randomBytes(3).toString("hex") + ".s");
         if (process.platform !== "win32" && Buffer.byteLength(socket) > 103) throw new Error("The home folder path is too long for a local socket.");
         let identity: ReturnType<typeof ownProcessRecord>;
@@ -118,6 +120,7 @@ async function main() {
     async function shutdown() {
         if (stopping) return;
         stopping = true;
+        ports.close();
         // Refuses new shells from here on. A successor waits for the lock, so it cannot
         // write its journal before this one has written its last.
         const ended = manager.dispose();
@@ -152,10 +155,14 @@ async function main() {
     const homeless = lastingAbsence(homelessMs);
     setInterval(() => {
         const idle = Date.now() - lastUse;
-        if (!manager.busy() && idle > (manager.size() ? finishedMs : emptyMs)) return void shutdown();
         if (checking || stopping) return;
         checking = true;
         void (async () => {
+            if (!manager.busy() && idle > (manager.size() ? finishedMs : emptyMs)) {
+                const before = lastUse;
+                if (!await ports.used()) return manager.busy() || lastUse !== before ? undefined : shutdown();
+                lastUse = Date.now();
+            }
             const home = homeFolder(), forGood = homeless(home === "absent",Date.now());
             // Without its home folder nothing can be saved or repaired. Programs that run go on, whether it comes back or not.
             if (home !== "there") return forGood && !manager.busy() ? shutdown() : undefined;
