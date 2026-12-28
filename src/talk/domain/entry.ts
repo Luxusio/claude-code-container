@@ -8,8 +8,8 @@ export type TalkEntry = {id: string; at: number} & (
     /** `summary`: the CLI shortened its own memory. `stopped`: the user ended the turn. */
     | {kind: "note"; what: "summary" | "stopped"});
 
-/** What one line of a file says. `ends`: the result of a step that began before. */
-export type Told = TalkEntry | {ends: string; failed: boolean} | typeof unknown;
+/** What one line of a file says. `ends`: the result of a step that began before. `gone`: other steps say what it did. */
+export type Told = TalkEntry | {ends: string; failed: boolean; gone?: true} | typeof unknown;
 /** A part of the conversation that this version of CCC does not understand. The user is told, and the terminal shows it. */
 export const unknown = {unknown:true} as const;
 /** Where a tool keeps a conversation, and what CCC can read of it. */
@@ -38,6 +38,7 @@ export function talk(kept = 400) {
         take(told: Told) {
             if ("unknown" in told) { missed++; return; }
             if ("ends" in told) {
+                if (told.gone) return void entries.delete(told.ends);
                 const step = entries.get(told.ends);
                 if (step?.kind === "step") entries.set(told.ends,{...step,state:told.failed ? "failed" : "done"});
                 return;
