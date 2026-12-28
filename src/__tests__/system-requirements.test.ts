@@ -228,6 +228,7 @@ const writers: Record<string,string[]> = {
     "terminal/composition/owner-process.ts":[],
     // Other folders than ~/.ccc/server.
     "device-lab-cleanup.ts":[],
+    "device-lab-container-locks.ts":[],
     "profile.ts":[],
     "runtime/adapters/runtime-bind-authority.ts":[],
 };
