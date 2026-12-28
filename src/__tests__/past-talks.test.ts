@@ -5,6 +5,7 @@ import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { windowsTicks } from "../agent/adapters/past-open.js";
 import { coordinator } from "../agent/adapters/server.js";
+import { _setRuntimeInfoForTest } from "../container-runtime.js";
 import { locksDir } from "../home-layout.js";
 import { createProfile } from "../profile.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -36,6 +37,8 @@ beforeEach(() => {
     root = join(home,"my.app"); mkdirSync(root); createProfile("work");
     for (const name of ["claude","codex"]) writeFileSync(join(home,name),"#!/bin/sh\n",{mode:0o755});
     vi.stubEnv("PATH",home);
+    // No container program is in that folder, and this computer may have none.
+    _setRuntimeInfoForTest({runtime:"docker"});
     const projects = nativeProjects(), found = projects.open(root);
     project = found.project.id; checkout = found.checkout.id;
     agents = coordinator(() => () => {},20000);

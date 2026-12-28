@@ -82,6 +82,8 @@ it("reads the temporary files of a container inside of it, and never those of th
     const here = file(join(temporary,"mine.png"));
     answers(0,Buffer.from("/tmp/shot.png\0PNG"));
     expect((await readShown({folders:[{root:folder}],container},"/tmp/shot.png",temporary)).bytes.toString()).toBe("PNG");
+    // On Linux it lies in /tmp, and the container is asked for its own file of that name.
+    if (here.startsWith("/tmp/")) answers(3);
     await expect(readShown({folders:[{root:folder}],container},here,temporary)).rejects.toThrow(NotShown);
     // A link there can lead to a file with keys.
     answers(0,Buffer.from("/tmp/.ssh/id_rsa\0KEY"));
