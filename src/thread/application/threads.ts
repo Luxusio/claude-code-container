@@ -11,6 +11,8 @@ export class ThreadError extends CccError {
     constructor(code: "not-permitted" | "invalid" | "not-found" | "limit" | "conflict" | "unsupported" | "conversation-open", message: string) { super(code,message); this.name = "ThreadError"; }
 }
 /** What this needs to know about a session of the list. */
+/** Where a new thread works. */
+export interface Place { environment: string; profile: string }
 export interface ListedSession {
     /** Missing: the one that was asked about. */
     project?: string;
@@ -44,13 +46,11 @@ interface Ports {
     registry(project: string): Reached | undefined;
     /** What the CLI of a session wants to know from the user now. */
     asks(project: string, session: string): Ask[];
-    /** The environment in which `begin` opens a session. */
-    place(project: string): string;
     /** Opens a session with a new task, and one that goes on with an earlier conversation. */
-    begin(request: {project: string; title: string; text: string; tool: "claude" | "codex"; requestId: string}): Promise<string>;
+    begin(request: {project: string; place: Place; title: string; text: string; tool: "claude" | "codex"; requestId: string}): Promise<string>;
     resume(project: string, from: {session?: ListedSession; talk?: PastTalk}, requestId: string): Promise<string>;
-    /** Puts the files that a text names where its thread can read them, and gives the text with the paths there. Without `from`: a new thread. */
-    hand(project: string, from: {session?: ListedSession; talk?: PastTalk} | undefined, text: string): Promise<string>;
+    /** Puts the files that a text names where its thread can read them, and gives the text with the paths there. A `Place`: a new thread. */
+    hand(project: string, from: {session?: ListedSession; talk?: PastTalk} | Place, text: string): Promise<string>;
     /** Files that a session showed the user since then, as CCC keeps them. */
     shown(project: string, session: string, since: number): string[];
     /** The same for a tool that takes words from outside only as a run of its own, which ends with the answer. */
@@ -327,13 +327,13 @@ export function createThreads(ports: Ports) {
             const page = pageOf(talk.entries,before);
             return {id:thread.id,title:thread.title,...page,said:page.said.map(s => ({...s,at:ports.time(s.at)})),...(page.before === undefined && talk.more ? {earlier:"There is more before this that CCC does not read."} : {})};
         },
-        /** The main session gives a new thread its task. The same request never starts a second one. */
-        start(project: string, {title,task,tool,requestId}: {title: string; task: string; tool: "claude" | "codex"; requestId: string}): Promise<{thread: string}> {
+        /** The main session gives a new thread its task. It works where the main one does. `by`: the session that asks. The same request never starts a second one. */
+        start(project: string, by: string, {title,task,tool,requestId}: {title: string; task: string; tool: "claude" | "codex"; requestId: string}): Promise<{thread: string}> {
             const known = starting.get(requestId), noted = store(project).read().notes.find(n => n.request === requestId);
             if (known) return known;
             if (noted) return Promise.resolve({thread:noted.work?.session ?? noted.key});
-            const own = within(project).then(() => room(project,undefined,async taken => {
-                const session = await ports.begin({project,title,text:await ports.hand(project,undefined,task),tool,requestId});
+            const own = asking(project,by).then(({refs:{environment = "local",profile = "default"}}) => room(project,undefined,async taken => {
+                const place = {environment,profile}, session = await ports.begin({project,place,title,text:await ports.hand(project,place,task),tool,requestId});
                 store(project).update(s => { give(s,keysOf(session),{session,at:now()},{byMain:true,request:requestId}); });
                 taken(session);
                 ports.later(startup + 1000,() => { notice(project); });
@@ -344,7 +344,7 @@ export function createThreads(ports: Ports) {
             return own;
         },
         /** The main session gives a thread more work. One that is not open goes on in its conversation. */
-        async message(project: string, id: string, text: string, message: string) {
+        async message(project: string, by: string, id: string, text: string, message: string) {
             const thread = await find(project,id), isAsked = thread.tool === "antigravity", {session:from} = thread.from;
             const registryOf = () => ports.registry(from?.project ?? thread.from.talk?.project ?? project);
             const repeated = thread.work?.order === message ? isAsked ? "received" : registryOf()?.reached(message) : undefined;
@@ -354,7 +354,7 @@ export function createThreads(ports: Ports) {
             if (isAsked && thread.runs) throw new ThreadError("conflict","It still works on the last question, and takes the next one after that. Wait until CCC reports its answer.");
             if (!isAsked && !takesMessages(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
             if (thread.open && !thread.runs) throw new ThreadError("conversation-open","This conversation is open in another program. Ask the user to go on there or to close it first.");
-            if (await isBeyond(project,placeOf(thread.from).environment))
+            if (await isBeyond(project,by,placeOf(thread.from).environment))
                 throw new ThreadError("not-permitted","This thread works on the computer of the user, outside of your container, and you may not give work there. Nothing was sent. Tell the user, who can go on in that thread, or allow this session the environment \"local\" on its page in CCC.");
             // One that works already takes no place of others.
             return thread.state === "working" ? hand() : room(project,thread.session,hand);
@@ -463,17 +463,19 @@ export function createThreads(ports: Ports) {
         },
         allow(project: string, most: number) { store(project).update(s => { s.most = most; }); ports.changed(project); },
     };
-    /** Does it if the user allows one more thread at work. Those that asked before and still open count, `itself` does not. */
-    /** The main session works in its container, and may not give work to the computer of the user, unless the user allows it. */
-    async function isBeyond(project: string, environment: string) {
+    /** The session that gives work away. What it may do follows from itself, not from the main session of the moment, which can be another one by now. */
+    async function asking(project: string, id: string) {
+        const found = (await look(project)).sessions.find(s => s.id === id);
+        if (!found) throw new ThreadError("not-found","CCC does not find this session in its list right now, so nothing was started or sent. Try again in a moment.");
+        return found;
+    }
+    /** A session works in its container, and may not give work to the computer of the user, unless the user allows it. */
+    async function isBeyond(project: string, by: string, environment: string) {
         if (environment !== "local") return false;
-        const {main} = await look(project);
-        return main?.session?.refs.environment === "docker" && !ports.registry(project)?.mayLeaveTo(main.session.id,environment);
+        const own = await asking(project,by);
+        return own.refs.environment !== "local" && !ports.registry(own.project ?? project)?.mayLeaveTo(own.id,environment);
     }
-    async function within(project: string) {
-        if (await isBeyond(project,ports.place(project)))
-            throw new ThreadError("not-permitted","New threads of this project work on the computer of the user, outside of your container, and you may not start work there. Nothing was started. Tell the user, who can start this work as a session, or allow this session the environment \"local\" on its page in CCC.");
-    }
+    /** Does it if the user allows one more thread at work. Those that asked before and still open count, `itself` does not. */
     async function room<T>(project: string, itself: string | undefined, run: (taken: (session: string) => void) => Promise<T>): Promise<T> {
         const own: {session?: string} = {}, all = promised.get(project) ?? new Set<typeof own>(), before = [...all];
         promised.set(project,all.add(own));
