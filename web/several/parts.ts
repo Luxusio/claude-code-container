@@ -19,7 +19,8 @@ export function questionCard(question: Question, onopen: () => void) {
         h("b",{class:"clip"},title),h("small",{class:!merged && parts.some(isStuck) ? "thread-waits" : ""},lineOf(question)),!!merged && h("p",{},merged.advice));
 }
 export interface Acts {
-    /** What the user can do about an AI that has no answer. */ next(part: Part): HTMLElement[];
+    /** What the user can do about an AI that has no answer. */ next(part: Part): (HTMLElement | false | undefined)[];
+    /** Compares once more after that did not work. */ onagain(): unknown;
     /** Goes on with one of them alone. */ onthread(part: Part): void;
     picks: Picks; onpick(): void;
     onview(view: View): void; onback(): void;
@@ -30,7 +31,7 @@ export type View = "result" | "answers";
 function column(part: Part, {next,onthread}: Acts) {
     const {tool,state,answer,note} = part;
     return h("section",{class:"several-column",ariaLabel:nameOf(tool),data:{tool,state}},h("header",{},toolIcon(tool),h("h3",{},nameOf(tool)),
-        state === "working" ? h("small",{class:"clip"},note ?? "답을 쓰는 중") : state === "answered" ? button("따로 대화",() => { onthread(part); },{kind:"quiet"}) : h("small",{class:"thread-waits"},state === "needs" ? "확인 필요" : "답하지 못함")),
+        state === "working" ? h("small",{class:"clip"},note ?? "답을 쓰는 중") : state === "answered" ? button("따로 대화",() => { onthread(part); },{kind:"quiet"}) : h("small",{class:"thread-waits"},"답하지 못함")),
         answer ? h("div",{class:"talk-answer"},...markdown(answer)) : state === "working" ? h("div",{class:"ui-skeleton",data:{shape:"text"},attrs:{"aria-hidden":"true"}},h("i"),h("i"),h("i"))
             : h("div",{class:"several-stuck"},h("p",{},note ?? ""),h("div",{class:"ui-row"},...next(part))));
 }
@@ -58,7 +59,8 @@ function result(merged: Merged, acts: Acts) {
 /** The whole question: what they agree on and where not, or their answers beside each other. */
 export function questionView(question: Question, view: View, acts: Acts) {
     const {merged,merging,parts} = question, choice = tabs("보기",[{id:"result",label:"한눈에 비교"},{id:"answers",label:"답변 나란히 보기"}],{selected:view,onselect:id => { acts.onview(id as View); }});
-    const waits = h("div",{class:"several-waits"},h("p",{class:"ui-quiet",attrs:{role:"status"}},merging ? "답을 비교하고 있습니다." : "모두 답하면 여기에 비교해 정리합니다."));
+    const says = question.unread ? "답을 비교해 정리하지 못했습니다." : merging ? "답을 비교하고 있습니다." : parts.some(isStuck) ? "답하지 못한 AI가 있어 비교를 기다립니다." : parts.length < 2 ? "비교할 답이 하나뿐입니다." : "모두 답하면 여기에 비교해 정리합니다.";
+    const waits = h("div",{class:"several-waits"},h("p",{class:"ui-quiet",attrs:{role:"status"}},says),question.unread ? button("다시 정리하기",acts.onagain) : (parts.some(isStuck) || parts.length < 2) && button("답변 보기",() => { acts.onview("answers"); }));
     return h("section",{class:"several",data:{question:question.id}},h("header",{},iconButton("back","메인 대화로",acts.onback),h("h2",{class:"clip"},question.title),choice.root),
         h("div",{class:"several-body",data:{view}},h("details",{class:"several-text"},h("summary",{},"내 질문"),h("p",{},question.text)),
             view === "answers" ? h("div",{class:"several-columns"},...parts.map(p => column(p,acts))) : merged ? result(merged,acts) : waits),

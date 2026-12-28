@@ -1,41 +1,38 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { conversationIn, failureIn, finalText } from "../../agent/adapters/native.js";
+import { CccError } from "../../failure/domain/index.js";
 import { portableSettings } from "../../home/presentation/settings.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { endUnlessHeld, outputOf } from "../../server/adapters/jobs.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { keepFile } from "../../talk/adapters/attachments.js";
 import { spoken, withFiles } from "../../talk/domain/index.js";
 import { createHandover } from "../../talk/presentation/attach.js";
 import { severalStore, type SeveralStore } from "../adapters/store.js";
 import { createSeveral, type Outcome } from "../application/index.js";
-import { askable, limits, roundOf, type Asked, type Place } from "../domain/index.js";
+import { askable, limits, roundOf, type Place } from "../domain/index.js";
 
-const project = z.uuid(), question = z.uuid(), tool = z.enum(askable), size = {cols:120,rows:32};
+const project = z.uuid(), question = z.uuid(), tool = z.enum(askable);
 const words = typed(z.string().transform(spoken).pipe(z.string().min(1).max(limits.text)),"1자부터 32,000자까지 보낼 수 있습니다.");
 
 /** One question to several AIs at once, and the comparison of what they answered. */
-export const createSeveralFeature: FeatureFactory = ({projects,sessions,services,events,owner,report}) => {
-    const stores = new Map<string,SeveralStore>(), client = randomUUID(), handover = createHandover(projects);
+export const createSeveralFeature: FeatureFactory = ({projects,services,events,report}) => {
+    const stores = new Map<string,SeveralStore>(), handover = createHandover(projects);
     const store = (id: string) => { const found = stores.get(id) ?? severalStore(id); stores.set(id,found); return found; };
-    const find = async (id: string, session: string) => (await sessions.list(id)).sessions.find(s => s.id === session);
-    async function outcome(id: string, session: string, by: Asked): Promise<Outcome> {
-        const found = await find(id,session);
-        if (found?.state === "running" || found?.state === "unknown") return undefined;
-        if (found?.state !== "exited") return {failure:{code:"run-lost",text:""}};
-        const text = await outputOf(owner,{project:id,id:session,client}).catch((error: unknown) => { if ((error as {code?: unknown}).code === "closing") return undefined; report(error); return ""; });
-        // The next server reads it.
-        if (text === undefined) return undefined;
-        const answer = finalText(by,text)?.trim(), talk = conversationIn(by,text), more = talk === undefined ? {} : {talk};
-        return answer ? {answer,...more} : {failure:{code:"no-answer",text:failureIn(by,text) ?? ""},...more};
+    /** Every AI gets its question, and gives its answer, the way that all work given away inside of CCC does. */
+    function delegation() {
+        if (!services.delegation) throw new ServerError("unavailable","작업을 맡기는 기능을 사용할 수 없습니다.");
+        return services.delegation;
+    }
+    async function outcome(id: string, session: string): Promise<Outcome> {
+        const {state,answer,reason,conversation} = await delegation().outcome(id,session).catch((error: unknown) => { if (error instanceof CccError && error.code === "not-found") return {state:"unknown" as const,answer:undefined,reason:undefined,conversation:undefined}; throw error; });
+        if (state === "running") return undefined;
+        const more = conversation === undefined ? {} : {talk:conversation};
+        if (answer?.trim()) return {answer:answer.trim(),...more};
+        return {failure:{code:state === "failed" ? "no-answer" : "run-lost",text:state === "failed" ? reason ?? "" : ""},...more};
     }
     const several = createSeveral({store,outcome,report,now:Date.now,id:randomUUID,
-        async run(id, {tool:runtime,place:{environment,profile},text,title,request,talk}) {
-            // Nobody lists it as a session of the user: what it said stands on the page of the question.
-            const {id:session} = await sessions.start({project:id,runtime,environment,...(environment === "docker" ? {profile} : {}),origin:"agent",...size,requestId:request,title,...(talk === undefined ? {} : {conversation:talk}),prompt:{text,mode:"job",reads:true}});
-            return session;
-        },
+        run:async (id, {tool:runtime,place:{environment,profile},text,title,request,talk}) => (await delegation().start({project:id,runtime,environment,...(environment === "docker" ? {profile} : {}),
+            requestId:request,title,/** A dash at the start would name an option. */ prompt:text.startsWith("-") ? "\n" + text : text,answers:talk === undefined ? {} : {conversation:talk}})).session,
         hand:(id,place,text) => handover(id,{project:id,...place},text),
         pack(id,place,{rule,question:asked,answers}) {
             const all = [rule,asked,answers].join("\n\n");
@@ -43,8 +40,7 @@ export const createSeveralFeature: FeatureFactory = ({projects,sessions,services
             const {path} = keepFile(id,"answers.md",Buffer.from(asked + "\n\n" + answers));
             return handover(id,{project:id,...place},withFiles(rule + "\n\nThe question and the answers are in the attached file.",[path]));
         },
-        talkOf:session => services.accounts?.conversationsOf?.([session]).get(session),
-        end:(id,session) => endUnlessHeld(owner,{project:id,id:session,client}),
+        end:(id,session) => delegation().cancel(id,session),
         prefers:() => portableSettings().defaultTool === "codex" ? ["codex","claude","antigravity"] : ["claude","codex","antigravity"],
         changed:id => { events.publish({type:"several.changed",project:id}); },
     });
@@ -58,7 +54,7 @@ export const createSeveralFeature: FeatureFactory = ({projects,sessions,services
     let stop: (() => void) | undefined;
     return {
         actions:{
-            severalRead:reading(z.strictObject({project}),({project}) => ({questions:several.read(project)})),
+            severalRead:reading(z.strictObject({project}),async ({project}) => ({questions:several.read(project),place:await placeOf(project).catch(() => undefined)})),
             /** `question`: a new ID. A repeated request asks nobody twice. */
             severalAsk:action(z.strictObject({project,question,text:words,tools:z.array(tool).min(2).max(askable.length),/** On this computer, because the user chose that when the container was not ready. */ here:z.boolean().optional()}),
                 async ({project,question,text,tools,here}) => { await several.ask(project,{question,text,tools,place:await placeOf(project,here)}); return {question}; }),
@@ -73,7 +69,7 @@ export const createSeveralFeature: FeatureFactory = ({projects,sessions,services
         },
         start() {
             const waits = (id: string) => several.read(id).some(q => { const {parts,merging,merged} = roundOf(q); return parts.some(p => p.answer === undefined && !p.failure && !p.left) || !!merging && !merged && !merging.failed; });
-            stop = events.subscribe(({type,project:id}) => { if (type === "session.ended" && id && waits(id)) void several.look(id).catch(report); });
+            stop = events.subscribe(({type,project:id}) => { if (type === "delegate.changed" && id && waits(id)) void several.look(id).catch(report); });
             // Runs that ended while no server did.
             for (const {id} of projects.list()) try { if (several.read(id).length) void several.look(id).catch(report); } catch (error) { report(error); }
         },

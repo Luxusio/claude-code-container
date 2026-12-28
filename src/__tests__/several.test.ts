@@ -11,15 +11,16 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 /** The real rules and the real file. Stand-ins: the runs of the AIs. */
 const project = "p1", place = {environment:"local",profile:"default"} as const, all = ["claude","codex","antigravity"] as const;
 interface Run { tool: Asked; text: string; request: string; talk?: string }
-let home: string, runs: (Run & {id: string})[], outcomes: Map<string,Outcome>, refused: Map<Asked,string>;
+let home: string, runs: (Run & {id: string})[], outcomes: Map<string,Outcome>, refused: Map<Asked,string>, isGone = false;
 const report = vi.fn(), end = vi.fn(async () => true);
-beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); runs = []; outcomes = new Map(); refused = new Map(); report.mockReset(); end.mockClear(); });
+beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); runs = []; outcomes = new Map(); refused = new Map(); isGone = false; report.mockReset(); end.mockClear(); });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); expect(report).not.toHaveBeenCalled(); });
-const make = () => createSeveral({store:severalStore,report,end,now:Date.now,id:randomUUID,changed() {},prefers:() => ["claude","codex","antigravity"],talkOf:() => undefined,
+const make = () => createSeveral({store:severalStore,report,end,now:Date.now,id:randomUUID,changed() {},prefers:() => ["claude","codex","antigravity"],
     hand:async (_,_place,text) => text,pack:async (_,_place,task) => Object.values(task).join("\n\n"),outcome:async (_,session) => outcomes.get(session),
     async run(_,{tool,text,request,talk}) {
         const code = refused.get(tool);
         if (code) throw new CccError(code,"refused");
+        if (talk === "talk-codex" && isGone) throw new CccError("conversation-gone","refused");
         const known = runs.find(r => r.request === request);
         if (known) return known.id;
         runs.push({id:"s" + (runs.length + 1),tool,text,request,talk});
@@ -141,4 +142,24 @@ it("lets a run that is only asked change no files", () => {
     expect(nativeArguments("codex","http://x",undefined,given)).toContain("--sandbox=read-only");
     expect(nativeArguments("claude","http://x",undefined,given)).toContain("--disallowedTools=Edit,Write,NotebookEdit");
     expect(nativeArguments("claude","http://x",undefined,{text:"일",mode:"job"}).join(" ")).not.toContain("--disallowedTools");
+});
+
+it("tells a new conversation what was said when its CLI has cleared the old one away", async () => {
+    const s = make(), task = await answered(s);
+    outcomes.set(task.id,{answer:compared(task.text)}); await s.look(project);
+    isGone = true;
+    await s.more(project,"q1","더 짧게");
+    const claude = runs.findLast(r => r.tool === "claude")!, codex = runs.findLast(r => r.tool === "codex")!;
+    expect([claude,codex].map(r => r.tool)).toEqual(["claude","codex"]);
+    expect([claude.talk,codex.talk]).toEqual(["talk-claude",undefined]);
+    expect(claude.text).not.toContain("매번");
+    for (const words of ["알림 기능 기획","매번","더 짧게"]) expect(codex.text).toContain(words);
+    expect(codex.text).not.toContain("하나");
+});
+
+it("asks one that broke off again in a new conversation", async () => {
+    const s = make(); await ask(s);
+    outcomes.set(runs[2].id,{failure:{code:"no-answer",text:"Quota exceeded"},talk:"talk-broken"}); await s.look(project);
+    await s.again(project,"q1","antigravity");
+    expect(runs.at(-1)).toMatchObject({tool:"antigravity",talk:undefined});
 });

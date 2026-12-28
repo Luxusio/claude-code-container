@@ -246,7 +246,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         for (const [hash,owner] of keys) if (owner === id) keys.delete(hash);
     }
     /** The job is over: its key must stop working before anyone hears about it. */
-    const settle = (id: string, finish: Finish): Finish => (ok, result) => { revoke(id); finish(ok, result); save(); };
+    const settle = (id: string, finish: Finish): Finish => (ok, result, conversation) => { revoke(id); finish(ok, result, conversation); save(); };
     const registry = createRegistry({
         id: randomUUID,
         now: Date.now,

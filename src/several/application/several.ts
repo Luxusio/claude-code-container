@@ -1,5 +1,5 @@
 import { CccError } from "../../failure/domain/index.js";
-import { askRule, mergedIn, mergeTask, unnamed } from "../domain/merge.js";
+import { askRule, mergedIn, mergeTask, soFar, unnamed } from "../domain/merge.js";
 import { isReady, limits, roundOf, stateOf, titleOf, type Asked, type Failure, type Merging, type Part, type Place, type Question, type Round } from "../domain/index.js";
 
 export class SeveralError extends CccError {
@@ -15,8 +15,7 @@ interface Ports {
     pack(project: string, place: Place, task: {rule: string; question: string; answers: string}): Promise<string>;
     /** Puts the files that the user attached where the AI can read them. */
     hand(project: string, place: Place, text: string): Promise<string>;
-    outcome(project: string, session: string, tool: Asked): Promise<Outcome>;
-    talkOf(session: string): string | undefined;
+    outcome(project: string, session: string): Promise<Outcome>;
     end(project: string, session: string): Promise<unknown>;
     /** Which one compares, if it has answered. The first counts. */
     prefers(): readonly Asked[];
@@ -44,8 +43,13 @@ export function createSeveral(ports: Ports) {
     }
     async function start(project: string, q: Question, {tool,request}: Part): Promise<unknown> {
         const {place,title} = q, talk = q.talks[tool];
+        const run = async (text: string, more = {}) => ports.run(project,{tool,place,title,request,text:await ports.hand(project,place,text) + askRule,...more});
         try {
-            const session = await ports.run(project,{tool,place,title,request,text:await ports.hand(project,place,roundOf(q).text) + askRule,...(talk === undefined ? {} : {talk})});
+            const {text} = roundOf(q), session = talk === undefined ? await run(text) : await run(text,{talk}).catch((error: unknown) => {
+                if (!(error instanceof CccError) || error.code !== "conversation-gone") throw error;
+                // Its CLI has cleared it away, so a new one hears what was said.
+                return run(soFar(q,tool));
+            });
             note(project,q.id,request,p => { p.session = session; });
             return undefined;
         } catch (error) {
@@ -91,16 +95,17 @@ export function createSeveral(ports: Ports) {
                 if (stateOf(part) !== "working") continue;
                 // The server ended before it was started, or before that was noted.
                 if (part.session === undefined) { await start(project,q,part); ports.changed(project); continue; }
-                const outcome = await ports.outcome(project,part.session,part.tool);
+                const outcome = await ports.outcome(project,part.session);
                 if (!outcome) continue;
-                const {talk = ports.talkOf(part.session),...said} = outcome;
-                note(project,q.id,part.request,(p,own) => { Object.assign(p,said); if (talk !== undefined) own.talks[p.tool] = talk; });
+                const {talk,...said} = outcome;
+                // One that broke off may not be there to go on with. It is asked again in a new one.
+                note(project,q.id,part.request,(p,own) => { Object.assign(p,said); if (talk !== undefined && "answer" in said) own.talks[p.tool] = talk; });
                 ports.changed(project);
             }
             const {merging,merged} = round;
             if (merging && !merged && !merging.failed) {
                 if (merging.session === undefined) { await startMerge(project,q.id); continue; }
-                const outcome = await ports.outcome(project,merging.session,merging.tool);
+                const outcome = await ports.outcome(project,merging.session);
                 if (!outcome) continue;
                 const found = "answer" in outcome ? mergedIn(outcome.answer,unnamed(round,String(round.at)),merging.tool) : undefined;
                 if (!found && "answer" in outcome && merging.tries < limits.tries) { await merge(project,q,round,merging.tries + 1); continue; }

@@ -220,7 +220,7 @@ export function createSessions(ports: SessionPorts) {
         return openIn(start,id,command,labelOf(runtime),resumed?.about);
     }
     /** A conversation that its CLI kept. The page names it, and the files tell whether it belongs here. */
-    async function openPast({request:{environment,requestId,copy},project,checkout,folder,profile,hold}: Start, runtime: TalkRuntime, id: string): Promise<Resumed> {
+    async function openPast({request:{environment,requestId,copy},project,checkout,folder,profile,hold}: Pick<Start,"project" | "checkout" | "folder" | "profile" | "hold"> & {request: Pick<StartSession,"environment" | "requestId" | "copy">}, runtime: TalkRuntime, id: string): Promise<Resumed> {
         const found = folder !== undefined || environment !== "local" && environment !== "docker" ? undefined
             : await ports.past?.find(project.id,{runtime,environment,profile,checkout:checkout.id},id);
         if (!found) throw new ServerError("conversation-gone","The CLI no longer keeps this conversation for this folder.");
@@ -424,6 +424,11 @@ export function createSessions(ports: SessionPorts) {
         };
     }
     return {
+        /** Work without a session of the page goes on in a conversation of its CLI. Refused like the start of a session that does. */
+        async continues({project,runtime,environment,checkout,folder,profile,requestId}: Pick<Start,"checkout" | "folder" | "profile"> & {project: string; runtime: TalkRuntime; environment: "local" | "docker"; requestId: string}, id: string, hold: Hold) {
+            await openPast({request:{environment,requestId},project:projects.resolve(project).project,checkout,folder,profile,hold},runtime,id);
+            await ports.past?.wake(placeOfTalk(runtime,environment,profile),id);
+        },
         /** The user has closed it. What cannot be read hides nothing. */
         isClosed(project: string, session: string) {
             try { return ports.closed?.of(project).has(session) === true; }

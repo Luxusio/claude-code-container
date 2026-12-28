@@ -157,6 +157,9 @@ export interface Work {
     continues?: string;
     /** The user wrote `prompt` on the page just now. The session counts as theirs. */
     said?: boolean;
+    /** Only an answer is wanted. Every CLI then runs without a terminal and may change no files, and neither lists nor the inbox show it: that is up to
+     *  whoever asked. `conversation`: goes on in this one of its CLI, refused as `conversation-gone` if that no longer has it. */
+    answers?: {conversation?: string};
     /** What it is about, shown in the session list before the name of its runtime. Not part of what a repeated request has to match. */
     title?: string;
     /** Values that the agent has to report besides its answer. Not for Antigravity. */
@@ -165,7 +168,7 @@ export interface Work {
 /** `answer`: the confirmed final answer, its last 32,768 characters. Missing although `completed`: its text is no longer kept.
  *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked.
  *  `waiting`: it needs the user, who can answer in its terminal. */
-export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; /** A yes or no may be `unknown`. */ fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean }
+export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; /** A yes or no may be `unknown`. */ fields?: Record<string,FieldValue>; reason?: string; waiting?: boolean; /** Of a run without a terminal: the one it had. */ conversation?: string }
 /** src/agent. Set by the server, which hosts the coordinators. */
 export interface DelegationService {
     /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */

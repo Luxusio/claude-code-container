@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { finalText } from "../../agent/adapters/native.js";
+import { conversationIn, failureIn, finalText } from "../../agent/adapters/native.js";
 import type { Provider } from "../../agent/domain/session.js";
 import type { Finish } from "../../agent/ports/host.js";
 import { callAboutListed, fateOfStart, openTerminal, type OwnerClient } from "../../terminal/adapters/owner-client.js";
@@ -118,7 +118,10 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             if (!confirmed && !end.known) return finish(undefined,"CCC could not confirm that this job ended. Check its session.");
         }
         if (!end.known) return finish(undefined,"CCC lost track of this job. Check its changes before running it again.");
-        if (end.exitCode !== 0) return finish(false,missing);
+        if (end.exitCode !== 0) {
+            const said = await outputOf(owner,{project,id,client},again).catch(() => "");
+            return finish(false,failureIn(provider,said) ?? missing,conversationIn(provider,said));
+        }
         let text: string;
         try { text = await outputOf(owner,{project,id,client},again); }
         catch (error) {
@@ -128,7 +131,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         }
         let result: string | undefined;
         try { result = finalText(provider,text); } catch { /* it is no answer */ }
-        finish(result !== undefined,result ?? missing);
+        finish(result !== undefined,result ?? failureIn(provider,text) ?? missing,conversationIn(provider,text));
     }
     /** Ends the process. Throws if its end is not confirmed. */
     async function stop(id: string) {

@@ -24,3 +24,4 @@
 .several>footer{flex:none;display:flex;align-items:center;gap:12px;width:min(100% - 48px,820px);margin:0 auto;padding:10px 0 16px}.several>footer>.talk-write{flex:1}.several>footer textarea{flex:1;padding:5px 0;border:0;outline:0;background:none;resize:none}
 @container(max-width:720px){.several-columns{grid-auto-flow:row;gap:24px}.several-column{padding:0}.several-column+.several-column{border:0}}
 @media(max-width:700px){.several>header{flex-wrap:wrap}.several h2{flex:1 0 calc(100% - 48px)}.several>footer>.main{margin-left:auto}.several-body{padding-inline:16px}.several>footer{flex-wrap:wrap;width:calc(100% - 24px)}.several>footer>.talk-write{flex:1 0 100%}}
+.threads>.several{grid-column:1/-1;background:var(--bg)}.several-waits{display:grid;justify-items:center;gap:12px;padding:64px 0}.several-waits p{margin:0}.several-made{display:grid;gap:12px}

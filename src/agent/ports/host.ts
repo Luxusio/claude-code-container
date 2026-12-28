@@ -4,7 +4,8 @@ import type { Message, SavedMessage } from "../domain/message.js";
 import type { Beginning, Place, Provider, Session } from "../domain/session.js";
 
 /** `undefined` means that nobody can tell whether the job finished. */
-export type Finish = (ok: boolean | undefined, result: string) => void;
+/** `conversation`: the one it had, as far as its CLI names it. */
+export type Finish = (ok: boolean | undefined, result: string, conversation?: string) => void;
 
 /** A child with a terminal of its own. */
 export interface TerminalRequest { parent?: string; provider: Provider; environment?: string; task: string; requestId: string; origin: NonNullable<Beginning["origin"]>;
@@ -18,7 +19,8 @@ export interface WorkPlace extends Place { account?: string; /** Only a name for
     /** What the agent has to report besides its answer. */ fields?: Field[];
     /** The task is the input of this skill. */ skill?: SkillCall;
     /** The ended session whose conversation goes on. */ continues?: string;
-    /** The user wrote the task on the page. */ said?: boolean }
+    /** The user wrote the task on the page. */ said?: boolean;
+    /** Only an answer is wanted, whatever the CLI: it runs without a terminal, may change no files, and whoever asked shows its end. */ answers?: {/** Goes on in this conversation of its CLI. */ conversation?: string} }
 export interface LaunchRequest { id?: string; work?: WorkPlace; origin: NonNullable<Beginning["origin"]> }
 
 /** What the coordinator of one project does for those of the user's other projects. Each project keeps the messages to its own sessions
