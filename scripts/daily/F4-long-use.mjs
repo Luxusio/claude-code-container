@@ -86,7 +86,7 @@ await task("F4","오래 쓰기",async t => {
         await t.session(page,"가게 shop","shell");
         const rows = page.locator(".term-screen:visible");
         await rows.click();
-        const run = async n => { await page.keyboard.type((process.platform === "win32" ? "1..200000 | % { \"줄 $_\" }; echo " : "seq -f '줄 %.0f' 200000; echo ") + "fin''ished" + n); await page.keyboard.press("Enter"); await t.sees(page,"finished" + n,undefined,120000); };
+        const run = async n => { await page.keyboard.type(process.platform === "win32" ? `node -e "for(let n=1;n<=200000;n++)console.log('줄 '+n)" & echo fin^ished${n}` : `seq -f '줄 %.0f' 200000; echo fin''ished${n}`); await page.keyboard.press("Enter"); await t.sees(page,"finished" + n,undefined,120000); };
         const from = Date.now(), longest = await frozen(() => run(1));
         t.note("200,000 lines in " + (Date.now() - from) + " ms, page still for at most " + longest + " ms");
         await t.picture(page,"much-output");
