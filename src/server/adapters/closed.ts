@@ -56,9 +56,10 @@ export function restoredSessions() {
             const known = store.look(), added = sessions.filter(id => !Object.hasOwn(known,id));
             if (added.length) store.update(list => { for (const id of added) list[id] ??= {project,at,seen:true}; });
         },
-        /** This server still runs some minutes after such a loss, so the computer did not stop. A restart much later brings nothing back. */
-        stayed(at: number) {
-            const old = (r: {seen?: boolean; at: number}) => r.seen === true && at - r.at > stopping;
+        /** This server still runs some minutes after such a loss, so the computer did not stop. A restart much later brings nothing back.
+         *  What was lost before the computer started did end with it, and waits for its attempt if that could not be made yet. */
+        stayed(at: number, booted: number) {
+            const old = (r: {seen?: boolean; at: number}) => r.seen === true && r.at > booted && at - r.at > stopping;
             if (Object.values(store.look()).some(old)) store.update(list => { for (const r of Object.values(list)) if (old(r)) delete r.seen; });
         },
         /** Its attempt was not made. The next server makes it. */

@@ -12,8 +12,8 @@ interface Ports {
     names?: Pick<SessionNames,"expect" | "pin">;
     client: string;
     enabled(): boolean;
-    /** From now on a lost session is a fault. */
-    finished?(): void;
+    /** From now on a lost session is a fault, except in the projects that could not be read: the next server tries those again. */
+    finished?(found: {booted: number; unread: ReadonlySet<string>}): void;
     /** Whether this server ends. */
     closing(): boolean;
     report(error: unknown): void;
@@ -30,7 +30,7 @@ const canReturn = (s: Listed) => s.state === "lost" && s.mode === "pty" && s.ref
 /** Opens again what ran when the computer, or the process that holds the terminals, stopped: a CLI with its conversation, a shell in its
  *  folder. Called once when a server starts, so a process that dies later repeats nothing. */
 export async function restoreSessions({projects,sessions,restored,names,client,enabled,closing,report,finished,now = Date.now,booted = bootedAt}: Ports) {
-    const started = await booted();
+    const started = await booted(), unread = new Set<string>(), over = () => finished?.({booted:started,unread});
     async function lostOf(project: string) {
         const own = (await sessions.list(project)).sessions, listed = new Set(own.map(s => s.id)), known = restored.settled(started);
         restored.prune(project,listed,now());
@@ -42,9 +42,9 @@ export async function restoreSessions({projects,sessions,restored,names,client,e
         // tells the next server that this version was here, also if there is nothing to note.
         const all: {id: string; project: string}[] = [];
         for (const project of projects()) try { all.push(...(await lostOf(project)).lost.map(({id}) => ({id,project}))); }
-            catch (error) { report(error); }
+            catch (error) { unread.add(project); report(error); }
         restored.note(all,now());
-        return finished?.();
+        return over();
     }
     const wanted = enabled();
     for (const project of projects()) try {
@@ -75,6 +75,6 @@ export async function restoreSessions({projects,sessions,restored,names,client,e
                 report(error);
             }
         }
-    } catch (error) { report(error); }
-    finished?.();
+    } catch (error) { unread.add(project); report(error); }
+    over();
 }

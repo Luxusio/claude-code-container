@@ -7,7 +7,7 @@ import type { Feature } from "../presentation/feature.js";
 const largestHook = 262144;
 interface Ports {
     /** Of this server, and the key that proves to it that a program of this user asks. */
-    server: {id: string; key: string; /** Which copy of its version it is, if it came with the app. */ build?: string};
+    server: {id: string; key: string; /** Where it serves pages. */ origins: string[]; /** Which copy of its version it is, if it came with the app. */ build?: string};
     features: Feature[];
     /** Connects a folder. */
     open(path: string): Promise<void>;
@@ -19,7 +19,7 @@ interface Ports {
 }
 
 /** Requests that do not come from the page: of another `ccc agent serve`, and hooks of outside services. */
-export function outsideRequests({server:{id,key,build},features,open,start,repair,report}: Ports) {
+export function outsideRequests({server:{id,key,origins,build},features,open,start,repair,report}: Ports) {
     const expected = Buffer.from("Bearer " + key);
     /** Another `ccc agent serve` of this user. */
     async function control(req: IncomingMessage, res: ServerResponse) {
@@ -36,7 +36,7 @@ export function outsideRequests({server:{id,key,build},features,open,start,repai
             if (action === "open" && typeof path === "string") await open(path);
             else if (action === "hello") {
                 repair();
-                return reply(res,200,{id,...(build === undefined ? {} : {build})});
+                return reply(res,200,{id,origins,...(build === undefined ? {} : {build})});
             } else throw new Error("Unknown request");
             reply(res,200,{id});
         } catch (error) { reply(res,409,{message:(error as Error).message,code:(error as {code?: string}).code}); }

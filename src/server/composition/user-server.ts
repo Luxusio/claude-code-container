@@ -78,9 +78,9 @@ async function become(entry: string, folder?: string) {
     const services: FeatureContext["services"] = {};
     const names = sessionNames({enabled:namesFromPrompt,report}), closed = closedSessions(), later = laterArchives(), restored = restoredSessions();
     /** Before that, a lost session is one that the start of this server may open again. */
-    let running = false;
+    let running = false, unread: ReadonlySet<string> = new Set();
     let stays: ReturnType<typeof setInterval> | undefined;
-    const lost = (project: string, ids: string[]) => { if (running) restored.lost(project,ids,Date.now()); };
+    const lost = (project: string, ids: string[]) => { if (running && !unread.has(project)) restored.lost(project,ids,Date.now()); };
     const ends = sessionClosing({owner,closed,client,report,changed:(project,session) => { events.publish({type:"session.closed",project,session}); }});
     /** The process of a session or a job exists. Rules recognise by these facts what they caused themselves. */
     function started({project,id,requestId,refs:{runtime,checkouts,parent}}: OwnerReplies["start"]) {
@@ -126,7 +126,7 @@ async function become(entry: string, folder?: string) {
         events.publish({type:"project.changed"});
     }
     const api = sessionApi({projects,owner,sessions,events,closing:ends,features,operations,agents:project => hosted(project)?.coordinator.registry,changed});
-    const outside = outsideRequests({server:{id,key,...buildOf(entry)},features,repair,report,async open(path) {
+    const outside = outsideRequests({server:{id,key,origins:page.origins,...buildOf(entry)},features,repair,report,async open(path) {
         projects.open(path);
         await changed();
     },async start(session) {
@@ -191,7 +191,7 @@ async function become(entry: string, folder?: string) {
         try { ends.resume(); } catch (error) { report(error); }
         void sessions.archiveLeft().catch(report);
         // The page is there meanwhile and shows them one by one.
-        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:() => { running = true; stays = setInterval(() => { try { restored.stayed(Date.now()); } catch (error) { report(error); } },60000); stays.unref(); }}).catch(report);
+        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:found => { running = true; unread = found.unread; stays = setInterval(() => { try { restored.stayed(Date.now(),found.booted); } catch (error) { report(error); } },60000); stays.unref(); }}).catch(report);
     } catch (error) { await stop(); throw error; }
     return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced};
 }

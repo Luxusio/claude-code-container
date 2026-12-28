@@ -140,6 +140,12 @@ describe("opening again what ended with the computer",() => {
         await second.run();
         expect(second.sessions.start.mock.calls.map(([r]) => r.requestId)).toEqual(all.slice(1).map(s => s.id));
     });
+    it("tells which projects it could not read, whose sessions are still to be opened",async () => {
+        const good = randomUUID(), report = vi.fn(), finished = vi.fn(), sessions = {list:async (id: string) => { if (id !== good) throw new Error("x"); return {sessions:[]}; }};
+        const run = () => restoreSessions({projects:() => [project,good],sessions:sessions as never,restored:restoredSessions(),client,enabled:() => true,closing:() => false,report,finished,booted:async () => 7});
+        await run(); await run();
+        expect(finished.mock.calls).toEqual(Array(2).fill([{booted:7,unread:new Set([project])}]));
+    });
     it("tries each only once",async () => {
         const all = [lost()];
         await restoring([],() => ({})).run();

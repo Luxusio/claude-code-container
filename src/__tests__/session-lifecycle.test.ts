@@ -119,11 +119,14 @@ local("repeats nothing that a running server saw end, unless the computer was re
 local("does not bring back after a restart what was lost long before", async () => {
     const {restored} = server(), [old,late] = [randomUUID(),randomUUID()], minute = 60000;
     restored.lost(project,[old],0);
-    restored.stayed(minute);
+    restored.stayed(minute,-1);
     expect(restored.settled(2 * minute).has(old)).toBe(false);
     restored.lost(project,[late],6 * minute);
-    restored.stayed(7 * minute);
+    restored.stayed(7 * minute,-1);
     // The computer stops now and starts later.
+    expect([...restored.settled(60 * minute)]).toEqual([old]);
+    // The first server after that could not make the attempt, so the next one still does.
+    restored.stayed(120 * minute,60 * minute);
     expect([...restored.settled(60 * minute)]).toEqual([old]);
 });
 

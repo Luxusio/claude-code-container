@@ -7,7 +7,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Environment } from "./environment.js";
 import type { Programs } from "./program.js";
 
-export interface Address { id: string; port: number; key: string; url: string; release: string; /** From its answer. Missing if no app brought it, or an app of before. */ build?: string; identity: {pid: number} }
+export interface Address { id: string; port: number; key: string; url: string; release: string; /** From its answer. Missing if no app brought it, or an app of before. */ build?: string; /** The same: where it serves pages, also those that an earlier server had elsewhere. */ origins?: string[]; identity: {pid: number} }
 export interface Session { project: string; id: string; title: string; projectName: string }
 export interface State { sessions: Session[]; login: string; owner?: {state: string} }
 /** What is known of the sessions. Without an answer of the program that has their terminals an empty list says nothing. */
@@ -53,8 +53,9 @@ async function post(url: string, headers: Record<string,string>, body: object, p
 async function answers(address: Address) {
     const {id,port,key} = address;
     try {
-        const answer = await post("http://127.0.0.1:" + port + "/control",{Authorization:"Bearer " + key},{action:"hello"},5000) as {id?: string; build?: string};
+        const answer = await post("http://127.0.0.1:" + port + "/control",{Authorization:"Bearer " + key},{action:"hello"},5000) as {id?: string; build?: string; origins?: string[]};
         address.build = answer.build;
+        address.origins = answer.origins;
         return answer.id === id;
     } catch { return false; }
 }
