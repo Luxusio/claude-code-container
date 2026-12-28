@@ -85,6 +85,8 @@ export async function task(id, title, run, options = {}) {
     const t = {
         home, env, windows, models, pages,
         said: {claude:claude.seen,codex:codex.seen},
+        /** The same with the key of the account that it came with. */
+        asked: {claude:claude.asked,codex:codex.asked},
         step: attempt,
         /** A step whose failure does not end the task. */
         async also(name, body) { try { return await attempt(name,body); } catch (error) { await failed(name,error); } },
@@ -142,7 +144,7 @@ export async function task(id, title, run, options = {}) {
             const terminal = t.terminal(cwd,{cols:220,...more});
             terminal.enter("ccc agent serve");
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
-            return {terminal,url,async stop() { terminal.interrupt(); await until(() => !alive(t.server()?.identity?.pid ?? t.server()?.pid ?? 0),"the server ends"); terminal.close(); }};
+            return {terminal,url,async stop() { terminal.interrupt(); await until(() => { const pid = t.server()?.identity?.pid ?? t.server()?.pid; return !pid || !alive(pid); },"the server ends"); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
@@ -170,6 +172,15 @@ export async function task(id, title, run, options = {}) {
             await choose(page,{runtime:tool,environment});
             await page.locator("dialog[open] button[type=submit]").click();
             await page.locator("dialog[open]").waitFor({state:"detached"});
+        },
+        /** Opens a section of 계정 및 설정. The rare ones are folded away. */
+        async settings(page, id) {
+            if (!await page.locator(".sections").isVisible()) await page.locator("#settings").click();
+            const entry = page.locator(`.sections [data-section="${id}"]`);
+            await entry.waitFor({state:"attached"});
+            if (await entry.evaluate(e => !!e.closest("details:not([open])"))) await page.locator(".sections summary").click();
+            await entry.click();
+            await page.locator(".section-panel:visible h2").waitFor();
         },
         /** What the shown terminal of the page has on its screen. */
         screen: (page, where = '[data-panel="session"]') => page.evaluate(selector => [...document.querySelectorAll(selector + " .term-screen:not([hidden]) .xterm-rows > div")].map(r => r.textContent.replaceAll("\u00a0"," ").trimEnd()).join("\n"),where),
