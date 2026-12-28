@@ -1,6 +1,6 @@
 import { h, mark, type Child } from "../element";
 import { icon } from "./icon";
-import { described, hideTip, setTip, showTip } from "./tip";
+import { described, hideTip, renewTip, setTip, showTip } from "./tip";
 
 type Press = (event: MouseEvent) => unknown;
 export interface ButtonState {
@@ -27,6 +27,13 @@ export interface ButtonOptions extends ButtonState {
 const runs = new Map<string,Set<HTMLButtonElement>>();
 const locked = (button: Element) => button.getAttribute("aria-disabled") === "true" || button.getAttribute("aria-busy") === "true";
 
+/** What a button says that cannot be pressed now. */
+function reasonOf(button: HTMLButtonElement) {
+    const reason = button.getAttribute("aria-description");
+    // A picture alone does not say what cannot be done.
+    const name = button.querySelector(".ui-label") ? "" : button.dataset.tip;
+    return reason && locked(button) ? (name ? name + "\n" : "") + reason : "";
+}
 function build(name: string, content: Child[], onpress: Press | undefined, {submit,data}: ButtonOptions) {
     const button = h("button",{type:submit ? "submit" : "button",class:name,...(data ? {data} : {}),onclick(event) {
         if (locked(button)) {
@@ -47,10 +54,8 @@ function build(name: string, content: Child[], onpress: Press | undefined, {subm
         });
     }},...content);
     function explain() {
-        const reason = button.getAttribute("aria-description");
-        // A picture alone does not say what cannot be done.
-        const name = button.querySelector(".ui-label") ? "" : button.dataset.tip;
-        if (reason && locked(button)) showTip(button,(name ? name + "\n" : "") + reason);
+        const reason = reasonOf(button);
+        if (reason) showTip(button,reason);
     }
     button.addEventListener("pointerenter",explain);
     button.addEventListener("focus",() => { if (button.matches(":focus-visible")) explain(); });
@@ -88,9 +93,11 @@ export function setButton(button: HTMLButtonElement, state: ButtonState) {
         else { button.ariaLabel = state.label; setTip(button,state.label); }
     }
     if ("blocked" in state) {
+        const before = reasonOf(button);
         mark(button,"aria-disabled",state.blocked ? "true" : undefined);
         mark(button,"aria-description",state.blocked || described(button));
-        if (!state.blocked) hideTip(button);
+        const reason = reasonOf(button);
+        if (!state.blocked) hideTip(button); else if (before && before !== reason) renewTip(button,reason);
     }
     if (state.pressed !== undefined) mark(button,"aria-pressed",String(state.pressed));
     if ("busy" in state) mark(button,"aria-busy",state.busy ? "true" : undefined);

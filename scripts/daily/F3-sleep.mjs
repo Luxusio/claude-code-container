@@ -22,9 +22,9 @@ await task("F3","절전과 네트워크 끊김",async t => {
         assert.equal(await log.locator(".talk-bubble").getByText(text,{exact:true}).count(),1,"it stands there once: " + text);
         assert.equal(seen.filter(s => s.text.split("\n").at(-1) === text).length,1,"Claude got it once: " + text);
     };
-    /** Everything of CCC sleeps for so long. `then`: what the user does meanwhile. */
+    /** Everything of CCC sleeps for so long. `then`: what the user does meanwhile. For that the window of the app stays awake. */
     async function sleep(ms, then) {
-        const pids = t.running().map(r => r.pid), end = Date.now() + ms;
+        const pids = t.running().filter(r => !then || !r.command.includes("--user-data-dir")).map(r => r.pid), end = Date.now() + ms;
         hold(pids,true);
         try { await then?.(); await delay(Math.max(0,end - Date.now())); } finally { hold(pids,false); }
     }

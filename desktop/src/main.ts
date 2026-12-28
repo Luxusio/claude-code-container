@@ -30,6 +30,8 @@ let view: ShownPage | undefined, resize: ReturnType<typeof zoom> | undefined;
 let address: Address | undefined;
 let environment: Promise<Environment> | undefined;
 let quitting = false, asking = false, again = false;
+/** It asks the server for sessions, and ends if there are none. */
+let looking = false;
 /** macOS logs the user out or turns off. An app that asks something then, or cancels its end, stops that. */
 let systemEnds = false;
 let systemEndsAt = 0;
@@ -116,8 +118,8 @@ function savedBounds(): Bounds {
     } catch { return usual; }
 }
 
-/** For a user who opens CCC. While its window is gone but it still waits for its end, it opens again after that. */
-function open() { if ((asking || quitting) && !window) again = true; else openWindow(); }
+/** For a user who opens CCC. While it is about to end without a question, it opens again after that. */
+function open() { if (quitting || looking || asking && !window) again = true; else openWindow(); }
 /** The end that this waited for was cancelled. */
 function reopen() { if (again && !quitting) { again = false; openWindow(); } }
 function openWindow() {
@@ -142,7 +144,9 @@ function openWindow() {
     const bar = joinTitleBar(shown,view);
     const change = resize = zoom(shown,bounds.zoom ?? 0,bar.zoomed);
     contextMenu(shown,() => shell.showItemInFolder(log()),change);
-    shown.on("close",() => { try { writeFileSync(data("window.json"),JSON.stringify({...shown.getNormalBounds(),zoom:shown.webContents.getZoomLevel(),maximized:shown.isMaximized()})); } catch { /* only a convenience */ } });
+    // On Windows and Linux the X is leaving. The questions about it belong to this window: without one they can open behind other programs.
+    shown.on("close",event => { if (process.platform !== "darwin" && !systemEnds && !stayed && !quitting) { event.preventDefault(); void quit(); } });
+    shown.on("close",event => { if (event.defaultPrevented) return; try { writeFileSync(data("window.json"),JSON.stringify({...shown.getNormalBounds(),zoom:shown.webContents.getZoomLevel(),maximized:shown.isMaximized()})); } catch { /* only a convenience */ } });
     shown.on("closed",() => { if (window === shown) window = view = resize = undefined; });
     const {webContents:page} = shown;
     // The page asks this if a file has unsaved changes. Electron would keep the window open without a word.
@@ -205,7 +209,10 @@ async function quit() {
         // The file of a server that crashed is still there.
         const at = own.look().address;
         let state: State | undefined;
-        if (at) state = await own.state(at).catch(() => undefined);
+        looking = true;
+        // The window stays until this is known. A server that hangs keeps its sessions, so nobody has to wait for it.
+        if (at) state = await Promise.race([own.state(at).catch(() => undefined),pause(5000).then(() => undefined)]);
+        looking = false;
         let end = false;
         if (state?.sessions.length) {
             const {sessions} = state;
@@ -231,7 +238,7 @@ async function quit() {
             if (own.mayStop(at,state)) await own.stop(at).catch(() => undefined);
         }
         leave();
-    } finally { asking = false; reopen(); }
+    } finally { asking = looking = false; reopen(); }
 }
 
 /** For the uninstaller, which runs the app without a window. `--silent`: nobody is there to answer. */

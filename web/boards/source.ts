@@ -6,7 +6,9 @@ import { createReading } from "../app/reading";
 import type { Catalog } from "../dashboard/widgets";
 import { trackers } from "../integrations/model";
 
-register("board",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
+register("board",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}},
+    // The server names the connection. A new token is entered there.
+    login:{next:{label:"연동 설정 열기",panel:"integrations"}}});
 
 export interface Issue { key: string; title: string; status: string; url: string; progress?: Progress }
 export interface Setup { text: string; action?: {label: string; run(): void} }
