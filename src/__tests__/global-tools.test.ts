@@ -115,7 +115,7 @@ describe("ensureTools (npm tools)", () => {
         expect(wrapperCmd).toContain("mise exec node@24 -- fixturecli");
         expect(wrapperCmd).toContain("chmod +x");
 
-        expect(console.error).toHaveBeenCalledWith("Installing fixturecli...");
+        expect(console.error).toHaveBeenCalledWith("Installing fixturecli (first run, this can take a minute)...");
     });
 
     it("does not inspect missing inactive tools", () => {

@@ -73,7 +73,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const choice = tabs("프로젝트",[{id:"threads",label:"스레드"},{id:"decisions",label:"결정 사항"},{id:"about",label:"정보"}],{panel,onselect(id) { place().tab = id as Tab; draw(); }});
     const back = () => iconButton("messages","메인 대화 보기",() => { place().side = false; draw(); },{data:{action:"main"}});
     const overview = h("div",{class:"thread-overview"},h("header",{},choice.root,button("새 스레드",() => page().newSession(project!.id),{icon:"plus",kind:"quiet",data:{action:"new-session"}}),h("span",{class:"thread-narrow"},back())),panel);
-    const head = h("header",{class:"thread-head"}), open = h("div",{class:"thread-open",hidden:true},head,beside.root);
+    // Its menu stays open while the words before it change.
+    const headMore = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}}), head = h("header",{class:"thread-head"},headMore,h("span",{class:"thread-narrow"},back()));
+    menu(headMore,() => { const latest = current(); return latest ? actions(latest) : []; });
+    const open = h("div",{class:"thread-open",hidden:true},head,beside.root);
     const side = h("aside",{class:"thread-side",ariaLabel:"스레드"},overview,open);
     const root = h("div",{class:"threads"},main,side);
 
@@ -309,10 +312,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const state = isGone ? "" : wordOf(thread), words = JSON.stringify([thread.id,thread.title,state,thread.session]);
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
-            const more = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}});
-            head.replaceChildren(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",tip:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(placeOf(thread))].filter(m => m !== undefined),
-                h("small",{class:state && thread.state === "waiting" ? "thread-waits" : ""},state),...(isGone ? [] : [more]),h("span",{class:"thread-narrow"},back()));
-            menu(more,() => { const latest = current(); return latest ? actions(latest) : []; });
+            while (head.firstChild !== headMore) head.firstChild!.remove();
+            headMore.before(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",tip:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(placeOf(thread))].filter(m => m !== undefined),
+                h("small",{class:state && thread.state === "waiting" ? "thread-waits" : ""},state));
+            headMore.hidden = isGone;
         }
         askedNote.hidden = !isAsked(thread);
         // A session that shows it says by itself what is new.

@@ -1,3 +1,4 @@
+import { formatContainerStartupError } from "../container-restart-guidance.js";
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "vitest";
 import { chmodSync, linkSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync, rmSync, existsSync } from "fs";
 import { tmpdir } from "os";
@@ -318,6 +319,9 @@ describe("selected CCC Claude permission defaults", () => {
         mkdirSync(outside, {mode: 0o700});
         symlinkSync(outside, directory);
         expect(() => ensureClaudePermissionDefaults(directory)).toThrow(/Unsafe CCC Claude settings directory/);
+        // The terminal shows the advice alone, not where in CCC it came from.
+        try { ensureClaudePermissionDefaults(directory); }
+        catch (error) { expect(formatContainerStartupError(error)).toMatch(/^\[ccc\] Unsafe .* is a link\./); }
         expect(readdirSync(outside)).toEqual([]);
     });
 

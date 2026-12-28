@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "crypto";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join, normalize, posix, resolve } from "path";
-import { createBelow, readBelow, removeBelow, UnsafeFile } from "@ccc/safe-files";
+import { readBelow, UnsafeFile } from "@ccc/safe-files";
 import { containerEngineFailureHint, getRuntimeInfo, isContainerHostRemote, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, selinuxRunArgs } from "../../container-runtime.js";
 import { readFromEngine } from "../../runtime/adapters/engine-wait.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
@@ -16,6 +16,7 @@ import { beginRuntimeBindCreation, settleRuntimeBindCreation } from "../../runti
 import { sameFile } from "../../file-identity.js";
 import { mountMarker } from "../domain/mount-marker.js";
 import { cccHome } from "../../home-layout.js";
+import { createMountMarker, removeMountMarker } from "./mount-markers.js";
 
 const CONTAINER_MANAGER_SOCKET = "/var/run/docker.sock";
 const PROJECT_MOUNT_IDENTITY_LABEL = "ccc.project.mount-identity";
@@ -29,22 +30,29 @@ type DirectoryMountChallenge = {
 type MountVerificationSession = {
     directoryChallenges: Map<string, DirectoryMountChallenge>;
     containerExecReady?: boolean;
+    /** A signal, for example of a closed window, ends the command in the middle of a check. */
+    onExit(): void;
 };
 
 function createMountVerificationSession(): MountVerificationSession {
-    return { directoryChallenges: new Map() };
+    const session: MountVerificationSession = {
+        directoryChallenges: new Map(),
+        onExit() { try { cleanupMountVerificationSession(session); } catch { /* Nobody is left to hear it. */ } },
+    };
+    return session;
 }
 
 function cleanupMountVerificationSession(session: MountVerificationSession): void {
     let cleanupError: unknown;
     for (const challenge of session.directoryChallenges.values()) {
         try {
-            removeBelow(challenge.root, challenge.markerName);
+            removeMountMarker(challenge.root, challenge.markerName);
         } catch (error) {
             cleanupError ??= error;
         }
     }
     session.directoryChallenges.clear();
+    process.off("exit", session.onExit);
     if (cleanupError) throw cleanupError;
 }
 
@@ -63,11 +71,12 @@ function getDirectoryMountChallenge(
         markerName,
         markerContent: randomBytes(32).toString("hex"),
     };
-    try { createBelow(challenge.root, markerName, challenge.markerContent, { mode: 0o600 }); }
+    try { createMountMarker(challenge.root, markerName, challenge.markerContent); }
     catch (error) {
         if (["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new UnwritableFolder(expected.realpath, { cause: error });
         throw error;
     }
+    if (!session.directoryChallenges.size) process.once("exit", session.onExit);
     session.directoryChallenges.set(containerPath, challenge);
     return challenge;
 }

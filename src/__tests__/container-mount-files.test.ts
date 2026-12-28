@@ -3,7 +3,9 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { captureBindMountSourceIdentity, createNativeContainerMountObservations, proveStoppedContainerProjectBindSource } from "../container/adapters/container-mount-observations.js";
+import { captureBindMountSourceIdentity, createNativeContainerMountObservations, mountMarkerName, proveStoppedContainerProjectBindSource } from "../container/adapters/container-mount-observations.js";
+import { createMountMarker, removeMountMarkersOf } from "../container/adapters/mount-markers.js";
+import { runDir } from "../home-layout.js";
 
 /** Files of the computer are real here. Only the engine is replaced: what it reads in the container comes from `shown`. */
 const engine = vi.hoisted(() => ({ run: vi.fn() }));
@@ -68,4 +70,28 @@ it("reads the marker of a stopped container only as a small file", () => {
         expect(proveStoppedContainerProjectBindSource(id, project, "/project/repo", identity)).toMatchObject({ kind: "mismatch" });
     }
     expect(readdirSync(project)).toEqual([]);
+});
+
+it("takes its file along if the command ends in the middle of a check, as a closed window ends it", () => {
+    const before = process.listeners("exit");
+    engine.run.mockImplementation(() => {
+        expect(readdirSync(project)).toHaveLength(1);
+        for (const listener of process.listeners("exit")) if (!before.includes(listener)) (listener as (code: number) => void)(129);
+        expect(readdirSync(project)).toEqual([]);
+        return { status: 1, stdout: "", stderr: "" };
+    });
+    prove(project, "/project/repo");
+    expect(engine.run).toHaveBeenCalled();
+    expect(process.listeners("exit")).toEqual(before);
+});
+
+it("leaves a note about its file, so that another process can remove it after a kill", () => {
+    const name = mountMarkerName();
+    createMountMarker(project, name, "nonce");
+    writeFileSync(join(project, "work.txt"), "work");
+    removeMountMarkersOf(process.pid + 1);
+    expect(readdirSync(project)).toHaveLength(2);
+    removeMountMarkersOf(process.pid);
+    expect(readdirSync(project)).toEqual(["work.txt"]);
+    expect(readdirSync(join(runDir(), "mount-markers"))).toEqual([]);
 });

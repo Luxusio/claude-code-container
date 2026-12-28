@@ -6716,11 +6716,11 @@ describe("docker.ts module exports", () => {
             expect(mountChallengeContainerIds).toEqual(new Set([createdId]));
             expect([...mountMarkerReadAttempts.values()].every((attempts) => attempts >= 3)).toBe(true);
             const markerWrites = mockWriteFileSync.mock.calls.filter((call: unknown[]) => (
-                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-")
+                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-") && !call[0].includes("mount-markers")
             ));
             expect(markerWrites).toHaveLength(mountChallengePaths.size);
             expect(mockRmSync.mock.calls.filter((call: unknown[]) => (
-                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-")
+                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-") && !call[0].includes("mount-markers")
             ))).toHaveLength(markerWrites.length);
         });
 

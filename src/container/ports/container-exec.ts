@@ -60,7 +60,7 @@ export type ContainerExecCodexPreparation =
     | Omit<Extract<CodexLaunchSemanticPreparation, { ok: true }>, "command">
     | Omit<Extract<CodexLaunchSemanticPreparation, { ok: false }>, "command">;
 export type ContainerExecReport =
-    | { kind: "progress"; phase: "checking" | "starting" | "broker" | "setup" | "uv" | "mcp" | "proxy" | "mise" | "tools" | "clipboard" }
+    | { kind: "progress"; phase: "checking" | "starting" | "broker" | "setup" | "waiting" | "uv" | "mcp" | "proxy" | "mise" | "tools" | "clipboard" }
     | { kind: "exec-debug"; projectPath: string; fullPath: string; projectId: string; command: string[] }
     | { kind: "mounts-debug"; mounts: ContainerExecMount[] }
     | { kind: "replacement-blocked"; evidence: ContainerExecReplacementReason }
