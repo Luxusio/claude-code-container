@@ -6,7 +6,7 @@ import { assertWorkspaceReady, getWorkspacePath, getWorktreeGitMounts, isWorktre
 import { lostAlsoWithForce } from "../workspace/composition/removal.js";
 import { workInWorkspace } from "../workspace/composition/shared-rules.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
-import { open, remove } from "./helpers/workspace-commands.js";
+import { open, remove, words } from "./helpers/workspace-commands.js";
 
 // Whatever somebody did in a workspace or its source, there is a way on that CCC names, and it works.
 useRepositoryHome();
@@ -14,7 +14,7 @@ const several = (name: string) => { for (const part of ["front","back"]) reposit
 const refusal = (work: Promise<unknown>) => work.then(() => { throw new Error("It was not refused."); },(error: Error) => error.message);
 const registered = (folder: string) => git(folder,"worktree","list","--porcelain").match(/^worktree /gm)?.length;
 /** Runs a command that a message names, as the user would paste it. */
-const paste = (command: string) => { git(at(),...command.replace(/^git /,"").match(/"[^"]*"|'[^']*'|\S+/g)!.map(word => word.replace(/^(["'])(.*)\1$/,"$2"))); };
+const paste = (command: string) => { git(at(),...words(command).slice(1)); };
 
 it.each([false,true])("makes and deletes a workspace with links beside the repositories, force %j", async force => {
     const folder = several("work"), workspace = getWorkspacePath(folder,"feature");
