@@ -15,7 +15,7 @@ const runtimeUrl = new URL("../../../dist/container-runtime.js", import.meta.url
 const invocationPortUrl = new URL("../../../dist/runtime/ports/container-runtime-invocation.js", import.meta.url).href;
 const bindAuthorityUrl = new URL("../../../dist/runtime/adapters/runtime-bind-authority.js", import.meta.url).href;
 
-it.each(["sole", "live-peer", "unknown-peer"] as const)("emitted missing-mount repair respects %s claims and preserves real Git work and scratch", async scenario => {
+it.each(["sole", "live-peer", "unknown-peer"] as const)("emitted replacement respects %s claims and preserves real Git work and scratch", async scenario => {
     const root = mkdtempSync(join(tmpdir(), "ccc-running-mount-repair-"));
     const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
     const child = spawn(process.execPath, ["--input-type=module", "-e", `
@@ -45,7 +45,7 @@ const retained=[join(project,'tracked.txt'),join(project,'untracked.txt'),join(p
 const before=git('-C',project,'status','--porcelain=v1'),common=git('-C',project,'rev-parse','--git-common-dir');
 assert.match(before,/tracked.txt/);assert.match(before,/untracked.txt/);
 const id='a'.repeat(64),executable=join(root,'private-runtime'),effects=[];
-let running=true,intents=0,migrations=0,callbacks=0,stoppedProof=false;
+let running=true,intents=0,migrations=0,callbacks=0;
 cp.spawnSync=(command,argv,options)=>{
  if(command!==executable)return originalSpawnSync(command,argv,options);
  const args=argv.slice(argv.indexOf('--tlskey=')+1);
@@ -64,16 +64,13 @@ runtime._setRuntimeInvocationForTest({version:1,runtime:'docker',executable,
  selectors:Object.fromEntries(NATIVE_RUNTIME_SELECTOR_KEYS.map(key=>[key,null]))});
 const {createNativeContainerExistingLifecycle}=await import(new URL('./container/composition/container-existing-lifecycle.js',${JSON.stringify(sessionUrl)}));
 const {containerExecReplacementBlockReason}=await import(${JSON.stringify(applicationUrl)});
-const noop=()=>{},reason='missing mount /project/catchy-secrets/duribun-mockup/.git';
+const noop=()=>{},reason='it has another folder of this computer at /project';
 const lifecycle=createNativeContainerExistingLifecycle({
  listContainer:()=>({known:true,containerId:id}),identity:()=>({containerId:id,running}),
- managedIdentity:(target,path)=>{assert.equal(target,id);assert.equal(path,project);if(!running)stoppedProof=true;return {containerId:id,running};},
- assertProjectSources:noop,assertDeviceSources:noop,assertFilesystemSources:noop,
- inspectContract:(_id,report)=>{report(reason);return false;},verifyBeforeSetup:()=>{throw new Error('unexpected setup of old container');},
- safeToDefer:(_id,report)=>{report(reason);return false;},isRunning:()=>running,canExec:()=>true,canExecAfterBriefRetry:()=>true,
- deviceSourcesMatch:()=>true,syncMcp:noop,fixSsh:noop,syncGit:noop,finish:()=>{throw new Error('unexpected join of old container');}
-},{startCli:'docker',requiredMountDestinations:()=>['/project/catchy-secrets/duribun-mockup/.git'],projectPath:project,
- beforeStop(){intents++;effects.push('intent');},beforeRemove(){assert.equal(stoppedProof,true);migrations++;effects.push('retained-state');}});
+ managedIdentity:target=>{assert.equal(target,id);return {containerId:id,running};},
+ assertSources:noop,fitness:()=>({kind:'anew',because:'access',reason}),synchronize:noop,finish:()=>{throw new Error('unexpected join of old container');}
+},{projectPath:project,
+ beforeStop(){intents++;effects.push('intent');},beforeRemove(){assert.equal(running,false);migrations++;effects.push('retained-state');}});
 const replacementGuard=operation=>{
  const veto=containerExecReplacementBlockReason('fixture','fixture',own,id,{
   claims:()=>readdirSync(claims),lockName:basename,status:()=>({exists:true,running,containerId:id,imageId:'image'})});
@@ -81,7 +78,7 @@ const replacementGuard=operation=>{
 };
 const log=console.log;console.log=()=>{};
 let result,failure;
-try{result=lifecycle.run({containerName:'fixture',managedProjectPath:project,initiallyRunningContainerId:id,replacementGuard,
+try{result=lifecycle.run({containerName:'fixture',assertReplacementApproved:noop,initiallyRunningContainerId:id,replacementGuard,
  onRecreate(){callbacks++;}});}catch(error){failure=error;}finally{console.log=log;}
 if(scenario==='sole'){assert.equal(failure,undefined);assert.deepEqual(result,{kind:'continue-to-create'});
  assert.deepEqual(effects,['intent','stop','retained-state','rm']);assert.equal(callbacks,1);}
@@ -449,7 +446,7 @@ Object.assign(ports,{
    return result;
  },
  beginSessionStartupInHeldLifecycleLock(){mutationIntents++;begin();},
- prepareContainer:policy=>{assert.equal(policy,undefined);return {start(...args){
+ prepareContainer:policy=>{assert.equal(policy,retryScenario?undefined:oldId);return {start(...args){
    if(retryScenario) {
      if(++retryStarts===1){args[2].onBeforeMutation();args[2].onStarted(oldId);args[2].onReady(oldId,{startedByInvocation:true});return 'fixture-project';}
      expectedAtRetry=args[2].expectedRunningId;
@@ -460,16 +457,11 @@ Object.assign(ports,{
        &&beforeRetry.observation.pending===null;
      const unexpected=()=>{throw new Error('retry reached a forbidden existing-container effect');};
      const lifecycle=createContainerExistingLifecycle({
-       listContainer:()=>({known:true,containerId:null}),isRunning:()=>false,
-       identity:unexpected,managedIdentity:unexpected,assertProjectSources:unexpected,
-       assertDeviceSources:unexpected,assertFilesystemSources:unexpected,inspectContract:unexpected,
-       verifyBeforeSetup:unexpected,safeToDefer:unexpected,canExec:unexpected,canExecAfterBriefRetry:unexpected,
-       deviceSourcesMatch:unexpected,syncMcp:unexpected,fixSsh:unexpected,syncGit:unexpected,
-       start:unexpected,stop:unexpected,remove:unexpected,reportContractMismatch:unexpected,
-       reportContractMatch:unexpected,reportRestart:unexpected,reportRecreation:unexpected,
-       reportDeferred:unexpected,throwUnsafeDefer:unexpected,finish:unexpected,
+       listContainer:()=>({known:true,containerId:null}),identity:unexpected,managedIdentity:unexpected,assertSources:unexpected,
+       fitness:unexpected,synchronize:unexpected,start:unexpected,stop:unexpected,remove:unexpected,report:unexpected,
+       refuseRunning:unexpected,refuseStopped:unexpected,leave:unexpected,finish:unexpected,
      });
-     assert.deepEqual(lifecycle.run({containerName:'fixture-project',initiallyRunningContainerId:args[2].expectedRunningId,replacementGuard:args[2].replacementGuard}),{kind:'continue-to-create'});
+     assert.deepEqual(lifecycle.run({containerName:'fixture-project',initiallyRunningContainerId:args[2].expectedRunningId,replacementGuard:args[2].replacementGuard,assertReplacementApproved:unexpected}),{kind:'continue-to-create'});
      runtime.runtimeSpawnSync(['run','--name','unexpected-retry-target'],{encoding:'utf8',timeout:1});
      throw new Error('retry creation dispatched without its previous target');
    }

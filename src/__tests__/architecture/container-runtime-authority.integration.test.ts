@@ -242,19 +242,20 @@ late('direct-command');
 assert.equal(await withCaptured(() => runContainerCommand(runtime, ['exec', id, 'direct literal $(never shell)'], true)), 0);
 // Prepare actual native lifecycle facades while A is owned, then invoke their
 // returned operations after leaving the initial scope and clearing global cache.
+let fitness = {kind: 'use'};
+const request = {containerName: 'same-name', replacementGuard: replace => {replace(); return true;}, assertReplacementApproved: noop};
 const lifecycle = withCaptured(() => createNativeContainerExistingLifecycle({
   listContainer: () => ({known: true, containerId: id}), identity: () => ({containerId: id, running: readA().running}),
-  managedIdentity: () => ({containerId: id, running: readA().running}), assertProjectSources: noop, assertDeviceSources: noop,
-  assertFilesystemSources: noop, inspectContract: () => true, verifyBeforeSetup: noop, safeToDefer: () => true,
-  isRunning: () => readA().running, canExec: () => true, canExecAfterBriefRetry: () => true, deviceSourcesMatch: () => true,
-  syncMcp: noop, fixSsh: noop, syncGit: noop, finish: noop,
-}, {startCli: runtime, requiredMountDestinations: () => [], projectPath: project}));
+  managedIdentity: () => ({containerId: id, running: readA().running}), assertSources: noop,
+  fitness: () => fitness, synchronize: noop, finish: noop,
+}, {projectPath: project}));
 let state = readA(); state.running = false; writeA(state);
 late('restart');
-assert.deepEqual(lifecycle.run({containerName: 'same-name'}), {kind: 'joined', containerId: id});
+assert.deepEqual(lifecycle.run(request), {kind: 'joined', containerId: id});
 state = readA(); state.running = false; writeA(state);
 late('remove-stopped');
-assert.equal(lifecycle.replace({containerName: 'same-name', expectedContainerId: id, reason: 'fixture replacement', replacementGuard: replace => {replace(); return true;}}), true);
+fitness = {kind: 'anew', because: 'access', reason: 'fixture replacement'};
+assert.deepEqual(lifecycle.run(request), {kind: 'continue-to-create'});
 state = readA(); state.exists = true; state.running = true; writeA(state);
 const destructive = createNativeContainerDestructiveLifecycle({
   resolvePath: value => value, projectId: () => 'fixture-project', containerName: () => 'same-name',
