@@ -6835,8 +6835,8 @@ describe("device-lab host broker lifecycle commands", () => {
             expect(await invoke("device_download", { localPath: downloadPath, remotePath })).toMatchObject({ provider: "windows-helper", downloaded: { localPath: downloadPath, remotePath } });
             expect(readFileSync(downloadPath, "utf8")).toBe("Windows broker transfer bytes\n");
             if (!downloadOutput) throw new Error("Windows helper did not publish its selected download output");
-            // The helper output remains in its owned file channel under the current download policy.
-            expect(readFileSync(downloadOutput, "utf8")).toBe("Windows broker transfer bytes\n");
+            // The copy of the helper goes once the file is where it belongs.
+            expect(existsSync(downloadOutput)).toBe(false);
             expect(observed).toEqual(expect.arrayContaining([
                 expect.objectContaining({ type: "click", x: 25, y: 40, button: "right" }),
                 expect.objectContaining({ type: "upload", remotePath }),
@@ -8749,8 +8749,8 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             expect(stopped).toMatchObject({ deviceId, stopped: true, recording: { active: false, sessionId, localPath: destination }, device: { id: deviceId, recording: null } });
             expect(readFileSync(destination, "utf8")).toBe(archiveBytes);
             if (!archive) throw new Error("Selected helper recording archive was not published");
-            // The current helper channel retains its archive after bounded atomic publication.
-            expect(readFileSync(archive, "utf8")).toBe(archiveBytes);
+            // The copy of the helper goes once the file is where it belongs.
+            expect(existsSync(archive)).toBe(false);
             expect(readdirSync(project)).toEqual(["recording.zip"]);
             const records = JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices;
             expect(records.find((record: { id: string }) => record.id === deviceId)).toMatchObject({ status: "running", recording: null });
