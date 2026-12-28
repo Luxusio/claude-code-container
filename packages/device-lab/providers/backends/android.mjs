@@ -217,7 +217,10 @@ function liveAndroidEmulatorPortsForAllocation(discovery = androidDiscovery()) {
     return { ok: true, ports: androidEmulatorPortsFromAdbDevices(result.stdout) };
 }
 
+/** The serial under which each AVD answers. A failed look names those that did answer. */
 function liveAndroidAvdNames(discovery) {
+    /** @type {Map<string,string>} */
+    const names = new Map();
     if (!discovery.adb) return { ok: false, error: "android-emulator-runtime-inventory-unavailable" };
     const inventory = run(discovery.adb, ["devices", "-l"]);
     if (inventory.status !== 0) {
@@ -226,20 +229,18 @@ function liveAndroidAvdNames(discovery) {
     const emulatorLines = String(inventory.stdout || "").split(/\r?\n/)
         .map((line) => line.trim())
         .filter((line) => /^emulator-\d+\s+/.test(line));
-    if (emulatorLines.some((line) => !/^emulator-\d+\s+device\b/.test(line))) {
-        return { ok: false, error: "android-emulator-runtime-target-unavailable" };
-    }
-    const names = new Set();
+    let error = "";
     for (const line of emulatorLines) {
         const serial = /^(emulator-\d+)/.exec(line)?.[1];
-        if (!serial) return { ok: false, error: "android-emulator-runtime-identity-unavailable" };
-        const identity = readAndroidAvdIdentity(serial, args => run(discovery.adb, args));
-        if (!identity.ok) {
-            return { ok: false, error: "android-emulator-runtime-identity-unavailable" };
+        if (!serial || !/^emulator-\d+\s+device\b/.test(line)) {
+            error ||= "android-emulator-runtime-target-unavailable";
+            continue;
         }
-        names.add(identity.name);
+        const identity = readAndroidAvdIdentity(serial, args => run(discovery.adb, args));
+        if (identity.ok) names.set(identity.name, serial);
+        else error ||= "android-emulator-runtime-identity-unavailable";
     }
-    return { ok: true, names };
+    return error ? { ok: false, error, names } : { ok: true, names };
 }
 
 function androidAvdProcessState(avdName, budget) {
@@ -319,10 +320,12 @@ function observeAndroidEmulatorStop(discovery, device, budget) {
     const states = entries.filter(([name]) => name === serial).map(([, state]) => state);
     if (states.length > 1) return { kind: "unavailable", reason: "inventory-invalid" };
     if (states.length === 1 && states[0] !== "device") return { kind: "unavailable", reason: "target-unavailable" };
-    const serialPresent = states.length === 1;
+    let serialPresent = states.length === 1;
     if (serialPresent) {
         const identity = verifyAndroidStopIdentity(discovery, serial, device.avdName, budget);
-        if (!identity.ok) return { kind: "unavailable", reason: identity.reason };
+        // Another emulator uses the port by now: the one of the record is not there.
+        if (!identity.ok && identity.reason === "identity-mismatch") serialPresent = false;
+        else if (!identity.ok) return { kind: "unavailable", reason: identity.reason };
     }
     if (budget.remaining() <= 0) return { kind: "unavailable", reason: "deadline-exhausted" };
     const processState = androidAvdProcessState(device.avdName, budget);
@@ -727,6 +730,7 @@ const androidEmulatorLifecycle = createAndroidEmulatorLifecycle({
     },
     stopBudget: (timeoutMs, intervalMs) => createWaitBudget(timeoutMs, intervalMs),
     observeAndroidEmulator: (discovery, device, budget) => observeAndroidEmulatorStop(discovery.native, device, budget),
+    androidAvdSerial: (discovery, avdName) => liveAndroidAvdNames(discovery.native).names?.get(avdName) ?? null,
     stopAndroidEmulator: (discovery, device, budget) => runGuardedAndroidStopCommand(discovery.native, device, ["emu", "kill"], budget),
     stopAndroidRecorder: (discovery, device, budget) => runGuardedAndroidStopCommand(discovery.native, device, ["shell", "pkill", "-2", "screenrecord"], budget),
     androidAvdHome,

@@ -57,7 +57,7 @@ function attachmentFixture(backend: Backend, options: Options = {}) {
     };
     const stopPorts: PhysicalStopPorts = backend === "android-device" ? {
         ...stopCommon, backend, discoverAdb: () => "/allocated/adb",
-        stopAdbRecording: () => ({ ok: true, detail: "" }), waitRecordingExit: async () => true,
+        stopAdbRecording: () => { calls.push(["stop-recording"]); return { ok: true, detail: "" }; }, waitRecordingExit: async () => true,
     } : {
         ...stopCommon, backend, waitRecordingExit: async () => true, stopOwnedAppium: async () => ({ exited: true }),
     };
@@ -85,6 +85,7 @@ function attachmentFixture(backend: Backend, options: Options = {}) {
             calls.push(["release-lease", target, deviceId, leaseOptions]);
             return leases.release(backend, target, deviceId, leaseOptions);
         },
+        renewLease: (target, deviceId, leaseOptions) => leases.heartbeat(backend, String(target), deviceId, leaseOptions),
         startHeartbeat: (target, deviceId, leaseOptions) => {
             calls.push(["heartbeat", target, deviceId, leaseOptions]);
             return leases.startHeartbeat(backend, target, deviceId, leaseOptions);
@@ -114,6 +115,8 @@ function attachmentFixture(backend: Backend, options: Options = {}) {
     return {
         application: createPhysicalAttachmentApplication(ports), ports, request, publicationFault, removalFault, calls,
         loseLease: () => { lease = null; aggregate = []; },
+        leaseTo: (ownerId: string) => { if (lease) aggregate = [lease = { ...lease, ownerId }]; },
+        record: (change: Partial<AttachmentDevice>) => { records = records.map(record => ({ ...record, ...change })); },
         ownerRecords: () => records, authoritativeLease: () => lease, aggregateLeases: () => aggregate,
     };
 }
@@ -127,6 +130,7 @@ function nativeAndroidFixture(command: ReturnType<AndroidAttachmentNative["run"]
         owner: ports.owner, deviceId: ports.deriveId, appiumPort: ports.appiumPort, now: ports.now, nonce: ports.nonce, stop: ports.stop,
         claimLease: (_backend, target, deviceId, leaseOptions) => ports.claimLease(target, deviceId, leaseOptions),
         releaseLease: (_backend, target, deviceId, leaseOptions) => ports.releaseLease(target, deviceId, leaseOptions),
+        renewLease: (_backend, target, deviceId, leaseOptions) => ports.renewLease(target, deviceId, leaseOptions),
         startHeartbeat: (_backend, target, deviceId, leaseOptions) => ports.startHeartbeat(target, deviceId, leaseOptions),
         releaseWithMutation: (_backend, target, deviceId, leaseOptions, mutation) => ports.releaseWithMutation(target, deviceId, leaseOptions, mutation),
         discover: ports.discover, wifiSerial: ports.wifiSerial, wifiTransport: ports.wifiTransport,
@@ -342,6 +346,20 @@ describe("direct physical attachment compensation", () => {
         fixture.loseLease();
         expect(await fixture.application.detach(id)).toEqual({ kind: "detached", deviceId: id });
         expect(fixture.ownerRecords()).toEqual([]);
+    });
+
+    it.each([
+        { holder: "its own project", ownerId: "owner", ends: true },
+        { holder: "another project", ownerId: "successor", ends: false },
+    ])("a detach touches the recording of a phone held by $holder: $ends", async ({ ownerId, ends }) => {
+        const fixture = attachmentFixture("android-device");
+        expect(fixture.application.attach(fixture.request).kind).toBe("attached");
+        fixture.record({ recording: { active: true, pid: 42 } });
+        fixture.leaseTo(ownerId);
+        expect(await fixture.application.detach(id)).toEqual({ kind: "detached", deviceId: id });
+        expect(fixture.calls.some(call => call[0] === "stop-recording")).toBe(ends);
+        expect(fixture.ownerRecords()).toEqual([]);
+        expect(fixture.authoritativeLease()?.ownerId).toBe(ends ? undefined : ownerId);
     });
 
     it("connects no phone that adb found by itself on the network", () => {

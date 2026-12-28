@@ -142,7 +142,7 @@ const physicalStop = createPhysicalStopApplication({
 const physicalAttachment = createAndroidPhysicalAttachment({
     readDevices:readAndroidRealDevices,findDevice:findAndroidRealDevice,claimDevice:claimAndroidRealDevice,transitionDevice:transitionAndroidRealDevice,
     owner:ownerId,deviceId:androidRealDeviceId,appiumPort:appiumPortForDevice,now,nonce:randomUUID,stop:physicalStop,
-    claimLease:claimPhysicalLease,releaseLease:releasePhysicalLease,startHeartbeat:startPhysicalLeaseHeartbeat,releaseWithMutation:releasePhysicalLeaseWithMutation,
+    claimLease:claimPhysicalLease,releaseLease:releasePhysicalLease,renewLease:heartbeatPhysicalLease,startHeartbeat:startPhysicalLeaseHeartbeat,releaseWithMutation:releasePhysicalLeaseWithMutation,
     discover:androidDiscovery,inventory:hostAndroidDevices,wifiSerial:androidWifiSerial,wifiTransport:androidWifiTransport,run,
 });
 

@@ -167,8 +167,12 @@ export function createPhysicalAttachmentApplication(ports) {
         if (!device) return {kind:'missing'};
         const claim=ports.stop.claimLifecycle(deviceId,device,'detach');
         if (!claim.transition.matched) return conflict(deviceId,'detach-claim',claim.transition);
+        const hardware=ports.backend==='android-device'?device.serial:device.udid;
+        const lease=ports.renewLease(hardware,deviceId,{claimId:device.leaseClaimId,claimNonce:device.leaseClaimNonce});
         const adb=ports.backend==='android-device' ? ports.discover().adb : undefined;
-        const stopped=await ports.stop.cleanup(device,adb);
+        // Another attachment holds the phone by now: what records there is not of this one.
+        const foreign=!lease.ok && Boolean(lease.conflict || lease.lease);
+        const stopped=foreign ? {exited:true} : await ports.stop.cleanup(device,adb);
         if (!stopped.exited) {
             ports.stop.abortLifecycle(deviceId,claim.lifecycle,device,ports.backend==='ios-device' && stopped.recordingStopped
                 ? {recording:{...device.recording,active:false,endedAt:ports.now()}} : {});
@@ -179,7 +183,7 @@ export function createPhysicalAttachmentApplication(ports) {
         const label=ports.backend==='android-device'?'Android':'iOS';
         let released;
         try {
-            released=ports.releaseWithMutation(ports.backend==='android-device'?device.serial:device.udid,deviceId,{claimId:device.leaseClaimId,claimNonce:device.leaseClaimNonce},()=>{
+            released=ports.releaseWithMutation(hardware,deviceId,{claimId:device.leaseClaimId,claimNonce:device.leaseClaimNonce},()=>{
                 const transition=ports.transition(deviceId,current,null);
                 if (!transition.matched) return {ok:false,transition};
                 return {ok:true,transition,rollback(){

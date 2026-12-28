@@ -4774,8 +4774,8 @@ async function liveAndroidEmulatorPortsForAllocation(normalized: NormalizedBroke
 }
 
 async function liveAndroidAvdNames(normalized: NormalizedBrokerOptions): Promise<
-    | { ok: true; names: Set<string> }
-    | { ok: false; status: number; error: string; detail: string }> {
+    | { ok: true; names: Map<string, string> }
+    | { ok: false; status: number; error: string; detail: string; names?: Map<string, string> }> {
     const adb = providerExecutable("adb", normalized);
     if (!adb) {
         return {
@@ -4802,28 +4802,20 @@ async function liveAndroidAvdNames(normalized: NormalizedBrokerOptions): Promise
             detail: inventory.stderr || inventory.stdout || inventory.error || `adb-exit-${inventory.status ?? "unknown"}`,
         };
     }
+    if (inventory.timedOut || inventory.outputLimitExceeded
+        || !String(inventory.stdout || "").split(/\r?\n/).some(line => line.trim() === "List of devices attached")) {
+        return { ok: false, status: 503, error: "android-emulator-runtime-inventory-unavailable", detail: "invalid-adb-inventory" };
+    }
     const emulatorLines = String(inventory.stdout || "").split(/\r?\n/)
         .map((line) => line.trim())
         .filter((line) => /^emulator-\d+\s+/.test(line));
-    const unavailable = emulatorLines.filter((line) => !/^emulator-\d+\s+device\b/.test(line));
-    if (unavailable.length > 0) {
-        return {
-            ok: false,
-            status: 503,
-            error: "android-emulator-runtime-target-unavailable",
-            detail: unavailable.join(", "),
-        };
-    }
-    const names = new Set<string>();
+    const names = new Map<string, string>();
+    let failure: { error: string; detail: string } | null = null;
     for (const line of emulatorLines) {
-        const serial = /^(emulator-\d+)/.exec(line)?.[1];
-        if (!serial) {
-            return {
-                ok: false,
-                status: 503,
-                error: "android-emulator-runtime-identity-unavailable",
-                detail: "invalid-emulator-serial",
-            };
+        const [serial, state] = line.split(/\s+/);
+        if (state !== "device") {
+            failure ??= { error: "android-emulator-runtime-target-unavailable", detail: line };
+            continue;
         }
         const identity = await readAndroidAvdIdentityAsync(serial, args => runBudgetedProviderCommand(normalized, {
             mode: "exec",
@@ -4834,17 +4826,10 @@ async function liveAndroidAvdNames(normalized: NormalizedBrokerOptions): Promise
             timeoutMs: 10000,
             outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT,
         }));
-        if (!identity.ok) {
-            return {
-                ok: false,
-                status: 503,
-                error: "android-emulator-runtime-identity-unavailable",
-                detail: identity.detail,
-            };
-        }
-        names.add(identity.name);
+        if (identity.ok) names.set(identity.name, serial);
+        else failure ??= { error: "android-emulator-runtime-identity-unavailable", detail: identity.detail };
     }
-    return { ok: true, names };
+    return failure ? { ok: false, status: 503, ...failure, names } : { ok: true, names };
 }
 
 function approvedAndroidAvdRoot(recordedRoot: unknown, platform: NodeJS.Platform): string | null {
@@ -9927,6 +9912,7 @@ function brokerAndroidLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
             return adb && serial ? { kind: "ready", effect: new NativeProviderLifecycleEffect({ mode: "exec", provider: "adb", executable: adb, args: ["-s", serial, "shell", "getprop", "sys.boot_completed"] }) }
                 : { kind: "unavailable", observation: nativeLifecycleObservation({ mode: "exec", provider: "adb", executable: adb || undefined, args: serial ? ["-s", serial, "shell", "getprop", "sys.boot_completed"] : [], status: null, stdout: "", stderr: "", error: serial ? "missing-executable: adb" : "missing-provider-metadata: serial or port" }) };
         },
+        prepareStopAt: serial => new NativeProviderLifecycleEffect({ mode: "exec", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "emu", "kill"] }),
         now: () => performance.now(), sleep, timestamp: () => new Date().toISOString(), runtimeId: randomUUID, avdHome: androidAvdHome,
         validPort: validAndroidEmulatorPort,
         livePorts: async () => { const result = await liveAndroidEmulatorPortsForAllocation(normalized); if (result.ok)

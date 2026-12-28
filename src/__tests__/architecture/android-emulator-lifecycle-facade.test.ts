@@ -226,12 +226,14 @@ describe.each(["source", "emitted"] as const)("direct Android stop completion th
             const activePath = join(c.homeDir, "fake-adb-active-" + serial);
             writeFileSync(activePath, "foreign_avd");
             const before = readFileSync(c.logPath, "utf8");
-            const refused = await c.client.callTool({ name: "stop", arguments: { deviceId } });
-            expect(refused.isError, toolText(refused)).toBe(true);
+            // Its own emulator is off: the record says so afterwards, and the other one goes on.
+            const off = await c.client.callTool({ name: "stop", arguments: { deviceId } });
+            expect(off.isError, toolText(off)).not.toBe(true);
             expect(readFileSync(c.logPath, "utf8").slice(before.length)).not.toContain(`adb -s ${serial} shell pkill`);
             expect(readFileSync(c.logPath, "utf8").slice(before.length)).not.toContain(`adb -s ${serial} emu kill`);
             expect(readFileSync(activePath, "utf8")).toBe("foreign_avd");
-            expect(androidRawState(c.homeDir, ownerId).devices[0]).toMatchObject({ status: "running", recording: original.recording, appium: original.appium });
+            expect(androidRawState(c.homeDir, ownerId).devices[0]).toMatchObject({ status: "stopped" });
+            writeFileSync(androidStatePath(c.homeDir, ownerId), JSON.stringify({ ...state, devices: [original] }));
             // The AVD may change after admission. Exercise each serial effect's
             // own identity check with and without the recorder cleanup phase.
             for (const recordingActive of [true, false]) {

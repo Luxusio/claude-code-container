@@ -48,6 +48,17 @@ const sharedPolicies = new Map([
     ["@ccc/device-lab/device-lab/domain/ios-session-time.js", ["iosSessionPreparationMs"]],
 ]);
 
+/** Pure rules that a provider and the broker have to read the same way. Each file is named by itself. */
+const sharedProviderRules = [
+    "providers/domain/lifecycle/machine-state.mjs", // what a look at a machine means
+    "providers/domain/recorded-file.mjs", // what a look at a recording's file means
+    "providers/domain/android-wireless.mjs", // which Android serials are network addresses
+];
+function namesSharedProviderRule(specifier: string, file: string): boolean {
+    const path = specifier.startsWith(".") ? resolve(dirname(file), specifier).split(sep).join("/") : specifier;
+    return sharedProviderRules.some(rule => path === `@ccc/device-lab/${rule}` || path.endsWith(`/packages/device-lab/${rule}`));
+}
+
 // Dependency enforcement, not an execution sandbox. Reserved runtime names are
 // rejected even when locally bound. Type imports also participate in the graph.
 export function coreBoundaryViolations(source: string, file: string, boundary: CoreBoundary): string[] {
@@ -103,6 +114,7 @@ export function coreBoundaryViolations(source: string, file: string, boundary: C
             errors.push("dependency must use a relative core path");
             return;
         }
+        if (boundary.language === "ts" && !reexport && namesSharedProviderRule(specifier.text, file)) return;
         // MCP composition uses only these accepted provider-core peers. Native
         // provider files and other package imports remain outside the graph.
         const peerSuffix = specifier.text.startsWith("@ccc/device-lab/providers/")
