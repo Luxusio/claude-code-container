@@ -140,7 +140,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
     function give(files: readonly Blob[]) {
         const images = files.filter(isImage);
-        tell({note:images.length < files.length ? notNow("터미널에는 그림만 넣을 수 있습니다. 다른 파일은 대화로 보기에서 첨부하거나 파일의 경로를 입력하세요.") : undefined});
+        tell({note:images.length < files.length ? notNow("터미널에는 그림만 넣을 수 있습니다. 다른 파일은 파일의 경로를 입력하세요. AI와 하는 대화라면 대화로 보기에서 첨부할 수도 있습니다.") : undefined});
         for (const image of images) input.push(image);
     }
     /** Ctrl+Shift+V, the paste key of terminals, is "paste as plain text" to a browser: the event says nothing of a picture. */
