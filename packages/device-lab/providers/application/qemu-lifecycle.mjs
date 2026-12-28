@@ -140,7 +140,7 @@ function reboot(args = {}) {
     const status = ports.providerStatus();
     if (!status.available) return { ok: false, error: "lab-provider-unsupported", ownerId: ctx.owner, lab: publicLab(loaded.lab), providerStatus: status };
     const stopped = loaded.lab.runtimeState === "running"
-        ? stop({ labId: loaded.lab.id, force: args.force === true })
+        ? stop({ labId: loaded.lab.id, force: args.force === true, timeoutMs: args.timeoutMs })
         : { ok: true, ownerId: ctx.owner, lab: publicLab(loaded.lab), stopped: false };
     if (!stopped.ok) return { ok: false, error: "lab-reboot-stop-failed", stop: stopped };
     const started = start({ labId: loaded.lab.id });
@@ -161,7 +161,8 @@ function stop(args = {}) {
     if (observed.status !== "match" && observed.status !== "exited") {
         return { ok: false, error: "lab-stop-process-identity-unverified", reason: observed.status, labId: loaded.lab.id };
     }
-    let asked = false, powerCut = false;
+    /** @type {string | null} */
+    let warning = null;
     if (observed.status === "match") {
         if (ports.legacyKillAvailable()) {
             try {
@@ -170,12 +171,17 @@ function stop(args = {}) {
                 const failure = /** @type {{code?:unknown,message?:unknown}} */ (error);
                 if (failure?.code !== "ESRCH") return { ok: false, error: "lab-stop-failed", message: failure.message };
             }
-        } else if (args.force === true || !(asked = ports.requestPowerDown(loaded.lab))
-            || !ports.waitRuntimeExit(/** @type {import('../domain/qemu-lifecycle.mjs').QemuRuntime} */ (runtime), qemuCommandTimeout(args.timeoutMs, GUEST_SHUTDOWN_MS)).exited) {
-            powerCut = asked;
-            const signaled = ports.signalRuntime(/** @type {import('../domain/qemu-lifecycle.mjs').QemuRuntime} */ (runtime), args.force ? "SIGKILL" : "SIGTERM");
-            if (!signaled.signaled && signaled.reason !== "runtime-process-exited") {
-                return { ok: false, error: "lab-stop-process-identity-unverified", reason: signaled.reason, labId: loaded.lab.id };
+        } else {
+            const own = /** @type {import('../domain/qemu-lifecycle.mjs').QemuRuntime} */ (runtime);
+            const asked = args.force !== true && ports.requestPowerDown(loaded.lab);
+            if (!asked || !ports.waitRuntimeExit(own, qemuCommandTimeout(args.timeoutMs, GUEST_SHUTDOWN_MS)).exited) {
+                const signaled = ports.signalRuntime(own, args.force ? "SIGKILL" : "SIGTERM");
+                if (!signaled.signaled && signaled.reason !== "runtime-process-exited") {
+                    return { ok: false, error: "lab-stop-process-identity-unverified", reason: signaled.reason, labId: loaded.lab.id };
+                }
+                if (signaled.signaled && args.force !== true) warning = asked
+                    ? "The system of the machine did not shut down in time, and its power was cut. Give a longer timeoutMs to let it finish."
+                    : "The system of the machine could not be asked to shut down, and its power was cut. Work that was not saved in it is lost. Shut it down from inside before the next stop.";
             }
         }
         const exited = ports.waitRuntimeExit(/** @type {import('../domain/qemu-lifecycle.mjs').QemuRuntime} */ (runtime), qemuCommandTimeout(args.timeoutMs, 1000));
@@ -184,7 +190,7 @@ function stop(args = {}) {
     const lab = { ...loaded.lab, runtimeState: "stopped", updatedAt: ports.clock(), runtime: null };
     ports.writeLab(ctx, lab);
     return { ok: true, ownerId: ctx.owner, lab: publicLab(lab), stopped: true,
-        ...(powerCut ? { warning: "The system of the machine did not shut down in time, and its power was cut. Give a longer timeoutMs to let it finish." } : {}) };
+        ...(warning ? { warning } : {}) };
 }
 
 /** @param {QemuLifecycleArguments} [args] */
