@@ -362,6 +362,15 @@ function linuxProcessHasEnded(pid: number): boolean {
     catch { return false; }
 }
 
+/** Whether the process that recorded this number and start ended: nobody has the number, or one that started at
+ *  another time. Not being able to tell is no proof. */
+export function recordedDeviceRuntimeStartEnded(pid: unknown, startToken: unknown): boolean {
+    const liveness = probeDeviceRuntimeProcessLiveness(pid);
+    if (liveness === "exited") return true;
+    return liveness === "alive" && typeof startToken === "string"
+        && relateStartTokens(startToken, readDeviceRuntimeProcessStartToken(pid, { like: startToken })) === "different";
+}
+
 /** The identity takes a further program there, for half a second and more. A number that nobody has needs none. */
 const endedOnWindows = (pid: number, options: ProcessIdentityAsyncOptions) => (options.platform || process.platform) === "win32" && !options.readIdentity && !options.probeLiveness
     && probeDeviceRuntimeProcessLiveness(pid) === "exited";

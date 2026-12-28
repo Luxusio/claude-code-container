@@ -47,7 +47,7 @@ function lockCapabilities(ports: SharedMutationLockPorts<Fence>): void {
     const observed: { kind: "value"; value: MutationLockRecord } | { kind: "missing" | "malformed" | "unavailable" } = application.readObservation("/owned/state.lock");
     const archives: string[] = ports.archives("/owned/state.lock", []);
     const removed: boolean = ports.removeArchive("/owned/state.lock", "/owned/state.lock.0123456789abcdef.stale", "a".repeat(32), []);
-    const synchronous: string = application.withLock("/owned/state.lock", () => "settled", { reclaimStale: false });
+    const synchronous: string = application.withLock("/owned/state.lock", () => "settled");
     const asynchronous: Promise<number> = application.withLockAsync("/owned/state.lock", async () => 7, { waitBudget: { remaining: () => 100 } });
     const { readRaw, ...withoutRecord } = ports;
     // @ts-expect-error Current native lock record observation is required.

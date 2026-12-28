@@ -104,10 +104,10 @@ vi.mock("../../session.js", () => ({
 // This facade fixture owns fake host paths; bypass only the two startup lock namespaces.
 vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
     ...await original<typeof import("@ccc/device-lab/device-lab-shared-state.js")>(),
-    withSharedMutationLock: (path: string, operation: () => unknown, options: { waitMs: number; reclaimStale?: boolean }) => {
+    withSharedMutationLock: (path: string, operation: () => unknown, options: { waitMs: number }) => {
         if (!/^\/fixture\/home\/\.ccc\/(?:codex-state\.lock|run\/locks\/identity-[a-f0-9]{64}\.lock)$/.test(path.replace(/\\/g, "/"))) throw new Error("unexpected fixture lock IO");
         expect(operation).toBeTypeOf("function");
-        expect(options).toEqual({ waitMs: path.endsWith("codex-state.lock") ? 600_000 : 1_260_000, reclaimStale: false });
+        expect(options).toEqual({ waitMs: path.endsWith("codex-state.lock") ? 600_000 : 1_260_000 });
         return operation();
     },
 }));

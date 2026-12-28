@@ -1,4 +1,5 @@
 import { ownerContext, runOwnerContext } from "./mutation-lock-context.mjs";
+import { thisMachine } from "./this-machine.mjs";
 import { randomUUID } from "crypto";
 import { createStateFilePublication } from "../application/state-file-publication.mjs";
 import { createSharedMutationLock } from "../application/shared-mutation-lock.mjs";
@@ -285,6 +286,7 @@ const lockPorts = {
     token: () => randomUUID(),
     pid: () => process.pid,
     host: hostname,
+    machine: thisMachine,
     boot: currentBootId,
     platform: () => process.platform,
     timestamp: () => new Date().toISOString(),

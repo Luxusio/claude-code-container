@@ -23,7 +23,7 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(state.home, { recursive: true, forc
 it("holds a real private host lock through mutation and releases after failure", () => {
     expect(() => withCodexConfigLock(() => {
         expect(existsSync(state.calls[0].file)).toBe(true);
-        expect(state.calls[0].options).toEqual({ waitMs: 300000, reclaimStale: false });
+        expect(state.calls[0].options).toEqual({ waitMs: 300000 });
         throw new Error("mutation failed");
     })).toThrow("mutation failed");
     expect(existsSync(state.calls[0].file)).toBe(false);

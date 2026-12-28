@@ -19,6 +19,7 @@ import {
 } from "@ccc/device-lab/device-lab-shared-state.js";
 import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
 import { readProcessIdentity } from "@ccc/device-lab/providers/state/process-identity.mjs";
+import { thisMachine } from "@ccc/device-lab/providers/state/this-machine.mjs";
 import { readLockPublicationTimes } from "@ccc/device-lab/providers/adapters/lock-publication-times.mjs";
 import type { LockProcessIdentity } from "../../packages/device-lab/providers/ports/shared-mutation-lock.mjs";
 
@@ -928,18 +929,17 @@ describe("device-lab shared mutation lock", () => {
         }
     });
 
-    it("preserves stale and malformed host locks when automatic reclamation is disabled", () => {
-        for (const contents of ["", JSON.stringify({ token: testToken(), pid: 2147483647, host: hostname() })]) {
-            const file = lockPath();
-            writeFileSync(file, contents);
-            const old = new Date(Date.now() - 5000);
-            utimesSync(file, old, old);
-            const callback = vi.fn();
-            expect(() => withHostSharedMutationLock(file, callback, {
-                waitMs: 1, staleMs: 1, reclaimStale: false,
-            })).toThrow(/Timed out acquiring shared mutation lock/);
-            expect(callback).not.toHaveBeenCalled();
-            expect(readFileSync(file, "utf8")).toBe(contents);
+    it.each([["host", withHostSharedMutationLock], ["provider", withSharedMutationLock]] as const)("%s takes over the lock of an ended holder after this computer got another name", (_label, acquire) => {
+        const file = lockPath(), here = thisMachine();
+        const left = (machine?: string) => writeFileSync(file, JSON.stringify({ token: testToken(), pid: 2147483647, host: "earlier-name", ...(machine ? { machine } : {}) }));
+        if (here) {
+            left(here);
+            expect(acquire(file, () => JSON.parse(readFileSync(file, "utf8")).machine, { waitMs: 1000 })).toBe(here);
+        }
+        // Another computer, or nobody knows which.
+        for (const machine of ["another", undefined]) {
+            left(machine);
+            expect(() => acquire(file, () => "unexpected", { waitMs: 1, staleMs: 1 })).toThrow(/Timed out acquiring shared mutation lock/);
         }
     });
 

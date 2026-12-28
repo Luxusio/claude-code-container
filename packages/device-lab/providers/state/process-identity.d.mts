@@ -158,6 +158,7 @@ export function sameProcessStart(expected: unknown, current: unknown): boolean;
 export function readProcessStartToken(pid: unknown, options?: ProcessIdentityBudgetOptions & { platform?: NodeJS.Platform; like?: string | null }): string | null;
 /** Whether a token that somebody recorded names the start that was observed for this process now. */
 export function startTokenAgrees(pid: number, recorded: string | null | undefined, observed: string | null | undefined): boolean;
+export function recordedStartEnded(pid: unknown, startToken: unknown): boolean;
 /** Whether an observation proves that the recorded process ended. A mismatch alone does not. */
 export function recordedRuntimeProcessEnded(expected: unknown, observation: ProcessObservation): boolean;
 /** The one answer for a number alone. No permission to signal it means that it lives. */

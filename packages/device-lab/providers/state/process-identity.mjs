@@ -268,6 +268,15 @@ export function readProcessStartToken(pid, options = {}) {
     return value ? `${windows ? "windows" : fixed ? "utc" : "ps"}:${value}` : null;
 }
 
+/** Whether the process that recorded this number and start ended: nobody has the number, or one that started at
+ *  another time. Not being able to tell is no proof. */
+export function recordedStartEnded(pid, startToken) {
+    const liveness = probeProcessLiveness(pid);
+    if (liveness === "exited") return true;
+    return liveness === "alive" && typeof startToken === "string"
+        && relateStartTokens(startToken, readProcessStartToken(pid, { like: startToken })) === "different";
+}
+
 /** Whether a token that somebody recorded names the start that was observed for this process now. */
 export function startTokenAgrees(pid, recorded, observed) {
     const start = relateStartTokens(recorded, observed);
