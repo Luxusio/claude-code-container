@@ -164,9 +164,11 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         else if (blocked) {
             const way = options.way?.(blocked.code), told: HTMLElement = notice({kind:"state",text:blocked.message},{next:way && {label:way.label,run() { if (leaveDialog(told)) way.run(); }}});
             body.append(told);
+            // It passes by itself, so the user need not ask again.
+            if (blocked.code === "closing") timer = window.setTimeout(() => void look(true),2000);
         }
         const {untrusted} = preview;
-        if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(look,tell))));
+        if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(() => look(),tell))));
         else if (confirm) body.append(h("div",{class:"git-confirm"},checkbox(confirm.message + " 확인했습니다.",{onchange(checked) {
             sure = checked;
             allow();
@@ -183,12 +185,14 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         allow();
         timer = window.setTimeout(() => void look(),150);
     }
-    async function look() {
+    /** `again`: what is shown stays until the answer is there. */
+    async function look(again = false) {
+        clearTimeout(timer);
         const mine = ++generation, request = options.request();
         preview = undefined;
         reading = false;
         message.replaceChildren();
-        body.replaceChildren(...(request ? [loading("확인 중")] : []));
+        if (!again || !request) body.replaceChildren(...(request ? [loading("확인 중")] : []));
         allow();
         if (!request) return;
         try {
