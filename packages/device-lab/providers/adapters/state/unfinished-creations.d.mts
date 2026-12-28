@@ -6,3 +6,4 @@ export function settleCreations(options: {
     remove: (note: CreationNote, records: readonly unknown[]) => boolean | Promise<boolean>;
 }): Promise<void>;
 export function forgetRecordedCreations(directory: string, deviceId: string, records: () => readonly unknown[]): void;
+export function forgetCreationsOf(directory: string, record: Record<string, unknown>): void;

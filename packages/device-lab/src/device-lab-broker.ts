@@ -59,7 +59,7 @@ import type { BrokerWindowsSandboxLifecyclePorts } from "./device-lab/ports/life
 import { ownProcessStartToken } from "./device-lab/adapters/own-process.js";
 import { createBrokerRequestQueue } from "./device-lab/application/broker-request-queue.js";
 import { brokerRequestLanes } from "./device-lab/domain/broker-request-lanes.js";
-import { bootLimitMs, BOOT_MAXIMUM_MS, deviceStopLimitMs, operationLimitMs, operationProcessLimitMs, OPERATION_USUAL_MS, TRANSFER_USUAL_MS } from "../providers/domain/operation-limits.mjs";
+import { bootLimitMs, BOOT_MAXIMUM_MS, deviceStopLimitMs, operationLimitMs, operationProcessLimitMs, OPERATION_USUAL_MS } from "../providers/domain/operation-limits.mjs";
 import { brokerIosSimulatorPrefix, IOS_SIMULATOR_INVENTORY_LIMIT_BYTES, iosSimulatorOwnerRefusal, resolveOwnedIosSimulator, simulatorsOfInventory } from "./device-lab/domain/ios-simulator-target.js";
 import { createBrokerIosSimulatorLifecycle, createBrokerIosRecord, rollbackBrokerIosCreate } from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
 import { createBrokerMacosVmLifecycle, createBrokerMacosRecord, rollbackBrokerMacosCreate } from "./device-lab/application/lifecycle/macos-vm-lifecycle.js";
@@ -91,7 +91,7 @@ import { isDeepStrictEqual } from "util";
 import { Worker } from "worker_threads";
 import { androidAvdHome, listOwnedAndroidAvdArtifactsAsync, ownedAndroidAvdName, removeOwnedAndroidAvdArtifactsAsync } from "@ccc/device-lab/providers/state/android-avd-storage.mjs";
 import { readAndroidAvdIdentityAsync } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
-import { forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
+import { forgetCreationsOf, forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import { simulatorOfCreation, type CreationNote } from "@ccc/device-lab/providers/domain/lifecycle/unfinished-creation.mjs";
 import { androidCreationChoices } from "@ccc/device-lab/providers/backends/android-sdk-inventory.mjs";
 import { DEVICE_BROKER_PROTOCOL_VERSION, isCompatibleBrokerProtocol } from "@ccc/device-lab/providers/contracts/broker-protocol.mjs";
@@ -732,6 +732,7 @@ type DeviceToolParamSuccess = {
     localPath: string | null;
     timeLimitSec: number | null;
     force?: boolean;
+    helperTimeoutMs?: number | null;
     params: Record<string, unknown>;
 };
 type AttachParamError = { ok: false; status: number; error: string; allowed?: string[] };
@@ -3519,7 +3520,8 @@ function validateDeviceToolParams(params: unknown): DeviceToolParamError | Devic
         return { ok: false, status: 400, error: "recording-time-limit-invalid" };
     }
     const timeLimitSec = typeof record.timeLimitSec === "number" ? record.timeLimitSec : null;
-    return { ok: true, tool, backend, stateKey: stateKey || null, deviceId, remotePath, localPath, timeLimitSec, force: record.force === true, params: record };
+    return { ok: true, tool, backend, stateKey: stateKey || null, deviceId, remotePath, localPath, timeLimitSec, force: record.force === true,
+        helperTimeoutMs: typeof record.helperTimeoutMs === "number" ? record.helperTimeoutMs : null, params: record };
 }
 
 function invokeDeviceInventory(ownerId: string, parsed: DeviceToolParamSuccess, normalized: NormalizedBrokerOptions) {
@@ -3654,7 +3656,7 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
             return observation.status === "match" ? adbEffect(serial, ["shell", "pkill", "-2", "screenrecord"])
                 : observed({mode: "exec", provider: "adb", status: 0});
         }),
-        pullAndroidRecording: async (context, serial, remote, local) => {
+        pullAndroidRecording: async (context, serial, remote, local, timeoutMs) => {
             if (context.recording.localPath !== local) return refusedAdb("recording-runtime-state-conflict");
             // adb would write through a link that a container put into the project since the check.
             const directory = ownerRecordingDir(context.ownerId, context.target.stateKey, String(context.target.device.id));
@@ -3662,7 +3664,7 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
             const stage = mkdtempSync(join(directory, "pull-"));
             try {
                 const staged = join(stage, "recording.mp4");
-                const pulled = await artifactEffect(context, serial, remote, () => adbEffect(serial, ["pull", remote, staged], TRANSFER_USUAL_MS));
+                const pulled = await artifactEffect(context, serial, remote, () => adbEffect(serial, ["pull", remote, staged], timeoutMs));
                 if (!pulled.ok) return pulled;
                 // Minutes may have passed, so it is asked again whose recording this is.
                 return await artifactEffect(context, serial, remote, () => {
@@ -10392,6 +10394,8 @@ async function lifecycleCommandInvokeUnlocked(ownerId: string, params: unknown, 
     let expectedDevice = expectedObservation.device;
     if (plan.status !== 200)
         return plan;
+    if (parsed.command === "device_delete" && cleanupRecord(expectedDevice))
+        forgetCreationsOf(dirname(ownerDeviceOperationLockFile(ownerId, parsed.stateKey, parsed.deviceId)), expectedDevice);
     if ((parsed.stateKey === "android-device" || parsed.stateKey === "ios-device") && parsed.command === "device_stop") {
         const planPayload = cleanupRecord(plan.payload) ? plan.payload : {};
         const result = "result" in planPayload && cleanupRecord(planPayload.result) ? planPayload.result : {};

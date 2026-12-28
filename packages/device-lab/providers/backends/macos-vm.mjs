@@ -23,7 +23,7 @@ import { fail, jsonResult, textResult } from "../responses.mjs";
 import { readScreenshotFile } from "../screenshot-file.mjs";
 import { claimMacosDevice, findMacosDevice, readMacosDevices, transitionMacosDevice, updateMacosDevice } from "../state/macos-state.mjs";
 import { withOwnerDeviceOperation, withOwnerDeviceOperations } from "../state/device-store.mjs";
-import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
+import { forgetDeviceCreation, noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
 import { inspectRecordedRuntime } from "../adapters/recorded-runtime.mjs";
@@ -1386,7 +1386,9 @@ async function handleMacosToolUnlocked(name, args, admittedDeviceId) {
 
         case "device_create": return macosVmLifecycle.create(args, admittedDeviceId);
 
-        case "device_delete": return macosVmLifecycle.delete(args);
+        case "device_delete":
+            forgetDeviceCreation("macos", args.deviceId);
+            return macosVmLifecycle.delete(args);
 
         case "device_status": return macosAccessResult(await macosAccess.handle(name, args));
 
