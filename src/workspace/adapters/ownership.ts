@@ -2,6 +2,7 @@ import { workspaceMark } from "./workspace-command.js";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { namedPlace } from "../../real-path.js";
 import { formatWorkspaceSiblingBasename, iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import { assertWorkspaceBranchIsExclusive } from "./branch-conflicts.js";
 import { pathExistsStrict, sameObservedPath } from "./file-identity.js";
@@ -102,7 +103,7 @@ export function assertWorkspaceBranch(
     const other = [...branches].find(branch => folderOf(branch) === folderOf(expectedBranch));
     if (options.allowAnyBranch && other !== undefined && !branches.has(expectedBranch)) {
         throw new Error(`This workspace belongs to the branch '${other}', which has the same folder as '${expectedBranch}'.`
-            + ` To delete it: ccc ${pasteableArgument("@" + other)} rm -f`);
+            + ` To delete it: ccc ${workspaceMark(other)} rm -f`);
     }
 }
 
@@ -362,8 +363,8 @@ export function assertWorkspaceOwnership(
             throw new Error(
                 `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`
                 + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${additionArguments(source.path, destination, places)}`
-                + (isLeft ? `\nTo delete the rest of the workspace${emptied && `, first delete what is empty (${emptied}), then run`}: ccc rm @<branch>`
-                    : "\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm @<branch>"),
+                + (isLeft ? `\nTo delete the rest of the workspace${emptied && `, first delete what is empty (${emptied}), then run`}: ccc rm ${workspaceMark("<branch>")}`
+                    : `\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm ${workspaceMark("<branch>")}`),
             );
         }
         if (!isValidWorktree(destination, source.path)) {
@@ -394,7 +395,7 @@ export function assertWorkspaceRootOwnership(
             if (lstatSync(gitFile).isFile()) {
                 const match = readFileSync(gitFile, "utf-8").trim().match(/^gitdir:\s*(.+)$/);
                 if (match) {
-                    const managementEntry = resolve(dirname(gitFile), match[1].trim());
+                    const managementEntry = namedPlace(workspacePath, match[1].trim());
                     const sourceIdentity = captureNestedRepositoryIdentity(resolvedSource);
                     if (isSourceWorktreeManagementRoot(
                         dirname(managementEntry),

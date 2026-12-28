@@ -6,12 +6,12 @@ import type {
 
 declare const ports: ContainerExistingLifecyclePorts;
 const app = createContainerExistingLifecycle(ports);
-const result: ContainerExistingLifecycleResult = app.run({ containerName: "name", replacementGuard: () => false });
-const replaced: boolean = app.replace({ containerName: "name", reason: "changed", replacementGuard: () => false });
+const result: ContainerExistingLifecycleResult = app.run({ containerName: "name", replacementGuard: () => false, assertReplacementApproved: () => {} });
+const replaced: boolean = app.replace({ containerName: "name", reason: "changed", replacementGuard: () => false, assertReplacementApproved: () => {} });
 const request: ContainerReplacementRequest = {
     containerName: "name", reason: "changed", expectedContainerId: "pinned",
     initiallyRunningContainerId: "pinned", managedProjectPath: "/project", debug: false,
-    replacementGuard: operation => { operation(); return true; }, onRecreate: () => {},
+    replacementGuard: operation => { operation(); return true; }, assertReplacementApproved: () => {}, onRecreate: () => {},
 };
 app.run(request);
 const identity: ExistingContainerIdentity | null = ports.identity("name");
@@ -62,10 +62,12 @@ createContainerExistingLifecycle({ ...ports, remove: async () => undefined });
 createContainerExistingLifecycle({ ...ports, throwUnsafeDefer: () => undefined });
 // @ts-expect-error Permissive void effects cannot stand in for synchronous undefined.
 createContainerExistingLifecycle({ ...ports, finish: (): void => {} });
+// @ts-expect-error A caller that forgets to ask the user cannot replace.
+app.run({ containerName: "name", replacementGuard: () => true });
 // @ts-expect-error The guard is a synchronous callback capability, not a boolean.
-app.run({ containerName: "name", replacementGuard: true });
+app.run({ containerName: "name", replacementGuard: true, assertReplacementApproved: () => {} });
 // @ts-expect-error A promise cannot authorize replacement.
-app.run({ containerName: "name", replacementGuard: async () => true });
+app.run({ containerName: "name", replacementGuard: async () => true, assertReplacementApproved: () => {} });
 // @ts-expect-error Startup-running identity is an immutable ID fact, not a boolean authority.
 app.run({ containerName: "name", initiallyRunningContainerId: true });
 // @ts-expect-error Last-check replacement identity must include its observed running state.

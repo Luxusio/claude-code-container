@@ -393,6 +393,9 @@ it("starts none of its programs for the repositories, which leave them out witho
     expect((await go("repositoryForget",{project,copy:listed.copy})).code).toBe("done");
     expect(existsSync(second.value.path)).toBe(true);
     expect((await go("repositoryClean",{project,copy,requestId:requestId(),head,contents})).code).toBe("done");
+    // The same repository at a new address. What its settings make of that address does not count.
+    cpSync(join(box.home,"server.git"),join(box.home,"moved.git"),{recursive:true});
+    expect((await go("repositoryAddress",{project,repository:added.value.repository,url:http.url + "/moved.git"})).code).toBe("done");
     expect((await go("repositoryProviders",{})).code).toBe("done");
     expect((await go("repositorySearch",{provider:"none",query:""})).code).toBe("unknown-provider");
     expect([...passed].sort()).toEqual([...names].sort());
@@ -435,6 +438,12 @@ it("starts none of its programs for any single use of Git by repositories, integ
             clone:() => nativeGit.clone(server,join(box.home,"--clone of it")),
             origin:() => nativeGit.origin(common),
             refresh:() => nativeGit.refresh(common,server),
+            serves:async () => expect(await nativeGit.serves(common,server)).toBe(true),
+            setOrigin:async () => {
+                at(box.root)("config","remote.origin.pushurl",server);
+                await nativeGit.setOrigin(common,server,url => url === server);
+                expect(at(box.root)("config","--get-regexp","^remote\\.origin\\.(push)?url$")).toBe("remote.origin.url " + server);
+            },
             candidates:() => nativeGit.candidates(common,"side"),
             ancestor:() => nativeGit.ancestor(common,main,"main"),
             worktrees:() => nativeGit.worktrees(common),

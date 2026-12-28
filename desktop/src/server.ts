@@ -21,8 +21,8 @@ export interface Options {
     build?: string;
     /** Asked before a server of an earlier version is replaced that this app did not start. */
     mayReplace(running: string): Promise<boolean>;
-    /** An earlier version has to go on. */
-    kept(running: string, why: "sessions" | "failed"): void;
+    /** The one that runs has to go on. "newer": it keeps data that this version cannot read. */
+    kept(running: string, why: "newer" | "sessions" | "failed"): void;
     /** Errors of the server that this app starts. */
     log: string;
     /** Remembers which server an earlier run of this app started and left running. */
@@ -107,7 +107,7 @@ export function userServer({programs,release,build,mayReplace,kept,log,note}: Op
     let child: ChildProcess | undefined, own: string | undefined;
     /** `child` has not answered yet. Later it may be the parent of the server that everybody uses. */
     let starting = false;
-    /** The server that stays although it is an earlier one. Nobody is asked twice. */
+    /** The server that stays although this app brings another one. Nobody is asked twice. */
     let refused: string | undefined;
     try { own = readFileSync(note,"utf8"); } catch { /* none */ }
     function remember(id: string | undefined) {
@@ -126,6 +126,8 @@ export function userServer({programs,release,build,mayReplace,kept,log,note}: Op
                 try { done(error ? {} : JSON.parse(out.trim().split("\n").pop() ?? "") as object); } catch { done({}); }
             });
         });
+        // Before the sessions: ending them would not help.
+        if (answer.state === "newer") return "newer";
         if (answer.owner === "incompatible") return "sessions";
         return answer.state === "readable" && ["reachable","absent"].includes(answer.owner ?? "") ? undefined : "failed";
     }

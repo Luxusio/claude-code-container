@@ -19,6 +19,7 @@ import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { agentsDirectory, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
 import { removeOldBackups } from "../adapters/json-store.js";
+import { endKey } from "../../inbox/adapters/agents.js";
 import { closedSessions, laterArchives, restoredSessions } from "../adapters/closed.js";
 import { sessionNames } from "../adapters/names.js";
 import { sessionEnd } from "../adapters/jobs.js";
@@ -38,6 +39,7 @@ import { delegation } from "./delegation.js";
 import { offered, withAutomation } from "./features.js";
 import { nativeOperations } from "./operations.js";
 import { outsideRequests } from "./outside-requests.js";
+import { TerminalError } from "../../terminal/domain/session.js";
 import { sessionClosing } from "./closing.js";
 import { lossesWhileRunning, restoreSessions } from "./restoring.js";
 import { pastTalks } from "./past-talks.js";
@@ -61,8 +63,11 @@ async function become(entry: string, folder?: string) {
     projects.keep();
     const owner = ownerClient();
     const first = folder === undefined ? undefined : projects.open(folder);
+    // Before anything else touches a folder, because one on a drive that is gone would keep the page from opening.
+    await projects.look();
     let closing = false;
-    const report = (error: unknown) => noted("Background work",error);
+    // Work that the end of the server cuts off is no fault, and the next server does it again.
+    const report = (error: unknown) => { if (!(closing && error instanceof TerminalError && error.code === "closing")) noted("Background work",error); };
     removeOldBackups(Date.now(),report);
     removeUnsent(Date.now(),report);
     turnLog(loginLog());
@@ -120,9 +125,10 @@ async function become(entry: string, folder?: string) {
     });
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
+    /** Open pages are told first. Setting up the agents can take long, and a start waits for that itself. */
     async function changed() {
-        await refresh();
         events.publish({type:"project.changed"});
+        await refresh();
     }
     const unwatch = drives.onChange(() => { if (!closing) changed().catch(report); });
     const api = sessionApi({projects,owner,sessions,events,closing:ends,features,operations,agents:project => hosted(project)?.coordinator.registry,changed});
@@ -192,7 +198,7 @@ async function become(entry: string, folder?: string) {
         try { ends.resume(); } catch (error) { report(error); }
         void sessions.archiveLeft().catch(report);
         // The page is there meanwhile and shows them one by one.
-        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
+        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,goesOn:id => { services.inbox?.close(endKey(id)); },finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
     } catch (error) { await stop(); throw error; }
     return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced};
 }

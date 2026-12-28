@@ -3,6 +3,8 @@ import { realpath } from "node:fs/promises";
 import { resolve, toNamespacedPath, win32 } from "node:path";
 
 const windows = process.platform === "win32";
+/** Whether a plain path can lead to another computer. */
+export const hasShares = windows;
 const capital = (path: string) => /^[a-z]:/.test(path) ? path[0].toUpperCase() + path.slice(1) : path;
 
 /** The real folder of a path, in one spelling. macOS and Windows open a name in other letter case too, and Git answers with its own form.
@@ -20,13 +22,15 @@ export async function realPathAsync(path: string): Promise<string> {
     if (!windows) return real;
     return real.startsWith("\\\\") && !path.startsWith("\\\\") ? realPath(path) : capital(real);
 }
+/** Windows has a second way to write a full path, `\\?\C:\x` or `\\?\UNC\server\share`. */
+const usual = (path: string) => path.replace(/^[\\/]{2}\?[\\/](?:UNC(?=[\\/])|(?=[a-z]:))/i,(start: string) => /UNC$/i.test(start) ? "\\" : "");
 const share = /^[\\/]{2}(?!wsl(?:\$|\.localhost)[\\/]\w)/i, rootOf = (path: string) => win32.parse(win32.resolve(path)).root.toLowerCase();
 /** Whether a path that stands in `folder` leads to another computer than the folder itself. Windows turns to that computer at the first look, so only
  *  the text tells, before anything opens the path. The files of WSL are on this computer. */
-export const isElsewhere = (path: string, folder: string, onWindows = windows) => onWindows && share.test(path) && rootOf(path) !== rootOf(folder);
-/** The place that a file in `folder` names. One on another computer counts as missing. */
-export function namedPlace(folder: string, name: string): string {
-    if (isElsewhere(name,folder)) throw Object.assign(new Error("This path leads to another computer: " + name),{code:"ENOENT"});
+export const isElsewhere = (path: string, folder: string, onWindows = windows) => onWindows && share.test(usual(path)) && rootOf(usual(path)) !== rootOf(usual(folder));
+/** The place that a file in `folder` names, for the working tree at `tree` if it is a file of Git. One on another computer counts as missing. */
+export function namedPlace(folder: string, name: string, tree = folder): string {
+    if (isElsewhere(name,tree)) throw Object.assign(new Error("This path leads to another computer: " + name),{code:"ENOENT"});
     return resolve(folder,name);
 }
 

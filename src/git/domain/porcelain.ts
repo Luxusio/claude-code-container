@@ -71,12 +71,14 @@ export function records(raw: string, count: number) {
     }
     return rows;
 }
-export interface WorktreeRecord { path: string; head: string; branch?: string; bare: boolean; locked?: string; prunable: boolean }
+export interface WorktreeRecord { path: string; head: string; branch?: string; bare: boolean; locked?: string; prunable: boolean;
+    /** On another computer. Nothing may open it unasked. */
+    away?: true }
 export function parseWorktrees(raw: string): WorktreeRecord[] {
     return raw.split("\0\0").filter(Boolean).flatMap(block => {
         const map = new Map(block.split("\0").filter(Boolean).map(line => { const at = line.indexOf(" "); return at < 0 ? [line,""] as const : [line.slice(0,at),line.slice(at + 1)] as const; }));
         const path = map.get("worktree");
-        return path ? [{path,head:map.get("HEAD") ?? "",branch:map.get("branch"),bare:map.has("bare"),locked:map.get("locked"),prunable:map.has("prunable")}] : [];
+        return path ? [{path,head:map.get("HEAD") ?? "",branch:map.get("branch"),bare:map.has("bare"),locked:map.get("locked"),prunable:map.has("prunable"),...(map.has("away") ? {away:true as const} : {})}] : [];
     });
 }
 /** `.git/sequencer/todo` of a cherry-pick or revert. Undefined if nothing is left in it. */

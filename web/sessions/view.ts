@@ -69,19 +69,19 @@ function overview(app: App, project: Project, shown: () => boolean) {
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1, from: Element | null = null;
     const {store} = page();
-    const surface = createSurface(app,() => draw());
+    const surface = createSurface(app,() => draw(),(id,reviews) => { if (reviews) choose(id,"terminal"); else draw(); });
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);
     const talk = createTalk(app,{terminal:() => { const s = store.session(scope.project,scope.session); if (s) choose(s.id,"terminal"); },changed:() => draw()});
-    const terminal = h("div",{class:"term"},path,bar,work.root,body,talk.root,...surface.nodes);
+    const terminal = h("div",{class:"term"},path,bar,work.root,body,talk.own,talk.root,...surface.nodes);
     const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
     /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows. */
     function showsTalk(s: Session) {
         if (!talks(s)) return false;
         const wanted = choice(s.id);
-        // What the user is typing right now stays in front of them.
-        return wanted ? wanted === "talk" : talk.listens(s.id) && !surface.typing(s.id);
+        // What the user is typing or answering right now stays in front of them.
+        return wanted ? wanted === "talk" : talk.listens(s.id) && !surface.typing(s.id) && !surface.asks(s.id);
     }
     const threads = createProjectTalk(app,p => overview(app,p,() => scope.project === p.id && !scope.session)), missing = empty("이 프로젝트를 찾을 수 없습니다.");
     const project = h("div",{class:"project-view",hidden:true},threads.root,missing);

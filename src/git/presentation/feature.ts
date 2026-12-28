@@ -86,12 +86,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     function around(project: string, checkout: string): Surroundings {
         return {
             async worktrees(repo): Promise<Worktree[]> {
-                const all = await worktrees(repo), paths = all.map(w => w.path);
+                const all = await worktrees(repo), paths = all.filter(w => !w.elsewhere).map(w => w.path);
                 const open = await runningSessions(projects,sessions,paths);
                 // A copy can lie inside another one. A folder belongs to the innermost.
                 const copyOf = (folder: string) => paths.filter(path => inside(path,folder)).sort((a,b) => b.length - a.length)[0];
                 return all.map(found => {
-                    const at = projects.find(found.path);
+                    const at = found.elsewhere ? undefined : projects.find(found.path);
                     const here = open.filter(s => s.folders.some(folder => copyOf(folder) === found.path));
                     return {...found,...(at ? {project:at.project.id,checkout:at.checkout.id} : {}),
                         sessions:here.map(({id,title,project}) => ({id,title,project}))};
@@ -117,7 +117,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             },
             async disconnecting(repo,path) {
                 // Every worktree is a place where a connected folder may have been moved to.
-                const all = projects.located((await worktrees(repo)).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
+                const all = projects.located((await worktrees(repo)).filter(w => !w.elsewhere).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
                 const here = all.filter(c => c.path === path);
                 const own = here.find(c => c.state !== "replaced"), lost = here.filter(c => c.state === "replaced");
                 return () => {

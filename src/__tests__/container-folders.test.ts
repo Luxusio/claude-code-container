@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, w
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attachFolders } from "../container/adapters/attached-folders.js";
-import { foldersOfContainers } from "../folders-of-containers.js";
+import { foldersOfContainers, hasEarlierContainers } from "../folders-of-containers.js";
 import { beginContainerFolders, hadContainer, recordContainerFolders, recordEarlierContainers } from "../container-folders.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -84,4 +84,12 @@ it.skipIf(process.platform === "win32")("asks the engine which folders its conta
     expect(await foldersOfContainers()).toEqual(["/srv/work","/srv/project"]);
     docker("exit 1\n");
     expect(await foldersOfContainers()).toBeUndefined();
+});
+
+it("knows whether a container is left that shares the folders of the other tools with this computer", () => {
+    const has = (all: string, own: string, status = 0) => {
+        engine.spawn.mockImplementation((args: string[]) => ({status,stdout:args.includes("label=ccc.tools=own") ? own : all}));
+        return hasEarlierContainers();
+    };
+    expect([has("",""),has("a\nb\n","a\nb\n"),has("a\nb\n","a\n"),has("","",1)]).toEqual([false,false,true,true]);
 });
