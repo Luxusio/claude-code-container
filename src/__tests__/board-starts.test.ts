@@ -101,7 +101,7 @@ it("keeps no title of an issue", async () => {
     await call("boardStart",{connection:"Jira",key:"AB-1",automation:await rule()});
     const saved = readFileSync(join(home,".ccc/server/board/starts.json"),"utf8");
     expect(saved).toContain("AB-1");
-    expect(Object.keys(JSON.parse(saved).content[0]).sort()).toEqual(["at","attempt","item","link","rule","run","sessions"]);
+    expect(Object.keys(JSON.parse(saved).content[0]).sort()).toEqual(["at","attempt","item","link","rule","run","seed","sessions"]);
 });
 
 const at: Start = {item:"i",attempt:1,rule:"r",run:"run",sessions:[],at:0};
@@ -140,6 +140,81 @@ it("remembers the sessions of a run that is forgotten", async () => {
     await starts.begin("i","a",{});
     known = undefined;
     expect((await starts.look(["i","other"])).get("i")).toMatchObject({state:"done",session:{project:"p",session:"s"}});
+});
+
+/** The rules for starts alone. `ended`: runs that are over. */
+function alone() {
+    const made = new Map<string,string>(), ended = new Set<string>(), asked: string[] = [];
+    let refuses = false, clock = 0;
+    const starts = createStarts({store:startStore(),made:(rule,request) => made.get(rule + request),run:id => ended.has(id) ? done : running,request:t => t,now:() => ++clock,
+        work:async o => o.map(x => session({...x,runs:!ended.has(x.session)})),
+        async start(rule,request) {
+            asked.push(request);
+            if (refuses) throw new Error("untrusted");
+            if (!made.has(rule + request)) made.set(rule + request,"run" + (made.size + 1));
+            return {run:made.get(rule + request)!};
+        }});
+    const own = vi.fn((rule: string) => "auto-" + rule), comes = (rule: string, there = false) => starts.automatic("i",rule,() => own(rule),undefined,there);
+    return {starts,asked,ended,own,comes,refuse:(on: boolean) => { refuses = on; },row:async () => (await starts.look(["i"])).get("i")};
+}
+
+it("lets an automation begin what the user could not start", async () => {
+    const {starts,own,comes,refuse,row} = alone();
+    refuse(true);
+    await expect(starts.begin("i","a",{})).rejects.toThrow("untrusted");
+    expect(await row()).toBeUndefined();
+    expect(await comes("b",true)).toBe(true);
+    expect(own).toHaveBeenCalledOnce(); expect(await row()).toMatchObject({run:"auto-b"});
+});
+
+it("lets another automation begin after the work of the user is over, but not with what was there before", async () => {
+    const {starts,own,comes,ended,row} = alone();
+    await starts.begin("i","a",{});
+    // Beside the work of the user nothing begins, and the same event is no news later.
+    expect(await comes("early")).toBe(false);
+    ended.add("run1");
+    for (const [rule,there] of [["early",false],["a",false],["old",true],["old",false]] as const) expect(await comes(rule,there),rule).toBe(false);
+    expect(own).not.toHaveBeenCalled();
+    expect(await comes("new")).toBe(true);
+    expect(await row()).toMatchObject({run:"auto-new"});
+    // None of the earlier ones begins beside it after a restart.
+    for (const rule of ["early","a","old"]) expect(await comes(rule),rule).toBe(false);
+    expect(own).toHaveBeenCalledOnce();
+    // The user starts it again, and then it is theirs.
+    ended.add("auto-new");
+    expect(await starts.begin("i","a",{},"auto-new")).toMatchObject({run:"run2"});
+    ended.add("run2");
+    expect(await comes("new")).toBe(false);
+});
+
+it("starts an item anew that was forgotten", async () => {
+    const {starts,asked,ended} = alone();
+    await starts.begin("i","a",{});
+    ended.add("run1");
+    startStore().update(all => { all.length = 0; });
+    expect(await starts.begin("i","a",{})).toMatchObject({run:"run2"});
+    expect(new Set(asked).size).toBe(2);
+});
+
+it("finds the session of a review that CCC did not live to write down", async () => {
+    const {starts,ended} = alone(), sessions = new Map<string,string>(), asked: string[] = [];
+    let ends = true;
+    const open = (again?: string) => starts.open("i",async request => {
+        asked.push(request);
+        if (!sessions.has(request)) sessions.set(request,"s" + (sessions.size + 1));
+        if (ends) throw new Error("ended");
+        return {project:"p",session:sessions.get(request)!};
+    },again);
+    await expect(open()).rejects.toThrow("ended");
+    ends = false;
+    expect(await open()).toMatchObject({session:{session:"s1"}});
+    ended.add("s1"); ends = true;
+    await expect(open("s1")).rejects.toThrow("ended");
+    // The row still shows the one before, and the next press finds what began.
+    expect((await starts.look(["i"])).get("i")).toMatchObject({over:true,session:{session:"s1"}});
+    ends = false;
+    expect(await open("s1")).toMatchObject({session:{session:"s2"}});
+    expect(asked[2]).toBe(asked[3]);
 });
 
 /** Starts by itself for every assigned issue. Nothing is mapped, so each run waits for the settings. */

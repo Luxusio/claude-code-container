@@ -354,13 +354,14 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         try {
             trigger.watch(values.values,event => {
                 const incoming = {id:type + ":" + event.id,type,data:event.data as Json};
+                const there = first !== undefined;
                 if (first && event.at === undefined) { first.push(incoming); return; }
                 later(failed => {
                     // What was there before the user turned the rule on is not new.
                     const from = current() ? rules.list().find(r => r.id === id) : undefined;
                     if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
                     const {asked,declined} = beforeOf(id);
-                    if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,false,failed);
+                    if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,{there,backlog:false},failed);
                 });
             },signal,problem => {
                 if (!current()) return;
@@ -371,7 +372,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 const events = first;
                 first = undefined;
                 if (events.length || Object.hasOwn(before.read(),id)) later(() => {
-                    if (current()) for (const event of lookedFirst(rule,events)) later(failed => { if (current()) offer(rule,event,true,failed); });
+                    if (current()) for (const event of lookedFirst(rule,events)) later(failed => { if (current()) offer(rule,event,{there:true,backlog:true},failed); });
                 });
             });
             // A trigger of an installed plugin says nothing about its state. Its plugin does.
@@ -383,7 +384,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             troubled(rule,(error as Error).message,0);
         }
     }
-    function offer(rule: Rule, event: Incoming, backlog: boolean, failed: (error: unknown) => void) {
+    /** `there`: the trigger found it when it began to watch. `backlog`: nobody knows when it happened, so it does not count as a rush. */
+    function offer(rule: Rule, event: Incoming, {there,backlog}: {there: boolean; backlog: boolean}, failed: (error: unknown) => void) {
         const start = () => {
             try { return begin(event,undefined,rule.id,false,backlog).runs.find(id => runs.read(id)); }
             catch (error) {
@@ -394,7 +396,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             }
         };
         const issue = activeVersion(rule)?.definition.steps.some(s => opensWork.has(s.type)) ? trackedIssue(event.data) : undefined;
-        if (issue && services.board) services.board.automatic(rule.id,issue,start).catch(report);
+        if (issue && services.board) services.board.automatic(rule.id,issue,start,there).catch(failed);
         else start();
     }
 

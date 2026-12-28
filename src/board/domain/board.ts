@@ -9,8 +9,10 @@ export interface SessionWork { session: string; project: string; runs?: boolean;
 export interface Start {
     /** Names the item wherever it is seen: the service and the key of an issue. */
     item: string;
-    /** Grows only when the user starts finished work again. With the item it names the request, so pressing twice asks for one run. */
+    /** Grows when finished work is started again. With the item and the seed it names the request, so pressing twice asks for one run. */
     attempt: number;
+    /** Set at the first attempt. An item that was forgotten and comes again gets other requests than before. Missing in old records. */
+    seed?: string;
     /** "" for work that needs no automation. */
     rule: string;
     /** Missing until the automation has taken the request. */
@@ -19,6 +21,8 @@ export interface Start {
     sessions: Opened[];
     /** Nobody pressed a button: an automation began by itself. */
     auto?: true;
+    /** Other automations that this item has reached already. When their trigger offers it again, it is not news. */
+    reached?: string[];
     /** The page of the item at its service. */
     link?: Link;
     at: number;
@@ -74,6 +78,16 @@ export const reviewText = ({repository,mark,title,url}: {repository: string; mar
 변경은 git fetch origin refs/${mark.startsWith("!") ? "merge-requests" : "pull"}/${mark.slice(1)}/head 로 받아서 병합 대상 브랜치와 비교하세요. 이 폴더의 파일과 브랜치는 바꾸지 마세요.
 시작할 때 task_add로 작업을 추가하고, 끝나면 task_show에 심각한 순서로 문제와 파일 위치, 확인한 것과 확인하지 못한 것을 정리한 뒤 task_update로 결과를 한 줄로 알려 주세요.
 리뷰 의견을 서비스에 올리거나 승인하지 마세요. 올릴지는 사용자가 정합니다.`;
+
+export const requestOf = ({item,attempt,seed}: Pick<Start,"item" | "attempt" | "seed">) => [item,attempt,...(seed === undefined ? [] : [seed])].join("|");
+/** A start that failed leaves a record without any of these. */
+export const isBegun = ({run,sessions}: Start) => run !== undefined || sessions.length > 0;
+/** What the next record of the same item has to know. */
+export function following(before: Start | undefined, renew: boolean, now: number): Pick<Start,"attempt" | "seed" | "reached"> {
+    if (!before) return {attempt:1,seed:String(now)};
+    const reached = [...new Set([...before.reached ?? [],...(isBegun(before) && before.rule ? [before.rule] : [])])].slice(-100);
+    return {attempt:before.attempt + (renew ? 1 : 0),...(before.seed === undefined ? {} : {seed:before.seed}),...(reached.length ? {reached} : {})};
+}
 
 export const mostStarts = 2000;
 /** The oldest are forgotten first. Their items can be started like new ones. */
