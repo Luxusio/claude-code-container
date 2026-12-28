@@ -103,6 +103,7 @@ import { deviceLabProjectEnumerationErrorCode, enumerateDeviceProjectIds } from 
 import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceLabBinaryFile, readDeviceLabBinaryFileWithinRoot, readDeviceLabStateFile, readDeviceLabTextFile, withDeviceLabReadableFile, writeDeviceLabBinaryFile } from "./device-lab-state-file.js";
 import { isBrokerServeCommand } from "../providers/domain/broker-command.mjs";
 import { macosTartSizeArguments } from "../providers/domain/macos-vm-size.mjs";
+import { DEVICE_SCREENSHOT_ANSWER_LIMIT_BYTES } from "../providers/domain/screenshot-size.mjs";
 import { isAndroidWifiSerial } from "../providers/domain/android-wireless.mjs";
 import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts, processAnswerMs, readablePsEnvironment, windowsSystemModulesOnly } from "../providers/domain/process-identity.mjs";
 import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, deviceRuntimeStartTokenAgrees, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
@@ -8295,7 +8296,7 @@ async function defaultBrokerDeviceToolRunner(ownerId: string, parsed: DeviceTool
         tool: parsed.tool,
         args: deviceLabBackendToolArgs(parsed),
     };
-    const outputLimit = Math.max(DEVICE_BROKER_COMMAND_OUTPUT_LIMIT, 12 * 1024 * 1024);
+    const outputLimit = DEVICE_SCREENSHOT_ANSWER_LIMIT_BYTES;
     const timeoutMs = deviceBrokerBackendToolTimeoutMs(parsed.tool, parsed.params, normalized.commandTimeoutMs, match.backend);
     const result = await runBrokerBackendChild(script, JSON.stringify(invocationPayload), {
         cwd: normalized.cwd,

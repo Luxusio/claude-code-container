@@ -136,6 +136,11 @@ export function safeText(value: unknown, maxLength = 512): value is string {
     return typeof value === "string" && value.length > 0 && value.length <= maxLength && !/[\u0000-\u001f]/.test(value);
 }
 
+/** The text of a clipboard in Base64. An empty one clears it; the size of the request is the only limit. */
+function safeClipboardContent(value: unknown): value is string {
+    return typeof value === "string" && value.length % 4 === 0 && value.length <= DEVICE_BROKER_RPC_BODY_LIMIT && /^[A-Za-z0-9+/]*={0,2}$/.test(value);
+}
+
 /** Text that is typed: line breaks and tabs are keys, other control characters are not. */
 export function safeTypedText(value: unknown, maxLength: number): value is string {
     return typeof value === "string" && safeText(value.replace(/[\n\r\t]/g, " "), maxLength);
@@ -272,7 +277,7 @@ export function validateAppiumRequestBody(backend: string, method: DeviceBrokerA
             ? { ok: true }
             : { ok: false, reason: "invalid", error: "invalid-appium-app-id-body" };
     }
-    if (path === "/appium/device/set_clipboard") return isPlainRecord(body) && safeText(body.content, 16384) && body.contentType === "plaintext" && (body.label === undefined || safeText(body.label, 128))
+    if (path === "/appium/device/set_clipboard") return isPlainRecord(body) && safeClipboardContent(body.content) && body.contentType === "plaintext" && (body.label === undefined || safeText(body.label, 128))
         ? { ok: true }
         : { ok: false, reason: "invalid", error: "invalid-appium-clipboard-body" };
     if (path === "/appium/device/get_clipboard") return isPlainRecord(body) && body.contentType === "plaintext"

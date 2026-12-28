@@ -2480,6 +2480,26 @@ describe("device-lab host broker Appium session authority", () => {
         } finally { vi.unstubAllEnvs(); await close(broker); cleanupOwner(ownerId); }
     });
 
+    it.skipIf(process.platform === "win32")("hands over a screenshot of the size a provider may take", async () => {
+        // The provider runs in the folder of the project, so it has to be there.
+        const bin = mkdtempSync(join(tmpdir(), "ccc-large-screenshot-")), cwd = bin;
+        const ownerId = deviceLabOwnerId(cwd);
+        const bytes = 20 * 1024 * 1024, simulatorName = `ccc-${ownerId}-phone`;
+        const inventory = JSON.stringify({ devices: { runtime: [{ name: simulatorName, udid: "UDID", state: "Booted", isAvailable: true }] } });
+        writeFileSync(join(bin, "xcrun"), `#!${process.execPath}\nif (process.argv.includes("list")) console.log(${JSON.stringify(inventory)});\nif (process.argv.includes("screenshot")) require("node:fs").writeFileSync(process.argv.at(-1), Buffer.alloc(${bytes}, 7));\n`, { mode: 0o755 });
+        vi.stubEnv("PATH", `${bin}:${dirname(process.execPath)}`);
+        const broker = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, platform: "darwin", commandRunner: vi.fn() });
+        const baseUrl = await listen(broker);
+        writeBrokerDevices(ownerId, "ios", [{ id: "phone", backend: "ios-simulator", status: "running", udid: "UDID", simulatorName }]);
+        try {
+            const response = await fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.device.tool.invoke", params: { tool: "device_screenshot", backend: "ios-simulator", deviceId: "phone" } }) });
+            const payload = await response.json();
+            expect(payload.error).toBeUndefined();
+            expect(payload.result.mcpResult.content[0].data).toHaveLength(Math.ceil(bytes / 3) * 4);
+        } finally { vi.unstubAllEnvs(); await close(broker); cleanupOwner(ownerId); rmSync(bin, { recursive: true, force: true }); }
+    });
+
     it.each(["device_screenshot", "mobile_screenshot", "mobile_session_status", "mobile_launch_app", "mobile_get_clipboard"])("does not ask for Appium when a simulator can do %s without it", async tool => {
         const cwd = "/project/broker-ios-without-appium";
         const ownerId = deviceLabOwnerId(cwd);
