@@ -3,7 +3,7 @@ import { closeSync, fstatSync, openSync, readFileSync, renameSync, rmSync, write
 import { basename, dirname, join, posix, win32 } from "node:path";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, capturePathIdentity,
-    type DirectoryIdentity, type FileIdentity, hasSpellings, observedRealpath,
+    type DirectoryIdentity, type FileIdentity, hasSpellings, observedRealpath, spellingOfGit,
 } from "./file-identity.js";
 import { assertStableGitLinkSnapshot, isValidWorktree, stableGitLinkSnapshot } from "./git-links.js";
 
@@ -43,6 +43,15 @@ export function portableWorktreeGitDirectory(
     return portableGitDirectory;
 }
 
+/**
+ * For a worktree that is about to be deleted. On a Mac Git starts a relative link at the folder as it spells it, and then compares the text of the whole
+ * path with the place of the repository, whose folders may be spelled otherwise on the disk.
+ */
+export function gitDirectoryForRemoval(gitFileDirectory: string, resolvedGitDirectory: string, platform = process.platform): string {
+    return spellingOfGit(gitFileDirectory, platform) === gitFileDirectory
+        ? portableWorktreeGitDirectory(gitFileDirectory, resolvedGitDirectory, platform) : resolvedGitDirectory;
+}
+
 export function portableWorktreeBackpointer(
     gitFilePath: string,
     platform = process.platform,
@@ -53,7 +62,7 @@ export function portableWorktreeBackpointer(
     }
     // Git for Windows writes forward slashes in its administrative path files.
     // Preserve that spelling when relocating the temporary registration.
-    return platform === "win32" ? gitFilePath.replace(/\\/g, "/") : gitFilePath;
+    return platform === "win32" ? gitFilePath.replace(/\\/g, "/") : spellingOfGit(gitFilePath, platform);
 }
 
 export function normalizeWorktreeGitLink(

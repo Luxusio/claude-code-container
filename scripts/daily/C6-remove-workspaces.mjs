@@ -2,18 +2,18 @@
 import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { gitOf } from "./git-page.mjs";
 import { task, until } from "./kit.mjs";
 
 await task("C6","무언가 남은 작업 공간 지우기",async t => {
     const mac = process.platform === "darwin", files = {"읽어보기.md":"# 가게\n","메뉴/김밥.md":"3000원\n"};
     // Folders that came out of an archive of a Mac often have the letters of a syllable apart.
-    const name = mac ? "가게 shop".normalize("NFD") : "가게 shop", project = t.folder(name,{git:true,files});
+    const name = mac ? "가게 shop".normalize("NFD") : "가게 shop", project = t.folder(mac ? join("작업 폴더".normalize("NFD"),name) : name,{git:true,files});
     writeFileSync(join(project,"쓰던 것.txt"),"아직 커밋 안 함\n");
     /** Git for Windows writes the line ends of Windows. */
     const read = (...path) => readFileSync(join(...path),"utf8").replaceAll("\r\n","\n");
-    const at = branch => join(t.home,name + "--" + branch.replaceAll("/","-"));
+    const at = branch => join(dirname(project),name + "--" + branch.replaceAll("/","-"));
     const asBefore = () => {
         assert.equal(t.git(project,"branch","--show-current"),"main");
         assert.equal(read(project,"쓰던 것.txt"),"아직 커밋 안 함\n");
