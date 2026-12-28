@@ -84,7 +84,7 @@ await task("B10","터미널에서 ccc",async t => {
         signIn(folder);
     });
     await t.step("the page shows the same shell, and both can type",async () => {
-        await look("Shell 1");
+        await look("터미널 1");
         await t.sees(page,"echo from-shell");
         await t.picture(page,"shell");
         // The terminal has the input. The page says so and takes it with one press.
