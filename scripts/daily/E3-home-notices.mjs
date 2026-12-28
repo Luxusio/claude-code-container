@@ -134,7 +134,7 @@ await task("E3","홈과 알림",async t => {
         if (await here.isVisible()) await here.click();
         await l(".term-screen:not([hidden])").click();
         await page.keyboard.press("ArrowDown");
-        await t.sees(page,"❯ Yes, I trust");
+        await until(async () => /[❯>] Yes, I trust/.test(await t.screen(page)),"the yes is chosen");
         await page.keyboard.press("Enter");
         await one.goHome();
         await answers.getByText("답: 안녕").waitFor();
