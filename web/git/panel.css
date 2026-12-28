@@ -144,6 +144,8 @@
 .git-bar{flex-direction:column;align-items:stretch}.git-place>.ui-select{flex:1 1 130px;max-width:none}.git-place>.git-branch{max-width:50%}
 /* The first sign stands under the frame above it. */
 .git-acts{margin:0 -8px}
+/* All signs stay in one line, also with the distance to the remote branch and the mark for a point in time. */
+.git-acts>.git-tool{padding:4px 4px 3px;min-width:36px}.git-acts>.ui-quiet:not(:empty){margin:0 2px;white-space:nowrap}
 }
 
 /* For who does not work with Git: the history of the work, what was chosen there, and its lines. Whatever the width is. */
