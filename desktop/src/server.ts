@@ -34,7 +34,7 @@ export function published(): Address | undefined {
         return /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}$/.test(value.url) && Number.isSafeInteger(value.identity.pid) ? value : undefined;
     } catch { return undefined; }
 }
-function lives(pid: number) {
+export function lives(pid: number) {
     try { process.kill(pid,0); return true; }
     catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 }

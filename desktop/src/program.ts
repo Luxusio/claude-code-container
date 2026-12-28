@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { lives } from "./server.js";
 
 /** Where the Node.js and the installation of CCC are in a folder made by build/build.mjs. */
 const programs = (folder: string, windows: boolean) => ({
@@ -44,8 +45,7 @@ async function mend(from: string, to: string, thorough: boolean) {
 /** The process that makes such a folder still lives. */
 function inWork(name: string) {
     const pid = Number(/\.(\d+)\.part$/.exec(name)?.[1]);
-    try { return pid > 0 && process.kill(pid,0); }
-    catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+    return pid > 0 && lives(pid);
 }
 
 /** Ends every process of a program in the folder that its environment names. The object found is the one that ends, so no other process with
