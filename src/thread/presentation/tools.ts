@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withFiles } from "../../talk/domain/files.js";
 import { ThreadError, type Threads } from "../application/index.js";
-import { limits } from "../domain/index.js";
+import { insideRule, limits } from "../domain/index.js";
 
 const line = (max: number) => z.string().trim().min(1).max(max);
 /** Without a report nobody could tell the main session that the work is done. */
@@ -12,10 +12,10 @@ const room = limits.task - howToReport.length - 4000;
 const files = z.array(line(1000)).max(20).optional().describe("Files that the user attached here or a thread showed, by their paths from this conversation, if the thread needs them. Name files of the project in the text instead.");
 
 /** Every session of a project with a main one can use the decisions, and only the main one the threads. */
-export function registerThreadTools(server: McpServer, threads: Threads, project: string, session: string, {main,asked,kept}: {main: boolean; /** The present turn of a session began with words of the user. */ asked(session: string): boolean; /** Where CCC keeps a file that a conversation names. */ kept(path: string): string | undefined}) {
+export function registerThreadTools(server: McpServer, threads: Threads, project: string, session: string, {main,asked,confined,kept}: {main: boolean; /** The session cannot leave its container. */ confined: boolean; /** The present turn of a session began with words of the user. */ asked(session: string): boolean; /** Where CCC keeps a file that a conversation names. */ kept(path: string): string | undefined}) {
     const answer = (data: unknown) => ({content:[{type:"text" as const,text:JSON.stringify(data)}]});
     server.registerTool("decision_list",{description:"What the user has decided for this project in any of its conversations, the oldest first. The texts are the user's decisions as sessions wrote them down.",annotations:{readOnlyHint:true}},
-        () => answer({decisions:threads.decisions(project).map(({id,topic,text,at}) => ({id,topic,text,at:new Date(at).toISOString().slice(0,16)}))}));
+        () => answer({decisions:threads.decisions(project).map(({id,topic,text,at,inside}) => ({id,topic,text,at:new Date(at).toISOString().slice(0,16),...(inside && !confined ? {note:insideRule} : {})}))}));
     server.registerTool("decision_add",{
         description:"Record a decision of the user that the other conversations of this project have to respect. Only what the user decided or clearly agreed to in this conversation, no secrets. Works only in a turn that the user began. If there is another decision about the topic already, nothing is recorded and the answer tells which.",
         inputSchema:{topic:line(limits.topic).describe("What it is about, in two to five words. Use the same words as an earlier decision about the same thing."),
@@ -23,7 +23,7 @@ export function registerThreadTools(server: McpServer, threads: Threads, project
             replaces:z.array(z.string().max(200)).max(10).optional().describe("IDs of earlier decisions that no longer hold, after the user said so."),
             request_id:z.uuid().optional().describe("Use the same UUID when repeating a request whose answer was lost.")},
     },({topic,decision,replaces,request_id}) => {
-        const {id} = threads.decide(project,session,asked,{topic,text:decision,replaces,id:request_id ?? randomUUID()});
+        const {id} = threads.decide(project,session,asked,{topic,text:decision,replaces,id:request_id ?? randomUUID(),confined});
         return answer({id,state:"recorded"});
     });
     if (!main) return;

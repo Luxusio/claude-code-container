@@ -476,7 +476,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         const createdLab = created.lab;
         assert.ok(createdLab);
         const file = join(createdLab.paths.labDir, "lab.json"), stopped = JSON.parse(readFileSync(file, "utf8"));
-        for (const processIdentity of [null, { ...runtimeIdentity.readProcessIdentity(process.pid), startToken: "wrong-birth" }]) {
+        for (const processIdentity of [null, { ...runtimeIdentity.readProcessIdentity(process.pid), startToken: "wrong-birth", stable: undefined }]) {
             writeFileSync(file, JSON.stringify({ ...stopped, runtimeState: "running", runtime: { runtimeId: "owned", pid: process.pid, processIdentity } }));
             const before = readFileSync(file, "utf8"), kill = vi.fn();
             const options = { env, stateRoot: root, killProcess: kill };

@@ -167,9 +167,9 @@ require('node:module').syncBuiltinESMExports();
         expect(record.processIdentity.pid).toBe(child.pid);
         expect(record.processIdentity.startToken).toBeTruthy();
         expect(record.processIdentity.commandHash).toMatch(/^[a-f0-9]{64}$/);
-        // On macOS a process also records itself in a form that no locale or time zone changes. Others cannot read that part.
-        const { stable, ...identity } = record.processIdentity;
-        expect(identity).toEqual(await readDeviceRuntimeProcessIdentityAsync(child.pid));
+        // On macOS the record also has a form that no locale or time zone changes.
+        const { stable } = record.processIdentity;
+        expect(record.processIdentity).toEqual(await readDeviceRuntimeProcessIdentityAsync(child.pid));
         if (process.platform === "darwin") expect(stable).toMatch(/^[a-f0-9]{64}$/); else expect(stable).toBeUndefined();
         writeFileSync(log + ".release", "release");
         await eventually(() => child.exitCode !== null, "bounded guardian exit");

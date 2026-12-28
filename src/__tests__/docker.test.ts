@@ -91,9 +91,15 @@ vi.mock("../container-identity.js", async (importOriginal) => ({
     resolveContainerIdentity: () => mockIdentity,
     ensureIdentityImage: (...args: unknown[]) => mockEnsureIdentityImage(...args),
 }));
-vi.mock("../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
+vi.mock("../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated", restoreIsolatedNetwork: () => false }));
 // The files of these tests are stand-ins. ssh-agent-link.test.ts makes the link for real.
-vi.mock("../container/adapters/ssh-agent-link.js", () => ({ pointSshAgentLink: (name: string) => `/fixture/ssh-agent/${name}`, keepEarlierAgentPath: () => earlierAgentPathKept }));
+vi.mock("../container/adapters/ssh-agent-link.js", () => ({
+    sshAgentLink: (name: string) => `/fixture/ssh-agent/${name}`, pointSshAgentLink: () => { agentSteps.push("point"); },
+    presentSshAgent: () => process.env.SSH_AUTH_SOCK && mockExistsSync(process.env.SSH_AUTH_SOCK) ? process.env.SSH_AUTH_SOCK : null,
+    standInForAgent: (place: string) => { agentSteps.push(`stand in ${place}`); return earlierAgentPathKept ? () => { agentSteps.push("take away"); } : undefined; },
+    startedWithAgent: (_name: string, _source: string, agent: string) => agent === "/tmp/first/agent",
+}));
+const agentSteps: string[] = [];
 let earlierAgentPathKept = true;
 vi.mock("../wsl-bind-source-proof.js", () => ({
     proveWslBindSourceIdentity: (...args: unknown[]) => mockProveWslBindSourceIdentity(...args),
@@ -621,6 +627,7 @@ describe("docker.ts module exports", () => {
         effectiveContainerIdentity = "1000:1000:ccc:/home/ccc";
         silentContainer = undefined;
         earlierAgentPathKept = true;
+        agentSteps.length = 0;
         mockIdentity.uid = 1000;
         mockIdentity.gid = 1000;
         mockEnsureIdentityImage.mockClear();
@@ -1762,9 +1769,9 @@ describe("docker.ts module exports", () => {
     });
 
     describe("syncClipboardShims", () => {
-        it.each(["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url"])("preserves installed %s bytes after a partial individual shim copy fails", failedShim => {
+        it.each(["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"])("preserves installed %s bytes after a partial individual shim copy fails", failedShim => {
             mockExistsSync.mockReturnValue(true);
-            const shimNames = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url"];
+            const shimNames = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"];
             const files = new Map<string, {bytes: Buffer; mode: number}>();
             for (const name of shimNames) files.set(`/usr/local/bin/${name}`,
                 {bytes: Buffer.from(`#!/bin/sh\nprintf 'old ${name}'\n`), mode: 0o755});
@@ -1836,7 +1843,7 @@ describe("docker.ts module exports", () => {
             );
             const shims = cpCalls.map((c: unknown[]) => (c[1] as string[])[2]);
             const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url"]) {
+            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"]) {
                 const copied = cpCalls.find(call => (call[1] as string[])[1] === join("/fake", "scripts", "clipboard-shims", name));
                 expect(copied).toBeDefined();
                 const target = (copied![1] as string[])[2];
@@ -1960,7 +1967,7 @@ describe("docker.ts module exports", () => {
             const policyStage = policyCopy[2].slice("ccc-test-abc123:".length);
             const shimStages = calls.filter(args => args[0] === "cp" && args[1].includes("clipboard-shims"))
                 .map(args => args[2].slice("ccc-test-abc123:".length));
-            expect(shimStages).toHaveLength(6);
+            expect(shimStages).toHaveLength(7);
             expect(calls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "rm", "-f", ...shimStages, stage, policyStage]);
             expect(calls.some(args => args[4] === "mv" && args.at(-1) === "/usr/local/bin/ccc-x11-bridge")).toBe(false);
         });
@@ -2005,7 +2012,7 @@ describe("docker.ts module exports", () => {
             const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
             const shimStages = calls.filter(args => args[0] === "cp" && args[1].includes("clipboard-shims"))
                 .map(args => args[2].slice("ccc-test-abc123:".length));
-            expect(shimStages).toHaveLength(6);
+            expect(shimStages).toHaveLength(7);
             expect(calls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "rm", "-f",
                 ...shimStages,
                 expect.stringMatching(/^\/usr\/local\/bin\/ccc-x11-bridge\.[a-f0-9]+\.new$/),
@@ -4721,6 +4728,7 @@ describe("docker.ts module exports", () => {
         it.each([
             { platform: "linux", desktop: false, source: "/tmp/ssh-XXXX/agent.1", kept: true, replaced: false },
             { platform: "linux", desktop: false, source: "/tmp/ssh-XXXX/agent.1", kept: false, replaced: true },
+            { platform: "linux", desktop: true, source: "/host_mnt/tmp/ssh-XXXX/agent.1", kept: true, replaced: false },
             // Docker did not say that it is Docker Desktop.
             { platform: "darwin", desktop: false, source: "/run/host-services/ssh-auth.sock", kept: false, replaced: false },
             { platform: "darwin", desktop: true, source: undefined, kept: false, replaced: false },
@@ -4738,6 +4746,74 @@ describe("docker.ts module exports", () => {
             const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
             if (replaced) expect(start).toThrow("bind source changed for /tmp/ssh-agent.sock"); else start();
             expect(guard).toHaveBeenCalledTimes(replaced ? 1 : 0);
+            if (platform === "linux") expect(agentSteps).toEqual([...(desktop ? [] : ["point"]), "stand in /tmp/ssh-XXXX/agent.1",
+                ...(replaced ? [] : [...(desktop ? [] : ["point"]), "take away"])]);
+        });
+
+        describe("the agent of a container that Docker Desktop started under its own name for it", () => {
+            const opaque = `/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/Ubuntu/${"a".repeat(64)}`;
+            const windows = "/run/desktop/mnt/host/c/Users/me/AppData/Local/Temp/ssh-XX/agent.1";
+            function stopped(platform: "linux" | "win32", source: string, label?: string) {
+                vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+                _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true });
+                const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
+                const inspected = JSON.parse(fullCredentialMountsJson([], { status: lab.status, unsupportedReason: lab.unsupportedReason, kvmDevice: lab.status === "ready" })) as { Mounts: Array<{ Destination: string }>; State: unknown; Config: { Labels: Record<string, string> } };
+                inspected.Mounts = inspected.Mounts.filter(mount => mount.Destination !== "/tmp/ssh-agent.sock");
+                inspected.Mounts.push({ Source: source, Destination: "/tmp/ssh-agent.sock", Type: "bind", RW: true } as { Destination: string });
+                if (label) inspected.Config.Labels["ccc.ssh-agent"] = label;
+                inspected.State = { Running: false };
+                mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: false, startTransitionsToRunning: true });
+                return vi.fn(() => false);
+            }
+
+            it.each([
+                { platform: "linux", source: opaque, label: "/tmp/ssh-XX/agent.1", steps: ["stand in /tmp/ssh-XX/agent.1", "take away"] },
+                { platform: "linux", source: opaque, label: undefined, steps: [] },
+                { platform: "win32", source: windows, label: undefined, steps: ["stand in C:\\Users\\me\\AppData\\Local\\Temp\\ssh-XX\\agent.1", "take away"] },
+            ] as const)("is no reason to make it anew on $platform, with the label $label", ({ platform, source, label, steps }) => {
+                const guard = stopped(platform, source, label);
+                startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
+                expect(guard).not.toHaveBeenCalled();
+                expect(agentSteps).toEqual(steps);
+            });
+
+            it.each([
+                { reason: `error while creating mount source path '${opaque}'`, says: /Nothing was removed.*docker cp .*ccc rm/s },
+                { reason: "no space left on device", says: /could not be restarted/ },
+            ])("removes nothing when the start fails: $reason", ({ reason, says }) => {
+                const guard = stopped("linux", opaque), original = spawnSyncMock.getMockImplementation()!;
+                spawnSyncMock.mockImplementation((...args: unknown[]) => (args[1] as string[])[0] === "start" ? { ...makeResult(1), stderr: reason } : original(...args));
+                expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(says);
+                expect(guard).not.toHaveBeenCalled();
+                expectNoContainerReplacement();
+            });
+        });
+
+        it.each([
+            { running: true, desktop: false, agent: "/tmp/second/agent", says: "next start" },
+            { running: true, desktop: false, agent: "/tmp/first/agent", says: undefined },
+            { running: false, desktop: false, agent: "/tmp/second/agent", says: undefined },
+            { running: false, desktop: true, agent: "/tmp/second/agent", says: "Only a new container" },
+            { running: false, desktop: true, agent: "/tmp/first/agent", says: undefined },
+            { running: true, desktop: false, agent: undefined, says: undefined },
+        ])("tells when the agent of this login arrives: running $running, Docker Desktop $desktop, $agent", ({ running, desktop, agent, says }) => {
+            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+            vi.stubEnv("SSH_AUTH_SOCK", agent);
+            const exists = mockExistsSync.getMockImplementation();
+            mockExistsSync.mockImplementation((path: string) => path === agent || (exists?.(path) ?? false));
+            _setRuntimeInfoForTest({ runtime: "docker", flavor: desktop ? "docker-desktop" : "docker-native", remote: false, dockerDesktop: desktop });
+            const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
+            const inspected = JSON.parse(fullCredentialMountsJson([], { status: lab.status, unsupportedReason: lab.unsupportedReason, kvmDevice: lab.status === "ready" })) as { Mounts: Array<{ Destination: string }>; State: unknown };
+            inspected.Mounts = inspected.Mounts.filter(mount => mount.Destination !== "/tmp/ssh-agent.sock");
+            inspected.Mounts.push({ Source: "/tmp/first/agent", Destination: "/tmp/ssh-agent.sock", Type: "bind", RW: true } as { Destination: string });
+            inspected.State = { Running: running };
+            mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: running, startTransitionsToRunning: true });
+            const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+            startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false });
+            const notes = printed.mock.calls.map(call => String(call[0])).filter(line => line.includes("SSH agent"));
+            expect(notes).toEqual(says ? [expect.stringContaining(says)] : []);
+            // The link of a container that runs still says which agent it has.
+            if (running) expect(agentSteps).toEqual([]);
         });
 
         it.each(["/var/run/docker.sock.raw", "/run/host-services/docker.proxy.sock"])("restarts a stopped Docker Desktop container whose socket source is %s", source => {

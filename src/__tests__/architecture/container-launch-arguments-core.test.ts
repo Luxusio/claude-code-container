@@ -37,6 +37,11 @@ describe("semantic launch plan", () => {
         expect(plan.operations).not.toContainEqual({ kind: "socket" });
         expect(plan.operations).toContainEqual({ kind: "ssh-command" });
     });
+    it.each([true, false])("remembers the path of the SSH agent only for an engine that hides it: %s", sshAgentLabel => {
+        const f = fixture(); f.options.sshAgentLabel = sshAgentLabel;
+        const labels = f.app.buildPlan(f.options).operations.filter(op => op.kind === "label" && op.key === "ccc.ssh-agent");
+        expect(labels).toEqual(sshAgentLabel ? [{ kind: "label", key: "ccc.ssh-agent", value: "/agent" }] : []);
+    });
     it("makes a container without the project and says so", () => {
         const f = fixture(); f.options.foldersLater = true; f.options.extraMounts = [{ hostPath: "/host/worktrees", containerPath: "/repo/worktrees", readonly: true }];
         const ops = f.app.buildPlan(f.options).operations;

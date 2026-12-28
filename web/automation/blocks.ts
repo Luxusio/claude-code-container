@@ -275,5 +275,10 @@ export function crew(d: Definition) {
     return first && {runtime:String(first.input.runtime ?? "claude"),environment:String(first.input.environment ?? "local")};
 }
 export function setCrew(d: Definition, next: {runtime?: string; environment?: string}) {
-    for (const s of [...d.steps,...d.failed ?? []]) if (s.type === job) Object.assign(s.input,next);
+    for (const s of [...d.steps,...d.failed ?? []]) if (s.type === job) {
+        // An account belongs to one tool, and a profile to the containers. The computer has a login of its own.
+        if (next.environment === "local" || next.runtime !== undefined && next.runtime !== (s.input.runtime ?? "claude")) delete s.input.account;
+        if (next.environment === "local") delete s.input.profile;
+        Object.assign(s.input,next);
+    }
 }

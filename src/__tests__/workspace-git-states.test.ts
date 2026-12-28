@@ -40,11 +40,73 @@ function nested() {
 }
 const several = () => { const source = join(folder,"several"); for (const name of ["app","lib"]) repository(join(source,name)); return source; };
 
+/** `nested()` with a branch `topic` that records the first commit of the submodule, while the source is ahead in both. */
+function ahead() {
+    const source = nested(), inner = join(source,"libs","inner"), recorded = git(inner,"rev-parse","HEAD");
+    git(source,"branch","topic");
+    git(inner,"commit","--quiet","--allow-empty","-m","later");
+    git(source,"commit","--quiet","-am","later");
+    return {source,inner,recorded,place:join(getWorkspacePath(source,"topic"),"libs","inner")};
+}
+const commit = (path: string) => git(path,"rev-parse","HEAD");
+
 beforeEach(() => {
     folder = realpathSync(mkdtempSync(join(tmpdir(),"ccc-states-")));
     for (const [name,value] of Object.entries({GIT_ALLOW_PROTOCOL:"file",GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",GIT_COMMITTER_NAME:"t",GIT_COMMITTER_EMAIL:"t@example.com"})) vi.stubEnv(name,value);
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(folder,{recursive:true,force:true}); });
+
+describe("a submodule without the branch of the workspace", () => {
+    it("starts where a branch that exists records it", async () => {
+        const {source,inner,recorded,place} = ahead();
+        await open(source,"topic");
+        expect(commit(place)).toBe(recorded);
+        expect(commit(inner)).not.toBe(recorded);
+        expect(git(getWorkspacePath(source,"topic"),"status","--porcelain")).toBe("");
+    });
+    it("starts there too when the workspace gets it later, or anew", async () => {
+        const {source,inner,recorded,place} = ahead();
+        await open(source,"topic");
+        const again = () => { git(inner,"worktree","remove","--force",place); git(inner,"branch","-D","topic"); };
+        again(); await open(source,"topic");
+        expect(commit(place)).toBe(recorded);
+        again(); mkdirSync(place,{recursive:true}); writeFileSync(join(place,"mine.txt"),"mine");
+        expect(fixBrokenWorktree(source,getWorkspacePath(source,"topic"),"libs/inner","topic",true)?.action).toBe("worktree-new");
+        expect(commit(place)).toBe(recorded);
+        expect(readFileSync(join(place,"mine.txt"),"utf8")).toBe("mine");
+    });
+    it("starts where its own parent records it", async () => {
+        const deep = repository(join(folder,"deep")), middle = repository(join(folder,"middle")), source = repository(join(folder,"outer"));
+        git(middle,"submodule","--quiet","add",deep,"deep"); git(middle,"commit","--quiet","-m","deep");
+        git(source,"submodule","--quiet","add",middle,"middle"); git(source,"commit","--quiet","-m","middle");
+        git(source,"submodule","--quiet","update","--init","--recursive");
+        git(source,"branch","topic");
+        const inner = join(source,"middle","deep"), recorded = commit(inner);
+        for (const at of [inner,join(source,"middle"),source]) git(at,"commit","--quiet","--allow-empty","-am","later");
+        const {path} = await open(source,"topic");
+        expect(commit(join(path,"middle","deep"))).toBe(recorded);
+        expect(commit((await open(source,"fresh")).path + "/middle/deep")).toBe(commit(inner));
+    });
+    it("goes on from the source when the branch is new", async () => {
+        const {source,inner} = ahead();
+        git(inner,"commit","--quiet","--allow-empty","-m","not recorded yet");
+        const {path} = await open(source,"fresh");
+        expect(commit(join(path,"libs","inner"))).toBe(commit(inner));
+    });
+    it("says how to get a commit that the source does not have", async () => {
+        const {source,inner,place} = ahead(), origin = join(folder,"origin"), work = join(folder,"work");
+        git(origin,"commit","--quiet","--allow-empty","-m","elsewhere");
+        const needed = commit(origin);
+        git(source,"worktree","add","--quiet",work,"topic");
+        git(work,"update-index","--cacheinfo",`160000,${needed},libs/inner`); git(work,"commit","--quiet","-m","elsewhere");
+        git(source,"worktree","remove","--force",work);
+        await expect(open(source,"topic")).rejects.toThrow(`git -C ${pasted(inner)} fetch origin ${needed}`);
+        expect(existsSync(getWorkspacePath(source,"topic"))).toBe(false);
+        git(inner,"fetch","--quiet","origin",needed);
+        await open(source,"topic");
+        expect(commit(place)).toBe(needed);
+    });
+});
 
 describe("the branch of a workspace", () => {
     it.each(["one","several"])("is found beside a tag of the same name (%s)", async kind => {
@@ -145,7 +207,7 @@ describe("a workspace", () => {
         git(source,"worktree","add","--quiet",path,"-b","topic");
         git(path,"submodule","--quiet","update","--init");
         await open(source,"topic");
-        expect(removeWorkspace(source,"topic").errors.join()).toContain(join(path,"libs","inner"));
+        expect(removeWorkspace(source,"topic").errors.join()).toContain(JSON.stringify(join(path,"libs","inner")));
         expect(existsSync(join(path,"libs","inner","file.txt"))).toBe(true);
         expect(removeWorkspace(source,"topic",{force:true}).errors).toEqual([]);
         expect(existsSync(path)).toBe(false);
@@ -208,7 +270,7 @@ describe("repairing a worktree whose link is broken", () => {
         fixBrokenWorktree(source,path,"libs/inner","topic",true);
         expect(lstatSync(join(place,".git")).isFile()).toBe(true);
         expect(git(own,"rev-parse","HEAD")).toBe(head);
-        expect(git(own,"rev-parse","--show-toplevel")).toBe(own);
+        expect(git(own,"rev-parse","--show-toplevel")).toBe(own.replaceAll("\\","/"));
     });
 });
 

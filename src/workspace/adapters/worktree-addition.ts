@@ -350,6 +350,8 @@ export function prepareWorktreeCreation(
     action: WorktreeRepoResult["action"],
     destinationGuard?: () => void,
     quarantineBase = dirname(worktreePath),
+    /** Where a new branch begins, if not at the commit that the repository has checked out. */
+    start?: string,
 ): {
     destinationIdentity: DirectoryIdentity;
     expectedBranchOid: BranchCreationFence;
@@ -358,6 +360,7 @@ export function prepareWorktreeCreation(
         repositoryPath,
         branch,
         action,
+        start,
     );
     const configBefore = readBranchTrackingConfig(repositoryPath, branch);
     const destinationIdentity = reserveWorktreeDestination(

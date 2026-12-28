@@ -1,6 +1,7 @@
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import { isolateDeviceLabTestEnvironment } from "./helpers/device-lab-test-environment.js";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { execFileSync } from "child_process";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,8 @@ import {
 } from "@ccc/device-lab/device-lab-owner-state.js";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { readOwnerDeviceStateFile as readMcpOwnerDeviceStateFile } from "@ccc/device-lab/providers/state/owner-device-state.mjs";
+import { readDeviceLabBinaryFile as readMcpBinaryFile } from "@ccc/device-lab/providers/adapters/state/state-file.mjs";
+import { readDeviceLabBinaryFile } from "../../packages/device-lab/src/device-lab/adapters/state/state-file.js";
 import { TOOLS } from "../../device-lab-mcp/src/tools.mjs";
 import {
     mutateOwnerDevices,
@@ -42,6 +45,14 @@ describe("owner device state validation", () => {
             expect(error).toEqual(expect.objectContaining({ name: "OwnerDeviceStateError", code }));
         }
     }
+
+    it.runIf(process.platform !== "win32")("refuses a pipe at once instead of waiting for its other end", () => {
+        mkdirSync(homeDir, { recursive: true });
+        const file = join(homeDir, "devices.json");
+        execFileSync("mkfifo", [file]);
+        for (const read of [readOwnerDeviceStateFile, readMcpOwnerDeviceStateFile]) expectStateError(() => read(file), "owner-devices-state-invalid");
+        for (const read of [readDeviceLabBinaryFile, readMcpBinaryFile]) expect(() => read(file, "sample")).toThrow("sample-state-invalid");
+    });
 
     it("treats only a missing state file as an empty owner state", () => {
         const file = join(homeDir, "missing", "devices.json");

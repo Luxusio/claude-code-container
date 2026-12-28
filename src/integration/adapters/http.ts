@@ -63,11 +63,23 @@ export function values(value: unknown): string[] {
     return text ? [text] : [];
 }
 
+/** Codes of a certificate that is not trusted. The connection ends before the request goes out. */
+const distrusted = /^(CERT_|ERR_TLS_CERT_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$)/;
+/** Whether no connection came about, so that the service cannot have got the request. */
+function neverSent(error: unknown) {
+    interface Cause { code?: unknown; syscall?: unknown; errors?: unknown }
+    const cause = (error as {cause?: unknown} | undefined)?.cause as Cause | undefined;
+    // One for each address of the name.
+    const all = Array.isArray(cause?.errors) && cause.errors.length ? cause.errors as Cause[] : [cause];
+    return all.every(c => c?.syscall === "connect" || c?.syscall === "getaddrinfo" || c?.code === "UND_ERR_CONNECT_TIMEOUT" || typeof c?.code === "string" && distrusted.test(c.code));
+}
 function retryTime(headers: Headers, now: number) {
     const after = headers.get("retry-after");
     if (after && /^\d+$/.test(after.trim())) return now + Number(after) * 1000;
     const date = after ? Date.parse(after) : NaN;
     if (!Number.isNaN(date)) return date;
+    // While requests are left, another limit holds. This time says nothing about that one.
+    if (Number(headers.get("x-ratelimit-remaining") ?? 0) > 0) return undefined;
     const reset = headers.get("x-ratelimit-reset") ?? headers.get("ratelimit-reset");
     if (reset && /^\d+$/.test(reset)) return Number(reset) * 1000;
 }
@@ -100,6 +112,9 @@ function reason(body: string) {
         return plain([value.errorMessages,value.message,value.errors].flatMap(v => reasons(v)).join(" "),300);
     } catch { return ""; }
 }
+
+/** GitHub names its second limit, for many requests at once, only in the text. */
+const limitWords = /\brate limit|\babuse detection/i;
 
 /** Does something in a repository, wherever it is now. A service answers a request for the earlier name of a renamed or moved one with a
  *  redirect, and may refuse a change. It has done nothing then, so the same is asked again with the present name. */
@@ -137,6 +152,7 @@ export function httpClient(connection: Connection, api: string, headers: () => R
         const authorization = headers();
         const timeout = AbortSignal.timeout(timeoutMs);
         let response: Response, content: string;
+        const late = signals.some(s => s.aborted);
         try {
             response = await fetch(url,{method:body === undefined ? "GET" : call.method ?? "POST",redirect:"manual",signal:AbortSignal.any([...signals,timeout]),
                 headers:{Accept:"application/json","User-Agent":"ccc",...(body === undefined ? {} : {"Content-Type":"application/json"}),...authorization},
@@ -144,7 +160,7 @@ export function httpClient(connection: Connection, api: string, headers: () => R
             content = await text(response);
         } catch (error) {
             if (error instanceof IntegrationError && !write) throw error;
-            if (write) throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
+            if (write && !late && !neverSent(error)) throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
             if (stopped()) throw stopped();
             throw new IntegrationError("unreachable",timeout.aborted || (call.signal?.reason as Error | undefined)?.name === "TimeoutError" ? connection.name + "의 응답이 늦어 중단했습니다." : connection.name + "에 연결할 수 없습니다.");
         }
@@ -152,7 +168,7 @@ export function httpClient(connection: Connection, api: string, headers: () => R
         const next = status >= 300 && status < 400 && call.moved && !write ? within(response.headers.get("location"),url) : undefined;
         if (next && call.moved!.test(next)) return once({...call,path:next,segments:[],moved:undefined});
         if (status >= 300 && status < 400) throw new IntegrationError("redirected",connection.name + "이 다른 주소로 이동시킵니다. 연결 주소를 확인하세요.");
-        if (status === 429 || (status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")))) {
+        if (status === 429 || (status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after") || limitWords.test(reason(content))))) {
             blockedUntil = Math.min(Math.max(retryTime(response.headers,now()) ?? now() + 60000,now()),now() + 6 * 3600000);
             throw limited(blockedUntil);
         }

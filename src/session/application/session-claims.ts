@@ -151,6 +151,13 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         return observedActive(getSessionLockClaimsForContainer(prefix), prefix);
     }
 
+    /** Without the sessions that only wait: they hold no container, and find whatever is there once the locks are free. `currentLockFile`
+     *  always counts. Outside the lifecycle lock a session may be about to start one: then this is only a hint. */
+    function getSessionsHoldingContainer(prefix: string, currentLockFile: string): string[] {
+        return observeClaims(prefix).filter(item => item.parent !== "stale"
+            && (item.name === ports.claimName(currentLockFile) || !item.snapshot || !noObligation(item.snapshot))).map(item => item.name);
+    }
+
     function getActiveSessionsForProjectFamily(projectId: string): string[] {
         return observedActive(getSessionLockClaimsForProjectFamily(projectId));
     }
@@ -389,6 +396,7 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
 
     return { createSessionLock, createSessionLockInHeldLifecycleLock, reserveSessionLockInHeldLifecycleLock, getSessionLockClaimsForContainer,
         getSessionLockClaimsForProjectFamily, getActiveSessionsForContainer,
+        getSessionsHoldingContainer,
         observeActiveSessionsForContainer: getActiveSessionsForContainer, getActiveSessionsForProjectFamily,
         hasOtherActiveSessions, hasOtherSessionClaims,
         reconcileForeignClaimsInHeldLifecycleLock,

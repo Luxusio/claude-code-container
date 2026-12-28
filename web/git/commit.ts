@@ -1,4 +1,4 @@
-import type { CommitDetail } from "../../src/git/domain/model";
+import type { CommitDetail, Status } from "../../src/git/domain/model";
 import { createDrafts, joinTexts } from "../app/drafts";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import { isPartial } from "./facts";
@@ -59,14 +59,14 @@ export class CommitBox {
         this.follow();
         const {status,blocked} = this.git.folder;
         const {full} = this.git;
+        this.amendLabel.hidden = !full || !status?.head || !!status.operation;
+        // What nobody can see must not count.
+        if (this.amend.checked && (!full || status) && this.amendLabel.hidden) this.untick();
         // Another commit is the last one now, and the message in the box is not about it.
         if (this.amend.checked && status && status.head !== this.amended && !this.git.folder.busy && !this.unanswered) {
-            this.amend.checked = false;
-            this.dropFilled();
-            this.git.choices.change("draft");
+            this.untick();
             this.git.message.say("그 사이 마지막 커밋이 바뀌어 ‘마지막 커밋 고치기’를 껐습니다. 지금의 마지막 커밋을 고치려면 다시 켜세요.",{kind:"state"});
         }
-        this.amendLabel.hidden = !full || !status?.head || !!status.operation;
         this.lookButton.hidden = !full;
         this.root.hidden = !full && !!status && !status.changes.length && !this.message.value.trim();
         this.message.placeholder = this.message.ariaLabel = full ? "커밋 메시지" : "무엇을 바꿨는지 적어 두세요";
@@ -109,6 +109,11 @@ export class CommitBox {
             this.draw();
         },{choice});
     }
+    private untick() {
+        this.amend.checked = false;
+        this.dropFilled();
+        this.git.choices.change("draft");
+    }
     /** The last message was only there to be corrected. */
     private dropFilled() {
         if (this.filled && this.message.value === this.filled) {
@@ -120,14 +125,15 @@ export class CommitBox {
     private detail(commit: string) { return this.git.folder.read<CommitDetail>("gitCommitDetail",{commit}); }
     /** Everything that is listed, for who does not choose with Git what goes in. */
     private async save() {
-        const {folder} = this.git, {changes} = folder.status!, paths = new Set(changes.map(r => r.path)), rest = changes.filter(r => r.layer !== "staged");
+        const {folder} = this.git, asked = folder.status!, {changes} = asked, paths = new Set(changes.map(r => r.path)), rest = changes.filter(r => r.layer !== "staged");
         const here = this.git.choices.now("folder");
         if (rest.length && !await this.git.runAll([{request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))}])) return;
         // Something that was not in the list has to be read first.
-        if (here()) await this.commit(folder.status!.changes.some(r => r.layer === "staged" && !paths.has(r.path)));
+        if (here()) await this.commit(folder.status!.changes.some(r => r.layer === "staged" && !paths.has(r.path)),asked);
     }
-    private commit(look = false) {
-        const status = this.git.folder.status!, place = this.place, message = this.message.value, amend = this.amend.checked;
+    /** `asked`: what the user saw when they pressed the button, if something was staged for them since. */
+    private commit(look = false, asked?: Status) {
+        const {amended} = this, status = this.git.folder.status!, {head,branch} = asked ?? status, place = this.place, message = this.message.value, amend = this.amend.checked;
         const staged = status.changes.filter(r => r.layer === "staged");
         this.unanswered = undefined;
         return this.git.ask({
@@ -138,7 +144,10 @@ export class CommitBox {
             ...(this.git.full ? {} : {says:() => ({text:"변경을 이 컴퓨터에 저장했습니다."
                 + (status.unlisted ? ` 이름을 읽을 수 없는 파일 ${status.unlisted}개는 제외했습니다. 터미널에서 저장하세요.` : "")})}),
             request:() => ({kind:"commit",message,...(amend ? {amend} : {})}),
-            shown:{ids:{index:status.index,head:amend ? this.amended : status.head,branch:status.branch},...(isPartial(status) ? {} : {files:staged})},
+            shown:{ids:{index:status.index,head:amend ? amended : head,branch},...(isPartial(status) ? {} : {files:staged})},
+            // The message is about that commit, and to replace another one would lose it.
+            over:({ids}) => amend && ids.head !== undefined && ids.head !== amended
+                ? "그 사이 마지막 커밋이 바뀌었습니다. 적은 메시지는 그 전 커밋에 대한 것이라 고치지 않습니다. 이 창을 닫고 ‘마지막 커밋 고치기’를 다시 켜세요." : undefined,
             done:() => this.forget(place,message),
             lost:() => {
                 this.unanswered = {place,message,amend,head:status.head};
