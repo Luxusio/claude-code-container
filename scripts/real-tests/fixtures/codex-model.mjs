@@ -23,6 +23,8 @@ function answerTo(request) {
     if (text.includes("task title")) return {text:"",item:say("제목")};
     seen.push(last.type === "function_call_output" ? "result: " + (typeof last.output === "string" ? last.output : JSON.stringify(last.output)) : text);
     if (last.type === "function_call_output") return {text,item:say("결과를 받았습니다. " + seen.at(-1).slice(0,300))};
+    // In a container it runs without questions and may not ask for more rights.
+    if (text.includes("컨테이너에서 명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex"})};
     if (text.includes("명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex",sandbox_permissions:"require_escalated",justification:"파일 만들기"})};
     return {text,item:say("답: " + text.trim().split("\n").at(-1).slice(0,60))};
 }

@@ -19,7 +19,7 @@ if (!tools || !prefix || !out) throw new Error("Start the tasks with scripts/dai
 const { chromium } = createRequire(join(tools,"package.json"))("playwright-core");
 
 export { delay, windows };
-export const alive = pid => { try { process.kill(pid,0); return true; } catch (error) { return error.code === "EPERM"; } };
+export const alive = pid => { if (!(pid > 0)) return false; try { process.kill(pid,0); return true; } catch (error) { return error.code === "EPERM"; } };
 export async function until(check, what, timeout = 30000) {
     for (const end = Date.now() + timeout; ; await delay(50)) {
         const value = await check();
