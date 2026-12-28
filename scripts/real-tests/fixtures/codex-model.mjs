@@ -37,7 +37,6 @@ function answerTo(request, script) {
     // Codex looks at a picture by its path.
     const files = [...text.matchAll(/^- (\/.*|[A-Za-z]:\\.*)$/gm)].map(m => m[1]).filter(path => /\.(?:png|jpe?g|gif|webp)$/i.test(path));
     if (files.length) return {text,item:files.map((path,i) => ({...use("view_image",{path}),id:"f" + n + "-" + i,call_id:"call" + n + "-" + i}))};
-    if (text.includes("컨테이너에서 명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex"})};
     if (text.includes("명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex",sandbox_permissions:"require_escalated",justification:"파일 만들기"})};
     return {text,item:say("답: " + text.trim().split("\n").at(-1).slice(0,60))};
 }
@@ -56,7 +55,7 @@ export async function model(script) {
                 const events = [item].flat().flatMap((one,output_index) => [["response.output_item.added",{output_index,item:{...one,...(one.content ? {content:[]} : {})}}],["response.output_item.done",{output_index,item:one}]]);
                 for (const [type,data] of [["response.created",{response:{id:response.id}}],...events,["response.completed",{response}]]) res.write(`event: ${type}\ndata: ${JSON.stringify({type,...data})}\n\n`);
                 res.end();
-            },text.includes("오래") ? 8000 : 50);
+            },text.includes("오래") ? text.includes("할 일: ") && Number(process.env.STAND_IN_LONG) || 8000 : 50);
         });
     });
     await new Promise(done => server.listen(0,"127.0.0.1",done));
