@@ -890,7 +890,7 @@ export function createDeviceRequest(ports) {
         for (const effect of effects) {
             observation = await ports.executeMobileEffect({
                 ...selectedBrokerProbeOptions(appiumOptions, ensure),
-                autolaunch: false, backend: resolvedBackend, deviceId,
+                autolaunch: false, backend: resolvedBackend, deviceId, ...(ensure.session ? {mobileSession: ensure.session} : {}),
             }, effect);
             if (observation.kind === 'failed') return ports.presentBrokerReceipt(observation.receipt,{routedBy:"mobile-broker-appium"});
         }

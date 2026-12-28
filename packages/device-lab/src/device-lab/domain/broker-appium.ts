@@ -213,7 +213,7 @@ export function validateAppiumExecuteSyncBody(backend: string, body: unknown): A
         }
         return validateAndroidShellRequest(args[0].command, args[0].args);
     }
-    if (body.script === "mobile: activeAppInfo" && backend.startsWith("ios") && Array.isArray(args) && args.length === 0) {
+    if ((body.script === "mobile: activeAppInfo" || body.script === "mobile: deviceScreenInfo") && backend.startsWith("ios") && Array.isArray(args) && args.length === 0) {
         return { ok: true };
     }
     if (body.script === "mobile: pressButton" && backend.startsWith("ios") && Array.isArray(args) && args.length === 1 && isPlainRecord(args[0]) && args[0].name === "home") {
@@ -222,7 +222,7 @@ export function validateAppiumExecuteSyncBody(backend: string, body: unknown): A
     if ((body.script === "mobile: lock" || body.script === "mobile: unlock") && backend.startsWith("ios") && Array.isArray(args) && args.length === 0) {
         return { ok: true };
     }
-    return { ok: false, reason: "forbidden", error: "disallowed-appium-mobile-script", allowed: ["mobile: activeAppInfo", "mobile: pressButton home", "mobile: lock", "mobile: unlock", "mobile: shell allowlist"] };
+    return { ok: false, reason: "forbidden", error: "disallowed-appium-mobile-script", allowed: ["mobile: activeAppInfo", "mobile: deviceScreenInfo", "mobile: pressButton home", "mobile: lock", "mobile: unlock", "mobile: shell allowlist"] };
 }
 
 export function validateAppiumRequestBody(backend: string, method: DeviceBrokerAppiumRequestMethod, path: string, body: unknown): AppiumRequestBodyValidation {
