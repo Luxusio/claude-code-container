@@ -38,7 +38,7 @@ interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** On 
 /** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
 export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
     const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>();
-    let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", listed = "", focusMain = false;
+    let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", listed = "", focusMain = false, pastMain: string | undefined;
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
     const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
     /** The project itself, and those that were made for other working trees of its repository. */
@@ -114,7 +114,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             const thread = params.thread === undefined ? undefined : read?.threads.find(t => t.id === params.thread), own = store.project(thread?.project ?? of);
             if (!own) throw error;
             const refs = sessionOf(thread?.session ?? (params.thread === undefined ? read?.main?.session : undefined))?.refs;
-            return run(await prepared(own,thread?.talk ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && !read?.main));
+            return run(await prepared(own,thread?.talk ?? (params.thread === undefined ? read?.main?.talk : undefined) ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && !read?.main));
         });
         if (!store.project(opened)) await store.load();
         await store.loadSessions(opened);
@@ -224,9 +224,13 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const other = read?.main && read.main.tool !== now;
         warning.hidden = !other;
         if (other) warning.textContent = "보내면 " + names[now] + "로 새 메인 대화가 시작됩니다. 지금 대화는 스레드로 남습니다.";
+        const past = read?.main?.talk?.id, known = past === undefined ? undefined : kept.get(past);
+        if (past !== undefined && !known) void app.request<Kept>("threadTalk",{project:of.id,thread:past}).then(answer => { kept.set(past,answer); if (project?.id === of.id) draw(); },error => { app.failed(error); });
+        // What is said from now on is not in there.
+        if (read?.main?.session !== undefined) { if (pastMain !== undefined) kept.delete(pastMain); pastMain = undefined; } else if (past !== undefined) pastMain = past;
         talk.show(sessionOf(read?.main?.session),true,focus,{key,project:of.id,placeholder:of.name + "에 말하기",tools:tool.root,
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 오른쪽에서 그대로 이어갈 수 있습니다." : ""),
-            ...(read && !read.main ? {entries:[]} : {}),say:(id,text) => say(of.id,{tool:now},id,text)});
+            ...(read && !read.main ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),say:(id,text) => say(of.id,{tool:now},id,text)});
     }
     function drawThread(focus: boolean) {
         const thread = current(), of = project!;

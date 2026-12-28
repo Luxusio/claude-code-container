@@ -54,10 +54,11 @@ export const createThreadFeature: FeatureFactory = context => {
             }));
             return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
         },
-        begin:async request => (await startWork(context,{...request,client})).session,
+        begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,client}))).session,
         resume:(project,from,requestId) => again(project,from,requestId),
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
         hand:(project,from,text) => handover(project,from ? placeOf(project,from) : {project,...usual(project)},text),
+        rest:async (project,session) => await services.delegation?.rest(project,session) ?? false,
         ask:(project,from,text,requestId) => asked(project,from,text,requestId),
         asks:(project,session) => services.delegation?.asks(project)?.read(session) ?? [],
     });
@@ -87,11 +88,16 @@ export const createThreadFeature: FeatureFactory = context => {
         connect(talk);
         return {project:talk.project ?? project,environment:talk.environment,profile:talk.profile,checkout:talk.checkout};
     }
+    /** Starts a session. If too many programs run in its project, those of finished threads make room. */
+    async function opening<T>(project: string, place: string, start: () => Promise<T>): Promise<T> {
+        for (;;) try { return await start(); }
+        catch (error) { if ((error as {code?: unknown}).code !== "limit" || !await threads.makeRoom(project,place)) throw error; }
+    }
     /** Goes on in an earlier conversation, in a new session. */
     async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
         const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
             : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",client,...size,requestId,linked:true,...more});
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",client,...size,requestId,linked:true,...more}));
         return id;
     }
     /** One turn of Antigravity in its conversation. */
@@ -104,16 +110,17 @@ export const createThreadFeature: FeatureFactory = context => {
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
     async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean) {
-        const goesOn = earlier?.tool === tool && !!services.accounts?.conversationsOf?.([earlier.session.id]).size, {environment,profile} = here ? {environment:"local",profile:"default"} : usual(project);
-        const text = await handover(project,goesOn ? placeOf(project,earlier) : {project,environment,profile},words), more = {title:mainTitle,...given(text)};
+        const conversation = earlier?.tool !== tool ? undefined : earlier.talk?.id ?? services.accounts?.conversationsOf?.([earlier.session!.id]).get(earlier.session!.id);
+        const goesOn = earlier && conversation !== undefined ? earlier : undefined, {environment,profile} = here ? {environment:"local",profile:"default"} : usual(project);
+        const text = await handover(project,goesOn ? placeOf(project,goesOn) : {project,environment,profile},words), more = {title:mainTitle,...given(text)};
         let id: string;
-        if (goesOn) id = await again(project,{session:earlier.session},requestId,more);
+        if (goesOn) id = await again(project,goesOn,requestId,more);
         else {
             if (environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 메인 대화를 할 수 없습니다. 실행 환경을 이 컴퓨터나 Docker로 바꾸세요.");
-            ({id} = await sessions.start({project,runtime:tool,origin:"user",client,...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})}));
+            ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",client,...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
         }
         opened.set(id,Date.now());
-        threads.setMain(project,id,tool);
+        threads.setMain(project,id,tool,conversation);
         if (!fitsCommand(text)) await enter(project,id,text,requestId);
         return id;
     }
@@ -158,7 +165,7 @@ export const createThreadFeature: FeatureFactory = context => {
         const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(async () => {
             if (thread !== undefined) return inThread(project,thread,text,requestId);
             const earlier = await threads.earlier(project);
-            if (earlier?.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
+            if (earlier?.session && earlier.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
             const session = await begin(project,tool,text,requestId,earlier,here);
             return {session,project};
         });

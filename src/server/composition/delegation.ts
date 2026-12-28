@@ -303,6 +303,7 @@ export function delegation(ports: DelegationPorts) {
                 const mayRun = sessions.some(s => s.id === session && s.source === "ccc" && (s.state === "running" || s.state === "unknown"));
                 if (mayRun) await coordinators.get(project)!.jobs.stop(session);
             },
+            async rest(project,session) { await registry(project); return await coordinators.get(project)?.jobs.rest(session) ?? false; },
         };
     }
     return {coordinate,service};
