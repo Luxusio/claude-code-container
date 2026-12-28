@@ -140,16 +140,17 @@ export function sanitizedGitRepositoryEnvironment(): NodeJS.ProcessEnv {
     return environment;
 }
 
-export function withPinnedNestedRepository<T>(
-    identity: NestedRepositoryIdentity,
-    operation: () => T,
-): T {
+export const withPinnedNestedRepository = <T>(identity: NestedRepositoryIdentity, operation: () => T): T =>
+    withGitRepositorySelectors(pinnedRepositoryEnvironment(identity), operation);
+
+/** Also for the questions that the host's Git asks before the command itself. */
+export function withGitRepositorySelectors<T>(selectors: NodeJS.ProcessEnv, operation: () => T): T {
     const previous = new Map<string, string | undefined>();
     for (const key of GIT_REPOSITORY_SELECTOR_ENVIRONMENT) {
         previous.set(key, process.env[key]);
         delete process.env[key];
     }
-    Object.assign(process.env, pinnedRepositoryEnvironment(identity));
+    Object.assign(process.env, selectors);
     try {
         return operation();
     } finally {
