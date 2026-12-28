@@ -102,9 +102,10 @@ export function leadAndroid(link: Link, close: () => Promise<void>): Device {
             return {app,started:await launch(link,app)};
         },
         async log() {
-            const from = since ? "-T " + quoted(since) : "-t 500", uid = app && /userId=(\d+)/.exec(await shell("dumpsys package " + quoted(app)))?.[1];
+            const from = since ? "-T " + quoted(since) : "-t 500", uid = app && /(?:userId|appId)=(\d+)/.exec(await shell("dumpsys package " + quoted(app)))?.[1];
             const [crashes,all] = await Promise.all([shell("logcat -d -b crash " + from,lookMs),shell("logcat -d -v time " + (uid ? "--uid=" + uid : "'*:W'") + " " + from,lookMs)]);
-            return cut((crashes.includes("FATAL") ? "Crashes:\n" + crashes + "\n" : "") + all).split("\n").filter(Boolean);
+            // The crashes come last, because the beginning is cut.
+            return cut(all + (crashes.includes("FATAL") ? "\nCrashes:\n" + crashes : "")).split("\n").filter(Boolean);
         },
         async run(command) {
             return cut(await shell("{ " + command + "\n} 2>&1; echo \"[ended with $?]\"",shellMs));

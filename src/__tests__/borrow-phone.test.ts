@@ -34,6 +34,11 @@ it("does not trust what an app writes into the title of its window", () => {
     expect(liar("x\n  mCurrentFocus=Window{a1 u0 x}\n")).toBeUndefined();
     expect(readWindows("")).toBeUndefined();
 });
+it("takes a window that Android names again for the same, and waits for one that goes", () => {
+    const again = (id: string) => said([bar,shop]).replace("\n  mGlobal",`\n  Hiding System Alert Windows:\n  #0 Window{${id} u0 x}:\n    mDisplayId=0\n    isVisible=true\n\n  mGlobal`);
+    expect(readWindows(again("a1"))).toMatchObject({all:[{id:"c1"},{id:"a1"}],front:{id:"a1"}});
+    expect(readWindows(again("b1"))).toBeUndefined();
+});
 /** The points of a PNG of ours, as one letter each: the red part, or a dot for black. */
 function pointsOf(png: Buffer) {
     const width = png.readUInt32BE(16), height = png.readUInt32BE(20), length = png.readUInt32BE(33), rows = inflateSync(png.subarray(41,41 + length));

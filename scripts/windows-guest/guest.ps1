@@ -2,8 +2,8 @@
 param([Parameter(Mandatory)][string]$Requests,[Parameter(Mandatory)][string]$Answers)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing,UIAutomationClient,UIAutomationTypes
-Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices; using System.Text;
+Add-Type -ReferencedAssemblies UIAutomationClient,UIAutomationTypes,WindowsBase -TypeDefinition @'
+using System; using System.Windows.Automation; using System.Runtime.InteropServices; using System.Text;
 public static class Guest {
     [StructLayout(LayoutKind.Sequential)] public struct Mouse { public int X, Y; public int Data; public uint Flags, Time; public IntPtr Extra; }
     [StructLayout(LayoutKind.Sequential)] public struct Key { public ushort Code, Scan; public uint Flags, Time; public IntPtr Extra; }
@@ -17,6 +17,8 @@ public static class Guest {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     static Guest() { SetProcessDPIAware(); }
+    // Older programs do not say themselves what their parts are. What knows that instead is loaded at the first use, and only if that comes from a program and not from a script.
+    public static void Know() { ClientSettings.RegisterClientSideProviders(new ClientSideProviderDescription[0]); }
     static void Send(params Input[] all) { if (SendInput((uint)all.Length, all, Marshal.SizeOf(typeof(Input))) != all.Length) throw new Exception("Windows does not take input now."); }
     static Input Move(uint flags, int data) { var one = new Input(); one.Kind = 0; one.Any.Mouse.Flags = flags; one.Any.Mouse.Data = data; return one; }
     static Input Press(ushort code, ushort scan, uint flags) { var one = new Input(); one.Kind = 1; one.Any.Key.Code = code; one.Any.Key.Scan = scan; one.Any.Key.Flags = flags; return one; }
@@ -48,6 +50,7 @@ function Get-Code([string]$name) {
     if ($key -match '^[a-z0-9]$') { return [uint16][char]$key.ToUpperInvariant() }
     throw "There is no key $name."
 }
+[Guest]::Know()
 $ui = [Windows.Automation.AutomationElement]
 $wanted = [Windows.Automation.CacheRequest]::new()
 foreach ($one in $ui::NameProperty,$ui::ControlTypeProperty,$ui::AutomationIdProperty,$ui::BoundingRectangleProperty,$ui::IsEnabledProperty,$ui::IsOffscreenProperty,$ui::HasKeyboardFocusProperty,$ui::IsPasswordProperty,[Windows.Automation.ValuePattern]::ValueProperty) { $wanted.Add($one) }

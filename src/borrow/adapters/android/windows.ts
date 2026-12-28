@@ -9,8 +9,9 @@ export const askWindows = "dumpsys window windows; dumpsys window displays | gre
 /** What Android answers to that, the topmost window first. Undefined if it cannot be read for sure: an app may write what it wants into the title of its window. */
 export function readWindows(said: string): {all: Window[]; front?: Window} | undefined {
     const all: Window[] = [], ids = new Set<string>(), from = said.search(/^ {2}Window #/m), listed = from < 0 ? "" : said.slice(from), end = listed.search(/^ {0,2}(?!Window #)\S/m);
-    // After the list come windows that are about to go. As long as one of them is seen, nothing is sure. And no list goes on after its end: then something in it was written by an app.
-    if (end >= 0 && /^ *(?:Window #|isVisible=true)/m.test(listed.slice(end))) return undefined;
+    // No list goes on after its end: then something in it was written by an app.
+    const after = end < 0 ? "" : listed.slice(end);
+    if (/^ *Window #/m.test(after)) return undefined;
     for (const [,id,rest] of (end < 0 ? listed : listed.slice(0,end)).matchAll(/^ {2}Window #\d+ Window\{(\w+) [^\n]*\n([^]*?)(?=^ {2}Window #|(?![^]))/gm)) {
         if (ids.has(id)) return undefined;
         ids.add(id);
@@ -25,6 +26,8 @@ export function readWindows(said: string): {all: Window[]; front?: Window} | und
         const top = keyboard.length > 1 && keyboard.every(y => y >= over && y <= bottom) ? Math.min(...keyboard) : over;
         if (right > left && bottom > top) all.push({id,app,kind,left,top,right,bottom});
     }
+    // Later lists name some of these windows again, and others that are about to go. As long as one of those is seen, nothing is sure.
+    for (const [own,id] of after.matchAll(/^ {2}[^\n]*#\d+ Window\{(\w+) [^\n]*(?:\n {3}[^\n]*)*/gm)) if (!ids.has(id) && /^ *isVisible=true/m.test(own)) return undefined;
     const front = [...new Set([...said.matchAll(/^\s*mCurrentFocus=Window\{(\w+) /gm)].map(m => m[1]))];
     if (!all.length || front.length > 1) return undefined;
     return {all,front:all.find(w => w.id === front[0])};
