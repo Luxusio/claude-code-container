@@ -76,7 +76,9 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
             },
         }),
         skipped: (name, command) => {
-            console.warn(`[ccc] The MCP server ${name} runs ${command}, a program for Windows. It is not available in the Linux container of CCC. `
+            console.warn(command === undefined ? `[ccc] The entry of the MCP server ${name} is not one that CCC can read, so the session starts without it. `
+                + "Its command and url have to be texts, and its args a list of texts. Correct or remove it, then start again." :
+                `[ccc] The MCP server ${name} runs ${command}, a program for Windows. It is not available in the Linux container of CCC. `
                 + "Register it with a command that Linux knows too, such as npx, to use it there.");
         },
         withCodexProfileLock: (profile, operation) => withCodexConfigLock(operation, profile),

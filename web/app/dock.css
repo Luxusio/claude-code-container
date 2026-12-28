@@ -5,6 +5,7 @@
 #docks .dv-tab{padding:0 2px}#docks .dv-tab:first-child{padding-left:6px}
 #docks .dv-default-tab{display:flex;align-items:center;gap:4px;height:26px;padding:0 9px;border-radius:var(--radius)}
 #docks .dv-default-tab:has(.icon){padding-right:5px}
+@media(hover:none){#docks .dv-default-tab>.icon{position:relative}#docks .dv-default-tab>.icon:after{content:"";position:absolute;inset:-6px -5px}}
 #docks .dv-active-tab>.dv-default-tab{background:var(--active)}#docks .dv-inactive-tab>.dv-default-tab:hover{background:var(--hover)}
 /* The session alone needs no tab: the heading of the page names it. */
 #docks .dv-groupview:has([data-tab=session]):not(:has(.dv-tab~.dv-tab))>.dv-tabs-and-actions-container{display:none}

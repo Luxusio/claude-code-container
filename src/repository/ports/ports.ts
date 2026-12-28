@@ -58,6 +58,10 @@ export interface Git {
     origin(common: string): Promise<{url?: string; defaultBranch?: string}>;
     /** Fetches from this address, whatever the settings of the repository say now. */
     refresh(common: string, url: string): Promise<{defaultBranch?: string}>;
+    /** Whether the default branch at this address has the same history as what is here. Changes no branch and no setting. */
+    serves(common: string, url: string): Promise<boolean>;
+    /** Where Git itself fetches and pushes from now on. */
+    setOrigin(common: string, url: string): Promise<void>;
     /** Every ref or commit that a name can stand for. */
     candidates(common: string, name: string): Promise<Base[]>;
     /** Local branches with this name, or that follow origin/<name>. `path` is the folder that uses the branch. */

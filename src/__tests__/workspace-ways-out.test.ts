@@ -451,7 +451,7 @@ describe("commits in other repositories of a workspace", () => {
             git(at(),"clone","-q",origin,own); git(own,"fetch","-q","--tags"); git(own,"checkout","-q","v1");
             expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
             git(own,"checkout","-q","main");
-            expect(await kept(folder,own,commit(own))).toContain("push them");
+            expect(await kept(folder,own,commit(own,name))).toContain("push them");
             git(own,"push","-q","origin","HEAD:refs/heads/" + name.replace("/","-"));
             expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
             git(own,"checkout","-q","--detach");

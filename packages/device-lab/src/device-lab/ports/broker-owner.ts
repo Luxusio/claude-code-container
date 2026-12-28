@@ -1,7 +1,7 @@
 import type { BrokerOwnerIdentity, BrokerOwnerRegistration } from "../domain/broker-owner.js";
 /** Captured native quarantine identity; the application never interprets it. */
 export interface BrokerAuthQuarantine {
-    path: string; dev: number; ino: number; uid: number; nlink: number;
+    path: string; dev: bigint; ino: bigint; uid: bigint; nlink: bigint;
     kind: "file" | "symlink" | "other";
 }
 export interface BrokerOwnerPorts {

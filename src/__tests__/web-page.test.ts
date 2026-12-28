@@ -145,6 +145,14 @@ it("keeps serving its own page after an update replaced the files", async () => 
 const stopped = async (page: {close(): Promise<void>}) => { await page.close(); await new Promise(done => setTimeout(done,50)); };
 const ready = async (options: Parameters<typeof startPage>[0] = {}) => { const page = await startPage({assets:assets(),...options}); page.serve({api:async () => ({status:200,body:{}})}); return page; };
 
+it("refuses a question that is none without a word in the log",async () => {
+    const page = await ready(), log = vi.spyOn(console,"error").mockImplementation(() => undefined);
+    try {
+        for (const body of ["","{","null","5"]) expect((await fetch(page.origin + "/probe",{method:"POST",headers:{Origin:page.origin,"Content-Type":"application/json"},body})).status).toBe(400);
+        expect(log).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); await stopped(page); }
+});
+
 it("gives every server a new private path, and only a page with the key learns it, for its own port and question", async () => {
     const first = await ready(), challenge = "ab".repeat(32);
     const ask = async (origin: string, value: unknown = challenge) => fetch(origin + "/probe",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({challenge:value})});

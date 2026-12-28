@@ -112,5 +112,5 @@ try {
 } catch (error) {
     answer = { error: { name: error?.name, message: String(error?.message ?? error), code: error?.code, stack: error?.stack } };
 }
-writeFileSync(join(folder, "answer.json"), JSON.stringify(answer));
+writeFileSync(join(folder, "answer.json"), JSON.stringify(answer, (_, value) => typeof value === "bigint" ? String(value) : value));
 process.exit(0);

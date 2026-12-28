@@ -499,6 +499,17 @@ describe("container-runtime", () => {
             expect(() => getRuntimeInfo()).toThrow("Open Docker Desktop and wait until it says that the engine is running, then try again.");
         });
 
+        it("says what to do when the engine refuses the user", () => {
+            pinWindowsCaptureEnvironment();
+            process.env.CCC_RUNTIME = "docker";
+            fixtureDockerHost = "npipe:////./pipe/docker_engine";
+            spawnSyncMock
+                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
+                .mockReturnValue({ ...result(1, ""), stderr: "permission denied while trying to connect to the docker API" });
+
+            expect(() => getRuntimeInfo()).toThrow(/Your user may not use Docker\. .*docker-users/);
+        });
+
         it("does not let the Desktop npipe override a successful non-Desktop daemon identity", () => {
             pinWindowsCaptureEnvironment();
             process.env.CCC_RUNTIME = "docker";
@@ -528,7 +539,7 @@ describe("container-runtime", () => {
             expect(info.dockerDesktop).toBe(false);
         });
 
-        it("WSL2 NAT mode (no loopback0) is treated as remote", () => {
+        it("an engine of its own in a WSL2 distribution is local, also in NAT mode (no loopback0)", () => {
             vi.spyOn(process, "platform", "get").mockReturnValue("linux");
             process.env.CCC_RUNTIME = "docker";
             process.env.WSL_DISTRO_NAME = "Ubuntu";
@@ -539,7 +550,7 @@ describe("container-runtime", () => {
                 .mockReturnValue(result(0, "[]"));
 
             const info = getRuntimeInfo();
-            expect(info.remote).toBe(true);
+            expect(info.remote).toBe(false);
             expect(info.dockerDesktop).toBe(false);
             delete process.env.WSL_DISTRO_NAME;
         });

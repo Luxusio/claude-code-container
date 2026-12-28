@@ -94,6 +94,19 @@ it("waits with a merge request while the service gives no answer, and creates it
     expect(g.merges).toMatchObject([{source:"work/AB-1"}]);
 });
 
+it("shortens a title and a text that are too long for a merge request instead of failing", async () => {
+    const t = await tracker([]), g = await hub(), title = "긴 제목 ".repeat(60), text = "가".repeat(30000);
+    await rule([step("mr","merge-request.create",{repository:"team/app",source:"work/{{issue.key}}",target:"main",title:"{{issue.key}} " + title,body:"처음" + text + "끝",connection:"GitHub"}),
+        step("say","issue.comment",{issue:"{{issue.key}}",text,connection:"Jira"})]);
+    t.issues.push({key:"AB-1",created:later()});
+    await eventually(async () => expect((await runs())[0]?.status).toBe("done"));
+    const {title:made,body} = g.requests.find(r => r.method === "POST" && r.path.endsWith("/pulls"))!.body as {title: string; body: string};
+    expect(made).toMatch(/^AB-1 긴 제목.*…$/);
+    expect(made).toHaveLength(255);
+    expect(body).toMatch(/^처음가+\n\n… \(너무 길어 가운데를 줄였습니다\.\) …\n\n가+끝$/);
+    expect(body.length).toBeLessThanOrEqual(20000);
+});
+
 it("waits to read and change an issue while its service gives no answer", async () => {
     const t = await tracker([]);
     await rule([step("status","issue.status",{issue:"{{issue.key}}",status:"progress"})]);

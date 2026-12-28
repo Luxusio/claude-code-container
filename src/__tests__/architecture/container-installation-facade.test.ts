@@ -144,10 +144,10 @@ describe("container installation native composition", () => {
         expect(native.spawn).toHaveBeenCalledTimes(1);
     });
 
-    it("installs missing uv with bounded inherited output and explicit environment", () => {
+    it("installs missing uv with bounded inherited output", () => {
         native.spawn.mockReturnValueOnce(result(1)).mockReturnValueOnce(result(0));
         setup.ensureUvAvailable("target");
-        expect(spawnCalls()[1][1].slice(0, 8)).toEqual(["exec", "-w", "/home/ccc", "-e", "MISE_VERBOSE=1", "target", "sh", "-c"]);
+        expect(spawnCalls()[1][1].slice(0, 6)).toEqual(["exec", "-w", "/home/ccc", "target", "sh", "-c"]);
         expect(spawnCalls()[1][2]).toEqual({ stdio: PROGRESS_STDIO, timeout: setup.CONTAINER_TOOL_MUTATION_TIMEOUT_MS });
     });
 });

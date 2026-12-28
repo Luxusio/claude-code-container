@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { namedPlace } from "../../real-path.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, captureFileIdentity,
     capturePathIdentity, type DirectoryIdentity, type FileIdentity, pathExistsStrict,
@@ -31,7 +32,7 @@ export function captureNestedRepositoryIdentity(
         if (!match) {
             throw new Error(`Nested Git repository metadata is invalid: ${repositoryPath}`);
         }
-        gitDirectoryPath = resolve(repositoryPath, match[1].trim());
+        gitDirectoryPath = namedPlace(repositoryPath, match[1].trim());
     }
     const gitDirectory = captureDirectoryIdentity(gitDirectoryPath);
     const commonDirectoryPath = join(gitDirectoryPath, "commondir");

@@ -9,8 +9,8 @@ export interface EnvironmentPorts {
     settings: Store<Settings>;
     operations: Store<Operation[]>;
     projects(): string[];
-    /** Connected folders that exist, or whose drive does not answer. */
-    roots(): string[];
+    /** Connected folders that exist, or whose drive does not answer. On demand also those of archived projects. */
+    roots(archived?: boolean): string[];
     /** Whether `path` is this folder or lies below it. */
     inside(folder: string, path: string): boolean;
     /** Path of this folder now: where it was, or at or below `place`. Undefined if it is at neither. */
