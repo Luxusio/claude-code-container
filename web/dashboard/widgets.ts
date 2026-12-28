@@ -1,4 +1,4 @@
-import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
+import type { Graph, Unread, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { usageProblems, type UsageState } from "../accounts/parts/usage";
@@ -7,6 +7,7 @@ import { RequestError, type App, type Panel, type Scope } from "../app/contract"
 import { explain, register } from "../app/errors";
 import { runtimes } from "../app/labels";
 import { createReading } from "../app/reading";
+import { partly, unreadLine } from "../app/unread";
 import { runRow } from "../automation/parts/run";
 import { issueRow, mountIssues } from "../boards/list";
 import { drawGraph, stateOf } from "../graph/draw";
@@ -22,7 +23,7 @@ export interface Catalog { widgets: CatalogWidget[]; automations: {id: string; t
 type Row = Record<string,string | number | boolean | undefined>;
 interface Alarm { kind: NoticeKind; state: NoticeState; title: string; at: number; attention: boolean }
 interface Quota { provider: string; profile: string; state: UsageState; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number}[] }
-type Answer = {rows?: Row[]; /** Of `rows`, when only some of them are there. */ total?: number; at?: number; warningPercent?: number; checked?: number; failed?: number; notices?: Alarm[];
+type Answer = {rows?: Row[]; /** Of `rows`, when only some of them are there. */ total?: number; unread?: Unread[]; at?: number; warningPercent?: number; checked?: number; failed?: number; notices?: Alarm[];
     /** Something has to be set up before there is anything to read. No failure. */
     setup?: {text: string; action?: {label: string; panel: string}}} & Partial<Graph>;
 
@@ -49,17 +50,17 @@ function usageOf({provider,profile,state,blocked,windows}: Quota, warning: numbe
 }
 
 const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[]> = {
-    recentSessions:({rows = []},app) => list(rows.map(r => {
+    recentSessions:({rows = [],unread},app) => list(rows.map(r => {
         const {tone,label} = stateOf(r as never);
         return row({title:joined(r.title,r.projectName),detail:joined(label,r.createdAt && when(Number(r.createdAt))),tone,
             open:() => app.select({project:text(r.project),session:text(r.id)})});
-    }),"아직 세션이 없습니다."),
+    }),unread ? "읽은 프로젝트에는 아직 세션이 없습니다." : "아직 세션이 없습니다."),
     attention:({notices = []},app) => list(notices.filter(n => n.attention).map(n => row({title:n.title,detail:when(n.at),
         tone:noticeTone(n.kind,n.state),state:noticeKinds[n.kind],open:() => app.open("inbox")})),"확인할 알림이 없습니다."),
     graph:(answer,app,{projects}) => {
         const names = new Map(projects.map(p => [p.id,p.name]));
         const {svg,drawing,layer} = drawGraph(answer as Graph,{kinds:new Set(["created","talks"]),hideEnded:true,search:"",projects:names});
-        if (!drawing.nodes.length) return list([],"실행 중인 세션이 없습니다.");
+        if (!drawing.nodes.length) return list([],answer.unread ? "읽은 프로젝트에는 실행 중인 세션이 없습니다." : "실행 중인 세션이 없습니다.");
         // As a style: the page gives every svg the size of an icon.
         svg.style.width = drawing.width + "px";
         svg.style.height = drawing.height + "px";
@@ -92,7 +93,7 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
 };
 /** What a small widget says, for those that can be said with one number. */
 const figures: Record<string,(answer: Answer) => {value: string; caption: string; part?: number} | undefined> = {
-    recentSessions:({rows = []}) => ({value:String(rows.length),caption:"최근 세션"}),
+    recentSessions:({rows = [],unread}) => ({value:String(rows.length),caption:partly("최근 세션",unread)}),
     attention:({notices = []}) => ({value:String(notices.filter(n => n.attention).length),caption:"확인할 알림"}),
     changedRepositories:({rows = [],total = rows.length}) => ({value:String(total),caption:"변경이 있는 저장소"}),
     usage({rows = []}) {
@@ -185,7 +186,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
         return tell(body,"보관했거나 이 컴퓨터에 없는 프로젝트입니다. 프로젝트를 복원하거나 편집에서 다른 범위를 고르세요.");
     if (query === "issues") return mountIssues(body,app,entry,catalog);
     let current = scope;
-    const problem = h("div"), content = h("div",{class:"dash-content"}), reading = createReading(app);
+    const problem = h("div"), content = h("div",{class:"dash-content"}), missing = unreadLine(app), reading = createReading(app);
     function ask(at: {project?: string}, signal: AbortSignal): Promise<Answer> {
         if (query === "attention") return app.request("inboxList",at,signal);
         return app.request<Answer>("dashboardQuery",{query,...at,...(entry.limit ? {limit:entry.limit} : {})},signal);
@@ -197,6 +198,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
         },
         draw(answer) {
             hear?.(answer && !answer.setup ? figures[query]?.(answer) : undefined);
+            missing.show(answer?.unread);
             if (!answer) return content.replaceChildren();
             const top = body.scrollTop, left = content.querySelector(".graph-canvas")?.scrollLeft, {setup} = answer, {action} = setup ?? {};
             content.replaceChildren(...(setup ? [empty(setup.text,action ? {action:{label:action.label,run:() => app.open(action.panel)}} : {})]
@@ -205,6 +207,6 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
             // The drawing of the relations scrolls sideways by itself.
             if (left) content.querySelector(".graph-canvas")?.scrollTo({left});
         }});
-    body.replaceChildren(problem,content);
+    body.replaceChildren(problem,missing.root,content);
     return reading.panel({setScope(next) { current = next; },dispose() { body.replaceChildren(); }});
 }
