@@ -16,6 +16,10 @@ await task("G4","긴 하루: 여러 일과 세 번의 다시 시작",async t => 
     const text = words => log().getByText(words,{exact:true});
     const say = async (tool, words) => {
         await field().click(); await page.keyboard.insertText(words); await page.keyboard.press("Enter");
+        // Right after a crash the server can be too busy to answer. The page says so, and the words wait for a press.
+        const again = log().getByRole("button",{name:"다시 보내기"});
+        await until(async () => await text("답: " + words).isVisible() || await again.isVisible(),"an answer");
+        if (await again.isVisible()) { t.note("words right after the start: " + (await log().getByText(/^보내지 못했습니다/).last().innerText())); await delay(3000); await again.click(); }
         await text("답: " + words).waitFor(); talks[tool].push(words);
     };
     /** The talk is found by its first words in the list of the project. */
