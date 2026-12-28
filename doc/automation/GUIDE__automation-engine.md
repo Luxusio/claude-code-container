@@ -107,7 +107,7 @@ A rule never reacts to a session that it, or a rule before it in the same chain,
 
 Questions, approvals, unclear outcomes and failures get one notice each. All runs of a rule that wait for the same limit share one, and the wait says whether it is the account, a login or the number of issues. A finished run is announced only if the rule asks for it. After a crash the run file says whether an answer arrived. A notice that the Inbox could not store is tried again every minute.
 
-The server looks at due times every 5 seconds and reads files only. A schedule that was missed runs once for the last missed time, or not at all, as the rule says. A time skipped by a clock change runs right after it, and a repeated time runs once.
+The server looks at due times every 5 seconds and reads files only. A schedule that was missed runs once for the last missed time, or not at all, as the rule says. A time that still waits for its turn when the next one comes is ended as skipped, so a schedule never has more than one waiting run of its own. A time skipped by a clock change runs right after it, and a repeated time runs once.
 
 ## Code steps
 
