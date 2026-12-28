@@ -161,8 +161,14 @@ A deleted branch comes back at its commit, but without its settings, such as the
 
 - `gitRun` reads the state again in turn. Any difference from the given `ids` answers `changed` with the names of the
   differences and a new preview. Nothing is written.
-- A commit is made from a private copy of the index whose hash was compared. What others stage from then on, even during
-  a hook, is not in it. The tree of the finished commit is compared as well, and files changed by a hook are named.
+- A commit without hooks is made from a private copy of the index whose hash was compared, so what others stage from then
+  on is not in it. With hooks it is made from the real index, as by Git itself, because Git names the index to every hook, and
+  a hook that works in another repository would use the private one there. The tree of the finished commit is compared as
+  well, and files that a hook or somebody else changed meanwhile are named. After a refusal by a hook its staging stays.
+- A `.git` file that names a Git directory elsewhere needs the permission of the user, unless that one lies in the folder
+  or names it in turn, as for a working copy and a submodule.
+- A rebase onto the upstream leaves out what the remote has had and removed, as `git pull --rebase` does, and names it.
+- Continue commits a resolved step itself if a line of its message begins like a comment, because Git would drop that line.
   If another program commits at the same moment, the branch goes back to the commit of that program. Which commit
   is the one of the panel is what Git itself answers to `git commit`, kept apart from the output of hooks. The content
   proves nothing, because everybody who commits the same index gets the same. If Git fails and HEAD has moved, the answer

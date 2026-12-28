@@ -749,11 +749,12 @@ describe('attachContainerExecClipboardImage', () => {
   it('attaches clipboard image only for codex commands', async () => {
     const codex = getToolByName('codex')
     expect(codex).toBeDefined()
-    const attachClipboardImage = vi.fn(async (_projectPath: string, args: string[], options: { enabled: boolean; clipboardUrl?: string; clipboardToken?: string }) => {
+    const attachClipboardImage = vi.fn(async (_projectPath: string, args: string[], options: { enabled: boolean; clipboardUrl?: string; clipboardToken?: string; target: string }) => {
       expect(options).toEqual({
         enabled: true,
         clipboardUrl: 'http://127.0.0.1:4321',
         clipboardToken: 'token',
+        target: 'container-id',
       })
       return { args: [...args, '--image', '.omx/clipboard-images/clipboard-1.png'] }
     })
@@ -763,6 +764,7 @@ describe('attachContainerExecClipboardImage', () => {
       ['codex', '--ask-for-approval', 'never'],
       codex,
       { url: 'http://127.0.0.1:4321', token: 'token' },
+      'container-id',
       attachClipboardImage,
     )
 
@@ -780,6 +782,7 @@ describe('attachContainerExecClipboardImage', () => {
       ['claude', '--dangerously-skip-permissions'],
       claude,
       { url: 'http://127.0.0.1:4321', token: 'token' },
+      'container-id',
       attachClipboardImage as never,
     )
 
@@ -795,6 +798,7 @@ describe('attachContainerExecClipboardImage', () => {
       ['bash'],
       undefined,
       { url: 'http://127.0.0.1:4321', token: 'token' },
+      'container-id',
       attachClipboardImage as never,
     )
 

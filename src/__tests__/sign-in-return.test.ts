@@ -80,3 +80,31 @@ it("says so if the port cannot be had and nobody answers there", async () => {
     try { expect(await returns.expect(at(`http://localhost:${port}/callback`))).toBe("unreachable"); }
     finally { connect.mockRestore(); kept.close(); }
 });
+
+it("answers the browser soon when the container is gone", async () => {
+    const own = createSignInReturns(60_000,50,{alone:60,asked:60});
+    try {
+        // Nobody asks any more.
+        const first = await free(), id = await wait(at(`http://localhost:${first}/callback`),own);
+        expect(await own.next(id)).toBeNull();
+        expect(await browse(first,"/callback?error=access_denied")).toMatchObject({status:504,body:expect.stringContaining("sign-in is over") as unknown});
+        expect(await own.next(id)).toBeUndefined();
+        // It took the visit and never brought the answer.
+        const second = await free(), other = await wait(at(`http://localhost:${second}/callback`),own), visit = browse(second,"/callback?code=c");
+        expect(await own.next(other)).toMatchObject({port:second});
+        expect((await visit).status).toBe(504);
+    } finally { own.close(); }
+});
+
+it("keeps a visit for the next question when the one before was given up", async () => {
+    const own = createSignInReturns(60_000,5_000);
+    try {
+        const port = await free(), id = await wait(at(`http://localhost:${port}/callback`),own), left = new AbortController(), given = own.next(id,left.signal);
+        left.abort();
+        expect(await given).toBeNull();
+        const visit = browse(port,"/callback?code=c");
+        expect(await own.next(id)).toEqual({port,target:"/callback?code=c"});
+        own.answer(id,{status:200,body:text("done")});
+        expect(await visit).toMatchObject({status:200,body:"done"});
+    } finally { own.close(); }
+});

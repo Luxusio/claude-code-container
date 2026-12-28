@@ -2,11 +2,18 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { nativeTerminalHost } from "../terminal/adapters/node-pty.js";
 import { ownerClient, ownerStatus } from "../terminal/adapters/owner-client.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+
+const absent = vi.hoisted(() => ({ps:false}));
+vi.mock("node:child_process",async original => {
+    const actual = await original<typeof import("node:child_process")>();
+    return {...actual,execFile:(file: string, ...rest: unknown[]) =>
+        (actual.execFile as (...args: unknown[]) => unknown)(absent.ps && file === "/bin/ps" ? "/bin/no-such-ps" : file,...rest)};
+});
 
 const local = it.skipIf(process.platform === "win32");
 const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
@@ -47,7 +54,7 @@ local("a job that does not take a signal is not gone", async () => {
     const host = nativeTerminalHost(() => {},directory);
     let output = "";
     const shell = host.open({mode:"pty",file:"/bin/sh",args:["-i"],cwd:home,env:{PATH:"/usr/bin:/bin",PS1:"$ "}},{cols:80,rows:24},data => { output += data; },() => {});
-    shell.write("sh -c 'echo job=$$; exec sleep 60'\r");
+    shell.write("sh -c 'trap \"\" HUP; echo job=$$; exec sleep 60'\r");
     await vi.waitFor(() => expect(output).toMatch(/job=\d+/),{timeout:8000});
     const job = Number(/job=(\d+)/.exec(output)![1]), kill = process.kill.bind(process);
     // Like a job of another user, for example one that was started with sudo.
@@ -62,7 +69,9 @@ local("a job that does not take a signal is not gone", async () => {
     }
 });
 
-local("confirms the end of a shell with its job, and of one that ended before", async () => {
+local.for(process.platform === "linux" ? [false,true] : [false])("confirms the end of a shell with its job, and of one that ended before (without ps: %s)", async without => {
+    absent.ps = without;
+    onTestFinished(() => { absent.ps = false; });
     mkdirSync(directory,{recursive:true,mode:0o700});
     const host = nativeTerminalHost(() => {},directory);
     let output = "", ended = false;

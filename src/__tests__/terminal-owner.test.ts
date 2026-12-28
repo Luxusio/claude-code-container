@@ -7,6 +7,7 @@ import { createServer, request } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { lockFile, preparePrivateDirectory, protocol, publishDescriptor } from "../terminal/adapters/state.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
@@ -356,7 +357,8 @@ local("ends a foreground program that ignores hangup, and exits when nothing is 
     expect(child).toBeGreaterThan(1);
     await client.call("stop",{project:"a",id,client:me});
     expect(await gone(pid,500)).toBe(true);
-    expect(await gone(child,500)).toBe(true);
+    // Without an init nobody asks for its result, and its number stays.
+    expect(await gone(child,500) || probeDeviceRuntimeProcessLiveness(child) === "exited").toBe(true);
     await client.call("forget",{project:"a",id});
     expect(await gone(ownerPid(home)!,9000)).toBe(true);
     expect(readdirSync(directory).filter(f => f !== "owner.log")).toEqual([]);
