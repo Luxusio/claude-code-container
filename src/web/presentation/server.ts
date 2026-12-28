@@ -57,12 +57,14 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
     const assets = options.assets ?? builtAssets();
     const instance = randomUUID(), path = "/" + randomBytes(24).toString("hex");
     const key = options.address?.key ?? randomBytes(32).toString("hex");
-    let host = "", routes: PageRoutes | undefined;
+    /** The usual address first. Pages that an earlier server had to serve on another port still look for it there. */
+    const hosts: string[] = [];
+    let routes: PageRoutes | undefined;
     let viewOrigin = "";
 
     /** The current path, for a page that an earlier server gave the key. It is worthless to everyone else, for another
      *  question and on another port, so nobody can pass it on as an own answer. */
-    function sealed(challenge: string) {
+    function sealed(challenge: string, host: string) {
         const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm",Buffer.from(key,"hex"),iv).setAAD(Buffer.from(challenge + " " + host));
         return Buffer.concat([iv,cipher.update(JSON.stringify({path,instance,build:assets.build})),cipher.final(),cipher.getAuthTag()]).toString("base64");
     }
@@ -75,7 +77,8 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         res.setHeader("Referrer-Policy","no-referrer");
         res.setHeader("X-Content-Type-Options","nosniff");
         res.setHeader("Content-Security-Policy","default-src 'none'; connect-src 'self'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src blob:; media-src blob:; frame-src data: " + viewOrigin + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
-        if (!host || req.headers.host !== host) return void res.writeHead(404).end();
+        const {host = ""} = req.headers;
+        if (!hosts.includes(host)) return void res.writeHead(404).end();
         const {url = "",method} = req, origin = "http://" + host, isJson = req.headers["content-type"] === "application/json";
         if (method === "GET") {
             if (req.headers.origin && req.headers.origin !== origin) return void res.writeHead(404).end();
@@ -126,7 +129,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
             // An open page asks this before it sends anything private to whoever has this port now.
             const {challenge} = await json(req,1024) as {challenge?: unknown};
             if (typeof challenge !== "string" || !/^[a-f0-9]{64}$/.test(challenge)) return void res.writeHead(400).end();
-            return reply(res,200,{sealed:sealed(challenge)});
+            return reply(res,200,{sealed:sealed(challenge,host)});
         }
         if (url !== path + "/api") return void res.writeHead(404).end();
         let request: unknown;
@@ -143,15 +146,22 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         const {status,body} = failed(error,{action:"page"});
         reply(res,status,body);
     }
-    const server = createServer((req,res) => void answer(req,res).catch(error => { if (res.headersSent) res.destroy(); else refuse(res,error); }));
-    const listen = async (port: number) => { server.listen(port,"127.0.0.1"); await once(server,"listening"); };
+    const create = () => createServer((req,res) => void answer(req,res).catch(error => { if (res.headersSent) res.destroy(); else refuse(res,error); }));
+    const server = create(), servers = [server];
+    const listen = async (port: number, on = server) => { on.listen(port,"127.0.0.1"); await once(on,"listening"); };
     const wanted = options.address?.ports ?? [];
     for (const port of [...wanted,0]) try { await listen(port); break; } catch (error) { if (!port) throw error; }
     const {port} = server.address() as {port: number};
+    const other = wanted.find(p => p !== port && p !== wanted[0]);
+    if (other !== undefined) try { const more = create(); await listen(other,more); servers.push(more); } catch { /* somebody has it */ }
+    const origins = servers.map(s => "http://127.0.0.1:" + (s.address() as {port: number}).port), [origin] = origins;
     // After the page has its port, so that the frames cannot take it.
-    const views = await startViews(options.address?.views,() => "http://" + host);
+    const views = await startViews(options.address?.views,origins);
     viewOrigin = views.origin;
-    host = "127.0.0.1:" + port;
+    hosts.push(...origins.map(o => o.slice(7)));
     // An unusual port is kept next to the usual one, which the next server tries first.
-    return {server,views,url:"http://" + host + path,origin:"http://" + host,port,address:{ports:[...new Set([wanted[0] ?? port,port])],key,views:views.port} satisfies PageAddress,serve(value: PageRoutes) { routes = value; }};
+    return {server,views,url:origin + path,origin,port,address:{ports:[...new Set([wanted[0] ?? port,port !== wanted[0] ? port : other ?? port])],key,views:views.port} satisfies PageAddress,serve(value: PageRoutes) { routes = value; },
+        close:async () => {
+            await Promise.all(servers.map(s => new Promise<void>(done => { s.close(() => done()); s.closeAllConnections(); })));
+        }};
 }

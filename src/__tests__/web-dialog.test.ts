@@ -15,7 +15,7 @@ function gate() {
     return {opened,open};
 }
 function opened(steps: {prepare?(): unknown; submit(): unknown}) {
-    const result = form({title:"t",action:"go",body:[],failed:() => undefined,...steps});
+    const result = form({title:"t",about:"",action:"go",body:[],failed:() => undefined,...steps});
     const box = inPage(document.body).querySelectorAll("dialog")[0], sent = box.querySelectorAll("form")[0];
     const cancel = box.querySelectorAll("button").find(b => b.textContent === "취소")!;
     const submit = () => { (sent as unknown as {onsubmit(event: Event): void}).onsubmit(new Event("submit",{cancelable:true})); };

@@ -53,7 +53,7 @@ it("knows only complete addresses of other computers", () => {
 });
 it("serves nothing but the empty frame, with the declared addresses alone", async context => {
     await pagesArriveOrSkip(context);
-    const views = await startViews(undefined,() => "http://127.0.0.1:1");
+    const views = await startViews(undefined,["http://127.0.0.1:1"]);
     try {
         const answer = await fetch(views.address({connectDomains:["https://api.example.com"]})), policy = answer.headers.get("content-security-policy")!;
         expect(policy).toContain("default-src 'none'");

@@ -1,3 +1,4 @@
+import { sameDeviceFolder } from '../../../providers/domain/device-name.mjs';
 export function ownerObject(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object";
 }
@@ -18,7 +19,7 @@ export function ownerIdentityConflict(devices: unknown[], device: Record<string,
         const fields = Array.isArray(selector) ? selector : [selector];
         const values = fields.map(field => device[field]);
         if (values.some(value => value === null || value === undefined || value === "")) continue;
-        const existing = devices.find((candidate): candidate is Record<string, unknown> => ownerObject(candidate) && fields.every((field, index) => candidate[field] === values[index]));
+        const existing = devices.find((candidate): candidate is Record<string, unknown> => ownerObject(candidate) && fields.every((field, index) => (candidate[field] === values[index] || field === "id" && sameDeviceFolder(candidate.id, values[index]))));
         if (existing) {
             const field = fields.join("+");
             const value = fields.length === 1 ? values[0] : Object.fromEntries(fields.map((key, index) => [key, values[index]]));
