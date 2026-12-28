@@ -200,8 +200,6 @@ export interface Outcome {
     checkout?: string;
     /** The commit holds something else than the confirmed index, for example after a hook. */
     altered?: FileChange[];
-    /** The index was not updated to the hook's version because someone else changed it. */
-    indexKept?: boolean;
     note?: string;
 }
 export interface PointState { checkout: string; name: string; head?: string; branch?: string; changes?: number; more?: boolean; operation?: OperationKind; problem?: string;

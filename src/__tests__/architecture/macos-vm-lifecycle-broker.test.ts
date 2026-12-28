@@ -101,6 +101,17 @@ function acted(runner: { mock: { calls: Parameters<NonNullable<DeviceBrokerOptio
 }
 
 describe("authenticated macOS broker lifecycle", () => {
+    it("gives a machine a minute to be resized, turned off and deleted, and only a look a few seconds", async () => {
+        const runner = vi.fn(successfulRunner()), base = await start(runner);
+        expect((await invoke(base, "device_create", { name: "Sized", provider: "tart", image: "base-image", memoryMb: 8192 })).status).toBe(200);
+        const { id: deviceId } = devices()[0] as { id: string };
+        await invoke(base, "device_stop", { deviceId });
+        await invoke(base, "device_delete", { deviceId });
+        const limits = (name: string) => runner.mock.calls.filter(([command]) => command.args?.[0] === name).map(([, options]) => options?.timeoutMs);
+        expect([limits("set"), limits("stop"), limits("delete")]).toEqual([[60000], [60000], [60000]]);
+        for (const limit of limits("list")) expect(limit).toBeLessThanOrEqual(5000);
+    });
+
     it("regression: Tart image clone receives a provisioning budget through the authenticated dispatcher", async () => {
         const runner = vi.fn(successfulRunner()), base = await start(runner);
         const created = await invoke(base, "device_create", { name: "Cold image clone", provider: "tart", image: "base-image" });

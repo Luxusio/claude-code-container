@@ -102,7 +102,7 @@ export class Remotes {
         if (!status.ahead || !status.behind) return this.send(status,target);
         const way = select([{value:"pull",label:"Pull로 받아 합친 뒤 다시 Push (권장)"},{value:"replace",label:`원격의 커밋 ${status.behind}개를 지우고 내 커밋으로 바꾸기`}]);
         const {remote,branch} = target, here = this.git.choices.now("folder");
-        return form({title:"원격에 새 커밋이 있습니다",action:"계속",body:[h("p",{},`${remote}/${branch}에 내 브랜치에 없는 커밋이 ${status.behind}개 있습니다.`),field("방법",way).root],
+        return form({title:"원격에 새 커밋이 있습니다",about:"",action:"계속",body:[h("p",{},`${remote}/${branch}에 내 브랜치에 없는 커밋이 ${status.behind}개 있습니다.`),field("방법",way).root],
             failed:error => { this.git.failed(error); return undefined; },submit:async () => undefined})
             .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull(undefined,status,target) : this.send(status,target); });
     }

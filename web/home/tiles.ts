@@ -124,7 +124,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         async function edit() {
             const {editApplet} = await import("../applet/edit"), {name,icon,action,project,runtime,work,inputs,id,revision} = applet!;
             const saving = createSave({id,revision});
-            await editApplet(app,{name,icon,...(action ? {action} : {}),project,runtime,work,inputs},{title:"앱 설정",action:"저장",open:true,
+            await editApplet(app,{name,icon,...(action ? {action} : {}),project,runtime,work,inputs},{title:"앱 설정",about:id,action:"저장",open:true,
                 save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",run:send => saving(send,draft)})});
         }
         return (root,app,_scope,tell) => mountApplet(root,app,applet,{open:() => open(id),covers:sessions => cover(id,sessions),edit:() => void edit(),remove:() => void remove(),tell});

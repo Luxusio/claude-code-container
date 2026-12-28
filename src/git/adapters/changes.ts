@@ -129,11 +129,12 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
         : amend && (!now.head || active) ? blocked("no-amend","지금 고칠 수 있는 커밋이 없습니다.")
         : !amend && !staged.length && active?.kind !== "merge" ? blocked("nothing-staged","커밋할 변경을 먼저 스테이징하세요.") : {};
     return plan(ids,facts,async (): Promise<Outcome> => {
-        // Git commits this private copy, so nothing that someone else stages from now on can slip in.
-        const copy = join(repo.gitDir,"ccc-index-" + randomUUID()), env = {GIT_INDEX_FILE:copy};
+        // Git commits this private copy, so nothing that someone else stages from now on can slip in. Git tells its place to every hook, and
+        // one that works in another repository would use it there. So with hooks it is the real one, and `altered` names what got in.
+        const copy = join(repo.gitDir,"ccc-index-" + randomUUID()), isCopy = !repo.hooks.list.length && ![...repo.settings.user,...repo.settings.own].some(([key]) => key.startsWith("hook.")), env = isCopy ? {GIT_INDEX_FILE:copy} : undefined;
         try {
             await forgetCopies(repo);
-            await copyFile(join(repo.gitDir,"index"),copy);
+            if (isCopy) await copyFile(join(repo.gitDir,"index"),copy);
             if (await indexHash(repo,env) !== now.index) throw new ServerError("changed","방금 스테이징이 바뀌었습니다. 다시 확인하세요.");
             const tree = (await text(repo,["write-tree"],{env})).trim();
             const known = now.head ? await positions(repo,50) : [];
@@ -166,8 +167,7 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             if (settled) await noteSettled(repo,head,settled).catch(() => undefined);
             const content = (await text(repo,["rev-parse",head + "^{tree}"])).trim();
             const altered = content === tree ? undefined : (await compare(repo,tree,content)).files;
-            const kept = await indexHash(repo,env) !== now.index && !await installIndex(repo,copy,now.index);
-            return {state:"done",head,...(altered ? {altered} : {}),...(kept ? {indexKept:true} : {})};
+            return {state:"done",head,...(altered ? {altered} : {})};
         } finally { await rm(copy,{force:true}); await rm(copy + ".lock",{force:true}); }
     },{...reason,warnings:open ? [`이 커밋은 남은 ${active!.kind}에 속하지 않습니다. 커밋한 뒤 이 패널의 '계속'을 누르세요. 터미널에서 git ${active!.kind} --continue를 실행하면 Git이 다음 커밋을 빼고 넘어갑니다: ${open.sha.slice(0,8)} ${open.subject}`]
         : more ? [`${active!.kind}할 커밋이 ${more}개 더 남아 있습니다. 커밋한 뒤 '계속'을 누르세요.`] : [],...(shared ? {confirm:{field:"rewrite",message:"이 커밋은 이미 원격에 있습니다. 바꾸면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});

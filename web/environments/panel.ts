@@ -118,7 +118,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
         if (!allowed) { await send(); return load(); }
-        const agreed = await form({signal:nextQuestion(project),title:"컨테이너에서 Docker를 쓰게 할까요?",action:"켜기",danger:true,
+        const agreed = await form({signal:nextQuestion(project),title:"컨테이너에서 Docker를 쓰게 할까요?",about:"",action:"켜기",danger:true,
             body:[h("p",{},"컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker 전체를 제어할 수 있습니다. 그러면 프로젝트 밖의 파일도 허락 없이 읽고 고칠 수 있습니다."),
                 h("p",{},"믿을 수 있는 프로젝트에서 docker 명령이 꼭 필요할 때만 켜세요."),
                 h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],

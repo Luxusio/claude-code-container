@@ -6,9 +6,10 @@ import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
 import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
+import { text as fileText } from "./files.js";
 import { aliases } from "./reading.js";
 import { commitOf, digest, fileState, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
-import { maybe, text, write } from "./run.js";
+import { maybe, read, text, write } from "./run.js";
 import { restIn, strangeText, unasked } from "./stopped.js";
 import { absent, applied, displaced, hidden, protect, written as files } from "./unsaved.js";
 
@@ -136,22 +137,25 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
     return plan(ids,{branch:now.branch,head:now.head,target:short(source),targetSha:sha,base,fastForward,commits:incoming.commits,commitCount:incoming.total,files:incomingFiles,conflicts:outlook?.conflicts},run,{...reason,warnings:sessionWarning(sessions)});
 }
 export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): Promise<Plan> {
-    const [sha,sessions] = await Promise.all([commitOf(repo,onto),around.sessions()]);
-    const ids = {head:now.head,branch:now.branch,index:now.index,onto:sha ?? "gone"};
-    const run = async () => settle(repo,await write(repo,["rebase","--no-autostash","--no-update-refs","--no-stat",sha!]),undefined,now);
+    const [sha,sessions,upstream] = await Promise.all([commitOf(repo,onto),around.sessions(),realBranch(repo,"@{upstream}")]);
+    // What the remote has had and then removed is not work of this branch. `git pull --rebase` leaves it out as well.
+    const isPull = sha && now.head && upstream.startsWith("refs/remotes/") && await realBranch(repo,onto) === upstream, fork = isPull ? await maybe(repo,["merge-base","--fork-point",upstream,now.head]) : undefined;
+    const removed = fork ? await commits(repo,[fork,"--not",sha!]) : undefined, from = removed?.total ? [fork!] : [], without = [sha!,...from];
+    const ids = {head:now.head,branch:now.branch,index:now.index,onto:sha ?? "gone",...(from.length ? {from:fork!} : {})};
+    const run = async () => settle(repo,await write(repo,["rebase","--no-autostash","--no-update-refs","--no-stat",...(from.length ? ["--onto",sha!,...from] : [sha!])]),undefined,now);
     if (!sha || !now.head) return plan(ids,{target:short(onto)},run,blocked("missing","rebase할 커밋이 없습니다."));
-    const [base,moved,merges] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[now.head,"--not",sha]),text(repo,["rev-list","--count","--merges",now.head,"--not",sha,"--"])]);
+    const [base,moved,merges] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[now.head,"--not",...without]),text(repo,["rev-list","--count","--merges",now.head,"--not",...without,"--"])]);
     // The oldest commit that moves is on a remote as soon as any of them is.
-    const open = moved.total ? Number(await text(repo,["rev-list","--count",now.head,"--not",sha,"--"])) - Number(await text(repo,["rev-list","--count",now.head,"--not",sha,"--remotes","--"])) : 0;
+    const open = moved.total ? Number(await text(repo,["rev-list","--count",now.head,"--not",...without,"--"])) - Number(await text(repo,["rev-list","--count",now.head,"--not",...without,"--remotes","--"])) : 0;
     // With this setting of Git they are made again instead.
     const keepsMerges = !/^(false|no|off|0|)$/i.test(lastValue(repo.settings,"rebase.rebasemerges") ?? "");
     const dirty = now.all.filter(row => row.layer !== "untracked");
-    const reason = unfinished(now) ?? (base === sha ? blocked("up-to-date","이미 그 커밋 위에 있습니다.") : dirty.length ? blocked("dirty","먼저 커밋하거나 stash에 넣으세요: " + names([...new Set(dirty.map(r => r.path))]))
+    const reason = unfinished(now) ?? (base === sha && !from.length ? blocked("up-to-date","이미 그 커밋 위에 있습니다.") : dirty.length ? blocked("dirty","먼저 커밋하거나 stash에 넣으세요: " + names([...new Set(dirty.map(r => r.path))]))
         // The outcome of a merge has files that no commit names, if the other side renamed their folder.
-        : await protect(repo,[...await files(repo,now.head,sha),...await applied(repo,[now.head,"--not",sha]),...(base === now.head ? [] : (await predicted(repo,sha,now.head))?.writes ?? [])]));
+        : await protect(repo,[...await files(repo,now.head,sha),...await applied(repo,[now.head,"--not",...without]),...(base === now.head ? [] : (await predicted(repo,sha,now.head))?.writes ?? [])]));
     return plan(ids,{branch:now.branch,head:now.head,target:short(onto),targetSha:sha,base,fastForward:base === now.head,commits:moved.commits,commitCount:moved.total},run,{...reason,
         ...(open > 0 ? {confirm:{field:"published",message:`이미 원격에 있는 커밋 ${open}개의 이력이 바뀝니다. 다음 push에서 원격 이력을 다시 써야 합니다.`}} : {}),
-        warnings:[...sessionWarning(sessions),...(Number(merges) && !keepsMerges ? [`병합 커밋 ${Number(merges)}개는 풀려서 한 줄로 이어집니다.`] : [])]});
+        warnings:[...sessionWarning(sessions),...(from.length ? [`원격에서 없앤 커밋 ${removed!.total}개는 이 브랜치에서도 빠집니다: ` + names(removed!.commits.map(commit => commit.sha.slice(0,8) + " " + commit.subject))] : []),...(Number(merges) && !keepsMerges ? [`병합 커밋 ${Number(merges)}개는 풀려서 한 줄로 이어집니다.`] : [])]});
 }
 /** Applies one commit once more, or its opposite. */
 export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry-pick" | "revert">): Promise<Plan> {
@@ -176,6 +180,27 @@ export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry
     const reason = known ?? (quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged, skip-worktree)과 겹칩니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: " + names(quiet)) : await protect(repo,writes));
     const {commits:list,total} = await commits(repo,["--no-walk=unsorted",sha]);
     return plan(ids,{...facts,commits:list,commitCount:total,files:changes,conflicts:outlook?.conflicts},run,{...reason,warnings:sessionWarning(sessions)});
+}
+/**
+ * Commits what the user has resolved, if a line of its message begins like a comment. Git itself would take that line out, because it believes
+ * that the user has seen the message in an editor. Undefined: Git can do this step.
+ */
+async function ownStep(repo: Context["repo"], kind: string) {
+    const at = (name: string) => join(repo.gitDir,name), rebasing = kind === "rebase";
+    // Git puts several messages together there, with comments of its own. In the other folder it keeps the message as it is.
+    if (kind === "am" || (rebasing && (!existsSync(at("rebase-merge")) || ["message-squash","message-fixup","amend","cdate_is_adate","ignore_date"].some(name => existsSync(at("rebase-merge/" + name)))))) return undefined;
+    const sign = lastValue(repo.settings,"core.commentstring") ?? lastValue(repo.settings,"core.commentchar") ?? "#", mark = sign === "auto" ? "#" : sign;
+    let message;
+    try { message = fileText(at("MERGE_MSG"),1024 * 1024).split("\n"); } catch { return undefined; }
+    // The files with conflicts, which Git names at the end.
+    const hint = message.lastIndexOf(mark + " Conflicts:"), body = hint >= 0 && message.slice(hint + 1).every(entry => !entry || entry.startsWith(mark)) ? message.slice(0,hint) : message;
+    if (!body.some(entry => entry.startsWith(mark)) || (await read(repo,["diff","--cached","--quiet","--ignore-submodules=dirty","--no-ext-diff","HEAD","--"],{codes:[0,1]})).code === 0) return undefined;
+    let key;
+    try { key = fileText(at("rebase-merge/gpg_sign_opt")).trim(); } catch { /* as the settings say */ }
+    // Only a cherry-pick tells `git commit` whose work it is.
+    const [name,email,date] = rebasing ? (await text(repo,["log","-1","--no-show-signature","--no-mailmap","--date=raw","--format=%an%x00%ae%x00%ad","REBASE_HEAD","--"])).trimEnd().split("\0") : [];
+    // A rebase asks no hook about a message that the user has written before.
+    return write(repo,["commit","--file=-","--cleanup=whitespace",...(rebasing ? ["--no-verify",...(key?.startsWith("-S") ? [key] : [])] : [])],{...apart,input:body.join("\n"),...(rebasing ? {env:{GIT_AUTHOR_NAME:name,GIT_AUTHOR_EMAIL:email,GIT_AUTHOR_DATE:date}} : {})});
 }
 /** Moves the branch back by one commit. Neither the index nor a file changes, so what was committed is staged again. */
 export async function uncommit({repo,now}: Context, {commit}: Of<"uncommit">): Promise<Plan> {
@@ -235,6 +260,9 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     return plan(ids,facts,async () => {
         // After another commit Git refuses to skip. Its --continue leaves the first commit of the list out as well.
         const goOn = (...args: string[]) => write(repo,[active!.kind,...args],apart);
+        const settled = kind === "continue" && !waiting ? await ownStep(repo,active!.kind) : undefined;
+        // One commit alone, or a merge, is finished with that.
+        if (settled && (settled.code !== 0 || !await operation(repo,""))) return settle(repo,settled,single ? now.head : undefined);
         let written = await (retry ? goOn(...options!,coming!.first!) : goOn("--" + (kind === "skip" && committed ? "continue" : kind)));
         if (retry && written.code === 0 && await series(repo)) written = await goOn("--continue");
         if (kind !== "abort") return settle(repo,written,kind === "continue" && single ? now.head : undefined);

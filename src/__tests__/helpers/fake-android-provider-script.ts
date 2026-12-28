@@ -83,8 +83,8 @@ async function main() {
     if (args[0] === 'shell' && args[1] === 'uiautomator' && args[2] === 'dump') { console.log('UI hierchary dumped to: ' + args[3]); return; }
     if ((args[0] === 'exec-out' || args[0] === 'shell') && args[1] === 'cat') { console.log('<hierarchy><node text="Hello" resource-id="com.example:id/title"/></hierarchy>'); return; }
     if (args[0] === 'exec-out' && args[1] === 'screencap' && args[2] === '-p') {
-        process.stdout.write(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('FAKEPNG')]));
-        if (has('fake-screencap-large')) process.stdout.write(Buffer.alloc(2 * 1048576));
+        const part = (name, bytes) => { const size = Buffer.alloc(4); size.writeUInt32BE(bytes); return Buffer.concat([size, Buffer.from(name), Buffer.alloc(bytes + 4)]); };
+        process.stdout.write(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', 13), part('IDAT', has('fake-screencap-large') ? 2 * 1048576 : 7), part('IEND', 0)]));
         process.exitCode = has('fake-screencap-exit-1') ? 1 : 0; return;
     }
     if (args[0] === 'shell' && args[1] === 'screenrecord') {

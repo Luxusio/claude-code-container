@@ -11,13 +11,16 @@ import { surviving } from "./lock.js";
 import { clear, digest, fileState, isOwnDirectory } from "./files.js";
 import { maybe, read, text, type Source, type Trusted } from "./run.js";
 import { commandsOf, hooksOf } from "./hooks.js";
+import { unaskedPlace } from "./links.js";
 import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, submoduleNames, trust, viewOf, type Setting } from "./settings.js";
 
 export { digest, fileState } from "./files.js";
 
 export interface Repository extends Source { name: string; common: string;
     /** Hooks that the user has not allowed yet. */
-    refusedHooks: Setting[]; untrusted?: Status["untrusted"] }
+    refusedHooks: Setting[];
+    /** A Git directory elsewhere that the user has not allowed for this folder. */
+    refusedPlace: Setting[]; untrusted?: Status["untrusted"] }
 export interface Item extends Row { entry: Entry }
 export type Unseen = Omit<Item,"seen">;
 export interface Snapshot extends Omit<Status,"changes"> {
@@ -34,7 +37,7 @@ const rowId = (layer: Layer, path: string) => digest(layer,path);
 export const trusted = (repo: Repository): repo is Trusted<Repository> => !repo.untrusted;
 export function allow(repo: Repository, id: string) {
     if (repo.untrusted?.id !== id) throw new ServerError("changed","저장소 설정이 바뀌었습니다. 명령을 다시 확인하세요.");
-    trust(repo.commonDir,[...repo.refused,...repo.refusedHooks]);
+    trust(repo.commonDir,[...repo.refusedPlace,...repo.refused,...repo.refusedHooks]);
 }
 
 /** Tools such as husky put the same few lines behind every name. */
@@ -68,9 +71,9 @@ export async function openRepository(folder: string): Promise<Repository> {
     const [gitDir,real,submodules] = await Promise.all([realPathAsync(directory),realPathAsync(commonDir),submoduleNames(cwd)]), common = digest(real);
     if (!isOwnDirectory(gitDir,real)) throw new ServerError("not-readable","이 저장소의 .git 폴더가 다른 저장소를 가리킵니다. 그 안의 commondir 파일을 지운 뒤 다시 여세요: " + join(gitDir,"commondir"));
     const refused = notAllowed(real,[...commandsIn(settings),...await submoduleCommands(cwd,gitDir)]);
-    const hooks = hooksOf(settings,cwd,real), refusedHooks = notAllowed(real,commandsOf(hooks)), asks = [...refused,...refusedHooks];
-    return {cwd,gitDir,commonDir:real,name:basename(cwd),common,settings,hooks,submodules,refused,refusedHooks,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
-        ...(asks.length ? {untrusted:{id:commandsId(asks),commands:[...refused.map(([key,value]) => key + " = " + value),...shownHooks(refusedHooks)]}} : {})};
+    const hooks = hooksOf(settings,cwd,real), refusedHooks = notAllowed(real,commandsOf(hooks)), refusedPlace = unaskedPlace(cwd,gitDir,real), asks = [...refusedPlace,...refused,...refusedHooks];
+    return {cwd,gitDir,commonDir:real,name:basename(cwd),common,settings,hooks,submodules,refused,refusedHooks,refusedPlace,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
+        ...(asks.length ? {untrusted:{id:commandsId(asks),commands:[...refusedPlace.map(([,shown]) => "다른 곳의 저장소 " + shown),...refused.map(([key,value]) => key + " = " + value),...shownHooks(refusedHooks)]}} : {})};
 }
 
 const indexes = new Map<string,{state: string; hash: string}>();

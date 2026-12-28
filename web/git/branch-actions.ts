@@ -35,7 +35,7 @@ export class BranchActions {
     }
     tag(from: string) {
         let wanted = "";
-        return this.git.ask({title:"새 태그",action:"만들기",request:() => wanted.trim() ? {kind:"tag-create",name:wanted.trim(),from} : undefined,
+        return this.git.ask({title:"새 태그",about:from,action:"만들기",request:() => wanted.trim() ? {kind:"tag-create",name:wanted.trim(),from} : undefined,
             fields:refresh => [field("이름",input({code:true,max:250,oninput(text) {
                 wanted = text;
                 refresh();
@@ -46,6 +46,7 @@ export class BranchActions {
         let wanted = name, go = change;
         return this.git.ask({
             title:"새 브랜치",
+            about:from,
             action:"만들기",
             request:() => wanted.trim() ? {kind:"branch-create",name:wanted.trim(),from,...(follow ? {follow} : {}),...(go ? {switch:true} : {})} : undefined,
             fields:refresh => [
@@ -65,6 +66,7 @@ export class BranchActions {
         let wanted = branch.name;
         return this.git.ask({
             title:"브랜치 이름 변경",
+            about:branch.ref,
             action:"변경",
             request:() => wanted.trim() && wanted.trim() !== branch.name ? {kind:"branch-rename",branch:branch.ref,name:wanted.trim()} : undefined,
             fields:refresh => [field("새 이름",input({value:branch.name,code:true,max:250,oninput(text) {
@@ -111,6 +113,7 @@ export class BranchActions {
         let wanted = branch;
         return this.git.ask({
             title:"새 작업 사본",
+            about:from,
             action:"만들기",
             request:() => ({kind:"worktree-add",from,...(wanted.trim() ? {branch:wanted.trim()} : {detach:true})}),
             fields:refresh => [field("브랜치",input({value:branch,code:true,max:250,oninput(text) {

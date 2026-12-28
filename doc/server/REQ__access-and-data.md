@@ -69,6 +69,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `automation/sessions.json` | Sessions that were open, to notice their end | No |
 | `automation/webhook-origins.json` | Address of the server that each sender was told | No |
 | `automation/webhooks.json` | Secret of each webhook | Secret. [A signature cannot be checked without it](../automation/GUIDE__automation-engine.md) |
+| `containers/folders.json` | Folders of this computer that a container could write in at any time, so that a plugin in one of them is confirmed before it runs | Paths on this computer |
 | `dashboard/documents.json` | Screens and layouts | No. [Settings of widgets are no secrets](../dashboard/GUIDE__screens-and-inbox.md) |
 | `environment/folder-requests.json` | Folders that a session asked for and the user has not decided about: path, reason, whether to read only | The reason, which the session wrote |
 | `environment/operations.json` | Preparing, stopping and replacing containers: state, time, code of a failure | No |
