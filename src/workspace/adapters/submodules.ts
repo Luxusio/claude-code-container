@@ -2,6 +2,7 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { isElsewhere } from "../../real-path.js";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
 import {
     assertDirectoryIdentity, captureDirectoryIdentity, pathExistsStrict, relativePathEscapesRoot, sameDirectExistingObject,
@@ -269,7 +270,7 @@ function captureOwnedTrackedSubmoduleStorage(
         const gitFile = join(candidatePath, ".git");
         const content = readFileSync(gitFile, "utf-8").trim();
         const match = content.match(/^gitdir:\s*(.+)$/);
-        if (!match) return null;
+        if (!match || isElsewhere(match[1].trim(), candidatePath)) return null;
         actualGitDirectory = resolve(dirname(gitFile), match[1].trim());
     }
     try {

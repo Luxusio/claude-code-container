@@ -7,6 +7,7 @@ import type {
     HostConfigurationFacts,
     TextFact,
 } from "../ports/container-run-contract.js";
+import { ISOLATED_NETWORK } from "./isolated-network.js";
 import type { InspectedContainerMount } from "./container-mount-observations.js";
 
 const PROJECT_MOUNT_IDENTITY_LABEL = "ccc.project.mount-identity";
@@ -95,7 +96,6 @@ export function createNativeContainerRunContractPorts(
                     labStatus: env.get("CCC_LAB_RUNNER_STATUS"),
                     labStateDirectory: env.get("CCC_LAB_STATE_DIR"),
                     labNetworkMode: env.get("CCC_LAB_NET_MODE"),
-                    unsupportedReason: env.get("CCC_LAB_RUNNER_UNSUPPORTED_REASON"),
                 };
             },
             hostConfiguration: (): HostConfigurationFacts | null => {
@@ -111,6 +111,7 @@ export function createNativeContainerRunContractPorts(
                 }
                 return {
                     privileged: config.Privileged,
+                    ownNetwork: config.NetworkMode === ISOLATED_NETWORK,
                     initEnabled: () => (observed.HostConfig as { Init?: unknown } | undefined)?.Init === true,
                     deviceRequestsPresent: () => Array.isArray(normalized.DeviceRequests) && normalized.DeviceRequests.length > 0,
                     kvmReferencePresent: () => JSON.stringify(normalized.Devices ?? []).includes("/dev/kvm"),

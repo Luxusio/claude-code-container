@@ -8,7 +8,7 @@ import type { Outcome, Worktree } from "../domain/model.js";
 import { awaited, dropBranch, realBranch, usedBy } from "./branches.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
-import { correctMarker, readLink } from "./files.js";
+import { correctMarker, readLink, slashes } from "./files.js";
 import { handOver } from "../../repository/adapters/git.js";
 import { surviving } from "./lock.js";
 import { blocked, branchName, late, must, names, plan, refusal, refused, sessionIds, withNote, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
@@ -17,7 +17,7 @@ import type { Settings } from "./settings.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
 import { maybe, read, text, write, writeWithout, type Trusted, type Written } from "./run.js";
 
-export type Found = Pick<Worktree,"id" | "path" | "name" | "main" | "here" | "head" | "branch" | "locked" | "missing" | "away" | "container" | "holds">;
+export type Found = Pick<Worktree,"id" | "path" | "name" | "main" | "here" | "head" | "branch" | "locked" | "missing" | "away" | "elsewhere" | "container" | "holds">;
 const content = (file: string) => readFile(file,"utf8").then(value => value.trim(),() => "");
 /** During a rebase or bisect HEAD has no branch, but Git will still go back to one or move it. Of a branch with another
  *  name, `git worktree list` only gives the real one. */
@@ -46,10 +46,10 @@ async function mainFolder(repo: Repository, path: string) {
 export async function worktrees(repo: Repository): Promise<Found[]> {
     const [list,known,main] = await Promise.all([worktreeList(args => text(repo,args)),registrations(repo),holds(repo.commonDir)]);
     return Promise.all(list.map(async (w,i) => {
-        const folder = i === 0 ? await mainFolder(repo,w.path) : w.path, away = drives.isAway(folder), missing = !away && !existsSync(folder);
+        const folder = i === 0 ? await mainFolder(repo,w.path) : w.path, away = w.away ?? drives.isAway(folder), missing = !away && !existsSync(folder);
         const path = missing || away ? folder : await realPathAsync(folder), held = i === 0 ? main : known.get(w.path)?.holds ?? [];
         return {id:digest(w.path),path,name:basename(path),main:i === 0,here:path === repo.cwd,head:w.head,...(w.branch ? {branch:w.branch} : {}),
-            ...(w.locked === undefined ? {} : {locked:w.locked}),missing,...(away ? {away} : {}),...(held.length ? {holds:held} : {}),container:known.get(w.path)?.container || (missing && w.path.startsWith("/project/"))};
+            ...(w.locked === undefined ? {} : {locked:w.locked}),missing,...(away ? {away} : {}),...(w.away ? {elsewhere:true as const} : {}),...(held.length ? {holds:held} : {}),container:known.get(w.path)?.container || (missing && w.path.startsWith("/project/"))};
     }));
 }
 
@@ -145,7 +145,8 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
     },!from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : user ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + user.path)
         : name && !existing && awaited(list,ref) ? awaited(list,ref)! : !name && !request.detach ? blocked("invalid","브랜치 이름을 입력하세요.") : {});
 }
-const noAnswer = blocked("folder-away","이 사본이 있는 드라이브가 응답하지 않습니다. 드라이브나 네트워크 연결을 확인한 뒤 다시 시도하세요.");
+const noAnswer = ({elsewhere}: Found) => blocked("folder-away",elsewhere ? "다른 컴퓨터에 있는 사본이라 여기서는 열거나 바꾸지 않습니다. 그 폴더를 프로젝트에 추가한 뒤 그곳에서 작업하세요."
+    : "이 사본이 있는 드라이브가 응답하지 않습니다. 드라이브나 네트워크 연결을 확인한 뒤 다시 시도하세요.");
 /** Git writes zeros for a branch without a commit. */
 const headOf = ({head}: Pick<Found,"head">) => /^0*$/.test(head) ? undefined : head;
 export async function changeWorktree({repo,around}: Context, request: Of<"worktree-remove" | "worktree-lock" | "worktree-connect">): Promise<Plan> {
@@ -156,16 +157,16 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         const {checkout,note} = around.connect(path);
         if (!checkout) throw new ServerError("not-connected",note ?? "폴더를 연결하지 못했습니다.");
         return {state:"done",checkout};
-    },found.away ? noAnswer : found.missing ? blocked("folder-missing","이 컴퓨터에 폴더가 없습니다.") : {});
+    },found.away ? noAnswer(found) : found.missing ? blocked("folder-missing","이 컴퓨터에 폴더가 없습니다.") : {});
     if (request.kind === "worktree-lock") return plan({...ids,locked:found.locked ?? "open"},{path},async () => {
-        await must(repo,request.locked ? ["worktree","lock","--reason","CCC","--",path] : ["worktree","unlock","--",path],"worktree-failed","잠금을 바꾸지 못했습니다.");
+        await must(repo,request.locked ? ["worktree","lock","--reason","CCC","--",slashes(path)] : ["worktree","unlock","--",slashes(path)],"worktree-failed","잠금을 바꾸지 못했습니다.");
         return {state:"done"};
-    },found.main ? blocked("invalid","원본 작업 폴더는 잠글 수 없습니다.") : {});
+    },found.main ? blocked("invalid","원본 작업 폴더는 잠글 수 없습니다.") : found.elsewhere ? noAnswer(found) : {});
 
     Object.assign(ids,{head:found.head,branch:found.branch ?? ""});
     const reason = found.main ? blocked("main","저장소 원본입니다. 제거할 수 없습니다.") : found.here ? blocked("here","지금 보고 있는 사본입니다. 다른 사본을 연 뒤 제거하세요.")
         : found.locked !== undefined ? blocked("locked","잠긴 사본입니다. 먼저 잠금을 푸세요.")
-        : found.away ? noAnswer : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
+        : found.away ? noAnswer(found) : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
     const needed = reason ? undefined : await around.needed(path);
     const facts = {path,branch:found.branch?.replace("refs/heads/",""),head:found.head};
     // The plan took a moment. Sessions, folders and files that came meanwhile count too.

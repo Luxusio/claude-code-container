@@ -11,7 +11,7 @@ import { nativeGit } from "../repository/adapters/git.js";
 import { readLink } from "../git/adapters/files.js";
 import { workInWorkspace } from "../workspace/composition/shared-rules.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
-import { open, remove } from "./helpers/workspace-commands.js";
+import { open, remove, words } from "./helpers/workspace-commands.js";
 
 // Whatever somebody did in a workspace or its source, there is a way on that CCC names, and it works.
 useRepositoryHome();
@@ -19,7 +19,7 @@ const several = (name: string) => { for (const part of ["front","back"]) reposit
 const refusal = (work: Promise<unknown>) => work.then(() => { throw new Error("It was not refused."); },(error: Error) => error.message);
 const registered = (folder: string) => git(folder,"worktree","list","--porcelain").match(/^worktree /gm)?.length;
 /** Runs a command that a message names, as the user would paste it. */
-const paste = (command: string) => { git(at(),...command.replace(/^git /,"").match(/"[^"]*"|'[^']*'|\S+/g)!.map(word => word.replace(/^(["'])(.*)\1$/,"$2"))); };
+const paste = (command: string) => { git(at(),...words(command).slice(1)); };
 
 it.each([false,true])("makes and deletes a workspace with links beside the repositories, force %j", async force => {
     const folder = several("work"), workspace = getWorkspacePath(folder,"feature");
@@ -281,6 +281,8 @@ describe("other working trees of the same repositories", () => {
     function fromContainer(source: string, tree: string, below: string) {
         const directory = join(source,".git/worktrees/tree");
         writeFileSync(join(directory,"gitdir"),`/project/work--feature-0123/${below}/.git\n`);
+        // Git hides this file on Windows, and there a hidden one cannot be written over.
+        rmSync(join(tree,".git"));
         writeFileSync(join(tree,".git"),"gitdir: /project/work-4567/.git/worktrees/tree\n");
         return directory;
     }

@@ -188,6 +188,13 @@ describe("opening again what ended with the computer",() => {
         await restoreSessions({projects:() => [project],sessions:{list:async () => { throw new Error("x"); }} as never,restored:restoredSessions(),enabled:() => true,closing:() => false,report,finished,booted:async () => 7});
         expect([finished.mock.calls,report.mock.calls.length]).toEqual([[[{booted:7,unread:new Set([project]),first:true}]],1]);
     });
+    it("tells which lost sessions go on, so that nobody has to look after them",async () => {
+        const all = [lost(),lost()], goesOn = vi.fn();
+        await restoring([],() => ({})).run();
+        const {sessions,report} = restoring(all,({requestId}) => { if (requestId === all[0].id) throw new Error("x"); return {id:randomUUID()}; });
+        await restoreSessions({projects:() => [project],sessions:sessions as never,restored:restoredSessions(),client,enabled:() => true,closing:() => false,report,goesOn,booted:async () => 0});
+        expect(goesOn.mock.calls).toEqual([[all[1].id]]);
+    });
     it("tries each only once",async () => {
         const all = [lost()];
         await restoring([],() => ({})).run();

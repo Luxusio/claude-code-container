@@ -7,6 +7,8 @@ export interface WorkspaceOpenPorts {
     path(cwd: string, branch: string): string;
     projectId(path: string): string;
     family<T>(projectId: string, attempt: () => Promise<T>): Promise<T>;
+    /** The workspace of this branch as the user has to type it in a command. */
+    mark(branch: string): string;
     validateBranch(branch: string): undefined;
     /** Finishes or undoes what a killed command left. */
     settle(path: string, cwd: string): Promise<void>;

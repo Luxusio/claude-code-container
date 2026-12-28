@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
-import { internal, readClaim } from "../../environment/adapters/container.js";
+import { readClaim } from "../../environment/adapters/container.js";
+import { internal } from "../../session/domain/session-claims.js";
 import { locksDir } from "../../home-layout.js";
 import { sessionLockLiveness } from "../../session-lock-liveness.js";
 import { createSessionLockLiveness } from "../../session/application/session-lock-liveness.js";

@@ -491,7 +491,7 @@ it("looks after a server start at the work that the last one wanted to look at l
 },10_000);
 
 it("shows the user what a thread was asked, without what CCC adds for the agent", async () => {
-    const {howToReport,orderIn} = await import("../talk/domain/orders.js"), {withFiles} = await import("../talk/domain/files.js"), {wordsOf} = await import("../thread/domain/index.js");
+    const {howToReport,orderIn} = await import("../board/domain/index.js"), {withFiles} = await import("../talk/domain/files.js"), {wordsOf} = await import("../thread/domain/index.js");
     expect(orderIn("고쳐 줘" + howToReport.main)).toEqual({text:"고쳐 줘",from:"main"}); expect(orderIn("고쳐 줘")).toEqual({text:"고쳐 줘"});
     expect(wordsOf([said("user",withFiles("고쳐 줘" + howToReport.main,[]))]).said).toBe("고쳐 줘");
 });

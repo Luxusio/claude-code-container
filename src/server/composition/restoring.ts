@@ -16,6 +16,8 @@ interface Ports {
     enabled(): boolean;
     /** From now on a lost session is a fault, except in the projects that could not be read: the next server tries those again. */
     finished?(found: Found): void;
+    /** Hears of each lost session that another one goes on with, so nobody has to look after it. */
+    goesOn?(session: string): void;
     /** Whether this server ends. */
     closing(): boolean;
     report(error: unknown): void;
@@ -71,7 +73,7 @@ export function lossesWhileRunning({sessions,restored,report,now = Date.now}: Pi
 
 /** Opens again what ran when the computer, or the process that holds the terminals, stopped: a CLI with its conversation, a shell in its
  *  folder. Called once when a server starts, so a process that dies later repeats nothing. */
-export async function restoreSessions({projects,sessions,restored,names,enabled,closing,report,finished,now = Date.now,booted = bootedAt}: Ports) {
+export async function restoreSessions({projects,sessions,restored,names,enabled,closing,report,finished,goesOn,now = Date.now,booted = bootedAt}: Ports) {
     const started = await booted(), unread = new Set<string>(), over = (first = false) => finished?.({booted:started,unread,first});
     async function lostOf(project: string) {
         const own = (await sessions.list(project)).sessions, listed = new Set(own.map(s => s.id)), known = restored.settled(started);
@@ -111,6 +113,7 @@ export async function restoreSessions({projects,sessions,restored,names,enabled,
                 if (refs.runtime === "shell") names?.expect(project,opened.id,s.id,true);
                 if ("pinned" in s && s.pinned) names?.pin(project,opened.id,true);
                 await sessions.remove({project,id:s.id});
+                goesOn?.(s.id);
             } catch (error) {
                 // This server ends, which can fail any step. The start has the ID of the session, so the next server finds it if it took place after all.
                 if (closing() || error instanceof TerminalError && error.code === "closing") return restored.untried(s.id);

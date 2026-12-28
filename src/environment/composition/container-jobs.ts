@@ -17,7 +17,8 @@ import { getProjectId } from "../../utils.js";
 import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
 import { createNativeWorkspaceCliContainerRuntime } from "../../workspace/adapters/workspace-cli-container-runtime.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
-import { claimKey, containerPrefix, containerRunning, internal, keeper, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
+import { claimKey, containerPrefix, containerRunning, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
+import { internal, keeper } from "../../session/domain/session-claims.js";
 import { untilEnded } from "../application/keeper.js";
 import type { Job, Phase } from "../domain/environment.js";
 

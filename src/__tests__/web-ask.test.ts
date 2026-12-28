@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Ask } from "../agent/application/asks.js";
-import { inPage, standInPage } from "./helpers/page-elements.js";
+import { inPage, standInPage, type StandInElement } from "./helpers/page-elements.js";
 
 beforeEach(() => { standInPage(); });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -17,4 +17,19 @@ it("shows the full name of a tool of another program on the card", async () => {
     const {askCard} = await import("../../web/talk/ask.js"), text = (tool: string) => inPage(askCard({id:"a",tool,about:{x:"1"}},{terminal() {},decide:() => Promise.resolve(true)})).textContent;
     expect(text("mcp__notes__folder_request")).toContain("mcp__notes__folder_request"); expect(text("mcp__notes__folder_request")).not.toContain("폴더 요청");
     expect(text("mcp__ccc_agent__thread_start")).toContain("스레드에 맡기기 · mcp__ccc_agent__thread_start");
+});
+
+it("says that an answer in own words is too long instead of cutting it", async () => {
+    const {askCard} = await import("../../web/talk/ask.js"), decide = vi.fn(async () => true), question = "어디?";
+    const card = inPage(askCard({id:"long",tool:"AskUserQuestion",about:{},choices:[{question,options:[{label:"여기"}]}]},{terminal() {},decide}));
+    const field = card.querySelector("input")! as StandInElement & {value: string; maxLength?: number; oninput(event: object): void}, send = card.all.find(e => e.tag === "button" && e.textContent === "답하기")!;
+    // As a browser does it with pasted text.
+    const paste = (text: string) => { field.value = field.maxLength ? text.slice(0,field.maxLength) : text; field.oninput({target:field}); };
+    paste("가".repeat(8003));
+    send.press();
+    expect(decide).not.toHaveBeenCalled();
+    expect(send.attributes.get("aria-description")).toContain("3자를 줄이거나 나누어 보내세요.");
+    paste("가".repeat(8000));
+    send.press();
+    expect(decide).toHaveBeenCalledWith(true,{[question]:"가".repeat(8000)});
 });

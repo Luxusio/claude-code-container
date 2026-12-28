@@ -1,4 +1,4 @@
-import { isSafe, keep as keepWritten, leave, onLeft, take } from "./written";
+import { claim, isSafe, keep as keepWritten, leave, onLeft, rename, take } from "./written";
 
 /** What the user wrote and has not sent, by the id of the thing it is for. It is never kept anywhere else in the page: a panel that turns to another
  *  thing shows the draft of that one, and what comes late changes the draft it was started for, not the one on screen. */
@@ -7,6 +7,8 @@ export interface Drafts<T> {
     of(id: string): T;
     /** The same, without making one. */
     known(id: string): T | undefined;
+    /** The same with what a closed window left for it, for who can wait. `known` has that only later, and then `moved` tells. */
+    fetched(id: string): Promise<T | undefined>;
     set(id: string, draft: T): void;
     /** The user has sent it or thrown it away. */
     forget(id: string): void;
@@ -28,7 +30,7 @@ interface Kind<T> {
     written(draft: T): boolean;
     /** Both things had one, and they are one thing now. */
     join(earlier: T, later: T): T;
-    /** After the draft of a thing got another id. */
+    /** After the draft of a thing got another id, or words of an earlier page came in for it. The two ids are the same then. */
     moved?(from: string, to: string): void;
     /** With this, drafts outlive the page. */
     kept?: {
@@ -44,20 +46,45 @@ interface Kind<T> {
 const everywhere = new Set<Pick<Drafts<unknown>,"move">>();
 
 export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Drafts<T> {
-    const all = new Map<string,T>(), nameOf = (id: string) => kept!.name + " " + id;
+    /** `asked`: the things somebody has looked at. `came`: those that got words of an earlier page since the last look.
+     *  `own`: what these drafts have kept. Another part of the page may have written something for the same thing. */
+    const all = new Map<string,T>(), own = new Set<string>(), asked = new Set<string>(), came = new Set<string>(), nameOf = (id: string) => kept!.name + " " + id;
+    function keepOne(id: string, value: unknown) {
+        if (value === undefined && !own.has(id)) return;
+        if (value === undefined) own.delete(id); else own.add(id);
+        keepWritten(nameOf(id),value);
+    }
     /** With what an earlier page left for it. */
     function found(id: string): T | undefined {
         let draft = all.get(id);
-        if (kept) for (const value of take(nameOf(id)).reverse()) {
-            const earlier = kept.in(value);
+        asked.add(id);
+        const left = kept ? take(nameOf(id)).reverse() : [];
+        for (const value of left) {
+            const earlier = kept!.in(value);
             if (earlier !== undefined) draft = draft === undefined ? earlier : join(earlier,draft);
         }
         if (draft !== undefined) all.set(id,draft);
+        // From now on it is in the record only if it is kept here.
+        if (left.length) {
+            own.add(id);
+            keepOne(id,draft === undefined ? undefined : kept!.out(draft));
+            came.add(id);
+        }
         return draft;
     }
-    function save() { if (kept) for (const [id,draft] of all) keepWritten(nameOf(id),kept.out(draft)); }
-    function drop(id: string) { all.delete(id); if (kept) { take(nameOf(id)); keepWritten(nameOf(id),undefined); } }
-    const off = kept && onLeft(() => { for (const id of [...all.keys()]) { const before = all.get(id); if (found(id) !== before) moved?.(id,id); } save(); });
+    function save() { if (kept) for (const [id,draft] of all) keepOne(id,kept.out(draft)); }
+    function drop(id: string) {
+        all.delete(id);
+        if (kept && take(nameOf(id)).length) own.add(id);
+        keepOne(id,undefined);
+    }
+    const off = kept && onLeft(() => {
+        for (const id of [...asked]) {
+            came.delete(id);
+            found(id);
+            if (came.delete(id)) moved?.(id,id);
+        }
+    });
     const drafts: Drafts<T> = {
         of(id) {
             const draft = found(id) ?? fresh();
@@ -65,13 +92,17 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
             return draft;
         },
         known:found,
+        async fetched(id) { if (kept) await claim(nameOf(id)); return found(id); },
         set(id,draft) { all.set(id,draft); save(); },
         forget:drop,
         keep(which) { for (const [id,draft] of all) if (!which(id,draft)) drop(id); },
         move(from,to) {
             if (from === to) return;
-            const mine = found(from), there = found(to);
-            if (mine === undefined) return;
+            const known = all.has(from), mine = known ? found(from) : undefined;
+            // Whoever shows the thing first takes what an earlier page left for it.
+            const isLeft = !!kept && !known && rename(nameOf(from),nameOf(to)), shown = all.has(to);
+            const there = known || shown ? found(to) : undefined;
+            if (mine === undefined) { if (isLeft && shown) moved?.(from,to); return; }
             drop(from);
             all.set(to,there === undefined ? mine : join(mine,there));
             save();
@@ -83,16 +114,17 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         end() {
             everywhere.delete(drafts);
             off?.();
-            if (kept) for (const id of all.keys()) leave(nameOf(id));
+            if (kept) for (const id of own) leave(nameOf(id));
         },
     };
     everywhere.add(drafts);
     return drafts;
 }
-/** Plain text, for a panel with one field per thing. */
+/** Plain text, for a panel with one field per thing. `name`: of all kinds, only this one has it. */
 export const joinTexts = (...texts: string[]) => texts.filter(text => text.trim()).join("\n\n");
-export const createTexts = (moved?: Kind<string>["moved"]) =>
-    createDrafts<string>({fresh:() => "",written:text => !!text.trim(),join:joinTexts,moved});
+export const createTexts = (name: string, moved?: Kind<string>["moved"], isWorth = (text: string) => !!text.trim()) =>
+    createDrafts<string>({fresh:() => "",written:text => !!text.trim(),join:joinTexts,moved,
+        kept:{name,out:text => isWorth(text) ? text : undefined,in:value => typeof value === "string" ? value : undefined}});
 
 /** Another session goes on with what this one was about, so everything that was written for it is for that one now. */
 export function continued(from: string, to: string) { for (const drafts of everywhere) drafts.move(from,to); }

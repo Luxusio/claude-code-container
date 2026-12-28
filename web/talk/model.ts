@@ -8,7 +8,7 @@ import { finder, saidIn, type TalkEntry } from "../../src/talk/domain/entry.js";
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
-export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: Ask[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
+export interface Answer { state: string; entries?: TalkEntry[]; more?: boolean; missed?: number; asks?: (Ask & {/** CCC itself asks. */ own?: true})[]; shown?: ShownNow[]; listens: boolean; busy: boolean; said: Said[]; entered: string[] }
 type Step = TalkEntry & {kind: "step"};
 /** What the user sees as one thing. Steps in a row are one line, because what counts is the answer behind them. */
 export type Part = Exclude<TalkEntry,Step> | {kind: "note"; what: "woken"; id: string; at: number} | {kind: "steps"; id: string; at: number; steps: Step[]};
@@ -44,6 +44,7 @@ export function summary(steps: readonly Step[]) {
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
+    /** The one that the user had chosen for it, where a new session gets it. */ tool?: string;
     /** The server has taken it. */ arrived?: true;
     /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }
 /** Whether nothing since `at` is missing: the part of the conversation that is known begins before it. */

@@ -19,6 +19,8 @@ interface Ports {
     elsewhere?: ElsewherePort;
     owner: OwnerClient;
     agentsOf(project: string): Coordinator["registry"] | undefined;
+    /** What CCC itself asks the user for its sessions. */
+    asksOf?(project: string): Pick<Coordinator["asks"],"since"> | undefined;
     conversations: Pick<Conversations,"of">;
     names?: SessionNames;
     closed?: Pick<ClosedSessions,"of">;
@@ -31,7 +33,7 @@ const hasEnded = ({state}: Terminal) => state === "exited" || state === "lost";
 const showsAgent = ({refs,mode}: Terminal) => isProvider(refs.runtime) && mode === "pty";
 
 /** One list of the terminals that CCC opened and of the agents that run elsewhere. */
-export function sessionList({projects,owner,agentsOf,conversations,names,closed,restored,lost,report,elsewhere:commandsIn}: Ports) {
+export function sessionList({projects,owner,agentsOf,asksOf,conversations,names,closed,restored,lost,report,elsewhere:commandsIn}: Ports) {
     /** What cannot be read must not hide the sessions. */
     function known<T>(read: () => Map<string,T> | undefined): Map<string,T> {
         try { return read() ?? new Map<string,T>(); }
@@ -104,7 +106,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
 
         /** The owner's title ends with tool and number, which is all it says unless the session was started with a name. */
         function wording(id: string, title: string, live: boolean) {
-            const activity = live ? about.get(id)?.activity : undefined;
+            const asked = live ? asksOf?.(project)?.since(id) : undefined, activity = asked !== undefined ? {state:"waiting" as const,since:asked} : live ? about.get(id)?.activity : undefined;
             return {title:given.get(id) ?? title,label:title.split(" · ").at(-1)!,...(activity ? {activity} : {})};
         }
         /** Who asked, what it is a copy of, and the helpers inside its CLI. */

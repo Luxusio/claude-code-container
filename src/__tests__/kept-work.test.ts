@@ -186,6 +186,16 @@ inContainer("leaves no folder behind that Docker created again for a project tha
     expect(readFileSync(inside(".claude/notes.md"),"utf8")).toBe("only copy");
 });
 
+it.runIf(process.platform === "linux")("rescues the work of a container whose SSH agent is gone since the last login", () => {
+    stoppedSession();
+    const agent = join(home,"ssh-1/agent.1");
+    mounts.push({Type:"bind",Source:agent,Destination:"/tmp/ssh-agent.sock"});
+    const starting = ((args: string[],options: object) => args[0] === "start" && !existsSync(agent) ? {status:1,stdout:""} : docker(args,options)) as unknown as BoundNativeSpawnSync;
+    rescueWork(starting,"0123456789abcdef","docker",true);
+    expect(readFileSync(inside(".claude/notes.md"),"utf8")).toBe("only copy");
+    expect(existsSync(join(home,"ssh-1"))).toBe(false);
+});
+
 it("names the project folder and the profile of the container that stays, not those of the caller", () => {
     stoppedSession();
     broken = "start";

@@ -4,7 +4,7 @@ import { maxRunning, nobody, recovered, TerminalError, type SessionRecord, type 
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 
 /** Without the archived ones, which stay until the user removes them. */
-const maxRetained = 16;
+const maxRetained = 2 * maxRunning;
 const maxTotal = 64;
 /** Of all projects, also archived. The file that lists them holds 4096. */
 const maxRecords = 2000;
@@ -307,10 +307,10 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             s.record.rows = size.rows;
             host.changed();
         },
-        /** Ends the process and keeps the session. Never touches files or children. */
+        /** Ends the process and keeps the session. Never touches files or children. `nobody` ends only what no window has typed into. */
         async stop(project: string, id: string, client: string, lease?: number) {
             const s = get(project,id);
-            writable(s,client,lease);
+            writable(s,client === nobody ? "" : client,lease);
             if (s.shell || s.ending || s.record.state === "unknown") await end(s);
         },
         /** Removes an ended session with its output, or the record of one that CCC can neither reach nor end. Ends nothing. */

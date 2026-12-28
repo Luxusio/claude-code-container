@@ -64,6 +64,9 @@ export function readLink(path: string): GitLink {
     } catch { return {kind:"broken",reason:"path-mismatch"}; }
 }
 
+/** The answer in place of Git's own. */
+export const awayText = (away: string) => "fatal: The Git files of this folder lead to another computer. Correct or remove this entry, then try again: " + clear(away);
+
 /** Text out of a repository for the user to read. A hidden sign must not push a part out of sight or change the order. */
 export const clear = (value: string) => value.replace(/[\p{Cc}\p{Cf}]/gu,sign => sign === "\n" || sign === "\t" ? sign : "\\u" + sign.codePointAt(0)!.toString(16).padStart(4,"0"));
 /** Whether `path` is this folder or lies in it. */

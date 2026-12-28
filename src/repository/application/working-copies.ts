@@ -95,7 +95,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         const work: WorkFacts = held?.facts ?? {locked:false,changes:0,unpushed:0,submoduleWork:registered?.work ?? [],
             users:registered?.users ?? [],unreadable:registered?.unreadable ?? [],nested:[]};
         const common = links?.common ?? gone;
-        const worktrees = common === undefined ? [] : (await git.worktrees(common)).map(w => w.path);
+        const worktrees = common === undefined ? [] : (await git.worktrees(common)).filter(w => !w.away).map(w => w.path);
         // A connected folder can be here although its project still has the place where it was before.
         const known = [path,...worktrees];
         const all = connections(known), own = knownAs(path,all);

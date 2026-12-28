@@ -60,14 +60,15 @@ export interface Git {
     refresh(common: string, url: string): Promise<{defaultBranch?: string}>;
     /** Whether the default branch at this address has the same history as what is here. Changes no branch and no setting. */
     serves(common: string, url: string): Promise<boolean>;
-    /** Where Git itself fetches and pushes from now on. */
-    setOrigin(common: string, url: string): Promise<void>;
+    /** Where Git itself fetches and pushes from now on. An address of its own for Push stays, unless it is a `former` one. */
+    setOrigin(common: string, url: string, former: (url: string) => boolean): Promise<void>;
     /** Every ref or commit that a name can stand for. */
     candidates(common: string, name: string): Promise<Base[]>;
     /** Local branches with this name, or that follow origin/<name>. `path` is the folder that uses the branch. */
     followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
     ancestor(common: string, older: string, newer: string): Promise<boolean>;
-    worktrees(common: string): Promise<{path: string; branch?: string}[]>;
+    /** `away`: on another computer, so nothing may open it unasked. */
+    worktrees(common: string): Promise<{path: string; branch?: string; away?: true}[]>;
     /** The commit of a local branch. Undefined only if there is none: a damaged one is refused. */
     branch(common: string, name: string): Promise<string | undefined>;
     /** Whether another branch, a remote branch or a tag holds this commit of the branch too. Refused if any of them cannot be read. */
@@ -85,7 +86,7 @@ export interface Git {
 export interface Places {
     exists(path: string): boolean;
     /** Whether its drive does not answer. Then `exists` says nothing. */
-    isAway(path: string, identity?: FolderIdentity): boolean;
+    isAway(path: string): boolean;
     canonical(path: string): string;
     identity(path: string): FolderIdentity | undefined;
     /** Whether `path` lies below `folder`. Not true for the folder itself. */
