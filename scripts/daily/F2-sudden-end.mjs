@@ -22,7 +22,7 @@ await task("F2","갑자기 꺼진 컴퓨터",async t => {
         await start("claude","가격 고치기");
         await start("codex","사진 정리");
         await start("shell");
-        await t.sees(page,"$"); await page.locator('[data-panel="session"] .term-screen:not([hidden])').click(); await page.keyboard.type("cd ..; echo here"); await page.keyboard.press("Enter"); await t.sees(page,"here");
+        await t.sees(page,t.windows ? "shop>" : "$"); await page.locator('[data-panel="session"] .term-screen:not([hidden])').click(); await page.keyboard.type(t.windows ? "cd .. & echo here" : "cd ..; echo here"); await page.keyboard.press("Enter"); await t.sees(page,"here");
         writeFileSync(join(project,"메뉴.md"),"커피 3500\n"); t.git(project,"add","-A");
         const {side} = parts(), row = name => side.locator(".thread-list").getByText(name,{exact:true}), back = side.getByRole("button",{name:"스레드 목록"});
         await list();
