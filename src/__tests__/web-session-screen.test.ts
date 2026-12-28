@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { relations, treeRows, type TreeSession } from "../../web/app/tree.js";
 import { found, nameOf, sessionState } from "../../web/app/labels.js";
 import { createStore, parse } from "../../web/app/store.js";
+import { terminalsOf } from "../../web/threads/model.js";
 import { openingQuestion } from "../../web/terminal/opening.js";
 import { EditorState } from "@codemirror/state";
 import { decode, differences, encode } from "../../web/files/text.js";
@@ -411,4 +412,11 @@ it("explains what Codex asks before its conversation, however narrow the termina
     const trust = "  Trust this\n  folder? Codex can read, edit, and run files here\n› 1. Trust and\n     continue\n  2. Back to Agent Command Center", hooks = "  Hooks need review\n  1 hook is new or changed.\n› 1. Review hooks\n  3. Continue without trusting (hooks won't run)";
     expect([trust,hooks,"Ask Codex to do anything","Trust this folder?"].map(screen => openingQuestion("codex",screen)?.name)).toEqual(["trust","hooks",undefined,undefined]);
     expect(openingQuestion("claude",trust)).toBeUndefined();
+});
+
+it("leads to a shell whose session is over or is the main conversation, and to others through their thread", () => {
+    const shell = {...user,refs:{runtime:"shell"}};
+    const list = [s("talk",undefined,user),s("in talk","talk",shell),s("gone",undefined,{...user,state:"exited",completed:true}),s("left over","gone",shell),s("main",undefined,user),s("beside main","main",shell),s("own",undefined,shell)]
+        .map(one => ({...one,refs:{runtime:one.refs?.runtime ?? "claude"}}));
+    expect(terminalsOf(list,[{tool:"claude",session:"talk"}]).map(one => one.id)).toEqual(["own","left over","beside main"]);
 });
