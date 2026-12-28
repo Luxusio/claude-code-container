@@ -210,7 +210,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             const result = runtimeSpawnSync(["exec", "-w", workdir, target, "sh", "-c",
                 "mise trust -a >/dev/null 2>&1 || true; mise install -y"], { stdio: PROGRESS_STDIO });
             if (!result.error && !result.signal && result.status !== 0)
-                console.error("Some project tools could not be installed. The next ccc start tries again; or run mise install in a shell of this project.");
+                console.error("Some project tools could not be installed. The next ccc start with no other session in this project tries again; or run mise install in a shell of this project.");
             return !result.error && !result.signal && result.status === 0;
         },
         startClipboardBridge(target, connection, readiness = { required: true }) {
