@@ -500,6 +500,7 @@ export const parts = {
             await dialog.getByText(/이름이 다른 origin\/main/).first().waitFor();
             assert.equal((await t.calls("gitRun")).length,before);
             assert.equal(await dialog.getByRole("textbox",{name:"원격 브랜치"}).inputValue(),"fix");
+            assert.match(await t.page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.closest("label,.ui-field")?.textContent ?? ""),/보낼 곳/);
             await t.settle();
             await dialog.getByRole("button",{name:"Push",exact:true}).click();
             const run = await t.open("gitRun");
@@ -509,6 +510,18 @@ export const parts = {
             await t.page.getByText("origin/fix에 보냈습니다.",{exact:true}).waitFor();
             await t.close();
         }
+    },
+    async "a push of a new branch begins in the name of the branch, not in the list of remotes"(t) {
+        await begin(t,{one:status("one",{branch:"fix",upstream:undefined,ahead:0,behind:0})});
+        await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await t.scope({project,checkout:"two"});
+        await t.scope({project,checkout:"one"});
+        await t.settle();
+        await t.on("gitPreview",{answer:{ids:{address:"a",remote:"",head:"1".repeat(40),branch:"fix"},warnings:[],facts:{branch:"fix",target:"origin/fix"}}});
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const name = t.page.getByRole("dialog").getByRole("textbox",{name:"원격 브랜치"});
+        await name.waitFor();
+        assert.ok(await name.evaluate(field => field === document.activeElement));
     },
     async "a push goes to the followed branch of another name without a question once the user wants it for good"(t) {
         const {now} = await begin(t,{one:status("one",{branch:"fix",upstream:"origin/main",ahead:1,behind:0})});

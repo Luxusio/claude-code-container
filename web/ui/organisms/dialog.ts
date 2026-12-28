@@ -85,7 +85,8 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
             giveBack();
             done(value);
         });
-        box.querySelector<HTMLElement>("[autofocus],input:not([hidden]),.ui-select,textarea")?.focus({preventScroll:true});
+        // What asks for it goes before the first field.
+        (box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>("input:not([hidden]),.ui-select,textarea"))?.focus({preventScroll:true});
         // The browser has scrolled to the button with the focus, and below a long text the title and the question would be out of sight.
         box.scrollTop = 0;
     });

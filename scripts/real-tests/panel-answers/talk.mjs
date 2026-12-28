@@ -17,6 +17,18 @@ async function begin(t) {
 const row = (t,text) => t.page.locator(".talk-log > *").filter({hasText:text});
 
 export const parts = {
+    async "a message beside the work leaves the field and the way to the terminal free, also on a page that comes after it"(t) {
+        const {hear} = await begin(t);
+        await t.page.evaluate(() => { document.querySelector(".session-talk").hidden = true; });
+        await t.toast("세션을 닫았습니다.");
+        await t.settle();
+        await t.page.evaluate(() => { document.querySelector(".session-talk").hidden = false; });
+        await t.settle();
+        const over = () => t.page.evaluate(() => { const r = document.querySelector(".ui-toasts").getBoundingClientRect(); return [".talk-compose",".talk-now"].filter(s => { const o = document.querySelector(s).getBoundingClientRect(); return o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top; }); });
+        assert.deepEqual(await over(),[]);
+        await hear({busy:true});
+        assert.deepEqual(await over(),[]);
+    },
     async "what is written stays with its session"(t) {
         const {field,other,hear} = await begin(t);
         await field.fill("가에게");

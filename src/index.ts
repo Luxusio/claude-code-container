@@ -1095,7 +1095,13 @@ export async function main(): Promise<void> {
     } else if (interrupted([cwd], dirname(cwd)).length > 0) {
         await withProjectFamilyLifecycleLockAsync(getProjectId(cwd), () => settleWorkspace(cwd));
     }
-    worktreeWorkspace ||= isWorktreeWorkspace(cwd);
+    try {
+        worktreeWorkspace ||= isWorktreeWorkspace(cwd);
+    } catch (error) {
+        // Without Git nobody can tell, and then that is what the user has to hear.
+        requireGit();
+        throw error;
+    }
 
     switch (command) {
         case "-h":
