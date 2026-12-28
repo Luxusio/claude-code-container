@@ -110,9 +110,9 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 try { await copies.checkNeeded(path); }
                 catch (error) {
                     if (!(error instanceof ServerError)) throw error;
-                    if (error.code === "environment-running") return "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요.";
-                    if (error.code === "environment-unknown") return "이 폴더의 컨테이너가 아직 실행 중인지 확인하지 못했습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.";
-                    return error.message;
+                    if (error.code === "environment-running") return {code:error.code,message:"이 폴더의 컨테이너가 계속 실행 중입니다. 실행 환경에서 먼저 중지하세요."};
+                    if (error.code === "environment-unknown") return {code:error.code,message:"이 폴더의 컨테이너가 아직 실행 중인지 확인하지 못했습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요."};
+                    return {code:"in-use",message:error.message};
                 }
             },
             async disconnecting(repo,path) {

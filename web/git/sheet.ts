@@ -1,7 +1,7 @@
 import type { FileChange, Outcome, Preview, Request } from "../../src/git/domain/model";
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, checkbox, details, dialog, draftOf, field, h, input, loading, marked, notice, setButton } from "../ui";
+import { button, checkbox, details, dialog, draftOf, field, h, input, leaveDialog, loading, marked, notice, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
 import { maybeDone } from "./folder";
 import { outputOf } from "./message";
@@ -23,6 +23,8 @@ export interface SheetOptions {
     shown?: Seen;
     /** Why this cannot be wanted any more, whatever Git would allow. */
     over?(preview: Preview): string | undefined;
+    /** Where the user can do something about this refusal. The dialog closes for it. */
+    way?(code: string): {label: string; run(): unknown} | undefined;
     /** What follows from it, also if the panel shows something else by then. */
     done?(outcome: Outcome): void;
     /** How it went, if that is more than what the user sees anyway. */
@@ -149,7 +151,10 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         for (const fact of request ? factsOf(request,preview) : []) if (fact) body.append(fact);
         if (changed && request?.kind === "commit" && changed.read.length) void show(changed.read,contents);
         if (blocked?.code === "no-author") body.append(askAuthor());
-        else if (blocked) body.append(notice({kind:"state",text:blocked.message}));
+        else if (blocked) {
+            const way = options.way?.(blocked.code), told: HTMLElement = notice({kind:"state",text:blocked.message},{next:way && {label:way.label,run() { if (leaveDialog(told)) way.run(); }}});
+            body.append(told);
+        }
         const {untrusted} = preview;
         if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(look,tell))));
         else if (confirm) body.append(h("div",{class:"git-confirm"},checkbox(confirm.message + " 확인했습니다.",{onchange(checked) {

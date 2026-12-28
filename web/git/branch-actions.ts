@@ -1,4 +1,5 @@
 import type { Branch, Followed, Request, Status, Worktree } from "../../src/git/domain/model";
+import { placeOfNext, steps } from "../app/errors";
 import { checkbox, field, h, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
 
@@ -128,11 +129,17 @@ export class BranchActions {
         });
     }
     removeWorktree(tree: Worktree) {
-        const {folder} = this.git;
-        return this.git.ask({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),done:() => {
-            void folder.loadRepositories();
-            void folder.loadReferences();
-        }});
+        const {folder,app} = this.git;
+        return this.git.ask({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),
+            way(code) {
+                const next = code === "environment-running" ? steps[code] : undefined;
+                return typeof next === "object" ? {label:next.label,run:() => app.open(next.panel,placeOfNext(next,{project:tree.project ?? folder.scope.project,checkout:tree.checkout}))} : undefined;
+            },
+            done:() => {
+                void folder.loadRepositories();
+                void folder.loadReferences();
+            },
+        });
     }
     async lockWorktree({id,path,locked}: Worktree) {
         await this.git.run({kind:"worktree-lock",worktree:id,locked:locked === undefined},{worktree:path,locked:locked ?? "open"});

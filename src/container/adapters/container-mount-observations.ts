@@ -14,6 +14,7 @@ import type { ContainerMountSourceFacts, ContainerMountVerificationPorts } from 
 import type { RuntimeBindGuard } from "../../runtime/ports/runtime-bind-authority.js";
 import { beginRuntimeBindCreation, settleRuntimeBindCreation } from "../../runtime/adapters/runtime-bind-authority.js";
 import { sameFile } from "../../file-identity.js";
+import { mountMarker } from "../domain/mount-marker.js";
 import { cccHome } from "../../home-layout.js";
 
 const CONTAINER_MANAGER_SOCKET = "/var/run/docker.sock";
@@ -47,8 +48,7 @@ function cleanupMountVerificationSession(session: MountVerificationSession): voi
     if (cleanupError) throw cleanupError;
 }
 
-/** A file of CCC that shows whether two paths lead to the same folder. */
-export const mountMarkerName = () => `.ccc-mount-identity-${randomBytes(16).toString("hex")}`;
+export const mountMarkerName = () => mountMarker(randomBytes(16).toString("hex"));
 
 function getDirectoryMountChallenge(
     session: MountVerificationSession,
