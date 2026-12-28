@@ -28,7 +28,10 @@ async function main() {
         const portIndex = allArgs.indexOf('-port');
         const avdIndex = allArgs.indexOf('-avd');
         if (portIndex >= 0 && allArgs[portIndex + 1]) fs.writeFileSync(active('emulator-' + allArgs[portIndex + 1]), allArgs[avdIndex + 1] || 'host_pixel');
-        await sleep(20000); return;
+        // Like a real one, it ends by itself soon after "emu kill".
+        const own = portIndex >= 0 && allArgs[portIndex + 1] ? active('emulator-' + allArgs[portIndex + 1]) : null;
+        for (const end = Date.now() + 20000; Date.now() < end && (!own || fs.existsSync(own));) await sleep(50);
+        return;
     }
     if (tool === 'avdmanager') {
         if (allArgs[0] === 'list' && allArgs[1] === 'device') { console.log('id: 0 or "pixel_6"'); return; }
