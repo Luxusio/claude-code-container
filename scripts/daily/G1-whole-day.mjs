@@ -173,9 +173,11 @@ async function day(t) {
     });
     await t.step("both projects leave the list, and the server ends",async () => {
         // The main conversation of notes runs on this computer, so no container ends it.
-        await page.locator("input[placeholder^=\"프로젝트 · 스레드 검색\"]").first().click(); await page.keyboard.insertText("할 일을"); await delay(1500); await shot("search");
-        await page.locator(".tree").getByText("할 일을 적어 줘").first().click({button:"right"}); await shot("main-menu"); await page.getByRole("menuitem",{name:/^(닫기|종료)$/}).click(); await delay(1000); await shot("main-closed");
-        await page.keyboard.press("Escape"); await delay(500); if (!await project("notes").isVisible()) { await page.locator("input[placeholder^=\"프로젝트 · 스레드 검색\"]").first().fill(""); await delay(800); } await shot("after-search");
+        await page.locator("input[placeholder^=\"프로젝트 · 스레드 검색\"]").first().click(); await page.keyboard.insertText("notes"); await delay(1500); await shot("search");
+        await page.locator(".tree .session").filter({hasText:"메인"}).first().click({button:"right"}); await shot("main-menu"); await page.getByRole("menuitem",{name:/^(닫기|종료)$/}).click(); await delay(700); await shot("main-close");
+        // Asked because its last answer was not looked at since.
+        if (await dialog.isVisible()) await dialog.getByRole("button",{name:"닫기",exact:true}).click(); await delay(700); await shot("main-closed");
+        await page.locator("input[placeholder^=\"프로젝트 · 스레드 검색\"]").first().fill(""); await project("가게 shop").waitFor(); await shot("after-search");
         for (const name of ["notes","가게 shop"]) {
             await project(name).click({button:"right"}); if (name === "notes") await shot("project-menu"); await page.getByRole("menuitem",{name:"보관",exact:true}).click();
             await shot("archive-" + (name === "notes" ? "notes" : "shop")); await dialog.getByRole("button",{name:"보관",exact:true}).click(); await until(async () => !await project(name).isVisible(),name + " leaves the list");
