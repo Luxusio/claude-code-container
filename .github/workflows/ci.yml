@@ -46,6 +46,10 @@ jobs:
           for g in /opt/homebrew/bin/git /usr/local/bin/git; do sudo rm -f $g; done
           which git; git --version || true; xcode-select -p || true
           DAILY_GIT=offer DAILY_OUT=$PWD/results/daily/offer node scripts/daily/run.mjs A6
+      - name: The pictures, for whoever can read only the log
+        if: always()
+        run: |
+          find results/daily -name "*.png" | sort | while read -r f; do echo "PICTURE $f"; node -e 'process.stdout.write(require("fs").readFileSync(process.argv[1]).toString("base64").replace(/.{4000}/g,"$&\n") + "\n")' "$f"; echo "END"; done
       - if: always()
         uses: actions/upload-artifact@v5
         with:
