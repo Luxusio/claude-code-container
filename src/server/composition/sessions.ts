@@ -447,3 +447,5 @@ export function createSessions(ports: SessionPorts) {
     };
 }
 export type Sessions = ReturnType<typeof createSessions>;
+/** For a feature. It is no window: what it opens belongs to the first window that shows it. */
+export const openedByServer = (sessions: Sessions, client: string): Sessions => ({...sessions,start:request => sessions.start({...request,client})});

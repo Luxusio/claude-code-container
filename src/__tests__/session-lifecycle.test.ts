@@ -10,7 +10,7 @@ import { closedSessions, restoredSessions } from "../server/adapters/closed.js";
 import { sessionNames } from "../server/adapters/names.js";
 import { sessionClosing } from "../server/composition/closing.js";
 import { restoreSessions } from "../server/composition/restoring.js";
-import { createSessions, type StartSession } from "../server/composition/sessions.js";
+import { createSessions, openedByServer, type StartSession } from "../server/composition/sessions.js";
 import { ownerClient } from "../terminal/adapters/owner-client.js";
 import { TerminalError } from "../terminal/domain/session.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
@@ -68,6 +68,13 @@ local("ends a closed session only after the time in which the user can take it b
     await expect(quick.reopen(project,ended.id)).rejects.toMatchObject({code:"exited"});
     expect(alive(kept.pid)).toBe(true);
     expect(report).not.toHaveBeenCalled();
+});
+
+local("lets the first window type into what a feature opened, and keeps what a window opened with that window", async () => {
+    const {sessions} = server(), [feature,window,other] = [randomUUID(),randomUUID(),randomUUID()];
+    const opened = await openedByServer(sessions,client).start(shell({client:feature})), own = await sessions.start(shell({client:window}));
+    expect(await owner.call("claim",{project,id:opened.id,client:window,open:[window]})).toMatchObject({lease:expect.any(Number)});
+    for (const id of [opened.id,own.id]) await expect(owner.call("claim",{project,id,client:other,open:[other]})).rejects.toMatchObject({code:"not-owner"});
 });
 
 local("gives the place of a closed session to a new one at once", async () => {
