@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClipboardServer } from "../clipboard-server.js";
 import { readHostProgram } from "../clipboard/adapters/host-programs.js";
 
@@ -63,13 +63,13 @@ describe.runIf(process.env.CI && (process.platform === "win32" || process.platfo
         folder = mkdtempSync(join(tmpdir(), "ccc clipboard 한글 "));
         server = createClipboardServer("secret", system.platform);
         port = await server.start("127.0.0.1");
+        await copy("text", "something");
         // The first question starts the helper of the system.
-        await expect.poll(async () => (await ask("targets")).status, { timeout: 60_000, interval: 500 }).toBeLessThan(300);
+        await vi.waitFor(async () => expect((await ask("targets")).status).toBeLessThan(300), { timeout: 60_000, interval: 500 });
     }, 90_000);
     afterAll(async () => {
         server.server.closeAllConnections();
         await new Promise(done => server.server.close(done));
-        server.shutdown();
         rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
     });
 
