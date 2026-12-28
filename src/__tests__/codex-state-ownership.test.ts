@@ -125,12 +125,12 @@ describe.skipIf(process.platform !== "linux")("proven retained Codex state migra
     });
     it("settles a migration that the helper itself refused", () => {
         mocks.spawn.mockImplementation((_cli: string, args: string[]) => args.includes("--mount")
-            ? {status: 73, stdout: "", stderr: "Multiply linked Codex state entry"}
+            ? {status: 87, stdout: "", stderr: "Multiply linked Codex state entry"}
             : success(args[0] === "run" && args.includes(previousImage) ? "1001:1001" : ""));
         expect(() => prepareCodexStateOwnership(previous, currentImage, identity)).toThrow("Multiply linked");
         expect(mocks.settle).toHaveBeenCalledOnce();
     });
-    it.each([1, 125, 137])("does not settle a migration that ended with %s, which can come from the client", status => {
+    it.each([1, 73, 125, 137])("does not settle a migration that ended with %s, which can come from the client", status => {
         mocks.spawn.mockImplementation((_cli: string, args: string[]) => args.includes("--mount")
             ? {status, stdout: "", stderr: "lost"}
             : success(args[0] === "run" && args.includes(previousImage) ? "1001:1001" : ""));

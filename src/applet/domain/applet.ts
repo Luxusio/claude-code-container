@@ -1,4 +1,4 @@
-import { maximumPrompt } from "../../agent/domain/message.js";
+import { maximumPrompt } from "../../agent/domain/index.js";
 
 /** A command that the user kept typing to an agent, as a small app on 홈: a few inputs, one button and the result in the same place. */
 export const icons = ["spark","report","review","check","write","search","chart","chat","code","calendar"] as const;

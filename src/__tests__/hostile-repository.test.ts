@@ -522,8 +522,9 @@ it("knows every file that starts Git or uses the part that does",() => {
     const all = files(), having = (pattern: RegExp) => all.filter(({text}) => pattern.test(text)).map(({path}) => path).sort();
     // The page reaches only a part of `worktree.ts`, which is compared above. The rest is for `ccc` in a terminal, in a folder that the user opened there.
     expect(having(/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|startProgram|runner)\(\s*(?:hostProgram\()?["'`]git\b/))
-        // The one in `credentials` reads only the settings of the computer, in the home folder.
-        .toEqual(["credentials/adapters/system-line-ends.ts","git/adapters/process.ts","worktree.ts"]);
+        // Those in `credentials` only run `git config`, which starts nothing of a repository. One reads the settings of the computer in the home folder.
+        // The other asks who commits in a project and takes no answer of the repository itself. host-git-config.test.ts compares that.
+        .toEqual(["credentials/adapters/host-git-config.ts","credentials/adapters/system-line-ends.ts","git/adapters/process.ts","worktree.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
         .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts",

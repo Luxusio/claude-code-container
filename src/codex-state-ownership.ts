@@ -14,7 +14,7 @@ interface Mount { Type?: string; Source?: string; Destination?: string }
 interface PreviousContainer { Image?: string; Mounts?: Mount[] }
 
 /** Only the migration ends like this, so nothing of it goes on. Any other end can also be one of the client. */
-const refused = 73;
+const refused = 87;
 
 function checked(args: string[], input?: string, ended?: (status: number) => void): string {
     const result = runtimeSpawnSync(args, { encoding: "utf-8", input, timeout: 300_000, maxBuffer: 4 * 1024 * 1024 });

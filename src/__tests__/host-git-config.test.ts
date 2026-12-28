@@ -84,11 +84,14 @@ inContainer("commits as the user does in this folder, also if included files say
     host("[user]\n\temail = me@work.example\n\tsigningkey = " + join(home,".ssh/id_ed25519.pub") + "\n[gpg]\n\tformat = ssh\n",".gitconfig-work");
     // A repository says that only for itself, and the container can read it there.
     execFileSync("git",["-C",project,"config","user.name","Only here"]);
+    // Nothing that a repository names is started.
+    for (const key of ["core.fsmonitor","core.pager","pager.config","core.editor","alias.config","filter.x.clean"]) execFileSync("git",["-C",project,"config",key,"touch " + join(home,"ran")]);
     for (const name of [".ccc-copy-complete","id_ed25519.pub","id_ed25519"]) writeFileSync(inside("tmp/.ssh-copy/" + name),"");
     start();
     expect(["user.name","user.email","gpg.format"].map(value)).toEqual(["Me","me@work.example","ssh"]);
     // The public half of the key was copied too.
     expect(value("user.signingkey")).toMatch(/\/tmp\/\.ssh-copy\/id_ed25519\.pub$/);
+    expect(existsSync(join(home,"ran"))).toBe(false);
 });
 
 inContainer("takes the settings from where a link leads", () => {
