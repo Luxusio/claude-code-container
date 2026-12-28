@@ -62,7 +62,7 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 | --- | --- |
 | `none`, `stopped` | Nobody prepared the container. Lead the user to the environments panel. |
 | `busy` | It is being prepared, stopped or replaced. |
-| `unavailable` | Docker cannot be used. `code` tells why, and a start is refused with the same code: `engine-missing` (not installed), `engine-unavailable` (not running) or `engine-unsupported` (Podman was chosen). |
+| `unavailable` | Docker cannot be used. `code` tells why, and a start is refused with the same code: `engine-missing` (not installed), `engine-unavailable` (not running), `engine-unsupported` (Podman was chosen), or one of the causes in `src/environment/domain/engine-causes.ts`, which also has the words for each: no right to use Docker, a context that is gone, another computer, Colima. |
 | `unverified` | A container with this name could not be verified. CCC leaves it alone. |
 | `replace-needed` | The container can control the Docker of this computer, and the user did not allow that. Only the user replaces it, in the environments panel. A start is refused with the same code. |
 | `profile-missing` | The saved profile no longer exists. |

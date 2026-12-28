@@ -25,7 +25,7 @@ import {
 } from "../adapters/stale-registration.js";
 import { recordedCommit } from "../adapters/submodules.js";
 import {
-    assertNestedWorktreeDestinationFence, ensureNestedWorktreeParent, prepareWorktreeCreation, rollbackFailedWorktreeAdd,
+    assertNestedWorktreeDestinationFence, ensureNestedWorktreeParent, failedAdditionReason, prepareWorktreeCreation, rollbackFailedWorktreeAdd,
     runPreparedWorktreeAdd,
 } from "../adapters/worktree-addition.js";
 
@@ -63,7 +63,7 @@ export const addedForRepair = (...args: Parameters<typeof runPreparedWorktreeAdd
     return {
         result: {
             succeeded: !result.error && result.status === 0,
-            failureReason: (result.stderr ?? "").trim() || result.error?.message || `git exited with status ${String(result.status)}`,
+            failureReason: failedAdditionReason(args[0], args[2], result) || `git exited with status ${String(result.status)}`,
         },
         registrationFence,
     };

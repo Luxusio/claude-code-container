@@ -3,7 +3,9 @@ import { dirname, posix } from "node:path";
 import type { BoundNativeSpawnSync, RuntimeName } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
+import { windowsDriveSource } from "../../runtime/domain/windows-source.js";
 import { emptyContainer, leftOut } from "./session-folder.js";
+import { CccError } from "../../failure/domain/index.js";
 
 interface Mount { Destination: string; Source: string; Type?: string }
 /** The container itself knows best what it was created with. Settings and the current folder can be different by now. */
@@ -22,8 +24,9 @@ function removal(spawnSync: BoundNativeSpawnSync, container: string, runtime: Ru
     if (!workspacePath || profile === undefined || !existsSync(workspacePath)) return `remove it with \`${runtime} rm ${container}\`.`;
     return `run in ${formatContainerLifecycleCommandHint({ workspacePath, runtime, profile, operation: "rm", force: true })}`;
 }
-/** Docker Desktop can put the folder of its virtual machine first. */
-const onThisComputer = (source: string) => process.platform === "darwin" ? source.replace(/^\/host_mnt(?=\/)/, "") : source;
+/** An engine in a virtual machine can name a folder of this computer in its own way. */
+const onThisComputer = (source: string) => process.platform === "darwin" ? source.replace(/^\/host_mnt(?=\/)/, "")
+    : process.platform === "win32" ? windowsDriveSource(source) ?? source : source;
 /** Folders of this computer that the container mounts but nobody has any more, inner ones first. Docker creates them when it starts. */
 function goneFolders(mounts: Mount[]): string[] {
     const gone = new Set<string>();
@@ -111,6 +114,6 @@ export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, r
     const found = onlyHidden ? `Hidden files of earlier sessions are only in the container, in ${hidden.slice(0, 3).join(", ")}. `
         : paths ? `The container still has work of earlier sessions in ${paths.slice(0, 3).join(", ")}. `
         : "CCC could not check whether the container still has work of earlier sessions. ";
-    if (!force) throw new Error(found + "It was not removed. Copy what you need out of it, then " + removal(spawnSync, container, runtime));
+    if (!force) throw new CccError("confirm", found + "It was not removed. Copy what you need out of it, then " + removal(spawnSync, container, runtime));
     console.error(`[ccc] ${found}${onlyHidden ? "They are" : paths ? "This work is" : "If it has any, this work is"} removed with the container.`);
 }

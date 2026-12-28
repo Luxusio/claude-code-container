@@ -32,6 +32,49 @@ describe("lists of an agent", () => {
     });
 });
 
+describe("the text of an agent", () => {
+    beforeEach(standInPage);
+    afterEach(() => { vi.unstubAllGlobals(); });
+    const all = (text: string, tag: string) => markdown(text).flatMap(e => [inPage(e),...inPage(e).all]).filter(e => e.tag === tag);
+    const links = (text: string) => all(text,"a").map(e => [e.textContent,(e as unknown as {href: string}).href]);
+    const texts = (text: string, tag: string) => all(text,tag).map(e => e.textContent);
+    const same = (address: string) => [address,address];
+
+    it.each([
+        ["http://localhost:3000에서 확인하세요",same("http://localhost:3000")],
+        ["https://example.com/a?b=1를 여세요.",same("https://example.com/a?b=1")],
+        ["(https://example.com/a).",same("https://example.com/a")],
+        ["https://example.com/Foo_(bar), 그리고",same("https://example.com/Foo_(bar)")],
+        ["[문서](https://example.com/Foo_(bar))를 보세요",["문서","https://example.com/Foo_(bar)"]],
+        ["[목록[0]](https://example.com/a)",["목록[0]","https://example.com/a"]],
+        ["[한국](https://example.com/한국)은",["한국","https://example.com/한국"]],
+        ["<https://example.com/한국>은",same("https://example.com/한국")],
+    ])("ends an address where it ends: %s",(text,link) => { expect(links(text)).toEqual([link]); });
+
+    it("shows a fence within one line as code, and goes on behind it", () => {
+        expect(texts("```npm test```\n\n**다음**","code")).toEqual(["npm test"]);
+        expect(texts("```npm test```\n\n**다음**","strong")).toEqual(["다음"]);
+        expect(texts("```js\na\n````\n끝","pre")).toEqual(["a"]);
+        expect(texts("````md\n```\na\n```\n````\n끝","pre")).toEqual(["```\na\n```"]);
+        expect(texts("`` a`b `` 와 `c`","code")).toEqual(["a`b","c"]);
+    });
+    it("keeps every cell and every row of a table", () => {
+        const table = "| 값 | 뜻 |\n|---|:-:|\n| a \\| b | 둘 중 하나 |\n| - | - |";
+        expect(texts(table,"td")).toEqual(["a | b","둘 중 하나","-","-"]);
+        expect(texts(table,"th")).toEqual(["값","뜻"]);
+    });
+    it("shows bold text over two lines and around code, and leaves other stars", () => {
+        expect(texts("**두 줄에\n걸친 말**은","strong")).toEqual(["두 줄에\n걸친 말"]);
+        expect(texts("**`src/**/*.ts` 전부** 끝","strong")).toEqual(["src/**/*.ts 전부"]);
+        expect(texts("**/*.ts\n**/*.js","p")).toEqual(["**/*.ts\n**/*.js"]);
+    });
+    it("is read in a moment, whatever stands in it", () => {
+        const at = performance.now();
+        for (const part of ["**a ","[a","[[a](","`a","https://","https://(","<https://a","**`","` `` "]) markdown(part.repeat(10_000));
+        expect(performance.now() - at).toBeLessThan(5000);
+    });
+});
+
 it("reads the folders that people type on Windows", () => {
     const home = "C:\\Users\\kim";
     expect(typedFolder("d:",home)).toEqual({path:"D:\\"});

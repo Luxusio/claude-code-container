@@ -1,3 +1,4 @@
+import { WINDOWS_HELPER_RUN_MARKERS } from "../domain/windows-helper-markers.mjs";
 import { operationLimitMs, OPERATION_USUAL_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
@@ -11,7 +12,7 @@ import { renderDesktopTransferCleanup } from "../adapters/desktop-transfer-resul
 import { createDesktopDeviceAccess } from "../application/desktop-device-access.mjs";
 import { randomUUID } from "crypto";
 import { spawn } from "child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "fs";
 import { homedir, hostname, uptime } from "os";
 import { basename, dirname, join } from "path";
 import { commandPath, run, runWithTimeout } from "../commands.mjs";
@@ -466,21 +467,7 @@ function readWsbConfig(path) {
 }
 
 function resetWindowsHelperSessionMarkers(helper) {
-    for (const path of [
-        helper.readyMarkerPath,
-        helper.bootstrapReadyMarkerPath,
-        helper.bootstrapPhasePath,
-        `${helper.bootstrapPhasePath}.tmp`,
-        helper.bootstrapStdoutPath,
-        helper.bootstrapStderrPath,
-        helper.helperStdoutPath,
-        helper.helperStderrPath,
-        helper.helperHeartbeatPath,
-        helper.minimizeWatchdogCancelPath,
-        helper.minimizeWatchdogResultPath,
-    ]) {
-        rmSync(path, { force: true });
-    }
+    for (const name of WINDOWS_HELPER_RUN_MARKERS) rmSync(join(helper.downloadsDir, name), { force: true });
 }
 
 /** Without a stated encoding PowerShell writes window titles and errors in the code page of the console. */
@@ -956,12 +943,23 @@ function discardHelperOutput(path) {
     try { rmSync(path, { force: true }); } catch { /* the guest may still hold it; it goes with the device */ }
 }
 
+/** @param {string} requestPath @returns {boolean} Whether the helper has not finished it. */
+function withdrawHelperRequest(requestPath) {
+    for (const path of [requestPath, `${requestPath}.taken`]) {
+        try { unlinkSync(path); return true; }
+        catch (error) { if (error?.code !== "ENOENT") return true; }
+    }
+    return false;
+}
+
 /** The guest says where its answer lies. Only what bears the name CCC gave it goes, never a file of the user in the same folder. */
 const HANDED_OVER = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\.png|-.+)|recording-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.zip)$/i;
 function discardHandedOver(path) {
     if (HANDED_OVER.test(basename(path))) discardHelperOutput(path);
 }
 
+/** Between the end of a request and its answer lies one small file. */
+const WINDOWS_HELPER_ANSWER_MS = 1000;
 async function windowsHelperRequest(device, type, payload = {}, requestedTimeoutMs = OPERATION_USUAL_MS) {
     const timeoutMs = operationLimitMs(requestedTimeoutMs);
     const deadline = Date.now() + timeoutMs;
@@ -1000,7 +998,12 @@ async function windowsHelperRequest(device, type, payload = {}, requestedTimeout
     const requestPath = join(helper.inboxDir, `${id}.json`);
     const responsePath = join(helper.outboxDir, `${id}.json`);
     const discardFiles = () => {
-        for (const path of [requestPath, `${requestPath}.taken`, responsePath, `${responsePath}.tmp`]) discardHelperOutput(path);
+        for (const path of [requestPath, `${requestPath}.taken`, `${requestPath}.done`, responsePath, `${responsePath}.tmp`]) discardHelperOutput(path);
+    };
+    const readAnswer = () => {
+        const parsed = tryReadJsonFile(responsePath);
+        return parsed.ok && parsed.value && typeof parsed.value === "object" && !Array.isArray(parsed.value)
+            && parsed.value.id === id && parsed.value.type === type ? parsed.value : null;
     };
     const answered = response => { discardFiles(); return { helper, response }; };
     writeFileAtomically(requestPath, JSON.stringify({ id, type, ...payload }, null, 2));
@@ -1039,6 +1042,14 @@ async function windowsHelperRequest(device, type, payload = {}, requestedTimeout
         const remainingMs = deadline - Date.now();
         if (remainingMs <= 0) break;
         await sleep(Math.min(100, remainingMs));
+    }
+    // The helper renames a request when it has carried it out, and undoes a recording whose request it no longer
+    // finds. So taking the request back decides whether it still counts; if there is none to take, the answer comes.
+    if (!withdrawHelperRequest(requestPath)) {
+        for (const until = Date.now() + WINDOWS_HELPER_ANSWER_MS; Date.now() < until; await sleep(50)) {
+            const answer = readAnswer();
+            if (answer) return answered(answer);
+        }
     }
     const diagnostics = [
         `Inbox: ${helper.inboxDir}`,
@@ -1266,7 +1277,8 @@ function windowsSendKeysExpression(key) {
 
 /** @param {string} text */
 function windowsSendKeysLiteralText(text) {
-    return String(text ?? "").replace(/[+^%~()[\]{}]/g, (match) => `{${match}}`);
+    // A bare line break is Ctrl+Enter to SendKeys.
+    return String(text ?? "").replace(/\r\n?|\n|[+^%~()[\]{}]/g, match => /[\r\n]/.test(match) ? "{ENTER}" : `{${match}}`);
 }
 
 /** @typedef {{type:'click'|'double_click',x:number,y:number,button:string}|{type:'key',key:string,keys:string}|{type:'type',text:string,keys:string}|{type:'scroll',x:number,y:number,direction:string,amount:number}|({type:'drag'} & import('../ports/desktop-control-transfer.mjs').DragArguments)|{type:'focus_window',handle:string}|{type:'cursor_position',x?:number,y?:number}|{type:'window_list'}|{type:'upload',uploadPath:string,remotePath:string}|{type:'download',remotePath:string}} WindowsControlRequest */
@@ -1474,7 +1486,7 @@ async function handleWindowsToolUnlocked(name, args) {
                 claimDefinition: (device) => claimWindowsDevice(device),
             }).create(args);
             if (outcome.kind === "skipped") return undefined;
-            if (outcome.kind === "duplicate") return textResult(false, `Device already exists for this owner: ${outcome.id}`);
+            if (outcome.kind === "refused") return textResult(false, outcome.message);
             if (outcome.kind === "claim-conflict") return textResult(false, `Device identity already exists for this owner (${outcome.field}: ${outcome.value})`);
             return jsonResult({ device: withTargetStatus(outcome.device) });
         }

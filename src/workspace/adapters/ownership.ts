@@ -16,6 +16,7 @@ import {
 import { commitWithoutRef } from "./lost-commits.js";
 import { formerRepository, repositoryAroundWorkspace } from "./repository-notices.js";
 import { scanSourceDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
+import { commandsToFree, strandedBranchRegistrations } from "./stale-registration.js";
 import { isNestedTrackedGitlink, isOwnedTrackedWorkspaceRepository, isUntrackedNestedRepository } from "./submodules.js";
 import { pasteableArgument, terminalSafe, terminalSafeLiteral } from "./terminal-text.js";
 
@@ -27,7 +28,10 @@ export function assertWorkspaceBranch(
     options: { allowTrackedGitlinks?: boolean; allowMissingRepositories?: boolean; allowAnyBranch?: boolean } = {},
 ): void {
     if (!existsSync(workspacePath)) {
-        throw new Error(`Workspace for branch '${expectedBranch}' no longer exists.`);
+        const commands = sourcePath === undefined ? [] : strandedBranchRegistrations(sourcePath, expectedBranch)
+            .flatMap(({ repository }) => commandsToFree(repository, expectedBranch));
+        throw new Error(`Workspace for branch '${expectedBranch}' no longer exists.`
+            + (commands.length === 0 ? "" : `\nGit still keeps the branch for the deleted folder. To free it:\n${commands.map(command => `  ${command}`).join("\n")}`));
     }
     if (sourcePath) {
         assertWorkspaceOwnership(workspacePath, sourcePath, options);

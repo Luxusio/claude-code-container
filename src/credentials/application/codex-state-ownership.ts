@@ -1,5 +1,6 @@
 import type { CodexStatePrincipal, PreviousCodexStateContainer } from "../domain/codex-state-ownership.js";
 import type { CodexStateOwnershipPorts } from "../ports/codex-state-ownership.js";
+import { CccError } from "../../failure/domain/index.js";
 
 function assertTrustedRoot(ports: CodexStateOwnershipPorts, CODEX_DIR: string, uid: number, gid: number): { dev: string; ino: string } {
     let identity: { dev: string; ino: string } | undefined;
@@ -7,7 +8,7 @@ function assertTrustedRoot(ports: CodexStateOwnershipPorts, CODEX_DIR: string, u
     for (let path = CODEX_DIR; ; path = ports.parent(path)) {
         const s = ports.directory(path);
         if (s.mode & 0o022n) {
-            throw new Error(`Unsafe Codex state directory: ${path}. Remove group/other write permissions on this directory before retrying.`);
+            throw new CccError("not-protected", `Unsafe Codex state directory: ${path}. Remove group/other write permissions on this directory before retrying.`);
         }
         if (!s.isDirectory() || s.isSymbolicLink() || (s.uid !== BigInt(uid) && s.uid !== 0n)) {
             throw new Error(`Unsafe Codex state directory or ancestor: ${path}`);
@@ -30,7 +31,7 @@ function assertNoActiveUsers(ports: CodexStateOwnershipPorts, CODEX_DIR: string)
             try { source = ports.realpath(mount.source); }
             catch { throw new Error(`Cannot resolve active container bind source: ${mount.source}`); }
             if (source === CODEX_DIR || source.startsWith(CODEX_DIR + ports.separator) || CODEX_DIR.startsWith(source.endsWith(ports.separator) ? source : source + ports.separator)) {
-                throw new Error(`Codex state is in use by container ${container.id}. Stop its users before retrying.`);
+                throw new CccError("in-use", `Codex state is in use by container ${container.id}. Stop its users before retrying.`);
             }
         }
     }

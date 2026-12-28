@@ -1,9 +1,10 @@
 import { blockedBy } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
-import { RequestError, type App, type Scope } from "../app/contract";
+import { RequestError, type App } from "../app/contract";
 import { continued } from "../app/drafts";
 import { ownText, register } from "../app/errors";
 import type { Session } from "../app/store";
+import { scopeOf } from "../app/where";
 import { startSession, type StartChoice } from "./start";
 
 const reasons = register("resume",{
@@ -43,9 +44,6 @@ export function whyNot({refs:{runtime,environment = "local"}}: Session, error: u
     const action = runtime === "antigravity" ? "resumeAntigravity" : environment === "local" ? "resumeLocal" : "resume";
     return ownText(error,action);
 }
-/** The container of a session, for the next step after a refusal. */
-export const placeOf = ({project,refs:{cwdRef,environment,profile}}: Session): Scope =>
-    ({project,checkout:cwdRef,...(environment === "docker" && profile ? {profile} : {})});
 
 let busy = false;
 /** Opens the conversation of an ended session in a new one: same CLI, folder, environment, profile and account. */
@@ -54,12 +52,12 @@ export async function resumeSession(app: App, session: Session) {
     busy = true;
     try {
         const {value:opened,told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
-            of:{...placeOf(session),session:session.id},done:value => value && "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
+            of:{...scopeOf(session),session:session.id},done:value => value && "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
             why:error => whyNot(session,error),run:startSession({...samePlace(session),resumeOf:session.id})});
         if (opened) continued(session.id,opened.id);
         // Who went on to something else stays there.
         if (opened && !told) app.select({project:opened.project,session:opened.id});
     } catch (error) {
-        app.failed(error,{scope:placeOf(session),why:whyNot(session,error)});
+        app.failed(error,{scope:scopeOf(session),why:whyNot(session,error)});
     } finally { busy = false; }
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -18,13 +18,32 @@ export function attachmentFolder(project: string) {
     mkdirSync(folder,{recursive:true,mode:0o700});
     return folder;
 }
-/** Kept as long as the user keeps it: the conversation of the CLI goes on naming this path. */
-export function keepFile(project: string, name: string, bytes: Buffer) {
+/** Lies beside a file that the page got and no message names yet. No file gets such a name, see `plainName`. */
+const unsent = ".unsent";
+const unsentKeptMs = 30 * 86400000;
+/** Kept as long as the user keeps it: the conversation of the CLI goes on naming this path.
+ *  `waits`: only until a while has passed, unless `markSent` says that a message names it. */
+export function keepFile(project: string, name: string, bytes: Buffer, waits = false) {
     const own = randomUUID(), folder = join(attachmentFolder(project),own), path = join(folder,plainName(name));
     mkdirSync(folder,{mode:0o700});
-    try { writeFileSync(path,bytes,{flag:"wx",mode:0o600}); }
+    try {
+        if (waits) writeFileSync(join(folder,unsent),"",{flag:"wx",mode:0o600});
+        writeFileSync(path,bytes,{flag:"wx",mode:0o600});
+    }
     catch (error) { dropFile(project,own); throw error; }
     return {path,own};
+}
+/** Call it before a message with this file goes on its way. */
+export function markSent(path: string) { rmSync(join(dirname(path),unsent),{force:true}); }
+/** At every start of the server: files that the user chose and then did not send. */
+export function removeUnsent(now: number, report: (error: unknown) => void) {
+    const root = featureDirectory("attachments"), below = (folder: string) => readdirSync(folder,{withFileTypes:true}).filter(e => e.isDirectory() && id.test(e.name)).map(e => join(folder,e.name));
+    try {
+        for (const folder of below(root).flatMap(below)) {
+            const mark = statSync(join(folder,unsent),{throwIfNoEntry:false});
+            if (mark && now - mark.mtimeMs > unsentKeptMs) rmSync(folder,{recursive:true,force:true});
+        }
+    } catch (error) { report(error); }
 }
 /** Only for a file that nothing names yet. */
 export function dropFile(project: string, own: string) {

@@ -17,10 +17,13 @@ Single command. Isolated environment. No setup required.
 ### From npm (end users)
 
 ```bash
-npm install -g claude-code-container
+npm install -g --allow-scripts=node-pty claude-code-container
 ```
 
-The package is already built. The postinstall step does nothing for it.
+The package is already built. Its own postinstall step does nothing. On Linux npm compiles
+`node-pty`, the library that opens the sessions of `ccc agent serve`. That needs Python 3,
+`make` and a C++ compiler, and from npm 12 on also the permission in the command above.
+If CCC says that `node-pty` cannot be loaded, run the command again.
 
 ### From source (developers)
 
@@ -458,8 +461,9 @@ and join/restart remains pending; portable tests alone do not certify those path
 ## Antigravity CLI
 
 Use `ccc agy` or `ccc antigravity`. Run `ccc agy login` for interactive sign-in.
-CCC installs Google's native CLI on first use and retains the existing
-`~/.gemini` mount because Antigravity keeps data under `~/.gemini/antigravity-cli`.
+CCC installs Google's native CLI on first use and shares the login and the
+conversations under `~/.gemini` with it. Settings are copied into the container:
+what you change in there is not saved on your computer. The same holds for Gemini and OpenCode.
 `ccc gemini` still runs Gemini CLI, and both tools use the same `~/.gemini`. Use
 `ccc --default agy` to make Antigravity the default tool.
 

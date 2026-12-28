@@ -189,7 +189,7 @@ const domain = [
     part("inbox/notice",wide(...(Object.keys(noticeKinds) as NoticeKind[]).map(kind => noticeHead({kind,state:"open",title:"배포할까요?",at})),
         ...states.map(state => wide(noticeHead({kind:"question",state,title:"배포할까요?",at}),noticeProgress(state))))),
     part("repositories/folder",wide(folderPlace({path:"/Users/me/app",state:"ready"},{title:"feature/login",marks:[badge("변경 3","wait")]}),
-        folderPlace({path:"/Users/me/app",state:"ready"}),folderPlace({path:"/Users/me/app",state:"missing"}),folderPlace({path:"/Users/me/app",state:"replaced"}),
+        folderPlace({path:"/Users/me/app",state:"ready"}),folderPlace({path:"/Users/me/app",state:"missing"}),folderPlace({path:"/Users/me/app",state:"replaced"}),folderPlace({path:"/Volumes/team/app",state:"away"}),
         folderPlace({path:"/Users/me/app",state:"ready",links:"source-missing"}),folderPlace({path:"/Users/me/app",state:"ready",links:"path-mismatch"}),
         folderPlace({path:"/Users/me/" + long,state:"ready",unreadable:true}))),
 ];

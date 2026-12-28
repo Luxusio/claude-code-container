@@ -164,14 +164,14 @@ export function hyperVSetupCommand(executable: string): HyperVProviderCommand {
         "  try { $SetupUserIdentifier = [Security.Principal.SecurityIdentifier]::new($SetupUserSid); $SetupUserAccount = $SetupUserIdentifier.Translate([Security.Principal.NTAccount]).Value } catch { throw 'hyper-v-setup-user-sid-invalid' }",
         "  $HyperVGroupSid = [Security.Principal.SecurityIdentifier]'S-1-5-32-578'",
         "  $WasMember = [bool]@(Microsoft.PowerShell.LocalAccounts\\Get-LocalGroupMember -SID $HyperVGroupSid -ErrorAction SilentlyContinue | Where-Object { $_.SID.Value -eq $SetupUserSid }).Count",
+        // Nothing on the host changes until the parent has checked which process answered.
+        "  if ($null -eq $Reader.ReadLine()) { throw 'hyper-v-setup-parent-unavailable' }",
         "  if ($BeforeState -ne 'Enabled') { Dism\\Enable-WindowsOptionalFeature -Online -FeatureName $FeatureName -All -NoRestart -ErrorAction Stop | Out-Null }",
         "  $ExistingMember = @(Microsoft.PowerShell.LocalAccounts\\Get-LocalGroupMember -SID $HyperVGroupSid -ErrorAction Stop | Where-Object { $_.SID.Value -eq $SetupUserSid })",
         "  if ($ExistingMember.Count -eq 0) { Microsoft.PowerShell.LocalAccounts\\Add-LocalGroupMember -SID $HyperVGroupSid -Member $SetupUserAccount -ErrorAction Stop }",
         "  $AfterState = 'Enabled'",
         "  $AdministratorsMember = [bool]@(Microsoft.PowerShell.LocalAccounts\\Get-LocalGroupMember -SID $HyperVGroupSid -ErrorAction Stop | Where-Object { $_.SID.Value -eq $SetupUserSid }).Count",
         "  $Pending = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')",
-        // Nothing on the host changes until the parent has checked which process answered.
-        "  if ($null -eq $Reader.ReadLine()) { throw 'hyper-v-setup-parent-unavailable' }",
         "  $Observation = [ordered]@{ ok = ($AfterState -eq 'Enabled' -and $AdministratorsMember); featureName = $FeatureName; beforeState = $BeforeState; afterState = $AfterState; changed = ($BeforeState -ne $AfterState); rebootRequired = [bool]$Pending; hyperVAdministratorsMember = [bool]$AdministratorsMember; membershipChanged = [bool](-not $WasMember -and $AdministratorsMember) }",
         "  $Envelope = [ordered]@{ ok = $true; observation = $Observation }",
         "} catch {",

@@ -1,7 +1,7 @@
 import { isolateDeviceLabTestEnvironment } from "./device-lab-test-environment.js";
 import * as childProcess from "child_process";
 import { vi } from "vitest";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { delimiter, dirname, join } from "path";
 import { deviceLabOwnerId } from "../../device-lab-admin.js";
@@ -51,8 +51,8 @@ export function createDeviceLabAdminTestFixture() {
         const otherOwnerFile = join(otherOwnerDir, "devices.json");
         writeFileSync(androidFile, JSON.stringify({
             devices: [
-                { id: "android-owned", name: "Pixel", status: "stopped", platform: "android", avdName: "avd-emulator-5554", serial: "emulator-5554" },
-                { id: "android-running", name: "Pixel Running", status: "running", platform: "android", avdName: "avd-emulator-5582", serial: "emulator-5582", pid: 999999 },
+                { id: "android-owned", name: "Pixel", status: "stopped", platform: "android", avdName: `ccc-${owner}-emulator-5554`, serial: "emulator-5554" },
+                { id: "android-running", name: "Pixel Running", status: "running", platform: "android", avdName: `ccc-${owner}-emulator-5582`, serial: "emulator-5582", pid: 999999 },
             ],
         }));
         writeFileSync(androidDeviceFile, JSON.stringify({
@@ -82,7 +82,7 @@ export function createDeviceLabAdminTestFixture() {
             ],
         }));
         writeFileSync(otherOwnerFile, JSON.stringify({
-            devices: [{ id: "android-foreign", name: "Foreign", status: "running", platform: "android", avdName: "avd-emulator-5596", serial: "emulator-5596" }],
+            devices: [{ id: "android-foreign", name: "Foreign", status: "running", platform: "android", avdName: `ccc-other-owner-emulator-5596`, serial: "emulator-5596" }],
         }));
         for (const [stateKey, hardwareId, deviceId] of [
             ["android-device", "R5CREAL123", "android-real"],
@@ -115,6 +115,14 @@ export function createDeviceLabAdminTestFixture() {
         return path;
     }
 
+    /** The name in the record of an emulator, if it ends with the serial. */
+    function recordedAvdName(serial: string) {
+        const owners = join(homeDir!, ".ccc/devices/owners");
+        const names = readdirSync(owners).map(owner => join(owners, owner, "android/devices.json")).filter(file => existsSync(file))
+            .flatMap(file => readDevices(file).map(device => String(device.avdName)));
+        return names.find(name => name.endsWith(serial)) ?? "another-avd";
+    }
+
     function nodeToolPath(binDir: string, name: string) {
         return join(binDir, process.platform === "win32" ? `${name}.exe` : name);
     }
@@ -132,7 +140,7 @@ export function createDeviceLabAdminTestFixture() {
                 }
                 if (adb && args[2] === "emu" && args[3]?.startsWith("avd")) {
                     if (endedEmulators.has(args[1])) return { status: 1, signal: null, pid: 0, stdout: "", stderr: "device not found", output: [null, "", ""] };
-                    return { status: 0, signal: null, pid: 0, stdout: `avd-${args[1]}\r\nOK\r\n`, stderr: "", output: [null, "", ""] };
+                    return { status: 0, signal: null, pid: 0, stdout: `${recordedAvdName(args[1])}\r\nOK\r\n`, stderr: "", output: [null, "", ""] };
                 }
                 if (simulators && command === nodeTools.get("xcrun")?.program && args.join(" ") === "simctl list devices -j") {
                     const stdout = JSON.stringify({ devices: { runtime: simulators } });

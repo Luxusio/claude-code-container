@@ -53,8 +53,9 @@ export interface Operation {
 /** What the separate process gets to do. `accepted` are the claims of the sessions that the user agreed to end. */
 export interface Job { id: string; action: Action; root: string; profile: string; container: string; left?: boolean; expected?: string; accepted: string[] }
 
-/** Why Docker cannot be used: not installed, not running, or Podman was chosen instead. */
-export type EngineProblem = "engine-missing" | "engine-unavailable" | "engine-unsupported";
+/** Why Docker cannot be used: not installed, not running, Podman was chosen instead, or one of the reasons in `engine-causes.ts`. */
+export type EngineProblem = "engine-missing" | "engine-unavailable" | "engine-unsupported"
+    | "engine-forbidden" | "engine-context-missing" | "engine-remote" | "engine-colima";
 
 /** A CCC session that holds the container, whether it was opened in the page or in a terminal. */
 export interface Claim { key: string; pid?: number; tool?: string; session?: string }
@@ -108,7 +109,7 @@ export function affected(claims: Claim[], sessions: PageSession[]): Affected[] {
 export const unseen = <T extends {key: string}>(current: T[], accepted: string[]) => current.filter(c => !accepted.includes(c.key));
 
 /** Written again by every CCC start or by Docker itself. Listing them would hide the user's own files. */
-const recreated = /^\/(usr\/local\/bin\/(docker|xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|opt\/ccc\/dist\/[^/]+\/server\.mjs$|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.ccc-agy-|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
+const recreated = /^\/(usr\/local\/bin\/(docker|xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|opt\/ccc\/dist\/[^/]+\/server\.mjs$|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.ccc-agy-|home\/ccc\/\.local\/state\/mise\/(tracked-configs\/|incomplete-installs$)|home\/ccc\/\.cache\/mise$)/;
 /** CCC keeps the conversations and the home of a connected account in such a folder. */
 const ofAccount = /^\/home\/ccc\/\.ccc-mac-/;
 /** Groups the output of `docker diff`. Folders, mounted paths and `copied` files, which CCC writes again here, are not lost. */

@@ -10,7 +10,7 @@ import { readPhysicalLeases as observationPhysicalLeases } from "../state/physic
 import { observationMacosHelper } from "../domain/device-observation.mjs";
 import { materializeMacosObservationPlan, observationMacosStartArgs } from "../adapters/macos-observation-plan.mjs";
 import { createMacosVmLifecycleApplication, waitForMacosGuestHelperReadiness } from "../application/lifecycle/macos-vm-lifecycle.mjs";
-import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshTargetRefusal } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { macosProviderInstanceReferenced, managedProviderResource, macosSshTargetRefusal } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
 import { reached, tartListArguments, tartMachineState } from "../domain/lifecycle/machine-state.mjs";
 import { instanceOfAnotherProject, macosRecordOwned } from "../domain/owned-instance.mjs";
 import { MACOS_WINDOW_JXA } from "./macos-window-focus.mjs";

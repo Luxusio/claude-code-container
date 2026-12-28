@@ -1,7 +1,8 @@
 import type { Connection } from "./connection";
 import { RequestError, type App } from "./contract";
-import { textOf } from "./errors";
+import { setPlaces, textOf } from "./errors";
 import type { Session, Store } from "./store";
+import { scopeOf } from "./where";
 import type { TerminalPorts } from "../terminal/terminal";
 
 /** Parts of the page that belong to the session screen itself. Other panels use only `App`. */
@@ -16,7 +17,10 @@ export interface Page {
     failed(error: unknown): void;
 }
 let current: Page | undefined;
-export const setPage = (value: Page) => { current = value; };
+export const setPage = (value: Page) => {
+    current = value;
+    setPlaces((project,id) => { const session = value.store.session(project,id); return session && scopeOf(session); });
+};
 export function page(): Page {
     if (!current) throw new Error("The page has not started.");
     return current;

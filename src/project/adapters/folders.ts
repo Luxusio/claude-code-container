@@ -4,11 +4,13 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ProjectError, type FolderIdentity } from "../domain/registry.js";
 import type { Folders } from "../ports/store.js";
+import { drives } from "./drives.js";
 import { realPath, sameSpelling } from "../../real-path.js";
 
 export { realPath };
 const realPathOr = (path: string) => { try { return realPath(path); } catch { return path; } };
 function observe(path: string): FolderIdentity | undefined {
+    if (drives.isAway(path)) return undefined;
     try {
         // A path that has become a link no longer names the registered directory.
         if (!sameSpelling(realpathSync(path),path)) return undefined;
@@ -57,6 +59,7 @@ export const nativeFolders: Omit<Folders,"tree"> = {
     empty(path) { try { return !readdirSync(path).length; } catch { return false; } },
     canonical(path) {
         if (!isAbsolute(path) || path.includes("\0")) throw new ProjectError("folder-invalid","Enter the full path of a folder.");
+        if (drives.isAway(path)) throw new ProjectError("folder-away","The drive of this folder does not answer. Connect it again, then try again.");
         let real: string;
         try { real = realPath(path); }
         catch { throw new ProjectError("folder-missing","The folder does not exist."); }

@@ -4,6 +4,7 @@ import { lstatSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { canonicalWindowsPowerShellPath, hiddenWindowsPowerShellArgs } from "@ccc/device-lab/windows-system-powershell.js";
 import { createWindowsCodexRecovery } from "../application/windows-codex-recovery.js";
+import { windowsDriveSource } from "../../runtime/domain/windows-source.js";
 import type { WindowsCodexRecoveryPorts } from "../ports/windows-codex-recovery.js";
 
 export const CREDENTIAL_ACCESS_GRANT = String.raw`
@@ -109,8 +110,7 @@ finally:
 `;
 
 function windowsCredentialSourcePath(source: string): string {
-    const desktop = /^\/(?:run\/desktop\/mnt\/host|host_mnt)\/([a-z])\/(.+)$/i.exec(source);
-    const path = desktop ? `${desktop[1]}:/${desktop[2]}` : source;
+    const path = windowsDriveSource(source) ?? source;
     if (!/^[a-z]:[\\/]/i.test(path)) throw new Error("Windows credential bind source is unavailable");
     return path;
 }

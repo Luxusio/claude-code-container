@@ -6,7 +6,7 @@ const home = (id,more = {}) => ({id,revision:1,builtin:false,doc:doc(id),...more
 const rule = {id:"r",name:"아침 정리",enabled:true,trigger:"schedule",active:1,changed:false,open:0,failed:0};
 const catalog = projects => ({widgets:[],automations:[],projects});
 async function begin(t,{homes = [home("one")],applets = [applet],widgets = [],held = false} = {}) {
-    const answers = {dashboardList:{items:homes,selected:homes[0].id},appletList:{applets},dashboardCatalog:{...catalog([]),widgets},assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}},
+    const answers = {dashboardList:{items:homes,selected:homes[0]?.id ?? ""},appletList:{applets},dashboardCatalog:{...catalog([]),widgets},assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}},
         projectList:{projects:[]},inboxList:{notices:[]},dashboardQuery:{rows:[]},automationRuns:{runs:[]},taskList:{tasks:[]},automationList:{rules:[rule]},boardReviews:{services:[]}};
     for (const [action,answer] of Object.entries(answers)) await t.on(action,{answer});
     if (held) await t.on("dashboardCatalog",{held});
@@ -16,6 +16,14 @@ async function begin(t,{homes = [home("one")],applets = [applet],widgets = [],he
     await t.settle();
 }
 
+/** A list of issues as a widget, and what it asks for. */
+const list = {id:"w",type:"ccc.issues",rect:[0,0,6,5],automationId:"r",settings:{connection:"c",connectionName:"Jira",query:"project = A"}};
+async function issues(t,found = []) {
+    await t.on("integrationState",{answer:{connections:[{id:"c",name:"Jira",kind:"jira-cloud",token:true,tracks:true}],watches:[]}});
+    await t.on("boardIssues",{answer:{connection:"c",more:false,issues:found}});
+    await t.on("boardProgress",{answer:{progress:Object.fromEntries(found.flatMap(i => i.progress ? [[i.key,i.progress]] : []))}});
+}
+const issueCatalog = {...catalog([{id:"p",name:"가게"}]),automations:[{id:"r",title:"개발",enabled:true}],widgets:[{id:"ccc.issues",title:"이슈",minimum:[4,2],settings:[],source:{query:"issues"},available:true}]};
 const lost = {id:"q",name:"창고"}, unread = [lost,{id:"l1"},{id:"l2"}];
 /** The line names the project once, stays when the same comes again, and leads to it. */
 async function names(t) {
@@ -131,6 +139,90 @@ export const parts = {
         await t.page.getByText("아래 버튼으로 설치하거나").waitFor();
         await t.page.getByRole("button",{name:"Claude Code 설치"}).click();
         assert.deepEqual(await t.opened(),[["install",{tool:"claude"}]]);
+    },
+    async "the settings of a list are saved in the home that is open in the editor, not in the one of the page"(t) {
+        const all = [home("one"),{...home("two"),doc:doc("two",{widgets:[list]})}];
+        await begin(t,{homes:all});
+        await issues(t);
+        await t.on("dashboardList",{answer:{items:all,selected:"two",standard:doc("standard")}});
+        await t.on("dashboardCatalog",{answer:issueCatalog});
+        await t.on("dashboardSave",{answer:{revision:2}});
+        await t.close();
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"목록 설정"}).click();
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        assert.deepEqual((await t.calls("dashboardSave")).map(c => [c.params.id,c.params.doc.widgets.length]),[["two",1]]);
+    },
+    async "what was typed for a list of one home does not come up for the one of another"(t) {
+        const all = ["one","two"].map(id => ({...home(id),doc:doc(id,{widgets:[list]})}));
+        const ask = async selected => {
+            await t.on("dashboardList",{answer:{items:all,selected,standard:doc("standard")}});
+            await t.close();
+            await t.panel("dashboard",{});
+            await t.page.getByRole("button",{name:"목록 설정"}).click();
+            const typed = t.page.locator("dialog textarea:visible,dialog input:visible").first();
+            await typed.waitFor();
+            return typed;
+        };
+        const leave = async () => { await t.page.keyboard.press("Escape"); await t.page.locator("dialog").waitFor({state:"detached"}); };
+        await begin(t,{homes:all});
+        await issues(t);
+        await t.on("dashboardCatalog",{answer:issueCatalog});
+        const first = await ask("one"), kept = await first.inputValue();
+        await first.fill("project = B");
+        await leave();
+        assert.equal(await (await ask("two")).inputValue(),kept);
+        await leave();
+        assert.equal(await (await ask("one")).inputValue(),"project = B");
+    },
+    async "the sentence for a new app is still there after a click beside the dialog"(t) {
+        await begin(t);
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("pluginSkills",{answer:{skills:[]}});
+        const words = t.page.locator("dialog textarea"), ask = async () => {
+            await t.add("앱 만들기");
+            await words.waitFor();
+        };
+        await ask();
+        await words.fill("영수증을 정리해 줘");
+        await t.page.keyboard.press("Escape");
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        await ask();
+        assert.equal(await words.inputValue(),"영수증을 정리해 줘");
+        assert.equal(await t.page.getByRole("button",{name:"만들기",exact:true}).getAttribute("aria-disabled"),null);
+    },
+    async "a small list says that something waits for the user"(t) {
+        const issue = (key,state) => ({key,title:"이슈 " + key,status:"열림",url:"",...(state ? {progress:{state,run:"x"}} : {})});
+        await issues(t,[issue("A-1","attention"),issue("A-2"),issue("A-3")]);
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[list],home:{order:[],hidden:[],sizes:{"widget:w":"small"}}})})],widgets:issueCatalog.widgets});
+        const figure = t.page.locator('[data-part="widget:w"] .tile-figure');
+        await figure.getByText("확인할 일").waitFor();
+        assert.equal(await figure.locator("b").innerText(),"1");
+        await issues(t,[issue("A-2"),issue("A-3")]);
+        await t.tell("integration.changed");
+        await figure.getByText("시작할 이슈").waitFor();
+    },
+    async "two quick additions make one home with both"(t) {
+        await begin(t,{homes:[]});
+        await t.on("dashboardSave",{held:true});
+        await t.on("dashboardSelect",{answer:{}});
+        await t.put("a");
+        await t.put("b");
+        const first = await t.open("dashboardSave"), second = await t.open("dashboardSave",1);
+        await t.on("dashboardList",{answer:{items:[{id:first.params.id,revision:1,builtin:false,doc:first.params.doc}],selected:first.params.id}});
+        await t.answer(first.number,{revision:1});
+        await t.fail(second.number,{code:"changed"});
+        const third = await t.open("dashboardSave");
+        assert.deepEqual([third.params.id,third.params.base,third.params.doc.widgets.map(w => w.id)],[first.params.id,1,["a","b"]]);
+    },
+    async "what was meant for a home that is gone makes no new one"(t) {
+        await begin(t);
+        await t.on("dashboardList",{answer:{items:[home("two")],selected:"two"}});
+        await t.put("a");
+        await t.settle();
+        assert.deepEqual(await t.calls("dashboardSave"),[]);
+        assert.match((await t.failures()).join(),/그 사이 삭제되었습니다/);
     },
     async "an app that is deleted leaves every home"(t) {
         await begin(t,{homes:[home("one"),home("two")]});

@@ -283,18 +283,10 @@ export function warnUnreachableNestedRepository(
             // neither claim above is true here. Say what the operator can actually do, which
             // is the remedy the ownership refusal already gives and which was verified to
             // terminate in this layout.
-            // "in the source repository if it is one" is not filler. The arm is chosen by the
-            // WORKSPACE's layout, and the ownership check that makes the two claims above true
-            // or false branches on the SOURCE's — they agree in the ordinary layouts and come
-            // apart in real ones, e.g. a workspace whose root `.git` was removed by a partial
-            // removal while the source is unified and still holds the branch at its root.
-            // Pruning only the nested repositories there leaves that registration, and the
-            // next `ccc @<branch>` dies on it. This is the sentence ccc already ships in the
-            // ownership refusal, and it terminates in both.
             : "      files. ccc cannot repair or delete this layout's nested repository while it\n"
                 + "      cannot prove it owns it: move what you want to keep out of the workspace,\n"
-                + "      delete the workspace directory yourself, then run `git worktree prune` in\n"
-                + "      the source repository if it is one, and in each nested repository.\n")
+                + "      delete the workspace directory yourself, then run `ccc @<branch>` in the\n"
+                + "      source folder. It names the commands to run if Git still holds the branch.\n")
         // The container boundary is the common cause, not the only one: a workspace that was
         // moved or renamed leaves the same unresolvable back-pointer with no container
         // anywhere near it, and an operator told "registered inside the container" about a

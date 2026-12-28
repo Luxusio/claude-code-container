@@ -42,6 +42,7 @@ export class StandInElement extends EventTarget {
             toggle:(name: string, on: boolean) => { this.className = [...names().filter(n => n !== name),...(on ? [name] : [])].join(" "); },
         };
     }
+    hasChildNodes() { return this.children.length > 0; }
     contains(other: unknown) { return other === this || this.all.includes(other as StandInElement); }
     matches() { return false; }
     checkValidity() { return true; }

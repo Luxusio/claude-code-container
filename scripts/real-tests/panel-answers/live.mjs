@@ -18,6 +18,15 @@ async function open(t) {
 }
 
 export const parts = {
+    async "the way to a container that has stopped leads to the one of the session"(t) {
+        const own = {...session("a"),refs:{runtime:"claude",cwdRef:"tree",environment:"docker",profile:"work"}}, place = {project:"p",checkout:"tree",profile:"work"};
+        const stopped = {failure:{code:"environment-not-ready",text:"준비되지 않았습니다."}}, way = t.page.getByRole("button",{name:"실행 환경 열기"});
+        await t.state({projects:[{id:"p",name:"p",checkouts:[]}],sessions:[own]});
+        await t.on("liveList",stopped);
+        await t.panel("live",at("a"));
+        await way.click();
+        assert.deepEqual((await t.opened()).at(-1),["environments",place]);
+    },
     async "what to change in the app stays with its session, also when an earlier message ends late"(t) {
         const words = await begin(t);
         await words.fill("단추를 키워 줘");

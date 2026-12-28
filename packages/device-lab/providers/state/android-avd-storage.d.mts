@@ -30,6 +30,7 @@ export interface AndroidAvdStorageAsyncOptions extends Omit<AndroidAvdStorageOpt
 
 export function androidAvdHome(options?: AndroidAvdStorageOptions): string;
 export function ownedAndroidAvdName(name: unknown, ownerId: unknown, suffixPattern?: string): boolean;
+export function androidAvdNameOfAnotherOwner(name: unknown, ownerId: unknown): boolean;
 export function listOwnedAndroidAvdArtifacts(ownerId: string, options?: AndroidAvdStorageOptions): Array<{
     name: string;
     root: string;

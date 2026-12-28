@@ -165,6 +165,25 @@ describe("iOS authenticated broker lifecycle", () => {
             expect(c.calls.filter(row => row.command.args?.[1] === "delete")).toEqual([]);
         });
     });
+    it.each([
+        { force: false, options: {}, verbs: [], left: 1 },
+        { force: true, options: {}, verbs: ["shutdown"], left: 0 },
+        { force: true, options: { deleteSimulator: true }, verbs: ["shutdown", "delete"], left: 0 },
+    ])("leaves no booted simulator without its record: force=$force, $options", async ({ force, options, verbs, left }) => {
+        await withHttp(async c => {
+            const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`, udid: "created-udid", status: "running" };
+            let state = "Booted";
+            c.write([original]);
+            c.setNative(command => {
+                if (command.args?.[1] === "shutdown") state = "Shutdown";
+                return { ...command, status: 0, stderr: "", stdout: command.args?.[1] === "list" ? JSON.stringify({ devices: { runtime: [{ name: original.simulatorName, udid: original.udid, state }] } }) : "" };
+            });
+            const deleted = await c.invoke({ command: "device_delete", deviceId: original.id, force, ...options, confirmDestructive: true });
+            expect(deleted).toMatchObject(force ? { status: 200 } : { status: 400, payload: { error: "ios-simulator-active" } });
+            expect(c.calls.map(call => call.command.args?.[1]).filter(verb => verb && verb !== "list")).toEqual(verbs);
+            expect(c.records()).toHaveLength(left);
+        });
+    });
     it("uses real owner/simulator guard before boot and real full-record CAS after shutdown", async () => {
         await withHttp(async c => {
             const original = { id: "ios-broker", backend: "ios-simulator", simulatorName: `ccc-${c.ownerId}-broker`, udid: "created-udid", status: "running", extra: { raw: "old" } };

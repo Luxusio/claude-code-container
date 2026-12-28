@@ -131,7 +131,7 @@ function removalFixture() {
     const removeWorkspace = vi.fn((_source: string, _branch: string, _options: { force: boolean }) => { effect("workspace"); return result; });
     const stranded = vi.fn(() => {
         expect(locked).toBe(false); trace.push("stranded");
-        return [{ repository: "source/nested", lockedPaths: ["old/workspace/nested"] }];
+        return [{ repository: "source/nested", held: [{ path: "old/workspace/nested", locked: true }] }];
     });
     const runtime: WorkspaceCliContainerRuntime = {
         listNames: vi.fn(() => { effect("list"); return { kind: "listed" as const, names: ["base", "unrelated"] }; }),
@@ -193,7 +193,7 @@ describe("complete workspace removal application", () => {
     it("returns native facts and semantic progress without console or exit capabilities", () => {
         const f = removalFixture();
         const outcome = core.createWorkspaceRemoval(f.ports)(f.request);
-        expect(outcome).toEqual({ kind: "removed", result: f.result, removedContainers: ["base"], stranded: [{ repository: "source/nested", lockedPaths: ["old/workspace/nested"] }] });
+        expect(outcome).toEqual({ kind: "removed", result: f.result, removedContainers: ["base"], stranded: [{ repository: "source/nested", held: [{ path: "old/workspace/nested", locked: true }] }] });
         expect(outcome.result).toBe(f.result);
         expect(f.events).toEqual([
             { kind: "started", branch: "branch" },

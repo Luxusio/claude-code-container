@@ -24,8 +24,9 @@ export function manifest({name = "test.one",version = "1.0.0",description,...own
     return {$schema:"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",name,version,...(description ? {description} : {}),
         extensions:{[vendor]:{api:pluginApi,title:"Test",main:"main.mjs",provides:["steps"],...own}}};
 }
+/** What a watching server starts comes last, so that it finds the rest. */
 export function writePlugin(folder: string, main: string, change: object = {}, files: Record<string,string> = {}) {
-    for (const [name,text] of Object.entries({"main.mjs":main,"plugin.json":JSON.stringify(manifest(change as Record<string,unknown>)),...files})) {
+    for (const [name,text] of Object.entries({...files,"main.mjs":files["main.mjs"] ?? main,"plugin.json":files["plugin.json"] ?? JSON.stringify(manifest(change as Record<string,unknown>))})) {
         mkdirSync(dirname(join(folder,name)),{recursive:true});
         writeFileSync(join(folder,name),text);
     }

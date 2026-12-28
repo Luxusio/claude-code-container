@@ -79,3 +79,12 @@ local("does not say that it is on when launchd did not answer",async () => {
     writeFileSync(launchctl,"#!/bin/sh\nexit 1\n",{mode:0o755});
     await expect(item().state()).rejects.toThrow();
 });
+
+local("remembers which containers and which folders of the CLIs the user works with, and no keys",async () => {
+    const places = {CCC_RUNTIME:"podman",DOCKER_CONTEXT:"colima",DOCKER_HOST:"unix:///Users/me/.colima/docker.sock",CODEX_HOME:"/Users/me/codex"};
+    await item(undefined,{PATH:"/usr/bin",...places,CLAUDE_CONFIG_DIR:join(home,".ccc/profiles/work/claude"),HTTPS_PROXY:"http://me:do-not-copy@proxy",ANTHROPIC_API_KEY:"do-not-copy"}).set(true);
+    const content = readFileSync(join(agents(),readdirSync(agents())[0]),"utf8");
+    for (const [key,value] of Object.entries(places)) expect(content).toContain("<key>" + key + "</key><string>" + value + "</string>");
+    // An account of CCC belongs to one session.
+    expect(content).not.toMatch(/do-not-copy|PROXY|CLAUDE_CONFIG_DIR/);
+});

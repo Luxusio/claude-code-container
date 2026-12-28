@@ -9,6 +9,7 @@ import { homedir, tmpdir } from "os";
 import { isAbsolute, join, posix, resolve, win32 } from "path";
 import { windowsProgramFolders } from "@ccc/device-lab/program-search.js";
 import { ContainerEngineUnavailableError, type RuntimeName } from "../domain/container-runtime.js";
+import { lostContextAdvice, unreadContextAdvice } from "../domain/engine-advice.js";
 import {
     NATIVE_RUNTIME_SELECTOR_KEYS,
     type NativeRuntimeInvocation, type NativeRuntimeSelectors, type NativeRuntimeTransport,
@@ -99,7 +100,7 @@ export function validateNativeRuntimeInvocation(value: unknown): NativeRuntimeIn
     } else if (input.runtime === "podman" && kind === "podman-local") {
         const source = record(input.transport, ["kind", "graphRoot", "runRoot", "storageDriver", "storageOptions", "transientStore"]);
         transport = Object.freeze({ kind, graphRoot: absolute(source.graphRoot), runRoot: absolute(source.runRoot),
-            storageDriver: string(source.storageDriver), storageOptions: validatedStorageOptions(source.storageOptions), transientStore: boolean(source.transientStore) });
+            storageDriver: string(source.storageDriver), storageOptions: validatedStorageOptions(source.storageOptions), transientStore: source.transientStore === null ? null : boolean(source.transientStore) });
     } else if (input.runtime === "podman" && kind === "podman-remote") {
         const source = record(input.transport, ["kind", "url", "identityFile", "machine", "tls"]);
         const tls = record(source.tls, ["caFile", "certFile", "keyFile"]);
@@ -173,7 +174,7 @@ export function compileNativeRuntimeInvocation(
             `--tlscacert=${transport.tls.caFile ?? ""}`, `--tlscert=${transport.tls.certFile ?? ""}`, `--tlskey=${transport.tls.keyFile ?? ""}`];
     } else if (transport.kind === "podman-local") {
         prefix = ["--remote=false", "--root", transport.graphRoot, "--runroot", transport.runRoot, "--storage-driver", transport.storageDriver,
-            ...transport.storageOptions.flatMap(option => ["--storage-opt", option]), `--transient-store=${transport.transientStore}`];
+            ...transport.storageOptions.flatMap(option => ["--storage-opt", option]), ...(transport.transientStore === null ? [] : [`--transient-store=${transport.transientStore}`])];
     } else {
         prefix = ["--remote=true", "--connection", CONNECTION_ALIAS];
         connection = Object.freeze({ URI: transport.url, Identity: transport.identityFile ?? "", IsMachine: transport.machine,
@@ -274,9 +275,10 @@ function executableOnPath(runtime: RuntimeName, env: NodeJS.ProcessEnv, cwd: str
     return captureFailed();
 }
 
-function metadata(executable: string, args: string[], env: NodeJS.ProcessEnv, cwd: string): unknown {
+function metadata(executable: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, refusal?: (said: string) => ContainerEngineUnavailableError): unknown {
     const result = spawnSync(executable, args, { env: { ...env }, cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
         timeout: 5000, killSignal: "SIGKILL", maxBuffer: METADATA_LIMIT, shell: false, windowsHide: true });
+    if (refusal && (result.status !== 0 || result.error)) throw refusal(String(result.stderr ?? ""));
     if (result.status !== 0 || result.error || typeof result.stdout !== "string" || Buffer.byteLength(result.stdout, "utf8") > METADATA_LIMIT) return captureFailed();
     try { return JSON.parse(result.stdout); } catch { return captureFailed(); }
 }
@@ -347,7 +349,11 @@ export function captureNativeRuntimeInvocation(runtime: RuntimeName, options: Na
             const configDirectory = path(read("DOCKER_CONFIG") || joinPath(home, ".docker"));
             const context = read("DOCKER_CONTEXT");
             const inspection = metadataObject(metadata(executable,
-                ["--config", configDirectory, "context", "inspect", "--format", "{{json .}}", ...(context ? ["--", context] : [])], env, cwd));
+                ["--config", configDirectory, "context", "inspect", "--format", "{{json .}}", ...(context ? ["--", context] : [])], env, cwd,
+                said => {
+                    const lost = lostContextAdvice(said, !!context);
+                    return new ContainerEngineUnavailableError(lost ?? unreadContextAdvice(!!context), !!lost);
+                }));
             const docker = metadataObject(metadataObject(inspection.Endpoints).docker);
             const usesDefault = string(inspection.Name) === "default";
             if (usesDefault) {
@@ -388,7 +394,7 @@ export function captureNativeRuntimeInvocation(runtime: RuntimeName, options: Na
             if (!host.serviceIsRemote) {
                 const store = metadataObject(info.store);
                 transport = { kind: "podman-local", graphRoot: absolute(store.graphRoot), runRoot: absolute(store.runRoot), storageDriver: string(store.graphDriverName),
-                    storageOptions: storageOptions(store.graphOptions), transientStore: Object.hasOwn(store, "transientStore") ? boolean(store.transientStore) : false };
+                    storageOptions: storageOptions(store.graphOptions), transientStore: Object.hasOwn(store, "transientStore") ? boolean(store.transientStore) : null };
             } else {
                 const alias = read("CONTAINER_CONNECTION");
                 let url = alias ? undefined : read("CONTAINER_HOST");

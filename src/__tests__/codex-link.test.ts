@@ -1,7 +1,7 @@
 // The real program that runs Codex, with stand-ins for Codex and for the CCC server.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
@@ -9,7 +9,7 @@ import { expect, it, vi } from "vitest";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** An app server that asks these things as soon as somebody follows its conversation. It speaks as much of a WebSocket as that takes. */
-const codex = (asks: object[]) => `
+const codex = (asks: object[], says: object[] = []) => `
 const {createHash} = require("node:crypto");
 if (process.argv[2] !== "app-server") setInterval(() => {},1000);
 else require("node:http").createServer().on("upgrade",(req,socket) => {
@@ -26,9 +26,10 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
             const mask = rest.subarray(from,from + 4), body = Buffer.from(rest.subarray(from + 4,from + 4 + size).map((b,i) => b ^ mask[i % 4])), isText = (rest[0] & 15) === 1;
             rest = rest.subarray(from + 4 + size);
             if (!isText) continue;
-            const {id,method} = JSON.parse(body.toString());
-            if (id !== undefined && method) say({id,result:answers[method] ?? {}});
-            if (method === "thread/resume") ${JSON.stringify(asks)}.forEach((ask,i) => say({id:"ask" + i,...ask}));
+            const {id,method,params} = JSON.parse(body.toString());
+            if (method === "turn/start") require("node:fs").appendFileSync("turns",params.threadId + "\\n");
+            if (id !== undefined && method) say({id,result:method === "thread/read" ? {thread:{id:params.threadId}} : method === "thread/resume" && params.threadId !== "t" ? {thread:{status:{type:"idle"},turns:[]}} : method === "turn/start" ? {turn:{id:"x"}} : answers[method] ?? {}});
+            if (method === "thread/resume" && params.threadId === "t") { ${JSON.stringify(asks)}.forEach((ask,i) => say({id:"ask" + i,...ask})); ${JSON.stringify(says)}.forEach(one => say(one)); }
         }
     });
 }).listen(0,"127.0.0.1",function() { console.log("ws://127.0.0.1:" + this.address().port); });
@@ -69,3 +70,34 @@ it("gives every permission that a command of Codex wants, and says so when there
     expect(asked.map(a => [a.about,a.cut ?? false])).toEqual([[{command:"curl"},false],[{command:"curl",network:JSON.stringify(network),permissions:JSON.stringify(permissions)},false],
         [{command:"y",kind:"writeStdin",environment:"far"},false],[{command:"curl"},true]]);
 },30000);
+
+/** In which conversation a message arrives after the app server said these things, and which one CCC was told of. */
+async function arrivesIn(says: object[]) {
+    const root = temporaryHome(), program = join(root,"codex.cjs"), told: string[] = []; let isGiven = false;
+    writeFileSync(program,codex([],says));
+    const server = createServer((req,res) => {
+        let body = "";
+        req.on("data",(part: Buffer) => { body += part.toString(); }).on("end",() => {
+            if (req.url === "/conversation") told.push((JSON.parse(body) as {id: string}).id);
+            if (req.url !== "/link/next") return void res.end("{}");
+            // Only once all of it has arrived.
+            setTimeout(() => { const next = isGiven || (JSON.parse(body) as {busy: boolean}).busy ? {op:"none"} : {op:"prompt",ids:["m"],text:"일"}; isGiven ||= next.op === "prompt"; res.end(JSON.stringify(next)); },500);
+        });
+    }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:"ignore",env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
+    try {
+        await vi.waitFor(() => { expect(existsSync(join(root,"turns"))).toBe(true); },{timeout:20000});
+        return {turns:readFileSync(join(root,"turns"),"utf8").trim(),told};
+    } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+}
+const status = (threadId: string, type: string) => ({method:"thread/status/changed",params:{threadId,status:{type}}});
+
+it("gives a message to the conversation that the user opened last in the terminal", async () => {
+    expect(await arrivesIn([status("t","idle")])).toEqual({turns:"t",told:[]});
+    expect(await arrivesIn([status("t","idle"),status("other","idle")])).toEqual({turns:"other",told:["other"]});
+    // The one before comes to its end meanwhile.
+    expect(await arrivesIn([status("t","active"),status("other","idle"),status("t","active"),status("t","idle")])).toEqual({turns:"other",told:["other"]});
+    // The user goes on in the first one again.
+    expect(await arrivesIn([status("t","idle"),status("other","idle"),status("t","active"),status("t","idle")])).toEqual({turns:"t",told:["other","t"]});
+},90000);

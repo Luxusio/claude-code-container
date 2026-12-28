@@ -1,6 +1,7 @@
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
+import { ownToolFolder } from "../../credentials/adapters/tool-folders.js";
 import { openConversations } from "../../agent/adapters/past-open.js";
 import { pastConversations, type PastConversation } from "../../agent/adapters/past.js";
 import { talkRuntimes, type TalkRuntime } from "../../agent/domain/index.js";
@@ -25,7 +26,7 @@ export type TalkPlace = Omit<Place,"checkout">;
 export interface Kept { talk: FoundTalk; cwd: string; inTool: boolean; archives: boolean; copyOf?: string; /** When this look began, see `settled`. */ look: number }
 /** Conversations by the folder in which they were held. `project` and `checkout`: it is connected. `loose`: it stands for no project of the user.
  *  `origin`: it belongs to the project of this folder, as another working tree of its repository (`tree`) or as a folder inside of one (`inner`). */
-export interface TalkFolder { path: string; origin?: string; tree?: true; branch?: string; inner?: true; project?: string; checkout?: string; loose?: true; talks: FoundTalk[] }
+export interface TalkFolder { path: string; origin?: string; tree?: true; branch?: string; inner?: true; project?: string; checkout?: string; loose?: true; talks: FoundTalk[]; /** There are earlier ones. */ older?: true }
 
 /** Where a CLI on this computer keeps its files. */
 const ownFolders = () => ({claude:process.env.CLAUDE_CONFIG_DIR || join(homedir(),".claude"),codex:process.env.CODEX_HOME || join(homedir(),".codex")});
@@ -101,12 +102,18 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             const folder = runtime === "opencode" ? undefined : separateFolder(".gemini",profile);
             return folder === undefined ? [] : [{profile,folder}];
         });
+        // What Antigravity knows about the conversations of the other profiles is in a database of their own.
+        const listed = runtime === "antigravity" ? all.filter(profile => !own.some(o => o.profile === profile)) : [];
         const others = all.find(p => !own.some(o => o.profile === p)) ?? "default";
         const local = {runtime,environment:"local" as const,profile:"default"}, inside = (profile: string) => ({runtime,environment:"docker" as const,profile});
-        return (await Promise.all([
+        const found = await Promise.all([
+            ...listed.map(profile => files[runtime](ownToolFolder(".gemini",profile)).then(found => kept(look,found.filter(talk => isInside(talk.cwd)),() => inside(profile)))),
             files[runtime](sharedFolders[runtime]()).then(found => kept(look,found,cwd => isInside(cwd) ? inside(others) : local)),
             ...own.map(({profile,folder}) => files[runtime](folder).then(found => kept(look,found,() => inside(profile)))),
-        ])).flat();
+        ]);
+        // A database of a profile began as a copy of the one of this computer.
+        const ids = new Set<string>();
+        return found.flat().filter(({talk}) => runtime !== "antigravity" || !ids.has(talk.id) && ids.add(talk.id));
     }
     async function at({runtime,environment,profile}: TalkPlace): Promise<Kept[]> {
         if (isShared(runtime)) return (await shared(runtime)).filter(({talk}) => talk.environment === environment && talk.profile === profile);
@@ -217,7 +224,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         /** All by folder, the one with the newest first, whether it is a project or not. Those of archived projects are left out. `except`: sessions show them.
          *  `unplaced`: how many a container keeps for a folder that nothing here names. Its path in the container does not tell where it is. */
         async folders({kept,incomplete}: Awaited<ReturnType<typeof everywhere>>, except: ReadonlySet<string>) {
-            const real = await realPaths(kept), folders: TalkFolder[] = [], hidden: string[] = [], at = new Map<string,TalkFolder>();
+            const real = await realPaths(kept), folders: TalkFolder[] = [], hidden: string[] = [], away: string[] = [], at = new Map<string,TalkFolder>();
             const isHidden = (path?: string) => path !== undefined && hidden.some(h => sameSpelling(h,path));
             function add(path: string) {
                 if (isHidden(path)) return undefined;
@@ -230,6 +237,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             }
             for (const {id:project,loose,archived:put,checkouts} of projects.list(true)) for (const {id:checkout,path,state} of checkouts) {
                 if (put && !loose) hidden.push(path);
+                else if (state === "away") away.push(path);
                 else if (state === "ready") folders.push({path,project,checkout,...(loose ? {loose} : placeOf(path)),talks:[]});
             }
             for (const [cwd,path] of real) {
@@ -240,14 +248,14 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             // A container names a folder only by a hash of its path. Git knows more folders than those of conversations on this computer.
             for (const source of new Set(folders.filter(f => !f.loose).map(f => f.origin ?? f.path))) for (const path of [source,...treesOf(source)]) add(path);
             for (const source of [...hidden]) hidden.push(...treesOf(source));
-            const inside = new Map(folders.map(f => [inContainer(f.path),f])), hiddenInside = new Set(hidden.map(inContainer));
+            const inside = new Map(folders.map(f => [inContainer(f.path),f])), placed = new Set([...hidden,...away].map(inContainer));
             let unplaced = 0;
             for (const {talk,cwd} of kept) {
                 const folder = talk.environment === "docker" ? inside.get(cwd) : at.get(cwd);
                 if (folder) { if (!except.has(talk.id)) folder.talks.push(talk); }
-                else if (talk.environment === "docker" && cwd.startsWith("/project/") && !hiddenInside.has(cwd)) unplaced++;
+                else if (talk.environment === "docker" && cwd.startsWith("/project/") && !placed.has(cwd)) unplaced++;
             }
-            return {folders:folders.filter(f => f.talks.length).map(f => ({...f,talks:newest(f.talks)})).sort((a,b) => b.talks[0].at - a.talks[0].at),unplaced,incomplete};
+            return {folders:folders.filter(f => f.talks.length).map(f => { const talks = newest([...f.talks]); return {...f,talks,...(talks.length < f.talks.length ? {older:true as const} : {})}; }).sort((a,b) => b.talks[0].at - a.talks[0].at),unplaced,incomplete};
         },
         /** The one that the page names, if it is really there. */
         async find(project: string, {checkout,...place}: Place, id: string): Promise<PastTalk | undefined> {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Seen } from "../board/domain/index.js";
 import { threadStore } from "../thread/adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../thread/application/index.js";
-import { automaticTurns, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
+import { automaticTurns, limits, localTime, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { TalkEntry } from "../talk/domain/entry.js";
 import { createThreadFeature } from "../thread/presentation/feature.js";
@@ -32,7 +32,7 @@ const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,i
 const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now:() => now,time:String,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
     kept:{read},asks:() => [],work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
-    registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
+    registry:of => ({prompted:id => byUser.get(id),wrote:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
     place:() => place,
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
@@ -212,6 +212,30 @@ it("says outside of a container that a decision from inside of one is no proof",
     expect(t.briefing(project,"c",true,undefined,true)).toMatch(/하루 한 번만 보낸다(?!.*recorded in a container)/);
 });
 
+it("lets a container take the place of its own decisions only", () => {
+    const t = withMain(); session("a"); session("b");
+    const decide = (id: string, confined: boolean, replaces?: string[], topic = "배포") => t.decide(project,confined ? "b" : "a",() => true,{topic,text:id,id,replaces,confined});
+    decide("d1",false);
+    expect(() => decide("d2",true)).toThrow(/outside of a container/);
+    expect(() => decide("d2",true,["d1"],"다른 말")).toThrow(/outside of a container/);
+    decide("d3",true,undefined,"이름"); decide("d4",true,["d3"],"이름");
+    // Nor by recording so many that the oldest go.
+    for (let i = 0; i < limits.decisions + 3; i++) decide("x" + i,true,undefined,"주제 " + i);
+    expect(t.decisions(project).map(d => d.id)).toContain("d1");
+    decide("d5",false,["d1"]);
+    expect(t.decisions(project).map(d => d.id)).toEqual(expect.not.arrayContaining(["d1"]));
+});
+
+it("says that the list is full instead of taking a decision of a container out again at once", () => {
+    const t = withMain(); session("a"); session("b");
+    for (let i = 0; i < limits.decisions; i++) t.decide(project,"a",() => true,{topic:"주제 " + i,text:"x",id:"o" + i});
+    const inside = (id: string) => t.decide(project,"b",() => true,{topic:"새 주제",text:"y",id,confined:true});
+    expect(() => inside("i1")).toThrow(/list of decisions is full/);
+    t.drop(project,"o7"); inside("i2");
+    expect(t.decisions(project).map(d => d.id)).toContain("i2");
+    expect(t.decisions(project)).toHaveLength(limits.decisions);
+});
+
 it("records no second decision about the same topic unless it takes the place of the first", () => {
     const t = withMain(), decide = (id: string, text: string, replaces?: string[]) => t.decide(project,"a",() => true,{topic:id === "d1" ? "실패 알림" : "실패알림.",text,id,replaces});
     decide("d1","하루 한 번"); expect(() => decide("d2","매번")).toThrow(/d1/);
@@ -231,6 +255,15 @@ it("gives no work to a conversation outside of the container of the main one, un
     for (const id of ["here","old"]) await expect(t.message(project,id,"일","m1")).rejects.toMatchObject({code:"not-permitted"});
     expect(instructed).not.toHaveBeenCalled(); expect(resumed).not.toHaveBeenCalled();
     await t.message(project,"inside","일","m2"); leaves = true; await t.message(project,"here","일","m3"); expect(instructed).toHaveBeenCalledTimes(2);
+});
+
+it("asks for the permission again before it gives more work to a thread of its own on the computer", async () => {
+    const t = start(); session("main",{refs:{runtime:"claude",environment:"docker",profile:"default"}}); t.setMain(project,"main","claude"); leaves = true;
+    const {thread} = await t.start(project,{title:"일",task:"일",tool:"claude",requestId:"r1"}); await t.message(project,thread,"하나 더","m1"); leaves = false;
+    await expect(t.message(project,thread,"또 하나","m2")).rejects.toMatchObject({code:"not-permitted"});
+});
+it("tells an agent the time on the computer of the user", () => {
+    const at = Date.UTC(2026,11,28,11,39), told = localTime(at); expect(told).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d$/); expect(new Date(told).getTime()).toBe(at);
 });
 
 it("starts no thread outside of the container of the main conversation, unless the user allows it", async () => {

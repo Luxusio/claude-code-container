@@ -1,4 +1,5 @@
 import type { CccConfigPorts } from "../ports/config.js";
+import { CccError } from "../../failure/domain/index.js";
 
 export function createCccConfig(ports: CccConfigPorts) {
     function read(): Record<string, unknown> {
@@ -33,7 +34,7 @@ export function createCccConfig(ports: CccConfigPorts) {
                 parsed = null;
             }
             if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-                throw new Error(`${file} is not a valid JSON object; fix or remove it`);
+                throw new CccError("state-unreadable", `${file} is not a valid JSON object; fix or remove it`);
             }
             config = parsed as Record<string, unknown>;
         }

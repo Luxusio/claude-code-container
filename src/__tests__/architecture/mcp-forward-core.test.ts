@@ -67,8 +67,8 @@ describe("inward synchronous MCP regeneration", () => {
         expect(f.writes.codex).toContain('url = "http://host.docker.internal:7/sse"');
     });
 
-    it("publishes supplied managed entries and filters exactly the retired and reserved names", () => {
-        const host = { mcpServers: { "chrome-devtools": {}, "device-lab": {}, "x11-display": {}, lab: {}, playwright: {}, retired: { args: ["/opt/ccc/x11-mcp/server.mjs"] }, current: { command: "node", args: ["other"] }, substring: { command: "/opt/ccc/x11-mcp/server.mjs-extra" } } };
+    it("publishes supplied managed entries and filters exactly the retired programs and reserved names", () => {
+        const host = { mcpServers: { "chrome-devtools": {}, "device-lab": {}, "x11-display": { args: ["/opt/ccc/dist/x11-mcp/server.mjs"] }, lab: { args: ["/opt/ccc/dist/lab-mcp/server.mjs"] }, retired: { args: ["/opt/ccc/x11-mcp/server.mjs"] }, current: { command: "node", args: ["other"] }, substring: { command: "/opt/ccc/x11-mcp/server.mjs-extra" } } };
         const f = fixture(undefined, JSON.stringify(host));
         expect(f.generator.build()).toEqual(["current", "substring"]);
         const servers = JSON.parse(f.writes.claude).mcpServers;

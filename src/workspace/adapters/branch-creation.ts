@@ -8,13 +8,10 @@ export function expectedFailedCreationBranchOid(
     repositoryPath: string,
     branch: string,
     action: WorktreeRepoResult["action"],
+    /** Where a new branch begins. */
     start = "HEAD",
 ): string {
-    const sourceRef = action === "worktree-existing"
-        ? `refs/heads/${branch}^{commit}`
-        : action === "worktree-remote"
-            ? `refs/remotes/origin/${branch}^{commit}`
-            : `${start}^{commit}`;
+    const sourceRef = action === "worktree-existing" ? `refs/heads/${branch}^{commit}` : `${start}^{commit}`;
     const resolved = hostGit(
         "git",
         ["rev-parse", "--verify", sourceRef],

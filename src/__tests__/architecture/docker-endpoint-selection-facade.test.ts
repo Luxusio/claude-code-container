@@ -113,11 +113,18 @@ describe("native Docker endpoint composition", () => {
 
     it.each([[1, "unix:///selected.sock"], [0, ""], [0, " \n\t"], [0, "not-json"], [0, "{}"]] as const)("refuses failed or malformed authority status=%i stdout=%j before capability publication", (status, stdout) => {
         fixture(status, "unix:///selected.sock", stdout); vi.stubEnv("DOCKER_CONTEXT", "colima"); vi.stubEnv("DOCKER_HOST", "unix:///desktop.sock");
-        expect(() => runtime.getRuntimeInfo()).toThrow("Unable to capture native container runtime authority.");
+        expect(() => runtime.getRuntimeInfo()).toThrow(status === 0 ? "Unable to capture native container runtime authority."
+            : "Docker cannot say which engine to use. Check it with: docker context inspect. The variable DOCKER_CONTEXT chooses");
         expect(native.spawn.mock.calls.map(call => call[1])).toEqual([metadataArgs("colima")]);
         native.spawn.mockClear(); fixture();
         expect(runtime.getRuntimeInfo().dockerDesktop).toBe(true);
         expect(contextCalls()).toHaveLength(1);
+    });
+
+    it("names a chosen context that no longer exists", () => {
+        fixture(); vi.stubEnv("DOCKER_CONTEXT", "colima");
+        native.spawn.mockReturnValue({ ...result(1, ""), stderr: 'context "colima": context not found: open /x/meta.json: no such file or directory' });
+        expect(() => runtime.getRuntimeInfo()).toThrow(/context "colima", which does not exist any more.*DOCKER_CONTEXT/);
     });
 
     it.each(["ssh://remote@example.test", "unix:///host-selected.sock"])("uses native metadata to resolve host override %j without a context override", host => {

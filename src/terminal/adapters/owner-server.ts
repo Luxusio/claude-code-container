@@ -6,12 +6,13 @@ import type { TerminalSessions } from "../application/sessions.js";
 import { TerminalError } from "../domain/session.js";
 import { CLI_VERSION } from "../../utils.js";
 import { protocol } from "./state.js";
+import type { HeldPorts } from "./held-ports.js";
 import { requests, type OwnerRequests } from "./protocol.js";
 
 const bodyLimit = 4 * 1024 * 1024; // includes the environment of a new shell
 
 /** The socket is private to the user. The key also proves which owner a client means. */
-export function ownerListener(id: string, key: string, sessions: TerminalSessions, active: () => void, retire: () => void): RequestListener {
+export function ownerListener(id: string, key: string, sessions: TerminalSessions, ports: HeldPorts, active: () => void, retire: () => void): RequestListener {
     const expected = Buffer.from("Bearer " + key);
     async function call(method: string, params: unknown): Promise<unknown> {
         if (!Object.hasOwn(requests,method)) throw new TerminalError("bad-request","Unknown terminal request.");
@@ -37,6 +38,7 @@ export function ownerListener(id: string, key: string, sessions: TerminalSession
             }
             case "forget": { const r = requests.forget.parse(input); return sessions.forget(r.project,r.id); }
             case "seen": { const r = requests.seen.parse(input); return sessions.seen(r.project,r.id); }
+            case "hold": { const r = requests.hold.parse(input); return {owner:id,...await ports.hold(r.path,r.port)}; }
             case "complete": { const r = requests.complete.parse(input); return sessions.complete(r.project,r.id,r.completed); }
         }
     }

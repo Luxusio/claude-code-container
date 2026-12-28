@@ -14,13 +14,14 @@ renew or send a login.** Each tool signs in on its own screen and keeps, renews 
   quota left. A used-up limit does not refuse a start in which the user named the account; work that starts by itself waits.
 - **Antigravity** keeps its login in `~/.gemini`. Profiles share that folder of this computer, and so the login, unless their
   settings are separate. On macOS the program itself can keep its login in the Keychain, which CCC does not ask. So CCC claims
-  nothing about the Antigravity login of this computer, and a missing file does not hold up a start.
+  nothing about the Antigravity login of this computer, and a missing file does not hold up a start. Without that file, a sign-in in
+  a container stays with the containers of its profile.
 
 | Tool | File CCC looks for | Whose login it is |
 | --- | --- | --- |
 | Claude | `profiles/<name>/claude/.credentials.json` | The account in `claude.json`, which holds no token |
 | Codex | `profiles/<name>/codex/auth.json` | Not known. The profile stands for the account. The address appears once Codex told it |
-| Antigravity | `~/.gemini/antigravity-cli/antigravity-oauth-token`, or `profiles/<name>/shared/.gemini/…` | Not known |
+| Antigravity | `~/.gemini/antigravity-cli/antigravity-oauth-token`, or the same below `~/.ccc/tools/<name>/home/` or `profiles/<name>/shared/` | Not known |
 
 ### Usage
 
@@ -72,6 +73,19 @@ answer nothing is sent again; the page offers to read the present state.
 Sessions of one profile are not separated from each other. They run in one container as
 the same user, so one session can read the login of the profile and the CCC key of another
 (measured in `scripts/acceptance/3.mjs`). The logins of other profiles stay out of reach.
+
+## Folders of the other tools
+
+Gemini, Antigravity and OpenCode, and the folders `~/.agents` and `~/.omx`, belong to this computer. Containers share the logins and the
+conversations in them. Of everything else, such as settings, MCP servers, extensions, plugins, skills and commands, a container has a copy
+in `~/.ccc/tools/<profile>/home/`, one for all containers of a profile. `src/credentials/domain/tool-folders.ts` lists what is shared.
+
+- What the user changes on this computer is in the container from its next start or the next session on, and replaces what a container
+  changed in the same file. What is removed here is removed there.
+- What a container changes stays in that copy. It never comes to this computer.
+- A link is copied only if it is relative. Files over 32 MB, `~/.gemini/history` and downloaded packages are not copied.
+- Gemini keeps some logins in `gemini-credentials.json`, which only opens on the computer that wrote it. It is not copied.
+- `ccc profile rm` removes the copy.
 
 ## Separate settings
 
@@ -133,7 +147,7 @@ Every CLI keeps its conversations in a folder of this computer, so they outlive 
 | --- | --- | --- |
 | Claude | In the profile | Refused, never verified |
 | Codex | In the profile | Not noticed: Codex does not say whose login it is |
-| Antigravity | In `~/.gemini`, or in the profile with separate settings | Not noticed |
+| Antigravity | In `~/.gemini`, or in the profile with separate settings. Its list of them is a copy for each profile | Not noticed |
 
 The prompt hook that CCC adds to Claude and Codex sends the `session_id` that both CLIs
 document on its standard input ([Claude](https://code.claude.com/docs/en/hooks),

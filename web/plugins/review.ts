@@ -91,7 +91,7 @@ export function review(plugin: Plugin, busy: boolean, {choice,projects,approve,d
     const blocked = choice && isPerProject(waiting) && projects !== "all" && !projects.length ? "사용할 프로젝트를 고르세요." : "";
     return h("section",{class:"plugin-review",attrs:{"aria-label":plugin.name + " " + heading}},
         h("div",{class:"plugin-head"},h("h4",{},heading),h("span",{class:"ui-quiet"},step)),
-        running && h("p",{},"확인할 때까지 지금 버전 " + running.version + "을 계속 사용합니다."),
+        running && h("p",{},"확인할 때까지 지금 버전(" + running.version + ")을 계속 사용합니다."),
         effects(changes(waiting,base,!!running),"바뀌는 점"),
         effects(abilities(waiting,base),"이 플러그인이 할 수 있는 일"),
         choice && isPerProject(waiting) && h("div",{},h("h4",{},"사용할 프로젝트"),choice),

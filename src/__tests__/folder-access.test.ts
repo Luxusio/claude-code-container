@@ -4,6 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAsks } from "../agent/application/asks.js";
 import { changesFor, mountedAt } from "../container/domain/attached-folders.js";
 import { allowedFolders, allowFolder, forgetFolder, isSameFolder, leavingFolders, openableFolder, placeInContainer, takeFolder } from "../folder-access.js";
+import { allowHostSocket, hostSocketAllowed } from "../docker-access.js";
+import { updateCccConfig } from "../home-layout.js";
+import { getProjectId } from "../utils.js";
 import { folderRequests } from "../environment/presentation/folders.js";
 import { requestStore } from "../environment/adapters/state.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
@@ -27,21 +30,49 @@ it("opens one folder, and never a drive, the home folder, the settings of CCC or
 });
 
 it("does not follow a link that was put in the place of an opened folder", () => {
-    expect(isSameFolder(photos,project)).toBe(true);
+    allowFolder(project,{path:photos,at:1});
+    const [photo] = allowedFolders(project);
+    expect(isSameFolder(photo,project)).toBe(true);
     mkdirSync(join(home,"secret"));
     renameSync(photos,photos + "-old");
-    expect(isSameFolder(photos,project)).toBe(false);
+    expect(isSameFolder(photo,project)).toBe(false);
     symlinkSync(join(home,"secret"),photos,"junction");
-    expect(isSameFolder(photos,project)).toBe(false);
+    expect(isSameFolder(photo,project)).toBe(false);
+});
+
+/** Another folder at the same path, as after a new clone. */
+function replace(path: string) { renameSync(path,path + "-old"); mkdirSync(path); }
+
+it("does not give what was allowed for a folder to another one at its path", async () => {
+    allowFolder(project,{path:photos,at:1});
+    replace(photos);
+    expect(isSameFolder(allowedFolders(project)[0],project)).toBe(false);
+    const {request} = asking();
+    expect((await request(photos)).state).toBe("asked");
+    allowFolder(project,{path:photos,at:2});
+    allowHostSocket(project,true);
+    expect([isSameFolder(allowedFolders(project)[0],project),hostSocketAllowed(project)]).toEqual([true,true]);
+    replace(project);
+    expect([allowedFolders(project),hostSocketAllowed(project)]).toEqual([[],false]);
+});
+
+it("keeps what an earlier version wrote down, from now on only for the folder that is there", () => {
+    updateCccConfig(config => {
+        config.folderAccess = {[getProjectId(project)]:[{path:photos,at:1}]};
+        config.dockerAccess = {[getProjectId(project)]:project};
+    });
+    expect([allowedFolders(project).map(f => f.path),hostSocketAllowed(project)]).toEqual([[photos],true]);
+    replace(project);
+    expect([allowedFolders(project),hostSocketAllowed(project)]).toEqual([[],false]);
 });
 
 it("keeps what the user opened, per project", () => {
     allowFolder(project,{path:photos,at:1});
     allowFolder(project,{path:photos,at:2,readonly:true});
-    expect(allowedFolders(project)).toEqual([{path:photos,at:2,readonly:true}]);
+    expect(allowedFolders(project)).toEqual([expect.objectContaining({path:photos,at:2,readonly:true})]);
     expect(allowedFolders(photos)).toEqual([]);
     takeFolder(project,photos);
-    expect([allowedFolders(project),leavingFolders(project)]).toEqual([[],[{path:photos,at:2,readonly:true}]]);
+    expect([allowedFolders(project),leavingFolders(project)]).toEqual([[],[expect.objectContaining({path:photos,at:2,readonly:true})]]);
     forgetFolder(project,photos);
     expect(leavingFolders(project)).toEqual([]);
 });

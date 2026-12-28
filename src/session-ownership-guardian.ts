@@ -1,7 +1,7 @@
 import "@ccc/device-lab/program-search.js";
 import { writeSync } from "fs";
 import { processStartToken, sessionLockLiveness } from "./session-lock-liveness.js";
-import { createSessionOwnershipGuardian } from "./session/application/session-ownership.js";
+import { createSessionOwnershipGuardian, isRecordedGuardian } from "./session/application/session-ownership.js";
 import { assertNativeSessionOwnership, rollbackCapturedNativeSessionOwnership, validateNativeSessionOwnership } from "./session/composition/session-ownership-native.js";
 import { decodeNativeSessionRuntimeInvocation } from "./session/adapters/session-ownership.js";
 import { createNativeSessionClaimObservationStore } from "./session/adapters/session-claim-observation.js";
@@ -57,6 +57,9 @@ function finish(status: 0 | 1 = 0, error?: unknown): void {
     finishing = true;
     if (pendingSends === 0) process.exit(exitStatus);
 }
+let cleaning: Promise<typeof import("./session/composition/session-ownership.js")> | undefined;
+/** Loaded right after READY, which must not wait for it: an update can replace the files of this version long before the clean-up. */
+const loadCleaning = () => cleaning ??= import("./session/composition/session-ownership.js");
 const guardian = createSessionOwnershipGuardian({
     decodeRuntimeInvocation: decodeNativeSessionRuntimeInvocation,
     async validate(binding, receipt, runtimeInvocation) {
@@ -66,9 +69,7 @@ const guardian = createSessionOwnershipGuardian({
         const snapshot = createNativeSessionClaimObservationStore().read(receipt, {
             ...binding, prefix: sessionClaimPrefix(getProjectId(binding.projectPath), binding.profile),
         });
-        if (!snapshot || snapshot.observation.guardian.pid !== process.pid
-            || (snapshot.observation.guardian.startToken !== null
-                && snapshot.observation.guardian.startToken !== processStartToken(process.pid))
+        if (!snapshot || !isRecordedGuardian(snapshot.observation.guardian, process.pid, processStartToken)
             || JSON.stringify(snapshot.runtimeInvocation) !== JSON.stringify(runtimeInvocation)) {
             throw new Error("Session guardian registration could not be verified.");
         }
@@ -89,7 +90,7 @@ const guardian = createSessionOwnershipGuardian({
     },
     rollback: rollbackCapturedNativeSessionOwnership,
     async cleanup(binding, receipt, containerId, runtimeInvocation) {
-        const { cleanupCapturedNativeSessionOwnership } = await import("./session/composition/session-ownership.js");
+        const { cleanupCapturedNativeSessionOwnership } = await loadCleaning();
         await cleanupCapturedNativeSessionOwnership(binding, receipt, containerId, runtimeInvocation);
     },
     send(message) {
@@ -106,6 +107,7 @@ const guardian = createSessionOwnershipGuardian({
                 settled = true;
                 clearTimeout(timer);
                 if (error) { exitStatus = 1; reject(error); } else resolve();
+                if (!error && message.type === "ready") loadCleaning().catch(() => { /* The clean-up reports it. */ });
                 pendingSends--;
                 if (finishing && pendingSends === 0) process.exit(exitStatus);
             }

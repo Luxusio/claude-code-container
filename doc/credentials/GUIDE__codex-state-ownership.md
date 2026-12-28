@@ -92,8 +92,8 @@ probe; a socket failure can therefore leave the earlier private repair applied.
 
 Only a recognized disconnected socket link enters recovery. That phase obtains
 its own fresh native mount/control-directory context, then checks other
-same-source containers in order. Any peer that may still serve preserves the
-socket and refuses quarantine. Private scans include the target; socket scans
+same-source containers in order. With a peer that may still serve, the
+link stays and Codex starts in this container all the same. Private scans include the target; socket scans
 exclude either-direction target-ID prefixes before bulk inspection. Native peer
 facts are yielded in inspect order, so a first refusal occurs before later
 malformed records are examined. No phase retries or promises rollback.

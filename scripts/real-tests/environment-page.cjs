@@ -316,6 +316,14 @@ sandbox(async t => {
     // Here the server answers itself: this sandbox really has no Docker, and the agent is a stand-in.
     await page.setViewportSize({width:1280,height:1000});
     t.program("claude",'process.stdout.write("asked: "+(process.argv.at(-1).includes("docker 명령을 찾지 못했습니다")?"no docker":"other")+"\\r\\n");setInterval(()=>{},1000);');
+    await refresh({container:{state:"unavailable",reason:"engine-forbidden"}});
+    await panel.getByText("sudo usermod").waitFor();
+    await button("AI에게 맡기기").waitFor();
+    await look("no-right");
+    await page.setViewportSize({width:400,height:900});
+    await look("no-right-narrow");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= 400),"a cause with its remedy fits a narrow page");
+    await page.setViewportSize({width:1280,height:1000});
     await refresh({container:{state:"unavailable",reason:"engine-missing"}});
     await look("no-docker");
     await button("AI에게 맡기기").click();
