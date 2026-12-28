@@ -39,7 +39,7 @@ await task("F6","기획자의 오전",async t => {
         await delay(1000);
         assert.equal(await page.getByText("보기만 합니다").filter({visible:true}).count(),0);
         await t.picture(page,"trust");
-        const chosen = async () => (await t.screen(page)).split("\n").find(l => l.includes("❯")) ?? "";
+        const chosen = async () => (await t.screen(page)).split("\n").find(l => /^\s*[❯>] /.test(l)) ?? "";
         for (let i = 0; i < 3 && !/yes/i.test(await chosen()); i++) { await page.keyboard.press("ArrowDown"); await delay(300); }
         assert.match(await chosen(),/yes/i);
         await page.keyboard.press("Enter");

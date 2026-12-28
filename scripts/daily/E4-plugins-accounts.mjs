@@ -46,7 +46,7 @@ await task("E4","플러그인과 계정",async t => {
         await t.picture(page,"on");
     });
     await t.step("a new Claude session has its skill and its tools",async () => {
-        await talk("메모가 있니");
+        await talk("거기 있니");
         assert(t.models.claude.knows("notes_add"),"the tool");
         assert(t.models.claude.knows("Save and read short notes"),"the skill");
         await t.picture(page,"session-with");

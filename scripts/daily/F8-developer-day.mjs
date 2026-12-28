@@ -141,6 +141,10 @@ await task("F8","개발자의 하루",async t => {
         assert.equal(await page.getByText("No response requested.").count(),0);
     });
     await t.step("a copy with a session that runs is not removed, and one without is",async () => {
+        // After the computer went off, the talk with Codex goes on too. That work is done.
+        await page.locator(".thread-side").getByRole("button",{name:"스레드 목록"}).click();
+        await page.locator(".thread-list").getByText("안녕",{exact:true}).first().click({button:"right"});
+        await page.getByRole("menuitem",{name:/^(닫기|종료)$/}).click();
         await wholeGit();
         await merge("feature/discount");
         await menu("shop--feature-discount","제거");
@@ -148,6 +152,8 @@ await task("F8","개발자의 하루",async t => {
         await t.picture(page,"refused");
         await sheet().getByRole("button",{name:"닫기"}).click();
         assert(existsSync(discount));
+        // A closed session goes on unseen for 30 s, so that the user can bring it back.
+        await until(async () => !/세션/.test(await line("shop--feature-dark-mode").innerText()),"the closed talk has ended",40000);
         await menu("shop--feature-dark-mode","제거");
         await sheet().getByRole("button",{name:"제거",exact:true}).click();
         await sheet().waitFor({state:"detached"});
