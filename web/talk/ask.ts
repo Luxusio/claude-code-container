@@ -1,4 +1,5 @@
 import type { Ask } from "../../src/agent/application/asks.js";
+import { RequestError, type App, type Send } from "../app/contract";
 import { createDrafts } from "../app/drafts";
 import { button, setButton } from "../ui/atoms/button";
 import { input } from "../ui/atoms/input";
@@ -9,6 +10,14 @@ import { bare } from "../ui/atoms/bare";
 
 /** `decide` tells whether the answer arrived. */
 interface Acts { decide(allow: boolean, answers?: Record<string,string>): Promise<boolean>; terminal(): void }
+/** Somebody was quicker in another window or in the terminal. The question is gone then, so there is nothing to try again. */
+export async function answerAsk(app: Pick<App,"say">, send: Send, params: object) {
+    try { await send("talkAnswer",params); }
+    catch (error) {
+        if (!(error instanceof RequestError) || error.code !== "answered") throw error;
+        app.say("다른 곳에서 먼저 답했습니다.");
+    }
+}
 /** By question. The card of a question is built anew whenever the user comes back to it. */
 interface Written { picked: string[]; own: string }
 const drafts = createDrafts<Map<string,Written>>({fresh:() => new Map(),written:all => [...all.values()].some(w => w.picked.length > 0 || !!w.own.trim()),join:(a,b) => new Map([...a,...b])});

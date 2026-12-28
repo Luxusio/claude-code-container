@@ -416,7 +416,11 @@ export const nativeGit: Git = {
         const here = new Set(await firsts("--branches","--remotes","--tags"));
         return (await firsts(there)).some(commit => here.has(commit));
     },url),
-    async setOrigin(common, url) { output(await query(common,["config","--replace-all","remote.origin.url",url])); },
+    async setOrigin(common, url, former) {
+        const push = found(await query(common,["config","--get","remote.origin.pushurl"]));
+        if (push !== undefined && former(push)) output(await query(common,["config","--unset-all","remote.origin.pushurl"]));
+        output(await query(common,["config","--replace-all","remote.origin.url",url]));
+    },
     async candidates(common, text) {
         // Git on macOS stores names in composed form, whatever the keyboard or the page sent.
         const name = text.normalize("NFC");

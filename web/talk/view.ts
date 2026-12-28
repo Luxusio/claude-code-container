@@ -20,7 +20,7 @@ import { textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
-import { askCard } from "./ask";
+import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
 import { parts, beganOtherwise, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
@@ -139,7 +139,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     async function act(about: string, action: string, params: object, {of}: Target = target()) {
         // Nothing of it reached a session.
         if (of.session === undefined) return true;
-        try { await app.change({about,of,done:() => undefined,run:send => send(action,{...of,...params})}); return true; }
+        try { await app.change({about,of,done:() => undefined,run:send => action === "talkAnswer" ? answerAsk(app,send,{...of,...params}) : send(action,{...of,...params})}); return true; }
         catch (error) { app.failed(error); return false; }
     }
     /** Whether nothing can be said now. Not while the conversation is still being read. */

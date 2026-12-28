@@ -16,7 +16,7 @@ import { archiveTalk } from "../sessions/talk-archive";
 import { olderWords, onArchive, openTalk } from "../sessions/talks";
 import { startSession, undecided } from "../sessions/start";
 import { complete, sessionMenu } from "../sessions/menu";
-import { askCard } from "../talk/ask";
+import { answerAsk, askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
 import { createTalk, type Opening } from "../talk/view";
 import { bare, button, empty, h, iconButton, menu, select, time, type MenuItem } from "../ui";
@@ -106,7 +106,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     /** Whether it was done. */
     const change = async (what: string, action: string, params: object) => {
         const of = {project:project!.id};
-        try { await threads.during(() => app.change({about:what,of,done:() => undefined,run:send => send(action,{...of,...params})})); return true; }
+        try { await threads.during(() => app.change({about:what,of,done:() => undefined,run:send => action === "talkAnswer" ? answerAsk(app,send,{...of,...params}) : send(action,{...of,...params})})); return true; }
         catch (error) { app.failed(error); return false; }
     };
     /** Its container does not run. It is prepared here, or the user chooses this computer. Resolves with that choice. */

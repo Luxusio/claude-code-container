@@ -298,13 +298,16 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     function original(address: string): Promise<{repository: Repository; fresh: boolean}> {
         const remote = parseRemote(address);
         return exclusive("clone-" + places.digest(remote.key),async () => {
-            const directory = places.original(remote.key,remote.name);
             const known = store.read().repositories.find(r => r.key === remote.key);
             if (known && places.exists(known.common)) return {repository:known,fresh:false};
             if (known && store.read().copies.some(c => c.repository === known.id)) checked(known);
-            const here = git.link(directory);
-            const moved = here.kind === "repository" && store.read().repositories.find(r => r.kind === "managed" && r.common === here.common && r.key !== remote.key);
-            if (moved) throw new RepositoryError("address-changed","The repository from this address was moved to " + moved.url + ". Add it with that address.",{url:moved.url});
+            // The repository that was cloned from here follows another address by now. Whether it is still the same one here nobody knows.
+            const isMoved = (path: string) => {
+                const here = git.link(path);
+                return here.kind === "repository" && store.read().repositories.some(r => r.kind === "managed" && r.common === here.common && r.key !== remote.key);
+            };
+            let directory = places.original(remote.key,remote.name);
+            for (let n = 2; isMoved(directory); n++) directory = places.original(remote.key + " " + n,remote.name);
             const fresh = !places.exists(directory);
             if (fresh) await places.publish(directory,async partial => {
                 const {defaultBranch} = await git.clone(remote.url,partial);
@@ -329,7 +332,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             if (isTaken) throw new RepositoryError("address-taken","CCC already has another original of the repository at " + remote.url + ".");
             if (!await git.serves(repository.common,remote.url)) throw new RepositoryError("address-other","Another repository is at " + remote.url + ".");
             const {defaultBranch} = await git.refresh(repository.common,remote.url);
-            await git.setOrigin(repository.common,remote.url);
+            await git.setOrigin(repository.common,remote.url,url => { try { return parseRemote(url).key === repository.key; } catch { return false; } });
             store.update(records => {
                 const known = records.repositories.find(r => r.id === repository.id);
                 if (known) Object.assign(known,{key:remote.key,url:remote.url,name:remote.name,defaultBranch});
