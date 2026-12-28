@@ -129,7 +129,10 @@ async function day(t) {
         await dialog.getByLabel("작업 사본").click(); await page.locator("button[role=option]").filter({hasText:"새-메뉴"}).click(); await shot("new-session");
         await dialog.locator("button[type=submit]").click(); await dialog.waitFor({state:"detached",timeout:60000}); 
         // The copy is a new folder for Claude, so it asks once more.
-        if (here) { await shot("copy-asks"); await talk.getByRole("button",{name:"터미널에서 답하기"}).click(); }
+        if (here) { await shot("copy-asks"); 
+            try { await talk.getByRole("button",{name:"터미널에서 답하기"}).click(); }
+            catch (error) { await page.getByRole("button",{name:"터미널로 보기"}).click(); await delay(1500); await shot("copy-failed-terminal"); console.log(await t.screen(page)); throw error; }
+        }
         // Here it knows the repository, and asks once whether it may decide alone from now on. Both have the wanted answer second.
         await t.sees(page,here ? /auto mode as my default|Yes, I trust/ : "Yes, I trust",undefined,30000); await shot("copy-trust");
         await page.keyboard.press("ArrowDown"); await delay(300); await page.keyboard.press("Enter");
