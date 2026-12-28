@@ -223,9 +223,18 @@ describe("native stale-parent retirement", () => {
             claims.reconcileSessionClaimsInHeldLifecycleLock("project"));
         expect(result).toEqual({ claims: [] }); expect(existsSync(own)).toBe(false);
         // Only an intact record proves that this session was to stop the container.
-        expect(createSessionClaimsStore({ directory: () => effects.directory, platform: () => process.platform }).leftContainer.read("project")?.containerId)
-            .toBe(history === "ready" ? containerId : undefined);
+        const left = () => createSessionClaimsStore({ directory: () => effects.directory, platform: () => process.platform }).leftDuties.read("project");
+        expect(left().map(duty => duty.containerId)).toEqual(history === "ready" ? [containerId] : []);
         expect(effects.spawn).not.toHaveBeenCalled(); expect(effects.cleanup).not.toHaveBeenCalled();
+        // Whoever ends last does all of it, also for the devices. A device that does not stop holds up nothing.
+        effects.cleanup.mockImplementation(() => { throw new Error("device busy"); });
+        effects.spawn.mockImplementation((_file, args: string[]) => ({ status: 0, signal: null, stderr: "", stdout: args.includes("ps") ? containerId + "\n" : "" }));
+        const said = vi.spyOn(console, "error").mockReturnValue(undefined);
+        claims.settleLeftDuties("project");
+        expect(effects.cleanup.mock.calls).toEqual(history === "ready" ? [[root, 5000, undefined]] : []);
+        expect(effects.spawn.mock.calls.filter(([, args]) => args.includes("stop"))).toHaveLength(history === "ready" ? 1 : 0);
+        expect(said).toHaveBeenCalledTimes(history === "ready" ? 1 : 0);
+        expect(left()).toEqual([]);
     });
 
     it("preserves a same-path replacement created after stale liveness was observed", () => {

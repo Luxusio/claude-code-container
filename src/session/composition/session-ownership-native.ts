@@ -62,10 +62,9 @@ export async function rollbackCapturedNativeSessionOwnership(
     const { createNativeSessionClaims } = await import("./session-claims.js");
     const prefix = sessionClaimPrefix(getProjectId(binding.projectPath), binding.profile);
     await withLifecycleLockAsync(prefix, () => {
-        if (isNativeSessionOwnershipRevoked(receipt)) return;
         const claims = createNativeSessionClaims(withLifecycleLock);
-        claims.settleCapturedResponsibilityInHeldLifecycleLock(binding, receipt);
-        claims.stopLeftContainerInHeldLifecycleLock(prefix);
+        if (!isNativeSessionOwnershipRevoked(receipt)) claims.settleCapturedResponsibilityInHeldLifecycleLock(binding, receipt);
+        claims.settleLeftDutiesInHeldLifecycleLock(prefix);
     });
 }
 
