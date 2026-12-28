@@ -131,6 +131,10 @@ export function parseWindowsProcessFacts(output) {
  * @param {string} platform */
 export const processAnswerMs = platform => platform === 'win32' ? 20_000 : 5000;
 
+/** The first statement of every PowerShell that answers a question about processes. Without it the first command makes
+ * PowerShell read all installed modules, which takes 20 to 30 seconds for a user whose list of them is not stored yet. */
+export const windowsSystemModulesOnly = "$env:PSModulePath = [Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\Modules'";
+
 /** The answer of `kill(pid,0)`. No permission means that a process with this number runs.
  * @param {string|undefined} code of the error, or undefined without one @returns {'alive'|'exited'|'unknown'} */
 export function livenessOfSignal(code) {

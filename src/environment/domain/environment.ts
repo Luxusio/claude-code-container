@@ -133,6 +133,8 @@ export function changedFiles(output: string, mounts: string[], copied: string[] 
         groups:[...groups].map(([path,count]) => ({path,count})).sort((a,b) => b.count - a.count || (a.path < b.path ? -1 : 1)).slice(0,shown)};
 }
 
+/** An agent wants a folder of the computer, and the user has not decided yet. */
+export interface FolderRequest { id: string; project: string; session: string; path: string; reason: string; readonly: boolean; at: number }
 /** Opens or closes one folder of the computer in the running containers of `root`. */
 export interface FolderChange { root: string; path: string; open: boolean; readonly?: boolean }
 
