@@ -64,8 +64,8 @@ else await task("A9","ccc 명령을 새 버전으로 바꾸고 지우기 (Window
         assert(said.includes("still"),said);
         assert.equal(existsSync(join(folder,"ccc.cmd")),false);
         assert(releases().includes(first));
-        await say("명령을 지운 뒤");
-        await answered("명령을 지운 뒤");
+        await say("마지막 인사");
+        await answered("마지막 인사");
     });
     await t.step("once everything has ended, nothing is left",async () => {
         await server.stop();
