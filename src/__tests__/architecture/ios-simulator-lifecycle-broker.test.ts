@@ -108,6 +108,30 @@ process.disconnect();
 }
 
 describe("iOS authenticated broker lifecycle", () => {
+    it("removes the simulator of a creation that ended before its record was written, and keeps one from before", async () => {
+        await withHttp(async c => {
+            const name = `ccc-${c.ownerId}-broker`, simulators = new Map([["KEPT", name]]);
+            let interrupted = true, made = 0;
+            c.setNative(command => {
+                const [, verb, target] = command.args ?? [];
+                if (verb === "create") {
+                    simulators.set(`MADE-${++made}`, target);
+                    if (interrupted) throw Error("ended here");
+                }
+                if (verb === "delete") simulators.delete(target);
+                const stdout = verb === "list" ? JSON.stringify({ devices: { runtime: [...simulators].map(([udid, label]) => ({ name: label, udid, state: "Shutdown" })) } })
+                    : verb === "create" ? `MADE-${made}\n` : "";
+                return { ...command, status: 0, stderr: "", stdout };
+            });
+            const create = { command: "device_create", deviceId: "ios-broker", name: "Broker", createSimulator: true, deviceType: "phone-type", runtime: "runtime-id" };
+            await c.invoke(create).catch(() => undefined);
+            expect([...simulators.keys()]).toEqual(["KEPT", "MADE-1"]);
+            expect(c.records()).toEqual([]);
+            interrupted = false;
+            expect(await c.invoke(create)).toMatchObject({ status: 200, payload: { result: { device: { udid: "MADE-2" } } } });
+            expect([...simulators.keys()]).toEqual(["KEPT", "MADE-2"]);
+        });
+    });
     it("dispatches four operations with broker-only defaults, auth, dry-run and duplicate classification", async () => {
         await withHttp(async c => {
             const create = { command: "device_create", deviceId: "ios-broker", name: "Broker", createSimulator: true, deviceType: "phone-type", runtime: "runtime-id" };
@@ -115,7 +139,8 @@ describe("iOS authenticated broker lifecycle", () => {
             const dry = await c.invoke({ ...create, dryRun: true }); expect(dry).toMatchObject({ status: 200, payload: { result: { invoked: false, dryRun: true } } });
             expect(c.records()).toEqual([]); expect(c.calls).toEqual([]);
             const created = await c.invoke(create); expect(created).toMatchObject({ status: 200, payload: { result: { device: { id: "ios-broker", udid: "created-udid", authority: "host-broker", status: "stopped" } } } });
-            expect(c.calls[0]).toMatchObject({ command: { provider: "simctl", args: ["simctl", "create", `ccc-${c.ownerId}-broker`, "phone-type", "runtime-id"] }, timeoutMs: 5000, outputLimit: 32768 });
+            expect(c.calls[0]).toMatchObject({ command: { args: ["simctl", "list", "devices", "-j"] } });
+            expect(c.calls[1]).toMatchObject({ command: { provider: "simctl", args: ["simctl", "create", `ccc-${c.ownerId}-broker`, "phone-type", "runtime-id"] }, timeoutMs: 5000, outputLimit: 32768 });
             expect((await c.invoke(create)).status).toBe(409);
             const start = await c.invoke({ command: "device_start", deviceId: "ios-broker", waitForBoot: true });
             expect(start).toMatchObject({ status: 200, payload: { result: { device: { status: "running" }, invoked: true } } });

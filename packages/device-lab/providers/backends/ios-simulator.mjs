@@ -26,6 +26,8 @@ import { fail, jsonResult, textResult, truncateDiagnosticText } from "../respons
 import { screenshotFileResult } from "../screenshot-file.mjs";
 import { claimIosDevice, findIosDevice, readIosDevices, transitionIosDevice, updateIosDevice } from "../state/ios-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
+import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
+import { simulatorOfCreation } from "../domain/lifecycle/unfinished-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
 import { inspectRecordedRuntime, processIsAlive, terminateRecordedRuntime, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
@@ -385,6 +387,27 @@ function reconcileIosDevice(device, discovery = iosDiscovery(), inventory) { ret
 
 export function listIosDevices({ identityOnly = false } = {}) { return deviceObservation.owned({identityOnly}); }
 
+const iosSimulatorNative = createIosSimulatorNative({run, runWithTimeout, simctlJson});
+
+function createNotedSimulator(xcrun, name, deviceType, runtime) {
+    noteDeviceCreation(() => {
+        const listed = iosSimulatorNative.inventory(xcrun);
+        if (listed.kind === "failed") return { name, nameWasFree: false };
+        const before = listed.devices.filter(simulator => simulator.name === name).map(simulator => String(simulator.udid));
+        return { name, nameWasFree: before.length === 0, before };
+    });
+    return iosSimulatorNative.createSimulator(xcrun, name, deviceType, runtime);
+}
+
+function removeUnfinishedSimulator(note, records) {
+    const { xcrun } = iosDiscovery();
+    const listed = iosSimulatorNative.inventory(xcrun);
+    if (listed.kind === "failed" || !isOwnedSimulatorName(note.made.name)) return false;
+    const found = simulatorOfCreation(note, listed.devices, records);
+    return found.kind === "absent"
+        || found.kind === "made" && iosSimulatorNative.simulatorOperation(xcrun, "delete", found.udid).kind === "succeeded";
+}
+
 const iosSimulatorLifecycle = createIosSimulatorLifecycle({
     iosDeviceId: (...args) => iosDeviceId(...args),
     readIosDevices: (...args) => readIosDevices(...args),
@@ -393,7 +416,8 @@ const iosSimulatorLifecycle = createIosSimulatorLifecycle({
     slug: (...args) => slug(...args),
     isOwnedSimulatorName: (...args) => isOwnedSimulatorName(...args),
     iosDiscovery: (...args) => iosDiscovery(...args),
-    ...createIosSimulatorNative({run, runWithTimeout, simctlJson}),
+    ...iosSimulatorNative,
+    createSimulator: createNotedSimulator,
     ownerId: (...args) => ownerId(...args),
     appiumPortForIosDevice: (...args) => appiumPortForIosDevice(...args),
     claimIosDevice: (...args) => claimIosDevice(...args),
@@ -507,7 +531,9 @@ export async function handleIosTool(name, args) {
     if (!deviceId) return handleIosToolUnlocked(name, args);
     if (!createsDevice && !findIosDevice(deviceId)) return handleIosToolUnlocked(name, args);
     try {
-        return await withOwnerDeviceOperation("ios", deviceId, () => handleIosToolUnlocked(name, args));
+        const operate = () => handleIosToolUnlocked(name, args);
+        return await withOwnerDeviceOperation("ios", deviceId, () => createsDevice
+            ? withDeviceCreation("ios", deviceId, removeUnfinishedSimulator, operate) : operate());
     } catch (error) {
         if (error?.code !== "shared-mutation-lock-timeout") throw error;
         return textResult(false, `iOS Simulator device operation lock failed: ${error instanceof Error ? error.message : String(error)}`);

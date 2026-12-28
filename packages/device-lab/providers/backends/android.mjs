@@ -31,6 +31,7 @@ import { readAndroidAvdIdentity } from "../state/android-avd-identity.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath } from "../state/windows-system-powershell.mjs";
 import { claimAndroidDevice, findAndroidDevice, mutateAndroidDevices, readAndroidDevices, transitionAndroidDevice, updateAndroidDevice } from "../state/android-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
+import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
 import { terminateRecordedRuntimeTree, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
@@ -720,6 +721,8 @@ export function listAndroidDevices() { return deviceObservation.owned(); }
 
 const androidEmulatorLifecycle = createAndroidEmulatorLifecycle({
     provisionAndroidAvd(discovery, input) {
+        // The lifecycle looked just before: no AVD has this name.
+        noteDeviceCreation(() => ({ name: input.avdName, nameWasFree: true, root: androidAvdHome() }));
         const args = ["create", "avd", "--name", input.avdName, "--package", input.systemImage, "--force"];
         if (input.deviceProfile) args.push("--device", input.deviceProfile);
         const diagnostic = runWithInput(discovery.native.avdmanager, args, "no\n", { timeout: 300_000 });
@@ -1134,6 +1137,14 @@ async function handleAndroidToolUnlocked(name, args) {
     }
 }
 
+function removeUnfinishedAvd({ made }) {
+    const root = approvedAndroidAvdRoot(made.root);
+    if (!root || !isSafeProvisionedAvdName(made.name)) return false;
+    if (!listOwnedAndroidAvdArtifacts(ownerId(), { root }).some(artifact => artifact.name === made.name)) return true;
+    const verifyInactive = () => androidAvdIsInactive(androidDiscovery(), { avdName: made.name });
+    return verifyInactive() && deleteOwnedAndroidAvd(made.name, { avdRoot: root, verifyInactive }).ok;
+}
+
 export async function handleAndroidTool(name, args) {
     if (name === "device_create" && !backendHintAllows(args, "android-emulator")) return undefined;
     if (name === "device_record_video_start" && backendHintAllows(args, "android-emulator")
@@ -1152,9 +1163,11 @@ export async function handleAndroidTool(name, args) {
     if (!createsDevice && !findAndroidDevice(deviceId)) return handleAndroidToolUnlocked(name, args);
     try {
         const fencesAndroidPort = createsDevice || name === "device_start";
-        return await withOwnerDeviceOperation("android", deviceId, () => fencesAndroidPort
+        const operate = () => fencesAndroidPort
             ? withAndroidEmulatorPortAllocation(() => handleAndroidToolUnlocked(name, args))
-            : handleAndroidToolUnlocked(name, args));
+            : handleAndroidToolUnlocked(name, args);
+        return await withOwnerDeviceOperation("android", deviceId, () => createsDevice
+            ? withDeviceCreation("android", deviceId, removeUnfinishedAvd, operate) : operate());
     } catch (error) {
         if (error?.code !== "shared-mutation-lock-timeout") throw error;
         return textResult(false, `Android device operation lock failed: ${error instanceof Error ? error.message : String(error)}`);

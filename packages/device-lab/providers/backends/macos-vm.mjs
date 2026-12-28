@@ -21,6 +21,7 @@ import { fail, jsonResult, textResult } from "../responses.mjs";
 import { readScreenshotFile } from "../screenshot-file.mjs";
 import { claimMacosDevice, findMacosDevice, readMacosDevices, transitionMacosDevice, updateMacosDevice } from "../state/macos-state.mjs";
 import { withOwnerDeviceOperation, withOwnerDeviceOperations } from "../state/device-store.mjs";
+import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
 import { inspectRecordedRuntime } from "../adapters/recorded-runtime.mjs";
@@ -101,7 +102,13 @@ const macosVmNativeLifecycle = createMacosVmLifecycleApplication({
         const result = tartProviderPlan(device,name);
         return result.error ? {error:{kind:'native',evidence:result.error}} : {plan:macosNativePlan(result.plan)};
     },
-    cloneInstance: (plan,source,target) => macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,['clone',source,target],'clone')),
+    cloneInstance: (plan,source,target) => {
+        noteDeviceCreation(() => {
+            const before = macosInstanceState(plan, target);
+            return before === "absent" || before === "unknown" ? { name: target, nameWasFree: before === "absent" } : null;
+        });
+        return macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,['clone',source,target],'clone'));
+    },
     deleteInstance: macosDeleteInstance,
     stopInstance: macosStopInstance,
     instanceState: plan => macosInstanceState(plan, plan.providerInstance),
@@ -1383,6 +1390,13 @@ async function handleMacosToolUnlocked(name, args, admittedDeviceId) {
     }
 }
 
+function removeUnfinishedVm({ made }) {
+    const plan = macosNativePlan(macosProviderPlan({ provider: "tart", providerInstance: made.name }));
+    const found = macosInstanceState(plan, made.name);
+    return found === "absent" || found === "stopped" && made.nameWasFree
+        && made.name.startsWith(`ccc-${ownerId()}-`) && macosDeleteInstance(plan, made.name).ok;
+}
+
 export async function handleMacosTool(name, args) {
     if (!requiresOwnerDeviceOperation("macos", name) && !["device_status", "device_record_video_status"].includes(name)) return handleMacosToolUnlocked(name, args);
     const createsDevice = ["device_create", "device_base_image_create", "device_base_image_clone"].includes(name);
@@ -1392,11 +1406,13 @@ export async function handleMacosTool(name, args) {
     const admittedDeviceId = createsDevice ? macosDeviceId() : undefined;
     const deviceId = admittedDeviceId ?? (typeof args?.deviceId === "string" ? args.deviceId : null);
     if (!deviceId) return handleMacosToolUnlocked(name, args);
+    const handled = () => handleMacosToolUnlocked(name, args, admittedDeviceId);
+    const operate = () => createsDevice ? withDeviceCreation("macos", deviceId, removeUnfinishedVm, handled) : handled();
     try {
         if (name === "device_base_image_clone" && typeof args?.sourceDeviceId === "string") {
-            return await withOwnerDeviceOperations("macos", [deviceId, args.sourceDeviceId], () => handleMacosToolUnlocked(name, args, admittedDeviceId));
+            return await withOwnerDeviceOperations("macos", [deviceId, args.sourceDeviceId], operate);
         }
-        return await withOwnerDeviceOperation("macos", deviceId, () => handleMacosToolUnlocked(name, args, admittedDeviceId));
+        return await withOwnerDeviceOperation("macos", deviceId, operate);
     } catch (error) {
         if (error?.code !== "shared-mutation-lock-timeout") throw error;
         return textResult(false, `macOS VM device operation lock failed: ${error instanceof Error ? error.message : String(error)}`);

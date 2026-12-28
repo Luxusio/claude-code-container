@@ -286,7 +286,7 @@ describe("macOS current native facade", () => {
         commands.timed.mockReturnValue({ status: 7, stdout: "", stderr: "clone refused" });
         expect((await create({ sourceImage: "base-image" }))?.isError).toBe(true);
         expect(state.readMacosDevices()).toEqual([]);
-        expect(commands.timed.mock.calls.map(([, args]) => args[0])).toEqual(["clone"]);
+        expect(commands.timed.mock.calls.map(([, args]) => args[0])).toEqual(["list", "clone"]);
     });
 
     it("uses the actual relative native route with retained IP10000 and SCP/chmod30000 caps", async () => {
