@@ -4,7 +4,7 @@
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { release, tmpdir } from "node:os";
 import { delimiter, dirname, join, parse } from "node:path";
@@ -53,13 +53,24 @@ function running(...folders) {
     return lines.split(/\r?\n/).map(l => /^\s*(\d+) (.*)$/.exec(l)).filter(m => m && Number(m[1]) !== process.pid && folders.some(f => m[2].includes(f))).map(m => ({pid:Number(m[1]),command:m[2]}));
 }
 
+/** Nobody can write in this folder any more, or everybody again. The mark "read only" of a folder means nothing on Windows. */
+function chmodAll(path, writable) {
+    if (windows) return void execFileSync("icacls",[path,...(writable ? ["/remove:d",process.env.USERNAME] : ["/deny",process.env.USERNAME + ":(OI)(CI)(WD,AD,WA,WEA,DC,DE)"]),"/Q"],{stdio:"ignore",windowsHide:true});
+    const isFolder = lstatSync(path).isDirectory();
+    if (writable) chmodSync(path,isFolder ? 0o755 : 0o644);
+    if (isFolder) for (const name of readdirSync(path)) chmodAll(join(path,name),writable);
+    if (!writable) chmodSync(path,isFolder ? 0o555 : 0o444);
+}
+
+/** What a server printed that is no answer to a full disk. */
+const faults = text => text.replace(/^.*Background work: Error ENOSPC\n(?: {4}.*\n)*/gm,"");
 /** Programs of one user: they name the home, or have it in their environment. Several users of one computer can share an installed CCC. */
 function ownedBy(home, prefix) {
     // Windows shows no environment of others. There every run has its own prefix.
     if (windows) return running(home,prefix);
     const named = running(home), has = text => new RegExp("(^|[\\s\\0])HOME=" + RegExp.escape(home) + "($|[\\s\\0])").test(text);
     const others = process.platform === "linux"
-        ? readdirSync("/proc").filter(name => /^\d+$/.test(name)).filter(pid => { try { return has(readFileSync(`/proc/${pid}/environ`,"utf8")); } catch { return false; } }).map(pid => ({pid:Number(pid),command:""}))
+        ? readdirSync("/proc").filter(name => /^\d+$/.test(name)).filter(pid => { try { return has(readFileSync(`/proc/${pid}/environ`,"utf8")); } catch { return false; } }).flatMap(pid => { try { return [{pid:Number(pid),command:readFileSync(`/proc/${pid}/cmdline`,"utf8").replaceAll("\0"," ").trim()}]; } catch { return []; } })
         : execFileSync("ps",["-axEwwo","pid=,command="],{encoding:"utf8",maxBuffer:32 * 1024 * 1024}).split("\n").filter(has).map(line => ({pid:parseInt(line),command:line}));
     return [...named,...others.filter(o => o.pid !== process.pid && !named.some(n => n.pid === o.pid))];
 }
@@ -68,13 +79,13 @@ function ownedBy(home, prefix) {
  * Runs one task of the list. `run` gets the day `t` and does the steps with `t.step`. The first step that fails ends the task,
  * unless it is started with `t.also`. `t.skip` says what this computer cannot do.
  * @param {string} id  number in the list, for example "B2"
- * @param {{home?: string, claude?: Function}} options  `home`: name of the home folder. `claude`: what the model behind Claude Code answers, see fixtures/claude-model.mjs
+ * @param {{home?: string, on?: string, claude?: Function}} options  `home`: name of the home folder. `on`: folder on another disk that holds it. `claude`: what the model behind Claude Code answers, see fixtures/claude-model.mjs
  */
 export async function task(id, title, run, options = {}) {
     const began = Date.now(), steps = [], notes = [], shots = join(out,"pictures");
     mkdirSync(shots,{recursive:true});
     // A Unix socket path is limited to about 100 bytes. Windows users have a Korean name and a space in it often enough.
-    const base = realpathSync.native(mkdtempSync(join(windows ? tmpdir() : "/tmp","ccc-d-"))), home = join(base,options.home ?? (windows ? "홍 길동" : "u"));
+    const base = realpathSync.native(mkdtempSync(join(options.on ?? (windows ? tmpdir() : "/tmp"),"ccc-d-"))), home = join(base,options.home ?? (windows ? "홍 길동" : "u"));
     mkdirSync(home,{recursive:true});
     const models = {claude:await claude.model(options.claude),codex:await codex.model()};
     const env = clean(home);
@@ -196,7 +207,7 @@ export async function task(id, title, run, options = {}) {
             return {terminal,url,async stop() {
                 // The file is gone before the program is, and what still belongs to it would end with its window.
                 const {identity,pid:known} = json(join(more?.env?.HOME ?? home,".ccc/server/state/server.json")) ?? {}, pid = identity?.pid ?? known, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
-                if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(terminal.screen())) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
+                if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(faults(terminal.screen()))) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
@@ -211,7 +222,7 @@ export async function task(id, title, run, options = {}) {
                 const page = await context.newPage();
                 pages.add(page);
                 page.on("pageerror",error => t.problems.push(hide(error.stack)));
-                page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
+                page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_INTERNET|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
                 await page.goto(url);
                 return page;
             }};
@@ -249,9 +260,18 @@ export async function task(id, title, run, options = {}) {
             const text = codex.settings(models.codex.port,"/nowhere").split("\n[projects.")[0] + "\n";
             writeFileSync(join(home,".codex/config.toml"),text + folders.map(f => `[projects.${JSON.stringify(f)}]\ntrust_level = "trusted"\n`).join(""));
         },
+        /** Nobody can write in this folder until `unlock`. */
+        lock: path => chmodAll(path,false), unlock: path => chmodAll(path,true),
         /** The power goes off: everything of CCC ends at once, in no order. */
-        async crash() { for (const {pid} of ownedBy(home,prefix)) kill(pid); for (const terminal of [...terminals]) terminal.close(); await until(() => !ownedBy(home,prefix).length,"everything ended"); },
-        running:() => ownedBy(home,prefix),
+        async crash() {
+            const all = ownedBy(home,prefix);
+            // None of them may see the end of another one and write it down.
+            if (!windows) for (const {pid} of all) try { process.kill(pid,"SIGSTOP"); } catch { /* ended */ }
+            for (const {pid} of all) kill(pid);
+            for (const terminal of [...terminals]) terminal.close(); await until(() => !ownedBy(home,prefix).length,"everything ended");
+        },
+        /** What runs of CCC and of its sessions. The terminals of the task itself are the user's. */
+        running() { const own = new Set([...terminals].map(terminal => terminal.pid)); return ownedBy(home,prefix).filter(({pid}) => !own.has(pid)); },
         /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */
         after(work) { cleaning.push(work); },
     };
