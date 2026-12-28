@@ -15,8 +15,9 @@ interface Offers { connections: Tracker[]; automations: Catalog["automations"]; 
 const newWork = "new:";
 
 async function offers(app: App): Promise<Offers> {
-    const [{connections},{automations,projects}] = await Promise.all([trackers(app),app.request<Catalog>("dashboardCatalog")]);
-    return {connections,automations,projects};
+    const [{connections},{automations},{projects}] = await Promise.all([trackers(app),app.request<Catalog>("dashboardCatalog"),app.request("projectList")]);
+    // The folder of a session without a project is no place for an issue.
+    return {connections,automations,projects:projects.filter(p => !p.loose)};
 }
 /** Asks for a new list of issues, or changes the one of `entry`. `home`: where that stands or shall stand, whatever the page shows when it is saved. */
 export async function editBoard(app: App, entry?: WidgetEntry, home = homes().current()?.id): Promise<void> {

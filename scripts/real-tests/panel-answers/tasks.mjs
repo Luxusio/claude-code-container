@@ -152,4 +152,26 @@ export const parts = {
         await t.panel("tasks",{task:id(1)});
         await t.page.getByRole("heading",{name:"작업 1"}).waitFor();
     },
+    async "long words of an agent stay inside the page of the task"(t) {
+        const long = "낱말".repeat(150);
+        await begin(t,[task(1,{title:long.slice(0,200),state:"blocked",reason:long,steps:[{id:"s1",title:long.slice(0,200),done:false}],shown:{state:"attention",why:"blocked"},
+            pieces:[{type:"text",title:long.slice(0,200),text:long},{type:"table",columns:["가"],rows:[[long.slice(0,200)]]},{type:"checks",items:[{text:long,ok:true}]},{type:"chart",bars:[{label:long.slice(0,60),value:3}]}]})]);
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByRole("heading",{level:2}).waitFor();
+        for (const width of [380,1200]) {
+            await t.page.setViewportSize({width,height:700});
+            const [inside,room,bar] = await t.page.evaluate(() => { const place = document.querySelector(".item").parentElement; return [place.scrollWidth,place.clientWidth,document.querySelector(".piece-chart>i").getBoundingClientRect().width]; });
+            assert.equal(inside,room,"nothing stands out at " + width);
+            assert.ok(bar >= 40,"the bar has room: " + bar);
+        }
+    },
+    async "the folder of a session without a project is no choice for a new task, and its tasks do not show its name"(t) {
+        await begin(t,[task(1),task(2,{project:"l"})]);
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"},{id:"l",name:"20261228-1",loose:true}]}});
+        await t.panel("tasks",{});
+        await t.page.getByText("프로젝트 없음").waitFor();
+        await t.page.getByRole("button",{name:"작업 추가"}).click();
+        await t.page.getByRole("combobox",{name:"프로젝트"}).click();
+        assert.deepEqual(await t.page.getByRole("option").allInnerTexts(),["가게"]);
+    },
 };

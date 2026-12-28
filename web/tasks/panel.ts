@@ -7,7 +7,8 @@ import { stepsField } from "./actions";
 import { mountItem } from "./item";
 import { progress, states, whyText, type TaskRow } from "./words";
 
-interface Named { id: string; name: string }
+/** `loose`: a folder that CCC made for a session without a project. Its name says nothing to the user. */
+interface Named { id: string; name: string; loose?: true }
 const order = ["attention","doing","todo"] as const, keptOpen = 10;
 
 /** What agents and the user do in all projects. Agents report it themselves; CCC only adds what it knows about their sessions. */
@@ -19,12 +20,12 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
     const found = reading.reader({of:() => "all",place:problem,events:["task.changed","session.*","agent.*","message.changed","inbox.changed","project.*"],every:30000,
         async read(_all,signal) {
             const [{tasks},{projects}] = await Promise.all([app.request("taskList",{},signal),app.request("projectList",{},signal)]);
-            return {tasks,projects:projects.map(({id,name}) => ({id,name}))};
+            return {tasks,projects:projects.map(({id,name,loose}): Named => ({id,name:loose ? "프로젝트 없음" : name,...(loose ? {loose} : {})}))};
         },
         draw});
 
     async function create() {
-        const projects = found.value()?.projects ?? [], adding = createIntent();
+        const projects = (found.value()?.projects ?? []).filter(p => !p.loose), adding = createIntent();
         if (!projects.length) return app.say("먼저 프로젝트를 추가하세요.");
         const title = input({max:200}), steps = stepsField(textarea({rows:4}),"한 줄에 하나씩 적습니다. 비워 두어도 됩니다."), project = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
         title.required = true;
