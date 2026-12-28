@@ -21,7 +21,7 @@ function coldLockFixture(identityDelayMs = 250, initialRecord) {
     const locks = createSharedMutationLock({
         variant: "provider", key: path => path, ownerContext: () => [],
         runOwnerContext: (_key, _token, operation) => operation(), capture: () => [], check: () => undefined,
-        token: () => "a".repeat(32), pid: () => identity.pid, host: () => "test-host", boot: () => "test-boot",
+        token: () => "a".repeat(32), pid: () => identity.pid, host: () => "test-host", machine: () => null, boot: () => "test-boot",
         platform: () => "win32", timestamp: () => new Date(1_000_000 + elapsed).toISOString(),
         now: () => 1_000_000 + elapsed, monotonic: () => elapsed,
         pauseSync: milliseconds => { elapsed += milliseconds; },
@@ -70,9 +70,12 @@ test("default sync and async admission allow cold Windows identity work beyond 1
     }
 });
 
-test("explicit short waits report acquisition failure before any claim or operation", async () => {
+test("a short wait ends at a held lock without an operation, and does not count the look at the own process", async () => {
+    const free = coldLockFixture();
+    assert.equal(withExclusiveRealProviderRunSync("test:level3", () => "ran", { ...free.options, waitMs: 100 }), "ran");
     for (const asynchronous of [false, true]) {
-        const fixture = coldLockFixture();
+        const held = { token: "b".repeat(32), pid: 456, host: "test-host", bootId: "test-boot", processIdentityStatus: "unavailable" };
+        const fixture = coldLockFixture(250, held);
         let entered = false;
         const operation = () => { entered = true; };
         const options = { ...fixture.options, waitMs: 100 };
@@ -87,9 +90,8 @@ test("explicit short waits report acquisition failure before any claim or operat
         };
         if (asynchronous) await assert.rejects(withExclusiveRealProviderRun("durability", operation, options), check);
         else assert.throws(() => withExclusiveRealProviderRunSync("test:level3", operation, options), check);
-        assert.equal(fixture.openClaims, 0);
         assert.equal(entered, false);
-        assert.equal(fixture.record, undefined);
+        assert.equal(fixture.record, held);
     }
 });
 

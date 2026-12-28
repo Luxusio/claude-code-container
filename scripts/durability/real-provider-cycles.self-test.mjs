@@ -33,6 +33,7 @@ import {
     realProviderCycleCommand,
     recoverAndroidEmulatorResidue,
     recoverAndroidPhysicalDeviceResidue,
+    releasePhysicalLeaseResidue,
     selectAndroidPhysicalDevice,
     snapshotHyperVHostIdentity,
     runCycle,
@@ -171,7 +172,7 @@ test("fails closed on nested mount points in fresh and quarantined Android AVD t
     }
 });
 
-test("fails closed when the Android AVD storage root traverses a symbolic path", () => {
+test("follows a link to the Android AVD storage once and refuses a link below it", () => {
     const home = mkdtempSync(join(tmpdir(), "ccc-avd-root-link-"));
     const outside = mkdtempSync(join(tmpdir(), "ccc-avd-root-outside-"));
     const owner = "0123456789abcdef";
@@ -182,10 +183,9 @@ test("fails closed when the Android AVD storage root traverses a symbolic path",
         writeFileSync(join(outside, `${owned}.avd`, "userdata-qemu.img"), "outside");
         symlinkSync(outside, join(home, ".android", "avd"), "dir");
 
-        assert.throws(
-            () => listOwnedAndroidAvdArtifacts(owner, { home }),
-            /stable directory|symbolic or reparse path/,
-        );
+        assert.deepEqual(listOwnedAndroidAvdArtifacts(owner, { home }).map((artifact) => artifact.name), [owned]);
+        symlinkSync(join(outside, `${owned}.avd`), join(outside, `${owned}-linked.avd`), "dir");
+        assert.throws(() => listOwnedAndroidAvdArtifacts(owner, { home }), /symbolic/);
         assert.equal(existsSync(join(outside, `${owned}.avd`, "userdata-qemu.img")), true);
     } finally {
         rmSync(home, { recursive: true, force: true });
@@ -744,6 +744,30 @@ test("Android physical recovery rejects foreign state and lease conflicts", asyn
         }), /lock-conflict/);
     } finally {
         rmSync(home, { recursive: true, force: true });
+    }
+});
+
+test("gives back only the exact phone lease that nobody holds", () => {
+    const lease = { hardwareId: "USB", deviceId: "device", claimId: "claim", claimNonce: "nonce", expiresAt: "2020-01-01T00:00:00.000Z" };
+    const run = (expected, options, { listed = [lease], taken = { ok: true, lease: { claimId: "new" } } } = {}) => {
+        const calls = [];
+        const result = releasePhysicalLeaseResidue("android-device", { ...lease, ...expected }, options, {
+            read: () => listed,
+            claim: (...args) => { calls.push(["claim", ...args.slice(1)]); return taken; },
+            release: (...args) => { calls.push(["release", ...args.slice(1)]); return true; },
+        });
+        return { ...result, calls: calls.map(([name]) => name) };
+    };
+    const running = { ...lease, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    assert.deepEqual(run({}, { requireExpired: true }), { ok: true, calls: ["claim", "release"] });
+    assert.deepEqual(run({}, { requireLockAbsent: true }, { listed: [running] }), { ok: true, calls: ["claim", "release"] });
+    assert.deepEqual(run({}, { requireExpired: true }, { listed: [running] }), { ok: false, error: "physical-lease-residue-active", calls: [] });
+    assert.deepEqual(run({ claimId: "other" }, {}).calls, []);
+    assert.deepEqual(run({}, {}, { listed: [lease, lease] }).calls, []);
+    for (const taken of [{ ok: false }, { ok: true, reused: true, lease }]) {
+        const kept = run({}, {}, { taken });
+        assert.equal(kept.ok, false);
+        assert.deepEqual(kept.calls, ["claim"]);
     }
 });
 
