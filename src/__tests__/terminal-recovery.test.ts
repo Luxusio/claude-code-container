@@ -17,6 +17,9 @@ import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client
 import { localShell, terminalEnvironment } from "../terminal/adapters/shell.js";
 import { gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
+// Where a container reaches this computer depends on the engine, which these tests do without.
+vi.mock("../docker.js",async original => ({...await original<object>(),isDockerDesktop:() => false}));
+
 const local = it.skipIf(process.platform === "win32");
 let home: string, owner: OwnerConnection, projects: Projects, project: string, checkouts: string[];
 const journal = () => join(home,".ccc/server/pty/sessions.json");

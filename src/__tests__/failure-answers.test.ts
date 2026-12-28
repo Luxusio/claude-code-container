@@ -8,6 +8,7 @@ import type { Projects } from "../project/application/projects.js";
 import { createEvents } from "../server/application/events.js";
 import type { Sessions } from "../server/composition/sessions.js";
 import { failed, placesOf } from "../failure/adapters/incidents.js";
+import { ContainerEngineUnavailableError } from "../runtime/domain/container-runtime.js";
 import { PluginError } from "../plugin/domain/index.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { sessionApi } from "../server/presentation/api.js";
@@ -131,6 +132,12 @@ it("knows a full disk and a busy lock, and that the failure of a plugin is not o
     expect(answer(new PluginError("their-own","x"))).toMatchObject({code:"their-own",kind:"outside"});
     expect(answer(new PluginError("internal","x"))).toMatchObject({kind:"outside"});
     expect(answer(new PluginError("unconfirmed","x"))).toMatchObject({kind:"unsure"});
+});
+
+it("names an engine that does not answer, and what to do, when a session starts in a container", () => {
+    const {status,body} = failed(new ContainerEngineUnavailableError("docker does not answer. Start Docker, then try again."),{action:"sessions.start",changes:true});
+    expect(status).toBe(502);
+    expect(body).toMatchObject({code:"engine-unavailable",message:"docker does not answer. Start Docker, then try again."});
 });
 
 it("calls a folder that the user may not change no error of CCC", () => {
