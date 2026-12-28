@@ -26,7 +26,8 @@ beforeEach(() => {
     probe.runtime = "docker";
     preloadNativeRuntimeFixture(runtimeFacade);
 });
-function track(socket: net.Socket) { sockets.add(socket); return socket; }
+/** Tests that end connections on purpose: on Windows the other side often sees a reset, also after the test. `once` still reports one that a test waits on. */
+function track(socket: net.Socket) { sockets.add(socket); socket.on("error", () => undefined); return socket; }
 const fixtureHost = "::1";
 const canRunContainerBash = process.platform !== "win32" && existsSync("/bin/bash");
 const failedDialHolders = new Set<() => Promise<void>>();
@@ -307,6 +308,6 @@ it("public start/stop binds an allocated loopback port and refuses missing origi
     expect(address.address).toBe("127.0.0.1"); expect(address.port).toBeGreaterThan(0);
     const client = track(net.createConnection({ host: "127.0.0.1", port: address.port }));
     // Windows can report the refusal as a reset. It is one either way.
-    client.on("error", () => undefined); await new Promise(done => client.once("close", done));
+    await new Promise(done => client.once("close", done));
     expect(stopProxy(server)).toBeUndefined(); expect(server.listening).toBe(false);
 });
