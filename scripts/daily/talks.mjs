@@ -41,7 +41,9 @@ export const talk = (id, title, tool) => task(id,title,async t => {
         await page.getByRole("button",{name:"터미널로 보기"}).click(); await t.sees(page,"그다음 일"); await t.picture(page,"7-terminal");
         await page.getByRole("button",{name:"대화로 보기"}).click(); await once("답: 그다음 일");
     });
+    let its = "";
     await t.step("a message that did not get away, and words beside it, are there on the page of the project too",async () => {
+        its = page.url();
         const isSaid = r => r.postData()?.includes('"talkSay"');
         await page.route("**/api",route => isSaid(route.request()) ? route.abort() : route.fallback());
         await say("못 가는 말"); await log.getByText(/보내지 못했습니다|보내는 중/).first().waitFor(); await field.fill("쓰다 만 말");
@@ -50,6 +52,12 @@ export const talk = (id, title, tool) => task(id,title,async t => {
         assert.equal(await beside.getByLabel("세션에 할 말").inputValue(),"쓰다 만 말");
         // The browser reports the request that was held back here.
         for (let i; (i = t.problems.findIndex(p => p.includes("net::ERR_FAILED"))) >= 0;) t.problems.splice(i,1);
+    });
+    await t.step("words that were not sent are there after a reload, wherever the talk is opened",async () => {
+        const beside = page.locator(".threads .session-talk:visible").filter({hasText:"못 가는 말"}).getByLabel("세션에 할 말"), has = (where, text) => until(async () => await where.inputValue() === text,"the words " + text);
+        await page.goto(its); await page.reload(); await field.waitFor(); await has(field,"쓰다 만 말"); await field.fill("세션에서 쓴 말"); await page.waitForTimeout(500); await page.reload();
+        await page.locator(".tree .project",{hasText:"가게 shop"}).click(); await page.locator(".thread-list [data-thread]").first().click(); await beside.waitFor(); await has(beside,"세션에서 쓴 말"); await t.picture(page,"9-reloaded");
+        await beside.fill("스레드에서 쓴 말"); await page.waitForTimeout(500); await page.goto(its); await page.reload(); await field.waitFor(); await has(field,"스레드에서 쓴 말");
     });
     await t.step("the server ends with Ctrl+C",() => server.stop());
 });

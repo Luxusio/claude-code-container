@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createChange } from "../../web/app/change.js";
 import { RequestError, type App } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
+import type { Rows, Words } from "../../web/app/written-rows.js";
 import { mountAssistant } from "../../web/assistant/panel.js";
 import { runDetail } from "../../web/automation/runs.js";
 import { mountNotices } from "../../web/inbox/panel.js";
@@ -96,8 +97,8 @@ it("says that a text is too long for a session instead of cutting it", async () 
 
 const opened = (more: object) => ({key:"k",project:"p",placeholder:"",empty:"",entries:[],say:async () => "s",...more});
 it("says that the program ended before it answered, and where the reason is", async () => {
-    const terminal = vi.fn(), talk = createTalk(app().app,{terminal,changed() {}}), root = inPage(talk.root), at = (state: string) => talk.show({id:"s",project:"p",state,refs:{runtime:"claude"}} as never,true,false,opened({}));
-    talk.setVisible(true); talk.show(undefined,true,false,opened({}));
+    const terminal = vi.fn(), its = opened({key:"other",say:async () => "first"}), talk = createTalk(app().app,{terminal,changed() {}}), root = inPage(talk.root), at = (state: string) => talk.show({id:"first",project:"p",state,refs:{runtime:"claude"}} as never,true,false,its);
+    talk.setVisible(true); talk.show(undefined,true,false,its);
     type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
     at("running"); expect(root.textContent).toContain("보내는 중");
     at("exited"); expect(root.textContent).toContain("답하기 전에 프로그램이 끝났습니다");
@@ -119,6 +120,32 @@ it("shows what was written and not sent wherever the same conversation is open",
     views[1].show({id:"next",project:"p",state:"running",refs:{runtime:"claude"}} as never,true,false,opened({key:"thread s"})); expect(field(beside).value).toBe("그리고");
     views[0].setVisible(true); expect(field(alone).value).toBe("");
     for (const view of views) view.dispose();
+});
+
+it("shows it there after a reload too, whichever of the two is opened first", async () => {
+    const disk = new Map<string,Words>(), rows: Rows = {all:() => Promise.resolve([...disk.values()]),claim:() => Promise.resolve([]),close() {},
+        put:(client,all) => { for (const {key,at,text} of all) if (text === undefined) disk.delete(key); else disk.set(key,{key,client,at,text}); return Promise.resolve(); }};
+    const s = {id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never, thread = opened({key:"thread s"});
+    const own = {...app().app,request:() => new Promise(() => undefined)} as unknown as App;
+    /** The page is loaded anew. */
+    const load = async () => {
+        vi.resetModules();
+        const written = await import("../../web/app/written.js"), {setPage:set} = await import("../../web/app/page.js"), {createTalk:create} = await import("../../web/talk/view.js");
+        set({store:{on:() => () => undefined}} as never);
+        await written.lookForLeft("tab",() => Promise.resolve(rows));
+        const talk = create(own,{terminal() {},changed() {}});
+        talk.setVisible(true);
+        return {field:() => labelled(inPage(talk.root),"세션에 할 말"),alone:() => { talk.show(s,true); },beside:() => { talk.show(s,true,false,thread); },
+            kept:() => vi.waitFor(() => { expect(written.isSafe()).toBe(true); })};
+    };
+    let page = await load();
+    page.alone(); type(page.field(),"세션에서"); await page.kept();
+    page = await load(); page.beside(); expect(page.field().value).toBe("세션에서");
+    type(page.field(),"스레드에서"); await page.kept();
+    page = await load(); page.alone(); expect(page.field().value).toBe("스레드에서"); await page.kept();
+    page = await load(); page.alone(); expect(page.field().value).toBe("스레드에서");
+    // Nothing is left of it once there are no words.
+    type(page.field(),""); await page.kept(); expect(disk.size).toBe(0);
 });
 
 it("keeps what is being written in sight when nothing can be said any more", () => {

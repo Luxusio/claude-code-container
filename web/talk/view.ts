@@ -62,7 +62,7 @@ type Moved = (from: string, to: string) => void;
 /** What the user wrote in each conversation, and what is known of it. One for all places of the page that show conversations: the same one can be the main one of its
  *  project, a thread beside that, and a session by itself. */
 function createRooms() {
-    const views = new Set<Moved>(), rooms = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
+    const views = new Set<Moved>(), store = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
         written:isLeft,
         // What is on its way finds both of them.
         join(a,b) {
@@ -77,8 +77,18 @@ function createRooms() {
         // The viewer writes into the list that it was given.
         join(a,b) { b.unshift(...a); return b; },
         kept:{name:"pins",out(all) { const some = all.filter(p => p.text.trim()).map(p => ({...p})); return some.length ? some : undefined; },in:value => value as Pin[]}});
-    /** By session: the conversation that it shows, if the page has another key for that. A session that goes on with it takes this along. */
-    const names = createDrafts<{key: string}>({fresh:() => ({key:""}),written:() => false,join:(_,b) => b});
+    const rooms: typeof store = {...store,save() { store.save(); names.save(); }};
+    /** By session: the conversation that it shows, if the page has another key for that. A session that goes on with it takes this along.
+     *  Kept as long as something of the user is kept there, or the page of the session would not find that after a reload. */
+    const laterKeys = new Map<string,string>(), names = createDrafts<{key: string; /** Its words may be known a moment later than this. */ found?: true}>({fresh:() => ({key:""}),written:() => false,join:(_,b) => b,
+        kept:{name:"talk-of",out({key,found}) { const its = store.known(key); return (its ? roomOut(its) : found) ? key : undefined; },in:value => typeof value === "string" ? {key:value,found:true} : undefined},
+        moved(from,session) {
+            const name = names.known(session);
+            if (from !== session || !name) return;
+            name.key = laterKeys.get(name.key) ?? name.key;
+            store.move(session,name.key);
+            for (const moved of views) moved(session,name.key);
+        }});
     const keyOfSession = (session: string) => names.known(session)?.key ?? session;
     return {rooms,pins,views,keyOfSession,
         /** This session shows the conversation with that key now, and the one before it does no longer. */
@@ -87,10 +97,11 @@ function createRooms() {
             names.keep((_,name) => name.key !== key);
             names.set(session,{key});
             rooms.move(session,key);
+            names.save();
             // Whether its session is still listed says nothing about the conversation.
             delete rooms.known(key)?.project;
         },
-        move(from: string, to: string) { names.each(name => { if (name.key === from) name.key = to; }); rooms.move(from,to); },
+        move(from: string, to: string) { laterKeys.set(from,to); names.each(name => { if (name.key === from) name.key = to; }); rooms.move(from,to); },
         end() { rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); names.end(); }};
 }
 let shared: ReturnType<typeof createRooms> | undefined;
