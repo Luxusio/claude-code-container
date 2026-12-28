@@ -11,11 +11,13 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
     // Folders that came out of an archive of a Mac often have the letters of a syllable apart.
     const name = mac ? "가게 shop".normalize("NFD") : "가게 shop", project = t.folder(name,{git:true,files});
     writeFileSync(join(project,"쓰던 것.txt"),"아직 커밋 안 함\n");
+    /** Git for Windows writes the line ends of Windows. */
+    const read = (...path) => readFileSync(join(...path),"utf8").replaceAll("\r\n","\n");
     const at = branch => join(t.home,name + "--" + branch.replaceAll("/","-"));
     const asBefore = () => {
         assert.equal(t.git(project,"branch","--show-current"),"main");
-        assert.equal(readFileSync(join(project,"쓰던 것.txt"),"utf8"),"아직 커밋 안 함\n");
-        assert.equal(readFileSync(join(project,"메뉴","김밥.md"),"utf8"),"3000원\n");
+        assert.equal(read(project,"쓰던 것.txt"),"아직 커밋 안 함\n");
+        assert.equal(read(project,"메뉴","김밥.md"),"3000원\n");
     };
     const quote = text => t.windows ? "'" + text.replaceAll("'","''") + "'" : "'" + text.replaceAll("'","'\\''") + "'";
     const mark = branch => t.windows ? `"@${branch}"` : "@" + branch;
@@ -43,7 +45,7 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
     const first = "기능/새-메뉴";
     await t.step("ccc @branch makes a workspace with Korean names",async () => {
         const made = await make(first);
-        assert.equal(readFileSync(join(made,"메뉴","김밥.md"),"utf8"),"3000원\n");
+        assert.equal(read(made,"메뉴","김밥.md"),"3000원\n");
         assert.equal(existsSync(join(made,"쓰던 것.txt")),false);
         asBefore();
         const {text} = await ccc(own,mark(""));
@@ -89,7 +91,7 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
         writeFileSync(join(at(first),"메뉴","김밥.md"),"3500원\n");
         writeFileSync(join(at(first),"새 글.txt"),"아직\n");
         await refuses(first,"rm",/not committed/);
-        assert.equal(readFileSync(join(at(first),"메뉴","김밥.md"),"utf8"),"3500원\n");
+        assert.equal(read(at(first),"메뉴","김밥.md"),"3500원\n");
         await removes(first,"rm -f");
     });
     await t.also("the same branch again: its commits are there",async () => {
@@ -99,7 +101,7 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
         t.git(at(first),"commit","-qm","떡볶이");
         await removes(first);
         await make(first);
-        assert.equal(readFileSync(join(at(first),"떡볶이.md"),"utf8"),"4000원\n");
+        assert.equal(read(at(first),"떡볶이.md"),"4000원\n");
         await removes(first);
     });
     await t.also("a stash made in the workspace is still there afterwards",async () => {
@@ -130,7 +132,7 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
         writeFileSync(join(inner,"곁에서 쓴 것.txt"),"아직\n");
         await refuses("겹침","rm",/곁/);
         await refuses("겹침","rm -f",/곁/);
-        assert.equal(readFileSync(join(inner,"곁에서 쓴 것.txt"),"utf8"),"아직\n");
+        assert.equal(read(inner,"곁에서 쓴 것.txt"),"아직\n");
         t.git(inner,"add","-A"); t.git(inner,"commit","-qm","곁에서");
         await removes("겹침","rm -f");
         assert.equal(t.git(project,"log","-1","--format=%s","곁"),"곁에서");
@@ -154,10 +156,10 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
         const refused = await ccc(terminal,mark("둘") + " rm");
         assert.notEqual(refused.code,0);
         assert.match(refused.text,/뒤/);
-        assert.deepEqual([readFileSync(join(there,"앞","a.txt"),"utf8"),readFileSync(join(there,"뒤","a.txt"),"utf8")],["하나\n","둘\n"]);
+        assert.deepEqual([read(there,"앞","a.txt"),read(there,"뒤","a.txt")],["하나\n","둘\n"]);
         assert.match((await ccc(terminal,mark("둘") + " rm -f")).text,/Workspace removed/);
         assert.equal(existsSync(there),false);
-        assert.equal(readFileSync(join(shop,"뒤","a.txt"),"utf8"),"하나\n");
+        assert.equal(read(shop,"뒤","a.txt"),"하나\n");
         await go(project);
     });
 
@@ -176,7 +178,7 @@ await task("C6","무언가 남은 작업 공간 지우기",async t => {
             for (const file of ["읽어보기.md","메뉴/김밥.md"]) assert.equal(existsSync(join(path,file)),true,file + " is gone");
             assert.equal(t.git(path,"branch","--show-current"),"열림");
             other.close();
-            assert.equal(readFileSync(join(path,"메뉴","김밥.md"),"utf8"),"3000원\n");
+            assert.equal(read(path,"메뉴","김밥.md"),"3000원\n");
         }
         await removes("열림");
         other.close();
