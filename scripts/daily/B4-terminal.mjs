@@ -38,7 +38,7 @@ await task("B4","터미널에서 쓰기",async t => {
     await t.also("Ctrl+C ends a program",async () => { await enter("node wait.js"); await t.sees(page,"WAITING"); await page.keyboard.press("Control+c"); await t.sees(page,"STOPPED",undefined,5000); });
     await t.also("a program learns the new size of the window",async () => {
         const size = async () => { await enter(windows ? "cls" : "clear"); await delay(500); await enter("node size.js"); return (await until(async () => /SIZE (\d+)x(\d+)/.exec(await t.screen(page)),"size",10000)).slice(1).map(Number); };
-        const before = await size(); await page.setViewportSize({width:900,height:600}); await delay(1500); const small = await size(); await t.picture(page,"small");
+        await page.setViewportSize({width:1360,height:900}); await delay(500); const before = await size(); await page.setViewportSize({width:900,height:600}); await delay(1500); const small = await size(); await t.picture(page,"small");
         assert.ok(small[0] < before[0] && small[1] < before[1],before + " to " + small);
         await page.setViewportSize({width:1360,height:900}); await delay(1500); assert.deepEqual(await size(),before);
     });
