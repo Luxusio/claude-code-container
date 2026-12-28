@@ -17,7 +17,7 @@ ${asks ? `process.stdout.write("Trust this folder?");process.stdin.once("data",(
 sandbox(async t => {
     t.program("claude",cli(true));
     const server = await t.serve(t.folder("shop")), project = (await server.api("projectList")).projects[0].id;
-    // This sandbox has no Docker, and asking an agent about that is a start with a first prompt.
+    // Here is no Docker, and asking an agent about that is a start with a first prompt.
     const given = async () => (await server.api("environmentRepair",{project,requestId:randomUUID()})).session;
     const plain = async () => (await server.api("sessionStart",{project,environment:"local",runtime:"claude",client:randomUUID(),requestId:randomUUID(),cols:100,rows:30})).id;
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1440,height:900}}), page = await t.page(context,server.url,{search:"shop"});
@@ -39,4 +39,4 @@ sandbox(async t => {
     const begins = await given();
     await until(begins,"working");
     console.log("PASS one that begins at once never waits");
-});
+},{without:["docker","podman"]});

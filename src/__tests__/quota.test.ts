@@ -74,12 +74,12 @@ it("previews settings without writing and rejects stale or untrusted changes", a
 it.skipIf(process.platform === "win32")("names the agents that a start on this computer would not find", async () => {
     const {call} = page();
     vi.stubEnv("PATH",join(home,"bin"));
-    expect((await call("pageOptions",{})).missing).toEqual(["claude","codex","antigravity"]);
+    expect((await call("pageOptions",{})).missing).toEqual(["claude","codex","gemini","antigravity","opencode"]);
     mkdirSync(join(home,"bin"));
     for (const name of ["codex","agy"]) writeFileSync(join(home,"bin",name),"",{mode:0o755});
     // Not a program that could be started.
     writeFileSync(join(home,"bin/claude"),"",{mode:0o644});
-    expect((await call("pageOptions",{})).missing).toEqual(["claude"]);
+    expect((await call("pageOptions",{})).missing).toEqual(["claude","gemini","opencode"]);
 });
 
 it("says that the saved settings could not be read, instead of passing the defaults off as them", async () => {

@@ -101,14 +101,19 @@ export class DiffView {
         else return;
         event.preventDefault();
     }
-    /** `again`: the lines of the same file as before, so the user stays at the line that they see. */
+    /** `again`: the lines of the same file as before, so the user stays at the line that they see. What they have chosen stays as long as no line is another one:
+     *  they may choose while the file is being read again. */
     show(diff?: DiffResult, actions: DiffActions = {}, again = false) {
         const top = this.list.first, seen = again ? this.rows.slice(top).flat().find(l => l?.now !== undefined)?.now : undefined;
+        const before = this.lines;
         this.lines = diff ? parse(diff) : [];
         const {verb,apply,...others} = actions;
         this.actions = {...others,...(diff?.partial ? {verb,apply} : {})};
-        this.chosen.clear();
-        this.anchor = undefined;
+        const same = again && !!this.actions.apply && before.length === this.lines.length && before.every((l,i) => l.type === this.lines[i].type && l.text === this.lines[i].text);
+        if (!same) {
+            this.chosen.clear();
+            this.anchor = undefined;
+        }
         if (seen === undefined) this.list.home();
         this.layout(seen === undefined ? undefined : {top,seen});
     }
