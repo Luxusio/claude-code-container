@@ -17,6 +17,8 @@ export const states: Record<Shown["state"],{label: string; tone: Tone}> = {
 export const whyText: Record<NonNullable<Shown["why"]>,string> = {
     blocked:"에이전트가 더 진행할 수 없습니다",question:"답하지 않은 질문이 있습니다",waiting:"세션이 답변을 기다립니다",ended:"세션이 끝났지만 완료 보고가 없습니다",
 };
+/** Whether the user can give it to a new session: nobody works on it. `runs`: whether its session does. */
+export const mayGive = (t: Pick<TaskRow,"session" | "shown">, runs: boolean) => t.shown.state === "todo" && !(t.session && runs);
 /** Only finished steps count. Without steps there is nothing to count, and nothing is guessed. */
 export function progress({steps}: Pick<Task,"steps">) {
     return steps.length ? `${steps.filter(s => s.done).length}/${steps.length} 단계` : "";

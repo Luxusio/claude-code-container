@@ -11,7 +11,7 @@ import { addIcons } from "../ui/atoms/icon";
 import { atOnce } from "../ui/atoms/toggle";
 import { taskActions } from "./actions";
 import { drawPieces } from "./pieces";
-import { entryText, states, whyText, type TaskRow } from "./words";
+import { entryText, mayGive, states, whyText, type TaskRow } from "./words";
 
 addIcons({back:["m15 5-7 7 7 7"]});
 interface Opened extends TaskRow { log: Entry[]; pieces: Piece[] }
@@ -104,7 +104,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         body.replaceChildren(...(t.result ? [h("section",{},h("h3",{},"결과"),h("p",{},t.result))] : []),...(told.length ? [h("p",{class:"ui-quiet"},"에이전트가 정리한 내용"),...told] : []),
             ...(t.evidence?.length ? [h("section",{},h("h3",{},"확인한 방법"),...drawPieces(app,t.project,[{type:"checks",items:t.evidence.map(text => ({text,ok:true}))}],pictures,life.signal))] : []),
             ...(files?.paths.length ? [h("section",{},h("h3",{},"지금 바뀐 파일",h("span",{},String(files.paths.length))),h("ul",{class:"item-files"},...files.paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more! > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
-            ...(!t.session && t.shown.state === "todo" ? [h("section",{},h("p",{class:"ui-quiet"},"아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(t),{kind:"main"})))]
+            ...(mayGive(t,!!session && sessionState(session).life !== "ended") ? [h("section",{},h("p",{class:"ui-quiet"},t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(t),{kind:"main"})))]
                 : !told.length && !t.result ? [h("p",{class:"ui-quiet"},"에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
         steps.hidden = !t.steps.length;
         steps.replaceChildren(h("h3",{},"단계",h("span",{},t.steps.filter(s => s.done).length + "/" + t.steps.length)),...t.steps.map(s => {

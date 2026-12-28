@@ -129,6 +129,16 @@ describe("values",() => {
         blocks.setCrew(d,{runtime:"codex"});
         expect([blocks.crew(d),d.failed[0].input.runtime]).toEqual([{runtime:"codex",environment:"local"},"codex"]);
     });
+    it("leaves no account or profile behind that the next agent or place cannot use",() => {
+        const d = rule(job("a")), at = (more: object) => { d.steps[0].input = {...d.steps[0].input,runtime:"claude",environment:"docker",profile:"work",account:"a1",...more}; return d.steps[0].input; };
+        at({}); blocks.setCrew(d,{runtime:"claude"});
+        expect(d.steps[0].input).toMatchObject({profile:"work",account:"a1"});
+        blocks.setCrew(d,{runtime:"codex"});
+        expect(d.steps[0].input).toMatchObject({profile:"work"});
+        expect(d.steps[0].input).not.toHaveProperty("account");
+        at({}); blocks.setCrew(d,{environment:"local"});
+        expect(Object.keys(d.steps[0].input).filter(k => ["profile","account"].includes(k))).toEqual([]);
+    });
     it("shows the ready automations that an agent fills in like those built on the screen",() => {
         const alert = structuredClone(readyMade.find(r => r.id === "alert-cause")!.definition);
         expect(shape(alert.steps)).toBe("cause reply [prepare fix push merge tell]");

@@ -1,4 +1,5 @@
 import type { WorktreeRepoResult } from "../domain/creation-result.js";
+import { repositoryAround } from "../domain/source-entry.js";
 import type { WorkspaceRepairAuthority } from "../domain/repair-authority.js";
 import type { NestedWorkspaceRepairPorts } from "../ports/repair-nested.js";
 
@@ -11,6 +12,7 @@ export function createNestedWorkspaceRepair<A extends WorkspaceRepairAuthority>(
         sourcePath: string,
         wsPath: string,
         branch: string,
+        continuesSource = false,
     ): WorktreeRepoResult[] {
         const resolved = ports.resolve(sourcePath);
 
@@ -49,6 +51,8 @@ export function createNestedWorkspaceRepair<A extends WorkspaceRepairAuthority>(
             parents: Array<{ path: string; identity: DirectoryIdentity }>;
         }>();
         const blockedRepositoryPrefixes: string[] = [];
+        // Checkouts whose branch has just begun at the commit that the source has checked out. What is in them does so too.
+        const continuing = new Set<string | null>(continuesSource ? [null] : []);
         const sourceEntries = ports.scanUnifiedNestedRepositories(
             resolved,
             {
@@ -330,6 +334,15 @@ export function createNestedWorkspaceRepair<A extends WorkspaceRepairAuthority>(
             }
             let prepared: ReturnType<typeof ports.prepareWorktreeCreation>;
             try {
+                // Any other branch gets the commit that it records, wherever the source stands.
+                const around = repositoryAround(entry.name, sourceEntries);
+                const recorded = nestedAction !== "worktree-new" || continuing.has(around) ? null
+                    : ports.recordedCommit(
+                        around === null ? wsPath : ports.join(wsPath, around),
+                        around === null ? entry.name : entry.name.slice(around.length + 1),
+                        entry.path,
+                    );
+                if (nestedAction === "worktree-new" && recorded === null) continuing.add(entry.name);
                 prepared = ports.withPinnedNestedRepository(
                     sourceIdentity,
                     () => ports.prepareWorktreeCreation(
@@ -339,6 +352,7 @@ export function createNestedWorkspaceRepair<A extends WorkspaceRepairAuthority>(
                         nestedAction,
                         operationGuard,
                         ports.dirname(wsPath),
+                        recorded ?? undefined,
                     ),
                 );
             } catch (error) {

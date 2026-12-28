@@ -262,10 +262,11 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         }
     }
     const rooms = roomStore(), room = createRoom({read:() => rooms.read(),update:change => rooms.update(change),
-        async state({connection:at,repository,id,source,target}) {
+        async state({connection:at,repository,id,source}) {
             // Nobody can answer for a connection that was removed, or for a repository that is gone.
             if (!settings.read().connections.some(c => c.id === at)) return "gone";
-            try { return (await forge(connection(at)).list(repository,source,target)).find(m => m.id === id)?.state ?? "gone"; }
+            // Its target may be another one by now.
+            try { return (await forge(connection(at)).list(repository,source)).find(m => m.id === id)?.state ?? "gone"; }
             catch (error) {
                 if (error instanceof IntegrationError && error.code === "not-found") return "gone";
                 if (!(error instanceof IntegrationError)) report(error);
@@ -375,9 +376,11 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     }
 
     /** The configured service that hosts this folder, with the branch that is checked out. A connection that cannot be used now is not a missing one.
-     *  `off`: none was found, but one is turned off or gives no answer, and nobody knows whether it hosts the folder. */
-    async function hosted(project: string, checkout: string): Promise<{branch?: string; connection?: Connection; repository?: string; /** The server of a remote without a connection. */ host?: string; off?: IntegrationError}> {
-        const {remote,branch} = await describeCheckout(projects.resolve(project,checkout).cwd), all = settings.read().connections;
+     *  `off`: none was found, but one is turned off or gives no answer, and nobody knows whether it hosts the folder.
+     *  Several may lead to one service with different accounts. `first` is the one that is meant if it hosts the folder. */
+    async function hosted(project: string, checkout: string, first?: string): Promise<{branch?: string; connection?: Connection; repository?: string; /** The server of a remote without a connection. */ host?: string; off?: IntegrationError}> {
+        const {remote,branch} = await describeCheckout(projects.resolve(project,checkout).cwd);
+        const all = [...settings.read().connections].sort((a,b) => Number(b.id === first) - Number(a.id === first));
         for (const c of all) {
             const repository = remote && secrets.has(c) ? repositoryAt(c,remote) : undefined;
             if (repository) return {branch,connection:c,repository};
@@ -560,7 +563,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return Promise.all((record.checkouts ?? []).map(async c => {
                 const base = {checkout:c.checkout,target:c.base};
                 try {
-                    const {branch,connection:at,repository,host,off} = await hosted(record.plan!.project,c.checkout);
+                    const {branch,connection:at,repository,host,off} = await hosted(record.plan!.project,c.checkout,record.connection);
                     const source = branch ?? c.branch;
                     if (!at || !repository) return {...base,source,note:off?.message ?? missingFor(host)};
                     if (!source) return {...base,repository,note:"브랜치에 있지 않습니다."};
@@ -574,18 +577,22 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (!record.checkouts?.some(c => c.checkout === input.checkout)) throw new IntegrationError("not-found","이 이슈의 작업 폴더가 아닙니다.");
             const {requestId,repository,source,target,title,body} = input;
             return mergeRequest({requestId,by:"page"},connection(input.connection),{repository,source,target,title,body},async () => {
-                const {branch,connection:at,repository:now,host,off} = await hosted(record.plan!.project,input.checkout);
+                const {branch,connection:at,repository:now,host,off} = await hosted(record.plan!.project,input.checkout,input.connection);
                 if (!at) throw off ?? new IntegrationError("not-configured",missingFor(host));
                 if (branch !== source) throw new IntegrationError("changed","작업 폴더의 브랜치가 바뀌었습니다. 다시 확인하세요.");
                 // Whoever works in the folder can change its remote. Only the repository that the user saw is used.
                 if (at.id !== input.connection || now !== repository) throw new IntegrationError("changed","작업 폴더의 원격 저장소가 " + now + "(으)로 바뀌었습니다. 다시 확인하세요.");
             });
         },
-        /** The repository of a folder at its service, and the branch that is checked out. */
-        async placeOf(project: string | undefined, checkout: string): Promise<{connection: Connection; repository: string; branch: string}> {
+        /** The repository of a folder at its service, and the branch that is checked out. `name`: the connection to use, if the user named one. */
+        async placeOf(project: string | undefined, checkout: string, name?: string): Promise<{connection: Connection; repository: string; branch: string}> {
             if (project === undefined) throw new IntegrationError("refused","프로젝트가 있는 실행에서만 작업 폴더를 쓸 수 있습니다.");
-            const {connection:at,repository,branch,host,off} = await hosted(project,checkout);
+            const named = name?.trim() ? choose(name,() => true) : undefined;
+            const {connection:at,repository,branch,host,off} = await hosted(project,checkout,named?.id);
             if (!at || !repository) throw off ?? new IntegrationError("refused",missingFor(host));
+            // One that has only issues can say no more than where the issue is.
+            if (named && at.id !== named.id && (hosts(named) || isPlugin(named.kind) && !added(named))) throw secrets.has(named) || isPlugin(named.kind)
+                ? new IntegrationError("refused",named.name + " 연결로는 이 작업 폴더의 원격 저장소를 쓸 수 없습니다. 연결 이름을 비우거나 고치세요.") : noToken(named);
             if (!branch) throw new IntegrationError("refused","브랜치에 있지 않습니다.");
             return {connection:at,repository,branch};
         },
@@ -596,7 +603,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (!record?.checkouts?.length) throw new IntegrationError("not-found",key + "로 시작한 작업이 없습니다.");
             return Promise.all(record.checkouts.map(async ({checkout,base:target}) => {
                 try {
-                    const {branch:source,connection:at,repository,host,off} = await hosted(record.plan!.project,checkout);
+                    const {branch:source,connection:at,repository,host,off} = await hosted(record.plan!.project,checkout,c.id);
                     if (!at && off) return {checkout,note:missing + " " + off.message,off};
                     const note = !at ? missingFor(host) : !source ? "브랜치에 있지 않습니다." : !target ? "매핑에 대상 브랜치가 없습니다."
                         : source === target ? "기준 브랜치에서 작업 중입니다." : undefined;

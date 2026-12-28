@@ -152,10 +152,17 @@ it("lets the next one go on only when a merge request was closed, and tells when
     const second = async () => (await runs()).find(r => r.subject.key === "AB-2")!;
     await eventually(async () => expect(await second()).toMatchObject({wait:{question:expect.stringContaining("1개")}}));
     expect(g.merges).toHaveLength(1);
-    Object.assign(g.merges[0],{state:"closed",merged:true});
     // Looks again at once instead of in five minutes.
-    const {id} = await second();
-    await call("automationPause",{run:id}); await call("automationResume",{run:id});
+    const {id} = await second(), again = async () => { await call("automationPause",{run:id}); await call("automationResume",{run:id}); };
+    // It still waits for a review after somebody chose another target.
+    g.merges[0].target = "release";
+    const before = g.requests.length;
+    await again();
+    await eventually(() => expect(g.requests.length).toBeGreaterThan(before));
+    await eventually(async () => expect(await second()).toMatchObject({wait:{question:expect.stringContaining("1개")}}));
+    expect(g.merges).toHaveLength(1);
+    Object.assign(g.merges[0],{state:"closed",merged:true});
+    await again();
     await eventually(async () => expect((await second()).status).toBe("done"));
     expect(g.merges).toHaveLength(2);
     await rule([step("mr","merge-request.create",{repository:"team/app",source:"other",target:"main",title:"x",connection:"GitHub",reviewers:["stranger"]})],{type:"manual",settings:{}});

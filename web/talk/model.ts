@@ -1,4 +1,5 @@
-import type { Reach, Said } from "../../src/agent/application/said.js";
+import type { Said } from "../../src/agent/application/said.js";
+import { isApart, type Reach } from "../../src/agent/domain/reach.js";
 import type { Ask } from "../../src/agent/application/asks.js";
 import { wakingWords } from "../../src/agent/domain/message.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
@@ -35,7 +36,7 @@ export function summary(steps: readonly Step[]) {
 }
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
-export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string }
+export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true }
 /** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
 export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries">): (Own & {state: Reach | "sending" | "failed"})[] {
     // The conversation can have it before its CLI says so.
@@ -45,8 +46,8 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
     const all: Own[] = [...mine,...now.said.filter(s => !known.has(s.id)).map(({id,text,at}) => ({id,text,at,sent:true}))].sort((a,b) => a.at - b.at);
     for (const o of all) {
         const reach = now.said.find(s => s.id === o.id)?.reach;
-        // One that waits is not in the conversation. An equal one is another message.
-        const isThere = reach !== "waiting" && reach !== "kept" && has(o.text,o.at);
+        // One that waits or was refused is not in the conversation. An equal one is another message.
+        const isThere = !isApart(reach) && has(o.text,o.at);
         if (isThere || !reach && now.entered.includes(o.id)) continue;
         out.push({...o,state:reach ?? (o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending")});
     }

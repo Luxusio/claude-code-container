@@ -22,6 +22,7 @@ export const {
     removeSessionLock,
     removeSessionLockInHeldLifecycleLock,
     getActiveSessionsForContainer,
+    getSessionsHoldingContainer,
     observeActiveSessionsForContainer,
     getSessionLockClaimsForContainer,
     getSessionLockClaimsForProjectFamily,

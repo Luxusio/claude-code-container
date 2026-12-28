@@ -49,8 +49,10 @@ const nestedWorkspaceRepair = createNestedWorkspaceRepair<WorkspaceRepairNativeA
  * - New nested git repos were added to the source after workspace creation
  *
  * Only operates in unified mode (source is a git repo).
+ * A new branch starts at the commit that the branch of the workspace records. With `continuesSource`, for a
+ * workspace whose branch has just begun at the source's commit, it starts where the source stands.
  * Returns the list of repos that were repaired.
  */
-export function repairWorkspace(sourcePath: string, wsPath: string, branch: string): WorktreeRepoResult[] {
-    return noted("repair", sourcePath, wsPath, branch, () => nestedWorkspaceRepair.repairWorkspace(sourcePath, wsPath, branch));
+export function repairWorkspace(sourcePath: string, wsPath: string, branch: string, continuesSource = false): WorktreeRepoResult[] {
+    return noted("repair", sourcePath, wsPath, branch, () => nestedWorkspaceRepair.repairWorkspace(sourcePath, wsPath, branch, continuesSource));
 }
