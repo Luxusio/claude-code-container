@@ -236,7 +236,9 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
                 || (!settlement.containerStopped && !peers?.vetoes.responsibilityTransferred)) {
                 throw incomplete("The current exact cleanup responsibility has neither completed nor transferred.");
             }
-            if (peers?.preparing) responsibility().leftContainer.write(prefix, { containerId: authority.containerId, runtimeInvocation });
+            const { leftContainer } = responsibility();
+            if (peers?.preparing) leftContainer.write(prefix, { containerId: authority.containerId, runtimeInvocation });
+            else if (settlement.containerStopped && leftContainer.read(prefix)?.containerId === authority.containerId) leftContainer.clear(prefix);
         } else if (!noObligation(snapshot) || settlement.containerStopped || settlement.responsibilityTransferred) {
             throw incomplete("Pending or uncertain cleanup responsibility cannot be retired.");
         }

@@ -624,6 +624,17 @@ describe("obligation transfer retains a responsible successor", () => {
             expect(f.leftStops).toEqual([fullId]);
             expect(f.left.size).toBe(0);
         });
+        it("needs no second stop after one that got the duty has stopped the container", () => {
+            const { f, peer, end } = beside();
+            f.alive(8, "owner-start"); f.alive(peer.observation.guardian.pid, "guardian-start");
+            end();
+            const ready = f.attach(other);
+            f.inGuard(() => f.app.retireOwnedClaimInHeldLifecycleLock(ready.receipt, ready.observation.binding, ready.runtimeInvocation,
+                { containerId: fullId, cleanupEnabled: true, containerStopped: true, responsibilityTransferred: false }));
+            f.app.stopLeftContainer("project");
+            expect(f.leftStops).toEqual([]);
+            expect(f.left.size).toBe(0);
+        });
         it("keeps the note when the container could not be stopped", () => {
             const { f, peer, end } = beside();
             f.alive(8, "owner-start"); f.alive(peer.observation.guardian.pid, "guardian-start");
