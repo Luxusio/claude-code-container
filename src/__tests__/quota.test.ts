@@ -15,7 +15,7 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); 
 function page(services: Partial<FeatureContext["services"]> = {}, refs: object = {}) {
     const project = randomUUID(), ids = Object.fromEntries(["claude","codex","antigravity","shell"].map(r => [r,randomUUID()]));
     const sessions = {list:async () => ({sessions:Object.entries(ids).map(([runtime,id]) => ({id,refs:{runtime,...refs}}))})};
-    const actions = createPageFeature(() => 1000)({sessions,services,events:{publish() {}}} as unknown as FeatureContext).actions!;
+    const actions = createPageFeature(() => 1000)({sessions,services,events:{publish:vi.fn()}} as unknown as FeatureContext).actions!;
     const call = async (name: string, input: object): Promise<any> => actions[name].run(actions[name].input.parse(input) as never);
     return {call,ids,usage:(runtime: string) => call("pageUsage",{project,session:ids[runtime]})};
 }
@@ -76,10 +76,10 @@ it.skipIf(process.platform === "win32")("names the agents that a start on this c
     vi.stubEnv("PATH",join(home,"bin"));
     expect((await call("pageOptions",{})).missing).toEqual(["claude","codex","gemini","antigravity","opencode"]);
     mkdirSync(join(home,"bin"));
-    for (const name of ["codex","agy"]) writeFileSync(join(home,"bin",name),"",{mode:0o755});
+    for (const name of ["codex","gemini","agy","opencode"]) writeFileSync(join(home,"bin",name),"",{mode:0o755});
     // Not a program that could be started.
     writeFileSync(join(home,"bin/claude"),"",{mode:0o644});
-    expect((await call("pageOptions",{})).missing).toEqual(["claude","gemini","opencode"]);
+    expect((await call("pageOptions",{})).missing).toEqual(["claude"]);
 });
 
 it("says that the saved settings could not be read, instead of passing the defaults off as them", async () => {

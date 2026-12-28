@@ -70,8 +70,8 @@ export async function restoreSessions({projects,sessions,restored,names,client,e
                 if ("pinned" in s && s.pinned) names?.pin(project,opened.id,true);
                 await sessions.remove({project,id:s.id});
             } catch (error) {
-                // This server ends. The start has the ID of the session, so the next server finds it if it took place after all.
-                if (error instanceof TerminalError && error.code === "closing") return restored.untried(s.id);
+                // This server ends, which can fail any step. The start has the ID of the session, so the next server finds it if it took place after all.
+                if (closing() || error instanceof TerminalError && error.code === "closing") return restored.untried(s.id);
                 report(error);
             }
         }

@@ -562,7 +562,10 @@ process.on('message', async message => {
         await eventually(() => !existsSync(String(ready.lock)), "late acquisition's no-obligation retirement");
         await eventually(() => token(Number(ready.guardian)) === undefined, "late acquisition guardian exit");
         expect(paths.map(existsSync)).toEqual([false, false, false]);
-        expect(stops()).toEqual([]);
+        // Nobody else is left, so the duty of the dead one is done now, on its own engine.
+        expect(stops()).toHaveLength(1);
+        expect(stops().at(-1)).toMatchObject({executable: "A", endpoint: endpointA, id: exactId});
+        expect([endpointA, endpointB].map(endpoint => engineState()[endpoint]![exactId])).toEqual([false, true]);
     });
 
     it("read-only session queries preserve a dead owner's exact receipt while its live guardian retries", async () => {
@@ -613,7 +616,10 @@ process.on('message', async message => {
         successor.child.send({event: "eof"});
         await eventually(() => !existsSync(String(acquired.lock)), "no-obligation successor rollback");
         await eventually(() => token(Number(acquired.guardian)) === undefined, "successor guardian exit");
-        expect(stops()).toHaveLength(3);
+        // Nobody else is left, so the duty of the dead one is done now, on its own engine.
+        expect(stops()).toHaveLength(4);
+        expect(stops().at(-1)).toMatchObject({executable: "A", endpoint: endpointA, id: exactId});
+        expect([endpointA, endpointB].map(endpoint => engineState()[endpoint]![exactId])).toEqual([false, true]);
     });
 
     it.each([0, 1])("revoking stale presence while its real guardian queues preserves the new same-container session (prior failures %s)", async priorFailures => {
@@ -660,7 +666,10 @@ process.on('message', async message => {
         successor.child.send({event: "eof"});
         await eventually(() => !existsSync(String(joined.lock)), "successor's own claim rollback");
         await eventually(() => token(Number(joined.guardian)) === undefined, "successor guardian exit");
-        expect(stops()).toHaveLength(priorFailures);
+        // Nobody else is left, so the duty of the dead one is done now, on its own engine.
+        expect(stops()).toHaveLength(priorFailures + 1);
+        expect(stops().at(-1)).toMatchObject({executable: "A", endpoint: endpointA, id: exactId});
+        expect([endpointA, endpointB].map(endpoint => engineState()[endpoint]![exactId])).toEqual([false, true]);
     });
 
     it("an unconfirmed startup intent does not block stale-presence revocation after parent death", async () => {
