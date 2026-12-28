@@ -1,3 +1,4 @@
+import { OPERATION_MAXIMUM_MS } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
 import { TOOLS as OPERATIONS, DEVICE_FLOW_TOOL_NAMES as FLOW_OPERATIONS, SINGLE_BACKEND_TOOL_DEFAULTS as DEFAULTS } from "./operation-tools.mjs";
 import { createInputSchema, CREATE_TOOL_BACKENDS, createToolName } from "./creation-input.mjs";
 export { CREATE_TOOL_BACKENDS, createToolName } from "./creation-input.mjs";
@@ -105,7 +106,7 @@ export const TOOLS = selected.map((operation) => {
             { if: { properties: { backend: { const: "android-device" } }, required: ["backend"] }, then: { if: { properties: { connection: { const: "wifi" } }, required: ["connection"] }, then: { anyOf: [{ required: ["host"] }, { required: ["serial"] }] }, else: { required: ["serial"] } } },
         ];
     }
-    if (tool.name === "record_video") tool.description = "Record device video: start accepts remotePath, localPath and timeLimitSec; stop accepts only localPath; status accepts no recording paths or time limit. timeLimitSec is whole seconds 1..1800: Android integer 1..180 (default 180); iOS Simulator ignores it and records until stop; Windows Sandbox and macOS VM use a supplied limit, otherwise record until stop. Supported on Android emulator/device, iOS Simulator, Windows Sandbox and macOS VM; output paths vary by backend.";
+    if (tool.name === "record_video") tool.description = "Record device video: start accepts remotePath, localPath and timeLimitSec; stop accepts localPath, and on Android force to go on without a video that cannot be fetched (it stays on the device); status accepts no recording paths or time limit. timeLimitSec is whole seconds 1..1800: Android integer 1..180 (default 180); iOS Simulator ignores it and records until stop; Windows Sandbox and macOS VM use a supplied limit, otherwise record until stop. Supported on Android emulator/device, iOS Simulator, Windows Sandbox and macOS VM; output paths vary by backend.";
     if (tool.name === "clipboard") {
         schema.properties.text = { type: "string", description: "Set clipboard when present, including an empty string. Omit to read." };
         tool.description = "Read the mobile clipboard, or write it when text is provided. Physical iOS requires broker Appium; desktop is unsupported.";
@@ -123,7 +124,7 @@ export const TOOLS = selected.map((operation) => {
         tool.description += " Optional region crops without resizing; input coordinates remain relative to the full screenshot. Returns crop origin and full dimensions. Region supports PNG only.";
     }
     if (tool.name === "drag") {
-        schema.properties.timeoutMs = { type: "number", minimum: 1, maximum: 300000 };
+        schema.properties.timeoutMs = { type: "number", minimum: 1, maximum: OPERATION_MAXIMUM_MS };
         for (const key of ["x1", "y1", "x2", "y2"]) schema.properties[key] = { type: "integer", minimum: 0 };
         schema.properties.durationMs = { type: "integer", minimum: 1, maximum: 10000 };
         tool.description = "Drag from x1,y1 to x2,y2 in full screenshot pixels. Desktop uses the left button; mobile uses touch. durationMs defaults to 700. Supports mobile, X11, Sandbox, macOS and Hyper-V desktops.";

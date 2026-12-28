@@ -10,14 +10,6 @@ import { deviceNameSlug } from "./device-name.mjs";
 /** @typedef {{[key:string]:unknown,ok:boolean,lab?:QemuLab,materialized?:boolean}} QemuMaterializedResult */
 const MAX_GUEST_AGENT_HEALTH_COMMAND_LENGTH = 512;
 const MAX_GUEST_AGENT_PROVISION_COMMAND_LENGTH = 4096;
-/** @param {string} value @param {string} label @param {RegExp} pattern @param {number} maxLength @returns {{ok:true,value:string}|{ok:false,error:string}} */
-export function safeSshText(value, label, pattern, maxLength) {
-    if (typeof value !== "string" || value.length === 0 || value.length > maxLength || /[\u0000-\u001f]/.test(value) || !pattern.test(value)) {
-        return { ok: false, error: `invalid-${label}` };
-    }
-    return { ok: true, value };
-}
-
 /** @param {QemuLifecycleArguments} [args] */
 export function guestSshInput(args = {}) {
     const nested = /** @type {Record<string, unknown>} */ (args.guestSsh && typeof args.guestSsh === "object" ? args.guestSsh : {});

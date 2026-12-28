@@ -1,3 +1,5 @@
+import { macosTartSizeArguments } from "../domain/macos-vm-size.mjs";
+import { BOOT_MAXIMUM_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { macosImageProviderRefusal } from "../domain/macos-image-snapshots.mjs";
@@ -7,7 +9,7 @@ import { readPhysicalLeases as observationPhysicalLeases } from "../state/physic
 import { observationMacosHelper } from "../domain/device-observation.mjs";
 import { materializeMacosObservationPlan, observationMacosStartArgs } from "../adapters/macos-observation-plan.mjs";
 import { createMacosVmLifecycleApplication, waitForMacosGuestHelperReadiness } from "../application/lifecycle/macos-vm-lifecycle.mjs";
-import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshTargetRefusal } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
 import { reached, tartListArguments, tartMachineState } from "../domain/lifecycle/machine-state.mjs";
 import { MACOS_WINDOW_JXA } from "./macos-window-focus.mjs";
 import { createDesktopControlTransfer } from "../application/desktop-control-transfer.mjs";
@@ -73,6 +75,7 @@ const PROVIDERS = [
 
 const MACOS_PROVIDER_TIMEOUTS = {
     clone: 600000,
+    resize: 60000,
     delete: 60000,
     stop: 60000,
     ip: 10000,
@@ -109,6 +112,7 @@ const macosVmNativeLifecycle = createMacosVmLifecycleApplication({
         });
         return macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,['clone',source,target],'clone'));
     },
+    resizeInstance: (plan,instance,size) => macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,macosTartSizeArguments(instance,size),'resize')),
     deleteInstance: macosDeleteInstance,
     stopInstance: macosStopInstance,
     instanceState: plan => macosInstanceState(plan, plan.providerInstance),
@@ -487,7 +491,7 @@ function sshBaseArgs(device) {
     if (device.ssh?.port) args.push("-p", String(device.ssh.port));
     if (device.ssh?.password) args.push("-o", "BatchMode=no", "-o", "PubkeyAuthentication=no");
     else args.push("-o", "BatchMode=yes");
-    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device));
+    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device), "--");
     return args;
 }
 
@@ -649,7 +653,7 @@ function scpBaseArgs(device) {
     if (device.ssh?.port) args.push("-P", String(device.ssh.port));
     if (device.ssh?.password) args.push("-o", "BatchMode=no", "-o", "PubkeyAuthentication=no");
     else args.push("-o", "BatchMode=yes");
-    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device));
+    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device), "--");
     return args;
 }
 
@@ -862,6 +866,18 @@ function provisionMacosGuestHelper(device, { deadlineAt, startBudget } = {}) {
             },
         };
     }
+    const targetRefusal = macosSshTargetRefusal(device.ssh);
+    if (targetRefusal) {
+        return {
+            ok: false,
+            error: targetRefusal,
+            provisioning: {
+                status: "failed",
+                detail: targetRefusal,
+                updatedAt: new Date().toISOString(),
+            },
+        };
+    }
     const keyPolicy = validateMacosSshKeyPath(device.ssh?.keyPath);
     if (!keyPolicy.ok) {
         return {
@@ -985,7 +1001,7 @@ function macosSshAuthenticationFailed(diagnostic) {
  * @returns {Promise<{ok:boolean,skipped:boolean,helper:Record<string,unknown>,error?:string,execution?:{status:number|null,signal?:string|null,timedOut?:boolean}}>} */
 export async function prepareMacosGuestHelper(device, allowanceMs, waitForReady = true, options = {}) {
     const startedAt = performance.now();
-    const duration = Number.isFinite(allowanceMs) && allowanceMs > 0 ? Math.min(600000, allowanceMs) : 0;
+    const duration = Number.isFinite(allowanceMs) && allowanceMs > 0 ? Math.min(BOOT_MAXIMUM_MS, allowanceMs) : 0;
     const inheritedDeadline = options.deadlineNs === undefined ? null
         : typeof options.deadlineNs === "string" && /^[0-9]{1,24}$/.test(options.deadlineNs) ? BigInt(options.deadlineNs) : 0n;
     const budget = { remainingMs: () => Math.max(0, Math.min(
@@ -1082,6 +1098,8 @@ function sshBridge(device, toolName) {
     if (device.ssh?.user && !device.ssh.host && device.status === "running") findMacosAddress(device);
     const target = sshTarget(device);
     if (!target) return { error: helperRequiredResult(device, toolName) };
+    const targetRefusal = macosSshTargetRefusal(device.ssh);
+    if (targetRefusal) return { error: textResult(false, targetRefusal) };
     const keyPolicy = validateMacosSshKeyPath(device.ssh?.keyPath);
     if (!keyPolicy.ok) return { error: textResult(false, keyPolicy.message) };
     if (device.ssh?.keyPath && keyPolicy.path !== device.ssh.keyPath) {

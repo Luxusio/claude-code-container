@@ -11,7 +11,7 @@ import { createServer } from "http";
 import type { AddressInfo } from "net";
 import { dirname, join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchIosAppiumJson, IOS_APPIUM_HTTP_MAX_TIMEOUT_MS, IOS_APPIUM_RESPONSE_LIMIT_BYTES, normalizeIosAppiumHttpTimeoutMs, listIosDevices } from "@ccc/device-lab/providers/backends/ios-simulator.mjs";
+import { fetchIosAppiumJson, IOS_APPIUM_RESPONSE_LIMIT_BYTES, listIosDevices } from "@ccc/device-lab/providers/backends/ios-simulator.mjs";
 import { exerciseStaleExternalIosSession, cleanupFakeIosMcpContext, createFakeIosMcpContext, TIMEOUT, type FakeIosMcpContext } from "./helpers/fake-ios-mcp-fixture.js";
 
 function simulatorObservationContracts(ports: IosObservationPorts): void {
@@ -35,12 +35,6 @@ async function recorderWrote(path: string) {
 }
 
 describe("direct iOS Appium HTTP transport", () => {
-    it("caps direct Appium HTTP deadlines", () => {
-        expect(normalizeIosAppiumHttpTimeoutMs(Number.MAX_SAFE_INTEGER)).toBe(IOS_APPIUM_HTTP_MAX_TIMEOUT_MS);
-        expect(normalizeIosAppiumHttpTimeoutMs(-1)).toBe(5000);
-        expect(normalizeIosAppiumHttpTimeoutMs("invalid")).toBe(5000);
-    });
-
     it("bounds an accepted request whose server never responds", async () => {
         const server = createServer(() => {});
         await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

@@ -1,3 +1,4 @@
+import { bootLimitMs } from "../../domain/operation-limits.mjs";
 import { endedRecording } from "../../domain/lifecycle/machine-state.mjs";
 import { iosLifecycleClaimStatus, selectIosSimulatorMatches } from "../../domain/lifecycle/ios-simulator-lifecycle.mjs";
 /** @typedef {import("../../ports/lifecycle/ios-simulator-lifecycle.mjs").IosSimulatorDevice} IosSimulatorDevice */
@@ -273,7 +274,7 @@ export function createIosSimulatorLifecycle(ports) {
 
     /** @param {IosSimulatorLifecycleInput} args */
     async function start(args) {
-        const { deviceId, waitForBoot = true, bootTimeoutMs = 60000 } = args;
+        const { deviceId, waitForBoot = true, bootTimeoutMs } = args;
         const device = ports.findIosDevice(deviceId);
         if (!device) return undefined;
 
@@ -295,7 +296,7 @@ export function createIosSimulatorLifecycle(ports) {
         /** @type {IosSimulatorBoot} */
         let boot = { ready: true, skipped: true };
         if (waitForBoot) {
-            boot = ports.waitForBoot(discovery.xcrun, target, bootTimeoutMs);
+            boot = ports.waitForBoot(discovery.xcrun, target, bootLimitMs("ios-simulator", bootTimeoutMs));
         }
 
         const updated = {

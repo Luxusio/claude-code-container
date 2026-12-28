@@ -1,3 +1,4 @@
+import { operationLimitMs, OPERATION_REQUEST_MARGIN_MS } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
 import { regionInputError } from "./screenshot-region.mjs";
 import { validateListFilesArgs } from "@ccc/device-lab/providers/file-listing.mjs";
 import { createInputError, normalizeCreateArgs, CREATE_TOOL_BACKENDS } from "./creation-input.mjs";
@@ -179,9 +180,9 @@ export function normalizePublicToolArgs(name, args = {}) {
     // A public operation deadline must not shorten broker discovery or identity checks.
     if (schema?.properties.timeoutMs && args.timeoutMs !== undefined) normalized.brokerProbeTimeoutMs = 1000;
     if (schema?.properties.timeoutMs && args.timeoutMs !== undefined
-        && !["wait_for_text", "wait_for_app", "wireless"].includes(name)) {
-        normalized.helperTimeoutMs = name === "exec" ? Number(args.timeoutMs) : Math.min(Number(args.timeoutMs), 300000);
-        normalized.rpcTimeoutMs ??= Math.min(Number(args.timeoutMs) + 30000, 630000);
+        && !["wait_for_text", "wait_for_app", "wireless", "stop", "reboot"].includes(name)) {
+        normalized.helperTimeoutMs = operationLimitMs(args.timeoutMs);
+        normalized.rpcTimeoutMs ??= operationLimitMs(args.timeoutMs) + OPERATION_REQUEST_MARGIN_MS;
     }
     return normalized;
 }

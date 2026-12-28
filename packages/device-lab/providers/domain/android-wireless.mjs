@@ -44,9 +44,7 @@ export function androidWifiSerial(host, port = 5555) {
  * @param {unknown} [port]
  * @param {unknown} [serial] */
 export function androidWifiTarget(host, port = 5555, serial = "") {
-    if (serial) return androidWifiSerial(serial, port);
-    if (!host) return null;
-    return androidWifiSerial(host, port);
+    return androidWifiSerial(host || serial, port);
 }
 
 /** @param {unknown} serial

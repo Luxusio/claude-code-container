@@ -1,7 +1,7 @@
 import type { AndroidAccessObservation, AndroidCaptureObservation, AndroidAppObservation } from '../domain/android-device-access.mjs';
 export type { AndroidAccessObservation, AndroidCaptureObservation, AndroidAppObservation, AndroidAccessOutcome } from '../domain/android-device-access.mjs';
 
-export interface AndroidAccessArguments { deviceId?: string; command?: string; text?: string; packageName?: string; timeoutMs?: number; intervalMs?: number }
+export interface AndroidAccessArguments { deviceId?: string; command?: string; text?: string; packageName?: string; timeoutMs?: number; helperTimeoutMs?: number; intervalMs?: number }
 export interface AndroidAccessDevice { id: string; serial?: string; port?: number; appium?: object | null }
 export interface AndroidAccessDiscovery { adbAvailable: boolean; native: unknown }
 export interface AndroidAccessTarget<Device extends AndroidAccessDevice = AndroidAccessDevice> { device: Device; native: unknown }
@@ -21,7 +21,7 @@ interface AndroidAccessCommon<Device extends AndroidAccessDevice, Discovery exte
     targetForDevice(device:Device,discovery:Discovery):AndroidAccessTarget<Device>;
     target(id:string|undefined):AndroidAccessSelection<AndroidAccessTarget<Device>>;
     uiPath(device:Device):string;
-    executeShell(target:AndroidAccessTarget<Device>,command:string|undefined):AndroidAccessObservation<undefined>;
+    executeShell(target:AndroidAccessTarget<Device>,command:string|undefined,timeoutMs?:number):AndroidAccessObservation<undefined>;
     capture(target:AndroidAccessTarget<Device>):AndroidCaptureObservation;
 }
 export interface AndroidEmulatorAccessPorts<Device extends AndroidAccessDevice=AndroidAccessDevice, Discovery extends AndroidAccessDiscovery=AndroidAccessDiscovery> extends AndroidAccessCommon<Device,Discovery> { variant:'emulator' }

@@ -12,6 +12,7 @@ vi.mock("fs", async (importOriginal) => {
     };
 });
 
+const { TOOLS } = await import("../../device-lab-mcp/src/tools.mjs");
 const { _setRuntimeInfoForTest } = await import("../container-runtime.js");
 const {
     formatLabRunnerSmoke,
@@ -100,7 +101,10 @@ describe("lab-runner admin CLI helpers", () => {
         expect(status).toContain("vm networking: user (QEMU user-mode; no host TUN exposure)");
         expect(status).toContain("startup policy: lazy; this status check does not start labs or VMs");
         expect(status).toContain("shell: ccc labs shell");
-        expect(status).toContain("mcp: call lab_status");
+        const named = /^mcp: call (\S+) or (\S+) inside/m.exec(status)?.slice(1);
+        expect(named).toEqual(["devices", "status"]);
+        const registered = TOOLS.map(tool => tool.name);
+        for (const name of named!) expect(registered).toContain(name);
 
         const smoke = formatLabRunnerSmoke("/project/example");
         expect(smoke).toContain("default-container-vm-config: PASS");

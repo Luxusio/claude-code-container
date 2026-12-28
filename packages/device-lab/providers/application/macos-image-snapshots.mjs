@@ -1,4 +1,4 @@
-import { macosProviderInstanceReferenced, macosSshConfig } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { macosProviderInstanceReferenced, macosSshConfig, macosSshTargetRefusal } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
 import { macosImageProviderRefusal, macosCloneSourceRefusal, selectMacosSnapshot, macosRestoreCandidate, defineMacosImageDevice } from "../domain/macos-image-snapshots.mjs";
 import { recordingGenerationMatches } from "../domain/runtime-generation.mjs";
 /** @param {string} message @returns {import("../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmLifecycleOutcome} */
@@ -49,7 +49,7 @@ export function createMacosImageSnapshots(ports, lifecycle) {
      * @returns {Promise<import("../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmLifecycleOutcome | undefined>} */
     async function clone(args, admittedDeviceId) {
         const name = "device_base_image_clone";
-        const { backend = "macos-vm", name: deviceName, sourceDeviceId, sourceImage, provider = "auto", memoryMb = 4096, cpus = 4, sshHost, sshPort = 22, sshUser, sshKeyPath, sshPassword, force = false } = args;
+        const { backend = "macos-vm", name: deviceName, sourceDeviceId, sourceImage, provider = "auto", memoryMb, cpus, sshHost, sshPort = 22, sshUser, sshKeyPath, sshPassword, force = false } = args;
         if (backend !== "macos-vm") {
             return undefined;
         }
@@ -74,6 +74,10 @@ export function createMacosImageSnapshots(ports, lifecycle) {
         }
         const sourceProvider = sourceDevice?.provider || provider;
         const sourceRef = sourceDevice?.providerInstance || sourceImage;
+        const sshTargetRefusal = macosSshTargetRefusal({ host: sshHost, user: sshUser });
+        if (sshTargetRefusal) {
+            return refused(sshTargetRefusal);
+        }
         const sshKeyPolicy = ports.validateSshKey(sshKeyPath);
         if (!sshKeyPolicy.ok) {
             return refused(sshKeyPolicy.message);
@@ -86,8 +90,8 @@ export function createMacosImageSnapshots(ports, lifecycle) {
             name: deviceName,
             provider: sourceProvider,
             image: sourceImage || sourceDevice?.image || sourceRef,
-            memoryMb: sourceDevice?.memoryMb || memoryMb,
-            cpus: sourceDevice?.cpus || cpus,
+            memoryMb: memoryMb ?? sourceDevice?.memoryMb,
+            cpus: cpus ?? sourceDevice?.cpus,
             ssh,
             extra: {
                 clonedFrom: sourceDeviceId ? {
@@ -154,7 +158,7 @@ export function createMacosImageSnapshots(ports, lifecycle) {
             }
         }
         const target = tart.plan.providerInstance;
-        const clone = lifecycle.clone(tart.plan, sourceRef, target);
+        const clone = lifecycle.clone(tart.plan, sourceRef, target, { memoryMb, cpus });
         const r = clone.result;
         if (!r.ok) {
             if (sourceClaim && sourceDevice) {

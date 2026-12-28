@@ -51,6 +51,17 @@ function physical() {
 }
 
 describe("mobile app management applications", () => {
+    it.each(["app", "groups", "/other"])("refuses to clear the %s container as app data before anything is looked up", async containerType => {
+        const { ports, application, cleared } = simulator();
+        for (const name of ["mobile_clear_app_data", "device_reset"]) {
+            expect(await application.request(name, { deviceId: "owned", bundleId: "com.example.App", containerType })).toEqual({
+                kind: "text", message: `iOS Simulator ${name} clears only the data container of an app; containerType must be data`,
+            });
+        }
+        expect(ports.resolveAppContainer).not.toHaveBeenCalled();
+        expect(cleared()).toBe(false);
+    });
+
     it("preserves unknown target fallthrough and native target refusal before execution", () => {
         const { ports, application } = android();
         ports.target.mockReturnValueOnce({ kind: "unknown" }).mockReturnValueOnce({ kind: "refused", message: "attachment lease lost" });
@@ -215,8 +226,8 @@ describe("mobile app management applications", () => {
         const f = simulator();
         const command = { status: 1, stderr: "container unavailable" };
         f.ports.resolveAppContainer.mockReturnValue({ ok: false, command });
-        expect(await f.application.request("device_reset", { bundleId: "app", containerType: "groups" })).toEqual({ kind: "command-failure", command });
-        expect(f.ports.resolveAppContainer).toHaveBeenCalledExactlyOnceWith("OWNED-UDID", "app", "groups");
+        expect(await f.application.request("device_reset", { bundleId: "app", containerType: "data" })).toEqual({ kind: "command-failure", command });
+        expect(f.ports.resolveAppContainer).toHaveBeenCalledExactlyOnceWith("OWNED-UDID", "app", "data");
         expect(f.cleared()).toBe(false);
         expect(f.published()).toBeUndefined();
     });

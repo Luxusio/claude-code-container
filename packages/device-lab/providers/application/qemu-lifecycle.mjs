@@ -1,4 +1,5 @@
-import { safeSshText, guestSshInput, validateGuestAgent, publicLab, publicMaterializedResult, publicReadinessProbeResult, requireRunningLab, validQemuLabId } from "../domain/qemu-lifecycle.mjs";
+import { sshTargetFault } from "../domain/ssh-target.mjs";
+import { guestSshInput, validateGuestAgent, publicLab, publicMaterializedResult, publicReadinessProbeResult, requireRunningLab, validQemuLabId } from "../domain/qemu-lifecycle.mjs";
 import { inferQemuImageFormat, qemuCommandTimeout } from "../domain/qemu-image-disk-target.mjs";
 /** @typedef {import('../domain/qemu-lifecycle.mjs').QemuLifecycleArguments} QemuLifecycleArguments */
 /** @typedef {import('../domain/qemu-lifecycle.mjs').QemuLab} QemuLab */
@@ -275,10 +276,9 @@ function validateGuestSsh(ctx, args = {}) {
     const values = Object.values(input).filter((value) => value !== undefined && value !== null && value !== "");
     if (values.length === 0) return { ok: true, ssh: null };
     if (!input.host || !input.user) return { ok: false, error: "guest-ssh-requires-host-and-user" };
-    const host = safeSshText(String(input.host), "guest-ssh-host", /^[A-Za-z0-9._:-]+$/, 255);
-    if (!host.ok) return host;
-    const user = safeSshText(String(input.user), "guest-ssh-user", /^[A-Za-z0-9._-]+$/, 64);
-    if (!user.ok) return user;
+    const target = { host: String(input.host), user: String(input.user) };
+    const fault = sshTargetFault(target);
+    if (fault) return { ok: false, error: `invalid-guest-ssh-${fault}` };
     const port = input.port === undefined || input.port === null || input.port === "" ? 22 : Number(input.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: "invalid-guest-ssh-port" };
     const key = ports.resolveSshKey(ctx, input.keyPath);
@@ -292,9 +292,9 @@ function validateGuestSsh(ctx, args = {}) {
     return {
         ok: true,
         ssh: {
-            host: host.value,
+            host: target.host,
             port,
-            user: user.value,
+            user: target.user,
             keyPath: key.path,
             readinessCommand,
         },
