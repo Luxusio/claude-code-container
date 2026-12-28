@@ -20,7 +20,7 @@ import { isDeepStrictEqual } from "node:util";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
 import { probeProcessLiveness, readProcessStartToken, recordedStartEnded, startTokenAgrees } from "@ccc/device-lab/providers/state/process-identity.mjs";
 import { isBrokerServeCommand } from "@ccc/device-lab/providers/domain/broker-command.mjs";
-import { fixedPsEnvironment, processAnswerMs, windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
+import { fixedPsEnvironment, processAnswerMs, readablePsEnvironment, windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { readDeviceLabStateFile } from "@ccc/device-lab/providers/state/state-file.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken } from "@ccc/device-lab/providers/state/windows-system-powershell.mjs";
 
@@ -1093,7 +1093,7 @@ function discoverCommandBrokerPortProcess(command, args, onObservation) {
     }
     const psExecutable = process.platform === "darwin" ? "/bin/ps" : "ps";
     const psArgs = process.platform === "darwin" ? ["-ww", "-p", String(pid), "-o", "command="] : ["-p", String(pid), "-o", "command="];
-    const ps = spawnSync(psExecutable, psArgs, { encoding: "utf8", windowsHide: true, timeout });
+    const ps = spawnSync(psExecutable, psArgs, { encoding: "utf8", windowsHide: true, timeout, env: { ...process.env, ...readablePsEnvironment(process.platform) } });
     if (!completedBrokerNativeObservation(ps, "command", onObservation)) return null;
     timeout = observationTimeoutMs(1000);
     if (timeout < 1) {
@@ -1152,6 +1152,7 @@ function discoverWindowsBrokerPortProcess(port) {
     if (identityTimeout < 1) return null;
     const script = [
         windowsSystemModulesOnly,
+        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)",
         `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${listener.pid}"`,
         `$h = Get-Process -Id ${listener.pid} -ErrorAction SilentlyContinue`,
         "if (-not $p -or -not $h) { exit 1 }",

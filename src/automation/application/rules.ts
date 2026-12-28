@@ -1,5 +1,5 @@
 import { AutomationError, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, check, needsProject, needsTrust, trustText, reviews, scope, type Catalog, type Definition, type Origin, type Rule } from "../domain/rule.js";
+import { activeVersion, check, needsProject, needsTrust, reachesComputer, trustText, reviews, scope, type Catalog, type Definition, type Origin, type Rule } from "../domain/rule.js";
 import { madeByAgent, nextRule, type RuleEvent } from "../domain/rule-state.js";
 import { holds } from "../domain/template.js";
 
@@ -118,8 +118,12 @@ export function createRules(ports: RulePorts) {
         }),
         /** All that an agent does for one request of the user, stored at once. `on`: false turns it off, and nothing leaves the switch as it is.
          *  `open`: why the new content waits for the user. */
-        byAgent(at: {id: string; revision: number} | {requestId: string; project?: string}, {session,words}: {session: string; words: string}, {name,draft,on}: {name?: string; draft?: Definition; on?: boolean}): {rule: Rule; open?: string} {
+        byAgent(at: {id: string; revision: number} | {requestId: string; project?: string}, {session,words,confined}: {session: string; words: string; /** It works in a container and may not leave it. */ confined: boolean}, {name,draft,on}: {name?: string; draft?: Definition; on?: boolean}): {rule: Rule; open?: string} {
             let open: string | undefined;
+            // What a container says about the words of the user proves nothing outside of it.
+            const contained = (d: Definition | undefined) => {
+                if (confined && d && reachesComputer(d)) throw new AutomationError("review-needed","컨테이너 안의 세션이 만든, 컨테이너 밖의 이 컴퓨터에서 일할 수 있는 자동화입니다. 자동화 화면에서 내용을 확인한 뒤 직접 켜세요.");
+            };
             const id = "id" in at ? at.id : ports.uuid("rule|" + at.requestId);
             return store.update(rules => {
                 if ("id" in at) same(known(rules,id),at.revision);
@@ -128,6 +132,7 @@ export function createRules(ports: RulePorts) {
                 let rule = nextRule(rules[n],{type:"agent",session,words,name,draft,...("id" in at ? {} : {made:true})},now());
                 const follow = (events: RuleEvent[]) => { for (const event of events) rule = nextRule(rule,event,now()); };
                 if (draft) try {
+                    contained(draft);
                     admitted(rule,draft,on ?? rule.enabled);
                     follow([{type:"applied",definition:draft,on}]);
                 } catch (error) {
@@ -135,7 +140,10 @@ export function createRules(ports: RulePorts) {
                     if (!(error instanceof AutomationError) || !["trust-needed","review-needed"].includes(error.code)) throw error;
                     open = error.message;
                     if (on === false) follow(switched(rule,false));
-                } else if (on !== undefined) follow(switched(rule,on));
+                } else if (on !== undefined) {
+                    if (on && !rule.enabled) contained(activeVersion(rule)?.definition);
+                    follow(switched(rule,on));
+                }
                 rules[n] = rule;
                 return {rule,...(open === undefined ? {} : {open})};
             });

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync, recordedDeviceRuntimeStartEnded } from "@ccc/device-lab/device-lab-process-identity.js";
 import { nativeFolders } from "../../project/adapters/folders.js";
@@ -286,7 +286,6 @@ export function noteProcess(place: string, pid: number) {
 const asked = new Map<string,{ended: boolean; at: number}>(), askedFor = 10000;
 /** Whether the process has ended, also if another one has its number by now. */
 function hasEnded(pid: number, started: string) {
-    if (pid === process.pid) return false;
     if (probeDeviceRuntimeProcessLiveness(pid) === "exited") return true;
     if (!started) return false;
     const key = pid + " " + started, last = asked.get(key);
@@ -305,7 +304,8 @@ export function clearPlaces(folder: string) {
     let isDone = true;
     for (const name of readdirSync(folder)) {
         const pid = Number(/^ccc-git-(?:view|copy|change|merge)-(\d+)-/.exec(name)?.[1]);
-        if (!pid || pid === process.pid) continue;
+        // An earlier server can have had the number of this one.
+        if (!pid || mine.has(name)) continue;
         const processes = new Map([[pid,""]]);
         try {
             for (const note of readdirSync(join(folder,name))) {
@@ -336,6 +336,8 @@ export function clearPlaces(folder: string) {
     return isDone;
 }
 const cleared = new Set<string>();
+/** The names of the places of this process. */
+const mine = new Set<string>();
 const clearOnce = (folder: string) => { if (!cleared.has(folder) && clearPlaces(folder)) cleared.add(folder); };
 /** A folder for copies of settings: a view stays while this process runs, a copy or the objects of a merge only for one piece of work, and a change for one
  *  run of Git. That one also holds programs, which some systems do not start from their folder for temporary files. */
@@ -343,6 +345,7 @@ export function temporaryPlace(kind: "view" | "copy" | "change" | "merge") {
     const folder = kind === "change" ? featureDirectory("git-changes") : tmpdir();
     clearOnce(folder);
     const place = mkdtempSync(join(folder,`ccc-git-${kind}-${process.pid}-`));
+    mine.add(basename(place));
     if (kind === "change") noteProcess(place,process.pid);
     return place;
 }
@@ -377,7 +380,7 @@ export function viewOf({directory,common}: {directory: string; common: string}, 
     }
     if (process.platform === "win32") followCopies(place,common);
     // After it has removed a working tree Git tries to remove the folder of all of them. Windows then removes the link to it, even if others are left.
-    for (const name of links) if (!existsSync(join(place,name))) symlinkSync(join(common,name),join(place,name),"junction");
+    for (const name of links) if (!lstatSync(join(place,name),{throwIfNoEntry:false})) symlinkSync(join(common,name),join(place,name),"junction");
     views.set(place,now);
     return {GIT_DIR:directory,GIT_COMMON_DIR:place,GIT_WORK_TREE:cwd};
 }

@@ -10,7 +10,11 @@ import {inspectSessionContainerOwnership} from "../../docker.js";
 import * as nativeRuntime from "../../container-runtime.js";
 import {getProjectId} from "../../utils.js";
 import {locksDir} from "../../home-layout.js";
-import {getActiveSessionsForContainer} from "../../session.js";
+import {getSessionsHoldingContainer} from "../../session.js";
+import {encodeSessionClaim} from "../../session/domain/session-claims.js";
+import {createNativeSessionClaimObservationStore} from "../../session/adapters/session-claim-observation.js";
+import {captureNativeSessionOwnership} from "../../session/adapters/session-ownership.js";
+import {createSessionOwnershipPublication} from "../../session/application/session-ownership-publication.js";
 import {processStartToken} from "../../session-lock-liveness.js";
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -22,6 +26,7 @@ import {normalizeNativeRuntimeCall, preloadNativeRuntimeFixture} from "../helper
 const stoppedNative = vi.hoisted(() => ({spawnSync: vi.fn()}));
 vi.mock("child_process", async () => ({...await vi.importActual("child_process"), spawnSync: stoppedNative.spawnSync}));
 const originalNativePlatform = process.platform;
+const processes = await vi.importActual<typeof import("node:child_process")>("node:child_process");
 
 /** The tests replace what the prepared start does. */
 type FixturePorts<T> = ContainerExecPorts<T> & { startContainer: ReturnType<ContainerExecPorts<T>["prepareContainer"]>["start"] };
@@ -105,14 +110,16 @@ describe("setup of a container that runs already", () => {
         const files = ["own", ...others.map((_, index) => `other${index}`)].map(name => join(directory, `${prefix}--${name}.lock`));
         files.forEach((file, index) => { writeFileSync(file, index ? others[index - 1] : records["this version"](), {mode: 0o600}); });
         f.ports.acquireOwnership = async () => ({lockFile: files[0], existingId: "final-id"});
-        f.ports.sessionClaims = getActiveSessionsForContainer;
+        f.ports.sessionClaims = getSessionsHoldingContainer;
+        // On Windows a program answers which processes live.
+        stoppedNative.spawnSync.mockReset().mockImplementation(processes.spawnSync);
         f.ports.lockName = basename;
         f.ports.containerSetup = () => setup;
         // The container no longer matches this version, so the start asks for a new one.
         const start = f.ports.startContainer;
         let replaced: boolean | undefined;
         f.ports.startContainer = (path, ensure, options) => { replaced = options.replacementGuard!(recreate); return start(path, ensure, options); };
-        return {...f, setup, recreate, replaced: () => replaced, remove: () => { files.forEach(file => rmSync(file)); }};
+        return {...f, setup, recreate, replaced: () => replaced, remove: () => { stoppedNative.spawnSync.mockReset(); files.forEach(file => rmSync(file)); }};
     }
 
     it.each(Object.entries(records))("changes nothing under a session of %s, and starts beside it", async (_version, record) => {
@@ -1304,6 +1311,44 @@ describe("workspace execution admission", () => {
 });
 
 describe("replacement ownership observations", () => {
+    type Publication = ReturnType<typeof createSessionOwnershipPublication>;
+    const id = "a".repeat(64);
+    /** What the second terminal has written down by then, through the code that writes it. */
+    const update = (publication: Publication, cleanup: boolean) => publication.acknowledgeUpdate(publication.stageUpdate(1, id, cleanup));
+    it.each([
+        ["waits, and saw no container", () => {}, true],
+        ["waits, and saw the stopped container", (publication: Publication) => { update(publication, false); }, true],
+        ["is about to start it", (publication: Publication) => { publication.beginStartup(); }, false],
+        ["started it", (publication: Publication) => { publication.recordOwnStart(id); }, false],
+        ["worked in it", (publication: Publication) => { update(publication, true); }, false],
+    ])("asks whether a second terminal holds the stopped container: it %s", (_state, record, free) => {
+        const directory = locksDir(), projectPath = join(directory, "two-terminals"), prefix = getProjectId(projectPath);
+        mkdirSync(directory, {recursive: true, mode: 0o700});
+        stoppedNative.spawnSync.mockReset().mockImplementation(processes.spawnSync);
+        preloadNativeRuntimeFixture(nativeRuntime);
+        const open = (name: string) => {
+            const lockFile = join(directory, `${prefix}--${name}.lock`);
+            writeFileSync(lockFile, encodeSessionClaim(process.pid, processStartToken(process.pid), "monitored"), {mode: 0o600});
+            const publication = createSessionOwnershipPublication({lockFile, projectPath, prefix}, captureNativeSessionOwnership(lockFile),
+                nativeRuntime.getRuntimeInvocation(), {store: createNativeSessionClaimObservationStore(), withLifecycleLock: async operation => operation(),
+                    guardianStartToken: () => "guardian"});
+            publication.registerGuardian(process.pid); publication.ready();
+            return {lockFile, publication};
+        };
+        try {
+            const own = open("own"), other = open("other");
+            record(other.publication);
+            const ports = createNativeContainerExecPorts({ensureDirectories: vi.fn(), ensureProjectTools: async () => {}, assetDirectory: "/fixture/dist", trustedCliPath: "/fixture/cli.js"});
+            expect(containerExecReplacementBlockReason("name", prefix, own.lockFile, id, {claims: ports.sessionClaims, lockName: ports.lockName,
+                status: () => ({exists: true, containerId: id, running: false, imageId: "image"})}))
+                .toEqual(free ? null : {reason: "other-claims", claims: [basename(other.lockFile)]});
+        } finally {
+            nativeRuntime._resetRuntimeCacheForTest();
+            stoppedNative.spawnSync.mockReset();
+            for (const name of readdirSync(directory)) if (name.startsWith(prefix)) rmSync(join(directory, name));
+        }
+    });
+
     it.each([
         {claims: [], id: "expected", exists: true, result: {reason: "ownership-unverified"}},
         {claims: ["session.lock", "session.lock"], id: "expected", exists: true, result: {reason: "ownership-unverified"}},
@@ -1324,7 +1369,7 @@ describe("native clipboard session handoff", () => {
     }
     const connection = {url: "http://host.docker.internal:4322", hostUrl: "http://127.0.0.1:4322",
         token: "current-generation-token", generation: "a1b2c3d4e5f6"};
-    const executablePaths = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-x11-bridge"].map(name => `/usr/local/bin/${name}`);
+    const executablePaths = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png", "ccc-x11-bridge"].map(name => `/usr/local/bin/${name}`);
     function isAssetChecker(args: string[]) {
         return args[3] === "/usr/bin/sha256sum" || (args[3] === "/bin/sh" && args[6] === "ccc-clipboard-assets");
     }
@@ -1349,7 +1394,7 @@ describe("native clipboard session handoff", () => {
         const mappedPaths = new Map<string, string>();
         let checkedInstalledFiles = false, attemptedBridgeLaunch = false;
         try {
-            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-x11-bridge", "clipboard-x11-sync.sh"]) {
+            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png", "ccc-x11-bridge", "clipboard-x11-sync.sh"]) {
                 const source = name === "clipboard-x11-sync.sh" ? `lib/${name}` : name === "ccc-x11-bridge" ? name : `clipboard-shims/${name}`;
                 const installedPath = name === "clipboard-x11-sync.sh" ? `/usr/local/lib/ccc/${name}` : `/usr/local/bin/${name}`;
                 const path = join(directory, name);
@@ -1396,12 +1441,12 @@ describe("native clipboard session handoff", () => {
         } finally { rmSync(directory, {recursive: true, force: true}); }
     });
 
-    it.each(["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-x11-bridge", "clipboard-x11-sync.sh"])(
+    it.each(["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png", "ccc-x11-bridge", "clipboard-x11-sync.sh"])(
         "refuses retained legacy %s bytes even when the old bridge would pretend readiness succeeds", retained => {
             const ports = nativePorts();
             const installed = new Map<string, Buffer>();
             const shipped = new Map<string, string>();
-            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-x11-bridge", "clipboard-x11-sync.sh"]) {
+            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png", "ccc-x11-bridge", "clipboard-x11-sync.sh"]) {
                 const source = name === "clipboard-x11-sync.sh" ? `lib/${name}` : name === "ccc-x11-bridge" ? name : `clipboard-shims/${name}`;
                 const path = name === "clipboard-x11-sync.sh" ? `/usr/local/lib/ccc/${name}` : `/usr/local/bin/${name}`;
                 const bytes = Buffer.from(readFileSync(new URL(`../../../scripts/${source}`, import.meta.url), "utf8").replace(/\r\n/g, "\n"));

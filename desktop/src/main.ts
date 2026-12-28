@@ -13,7 +13,7 @@ import { applicationMenu, contextMenu, zoom } from "./menu.js";
 import { shownPage, type ShownPage } from "./page.js";
 import { runtime, type Programs } from "./program.js";
 import { prepareRemoval, removal } from "./removal.js";
-import { request, retireTerminals, StartError, userServer, type Address, type Session, type State } from "./server.js";
+import { request, retireTerminals, sessionsOf, StartError, userServer, type Address, type Session, type State } from "./server.js";
 
 const name = "CCC";
 const files = runtime(process.resourcesPath,join(process.env.LOCALAPPDATA || join(homedir(),"AppData","Local"),"CCC","runtime"));
@@ -50,7 +50,7 @@ const connect = () => finding ??= (async () => {
     for (;;) try {
         const found = await own.find(() => environment ??= shellEnvironment());
         address = found;
-        if (!tidied) { tidied = true; void own.state(found).then(({sessions}) => sessions.length ? undefined : files.tidy()).catch(() => undefined); }
+        if (!tidied) { tidied = true; void own.state(found).then(state => sessionsOf(state) === "none" ? files.tidy() : undefined).catch(() => undefined); }
         if (window && !window.isDestroyed() && (view?.failed() || !isPage(window.webContents.getURL()))) await window.loadURL(found.url);
         return;
     } catch (error) {
@@ -190,10 +190,13 @@ async function quit() {
             if (response === 1) return;
             end = response === 2;
         }
+        if (at && sessionsOf(state) === "unknown" && await tell({type:"question",message:"실행 중인 세션이 있는지 확인하지 못했습니다",
+            detail:"터미널을 관리하는 프로그램이 응답하지 않습니다. CCC를 종료해도 실행 중인 세션이 있으면 계속 실행되고, CCC를 다시 열면 이어집니다.",
+            buttons:["종료","취소"],defaultId:0,cancelId:1}) === 1) return;
         again = false;
         if (!await closeWindow()) return;
         if (!state) own.giveUp();
-        if (at && state && (end || !state.sessions.length)) {
+        if (at && state && (end || sessionsOf(state) === "none")) {
             if (end) {
                 const left = await endSessions(at,state.sessions);
                 if (left.length) {
@@ -214,8 +217,11 @@ async function remove() {
         unfinished:process.argv.includes("--silent") ? undefined : async () => { await tell({type:"warning",message:"세션의 컨테이너나 기기가 계속 실행 중일 수 있습니다",
             detail:"끝낸 세션이 정해진 시간 안에 정리되지 않았습니다. CCC는 그대로 제거됩니다.\n\nDocker Desktop의 Containers 목록에서 이름이 ccc-로 시작하는 컨테이너를 중지하고, 켜져 있는 에뮬레이터나 가상 머신이 있으면 직접 끄세요.",buttons:["확인"]}); },
         state:async () => own.state(at = await own.find(() => shellEnvironment())),
-        ask:process.argv.includes("--silent") ? undefined : async sessions => await tell({type:"warning",message:"실행 중인 세션이 " + sessions.length + "개 있습니다",
-            detail:named(sessions) + "\n\nCCC를 제거하려면 이 세션을 끝내야 합니다. 프로젝트 파일과 대화 기록은 지우지 않습니다.",
+        ask:process.argv.includes("--silent") ? undefined : async sessions => await tell({type:"warning",
+            message:sessions.length ? "실행 중인 세션이 " + sessions.length + "개 있습니다" : "실행 중인 세션이 있는지 확인하지 못했습니다",
+            detail:(sessions.length ? named(sessions) + "\n\nCCC를 제거하려면 이 세션을 끝내야 합니다."
+                : "터미널을 관리하는 프로그램이 응답하지 않습니다. 지금 제거하면 실행 중인 세션이 있을 때 그 세션도 끝납니다. 확인하려면 취소한 뒤 CCC를 열어 세션 목록을 보세요.")
+                + " 프로젝트 파일과 대화 기록은 지우지 않습니다.",
             buttons:["세션을 끝내고 제거","취소"],defaultId:1,cancelId:1}) === 0,
         end:sessions => endSessions(at!,sessions),
         prepared:ending => preparedContainers((action,params) => request(at!,action,params),new Set(ending.map(s => s.id))),

@@ -203,6 +203,14 @@ it("tells the other conversations what was decided in one of them, once", () => 
     expect(told).toHaveBeenCalledTimes(1); expect(t.briefing(project,"main",false)).toContain("실패할 때마다 알린다");
 });
 
+it("says outside of a container that a decision from inside of one is no proof", () => {
+    const t = withMain(); session("a"); session("b"); session("c");
+    t.decide(project,"a",() => true,{topic:"실패 알림",text:"하루 한 번만 보낸다",id:"d1",confined:true});
+    expect(t.briefing(project,"b",true,undefined,false)).toMatch(/하루 한 번만 보낸다.*recorded in a container/);
+    // Those that cannot leave their own container either take it as it is.
+    expect(t.briefing(project,"c",true,undefined,true)).toMatch(/하루 한 번만 보낸다(?!.*recorded in a container)/);
+});
+
 it("records no second decision about the same topic unless it takes the place of the first", () => {
     const t = withMain(), decide = (id: string, text: string, replaces?: string[]) => t.decide(project,"a",() => true,{topic:id === "d1" ? "실패 알림" : "실패알림.",text,id,replaces});
     decide("d1","하루 한 번"); expect(() => decide("d2","매번")).toThrow(/d1/);
@@ -402,7 +410,7 @@ function feature(shared: {sessions: ListedSession[]; begins: string[]}) {
             const id = "s" + shared.begins.push(requestId); shared.sessions.push({...session(id),requestId} as never); return {id};
         }}} as unknown as FeatureContext;
     const made = createThreadFeature(context);
-    return {made,say:async (requestId: string) => await made.actions!.threadSay.run({project,tool:"claude",text:"안녕",requestId} as never) as {session: string}};
+    return {made,say:async (requestId: string, text = "안녕") => await made.actions!.threadSay.run({project,tool:"claude",text,requestId} as never) as {session: string}};
 }
 it("finds the session that a repeated request opened for a server that ended before it could answer", async () => {
     const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, first = await feature(shared).say("r1");
@@ -410,6 +418,12 @@ it("finds the session that a repeated request opened for a server that ended bef
     // It ended before it noted which session is the main one.
     threadStore(project).update(state => { delete state.main; });
     expect(await feature(shared).say("r1")).toEqual(first); expect(threadStore(project).read().main?.session).toBe(first.session);
+});
+
+it("opens nothing for a command, which only a terminal runs", async () => {
+    const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, {say} = feature(shared);
+    await expect(say("r1","/compact")).rejects.toMatchObject({code:"is-command"}); expect(shared.begins).toEqual([]);
+    await expect(say("r1","/a/b.ts 봐 줘")).rejects.not.toMatchObject({code:"is-command"});
 });
 
 it("looks after a server start at the work that the last one wanted to look at later", async () => {

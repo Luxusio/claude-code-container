@@ -1,0 +1,37 @@
+#!/bin/sh
+# Prints a picture of the clipboard as PNG. The host gives a copied file as it is, and readers of image/png understand nothing else.
+# What cannot be converted is printed as it is: some programs know more formats.
+
+[ "$#" -eq 1 ] || { echo "ccc-clipboard-png: expected one file" >&2; exit 2; }
+
+# Only pictures by their first bytes. The library also opens documents and archives.
+case "$(head -c 12 -- "$1" | od -An -tx1 | tr -d ' \n')" in
+    ffd8ff*|47494638*|52494646????????57454250|424d*|49492a00*|4d4d002a*|????????6674797061766966) ;;
+    *) exec cat -- "$1" ;;
+esac
+
+png=$(mktemp) || exec cat -- "$1"
+trap 'rm -f -- "$png"' EXIT
+# Imlib2 is in the image as a part of scrot.
+if timeout -k 1 8 /usr/bin/python3 - "$1" "$png" >/dev/null 2>&1 <<'PY' && [ -s "$png" ]
+import ctypes
+import os
+import sys
+
+lib = ctypes.CDLL("libImlib2.so.1")
+lib.imlib_load_image_immediately_without_cache.argtypes = [ctypes.c_char_p]
+lib.imlib_load_image_immediately_without_cache.restype = ctypes.c_void_p
+lib.imlib_context_set_image.argtypes = [ctypes.c_void_p]
+lib.imlib_image_set_format.argtypes = [ctypes.c_char_p]
+lib.imlib_image_attach_data_value.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+lib.imlib_save_image.argtypes = [ctypes.c_char_p]
+image = lib.imlib_load_image_immediately_without_cache(os.fsencode(sys.argv[1]))
+if not image:
+    sys.exit(1)
+lib.imlib_context_set_image(image)
+lib.imlib_image_set_format(b"png")
+# A large photo is ready much sooner, and the file is hardly larger.
+lib.imlib_image_attach_data_value(b"compression", None, 1, None)
+lib.imlib_save_image(os.fsencode(sys.argv[2]))
+PY
+then cat -- "$png"; else cat -- "$1"; fi

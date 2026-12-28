@@ -24,10 +24,11 @@ const createUnifiedWorkspace = createUnifiedWorkspaceCreation({
         request.destinationPath,
     ),
     sourceWorkspaceName: (request) => basename(request.repositoryPath),
-    repairNestedWorktrees: (request) => repairWorkspace(
+    repairNestedWorktrees: (request, action) => repairWorkspace(
         request.repositoryPath,
         request.destinationPath,
         request.branch,
+        action === "worktree-new",
     ),
     rootWorktreeMatches: (request) => isValidWorktree(request.destinationPath, request.repositoryPath),
     removeRegisteredRoot: (request, registration) => removeRegisteredWorktree(

@@ -6,7 +6,7 @@ import { pastEvents } from "../automation/adapters/past-events.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations, type Automations } from "../automation/composition/automations.js";
 import { tooOften } from "../automation/domain/frequency.js";
-import type { Definition } from "../automation/domain/rule.js";
+import { activeVersion, reachesComputer, type Definition } from "../automation/domain/rule.js";
 import { draftOfAgent } from "../automation/domain/rule-state.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
 import { registerAutomationTools } from "../automation/presentation/tools.js";
@@ -44,9 +44,9 @@ afterEach(async () => {
     expect(report.mock.calls).toEqual([]);
     rmSync(home,{recursive:true,force:true});
 });
-function tools({asked = true,main = false}: {asked?: boolean; main?: boolean} = {}) {
+function tools({asked = true,main = false,confined = false}: {asked?: boolean; main?: boolean; confined?: boolean} = {}) {
     const found = new Map<string,(input: object) => Promise<{isError?: boolean; content: {text: string}[]}>>();
-    registerAutomationTools({registerTool:(name: string, _about: object, run: never) => found.set(name,run)} as never,automations,context,{session,main,...(main ? {} : {project}),asked:() => asked},() => automations.publishRules());
+    registerAutomationTools({registerTool:(name: string, _about: object, run: never) => found.set(name,run)} as never,automations,context,{session,main,...(main ? {} : {project}),asked:() => asked,confined:() => confined},() => automations.publishRules());
     return async (name: string, input: object = {}) => {
         const {isError,content:[{text}]} = await found.get(name)!(input);
         return isError ? {refused:text} : JSON.parse(text);
@@ -56,6 +56,28 @@ const words = "알림이 오면 심각한 것만 알려 줘";
 const definition = (more: Partial<Definition> = {}): Definition => ({trigger:{type:"webhook",settings:{}},limit:1,steps:[
     {id:"severe",type:"condition",input:{},when:[{value:"{{event.data.level}}",is:"equals",to:"high"}]},
     {id:"ask",type:"approve",title:"사용자에게 묻기",input:{question:"고칠까요?"}}],...more});
+
+it("leaves what a container sets up for this computer to the user", async () => {
+    const call = tools({confined:true}), at = (environment: string, more: Partial<Definition> = {}) => definition({steps:[{id:"work",type:"session.delegate",input:{runtime:"claude",environment,prompt:"일"}}],...more});
+    const waits = expect.stringContaining("컨테이너 밖"), read = (id: string) => automations.rules.read(id);
+    const made = await call("automation_save",{words,name:"일",definition:at("local")});
+    expect(made).toMatchObject({on:false,waits});
+    expect(read(made.id)).toMatchObject({enabled:false,draft:at("local")});
+    // Also as a step after a failure, and where only the mapping knows the place.
+    expect(await call("automation_save",{words,name:"둘",definition:at("docker",{failed:at("local").steps.map(s => ({...s,id:"after"}))})})).toMatchObject({on:false,waits});
+    expect(reachesComputer(definition({steps:[{id:"a",type:"issue.start",input:{issue:"A-1"}}]}))).toBe(true);
+    // Its own container is its own business.
+    expect(await call("automation_save",{words,name:"셋",definition:at("docker")})).toMatchObject({on:true});
+    // The user looked at it and turned it on. A later change waits again, and so does turning it on again.
+    automations.rules.activate(made.id,read(made.id).revision);
+    expect(await call("automation_save",{words,id:made.id,revision:read(made.id).revision,definition:at("local",{limit:2})})).toMatchObject({on:true,waits});
+    expect(activeVersion(read(made.id))!.definition.limit).toBe(1);
+    await call("automation_save",{words,id:made.id,revision:read(made.id).revision,on:false});
+    expect((await call("automation_save",{words,id:made.id,revision:read(made.id).revision,on:true})).refused).toMatch(/컨테이너 밖/);
+    expect(read(made.id).enabled).toBe(false);
+    // Whoever works on this computer already gets nothing new by it.
+    expect(await tools()("automation_save",{words,name:"넷",definition:at("local")})).toMatchObject({on:true});
+});
 
 it("shows how to write one, and the details only when asked", async () => {
     const call = tools(), guide = await call("automation_guide");

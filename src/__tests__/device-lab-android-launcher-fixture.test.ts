@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { androidWindowsHiddenLauncherScript } from "@ccc/device-lab/providers/backends/android.mjs";
 import { windowsScriptBytes } from "@ccc/device-lab/windows-script.js";
+import { backendEmulatorInventory } from "./helpers/android-process-inventory.js";
 import { fakeAndroidLauncherPreloadSource } from "./helpers/fake-android-provider-script.js";
 import { nodeProviderFixturePreloadSource } from "./helpers/node-provider-fixture.js";
 
@@ -45,7 +46,7 @@ it("models only the Windows AVD liveness query and leaves unrelated PowerShell c
     try {
         const result = spawnSync(process.execPath, ["--require", preload, "-e", `
             const { spawnSync } = require('node:child_process');
-            const query = "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\\\.exe$' } | ForEach-Object { if ([string]::IsNullOrWhiteSpace([string]$_.CommandLine)) { throw 'android-emulator-process-command-unavailable' }; [string]$_.CommandLine }";
+            const query = ${JSON.stringify(backendEmulatorInventory)};
             const observed = spawnSync(${JSON.stringify(powershell)}, ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-Command', query]);
             const unrelated = spawnSync(${JSON.stringify(powershell)}, ['-NoProfile', '-NonInteractive', '-Command', 'exit 23']);
             console.log(JSON.stringify({ observed: { status: observed.status, stdout: String(observed.stdout) }, unrelated: unrelated.status }));

@@ -1,4 +1,6 @@
 /** Where the programs of a container keep what they know about devices of their own. The host never has this folder. */
+/** Which path of this computer the SSH agent had that a container was made with. */
+export const SSH_AGENT_LABEL = "ccc.ssh-agent";
 export const CONTAINER_DEVICES_CONTAINER_DIR = "/home/ccc/.ccc/own-devices";
 
 export interface BindMountArgumentOptions {
@@ -34,6 +36,8 @@ export interface ContainerLaunchOptions<Identity> {
     hostSshDir: string | null;
     managerSocket?: boolean;
     sshAgentSocket: string | null;
+    /** The engine names the source of a mount in a way that does not tell which path it was. */
+    sshAgentLabel?: boolean;
     extraMounts?: Array<{
         readonly?: boolean;
         hostPath: string;

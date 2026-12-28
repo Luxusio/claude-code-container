@@ -11,6 +11,7 @@ import type { FeatureContext } from "../server/presentation/feature.js";
 import { createTasks } from "../task/application/index.js";
 import { limits, type Task } from "../task/domain/index.js";
 import { createTaskFeature, workText } from "../task/presentation/feature.js";
+import { mayGive } from "../../web/tasks/words.js";
 import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -211,6 +212,18 @@ it("shows what an agent puts on the page of its task, with pictures copied from 
     await a.use("task_show",{id,revision:shown.revision,pieces:[{type:"checks",items:[{text:"실제 기기에서는 확인하지 못함",ok:false}]}]});
     await expect(s.call("taskImage",{project,image})).rejects.toMatchObject({code:"not-found"});
     await expect(s.call("taskImage",{project,image:"../../secret.png"})).rejects.toMatchObject({code:"not-found"});
+});
+
+it("gives a task to the tool the user usually works with", async () => {
+    const s = await server(), {task} = await s.call<{task: Row}>("taskAdd",{project,title:"사진 정리",requestId:randomUUID()});
+    writeFileSync(join(home,".ccc/config.json"),JSON.stringify({defaultTool:"codex"}));
+    await s.call("taskGive",{project,id:task.id,revision:task.revision});
+    expect(s.starts).toMatchObject([{runtime:"codex"}]);
+});
+
+it("offers a task that was opened again to a new session, once the earlier one has ended", () => {
+    const at = (state: "todo" | "doing", session?: string) => ({shown:{state},session});
+    expect([mayGive(at("todo"),false),mayGive(at("todo","s1"),false),mayGive(at("todo","s1"),true),mayGive(at("doing","s1"),false)]).toEqual([true,true,false,false]);
 });
 
 it("gives a task to one session, however often it is pressed, and to another one after that has ended", async () => {

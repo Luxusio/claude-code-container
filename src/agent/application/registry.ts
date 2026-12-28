@@ -750,7 +750,9 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         mayAutomate(id: string) { const s = lookup(id,id); return !s.assigned || s.origin === "user"; },
         /** Whether the user lets this session work in another environment than its own. */
         mayLeaveTo: (id: string, environment: string) => { const s = find(id); return s !== undefined && permission(s).environments.includes(environment); },
-        /** The present turn began with words of the user. */
+        /** Whether a session works in a container and the user has not let it leave that. What it reports, also about the user, then proves nothing outside. */
+        confined: (id: string) => { const s = find(id); return !s || s.environment !== "local" && !permission(s).environments.includes("local"); },
+        /** The present turn began with words of the user, as its CLI reports it. */
         askedByUser: (id: string) => find(id)?.turn === "user",
         /** The session that a request with this ID started. */
         requested: (request: string) => sessions.find(s => s.request?.id === request)?.id,
