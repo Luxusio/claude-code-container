@@ -13,9 +13,10 @@ register("sessionInput",{
     "too-large":"입력이 너무 큽니다. 나눠서 붙여넣으세요.",
 });
 const failure = (code: string, kind: Kind, action: string) => new RequestError(code,"",undefined,{kind,action});
-/** Why the output cannot be read. A lost answer means only that the server is away: reading changes nothing. */
+/** Why the output cannot be read. A lost answer means only that the server is away: reading changes nothing.
+ *  Where the connection itself finds the server away, it does not know which request that was for. */
 export const readProblem = (error: unknown) =>
-    explain(error instanceof RequestError && error.code === "unconfirmed" ? failure("offline","outside","sessionRead") : error);
+    explain(error instanceof RequestError && ["offline","unconfirmed"].includes(error.code) ? failure("offline","outside","sessionRead") : error);
 /** Input that did not arrive for sure. Why the server refused it says less than what happened to the input, and that says it all. */
 export function inputProblem(kind: InputProblem, error?: unknown): NoticeContent | undefined {
     if (kind === "image") return explain(error);
