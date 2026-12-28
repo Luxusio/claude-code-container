@@ -7,7 +7,7 @@ export interface InputPorts {
     /** Stores an image where the program can read it, and returns what to paste for it. */
     image(image: Blob): Promise<string>;
     /** Time for the program to take one image before the next one arrives. */
-    settle(): Promise<void>;
+    settle(ms?: number): Promise<void>;
     problem(kind: InputProblem, error?: unknown): void;
     /** Nothing is typed until the terminal was asked: about `doubt`, if there is one, and then who has the input right. */
     ask(): void;
@@ -17,7 +17,7 @@ export interface Doubt { sequence: number; lease: number; typed: boolean; droppe
 /** `typed` is false for what the terminal sends by itself. The user never hears about its loss. */
 interface Item { data: string | Blob; typed: boolean }
 /** A person pastes whole logs, as into any terminal. What waits for a server that is away has an end all the same. */
-const maxPending = 2 * 1024 * 1024, chunk = 4096;
+const maxPending = 2 * 1024 * 1024, chunk = 4096, apart = 200;
 
 /** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
 export function createInput(ports: InputPorts) {
@@ -25,15 +25,21 @@ export function createInput(ports: InputPorts) {
     let lease: number | undefined, sequence = 0, running = false, clock = 0, since = 0;
     let doubt: Doubt | undefined;
     let ready = true;
+    /** The last text was put together from several keys. */
+    let together = false;
     /** The newest claim that this window knows of. */
     let newest = 0;
 
     const typedWaits = () => items.some(item => item.typed);
     function next(): Item {
         if (typeof items[0].data !== "string") return items.shift()!;
+        together = false;
         let text = "", typed = false;
         while (typeof items[0]?.data === "string" && text.length < chunk) {
+            // Programs take keys that arrive together for a paste, and an Enter among them for a new line of it.
+            if (text === "\r" || text && items[0].data === "\r") break;
             const item = items.shift()!;
+            if (text) together = true;
             text += item.data as string;
             typed ||= item.typed;
         }
@@ -82,7 +88,11 @@ export function createInput(ports: InputPorts) {
         try {
             while (lease !== undefined && items.length) {
                 const {data,typed} = next();
-                if (typeof data === "string") { if (!await deliver(data,typed)) break; continue; }
+                if (typeof data === "string") {
+                    if (!await deliver(data,typed)) break;
+                    if (together && items[0]?.data === "\r") await ports.settle(apart);
+                    continue;
+                }
                 let text: string;
                 try { text = await ports.image(data); }
                 catch (error) { ports.problem("image",error); continue; }
