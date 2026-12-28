@@ -418,6 +418,8 @@ export function createSessions(ports: SessionPorts) {
             try { return ports.closed?.of(project).has(session) === true; }
             catch (error) { ports.report?.(error); return false; }
         },
+        /** What the list shows instead of the owner's own title, by session. */
+        names:(project: string) => names?.read(project) ?? new Map<string,string>(),
         archiveOf,
         archiveLeft,
         decide,

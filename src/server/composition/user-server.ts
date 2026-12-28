@@ -196,7 +196,9 @@ async function become(entry: string, folder?: string) {
         // The page is there meanwhile and shows them one by one.
         void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,goesOn:id => { services.inbox?.close(endKey(id)); },finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
     } catch (error) { await stop(); throw error; }
-    return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced};
+    return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced,
+        /** Another program has the usual port, so the pages of the server before may not find this one. */
+        elsewhere:page.address.ports[0] !== undefined && !page.origins.includes("http://127.0.0.1:" + page.address.ports[0])};
 }
 
 const homeNote = "The home folder itself is not added. Run ccc agent serve in a project folder to add it.";
@@ -236,7 +238,8 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     void own.replaced.then(async () => process.exit(await replaceServer({...own,watching},serverProcess(entry),parent,undefined,hasParent)));
     // The link opens a host shell. Never write it to a log file.
     if (folder === undefined && !process.stdout.isTTY) return;
-    console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it. It changes when this server is started again. Pages that are open then reconnect by themselves.");
+    console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it. It changes when this server is started again. "
+        + (own.elsewhere ? "Another program uses the usual port of CCC, so pages that are still open may need this link." : "Pages that are open then reconnect by themselves."));
     console.log(folder !== undefined && project === undefined ? homeNote : own.agents ? "CCC agent coordinator ready. Run ccc agent open claude or ccc agent open codex from this project."
         : "An earlier CCC server still coordinates agents in this folder. Stop it and restart this one to move them.");
     console.log("Open terminals keep running after this server stops.");
