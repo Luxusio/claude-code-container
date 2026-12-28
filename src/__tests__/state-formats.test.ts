@@ -10,7 +10,7 @@ import * as queue from "../agent/adapters/queue-file.js";
 import * as reports from "../agent/adapters/reports.js";
 import * as said from "../agent/adapters/said-file.js";
 import { savedState } from "../agent/adapters/server.js";
-import "../container/adapters/container-folders.js";
+import "../container-folders.js";
 import { appletStore, proposalStore } from "../applet/adapters/store.js";
 import { assistantState } from "../assistant/adapters/store.js";
 import { pastEvents } from "../automation/adapters/past-events.js";

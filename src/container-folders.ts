@@ -1,8 +1,8 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
-import { CccError } from "../../failure/domain/index.js";
-import { jsonStore } from "../../server/adapters/json-store.js";
+import { CccError } from "./failure/domain/index.js";
+import { jsonStore } from "./server/adapters/json-store.js";
 
 /** Folders of this computer that a container could write in at any time. Its end does not undo what it wrote, so nothing is taken out.
  *  `since`: nobody wrote down what happened before. */

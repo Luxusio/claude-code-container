@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { join } from "node:path";
 import type { StepContext } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { recordContainerFolders } from "../container/adapters/container-folders.js";
+import { recordContainerFolders } from "../container-folders.js";
 import { allowFolder } from "../folder-access.js";
 import { copySample, edit, serverWith, until, writePlugin } from "./helpers/plugins.js";
 import { alive, gone, temporaryHome } from "./helpers/terminal-owner.js";

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:f
 import { join } from "node:path";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { bindMountArgs, isContainerHostRemote, runtimeCli, runtimeSpawnSync } from "../../container-runtime.js";
-import { recordContainerFolders } from "./container-folders.js";
+import { recordContainerFolders } from "../../container-folders.js";
 import { runDir } from "../../home-layout.js";
 import { assertBindMountSourceIdentity, bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "./container-mount-observations.js";
 import { changesFor, mountedAt, type AttachedFolder, type Recorded } from "../domain/attached-folders.js";
