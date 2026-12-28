@@ -23,6 +23,8 @@ export interface GraphCheckout { id: string; project: string; name: string; path
 export type EdgeKind = "created" | "talks" | "uses";
 /** `silent`: the two may send each other messages, but no message is known. */
 export interface Edge { kind: EdgeKind; from: string; to: string; silent?: true }
+/** A project whose sessions could not be read. Without a name: a folder that CCC made for a session without a project. */
+export interface Unread { id: string; name?: string }
 export interface Graph { sessions: Omit<GraphSession, "parent" | "peers" | "checkouts">[]; checkouts: GraphCheckout[]; edges: Edge[] }
 
 /** What belongs to one session: whoever started it, whatever it started, and whoever it talks to, however many steps away.

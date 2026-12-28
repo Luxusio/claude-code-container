@@ -29,7 +29,7 @@ export function mountSwitch(app: App) {
     const reader = reading.reader({of:() => homes.all().length > 1 ? homes.all().map(h => [h.id,h.doc.home]) : undefined,place:problem,waiting:"",every:30000,
         events:["inbox.changed","task.changed","session.*","automation.run"],
         async read(_all,signal) {
-            const [jobs,{notices}] = await Promise.all([readJobs(app,signal),app.request("inboxList",{},signal)]);
+            const [{jobs},{notices}] = await Promise.all([readJobs(app,signal),app.request("inboxList",{},signal)]);
             const docs = homes.all().map(h => h.doc);
             return homes.all().map(home => {
                 const not = elsewhere(own(home),docs), here = (project?: string) => project === undefined || !not.includes(project);
