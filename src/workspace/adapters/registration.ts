@@ -209,6 +209,7 @@ export function removeRegisteredWorktree(
         if (error instanceof UndeletableRestError) throw error;
         try {
             if (pathExistsStrict(quarantine.path)) {
+                quarantine.note.change({ state: "aside" });
                 assertTargetGeneration();
             }
             const restored = rollbackQuarantinedPath(
@@ -217,6 +218,7 @@ export function removeRegisteredWorktree(
                 expectedIdentity,
                 parentIdentity,
                 "directory",
+                true,
             );
             if (restored) {
                 relocateTargetIdentity(worktreePath);
@@ -250,6 +252,7 @@ export function removeRegisteredWorktree(
                     throw new Error("worktree registration could not be verified after rollback");
                 }
                 assertTargetGeneration();
+                quarantine.note.forget();
             } else if (pathExistsStrict(quarantine.path)) {
                 throw new Error("Worktree path was recreated; original content remains in its private quarantine");
             }
@@ -477,12 +480,18 @@ export function missingWorktreeManagementMatches(
     }
 }
 
+/** What Git lists as the commit of a branch that has none yet. */
+const noCommit = "0".repeat(40);
+/** Whether somebody only gave the working tree the name of a new branch. */
+const isUnborn = (repositoryPath: string, ref: string) => ref.startsWith("refs/heads/")
+    && hostGit("git", ["show-ref", "--verify", "--quiet", ref], { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }).status === 1;
+
 export function captureExistingWorktreeRegistrationFence(
     repositoryPath: string,
     worktreePath: string,
     branch: string,
     expectedDestinationIdentity?: DirectoryIdentity,
-    allowDetached = false,
+    allowAnyBranch = false,
 ): WorktreeRegistrationFence {
     const destinationIdentity = captureDirectoryIdentity(worktreePath);
     if (expectedDestinationIdentity) {
@@ -493,25 +502,28 @@ export function captureExistingWorktreeRegistrationFence(
         ["rev-parse", "--verify", "HEAD^{commit}"],
         { cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
     );
-    if (head.error || head.status !== 0) {
+    const managementIdentity = captureWorktreeManagementIdentity(worktreePath);
+    const observedRef = allowAnyBranch ? currentRef(hostGit("git", currentRefArguments, {
+        cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+    })) : "";
+    const expectedRef = observedRef === "HEAD" || observedRef.startsWith("refs/heads/") ? observedRef : `refs/heads/${branch}`;
+    const unborn = head.status !== 0 && !head.error && expectedRef === observedRef && isUnborn(repositoryPath, expectedRef);
+    if (!unborn && (head.error || head.status !== 0)) {
         throw new Error(`Unable to capture worktree HEAD ownership: ${worktreePath}`);
     }
-    const managementIdentity = captureWorktreeManagementIdentity(worktreePath);
     const fence: WorktreeRegistrationFence = {
         destinationIdentity,
         managementIdentity,
         worktreeGitFileIdentity: captureFileIdentity(join(worktreePath, ".git")),
         managementGitdirIdentity: captureFileIdentity(join(managementIdentity.realpath, "gitdir")),
         managementHeadIdentity: captureFileIdentity(join(managementIdentity.realpath, "HEAD")),
-        expectedOid: (head.stdout ?? "").trim(),
-        expectedRef: allowDetached && currentRef(hostGit("git", currentRefArguments, {
-            cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
-        })) === "HEAD" ? "HEAD" : `refs/heads/${branch}`,
+        expectedOid: unborn ? noCommit : (head.stdout ?? "").trim(),
+        expectedRef,
     };
     if (!worktreeRegistrationMatches(
         repositoryPath,
         worktreePath,
-        branch,
+        expectedRef === "HEAD" ? branch : expectedRef.slice("refs/heads/".length),
         fence.expectedOid,
         fence,
     )) {
@@ -596,11 +608,12 @@ export function worktreeRegistrationMatches(
             { cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
         );
         const expectedRef = fence?.expectedRef ?? `refs/heads/${branch}`;
-        const matches = (!requireBranchRef || expectedRef === "HEAD" || (
+        const unborn = expectedOid === noCommit;
+        const matches = (!requireBranchRef || expectedRef === "HEAD" || (unborn ? isUnborn(repositoryPath, expectedRef) : (
             branchResult.status === 0
             && (branchResult.stdout ?? "").trim() === expectedOid
-        ))
-            && worktreeResult.status === 0
+        )))
+            && (unborn || worktreeResult.status === 0)
             && currentRef(symbolicHead) === expectedRef
             && worktreeRegistryEntryMatches(
                 repositoryPath,
@@ -608,7 +621,7 @@ export function worktreeRegistrationMatches(
                 expectedRef,
                 expectedOid,
             )
-            && (worktreeResult.stdout ?? "").trim() === expectedOid;
+            && (unborn || (worktreeResult.stdout ?? "").trim() === expectedOid);
         if (!matches) return false;
         if (fence) {
             assertDirectoryIdentity(worktreePath, fence.destinationIdentity);

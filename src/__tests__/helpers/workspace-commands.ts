@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
-    assertWorkspaceReady, createWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, hasGitMetadata, isWorktreeWorkspace,
+    assertWorkspaceReady, createWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, hasGitMetadata, initWithSubmodules, isWorktreeWorkspace,
     removeWorkspace, repairWorkspace, repairWorkspaceRootOwnership,
 } from "../../worktree.js";
 import { interrupted } from "../../workspace/adapters/moves.js";
@@ -9,9 +9,9 @@ import { settleInterrupted } from "../../workspace/composition/recovery.js";
 
 // `ccc @branch`, `ccc @branch rm -f` and `ccc` in a workspace, without containers and questions. For helpers/killed.ts.
 
-const settle = async (workspace: string, source?: string, removing = false) => {
+const settle = async (workspace: string, source?: string, force?: boolean) => {
     const messages: string[] = [];
-    await settleInterrupted(workspace,message => { messages.push(message); },source,removing);
+    await settleInterrupted(workspace,message => { messages.push(message); },{source,removing:force !== undefined,force});
     return messages;
 };
 export async function open(source: string, branch: string) {
@@ -25,7 +25,7 @@ export async function open(source: string, branch: string) {
     return {path,messages};
 }
 export async function remove(source: string, branch: string, force = false) {
-    const path = getWorkspacePath(resolve(source),branch), messages = await settle(path,source,true);
+    const path = getWorkspacePath(resolve(source),branch), messages = await settle(path,source,force);
     const {errors} = existsSync(path) ? removeWorkspace(source,branch,{force}) : {errors:[]};
     return {errors,messages};
 }
@@ -34,3 +34,5 @@ export async function inside(workspace: string) {
     return {known:isWorktreeWorkspace(workspace),messages};
 }
 export const left = (path: string) => interrupted([path],dirname(path)).length;
+/** A repository around those in a folder, as `ccc` offers it. */
+export const initialize = (folder: string) => { initWithSubmodules(folder); };

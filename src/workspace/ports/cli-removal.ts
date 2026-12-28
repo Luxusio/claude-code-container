@@ -19,7 +19,7 @@ export interface WorkspaceCliContainerRuntime {
 
 export type WorkspaceCliFamilyLock = <T>(projectId: string, operation: () => T) => T;
 export type WorkspaceCliOwnershipAssertion = (
-    workspacePath: string, branch: string, sourcePath: string, options: { allowTrackedGitlinks: true; allowMissingRepositories: true; allowDetached?: boolean },
+    workspacePath: string, branch: string, sourcePath: string, options: { allowTrackedGitlinks: true; allowMissingRepositories: true; allowAnyBranch?: boolean },
 ) => undefined;
 
 /** Native callable selection remains local to the original evaluation site. */

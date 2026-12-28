@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import {
@@ -158,6 +158,13 @@ export function isLinkedWorktree(path: string): boolean {
     return pathExistsStrict(gitFile) && gitLinkKind(gitFile) === "worktree";
 }
 
+/** Where a repository has its data, if a file in the folder says it. */
+function separateGitDirectory(repositoryPath: string): string | null {
+    const recorded = readFileSync(join(repositoryPath, ".git"), "utf-8").trim().match(/^gitdir:\s*(.+)$/)?.[1];
+    const directory = recorded && resolve(repositoryPath, recorded);
+    return directory && existsSync(directory) ? realpathSync(directory) : null;
+}
+
 export function primarySourceRepositoryForWorktree(
     worktreePath: string,
 ): string | null {
@@ -183,11 +190,13 @@ export function primarySourceRepositoryForWorktree(
         }
         if (isValidWorktree(worktreePath, candidate)) return candidate;
     }
-    // A bare repository has worktrees only. The one that a workspace was made from stands beside it and gave it its name.
-    if (!listed[0]?.bare) return null;
+    // A bare repository has worktrees only, and one with its data elsewhere (`git init --separate-git-dir`) lists the place of these.
+    // The folder that a workspace was made from stands beside it and gave it its name.
     for (const name of iterateWorkspaceSourceBasenames(basename(worktreePath))) {
         const candidate = join(dirname(worktreePath), name);
-        if (listed.some(({ path }) => sameObservedPath(path, candidate)) && isValidWorktree(worktreePath, candidate)) return candidate;
+        const isSource = listed[0]?.bare ? listed.some(({ path }) => sameObservedPath(path, candidate))
+            : pathExistsStrict(join(candidate, ".git")) && lstatSync(join(candidate, ".git")).isFile() && separateGitDirectory(candidate) === realpathSync(commonGitDirectory);
+        if (isSource && isValidWorktree(worktreePath, candidate)) return candidate;
     }
     return null;
 }

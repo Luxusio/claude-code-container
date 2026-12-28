@@ -3350,9 +3350,10 @@ describe("removeWorkspace", () => {
         initRepo(foreign);
         spawnSync("git", ["switch", "-c", "feature"], { cwd: foreign, stdio: "pipe" });
 
-        expect(() => removeWorkspace(sourceDir, "feature", { force: true }))
-            .toThrow("contains unowned Git repository 'foreign'");
-        expect(existsSync(result.workspacePath)).toBe(true);
+        const { removed, errors } = removeWorkspace(sourceDir, "feature", { force: true });
+        expect([removed, errors.length]).toEqual([[], 1]);
+        expect(errors[0]).toMatch(/^foreign: .*did not make.*Move .*or delete it yourself/);
+        expect(existsSync(join(result.workspacePath, "repo-a", ".git"))).toBe(true);
         expect(existsSync(foreign)).toBe(true);
     });
 

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
@@ -13,7 +13,7 @@ import {
 import { type GitLinkKind, isValidWorktreeForNestedIdentity } from "./git-links.js";
 import {
     assertNestedRepositoryIdentity, captureNestedRepositoryIdentity, type NestedRepositoryIdentity,
-    pinnedNestedRepositoryEnvironment,
+    pinnedNestedRepositoryEnvironment, sanitizedGitRepositoryEnvironment,
 } from "./repository-identity.js";
 
 function isTrackedGitlink(
@@ -514,15 +514,35 @@ export function trackedNestedRepositories(
     return repositories.sort((left, right) => left.name.localeCompare(right.name));
 }
 
-/** Takes back a repository around the others that was not finished. The other files and the repositories in the folder stay as they are. */
-export function discardUnfinishedInitialization(root: string, earlierModules?: string): void {
+/** What Git says about the repository in exactly this folder. */
+function askRepository(root: string, ...args: string[]): string | undefined {
+    const { status, stdout } = hostGit("git", args, {
+        cwd: root, encoding: "utf-8", env: { ...sanitizedGitRepositoryEnvironment(), GIT_CEILING_DIRECTORIES: dirname(root) }, stdio: "pipe",
+        maxBuffer: Number.POSITIVE_INFINITY,
+    });
+    return status === 0 ? stdout : undefined;
+}
+
+/** Whether a repository holds no commit and no name of one. If Git does not tell, only the files that Git made can. */
+function holdsNoCommits(root: string): boolean {
+    const metadata = join(root, ".git");
+    const files = (name: string): string[] => !pathExistsStrict(join(metadata, name)) ? []
+        : readdirSync(join(metadata, name), { recursive: true, withFileTypes: true }).filter(entry => !entry.isDirectory() && !entry.name.endsWith(".lock")).map(entry => entry.name);
+    if (!lstatSync(metadata).isDirectory() || files("refs").length > 0 || files("modules").length > 0 || pathExistsStrict(join(metadata, "packed-refs"))) return false;
+    if (files("objects").length === 0) return true;
+    return askRepository(root, "for-each-ref") === "" && askRepository(root, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)")?.split(/\r?\n/).includes("commit") === false;
+}
+
+/** Takes back a repository around the others that was not finished. The other files and the repositories in the folder stay as they are.
+ *  `kept`: it is not finished, but holds commits of the user. */
+export function discardUnfinishedInitialization(root: string, earlierModules?: string): "finished" | "discarded" | "kept" {
     const metadata = join(root, ".git"), modules = join(root, ".gitmodules");
+    if (!pathExistsStrict(metadata)) return "discarded";
     // With a commit it was finished, and the note about it is late.
-    const finished = !pathExistsStrict(metadata) || hostGit("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
-        cwd: root, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(root) }, stdio: "pipe",
-    }).status === 0;
-    if (finished) return;
+    if (askRepository(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}") !== undefined) return "finished";
+    if (!holdsNoCommits(root)) return "kept";
     rmSync(modules, { force: true });
     if (earlierModules !== undefined) writeFileSync(modules, earlierModules, { flag: "wx" });
     rmSync(metadata, { recursive: true, force: true, maxRetries: 3 });
+    return "discarded";
 }

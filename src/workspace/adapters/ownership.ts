@@ -22,7 +22,7 @@ export function assertWorkspaceBranch(
     expectedBranch: string,
     git: typeof hostGit = hostGit,
     sourcePath?: string,
-    options: { allowTrackedGitlinks?: boolean; allowMissingRepositories?: boolean; allowDetached?: boolean } = {},
+    options: { allowTrackedGitlinks?: boolean; allowMissingRepositories?: boolean; allowAnyBranch?: boolean } = {},
 ): void {
     if (!existsSync(workspacePath)) {
         throw new Error(`Workspace for branch '${expectedBranch}' no longer exists.`);
@@ -57,8 +57,9 @@ export function assertWorkspaceBranch(
         if (!actualBranch) {
             throw new Error(`Unable to verify workspace branch '${expectedBranch}' in '${repository.name}'.`);
         }
+        // The commits stay on that branch, whatever happens to the folder.
+        if (options.allowAnyBranch) continue;
         if (actualBranch === "HEAD") {
-            if (options.allowDetached) continue;
             const git = `git -C ${pasteableArgument(repository.path)}`;
             const rebasing = ["rebase-merge", "rebase-apply"].some(name => existsSync(join(identity.gitDirectory.realpath, name)));
             throw new Error(rebasing
@@ -68,9 +69,14 @@ export function assertWorkspaceBranch(
                     + ` Go back with \`${git} switch ${pasteableArgument(expectedBranch)}\`, or use -f to delete it.`);
         }
         if (actualBranch !== expectedBranch) {
+            const known = git("git", ["show-ref", "--verify", "--quiet", `refs/heads/${expectedBranch}`], {
+                cwd: identity.directory.realpath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], env: pinnedNestedRepositoryEnvironment(identity),
+            }).status !== 1;
+            const way = known ? `switch ${pasteableArgument(expectedBranch)}` : `branch -m ${pasteableArgument(actualBranch)} ${pasteableArgument(expectedBranch)}`;
             throw new Error(
                 `Workspace repository '${repository.name}' belongs to branch '${actualBranch}', not '${expectedBranch}'.`
-                + ` Go back with \`git -C ${pasteableArgument(repository.path)} switch ${pasteableArgument(expectedBranch)}\`.`,
+                + ` ${known ? "Go back" : "Give it its old name again"} with \`git -C ${pasteableArgument(repository.path)} ${way}\`,`
+                + ` or use \`ccc @${expectedBranch} rm -f\` to delete the workspace. The branch stays.`,
             );
         }
     }
@@ -201,9 +207,20 @@ export function branchRepositories(
         }
         return repositories;
     }
-    return scanDirectory(workspacePath, { strict: true })
-        .filter((entry) => entry.isGitRepo)
-        .map(({ name, path }) => ({ name, path }));
+    const repositories = scanDirectory(workspacePath, { strict: true }).filter((entry) => entry.isGitRepo);
+    // One that somebody put beside the worktrees may be on any branch.
+    const worktrees = repositories.filter(({ path }) => lstatSync(join(path, ".git")).isFile());
+    return (worktrees.length > 0 ? worktrees : repositories).map(({ name, path }) => ({ name, path }));
+}
+
+/** The rest of `git worktree add` for a repository that the workspace lacks. The others there show the branch. */
+function additionArguments(source: string, destination: string, others: readonly string[]): string {
+    const ask = (cwd: string, ...args: string[]) => hostGit("git", args, { cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
+    const present = others.find(path => pathExistsStrict(join(path, ".git")));
+    const branch = present === undefined ? "" : currentBranch(ask(present, ...currentRefArguments));
+    if (!branch || branch === "HEAD") return `-b <branch> ${pasteableArgument(destination)}`;
+    return ask(source, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`).status === 1
+        ? `-b ${pasteableArgument(branch)} ${pasteableArgument(destination)}` : `${pasteableArgument(destination)} ${pasteableArgument(branch)}`;
 }
 
 export function assertWorkspaceOwnership(
@@ -310,7 +327,7 @@ export function assertWorkspaceOwnership(
             if (options.allowMissingRepositories) continue;
             throw new Error(
                 `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`
-                + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${pasteableArgument(destination)} <branch>`
+                + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${additionArguments(source.path, destination, sourceRepositories.map(({ name }) => join(workspacePath, name)))}`
                 + (hasWorktree ? "\nTo delete the rest of the workspace: ccc rm @<branch>"
                     : "\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm @<branch>"),
             );
@@ -322,7 +339,10 @@ export function assertWorkspaceOwnership(
     const sourceNames = new Set(sourceRepositories.map(({ name }) => name));
     for (const destination of scanDirectory(workspacePath, { strict: true }).filter((entry) => entry.isGitRepo)) {
         if (!sourceNames.has(destination.name)) {
-            throw formerRepository(destination) ?? new Error(`Workspace contains unowned Git repository '${destination.name}'.`);
+            const former = formerRepository(destination);
+            // Somebody works with a repository of their own in there.
+            if (!former && gitLinkKind(join(destination.path, ".git")) === "directory") continue;
+            throw former ?? new Error(`Workspace contains unowned Git repository '${destination.name}'.`);
         }
     }
 }

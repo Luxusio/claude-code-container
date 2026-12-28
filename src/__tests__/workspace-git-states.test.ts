@@ -235,7 +235,7 @@ describe("a repository around the others", () => {
         Object.defineProperty(process,"pid",{...self,value:pid});
         try { noteCreation({purpose:"initialize",workspace:source,source,branch:""}); } finally { Object.defineProperty(process,"pid",self); }
         git(source,"init","--quiet"); writeFileSync(join(source,".gitmodules"),"");
-        await settleInterrupted(getWorkspacePath(source,"topic"),() => {},source);
+        await settleInterrupted(getWorkspacePath(source,"topic"),() => {},{source});
         expect(readdirSync(source).sort()).toEqual(["app","lib"]);
     });
 });

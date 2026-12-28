@@ -1,5 +1,5 @@
 import {
-    copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync,
+    closeSync, copyFileSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync,
     unlinkSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -33,12 +33,31 @@ function isCopied(path: string): boolean {
     return entry.isFile() || entry.isDirectory() || entry.isSymbolicLink();
 }
 
+function noticeUnreadable(path: string): void {
+    process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} cannot be read, so it is not in the workspace.\n`);
+}
+
+/** Whether this user may read a file or list a folder. Links are copied without looking at what they lead to. */
+function isReadable(path: string): boolean {
+    const entry = lstatSync(path);
+    try {
+        if (entry.isDirectory()) readdirSync(path);
+        else if (entry.isFile()) closeSync(openSync(path, "r"));
+        return true;
+    } catch (error) {
+        if (!["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        return false;
+    }
+}
+
 /** Recursive directory copy */
 function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
     if (depth > 20) throw new Error(`Source entry nesting is too deep to copy safely: ${src}`);
     const stat = lstatSync(src);
     if (stat.isSymbolicLink()) {
         copyLink(src, dest);
+    } else if (!isReadable(src)) {
+        noticeUnreadable(src);
     } else if (stat.isDirectory()) {
         mkdirSync(dest, { recursive: true });
         for (const entry of readdirSync(src)) {
@@ -321,15 +340,9 @@ export function canBeCopied({ path, isGitRepo }: WorkspaceEntry): boolean {
         noticeUncopied(path);
         return false;
     }
-    if (!lstatSync(path).isDirectory()) return true;
-    try {
-        readdirSync(path);
-        return true;
-    } catch (error) {
-        if (!["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-        process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} cannot be read, so it is not in the workspace.\n`);
-        return false;
-    }
+    if (isReadable(path)) return true;
+    noticeUnreadable(path);
+    return false;
 }
 
 /** Brings the files of a working tree that was set aside into the new one. `merged` runs before anything is deleted. */
@@ -359,8 +372,9 @@ export function isSameContent(first: string, second: string): boolean {
             return a.isSymbolicLink() && b.isSymbolicLink() && readlinkSync(first) === readlinkSync(second);
         }
         if (a.isDirectory() && b.isDirectory()) {
-            // A pipe or socket was never copied.
-            const names = readdirSync(first).filter(name => isCopied(join(first, name))).sort(), others = readdirSync(second).sort();
+            // A pipe or socket was never copied, and neither was what this user cannot read.
+            const others = readdirSync(second).sort(), known = new Set(others);
+            const names = readdirSync(first).filter(name => isCopied(join(first, name)) && (known.has(name) || isReadable(join(first, name)))).sort();
             return names.length === others.length
                 && names.every((name, index) => name === others[index] && isSameContent(join(first, name), join(second, name)));
         }

@@ -192,7 +192,10 @@ function observeWorktreeWorkspaceBranches(
         if (worktrees.length !== kinds.length) {
             // Without a source beside it this is a folder in which somebody keeps repositories together with worktrees of them.
             if (!siblingSourceRegistersWorkspace(workspacePath)) return null;
-            throw new Error("Workspace contains a mixture of worktrees and regular repositories.");
+            // One that the source does not have was put there by somebody who works with it.
+            const own = [...iterateWorkspaceSourceBasenames(basename(workspacePath))].map(name => join(dirname(workspacePath), name));
+            if (kinds.some(({ entry, kind }) => kind !== "directory" && kind !== "worktree" || kind === "directory" && own.some(source => pathExistsStrict(join(source, entry.name)))))
+                throw new Error("Workspace contains a mixture of worktrees and regular repositories.");
         }
         repositories = worktrees.map(({ entry: { name, path } }) => ({ name, path }));
     }

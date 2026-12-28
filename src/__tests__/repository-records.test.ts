@@ -2,7 +2,8 @@ import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nativePlaces } from "../repository/adapters/places.js";
-import { runningContainers } from "../repository/adapters/users.js";
+import { objections } from "../repository/domain/removal.js";
+import { outsideUsers, runningContainers } from "../repository/adapters/users.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import { client } from "./helpers/repository-client.js";
 import { at, git, id, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
@@ -61,9 +62,24 @@ it("knows a moved repository by its latest commit", async () => {
     await repositories.overview(project);
     git(folder,"commit","--quiet","--amend","-m","other words");
     await repositories.overview(project);
-    git(at(),"clone","--quiet",folder,at("clone"));
+    // Without --no-local a clone also gets the commits that no branch has any more.
+    git(at(),"clone","--quiet","--no-local",folder,at("clone"));
     rmSync(folder,{recursive:true});
     await repositories.relink(project,projects.list()[0].checkouts[0].id,at("clone"));
+});
+
+it("knows a repository that was cloned again after a commit was lost, but no other one", async () => {
+    const {url} = served("one"), other = at("other"), {projects,repositories} = client();
+    git(at(),"init","--quiet",other);
+    git(other,"commit","--quiet","--allow-empty","-m","another first one");
+    git(at(),"clone","--quiet",url,at("work"));
+    const project = projects.open(at("work")).project.id, checkout = projects.list()[0].checkouts[0].id;
+    git(at("work"),"commit","--quiet","--allow-empty","-m","never pushed");
+    await repositories.overview(project);
+    rmSync(at("work"),{recursive:true});
+    git(at(),"clone","--quiet",url,at("again"));
+    expect((await refusal(repositories.relink(project,checkout,other))).code).toBe("different-repository");
+    await repositories.relink(project,checkout,at("again"));
 });
 
 it("makes a copy again that was deleted with Git", async () => {
@@ -93,12 +109,23 @@ it("shows that a copy is being made, and does not continue it twice", async () =
 
 it.skipIf(process.platform === "win32").each([
     ["is stopped","echo 'Cannot connect to the Docker daemon at unix:///x. Is the docker daemon running?' >&2; exit 1",[]],
+    ["is not for this user","echo 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock' >&2; exit 1",[]],
+    ["is not shared with this Linux","echo \"The command 'docker' could not be found in this WSL 2 distro.\"; exit 1",[]],
     ["fails","echo 'context deadline exceeded' >&2; exit 1",undefined],
     ["runs two","echo a; echo b",["a","b"]],
 ])("tells what runs when the container engine %s", async (_name,script,names) => {
     writeFileSync(at("bin","docker"),"#!/bin/sh\n" + script + "\n",{mode:0o755});
     vi.stubEnv("PATH",at("bin") + ":/bin:/usr/bin");
     expect(await runningContainers(async () => { throw new Error("The look timed out."); })).toEqual(names);
+});
+
+it("does not name sessions that nobody saw when the container engine does not answer", async () => {
+    const find = async (): Promise<never> => { throw new Error("The look timed out."); };
+    writeFileSync(at("bin","docker"),"#!/bin/sh\necho 'context deadline exceeded' >&2; exit 1\n",{mode:0o755});
+    vi.stubEnv("PATH",at("bin") + ":/bin:/usr/bin");
+    expect(await outsideUsers(at("work"),find)).toBe("unknown");
+    const nothing = {locked:false,changes:0,unpushed:0,submoduleWork:[],users:[],unreadable:[],nested:[],unfinished:false,replaced:false,remains:false,broken:false,lastFolder:false};
+    expect(objections({...nothing,sessions:0,containersUnknown:true}).map(({code}) => code)).toEqual(["environment-unknown"]);
 });
 
 it.each([null,{items:[]}])("names the plugin whose search answers with %j", async rows => {

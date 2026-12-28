@@ -182,8 +182,8 @@ export function assertRemovableWorkspace(
     assertWorkspaceBranch(workspacePath, branch, sourcePath, {
         allowTrackedGitlinks: true,
         allowMissingRepositories: true,
-        // A stopped rebase or a commit that was checked out has no branch. That is no reason to keep the folder for ever.
-        ...(force ? { allowDetached: true } : {}),
+        // A stopped rebase, a commit that was checked out or a branch with a new name is no reason to keep the folder for ever.
+        ...(force ? { allowAnyBranch: true } : {}),
     });
 }
 

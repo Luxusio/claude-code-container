@@ -2,7 +2,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { makeFolder, makeFolderAround, namesIn } from "../adapters/files.js";
 import { rollbackFailedCreatedBranch } from "../adapters/branch-creation.js";
 import { canBeCopied, copyEntry } from "../adapters/content.js";
-import { assertDirectoryIdentity, captureDirectoryIdentity, capturePathIdentity, pathExistsStrict } from "../adapters/file-identity.js";
+import { assertDirectoryIdentity, captureDirectoryIdentity, captureEntryIdentity, pathExistsStrict } from "../adapters/file-identity.js";
 import { isLinkedWorktree, isValidWorktree } from "../adapters/git-links.js";
 import { hasGitMetadata } from "../adapters/git-queries.js";
 import { removeDirectoryByQuarantine, removePathByQuarantine } from "../adapters/quarantine.js";
@@ -15,7 +15,7 @@ import { createMultiWorkspaceCreation } from "../application/multi-creation.js";
 import { createUnifiedWorkspaceCreation } from "../application/unified-creation.js";
 import type { WorktreeResult } from "../domain/creation-result.js";
 import { repairWorkspace } from "./nested-repair.js";
-import { noted } from "./noted.js";
+import { noted, noteFolder } from "./noted.js";
 
 const createUnifiedWorkspace = createUnifiedWorkspaceCreation({
     ...workspaceWorktreeAdditionPorts,
@@ -51,7 +51,10 @@ const createMultiRepoWorkspace = createMultiWorkspaceCreation({
     scanSource: (request) => scanDirectory(request.repositoryPath, { strict: true }).filter(canBeCopied),
     destinationPath: (request, name) => join(request.destinationPath, name),
     ensureWorkspaceParent: (request) => makeFolderAround(request.destinationPath),
-    createWorkspaceExclusive: (request) => makeFolder(request.destinationPath),
+    createWorkspaceExclusive: (request) => {
+        makeFolder(request.destinationPath);
+        noteFolder(request.destinationPath);
+    },
     captureWorkspaceIdentity: (request) => captureDirectoryIdentity(request.destinationPath),
     requireRegistration: requireWorktreeRegistrationFence,
     pathExists: pathExistsStrict,
@@ -74,7 +77,7 @@ const createMultiRepoWorkspace = createMultiWorkspaceCreation({
     workspaceEntryCount: (request) => namesIn(request.destinationPath).length,
     quarantineWorkspace: (request, identity) => removeDirectoryByQuarantine(request.destinationPath, identity),
     copyEntry,
-    captureCopiedIdentity: capturePathIdentity,
+    captureCopiedIdentity: captureEntryIdentity,
     quarantineCopiedEntry: (request, destination, identity) => removePathByQuarantine(
         destination,
         identity,

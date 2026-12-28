@@ -7,8 +7,9 @@ import { getActiveSessionsForProjectFamily } from "../../session.js";
 import { getProjectId } from "../../utils.js";
 
 type Listing = {names: string[]} | {missing: true} | undefined;
-/** A stopped engine is not reachable, and runs nothing. Everything else that goes wrong says nothing about its containers. */
-const isStopped = (problem: string) => /cannot connect to the docker daemon|is the docker daemon running|failed to connect to the docker api|error during connect|docker desktop is not running|connection refused|unable to connect to podman/i.test(problem);
+/** A stopped engine is not reachable, and runs nothing. One that this user may not use, or that Windows does not share with this
+ *  Linux, holds nothing of theirs either. Everything else that goes wrong says nothing about its containers. */
+const isStopped = (problem: string) => /permission denied while trying to connect to the docker|could not be found in this WSL|cannot connect to the docker daemon|is the docker daemon running|failed to connect to the docker api|error during connect|docker desktop is not running|connection refused|unable to connect to podman/i.test(problem);
 const list = (start: (args: string[], options: SpawnOptions) => ChildProcess) => new Promise<Listing>(done => {
     const child = start(["ps","--format","{{.Names}}"],{stdio:["ignore","pipe","pipe"],windowsHide:true});
     let text = "", problem = "";
@@ -16,7 +17,7 @@ const list = (start: (args: string[], options: SpawnOptions) => ChildProcess) =>
     child.stdout?.on("data",chunk => { text += chunk; });
     child.stderr?.on("data",chunk => { problem = (problem + chunk).slice(-4000); });
     child.once("error",error => { clearTimeout(timer); done((error as NodeJS.ErrnoException).code === "ENOENT" ? {missing:true} : undefined); });
-    child.once("close",code => { clearTimeout(timer); done(code === 0 ? {names:text.split(/\r?\n/).filter(Boolean)} : isStopped(problem) ? {names:[]} : undefined); });
+    child.once("close",code => { clearTimeout(timer); done(code === 0 ? {names:text.split(/\r?\n/).filter(Boolean)} : isStopped(problem + text) ? {names:[]} : undefined); });
 });
 /** Names of running containers. A stopped or missing engine runs none; one that does not answer is unknown. */
 export async function runningContainers(findEngine = containerEngine): Promise<string[] | undefined> {
@@ -26,9 +27,10 @@ export async function runningContainers(findEngine = containerEngine): Promise<s
         : ["docker","podman"].map(program => list((args,options) => spawn(hostProgram(program),args,options))));
     return found.some(one => one === undefined) ? undefined : found.flatMap(one => one && "names" in one ? one.names : []);
 }
-/** Sessions of the ccc command and containers of this folder, for every profile. */
-export async function outsideUsers(path: string) {
+/** Sessions of the ccc command and containers of this folder, for every profile. `unknown`: no session, but the engine does not answer. */
+export async function outsideUsers(path: string, findEngine = containerEngine): Promise<number | "unknown"> {
     const name = getContainerName(path);
-    const running = await runningContainers();
-    return getActiveSessionsForProjectFamily(getProjectId(path)).length + (running ? running.filter(n => n === name || n.startsWith(name + "--p--")).length : 1);
+    const running = await runningContainers(findEngine);
+    const users = getActiveSessionsForProjectFamily(getProjectId(path)).length + (running ?? []).filter(n => n === name || n.startsWith(name + "--p--")).length;
+    return running || users ? users : "unknown" as const;
 }

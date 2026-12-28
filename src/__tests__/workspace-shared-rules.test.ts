@@ -153,7 +153,7 @@ describe.skipIf(process.platform === "win32")("a file that nobody can delete",()
         expect(removeWorkspace(source,"work",{force:true}).errors).toEqual([]);
         const [folder] = execFileSync("find",[rest!,"-name","kept"],{encoding:"utf8"}).split("\n");
         hold(folder,false);
-        await settleInterrupted(path,() => {},source,true);
+        await settleInterrupted(path,() => {},{source,removing:true});
         expect(existsSync(rest!)).toBe(false);
     });
 });

@@ -533,8 +533,14 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             if (!member) throw new RepositoryError("unknown-checkout","Select a folder connected to this project.");
             const folder = places.canonical(path), link = git.link(folder);
             if (link.kind === "broken") throw new RepositoryError("links-broken","The Git links of this folder do not match its path. CCC does not change them. Run `git worktree repair` there, then connect it again.");
-            const head = store.read().members[checkout]?.head;
-            if (member.repository && (link.kind === "none" || (head && !await git.contains(folder,head)) || (member.copy && link.common !== member.repository.common)))
+            const {head,root} = store.read().members[checkout] ?? {};
+            // The latest commit may exist nowhere else, for example if the lost folder had it and this is a new clone.
+            const isKnown = async () => {
+                const known = [head,root].filter(commit => commit !== undefined);
+                for (const commit of known) if (await git.contains(folder,commit)) return true;
+                return !known.length;
+            };
+            if (member.repository && (link.kind === "none" || !await isKnown() || (member.copy && link.common !== member.repository.common)))
                 throw new RepositoryError("different-repository","This folder does not belong to the same repository. Disconnect the old one and connect this one instead.");
             projects.relink(project,checkout,folder);
             observe(project);
@@ -553,7 +559,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         /** The same list with the real state of each folder. */
         async overview(project: string) {
             const members = observe(project), busy = await ports.busy(project);
-            const heads: Record<string,string> = {};
+            const heads: Record<string,string> = {}, roots: Record<string,string> = {}, {members:before} = store.read();
             const folders = await Promise.all(members.map(async ({checkout,link,repository,copy}) => {
                 const common = {checkout:checkout.id,path:checkout.path,state:checkout.state,repository:repository?.id,links:link.kind === "broken" ? link.reason : undefined,
                     inside:checkout.state === "ready" && link.kind === "none" ? git.enclosing(checkout.path) : undefined,
@@ -562,13 +568,17 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 try {
                     const status = await git.status(checkout.path);
                     if (status.head) heads[checkout.id] = status.head;
+                    // Once, because Git reads the whole history for it.
+                    const root = status.head && before[checkout.id] && !before[checkout.id].root ? await git.firstCommit(checkout.path).catch(() => undefined) : undefined;
+                    if (root) roots[checkout.id] = root;
                     return {...common,...status,operation:git.operation(link.directory),emptySubmodules:await git.emptySubmodules(checkout.path)};
                 } catch { return {...common,unreadable:true}; }
             }));
             // The latest one, because an older commit goes when the user rewrites the history. It shows later that a moved folder is this repository.
             const {members:noted} = store.read();
-            if (Object.entries(heads).some(([id,head]) => noted[id] && noted[id].head !== head))
-                store.update(records => { for (const [id,head] of Object.entries(heads)) if (records.members[id]) records.members[id].head = head; });
+            if (Object.keys(roots).length || Object.entries(heads).some(([id,head]) => noted[id] && noted[id].head !== head)) store.update(records => {
+                for (const [id,head] of Object.entries(heads)) if (records.members[id]) Object.assign(records.members[id],{head},roots[id] && {root:roots[id]});
+            });
             const {repositories,copies} = store.read();
             const connected = new Set(members.map(m => m.checkout.id));
             return {folders,repositories:repositories.filter(r => members.some(m => m.repository?.id === r.id)).map(({id,kind,name,url}) => ({id,kind,name,url})),

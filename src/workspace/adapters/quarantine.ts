@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-    assertDirectoryIdentity, assertPathIdentity, captureDirectoryIdentity, type DirectoryIdentity, pathExistsStrict,
+    assertDirectoryIdentity, assertEntryIdentity, captureDirectoryIdentity, type DirectoryIdentity, pathExistsStrict,
 } from "./file-identity.js";
 import { type Move, type Note, noteMove, quarantinePrefix } from "./moves.js";
 import { terminalSafe } from "./terminal-text.js";
@@ -13,8 +13,7 @@ export function assertQuarantinedIdentity(
     kind: "directory" | "entry",
 ): void {
     const observed = lstatSync(path, { bigint: true });
-    if (observed.isSymbolicLink()
-        || (kind === "directory" && !observed.isDirectory())
+    if ((kind === "directory" && !observed.isDirectory())
         || observed.dev.toString() !== expected.dev
         || observed.ino.toString() !== expected.ino) {
         throw new Error(`Workspace ${kind} identity changed after quarantine: ${path}`);
@@ -38,10 +37,9 @@ export function createPrivateQuarantine(
     const baseIdentity = captureDirectoryIdentity(quarantineBase);
     const directory = join(quarantineBase, quarantinePrefix + randomBytes(9).toString("hex"));
     const path = join(directory, basename(originalPath));
-    const moved = lstatSync(originalPath, { bigint: true });
     const note = noteMove({
         original: resolve(originalPath), directory: resolve(directory), path: resolve(path),
-        dev: moved.dev.toString(), ino: moved.ino.toString(), ...details,
+        ino: lstatSync(originalPath, { bigint: true }).ino.toString(), ...details,
     });
     let made = false;
     try {
@@ -57,7 +55,8 @@ export function createPrivateQuarantine(
     }
 }
 
-export function removePrivateQuarantine(location: QuarantineLocation): void {
+/** `noted`: more has to be put back, so the caller deletes the note. */
+export function removePrivateQuarantine(location: QuarantineLocation, noted = false): void {
     assertDirectoryIdentity(location.directory, location.directoryIdentity);
     const remaining = readdirSync(location.directory);
     if (remaining.length > 0) {
@@ -67,7 +66,7 @@ export function removePrivateQuarantine(location: QuarantineLocation): void {
     if (pathExistsStrict(location.directory)) {
         throw new Error(`Private worktree quarantine was not removed: ${location.directory}`);
     }
-    location.note.forget();
+    if (!noted) location.note.forget();
 }
 
 export function rollbackQuarantinedPath(
@@ -76,6 +75,7 @@ export function rollbackQuarantinedPath(
     expectedIdentity: DirectoryIdentity,
     parentIdentity: DirectoryIdentity,
     kind: "directory" | "entry",
+    noted = false,
 ): boolean {
     const quarantinedExists = pathExistsStrict(location.path);
     const originalExists = pathExistsStrict(originalPath);
@@ -91,9 +91,9 @@ export function rollbackQuarantinedPath(
     if (kind === "directory") {
         assertDirectoryIdentity(originalPath, expectedIdentity);
     } else {
-        assertPathIdentity(originalPath, expectedIdentity);
+        assertEntryIdentity(originalPath, expectedIdentity);
     }
-    removePrivateQuarantine(location);
+    removePrivateQuarantine(location, noted);
     return true;
 }
 
@@ -160,17 +160,18 @@ export function removeDirectoryByQuarantine(
     }
 }
 
+/** Deletes a file, a folder or a link. A link itself, not what it leads to. */
 export function removePathByQuarantine(
     path: string,
     expectedIdentity: DirectoryIdentity,
     quarantineBase = dirname(path),
 ): void {
     const parentIdentity = captureDirectoryIdentity(dirname(path));
-    assertPathIdentity(path, expectedIdentity);
+    assertEntryIdentity(path, expectedIdentity);
     assertDirectoryIdentity(dirname(path), parentIdentity);
     const quarantine = createPrivateQuarantine(path, quarantineBase);
     try {
-        assertPathIdentity(path, expectedIdentity);
+        assertEntryIdentity(path, expectedIdentity);
         assertDirectoryIdentity(dirname(path), parentIdentity);
         renameSync(path, quarantine.path);
         assertDirectoryIdentity(quarantine.directory, quarantine.directoryIdentity);

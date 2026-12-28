@@ -6,7 +6,7 @@ import { readLink, real } from "../../git/adapters/files.js";
 import { nativeGit } from "../../repository/adapters/git.js";
 import { createPreservedContentMerge, mergeWorktreeBackup, removeUnfinishedCopies, setAsideConflictingContent, WorktreeContentConflictError } from "./content.js";
 import { checkOutBranch, committedContent } from "./git-queries.js";
-import { changeMove, forget, isMoved, type Creation, type Move } from "./moves.js";
+import { changeMove, forget, inodeOf, isMoved, type Creation, type Move } from "./moves.js";
 import { deleteRest } from "./quarantine.js";
 import { warnDisplacedWorktreeRegistration } from "./repository-notices.js";
 import { terminalSafeLiteral } from "./terminal-text.js";
@@ -74,11 +74,15 @@ function registeredFor(registration: string, ...paths: string[]) {
     const content = noted(join(registration,"gitdir"));
     return content !== undefined && paths.some(path => resolve(registration,content) === join(path,".git"));
 }
-function restore(move: Noted<Move>, report: Report) {
-    renameSync(move.path,move.original);
+/** It is in its place again. */
+function restored(move: Noted<Move>) {
     relink(move);
     if (move.links) removeDrafts(move.original);
     finish(move);
+}
+function restore(move: Noted<Move>, report: Report) {
+    renameSync(move.path,move.original);
+    restored(move);
     if (move.checkout === undefined) report("Restored " + shown(move.original) + ", which an interrupted command had moved away.");
 }
 /** Git writes its note before the link in the folder, so a killed `git worktree add` can leave a note that blocks the place. */
@@ -106,6 +110,8 @@ function expose(move: Noted<Move>, report: Report) {
 
 async function deleteMoved(move: Noted<Move>, report: Report) {
     const {links,path} = move;
+    // Git refuses to delete a locked one, also with force.
+    if (links && there(join(links.registration,"locked"))) return restore(move,report);
     if (links && !links.force && registeredFor(links.registration,path) && there(join(path,".git"))) {
         // Git had checked that nothing gets lost, but perhaps it had not started yet.
         const {edits} = await nativeGit.status(path);
@@ -135,15 +141,18 @@ async function settleRegistration(move: Noted<Move>, checkout: string, commons: 
     warnDisplacedWorktreeRegistration(recorded ? dirname(recorded) : checkout,move.path);
     forget(move);
 }
-export async function settleMove(move: Noted<Move>, commons: string[], report: Report) {
+/** `discard`: the user deletes the workspace with everything in it. */
+export async function settleMove(move: Noted<Move>, commons: string[], report: Report, discard = false) {
     if (!there(move.path)) {
+        // It was brought back, or never left. The links may still have to follow.
+        if (isMoved(move,move.original)) return restored(move);
         // Everything was deleted, except perhaps the note that Git has about it.
         if (move.state === "deleting") unregister(move);
         return finish(move);
     }
     if (!isMoved(move,move.path)) {
-        report("CCC expected files of " + shown(move.original) + " in " + shown(move.path) + ", but finds others there. It leaves them.");
-        return forget(move);
+        report("CCC expected files of " + shown(move.original) + " in " + shown(move.path) + ", but finds others there. It leaves them. Move away what you need, and delete the folder " + shown(move.directory) + ".");
+        return;
     }
     if (move.state === "deleting") return deleteMoved(move,report);
     if (move.checkout !== undefined) return settleRegistration(move,move.checkout,commons,report);
@@ -153,6 +162,10 @@ export async function settleMove(move: Noted<Move>, commons: string[], report: R
     }
     if (!there(move.original) && there(dirname(move.original))?.isDirectory()) return restore(move,report);
     if (!isWorktree(move.original) || !there(move.path)?.isDirectory()) return expose(move,report);
+    if (discard) {
+        deleteRest(move.path,move.original);
+        return finish(move);
+    }
     // A repair had made the working tree anew. What was in the old one belongs in there.
     await completeCheckout(move.original,report);
     try { mergeWorktreeBackup(move.original,move.path,createPreservedContentMerge(move.original,move.directory),() => changeMove(move,{state:"deleting"})); }
@@ -182,14 +195,16 @@ function settleTemporary(temporary: string, workspace: string) {
     rmSync(join(temporary,".git"),{force:true});
     rmdirSync(temporary);
 }
-/** `complete` makes what is missing in the workspace. */
-export async function settleWork(work: Noted<Creation>, names: string[], commons: string[], report: Report, complete?: (work: Creation) => void) {
+/** Whether the folder is the one that the killed command worked on. By now somebody else may have made one with this name. */
+const isOwn = ({workspace,purpose,ino}: Creation) => purpose === "repair" || isWorktree(workspace) || isEmptyFolder(workspace) || inodeOf(workspace) === ino;
+/** `complete` makes what is missing in the workspace. `discard`: the user deletes it with everything in it. */
+export async function settleWork(work: Noted<Creation>, names: string[], commons: string[], report: Report, {complete,discard = false}: {complete?: (work: Creation) => void; discard?: boolean} = {}) {
     if (work.temporary !== undefined) settleTemporary(work.temporary,work.workspace);
     const {workspace,purpose} = work, places = [workspace,...names.map(name => join(workspace,name))];
-    if (there(workspace)?.isDirectory()) {
+    if (there(workspace)?.isDirectory() && isOwn(work)) {
         if (purpose === "make") removeUnfinishedCopies(workspace);
         for (const path of places) if (there(path)?.isDirectory()) removeDrafts(path);
-        for (const path of new Set([...worktreesIn(workspace),...places.filter(isWorktree)])) await completeCheckout(path,report);
+        if (!discard) for (const path of new Set([...worktreesIn(workspace),...places.filter(isWorktree)])) await completeCheckout(path,report);
         for (const path of places) forgetUnfinishedWorktree(commons,path);
         if (purpose !== "repair") {
             // Git had not started with these.

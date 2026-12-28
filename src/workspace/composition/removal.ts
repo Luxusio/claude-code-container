@@ -3,7 +3,7 @@ import { hostGit } from "../../git/adapters/host-git.js";
 import { isThere, namesIn } from "../adapters/files.js";
 import { isSameContent } from "../adapters/content.js";
 import {
-    assertDirectoryIdentity, captureDirectoryIdentity, capturePathIdentity, type DirectoryIdentity, pathExistsStrict,
+    assertDirectoryIdentity, captureDirectoryIdentity, captureEntryIdentity, type DirectoryIdentity, pathExistsStrict,
 } from "../adapters/file-identity.js";
 import {
     gitLinkKind, isValidWorktree, primarySourceRepositoryForWorktree, stableGitLinkSnapshot, unreachableRecordedGitPath,
@@ -37,7 +37,7 @@ const workspaceRemovalDispatch = createWorkspaceRemovalDispatch<DirectoryIdentit
     destinationExists: isThere,
     assertRequestedBranch: (destinationPath, branch, sourcePath, force) => assertWorkspaceBranch(
         destinationPath, branch, hostGit, sourcePath,
-        { allowTrackedGitlinks: true, allowMissingRepositories: true, allowDetached: force },
+        { allowTrackedGitlinks: true, allowMissingRepositories: true, allowAnyBranch: force },
     ),
     observeUnreachableRepositories: (destinationPath, unreachable, sourcePath) => {
         const repositories = scanUnifiedNestedRepositories(destinationPath, {
@@ -215,7 +215,8 @@ const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
 >({
     scanSource: (request) => scanDirectory(request.repositoryPath, { strict: true }),
     destinationPath: (request, name) => join(request.destinationPath, name),
-    pathExists: isThere,
+    // Also a link that leads nowhere.
+    pathExists: pathExistsStrict,
     assertWorkspaceIdentity: (request, identity) => assertDirectoryIdentity(request.destinationPath, identity),
     worktreeMatches: (source, destination) => isValidWorktree(destination, source),
     unmanagedPathRefusal: (destination) => unmanagedPathRefusal(destination, pathContent(destination)),
@@ -246,7 +247,7 @@ const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
     ),
     scanWorkspace: (request) => scanDirectory(request.destinationPath, { strict: true }),
     copiedEntryDiffers: (source, destination) => !isSameContent(source, destination),
-    captureCopiedIdentity: capturePathIdentity,
+    captureCopiedIdentity: captureEntryIdentity,
     quarantineCopiedEntry: (request, destination, identity) => removePathByQuarantine(
         destination,
         identity,

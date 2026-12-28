@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 export type DirectoryIdentity = {
     realpath: string;
@@ -59,6 +59,23 @@ export function assertPathIdentity(path: string, expected: DirectoryIdentity): v
             && !sameExistingObject(actual.realpath, expected.realpath))
         || actual.dev !== expected.dev
         || actual.ino !== expected.ino) {
+        throw new Error(`Workspace entry identity changed before deletion: ${path}`);
+    }
+}
+
+/** Like `capturePathIdentity`, but of a link it takes the link itself. */
+export function captureEntryIdentity(path: string): DirectoryIdentity {
+    const observed = lstatSync(path, { bigint: true });
+    return {
+        realpath: observed.isSymbolicLink() ? join(observedRealpath(dirname(path)), basename(path)) : observedRealpath(path),
+        dev: observed.dev.toString(),
+        ino: observed.ino.toString(),
+    };
+}
+
+export function assertEntryIdentity(path: string, expected: DirectoryIdentity): void {
+    const actual = captureEntryIdentity(path);
+    if (actual.dev !== expected.dev || actual.ino !== expected.ino) {
         throw new Error(`Workspace entry identity changed before deletion: ${path}`);
     }
 }

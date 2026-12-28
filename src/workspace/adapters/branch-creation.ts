@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import type { WorktreeRepoResult } from "../domain/creation-result.js";
 import { assertDirectoryIdentity, assertPathIdentity, captureDirectoryIdentity, capturePathIdentity } from "./file-identity.js";
-import { gitFailureReason } from "./terminal-text.js";
+import { gitFailureReason, pasteableArgument, terminalSafe } from "./terminal-text.js";
 
 export function expectedFailedCreationBranchOid(
     repositoryPath: string,
@@ -21,6 +21,10 @@ export function expectedFailedCreationBranchOid(
     );
     const oid = (resolved.stdout ?? "").trim();
     if (resolved.error || resolved.status !== 0 || !/^[a-f0-9]{40,64}$/i.test(oid)) {
+        if (action === "worktree-new" && !resolved.error && hostGit("git", ["rev-parse", "--is-inside-work-tree"], { cwd: repositoryPath, stdio: "pipe" }).status === 0) {
+            throw new Error(`${terminalSafe(repositoryPath)} has no commit yet, so no branch can start there.`
+                + `\nMake the first one, for example: git -C ${pasteableArgument(repositoryPath)} commit --allow-empty -m "First commit"\nThen run this command again.`);
+        }
         throw new Error(`Unable to snapshot branch creation source for '${branch}'.`);
     }
     return oid;

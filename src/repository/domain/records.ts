@@ -44,7 +44,13 @@ export interface Copy {
 }
 /** The same directory. The device number of an external volume changes when it is mounted again. */
 export const isSame = (a?: FolderIdentity, b?: FolderIdentity) => a !== undefined && a.inode === b?.inode && a.born === b.born;
-export interface Member { repository: string; head?: string }
+export interface Member {
+    repository: string;
+    /** The latest commit that CCC saw. */
+    head?: string;
+    /** The first commit of its history. */
+    root?: string;
+}
 export interface Records {
     repositories: Repository[];
     copies: Copy[];
