@@ -22,7 +22,7 @@ export interface CleanRuntimePorts extends CleanMutationPorts {
 export interface CleanPorts {
     readonly captureRuntime: () => CleanRuntimePorts;
     readonly registryImage: string;
-    readonly confirm: () => Promise<string>;
+    readonly confirm: () => Promise<string | undefined>;
     readonly withLifecycleLock: (prefix: string, operation: () => undefined) => undefined;
     readonly sessionClaims: (prefix: string) => string[];
     readonly capturePublication: () => (progress: CleanProgress) => undefined;

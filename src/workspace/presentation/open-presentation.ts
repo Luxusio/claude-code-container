@@ -1,7 +1,7 @@
 import type { WorkspaceOpenConfirmation, WorkspaceOpenEvent, WorkspaceOpenOutcome } from "../domain/open.js";
 
 interface WorkspaceOpenPresentationPorts {
-    prompt(question: string): Promise<string>;
+    prompt(question: string): Promise<string | undefined>;
     report(message: string): undefined;
     reportError(message: string): undefined;
     safeLiteral(text: string): string;

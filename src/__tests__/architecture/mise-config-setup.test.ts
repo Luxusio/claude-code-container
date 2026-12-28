@@ -3,11 +3,13 @@ import {createMiseConfigSetup} from "../../tooling/application/mise-config.js";
 import type {MiseConfigSetupPorts} from "../../tooling/ports/mise-config.js";
 
 const project = "/project";
-const primary = "/project/mise.toml", alternate = "/project/.mise.toml", marker = "/private/project-skip";
+const primary = "/project/mise.toml", marker = "/private/project-skip";
 function fixture() {
     const existing = new Set<string>();
     const ports = {
-        configPath: vi.fn<MiseConfigSetupPorts["configPath"]>((_project, kind) => kind === "primary" ? primary : alternate),
+        configPath: vi.fn<MiseConfigSetupPorts["configPath"]>(() => primary),
+        hasConfig: vi.fn<MiseConfigSetupPorts["hasConfig"]>(() => false),
+        canAsk: vi.fn<MiseConfigSetupPorts["canAsk"]>(() => true),
         skipMarkerPath: vi.fn<MiseConfigSetupPorts["skipMarkerPath"]>(() => marker),
         exists: vi.fn<MiseConfigSetupPorts["exists"]>(path => existing.has(path)),
         scanVersionFiles: vi.fn<MiseConfigSetupPorts["scanVersionFiles"]>(() => new Map([["package.json", "{}"]])),
@@ -21,7 +23,26 @@ function fixture() {
 }
 
 describe("mise config setup decisions", () => {
-    it.each([primary, alternate, marker])("leaves existing config or remembered preference %s alone", async path => {
+    it("asks nothing and reads nothing while nobody can answer or mise has its tools from another file", async () => {
+        const nobody = fixture(); nobody.ports.canAsk.mockReturnValue(false);
+        const elsewhere = fixture(); elsewhere.ports.hasConfig.mockReturnValue(true);
+        for (const f of [nobody, elsewhere]) {
+            await f.app.ensure(project);
+            expect(f.ports.scanVersionFiles).not.toHaveBeenCalled();
+            expect(f.ports.chooseCreation).not.toHaveBeenCalled();
+            expect(f.ports.report).not.toHaveBeenCalled();
+        }
+    });
+
+    it("makes no file beside one that appeared during the question", async () => {
+        const f = fixture();
+        f.ports.chooseCreation.mockImplementation(async () => { f.ports.hasConfig.mockReturnValue(true); return "create"; });
+        await f.app.ensure(project);
+        expect(f.ports.runToolDetection).not.toHaveBeenCalled();
+        expect(f.ports.writeDefaultConfig).not.toHaveBeenCalled();
+    });
+
+    it.each([primary, marker])("leaves existing config or remembered preference %s alone", async path => {
         const f = fixture(); f.existing.add(path);
         await expect(f.app.ensure(project)).resolves.toBeUndefined();
         expect(f.ports.scanVersionFiles).not.toHaveBeenCalled();

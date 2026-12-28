@@ -32,7 +32,7 @@ describe("shared tool launcher authority", () => {
             { name: "opencode", displayName: "OpenCode", binary: "opencode", defaultFlags: ["--dangerously-skip-permissions"],
                 credentialMounts: [{ hostDir: ".local/share/opencode", containerDir: "/home/ccc/.local/share/opencode" },
                     { hostDir: ".config/opencode", containerDir: "/home/ccc/.config/opencode" }],
-                needsNodeRuntime: false, updateCommand: ["opencode", "update"], installCommand: "npm install -g opencode-ai" },
+                needsNodeRuntime: false, updateCommand: ["opencode", "upgrade"], installCommand: "npm install -g opencode-ai" },
             { name: "agy", displayName: "Antigravity CLI", binary: "agy", defaultFlags: [],
                 credentialMounts: [{ hostDir: ".gemini", containerDir: "/home/ccc/.gemini" }],
                 needsNodeRuntime: false, updateCommand: ["agy", "update"], installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /home/ccc/.local/bin" },

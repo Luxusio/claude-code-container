@@ -30,6 +30,7 @@ import {
     formatMiseConfig,
 } from "./scanner.js";
 import { isThere, writeMiseConfig } from "./tooling/adapters/mise-config.js";
+import { miseFile } from "./environment/adapters/mise.js";
 import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 
 import { hasAnyActiveSessionsExcept, retireClipboardServerFromPortFile } from "./clipboard-server.js";
@@ -96,6 +97,7 @@ import {
     isBuiltinProfile,
     ensureProfile,
 } from "./profile.js";
+import { liveSessionsOfProfile } from "./profile-sessions.js";
 import { getToolByName, getAllTools, getDefaultTool, type ToolDefinition } from "./tool-registry.js";
 import { heldVariable, staysOpen } from "./terminal/domain/held.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
@@ -197,9 +199,14 @@ const DEFAULT_MISE_CONFIG_CONTENT = `[tools]
 
 // Write mise.toml from the versions the project files name. Their text never leaves this process.
 function runProjectToolDetection(miseConfigPath: string, scannedFiles: Map<string, string>): undefined {
-    const tools = detectMiseTools(scannedFiles);
-    console.log(`Found ${scannedFiles.size} version file(s), ${tools.size} tool(s).`);
-    if (tools.size > 0) writeMiseConfig(miseConfigPath, formatMiseConfig(tools));
+    const detected = detectMiseTools(scannedFiles);
+    const { tools, assumed } = detected;
+    console.error(`Found ${scannedFiles.size} version file(s), ${tools.size} tool(s).`);
+    if (tools.size > 0) writeMiseConfig(miseConfigPath, formatMiseConfig(detected));
+    if (assumed.size > 0) {
+        console.error(`No version found for ${[...assumed].join(", ")}. mise.toml has a common one; change it there if it does not fit: `
+            + [...assumed].map(tool => `${tool} ${tools.get(tool)}`).join(", "));
+    }
     return undefined;
 }
 
@@ -245,7 +252,10 @@ export async function maybeAttachCodexClipboardImageForCommand(
 }
 
 const miseConfigSetup = createMiseConfigSetup({
-    configPath: (projectPath, kind) => join(projectPath, kind === "primary" ? "mise.toml" : ".mise.toml"),
+    configPath: projectPath => join(projectPath, "mise.toml"),
+    // A link counts too, wherever it leads.
+    hasConfig: projectPath => miseFile(projectPath) !== undefined || isThere(join(projectPath, ".mise.toml")),
+    canAsk: () => Boolean(process.stdin.isTTY),
     skipMarkerPath: projectPath => join(DATA_DIR, "mise-prompt-skipped", getProjectId(projectPath)),
     exists: isThere,
     scanVersionFiles,
@@ -254,6 +264,7 @@ const miseConfigSetup = createMiseConfigSetup({
             "Create mise.toml? (auto-detect tools) [Y/n]: ",
             true,
         );
+        // The end of the input is no answer.
         if (answer === "" || answer === "y" || answer === "yes") return "create";
         return answer === "n" || answer === "no" ? "remember-skip" : "skip-once";
     },
@@ -264,22 +275,23 @@ const miseConfigSetup = createMiseConfigSetup({
         writeFileSync(path, "");
         return undefined;
     },
+    // The output of the command that follows stays clean.
     report: event => {
         switch (event.kind) {
             case "missing-config":
-                console.log(`\nNo mise.toml found in project.`);
+                console.error(`\nNo mise.toml found in project.`);
                 break;
             case "scanning":
-                console.log("Scanning project files...");
+                console.error("Scanning project files...");
                 break;
             case "created":
-                console.log(`Created: ${event.path}`);
+                console.error(`Created: ${event.path}`);
                 break;
             case "skipping":
-                console.log("Skipping mise.toml creation.");
+                console.error("Skipping mise.toml creation.");
                 break;
             case "remembered":
-                console.log(`Remembered for this project. To ask again, delete: ${event.path}`);
+                console.error(`Remembered for this project. To ask again, delete: ${event.path}`);
                 break;
             case "preference-save-failed":
                 console.warn("Could not save mise prompt preference; you may be asked again next time.");
@@ -404,7 +416,7 @@ function showStatus(): void {
 
 // === Worktree Handlers ===
 
-function handleWorktreeList(cwd: string): void {
+function handleWorktreeList(cwd: string, profile?: string): void {
     const workspaces = listWorkspaces(cwd);
 
     if (workspaces.length === 0) {
@@ -416,7 +428,7 @@ function handleWorktreeList(cwd: string): void {
     console.log("\n=== Workspaces ===\n");
 
     for (const ws of workspaces) {
-        const containerName = getContainerName(ws.path);
+        const containerName = getContainerName(ws.path, profile);
         let status = "";
         try {
             if (isContainerRunning(containerName)) {
@@ -794,7 +806,7 @@ PROFILES (separate Claude and Codex logins; "default" is used without CCC_PROFIL
                                 Every CLI signs in on its own screen, once per profile
     ccc profile list            List all profiles
     ccc profile add <name>      Create profile
-    ccc profile rm <name>       Remove profile
+    ccc profile rm <name>       Remove profile with its sign-ins and conversations (--yes: do not ask)
 
 WORKTREES (multi-repo workspace):
     ccc @<branch>           Create worktree workspace + run default tool
@@ -945,14 +957,21 @@ export function informationalCommand(args: string[]): "help" | "version" | null 
 }
 
 const FORCE = ["-f", "--force"];
+const YES = ["--yes", "-y"];
 /** What a command that deletes or stops something does not know. Nothing happens then: `ccc rm feature` without the `@` means something else. */
 export function unknownArgument([command, ...rest]: string[]): string | undefined {
     const [sub, , ...further] = rest;
     if (command === "rm" || command === "stop") return rest.find(arg => !FORCE.includes(arg));
     if (command === "clean") return rest.find(arg => !["--volumes", "--all", "--dry-run", "--yes", "-y"].includes(arg));
-    if (command === "profile" && (sub === "rm" || sub === "add")) return further[0];
+    if (command === "profile" && sub === "add") return further[0];
+    if (command === "profile" && sub === "rm") return further.find(arg => !YES.includes(arg));
     return undefined;
 }
+
+/** These look after what is there already, with or without the profile that CCC_PROFILE names. */
+const NEEDS_NO_PROFILE = ["profile", "doctor", "status", "clean", "runtime", "docker-access"];
+/** For a branch without a workspace there is nothing that these could look at or stop. */
+const NEEDS_WORKSPACE = ["stop", "status", "doctor", "clean", "profile", "runtime"];
 
 // Move a pre-layout ~/.ccc into profiles/ and run/ (doc/common/REQ__ccc-home-layout.md).
 // Host-side only: inside a ccc container ~/.ccc holds container state, not the host layout.
@@ -1045,13 +1064,15 @@ export async function main(): Promise<void> {
         process.exit(1);
     }
     const profile = normalizeProfile(requestedProfile);
-    if (profile !== undefined) {
+    const defaultIdx = cmdArgs.indexOf("--default");
+    const asksForDefault = defaultIdx !== -1 && defaultIdx < ownCommand;
+    if (profile !== undefined && !asksForDefault && !NEEDS_NO_PROFILE.includes(cmdArgs[0])) {
         if (!profileExists(profile)) {
             if (isBuiltinProfile(profile)) {
                 ensureProfile(profile);
                 console.log(`Auto-created built-in profile "${profile}".`);
             } else {
-                console.error(`Error: Profile "${profile}" does not exist. Create it with: ccc profile add ${profile}`);
+                console.error(`Error: Profile "${profile}" does not exist. Create it with: ccc profile add ${profile}\nOr unset CCC_PROFILE to use the default account.`);
                 process.exit(1);
             }
 
@@ -1059,8 +1080,7 @@ export async function main(): Promise<void> {
     }
 
     // Handle --default flag
-    const defaultIdx = cmdArgs.indexOf("--default");
-    if (defaultIdx !== -1 && defaultIdx < ownCommand) {
+    if (asksForDefault) {
         const nextArg = cmdArgs[defaultIdx + 1];
         if (nextArg && !nextArg.startsWith("-")) {
             if (!getToolByName(nextArg)) {
@@ -1097,7 +1117,7 @@ export async function main(): Promise<void> {
         const parsed = parseWorktreeArg(worktreeArg);
         if (parsed) {
             if (parsed.branch === null) {
-                handleWorktreeList(cwd);
+                handleWorktreeList(cwd, profile);
                 return;
             }
 
@@ -1106,6 +1126,11 @@ export async function main(): Promise<void> {
                 const force = cmdArgs.includes("-f") || cmdArgs.includes("--force");
                 await handleWorktreeRemove(cwd, parsed.branch, force);
                 return;
+            }
+
+            if (NEEDS_WORKSPACE.includes(command) && !workspaceExists(cwd, parsed.branch)) {
+                console.error(`Error: There is no workspace @${terminalSafeLiteral(parsed.branch)}. Nothing was created. To see the workspaces: ccc @`);
+                process.exit(1);
             }
 
             // All other commands: prepare workspace, then fall through to standard switch
@@ -1167,7 +1192,7 @@ export async function main(): Promise<void> {
 
         case "doctor": {
             const { runDoctor } = await import("./doctor.js");
-            const healthy = runDoctor(cwd);
+            const healthy = runDoctor(cwd, profile);
             process.exit(healthy ? 0 : 1);
             break;
         }
@@ -1275,9 +1300,27 @@ export async function main(): Promise<void> {
                         process.exit(1);
                     }
                     checkForgettable();
+                    const refuseWhileInUse = () => {
+                        const sessions = liveSessionsOfProfile(name).length;
+                        if (sessions === 0) return;
+                        console.error(`Error: ${sessions} session(s) still use profile "${name}". Nothing was removed. Close them first.`);
+                        process.exit(1);
+                    };
+                    refuseWhileInUse();
+                    // Scripts have nobody who could answer.
+                    if (process.stdin.isTTY && profileExists(name) && !cmdArgs.some(arg => YES.includes(arg))) {
+                        console.log(`This deletes the sign-ins, settings and conversations of profile "${name}". They cannot be brought back.`);
+                        const answer = await prompt("Proceed? [y/N] ", true);
+                        if (answer !== "y" && answer !== "yes") {
+                            console.log("Nothing was removed.");
+                            break;
+                        }
+                        refuseWhileInUse();
+                    }
                     removeProfile(name);
                     forgetProfile(name);
                     console.log(`Profile "${name}" removed.`);
+                    console.log("To remove the stopped containers that it left: ccc clean");
                     break;
                 }
                 default:

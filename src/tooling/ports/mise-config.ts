@@ -7,7 +7,11 @@ export type MiseConfigEvent =
     | {kind: "remembered"; path: string};
 
 export interface MiseConfigSetupPorts {
-    readonly configPath: (projectPath: string, kind: "primary" | "alternate") => string;
+    readonly configPath: (projectPath: string) => string;
+    /** Any of the files in which mise looks for the tools of a project. */
+    readonly hasConfig: (projectPath: string) => boolean;
+    /** Somebody is there to answer. Input that is meant for the command is never read. */
+    readonly canAsk: () => boolean;
     readonly skipMarkerPath: (projectPath: string) => string;
     readonly exists: (path: string) => boolean;
     readonly scanVersionFiles: (projectPath: string) => Map<string, string>;

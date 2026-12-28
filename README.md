@@ -568,7 +568,7 @@ Switch between different Claude and Codex accounts. Each profile has its own Cla
 ```bash
 ccc profile add work       # Create profile
 ccc profile list           # List profiles (always includes default)
-ccc profile rm work        # Remove profile (default cannot be removed)
+ccc profile rm work        # Remove profile, asks first unless --yes (default cannot be removed)
 
 CCC_PROFILE=work ccc       # Run with profile
 ```

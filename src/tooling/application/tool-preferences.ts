@@ -8,7 +8,7 @@ export interface ToolPreferences {
 }
 
 export function createToolPreferences(ports: ToolPreferencePorts): ToolPreferences {
-    for (const name of ["readToolOverride", "readSavedDefaultTool", "saveDefaultTool", "findTool", "getDefaultTool"] as const) {
+    for (const name of ["readToolOverride", "readSavedDefaultTool", "saveDefaultTool", "findTool", "toolNames", "getDefaultTool"] as const) {
         if (typeof ports?.[name] !== "function") {
             throw new TypeError(`Tool preferences requires a callable ${name} port.`);
         }
@@ -26,13 +26,14 @@ export function createToolPreferences(ports: ToolPreferencePorts): ToolPreferenc
             ports.saveDefaultTool(toolName);
         },
 
-        // Layer 1: explicit override; Layer 2: saved preference, read only
-        // after an override miss; Layer 3: default tool.
+        // Layer 1: explicit override, never replaced by another tool; Layer 2: saved preference;
+        // Layer 3: default tool.
         resolveTool() {
             const override = ports.readToolOverride();
             if (override) {
                 const tool = ports.findTool(override);
                 if (tool) return tool;
+                throw new Error(`CCC_TOOL names an unknown tool: ${override}. Available: ${ports.toolNames().join(", ")}`);
             }
 
             const savedPref = getDefaultToolPreference();

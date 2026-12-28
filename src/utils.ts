@@ -100,14 +100,13 @@ export function writeOwnedEnvFile(entries: Array<[string, string]>): { path: str
 }
 
 /**
- * Interactive prompt helper
- * @param question - Question to ask
- * @param lowercase - If true, lowercase the answer (default: false)
+ * Ask on the terminal. Commands whose output goes elsewhere keep it clean: the question then goes to stderr.
+ * @returns the trimmed answer, "" for Enter alone, and undefined when the input ended without an answer
  */
-export async function prompt(question: string, lowercase: boolean = false): Promise<string> {
-    const rl = createInterface({input: process.stdin, output: process.stdout});
+export async function prompt(question: string, lowercase: boolean = false): Promise<string | undefined> {
+    const rl = createInterface({input: process.stdin, output: process.stdout.isTTY ? process.stdout : process.stderr});
     return new Promise((resolve) => {
-        rl.on("close", () => resolve(""));
+        rl.on("close", () => resolve(undefined));
         rl.question(question, (answer) => {
             const result = answer.trim();
             resolve(lowercase ? result.toLowerCase() : result);

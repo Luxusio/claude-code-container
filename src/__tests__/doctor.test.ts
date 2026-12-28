@@ -41,7 +41,9 @@ vi.mock("../docker.js", () => ({
 // Mock session.js
 const mockGetActiveSessionsForProject = vi.fn<(...args: unknown[]) => string[]>().mockReturnValue([]);
 const mockObserveActiveSessionsForContainer = vi.fn<(...args: unknown[]) => string[]>().mockReturnValue([]);
+const mockFamily = vi.fn<(...args: unknown[]) => string[]>().mockReturnValue([]);
 vi.mock("../session.js", () => ({
+    getActiveSessionsForProjectFamily: (...args: unknown[]) => mockFamily(...args),
     getActiveSessionsForProject: (...args: unknown[]) =>
         mockGetActiveSessionsForProject(...args),
     observeActiveSessionsForContainer: (...args: unknown[]) =>
@@ -155,6 +157,20 @@ describe("runDoctor", () => {
         const printed = (console.log as unknown as { mock: { calls: unknown[][] } }).mock.calls
             .map(call => String(call[0])).join("\n");
         expect(printed).toContain("(NOT updatable: ?DESREVER)");
+    });
+
+    it("looks at the container of the profile, and takes no live session of another profile for a stale lock", () => {
+        spawnSyncMock.mockReturnValue(makeResult(0, "ready"));
+        const locks = ["myproject-abc123--a.lock", "myproject-abc123--p--work--b.lock"];
+        mockExistsSync.mockReturnValue(true);
+        mockReaddirSync.mockReturnValue(locks);
+        mockObserveActiveSessionsForContainer.mockReturnValue([locks[0]]);
+        mockFamily.mockReturnValueOnce(locks);
+        expect(runDoctor("/project/myproject", "work")).toBe(true);
+        expect(mockGetContainerName).toHaveBeenLastCalledWith("/project/myproject", "work");
+        const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+        expect(printed).toMatch(/Sessions: 2/);
+        expect(printed).not.toContain("stale lock");
     });
 
     it("returns false when Docker is not running", () => {

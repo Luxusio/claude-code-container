@@ -11,7 +11,7 @@ const fixture = vi.hoisted(() => ({
     clean: vi.fn(), createProfile: vi.fn(), removeProfile: vi.fn(), listProfiles: vi.fn(),
     savedDefault: vi.fn(), readDefault: vi.fn(), launch: vi.fn(),
     prompt: vi.fn(), repair: vi.fn(), setAside: vi.fn(), migrate: vi.fn(),
-    profileLookup: vi.fn(), homeSessions: vi.fn(),
+    profileLookup: vi.fn(), liveProfile: vi.fn(), workspaceThere: true, homeSessions: vi.fn(),
     removalLocked: false, removalTrace: [] as string[],
     removalClaims: vi.fn(), removalOwnership: vi.fn(), removalReady: vi.fn(),
     removalIdentity: vi.fn(), removalExists: vi.fn(), removalWorkspace: vi.fn(),
@@ -67,6 +67,7 @@ vi.mock("../docker.js", async original => ({
     getManagedProjectContainerIdentity: (...args: unknown[]) => fixture.removalIdentity(...args),
     isContainerExists: (...args: unknown[]) => fixture.removalExists(...args),
 }));
+vi.mock("../profile-sessions.js", () => ({ liveSessionsOfProfile: (...args: unknown[]) => fixture.liveProfile(...args) }));
 vi.mock("../clean.js", () => ({ cleanContainers: (...args: unknown[]) => fixture.clean(...args) }));
 vi.mock("../profile.js", async original => ({
     ...await original<typeof import("../profile.js")>(),
@@ -110,7 +111,7 @@ vi.mock("../worktree.js", async original => {
         ...native,
         isWorktreeWorkspace: () => false,
         getWorkspacePath: () => fixture.workspace,
-        workspaceExists: () => true,
+        workspaceExists: () => fixture.workspaceThere,
         hasGitMetadata: () => true,
         repairWorkspaceRootOwnership: vi.fn(),
         assertWorkspaceRootOwnership: vi.fn(),
@@ -156,6 +157,8 @@ beforeEach(() => {
     fixture.profiles = new Set();
     fixture.profileLookup.mockImplementation((name: string) => fixture.profiles.has(name));
     fixture.homeSessions.mockReturnValue(false);
+    fixture.liveProfile.mockReturnValue([]);
+    fixture.workspaceThere = true;
     fixture.migrate.mockImplementation(() => undefined);
     fixture.native.mockImplementation(() => { throw new Error("Unexpected native command"); });
     fixture.listProfiles.mockReturnValue(["work", "personal"]);
@@ -260,6 +263,48 @@ describe("normalized main command dispatch", () => {
         expect(fixture.createProfile).not.toHaveBeenCalled();
         expect(fixture.clean).not.toHaveBeenCalled();
         expect(fixture.native).not.toHaveBeenCalled();
+    });
+
+    it("keeps a profile that a session still uses", async () => {
+        fixture.profiles.add("work");
+        fixture.liveProfile.mockReturnValue(["claim"]);
+        await expect(run(["profile", "rm", "work", "--yes"])).rejects.toMatchObject({ status: 1 });
+        expect(fixture.liveProfile).toHaveBeenCalledExactlyOnceWith("work");
+        expectNoAlternativeEffects();
+    });
+
+    it.each([["y", true], ["", false], ["n", false], [undefined, false]] as const)("asks before it deletes the sign-ins of a profile: %j", async (answer, removes) => {
+        const terminal = process.stdin.isTTY;
+        process.stdin.isTTY = true;
+        try {
+            fixture.profiles.add("work");
+            fixture.prompt.mockResolvedValue(answer);
+            await run(["profile", "rm", "work"]);
+            expect(fixture.prompt).toHaveBeenCalledOnce();
+            expect(fixture.removeProfile).toHaveBeenCalledTimes(removes ? 1 : 0);
+            fixture.prompt.mockClear();
+            await run(["profile", "rm", "work", "-y"]);
+            expect(fixture.prompt).not.toHaveBeenCalled();
+            expect(fixture.removeProfile).toHaveBeenCalledTimes(removes ? 2 : 1);
+        } finally { process.stdin.isTTY = terminal; }
+    });
+
+    it("lets the profile that CCC_PROFILE names be missing where it is not needed", async () => {
+        vi.stubEnv("CCC_PROFILE", "work");
+        await run(["profile", "add", "work"]);
+        expect(fixture.createProfile).toHaveBeenCalledExactlyOnceWith("work", undefined);
+        await run(["profile", "list"]);
+        await run(["--default"]);
+        await run(["clean", "--dry-run"]);
+        await expect(run(["stop"])).rejects.toMatchObject({ status: 1 });
+        expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/ccc profile add work[^]*unset CCC_PROFILE/));
+    });
+
+    it.each(["stop", "status", "doctor", "clean", "profile", "runtime"])("makes no workspace for ccc @branch %s", async command => {
+        fixture.workspaceThere = false;
+        await expect(run(["@featur", command])).rejects.toMatchObject({ status: 1 });
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("no workspace @featur"));
+        expectNoAlternativeEffects();
     });
 
     it("finishes the removal of a profile whose folder is already gone", async () => {
