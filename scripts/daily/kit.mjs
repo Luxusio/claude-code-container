@@ -117,6 +117,7 @@ export async function task(id, title, run, options = {}) {
             const path = Object.keys(env).find(n => n.toUpperCase() === "PATH"), files = names.flatMap(n => windows ? [n + ".exe",n + ".cmd",n + ".ps1",n] : [n]);
             env[path] = env[path].split(delimiter).filter(Boolean).flatMap((folder, i) => {
                 if (!files.some(f => existsSync(join(folder,f)))) return [folder];
+                if (windows && /^[a-z]:\\windows\\system32\\?$/i.test(folder)) throw new Error("Remove " + files.filter(f => existsSync(join(folder,f))) + " from " + folder + " before this task. Nothing works without that folder.");
                 // The folder has the programs of the system in it as well, so they stay. Windows gives each program a folder.
                 const rest = join(base,"path-" + names.join("-") + i);
                 mkdirSync(rest);
@@ -239,6 +240,8 @@ export async function task(id, title, run, options = {}) {
     const result = {id,title,system:process.platform,arch:process.arch,result:bad ? "failed" : done ? "passed" : "not tried",seconds:Math.round((Date.now() - began) / 1000),steps,notes};
     writeFileSync(join(out,`${id}-${process.platform}.json`),JSON.stringify(result,null,1));
     console.log(result.result.toUpperCase() + " " + id + " " + title);
+    // Windows can wait for ever for the end of a terminal that was closed. The result is written.
+    if (windows) { await delay(500); process.kill(process.pid,"SIGKILL"); }
     process.exit(bad ? 1 : 0);
 }
 
