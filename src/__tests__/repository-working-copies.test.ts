@@ -6,6 +6,7 @@ import { getWorktreeGitMounts } from "../worktree.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
+import { nativeWorkingCopies } from "../repository/composition/working-copies.js";
 import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import { client } from "./helpers/repository-client.js";
 import { address, at, clones, git, home, id, other, photograph, real, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
@@ -24,6 +25,9 @@ it("eight processes that ask first make one clone and one shared copy", async ()
     const {repositories} = client();
     const branches = await Promise.all([p,q].map(async x => (await repositories.overview(x)).folders.find(f => f.copy)));
     expect(branches.map(b => b && "branch" in b && [b.branch,b.upstream,b.changes])).toEqual(expect.arrayContaining([["main","origin/main",0],["main-2","origin/main",0]]));
+    // The Git panel sends the work of either to the branch that the user knows.
+    const copies = nativeWorkingCopies(client() as never);
+    expect(branches.map(b => copies.standIn(b!.path))).toEqual(expect.arrayContaining([{branch:"main",upstream:"origin/main"},{branch:"main-2",upstream:"origin/main"}]));
     // The existing container launch accepts both ends of such a copy, so Docker reaches the same files.
     expect(getWorktreeGitMounts(branches[0]!.path,true,"/project/x").length).toBeGreaterThan(0);
     for (const project of [p,q]) expect((await repositories.overview(project)).folders.map(f => f.links)).toEqual([undefined,undefined]);

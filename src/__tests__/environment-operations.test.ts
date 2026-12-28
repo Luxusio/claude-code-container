@@ -409,6 +409,15 @@ it.each([["environments/panel","env"],["environments/parts/container","container
         expect(rules.flatMap(rule => rule.split(/,(?![^(]*\))/)).filter(part => !part.trim().startsWith("." + own))).toEqual([]);
     });
 
+it("starts no session in a running container without the project folder of today, but lists it as running", async () => {
+    const {ask} = server(), at = {project,environment:"docker"};
+    container({state:"running",empty:true,id,kept:true,claims:[]});
+    expect(await ask("environmentReady",at)).toMatchObject({ready:false,reason:"stopped"});
+    expect((await ask("environmentState",{project})).container).toMatchObject({state:"running",empty:true});
+    container({state:"running",id,kept:true,claims:[]});
+    expect(await ask("environmentReady",at)).toMatchObject({ready:true});
+});
+
 it("only looks where nothing changes", () => {
     server();
     const looks = Object.entries(features.at(-1)!.actions!).filter(([,action]) => action.reads).map(([name]) => name);

@@ -32,6 +32,9 @@ let environment: Promise<Environment> | undefined;
 let quitting = false, asking = false, again = false;
 /** macOS logs the user out or turns off. An app that asks something then, or cancels its end, stops that. */
 let systemEnds = false;
+let systemEndsAt = 0;
+/** Somebody works here again a while after that, so another app has stopped it. During it windows also come to the front by themselves. */
+const systemStays = () => { if (Date.now() - systemEndsAt > 20000) systemEnds = false; };
 /** How often the user chose to go on editing instead of leaving the page. */
 let stays = 0;
 
@@ -286,10 +289,11 @@ else {
     app.on("before-quit",event => { if (!quitting && !systemEnds) { event.preventDefault(); void quit(); } });
     // On macOS an app stays without a window. On Windows closing it is leaving, and only a cancelled one opens it again.
     if (!removing) app.on("window-all-closed",() => { if (process.platform !== "darwin" && !asking) void quit().then(() => { if (!quitting) openWindow(); }); });
-    app.on("activate",openWindow);
+    app.on("activate",() => { systemStays(); openWindow(); });
+    app.on("browser-window-focus",systemStays);
     void app.whenReady().then(() => {
         // Comes before the request to quit. Sessions need no question: the server is not stopped here. Unsaved changes still ask.
-        powerMonitor.on("shutdown",() => { systemEnds = true; });
+        powerMonitor.on("shutdown",() => { systemEnds = true; systemEndsAt = Date.now(); });
         own = userServer({programs:ready,release:app.getVersion(),build:files.build,log:log(),note:data("server-id"),
             // Whatever version runs, removing CCC only needs it to end the sessions.
             mayReplace:async running => !removing && await tell({type:"question",message:"다른 CCC의 서버가 실행 중입니다",

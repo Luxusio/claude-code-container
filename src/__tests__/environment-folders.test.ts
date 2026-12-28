@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Coordinator } from "../agent/adapters/server.js";
+import { _resetRuntimeCacheForTest, _setRuntimeInfoForTest } from "../container-runtime.js";
 import { getContainerName } from "../docker.js";
 import { operationStore } from "../environment/adapters/state.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
@@ -490,6 +491,7 @@ it("refuses a Docker agent in a subfolder or with several folders and says what 
     await expect(start({folder:"part"})).rejects.toMatchObject({code:"unsupported",message:expect.stringContaining("하위 폴더")});
     for (const runtime of ["codex","shell"]) await expect(start({checkouts:[other],runtime})).rejects.toMatchObject({code:"unsupported",message:expect.stringContaining("상위 폴더")});
     expect(call.mock.calls.filter(([action]) => action === "start")).toEqual([]);
-    await start({folder:"."});
+    _setRuntimeInfoForTest({runtime:"docker"});
+    try { await start({folder:"."}); } finally { _resetRuntimeCacheForTest(); }
     expect(find).toHaveBeenCalledTimes(1);
 });

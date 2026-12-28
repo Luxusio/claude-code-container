@@ -183,7 +183,7 @@ cp.spawnSync = function(command, args = [], options = {}) {
     // the exact AVD liveness probe; process identity probes remain native.
     const avdProbe = ${JSON.stringify(backendEmulatorInventory)};
     const probeArgs = args[0] === '-WindowStyle' && args[1] === 'Hidden' ? args.slice(2) : args;
-    if (command === '/bin/ps' && args.length === 2 && args[0] === '-eo' && args[1] === 'args=') {
+    if (command === '/bin/ps' && args.join(' ') === '-ww -eo args=') {
         fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'android-avd-liveness process-query\n');
         if (fs.existsSync(path.join(process.env.HOME, 'fake-android-avd-query-fail'))) return { status: 17, signal: null, pid: 0, stdout: '', stderr: 'injected AVD process query failure', output: [null, '', 'injected AVD process query failure'] };
     }

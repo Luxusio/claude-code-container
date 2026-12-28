@@ -165,6 +165,12 @@ describe.skipIf(!available)("recordings of the generated helper", () => {
             for (const type of ["record_stop", "record_status"]) {
                 expect(ask(type, type, "finished")).toMatchObject({ ok: true, recording: { sessionId: "finished", active: false, archivePath } });
             }
+            // A removal that was cut short left a picture beside the whole archive.
+            const rest = join(f.downloads, "finished-frames");
+            mkdirSync(rest); writeFileSync(join(rest, "frame-000004.png"), "picture");
+            expect(ask("rest", "record_stop", "finished")).toMatchObject({ ok: true, recording: { archivePath } });
+            expect(readFileSync(archivePath, "utf8")).toBe("archive");
+            expect(existsSync(rest)).toBe(false);
             // The helper of an earlier run left pictures, but no archive. They are packed once and do not stay.
             for (const type of ["record_stop", "record_status"]) {
                 const frames = join(f.downloads, `${type}-frames`);

@@ -117,9 +117,13 @@ bridge_read_host() {
         # Once for each picture, and before the last look at a local copy.
         if [ -x "$BRIDGE_PNG" ]; then
             if [ "$bridge_png_sig" != "$host_sig" ]; then
-                # The session waits about 10 s for the first round.
-                CCC_CLIPBOARD_PNG_SECONDS=7 "$BRIDGE_PNG" "$host_file" > "$bridge_tmp/host-png" 9>&- || return 1
-                bridge_png_sig=$host_sig
+                # The session waits about 10 s for the first round. The next one takes the time that a very large picture needs.
+                local seconds=25 converted=0
+                [ "${initialized:-0}" = 1 ] || seconds=7
+                CCC_CLIPBOARD_PNG_SECONDS=$seconds "$BRIDGE_PNG" "$host_file" > "$bridge_tmp/host-png" 9>&- || converted=$?
+                if [ "$converted" = 75 ] && [ "$seconds" = 7 ]; then host_sig="unconverted:$host_sig"
+                elif [ "$converted" = 0 ] || [ "$converted" = 75 ]; then bridge_png_sig=$host_sig
+                else return 1; fi
             fi
             host_file="$bridge_tmp/host-png"
         fi

@@ -4,6 +4,11 @@ export interface DoctorRuntimeInfo {
     version?: string | null;
     flavor: string;
 }
+/** `problem`: a sentence that begins with the name of the engine. */
+export interface DoctorEngineTrouble {
+    problem: string;
+    help: string;
+}
 export interface DoctorRequest {
     projectId: string;
     containerName: string;
@@ -17,7 +22,8 @@ export type DoctorLauncherObservation =
     | { kind: "update-unmanaged"; description: string }
     | { kind: "missing" };
 export type DoctorCheck =
-    | { kind: "runtime"; status: "ok" | "error"; info: DoctorRuntimeInfo; version: string | null }
+    | { kind: "runtime"; status: "ok"; info: DoctorRuntimeInfo; version: string | null }
+    | { kind: "runtime"; status: "error"; info: DoctorRuntimeInfo } & DoctorEngineTrouble
     /** Which engine it is could not be found out. */
     | { kind: "runtime-unknown"; status: "error"; reason: string }
     | { kind: "image"; status: DoctorSeverity; image: DoctorImageObservation; expectedVersion: string }

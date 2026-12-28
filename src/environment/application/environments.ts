@@ -114,10 +114,11 @@ export function createEnvironments(ports: EnvironmentPorts) {
             const at = ports.place(project,checkout,choice.profile,true);
             if (environment !== "docker") return {...choice,ready:true as const};
             if (active(latest(at.container))) return not("busy");
-            const {state,reason,socket} = await observe(at);
+            const {state,empty,reason,socket} = await observe(at);
             // Every start and every preparation refuses such a container.
             if (socket && !ports.socketAllowed(at)) return not("replace-needed");
-            if (state === "running") return {...choice,ready:true as const};
+            // Preparing an empty one attaches its folders, as after a start.
+            if (state === "running") return empty ? not("stopped") : {...choice,ready:true as const};
             return {...not(state),...(state === "unavailable" && reason ? {code:reason} : {})};
         },
         /** `standard` and `project` are what the user chose, without a profile that nobody picked. `effective` is what follows from both. */

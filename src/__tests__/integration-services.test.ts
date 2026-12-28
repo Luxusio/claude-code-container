@@ -28,6 +28,14 @@ it.each([false,true])("reads all pages of Jira and finds custom fields by name (
     await expect(c.search("broken = 1",fields,10)).rejects.toMatchObject({code:"refused",message:expect.stringContaining("'broken' does not exist")});
     await expect(c.get("AB-99",fields)).rejects.toMatchObject({code:"not-found"});
 });
+it("never takes the fields that Jira shows to a stranger for all of them", async () => {
+    const s = await jira(token,[{key:"AB-1",cycle:"정기"}]);
+    open.push(s);
+    const c = connect("jira-server",s.url);
+    s.faults.push({match:"/field",status:200,body:"[]"},{match:"/myself",status:401});
+    await expect(c.get("AB-1",fields)).rejects.toMatchObject({code:"login"});
+    expect((await c.get("AB-1",fields)).fields["Release Cycle"]).toEqual(["정기"]);
+});
 it("reads issues and repositories of GitHub and GitLab and ignores their addresses", async () => {
     const hub = await github(token), lab = await gitlab(token);
     open.push(hub,lab);

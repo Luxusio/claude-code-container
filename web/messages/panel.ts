@@ -7,6 +7,7 @@ import { createReading } from "../app/reading";
 import type { Session } from "../app/store";
 import { badge, button, checkbox, empty, h, input, select, setButton, setOptions, textarea, timeText,
     type Child, type Tone, details } from "../ui";
+import { unsendable } from "../ui/atoms/input";
 import { helperWords, sessionWords } from "../../src/agent/domain/index.js";
 import { isJob, runtimes, sessionState, toolName as nameOf } from "../sessions/parts/state";
 import "../ui/molecules/layout.css";
@@ -64,13 +65,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const key = () => scope.session ?? "";
     const draft = () => drafts.of(key()), edited = () => !!drafts.known(key())?.permit;
 
-    const channel = quiet(""), message = textarea({label:"보낼 메시지",max:8192,placeholder:"이 세션에 보낼 메시지",
+    const channel = quiet(""), message = textarea({label:"보낼 메시지",placeholder:"이 세션에 보낼 메시지",
         oninput(value) { draft().message = value; enable(); }});
     const send = button("보내기",() => { void sendMessage(); },{kind:"main"});
     const compose = h("div",{class:"msgs-list"},message,h("div",{class:"ui-actions"},send));
     const messages = h("div",{class:"msgs-list"}), children = h("div",{class:"msgs-list"}), helpers = h("div",{class:"msgs-list"}),
         links = h("div",{class:"msgs-list"});
-    const task = textarea({label:"자식 세션이 할 일",max:8192,placeholder:"자식 세션이 할 일",oninput(value) { draft().task = value; enable(); }});
+    const task = textarea({label:"자식 세션이 할 일",placeholder:"자식 세션이 할 일",oninput(value) { draft().task = value; enable(); }});
     const runtime = select(agents.map(value => ({value,label:runtimes[value]})),{label:"도구",onchange:enable});
     const mode = select([{value:"job",label:"한 번 실행"},{value:"terminal",label:"대화형 터미널"}],{label:"방식",onchange:enable});
     const place = select([{value:"",label:"부모와 같은 곳"},...options(places)],{label:"실행 위치"});
@@ -150,8 +151,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const busy = working.has(key()), interactive = mode.value === "terminal" && runtime.value === "antigravity";
         const once = interactive ? "Antigravity는 한 번 실행만 할 수 있습니다." : "", numbers = depth.control.checkValidity() && count.control.checkValidity();
         setText(startNote,once);
-        setButton(send,{busy,blocked:message.value.trim() ? "" : "보낼 메시지를 입력하세요."});
-        setButton(start,{busy,blocked:once || (task.value.trim() ? "" : "자식 세션이 할 일을 입력하세요.")});
+        setButton(send,{busy,blocked:unsendable(message.value,8192,"보낼 메시지를 입력하세요.")});
+        setButton(start,{busy,blocked:once || unsendable(task.value,8192,"자식 세션이 할 일을 입력하세요.")});
         setButton(connect,{busy,blocked:peer.value ? "" : "연결할 세션을 고르세요."});
         setButton(save,{busy,blocked:!edited() ? "바꾼 권한이 없습니다." : numbers ? "" : "단계는 0~3, 개수는 0~8로 입력하세요."});
     }
