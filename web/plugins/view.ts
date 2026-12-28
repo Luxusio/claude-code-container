@@ -180,7 +180,9 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         if (!shown) return;
         const next = shown.next && {label:shown.next.label,run:() => app.open(shown.next!.panel,shown.next!.scope)};
         clear();
-        root.replaceChildren(h("div",{class:"panel-failed"},notice(shown,{again:load,check:load,next})));
+        // Whoever opens a view has entered nothing. What is wrong stands in the files of the plugin.
+        const own = shown.kind === "input" ? {...shown,kind:"outside" as const,title:"플러그인 화면을 열지 못했습니다"} : shown;
+        root.replaceChildren(h("div",{class:"panel-failed"},notice(own,{again:load,check:load,next})));
     }
     function show(next: Opened) {
         clear();

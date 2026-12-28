@@ -105,4 +105,15 @@ export const parts = {
         await dialog.locator("input[type=file]").setInputFiles({name:"a.cccplugin",mimeType:"text/plain",buffer:Buffer.from("")});
         assert.match(await dialog.getByRole("button",{name:"추가",exact:true}).getAttribute("aria-description"),/빈 파일/);
     },
+    async "a view that the plugin made wrong does not ask the user to correct an entry"(t) {
+        await t.on("pluginList",{answer:list([plugin()])});
+        await t.on("pluginOpen",{held:true});
+        await t.pluginView("notes",{project:"p0"});
+        await t.fail((await t.open("pluginOpen")).number,{code:"manifest-invalid",kind:"input",text:"화면을 여는 도구는 readOnlyHint여야 합니다: open"});
+        await t.settle();
+        assert.equal(await t.page.locator(".panel-failed strong").first().innerText(),"플러그인 화면을 열지 못했습니다");
+        assert.doesNotMatch(await t.page.locator(".panel-failed").innerText(),/입력/);
+        await t.page.getByRole("button",{name:"플러그인 설정 열기"}).click();
+        assert.equal((await t.opened()).at(-1)[0],"plugins");
+    },
 };
