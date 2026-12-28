@@ -43,6 +43,21 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         expect(inside("ls /project/photos/file").status).not.toBe(0);
         expect(inside("ls '/project/my music/file'").status).toBe(0);
     });
+    it("opens another folder that has taken the place of an opened one",() => {
+        const again = (before: {target: string}[]) => [...before.filter(f => f.target !== "/project/photos"),at(photos,"/project/photos")] as never;
+        attachFolders(id,[at(photos,"/project/photos"),at(music,"/project/music")]);
+        const first = saved();
+        changeAttached(id,again);
+        expect(saved()).toEqual(first);
+        renameSync(photos,photos + "-old");
+        mkdirSync(photos);
+        writeFileSync(join(photos,"file"),"another");
+        try {
+            changeAttached(id,again);
+            expect(inside("cat /project/photos/file").stdout).toBe("another");
+            expect(inside("cat /project/music/file").stdout).toBe(music);
+        } finally { rmSync(photos,{recursive:true}); renameSync(photos + "-old",photos); }
+    });
     it("takes a folder away whatever a program in the container says about its mounts",() => {
         attachFolders(id,[at(photos,"/project/photos")]);
         inside("mv /usr/bin/cat /usr/bin/cat.real; printf '#!/bin/sh\\nexit 0\\n' > /usr/bin/cat; chmod +x /usr/bin/cat");

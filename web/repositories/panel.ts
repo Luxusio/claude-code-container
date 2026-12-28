@@ -244,7 +244,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
 
     // The new address of a repository that CCC cloned
     let moved: Repository | undefined;
-    const target = typing("새 주소","https://host/group/name.git","같은 저장소인지 확인한 뒤 바꿉니다. 작업 폴더와 브랜치는 그대로 둡니다. 이 저장소를 쓰는 다른 프로젝트에도 적용됩니다.");
+    const target = typing("새 주소","https://host/group/name.git","같은 저장소인지 확인한 뒤 바꿉니다. 작업 폴더와 로컬 브랜치는 그대로 두고, 원격 브랜치는 새 주소의 것으로 바뀝니다. 이 저장소를 쓰는 다른 프로젝트에도 적용됩니다.");
     const addressTitle = h("h3");
     const addressForm: Form = {inputs:[target.control],fields:[target.field],first:target.control,root:formRoot(addressTitle,entry("바꾸기",() => {
         const repository = moved, {project} = scope, asks = asker(), url = needed(target.field,target.control,"저장소 주소를 입력하세요.");
