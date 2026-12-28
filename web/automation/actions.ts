@@ -41,16 +41,26 @@ const uncertain = (error: unknown) => mayBeDone(error) || error instanceof Reque
 /** What changes a rule on the server. The request, its lock and its answer belong to the Work that asked, whatever is open by then. */
 export function ruleActions(ports: ActionPorts) {
     const {app,head,question,onScreen,stored,list,refresh,failed} = ports, starts = createIntents();
-    /** The one request of each Work that runs now, and what the user had done until then. */
-    const running = new Map<Work,{done: Promise<void>; used: number}>();
+    /** The one request of each Work that runs now, and what the user had done until then. `quiet`: CCC saves by itself. */
+    const running = new Map<Work,{done: Promise<void>; used: number; quiet: boolean}>();
+    /** Works with a click that waits for the end of such a save. */
+    const waiting = new Set<Work>();
     /** Rules that are being created. Until the answer nobody knows which one of the list it is. It is none of `others`. */
     const creating = new Set<{others: string[]; done: Promise<unknown>}>();
     /** What was changed while a request ran is saved after it. */
     const later = new Set<Work>();
     const free = (w: Work) => onScreen(w) && running.get(w)?.used === ports.used();
 
-    /** One click, one request. While an earlier one about this Work runs, the user hears that this click did nothing. */
-    async function once(w: Work, act: (send: Send) => Promise<End | undefined>) {
+    /** One click, one request. While an earlier one about this Work runs, the user hears that this click did nothing.
+     *  Of a save that nobody pressed they know nothing, so the first click after it waits for its end and counts. */
+    async function once(w: Work, act: (send: Send) => Promise<End | undefined>, quiet = false) {
+        const used = ports.used();
+        if (running.get(w)?.quiet && !waiting.has(w)) {
+            waiting.add(w);
+            // What was changed during the save is saved right after it.
+            for (let now = running.get(w); now; now = running.get(w)) await now.done;
+            waiting.delete(w);
+        }
         if (running.has(w)) {
             // A switch may show already what was not done.
             head.draw(true);
@@ -58,7 +68,7 @@ export function ruleActions(ports: ActionPorts) {
             return;
         }
         let end!: () => void;
-        running.set(w,{done:new Promise<void>(done => { end = done; }),used:ports.used()});
+        running.set(w,{done:new Promise<void>(done => { end = done; }),used,quiet});
         head.tell();
         try {
             const {value,told} = await app.change({about:"‘" + w.name + "’ 자동화",shown:() => onScreen(w),done:end => end?.there,run:act});
@@ -154,8 +164,9 @@ export function ruleActions(ports: ActionPorts) {
         let input: Json;
         try { input = JSON.parse(event) as Json; }
         catch { head.tell("미리보기의 예시 이벤트 내용이 올바른 JSON이 아닙니다."); return undefined; }
-        const empty = JSON.stringify(input) === "{}";
-        const text = empty ? "적용된 버전을 실제로 실행합니다." : "적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + event.slice(0,2000);
+        // What a clock says is of CCC, unless the user wrote it.
+        const plain = event === "{}" || w.sample === undefined && w.draft.trigger.type === "schedule";
+        const text = plain ? "적용된 버전을 실제로 실행합니다." : "적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + event.slice(0,2000);
         const sure = await app.confirm({title:"직접 시작",text,action:"실행"});
         if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};
@@ -209,12 +220,15 @@ export function ruleActions(ports: ActionPorts) {
     /** Saves by itself what the user did. Nobody pressed anything, so nobody is told to press again. */
     const keep = (w: Work) => running.has(w) ? void later.add(w) : keeping(w);
     /** With a complete draft only. */
-    const whole = (act: (w: Work, send: Send) => Promise<End | undefined>) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send));
-    const keeping = whole(async (w,send) => {
+    const whole = (act: (w: Work, send: Send) => Promise<End | undefined>, quiet = false) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send),quiet);
+    const stores = async (w: Work, send: Send) => {
         w.sent = snapshot(w).text;
         await save(w,send);
         return {there:"저장했습니다."};
-    });
+    };
+    const keeping = whole(stores,true);
+    /** The rule as it is when the click gets its turn. */
+    const current = (act: (w: Work, rule: RuleDetail, send: Send) => Promise<End | undefined>) => (w: Work, rule: RuleDetail) => once(w,send => act(w,w.rule ?? rule,send));
     return {
         refused,
         /** Ends when it is known of every Work whether it is this rule. */
@@ -226,13 +240,10 @@ export function ruleActions(ports: ActionPorts) {
         async settled(rule: string) {
             await Promise.all([...running].filter(([w]) => w.rule?.id === rule).map(([,{done}]) => done));
         },
-        keep,save:keeping,
+        keep,save:whole(stores),
         apply:whole(apply),
         attempt:whole(attempt),
-        start:(w: Work, rule: RuleDetail) => once(w,send => start(w,rule,send)),
-        remove:(w: Work, rule: RuleDetail) => once(w,send => remove(w,rule,send)),
-        undo:(w: Work, rule: RuleDetail) => once(w,send => undo(w,rule,send)),
-        enable:(w: Work, rule: RuleDetail) => once(w,send => enable(w,rule,send)),
+        start:current(start),remove:current(remove),undo:current(undo),enable:current(enable),
         renew:(w: Work) => once(w,send => renew(w,w.rule!,send)),
         moved:(w: Work) => once(w,send => moved(w,w.rule!,send)),
     };

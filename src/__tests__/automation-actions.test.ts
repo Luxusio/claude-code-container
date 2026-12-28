@@ -12,7 +12,7 @@ const created = (name: string) => begin({name,draft:blank()});
 
 interface Call { action: string; params: Record<string,any>; answer(value: unknown): void; refuse(error: unknown): void }
 let calls: Call[], onScreen: Work | undefined, used: number, listed: string[];
-const told = {tell:vi.fn(), wait:vi.fn(), draw:vi.fn()}, showProblems = vi.fn(), started = vi.fn(), renewed = vi.fn(), failed = vi.fn(), say = vi.fn();
+const told = {tell:vi.fn(), wait:vi.fn(), draw:vi.fn()}, showProblems = vi.fn(), started = vi.fn(), renewed = vi.fn(), failed = vi.fn(), say = vi.fn(), confirm = vi.fn(async () => true);
 beforeEach(() => {
     calls = [];
     used = 0;
@@ -25,7 +25,7 @@ function setup() {
     const request = (action: string, params: object) => new Promise((answer,refuse) => { calls.push({action,params:structuredClone(params),answer,refuse}); });
     const change = createChange({allow:async () => false,send:request as Send,failed,say,tell:vi.fn(),projectName:() => undefined});
     return ruleActions({
-        app:{request,change,say,confirm:async () => true}, head:told, question:{next:() => new AbortController().signal},
+        app:{request,change,say,confirm}, head:told, question:{next:() => new AbortController().signal},
         onScreen:(w: Work) => w === onScreen, used:() => used, listed:() => listed, stored:answered,
         showProblems,started,renewed,moved:vi.fn(),removed:vi.fn(),list:async () => undefined,refresh:vi.fn(),failed,
     } as unknown as ActionPorts);
@@ -161,4 +161,43 @@ it("tries a rule once with what is on screen, and neither turns it on nor applie
     (await next("automationStart")).answer({run:"s"});
     await running;
     expect(calls.map(c => c.action)).toEqual(["automationStart"]);
+});
+
+it("carries out a click that comes while CCC saves by itself, with the rule as it is then, and only the first one", async () => {
+    const actions = setup(), w = saved("a",{enabled:true});
+    onScreen = w;
+    w.draft.limit = 9;
+    actions.keep(w);
+    const save = await next("automationSave"), clicked = actions.enable(w,w.rule!);
+    expect(told.wait).not.toHaveBeenCalledWith(true);
+    // Changed while the save is on its way: that is saved too before the click gets its turn.
+    w.draft.limit = 8;
+    actions.keep(w);
+    await actions.enable(w,w.rule!);
+    expect(told.wait).toHaveBeenLastCalledWith(true);
+    expect(calls).toHaveLength(1);
+    save.answer(rule("a",{enabled:true,revision:2}));
+    (await next("automationSave",1)).answer(rule("a",{enabled:true,revision:3}));
+    const enable = await next("automationEnable");
+    expect(enable.params).toEqual({rule:"a",enabled:false});
+    enable.answer(rule("a",{revision:4}));
+    await clicked;
+    expect(w.rule).toMatchObject({enabled:false,revision:4});
+    expect(calls).toHaveLength(3);
+});
+
+it("asks before a start by hand with what the user has to know, and not with what the clock would say", async () => {
+    const actions = setup(), w = saved("a",{enabled:true});
+    const asked = async (type: string, sample?: string) => {
+        w.draft.trigger = {type,settings:{}};
+        w.sample = sample;
+        confirm.mockClear();
+        await actions.start(w,w.rule!);
+        return (confirm.mock.lastCall as unknown as [{text: string}])[0].text;
+    };
+    confirm.mockResolvedValue(false);
+    expect(await asked("schedule")).not.toContain("{");
+    expect(await asked("schedule",'{"late":true}')).toContain('"late"');
+    expect(await asked("issue.assigned")).toContain("ABC-123");
+    confirm.mockResolvedValue(true);
 });

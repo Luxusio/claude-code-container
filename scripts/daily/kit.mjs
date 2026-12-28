@@ -142,7 +142,13 @@ export async function task(id, title, run, options = {}) {
             const terminal = t.terminal(cwd,{cols:220,...more});
             terminal.enter("ccc agent serve");
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
-            return {terminal,url,async stop() { terminal.interrupt(); await until(() => !alive(t.server()?.identity?.pid ?? t.server()?.pid ?? 0),"the server ends"); terminal.close(); }};
+            return {terminal,url,async stop() {
+                // Its file is gone after the end, and process 0 would always be alive.
+                const pid = t.server()?.identity?.pid ?? t.server()?.pid;
+                terminal.interrupt();
+                await until(() => !pid || !alive(pid),"the server ends");
+                terminal.close();
+            }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
@@ -150,7 +156,7 @@ export async function task(id, title, run, options = {}) {
         async browser({width = 1360,height = 900,phone = false} = {}) {
             const browser = await chromium.launch({headless:true,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
             browsers.add(browser);
-            const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
+            const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",timezoneId:"Asia/Seoul",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
             context.setDefaultTimeout(20000);
             return {browser,context,async open(url) {
                 const page = await context.newPage();

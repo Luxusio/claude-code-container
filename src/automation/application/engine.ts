@@ -89,7 +89,7 @@ export function createEngine(ports: EnginePorts) {
     const held = (rule: string, question: string, except: string) => runs.open().some(r => r.id !== except && r.rule === rule && Object.values(r.activities).some(a => a.limited === question));
     /** One notice for all runs of a rule that wait for the same limit. */
     function announceLimit(run: Run, question: string) {
-        if (!ports.raise(run,{key:limitKey(run.rule,question),id:run.rule + "|limit",kind:"limit",title:run.name,text:question || "한도가 풀리기를 기다립니다."})) noticesAt ??= ports.now() + noticeAgain;
+        if (!ports.raise(run,{key:limitKey(run.rule,question),id:run.rule + "|limit",about:{automation:run.rule},kind:"limit",title:run.name,text:question || "한도가 풀리기를 기다립니다."})) noticesAt ??= ports.now() + noticeAgain;
     }
     function freed(run: Run, question: string | undefined) { if (question !== undefined && !held(run.rule,question,run.id)) ports.close(limitKey(run.rule,question)); }
     /** Everything the Inbox should show and does not. */

@@ -55,6 +55,15 @@ async function server(setup?: (inbox: InboxService) => void, agents?: Coordinato
 }
 const question = (key = "q") => ({key,kind:"question" as const,title:"Branch",text:"Which branch? SECRET-TEXT",choices:[{id:"a",label:"main"},{id:"b",label:"dev"}],reply:true,source:{feature:"automation",id:"run-1"}});
 
+it("says what a notice is about, also after a restart, and a new place is no news", async () => {
+    const s = await server(), about = {run:"run-1"}, first = question();
+    const id = s.inbox.raise(first);
+    await s.call("inboxRead",{ids:[id]});
+    s.inbox.raise({...first,source:{...first.source,about}});
+    expect(await s.list()).toMatchObject([{id,revision:1,read:true,about}]);
+    expect(await (await server()).list()).toMatchObject([{id,about}]);
+});
+
 it("one key updates one notice, an outdated answer is refused and a repeated answer is delivered once", async () => {
     const handle = vi.fn();
     const s = await server(inbox => inbox.onAnswer("automation",handle));
