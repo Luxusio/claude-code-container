@@ -267,7 +267,8 @@ describe.skipIf(windows)("what lies next to a hook", () => {
 
     it("behaves for every kind of script as with Git itself", async () => {
         save("a","1\n");
-        const log = join(box.home,"log"), tell = `echo "$0 $# $1 [$LINENO]" >> "${log}"\n`, quote = `echo "it's \\n \\$x" >> "${log}"\n`;
+        // The old bash of macOS counts the lines of a script from another place when it is started through another shell.
+        const line = process.platform === "darwin" ? "" : " [$LINENO]", log = join(box.home,"log"), tell = `echo "$0 $# $1${line}" >> "${log}"\n`, quote = `echo "it's \\n \\$x" >> "${log}"\n`;
         for (const head of ["#!/bin/sh -e\n","#!/usr/bin/env bash\n","#! /bin/bash -eu\n","","#!/usr/bin/env bash\n# BASH_SOURCE\n"]) {
             // Sourced text could return from here, a program cannot.
             plant("commit-msg",head + tell + quote + `(return 0 2>/dev/null) && echo sourced >> "${log}"\ngrep -q "" "$1" && cat >> "${log}" <<END\nlast\nEND\n`);

@@ -2,6 +2,7 @@ import "../ui/tokens/work-tokens.css";
 import "./panel.css";
 import type { DiffResult, Outcome, Preview, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
+import { createIntent } from "../app/change";
 import { explain, stateByCode } from "../app/errors";
 import { button, h, iconButton, select, setButton, setOptions, tabs, setTip } from "../ui";
 import { BranchActions } from "./branch-actions";
@@ -281,10 +282,13 @@ class GitPanel implements Panel, Git {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
             preview:(request,signal) => {
-                const requestId = signal && crypto.randomUUID();
-                // Else Git would still wait for the remote, perhaps with a question to sign in.
-                signal?.addEventListener("abort",() => void app.request("gitCancel",{project,requestId}).catch(() => undefined),{once:true});
-                return app.request<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {})},signal);
+                const ask = (requestId?: string) => app.request<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {})},signal);
+                if (!signal) return ask();
+                return createIntent().run("",requestId => {
+                    // Else Git would still wait for the remote, perhaps with a question to sign in.
+                    signal.addEventListener("abort",() => void app.request("gitCancel",{project,requestId}).catch(() => undefined),{once:true});
+                    return ask(requestId);
+                });
             },
             run:async (request,seen) => {
                 // The folder that was looked at is not connected any more, and the panel went on to another one.
