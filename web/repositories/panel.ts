@@ -1,4 +1,5 @@
 import "./panel.css";
+import { createIntents } from "../app/change";
 import { RequestError, type App, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { examplePath } from "../app/folder";
@@ -189,27 +190,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const known = failed && overview.says(error);
         show(place || known ? "" : failed ? failure(error,{again}) : refused || (result as string | undefined) || "");
     }
-    /** A lost answer or an unknown outcome keeps the ID, so pressing again asks for the same thing and not for a second one.
-     *  Every other refusal is final for its ID: the server would repeat it although the cause is gone. */
-    function intents() {
-        let key = "", id = "";
-        return async <T>(send: Send, action: string, params: object): Promise<T> => {
-            const now = JSON.stringify([action,params]);
-            if (key !== now || !id) {
-                key = now;
-                id = crypto.randomUUID();
-            }
-            try {
-                const value = await send<T>(action,{...params,requestId:id});
-                id = "";
-                return value;
-            } catch (error) {
-                if (error instanceof RequestError && !["unconfirmed","aborted","offline"].includes(error.code)) id = "";
-                throw error;
-            }
-        };
-    }
-    const write = {fork:intents(),add:intents(),target:intents(),clean:intents()};
+    const wishes = createIntents();
+    const write = <T>(send: Send, action: string, params: object) => wishes(action).run(params,requestId => send<T>(action,{...params,requestId}));
 
     /** One opening of a form. An answer belongs to the opening that asked, not to a later one of the same form. */
     let opening: object | undefined;
@@ -302,7 +284,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return change(repository.name + (name ? " " + name : "") + " 작업 사본 만들기","작업 사본을 만드는 중입니다.",async send => {
             if (asks()) choices.replaceChildren();
             try {
-                const made = await write.fork<{branch: string}>(send,"repositoryFork",params);
+                const made = await write<{branch: string}>(send,"repositoryFork",params);
                 if (asks()) close();
                 return made.branch + " 브랜치로 만들었습니다. 세션을 시작할 때 이 폴더를 고르세요.";
             } catch (error) {
@@ -381,7 +363,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     function addRepository(address: string) {
         const {project} = scope, asks = asker();
         return change(address + " 저장소 추가","저장소를 복제하는 중입니다. 크기에 따라 몇 분 걸릴 수 있습니다.",async send => {
-            const {name} = await write.add<{name: string}>(send,"repositoryAdd",{project,url:address});
+            const {name} = await write<{name: string}>(send,"repositoryAdd",{project,url:address});
             if (asks()) close();
             return name + " 저장소를 추가했습니다.";
         },{repeat:true,at:() => asks() ? url.field : undefined});
@@ -432,7 +414,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return undefined;
             if (!left(project)) show("정리하는 중입니다.");
             const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,deletesBranch:facts.branchEnd === "deleted"};
-            const {branch} = await write.clean<{branch?: BranchEnd}>(send,"repositoryClean",{project,copy,...seen});
+            const {branch} = await write<{branch?: BranchEnd}>(send,"repositoryClean",{project,copy,...seen});
             const ends: Record<BranchEnd,string> = {
                 deleted:" 로컬 브랜치도 지웠습니다.",
                 kept:" 브랜치는 남겼습니다.",
@@ -473,7 +455,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return change(folder.path + " 합치기","합칠 폴더를 찾는 중입니다.",async send => {
             const {checkout} = folder;
             const find = (create?: true) =>
-                write.target<Target>(send,"repositoryTarget",{project,checkout,create});
+                write<Target>(send,"repositoryTarget",{project,checkout,create});
             let unasked = false;
             found = await find().catch(async error => {
                 if (!(error instanceof RequestError) || error.code !== "target-folder") throw error;

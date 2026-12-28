@@ -1,5 +1,6 @@
 import "./item.css";
 import type { Entry, Piece } from "../../src/task/domain/index.js";
+import { createIntent } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { runtimes, sessionState, type ShownSession } from "../app/labels";
 import { createReading } from "../app/reading";
@@ -115,18 +116,16 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         drawWrite();
         if (focused) root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
     }
-    /** The same text again after a lost answer is the same message. */
-    let last = {text:"",id:""};
+    const saying = createIntent();
     async function say() {
         const t = found.value()?.task, text = field.value.trim();
         if (!t?.session || !text || sending) return;
-        if (last.text !== text) last = {text,id:crypto.randomUUID()};
+        const said = {project:t.project,session:t.session,text}, asked = id;
         sending = true;
         drawWrite();
         try {
-            await app.change({about:"작업 ‘" + t.title + "’",of:{project:t.project},done:() => "전달했습니다.",run:send => send("messageSend",{project:t.project,session:t.session,requestId:last.id,text})});
-            last = {text:"",id:""};
-            if (field.value.trim() === text) field.value = "";
+            await app.change({about:"작업 ‘" + t.title + "’",of:{project:t.project},done:() => "전달했습니다.",run:send => saying.run(said,requestId => send("messageSend",{...said,requestId}))});
+            if (id === asked && field.value.trim() === text) field.value = "";
             app.say("세션에 전달했습니다.");
         } catch (error) { app.failed(error); }
         finally { sending = false; drawWrite(); }

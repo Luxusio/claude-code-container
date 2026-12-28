@@ -1,4 +1,5 @@
-import { RequestError, type App, type Panel } from "../app/contract";
+import { createIntents } from "../app/change";
+import type { App, Panel } from "../app/contract";
 import { createReading } from "../app/reading";
 import type { Tell } from "./order";
 import { homes as shared } from "./homes";
@@ -19,23 +20,15 @@ export const startText = (r: RuleSummary) => r.next !== undefined ? timeText(r.n
 
 export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const homes = shared(), problem = h("div"), list = h("div"), reading = createReading(app);
-    /** Requests without a certain answer. Pressing again then asks for the same run, not for a second one. */
-    const requests = new Map<string,string>();
+    const starts = createIntents();
     async function start(r: RuleSummary) {
         // The rule itself asks for the project.
         if (r.needsProject) return app.open("automation",{automation:r.id});
         if (!await app.confirm({title:"직접 시작",text:"‘" + r.name + "’ 자동화를 실제로 실행합니다.",action:"실행"})) return;
-        const requestId = requests.get(r.id) ?? crypto.randomUUID();
-        requests.set(r.id,requestId);
         try {
             await app.change({about:"자동화 ‘" + r.name + "’",done:() => "시작했습니다.",
-                run:send => send("automationStart",{rule:r.id,requestId})});
-            requests.delete(r.id);
-        } catch (error) {
-            const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain || error.code === "offline");
-            if (!open) requests.delete(r.id);
-            app.failed(error,{check:() => app.open("automation",{automation:r.id})});
-        }
+                run:send => starts(r.id).run("",requestId => send("automationStart",{rule:r.id,requestId}))});
+        } catch (error) { app.failed(error,{check:() => app.open("automation",{automation:r.id})}); }
     }
     function enabling(r: RuleSummary) {
         const made = toggle("",{checked:r.enabled,async onchange(on) {

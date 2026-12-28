@@ -41,7 +41,7 @@ const connection = {reachable:async () => true,online:() => true,onChange(listen
 let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};
 const store = {rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
     session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => "read",
-    load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => undefined,onChange:() => () => undefined,options:() => state.options};
+    load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => undefined,on:() => () => undefined,options:() => state.options};
 setPage({app,store,connection,terminal:{client:"c"},newSession() {},open:panel => opened.push([panel]),failed:fail});
 let host, talk;
 const root = document.getElementById("panel");

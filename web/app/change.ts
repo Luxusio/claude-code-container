@@ -15,7 +15,9 @@ export interface Intent {
     /** Whether the last attempt left it open. */
     open(): boolean;
 }
-export function createIntent(): Intent {
+/** `stays`: after which failures the same is asked for with the same id. The server says "uncertain" about an id whose first attempt nobody
+ *  can clear up any more. It has told the user, and would answer that for ever. */
+export function createIntent(stays = (error: unknown) => mayBeDone(error) && (error as {code?: string}).code !== "uncertain"): Intent {
     let last: {id: string; key: string} | undefined;
     return {
         open:() => last !== undefined,
@@ -28,10 +30,29 @@ export function createIntent(): Intent {
                 end();
                 return answer;
             } catch (error) {
-                if (!mayBeDone(error) && !(notSent(error) && known)) end();
+                if (!stays(error) && !(notSent(error) && known)) end();
                 throw error;
             }
         },
+    };
+}
+/** The same for a list, in which every thing has wishes of its own. */
+export function createIntents() {
+    const all = new Map<string,Intent>();
+    return (thing: string) => {
+        const found = all.get(thing) ?? createIntent();
+        all.set(thing,found);
+        return found;
+    };
+}
+/** One step of a wish that needs several. What was done for the same meaning is not done again, so pressing again goes on with the step that failed. */
+export function createStep<T>() {
+    const intent = createIntent();
+    let done: {key: string; value: T} | undefined;
+    return async (meaning: unknown, send: (requestId: string) => Promise<T>) => {
+        const key = JSON.stringify(meaning);
+        if (done?.key !== key) done = {key,value:await intent.run(meaning,send)};
+        return done.value;
     };
 }
 

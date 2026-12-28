@@ -1,4 +1,5 @@
 import { typedNotice, type ViewDomains } from "../../src/plugin/domain/index.js";
+import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type Scope, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading as loadingPart, notice } from "../ui";
@@ -70,7 +71,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         const {project} = scope, call = {project,plugin,...(isLeaving ? {} : {revision:shown.revision}),tool:name,input};
         if (shown.reading.includes(name)) return app.request("pluginAsk",call,signal);
         return app.change({about:title,of:{project},shown:() => !signal.aborted,done:() => undefined,
-            run:send => changeOnce(send,{...call,requestId:crypto.randomUUID()})}).then(({value}) => value);
+            run:send => createIntent().run("",requestId => changeOnce(send,{...call,requestId}))}).then(({value}) => value);
     }
     async function limited<T>(work: () => Promise<T>): Promise<T> {
         const now = Date.now(), {signal} = lifetime;

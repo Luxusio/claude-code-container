@@ -1,3 +1,5 @@
+import { allSteps } from "../../src/automation/domain/rule.js";
+import { createIntent, type Intent } from "../app/change";
 import type { Definition, Json, Problem, RuleDetail, StepDefinition } from "./model";
 
 /** `blocks`: one start and what is done after it. The others show the same rule with every detail. */
@@ -7,7 +9,8 @@ export type View = "blocks" | "edit" | "code" | "preview" | "runs";
 export interface Work {
     /** Missing until it was saved once. */
     rule?: RuleDetail;
-    requestId: string;
+    /** The wish to create it. */
+    creating: Intent;
     name: string;
     project?: string;
     draft: Definition;
@@ -41,7 +44,7 @@ export const content = (w: Work) => JSON.stringify([w.name,w.project,w.draft]);
 export const snapshot = (w: Work): Snapshot => ({value:structuredClone({name:w.name,project:w.project,draft:w.draft}),text:content(w)});
 /** `before`: the same rule as it was open until now. Its example, the project to start in and the secret stay. */
 export function begin(value: Opened, before?: Work): Work {
-    const w: Work = {requestId:crypto.randomUUID(),problems:[],formats:new Map(),...value,saved:"",first:"",
+    const w: Work = {creating:createIntent(),problems:[],formats:new Map(),...value,saved:"",first:"",
         sample:before?.sample,startIn:before?.startIn,secret:before?.secret};
     w.first = content(w);
     if (value.rule) w.saved = w.first;
@@ -57,7 +60,7 @@ export function answered(w: Work, rule: RuleDetail, sent: string) {
 const untouched = (w: Work) => !w.rule && !w.draft.steps.length && content(w) === w.first;
 export const edited = (w: Work) => content(w) !== w.saved && !untouched(w) || !!unreadIn(w);
 
-const unreadSteps = ({formats,draft}: Work) => draft.steps.filter(s => formats.has(s)).map(s => s.id).join(", ");
+const unreadSteps = ({formats,draft}: Work) => allSteps(draft).filter(s => formats.has(s)).map(s => s.id).join(", ");
 /** Which typed text the draft does not have, in words for the user. */
 export function unreadIn(w: Work) {
     if (w.unread !== undefined) return "자동화 문서의 JSON을 확인하세요. 아직 반영하지 않았습니다.";

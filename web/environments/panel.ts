@@ -1,6 +1,7 @@
 import "./panel.css";
 import { profilePicker, setProfiles } from "../accounts/parts/profile";
 import { questions } from "../accounts/parts/question";
+import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope, type ServerEvent } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading, type Reader } from "../app/reading";
@@ -349,12 +350,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // Not awaited: the button that opened the question is not busy while the user reads.
         void askEnd(signal,purpose,named(place,at.profile),shown,send,look,states,at);
     }
+    const preparing = createIntent();
     async function start() {
         const at = target(), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);
         const shown = () => JSON.stringify(target()) === JSON.stringify(at), about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
         try {
             await app.change({about,of:{project:at.project},shown,done:() => "시작했습니다.",
-                run:send => states.during(() => send("environmentPrepare",{...at,requestId:crypto.randomUUID()}))});
+                run:send => states.during(() => preparing.run(at,requestId => send("environmentPrepare",{...at,requestId})))});
         }
         catch (error) { app.failed(error,{check}); }
     }

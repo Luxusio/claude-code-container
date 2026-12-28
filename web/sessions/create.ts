@@ -328,11 +328,8 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
                 rememberChoice(project.id,base,{runtime:tool,place:{...wanted}});
             }
             catch (error) {
-                if (!undecided(error)) {
-                    start = undefined;
-                    // The container may have changed since it was looked at, whatever the refusal is about.
-                    if (environment.value === "docker") container.look();
-                }
+                // The container may have changed since it was looked at, whatever the refusal is about.
+                if (!undecided(error) && environment.value === "docker") container.look();
                 throw error;
             }
         },

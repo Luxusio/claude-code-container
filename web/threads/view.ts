@@ -7,6 +7,7 @@ import { placeMark } from "../sessions/parts/session";
 import { register } from "../app/errors";
 import { page } from "../app/page";
 import { createReading } from "../app/reading";
+import { toolFor, type Tool } from "../app/tool";
 import type { Project, Session } from "../app/store";
 import { lastChoice } from "../sessions/last-choice";
 import type { FoundTalk } from "../sessions/past";
@@ -31,7 +32,6 @@ register("threadSay",{
     "not-found":"이 스레드를 찾을 수 없습니다. 목록을 새로 읽으세요.",
 });
 type Tab = "threads" | "decisions" | "about";
-type Tool = "claude" | "codex";
 interface Kept { shown?: Opening["shown"]; entries: Opening["entries"]; more: boolean; readable: boolean }
 /** What the user looks at in one project. It stays while they look at another one. */
 interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** On a narrow screen only one of the two sides fits. */ side: boolean }
@@ -249,10 +249,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     /** The tool that the next words go to: what the user chose here, that of the main conversation, or what they used last. */
     function toolNow(): Tool {
-        const {defaultTool,missing} = store.options(), known = (t?: string): t is Tool => t === "claude" || t === "codex";
-        const usual = lastChoice(project!.id,{tool:defaultTool,environment:"",profile:""}).runtime;
-        const wanted = [place().tool,read?.main?.tool,usual,defaultTool].find(known) ?? "claude";
-        return missing.includes(wanted) && !read?.main ? (["claude","codex"] as const).find(t => !missing.includes(t)) ?? wanted : wanted;
+        const options = store.options(), usual = lastChoice(project!.id,{tool:options.defaultTool,environment:"",profile:""}).runtime;
+        // A conversation that is there goes on, also if its tool is missing now. The answer of its start says what to do.
+        return toolFor(read?.main ? {...options,missing:[]} : options,[place().tool,read?.main?.tool,usual]);
     }
     function drawMain(focus: boolean) {
         const of = project!, now = toolNow(), key = "main " + of.id;

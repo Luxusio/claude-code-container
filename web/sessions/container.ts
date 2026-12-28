@@ -1,3 +1,4 @@
+import { createIntent } from "../app/change";
 import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
 import { repairable, repairLabel, repairs } from "../environments/repair";
@@ -21,7 +22,8 @@ export function createContainer(app: App, name: string, target: () => {project: 
     const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
     let asking: AbortController | undefined;
-    let shown = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined, request: string | undefined;
+    let shown = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined;
+    const preparing = createIntent();
     /** A start that waits for the next state that lasts. */
     let waiting: {done(): void; failed(error: Error): void} | undefined;
 
@@ -88,7 +90,6 @@ export function createContainer(app: App, name: string, target: () => {project: 
         } catch (error) {
             // The request may belong to another container by now.
             if (mine !== turn) return;
-            if (!undecided(error)) request = undefined;
             refuse(refusal(error));
         }
     }
@@ -106,15 +107,13 @@ export function createContainer(app: App, name: string, target: () => {project: 
     }
     function prepare() {
         show({state:"working",label:"준비 중",text:working.prepare},instead());
-        // Pressing again after a lost answer repeats the same request.
-        request ??= crypto.randomUUID();
-        const params = {...target(),requestId:request};
+        const params = target();
         // Whoever closes the dialog or chooses another place knows that the preparation goes on, but not that it failed.
         // It is shown here exactly as long as `ask` takes the answer.
         const mine = turn;
         const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => mine === turn,done:() => undefined,
-            run:send => send("environmentPrepare",params)});
-        void ask(asked,() => { request = undefined; follow(); });
+            run:send => preparing.run(params,requestId => send("environmentPrepare",{...params,requestId}))});
+        void ask(asked,follow);
     }
     /** Reads the saved progress. The work itself goes on without this dialog. */
     function follow() {
@@ -143,7 +142,6 @@ export function createContainer(app: App, name: string, target: () => {project: 
             const next = docker ? JSON.stringify(target()) : "";
             if (next === shown) return;
             shown = next;
-            request = undefined;
             leave();
             if (docker) look(); else tell.changed({...checking,label:""});
         },
