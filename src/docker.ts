@@ -31,6 +31,7 @@ import { CONTAINER_DEVICES_CONTAINER_DIR, SSH_AGENT_LABEL } from "./container/do
 import { createContainerLaunchArguments } from "./container/application/container-launch-arguments.js";
 import { createContainerRuntimeReadiness } from "./runtime/application/container-runtime-readiness.js";
 import type { ContainerRuntimeRepairCategory } from "./runtime/ports/container-runtime-readiness.js";
+import { userClaims } from "./session/adapters/claim-owner.js";
 import type { SessionContainerInspection, SessionContainerInspectionReason } from "./session/ports/session-acquisition.js";
 import { createContainerExecReadiness } from "./container/application/container-exec-readiness.js";
 import { ContainerEngineUnavailableError } from "./runtime/domain/container-runtime.js";
@@ -2270,9 +2271,10 @@ function projectContainerDestructiveLifecycle() {
         projectId: getProjectId,
         containerName: getContainerName,
         withLifecycleLock: (prefix, operation) => withContainerLifecycleLock(prefix, operation),
-        sessionClaims: (prefix, fullPath, profile) => getSessionLockClaimsForContainer(prefix, {
+        // What only keeps the container ready for the page ends with it, and is nothing that the user could find and exit.
+        sessionClaims: (prefix, fullPath, profile) => userClaims(prefix, getSessionLockClaimsForContainer(prefix, {
             projectPath: fullPath, profile,
-        }),
+        })),
         ensureRuntime: () => { ensureDockerRunning(); },
         managedIdentity: (name, path) => {
             const listed = getListedContainerId(name);
