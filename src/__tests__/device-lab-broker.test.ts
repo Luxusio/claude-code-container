@@ -1928,7 +1928,7 @@ try {
                 verifiedBrokerStartedAt: expect.any(String),
             }));
             expect(JSON.parse(readFileSync(join(homedir(), ".ccc/devices/broker/runtime.json"), "utf8"))).toEqual(
-                expect.objectContaining({ startedAt: result.verifiedBrokerStartedAt }),
+                expect.objectContaining({ startedAt: ("verifiedBrokerStartedAt" in result && result.verifiedBrokerStartedAt) }),
             );
             expect(spawnImpl).not.toHaveBeenCalled();
         } finally {
