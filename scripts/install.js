@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createInstallerApplication } from "./install/application.mjs";
-import { errorCode } from "./install/domain.mjs";
+import { errorCode, windowsCommand, windowsReleaseName } from "./install/domain.mjs";
 import { accessSync, constants, existsSync, lstatSync, lchownSync, mkdirSync, mkdtempSync, rmdirSync, realpathSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeFileSync, chmodSync, cpSync, rmSync, readFileSync, readdirSync, openSync, fstatSync, closeSync } from "fs";
 import { createHash } from "crypto";
 import { basename, dirname, join, relative, sep, resolve } from "path";
@@ -17,9 +17,9 @@ const projectRoot = resolve(__dirname, "..");
 const providerState = ["packages", join("dist", "packages")].map(root => join(projectRoot, root, "device-lab", "providers", "state"))
     .find(directory => ["windows-system-powershell.mjs", "shared-mutation-lock.mjs"].every(name => existsSync(join(directory, name))));
 if (!providerState) throw new Error("CCC provider runtime is missing; reinstall the complete package.");
+const { windowsSystemModulesOnly } = await import(pathToFileURL(join(providerState, "../domain/process-identity.mjs")).href);
 const { canonicalWindowsPowerShellPath, hiddenWindowsPowerShellArgs } = await import(pathToFileURL(join(providerState, "windows-system-powershell.mjs")).href);
 const { withSharedMutationLock } = await import(pathToFileURL(join(providerState, "shared-mutation-lock.mjs")).href);
-const distFile = join(projectRoot, "dist", "index.js");
 const isWindows = process.platform === "win32";
 const runtimeProbeTimeout = 5000;
 const imageBuildTimeout = 20 * 60 * 1000;
@@ -458,6 +458,10 @@ function present(event) {
             console.log("Install podman or docker, then run 'ccc' to auto-pull/build."); break;
         case "runtime-selected": console.log(`Using container runtime: ${event.runtime}`); break;
         case "image-current": console.log(`Container image up to date (hash: ${event.hash})`); break;
+        case "image-kept":
+            console.log("The container image that is there stays. It was not made from these files.");
+            console.log("To make a new one in its place: npm run install:global -- --image"); break;
+        case "releases-in-use": console.log(`Programs of CCC still run from ${event.path}. End them, then remove that folder.`); break;
         case "image-rebuilding":
             console.log(`Content changed (${event.previousHash || "none"} -> ${event.hash})`);
             console.log(`Rebuilding container image with ${event.runtime}...`); break;
@@ -551,6 +555,11 @@ function installerApplication() {
             ], { encoding: "utf-8", timeout: runtimeProbeTimeout, ...runtimeUser(runtime) });
             return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
         },
+        imageExists: runtime => {
+            // An engine that gives no answer in time may well have one, and a build would take its name.
+            const { status, error } = spawnSync(runtime, ["inspect", "ccc"], { stdio: "ignore", timeout: runtimeProbeTimeout, ...runtimeUser(runtime) });
+            return status === 0 || errorCode(error) === "ETIMEDOUT";
+        },
         buildContainer: (runtime, hash, includeGithubSecret) => {
             const args = ["build", "-t", "ccc", "--label", `content.hash=${hash}`];
             if (includeGithubSecret) args.push("--secret", "id=github_token,env=GITHUB_TOKEN");
@@ -640,16 +649,60 @@ function installerApplication() {
         observeUnixLauncherAliases,
         publishUnixLauncherAlias,
         restoreUnixLauncherAliases,
-        writeWindowsLauncher: path => {
-            const entry = join(dirname(path), "ccc.mjs");
-            writeFileSync(entry, windowsEntryContent(distFile));
-            writeFileSync(path, `@echo off\r\nnode "%~dp0ccc.mjs" %*\r\n`);
+        publishDirectory: (source, destination) => { patiently(() => { renameSync(source, destination); }); },
+        windowsReleaseName: (sourceRoot, names) => windowsReleaseName(String(JSON.parse(readFileSync(join(sourceRoot, "package.json"), "utf8")).version), Date.now(), names),
+        currentWindowsRelease: installDirectory => {
+            try {
+                const entry = fileURLToPath(JSON.parse(String(/^const entry = (".*");$/m.exec(readFileSync(join(installDirectory, "ccc.mjs"), "utf8"))?.[1])));
+                const release = resolve(entry, "../..");
+                return dirname(release) === join(installDirectory, "releases") ? basename(release) : null;
+            } catch { return null; }
         },
+        writeWindowsLauncher: (path, entry) => {
+            replaceFile(join(dirname(path), "ccc.mjs"), windowsEntryContent(entry));
+            if (!existsSync(path) || readFileSync(path, "utf8") !== windowsCommand) replaceFile(path, windowsCommand);
+        },
+        windowsUsers,
         readUserPath,
         writeUserPath: value => { writeUserPath(value); },
         present,
         terminate: code => process.exit(code),
     });
+}
+
+/** @param {() => void} operation */
+function patiently(operation) {
+    for (let tries = 0; ; tries++) {
+        try { return operation(); }
+        catch (cause) {
+            if (tries === 20 || !["EPERM", "EBUSY", "EACCES"].includes(String(errorCode(cause)))) throw cause;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+        }
+    }
+}
+
+/** Nobody ever reads half of it. @param {string} path @param {string} content */
+function replaceFile(path, content) {
+    const part = `${path}.${process.pid}.part`;
+    try {
+        writeFileSync(part, content);
+        patiently(() => { renameSync(part, path); });
+    } finally { rmSync(part, { force: true }); }
+}
+
+function windowsUsers() {
+    try {
+        // A Node.js with more rights does not tell its command line. If the same user started it, it could be CCC.
+        const out = execFileSync(trustedWindowsPowerShell(), hiddenWindowsPowerShellArgs(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+            `${windowsSystemModulesOnly}; $ErrorActionPreference = 'Stop'; $S = (Get-Process -Id $PID).SessionId; $L = @(Get-CimInstance Win32_Process | Where-Object { if ($_.CommandLine) { $_.ProcessId -ne $PID -and $_.CommandLine -match 'ccc\\.mjs|launcher\\.cjs|\\\\releases\\\\release-' } else { $_.Name -eq 'node.exe' -and $_.SessionId -eq $S } } `
+            + `| ForEach-Object { @{ command = $_.CommandLine; started = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }); `
+            + `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $L)))`]),
+        { encoding: "utf8", windowsHide: true, timeout: 60_000 });
+        /** @type {unknown} */
+        const found = JSON.parse(Buffer.from(out.trim(), "base64").toString("utf8"));
+        if (!Array.isArray(found) || found.some(user => typeof user?.command !== "string" || typeof user.started !== "number")) return null;
+        return /** @type {{command:string, started:number}[]} */ (found);
+    } catch { return null; }
 }
 
 /** @param {string} path */
@@ -717,7 +770,7 @@ if (directEntry) {
         if (args.includes("--postinstall")) {
             installerApplication().postinstall();
         } else {
-            installerApplication().install({ skipImage: args.includes("--skip-image") });
+            installerApplication().install({ skipImage: args.includes("--skip-image"), image: args.includes("--image") });
         }
     }
 }

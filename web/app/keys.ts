@@ -2,6 +2,8 @@
 export const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 /** The name of a shortcut as the keyboard of the person has it. */
 export const shortcut = (key: string) => mac ? "⌘ " + key : "Ctrl+" + key;
+/** A phone has none, so there no text names a shortcut. */
+export const hasKeys = () => typeof matchMedia !== "function" || !matchMedia("(hover:none)").matches;
 
 /** Windows has one key, Ctrl, for the shortcuts of the page and for the control characters of a terminal. */
 export const windows = /Win/.test(navigator.platform);

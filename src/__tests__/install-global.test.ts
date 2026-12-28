@@ -1390,16 +1390,17 @@ describe("native Windows installer materialization and presentation", () => {
         const launcher = join(f.installDirectory, "ccc.cmd");
         expect(readFileSync(launcher, "utf8")).toBe(windowsCommand);
         expect(f.calls[0]).toEqual({ command: "npm run build", args: [], options: { cwd: f.root, stdio: "inherit" } });
-        expect(f.calls).toHaveLength(3);
-        expect(f.calls[1]).toEqual({
+        expect(f.calls).toHaveLength(4);
+        expect(f.calls[1].args.at(-1)).toContain("Get-CimInstance Win32_Process");
+        expect(f.calls[2]).toEqual({
             command: f.powershell,
             // As it is saved, and as Base64, because the code page of the system has no place for most letters.
             args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", expect.stringMatching(/'DoNotExpandEnvironmentNames'.*ToBase64String/)],
             options: { encoding: "utf8", windowsHide: true },
         });
-        expect(f.calls[2].command).toBe(f.powershell);
-        expect(f.calls[2].args).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", expect.stringContaining("$K.SetValue('Path', $env:__CCC_NEW_PATH, $T)")]);
-        expect(f.calls[2].options).toMatchObject({ encoding: "utf8", windowsHide: true, env: { __CCC_NEW_PATH: `%USERPROFILE%\\도구;C:\\Tools;${f.installDirectory}` } });
+        expect(f.calls[3].command).toBe(f.powershell);
+        expect(f.calls[3].args).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", expect.stringContaining("$K.SetValue('Path', $env:__CCC_NEW_PATH, $T)")]);
+        expect(f.calls[3].options).toMatchObject({ encoding: "utf8", windowsHide: true, env: { __CCC_NEW_PATH: `%USERPROFILE%\\도구;C:\\Tools;${f.installDirectory}` } });
         expect(f.result.stdout).toContain(`Installed: ${launcher}`);
         expect(f.result.stdout).toContain("Added to User PATH. Open a new terminal to pick it up.");
         expect(f.result.stdout).toContain("CLI installed.");
@@ -1410,7 +1411,7 @@ describe("native Windows installer materialization and presentation", () => {
         const f = nativeWindowsInstallerFixture(failure);
         expect(f.result.status, f.result.stderr).toBe(0);
         expect(readFileSync(join(f.installDirectory, "ccc.cmd"), "utf8")).toBe(windowsCommand);
-        expect(f.calls).toHaveLength(failure === "read" ? 2 : 3);
+        expect(f.calls).toHaveLength(failure === "read" ? 3 : 4);
         expect(f.result.stdout).toContain(`PATH update skipped (${failure === "read" ? "READ_ERROR" : "WRITE_ERROR"}): User PATH ${failure} denied`);
         expect(f.result.stdout).toContain("Add it manually in PowerShell:");
         expect(f.result.stdout).toContain(`[Environment]::SetEnvironmentVariable("Path", ([Environment]::GetEnvironmentVariable("Path","User") + ";${f.installDirectory}"), "User")`);

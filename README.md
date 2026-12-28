@@ -36,6 +36,7 @@ npm run install:global
 
 The installer never starts `sudo` itself. If `/usr/local/bin` is not writable, it stops and
 prints the command with `sudo` to type. To uninstall: `npm run uninstall:global`.
+A container image that already exists stays; `npm run install:global -- --image` makes a new one.
 See [Getting started (Korean)](doc/system/GUIDE__getting-started.md) for the first start,
 updates and going back.
 

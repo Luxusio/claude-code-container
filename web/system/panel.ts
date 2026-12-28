@@ -89,7 +89,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     const copy = button("링크 복사",async () => {
         try {
             await navigator.clipboard.writeText(location.origin + location.pathname);
-            say("링크를 복사했습니다. 이 컴퓨터의 셸을 열 수 있는 링크이니 공유하지 마세요.");
+            say("링크를 복사했습니다. 이 컴퓨터의 터미널을 열 수 있는 링크이니 공유하지 마세요.");
         } catch { tell({kind:"state",title:"복사하지 못했습니다",text:"주소창의 주소를 복사하세요."}); }
     });
     const login = h("p",{class:"ui-quiet sys-login"}), start = toggle("컴퓨터에 로그인하면 CCC 서버도 시작",{onchange:setLogin});

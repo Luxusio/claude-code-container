@@ -78,8 +78,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
     /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows.
      *  One that ended listens no more. After the page was opened anew its conversation is still what the user wants to see, not the last lines of its program.
-     *  If the program gave up by itself, those lines say why. A conversation that was to go on has its earlier words also when that failed. */
-    const silent = new Set<string>(), hasTalk = (s: Session) => talk.listens(s.id) || s.state !== "running" && !s.exitCode && !silent.has(s.id) && talk.known(s.id);
+     *  If the program gave up by itself, those lines say why; 130 is the Ctrl+C of the user. A conversation that was to go on has its earlier words also when that failed. */
+    const silent = new Set<string>(), hasTalk = (s: Session) => talk.listens(s.id) || s.state !== "running" && (!s.exitCode || s.exitCode === 130) && !silent.has(s.id) && talk.known(s.id);
     function showsTalk(s: Session) {
         if (!talks(s)) return false;
         if (s.state === "running" && !talk.listens(s.id)) silent.add(s.id);

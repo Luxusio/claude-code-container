@@ -37,6 +37,8 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
     // Everything ends at once.
     await say(page,"오래 걸리는 둘째 일");
     await delay(1500);
+    await field(page).fill("보내지 않은 글");
+    await delay(3000);
     await t.crash();
     await page.close();
     server = await t.step("after the power is back ccc agent serve starts at once",async () => { const from = Date.now(), s = await t.serve(project); assert(Date.now() - from < 10000,"took " + (Date.now() - from) + " ms"); return s; });
@@ -50,6 +52,10 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
         await answered(later,"서버가 돌아온 뒤");
         await text(later,"오래 걸리는 둘째 일").first().waitFor();
         await t.picture(later,"talk-after");
+    });
+    await t.also("what was typed and not sent is there again",async () => {
+        await until(async () => await field(later).inputValue() === "보내지 않은 글","the field has the words",5000);
+        await field(later).fill("");
     });
     await t.step("the talk goes on, and nothing is sent twice",async () => {
         await say(later,"전기가 돌아온 뒤");
