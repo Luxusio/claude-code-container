@@ -18,6 +18,8 @@ const mine = new Map<string,Kept>(), left = new Map<string,Kept[]>(), others = n
 const taken = new Map<string,string[]>(), claimed = new Set<string>(), claims = new Map<string,Promise<void>>(), listeners = new Set<() => void>();
 
 async function writeAll() {
+    // What is changed in one go is written in one go. Words that get another name would be nowhere in between.
+    await Promise.resolve();
     while (rows && waiting.size) {
         onTheWay = waiting;
         waiting = new Map();

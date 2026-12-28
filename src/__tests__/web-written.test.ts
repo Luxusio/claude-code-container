@@ -25,7 +25,7 @@ async function tab(id: string) {
         kept:{name:"talk",out:d => d.text || undefined,in:v => ({text:String(v)})}}), drafts = more();
     /** The thing is shown, and words of a closed tab come in a moment later. */
     const shows = async (thing: string, of = drafts) => { of.of(thing); await new Promise(done => setTimeout(done,5)); return of.of(thing).text; };
-    return {drafts,more,moved,look,shows,wish:() => createIntent(undefined,"talk")};
+    return {createDrafts,drafts,more,moved,look,shows,wish:() => createIntent(undefined,"talk")};
 }
 /** All windows are gone at once. */
 async function crash() { await settled(); open.clear(); tabs.length = 0; }
@@ -89,6 +89,16 @@ it("joins what another tab left with what is written here, and forgets what was 
     await crash();
     expect(await (await tab("three")).shows("a")).toBe("");
 });
+it("joins what comes in late into the draft that somebody works on already", async () => {
+    (await tab("one")).drafts.set("a",{text:"earlier"});
+    await crash();
+    // The other way round than the drafts of these tests: the one that came in is what stays.
+    const {createDrafts} = await tab("two"), drafts = createDrafts<{text: string}>({fresh:() => ({text:""}),written:d => !!d.text,join:(a,b) => Object.assign(a,{text:a.text + b.text}),
+        kept:{name:"talk",out:d => d.text || undefined,in:v => ({text:String(v)})}}), held = drafts.hold("a");
+    await vi.waitFor(() => { expect(drafts.of("a").text).toBe("earlier"); });
+    held().text += "+later";
+    expect(drafts.of("a").text).toBe("earlier+later");
+});
 it("does not bring back what the user removed right after it was found again", async () => {
     (await tab("one")).drafts.set("a",{text:"words"});
     await crash();
@@ -145,6 +155,16 @@ it("gives what was left to whoever shows the thing under its later name", async 
     other.move("a","b");
     expect(await two.shows("b",other)).toBe("words");
 });
+it("has the words on the disk at every moment while their thing gets another name", async () => {
+    const one = await tab("one");
+    one.drafts.of("a").text = "words"; one.drafts.save(); await settled();
+    const put = rows.put, seen: string[] = [];
+    rows.put = async (client,all) => { await put(client,all); seen.push([...disk.values()].map(w => w.text).join()); };
+    one.drafts.move("a","b"); await settled();
+    rows.put = put;
+    expect(seen).toEqual([JSON.stringify(["talk b",JSON.stringify("words")])]);
+});
+
 it("asks for the same with the same id after the page ended before the answer", async () => {
     const ids: string[] = [], one = await tab("one");
     void one.wish().run("words",id => { ids.push(id); return new Promise(() => { /* the page ends */ }); });

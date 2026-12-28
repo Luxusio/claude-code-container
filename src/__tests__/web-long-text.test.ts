@@ -152,6 +152,22 @@ it("shows it there after a reload too, whichever of the two is opened first", as
     type(page.field(),""); await page.kept(); expect(disk.size).toBe(0);
 });
 
+it.each([["talk s","talk-of s"],["talk-of s","talk s"]])("shows what closed windows left, also if %s comes first", async (...order) => {
+    // One window showed the session by itself, the other one the conversation of the project.
+    const left: Words[] = [["talk s",{draft:"다음 질문"}],["talk-of s","thread s"]].map(([name,value],i) => ({key:"gone " + i,client:"gone",at:i + 1,text:JSON.stringify([name,JSON.stringify(value)])}));
+    const waiting = new Map<string,() => void>(), rows: Rows = {all:() => Promise.resolve(left),put:() => Promise.resolve(),close() {},
+        claim:(_,all) => new Promise(done => { waiting.set((JSON.parse(all[0].text!) as string[])[0],() => { done([...all]); }); })};
+    vi.resetModules();
+    const {lookForLeft} = await import("../../web/app/written.js"), {setPage:set} = await import("../../web/app/page.js"), {createTalk:create} = await import("../../web/talk/view.js");
+    set({store:{on:() => () => undefined}} as never);
+    await lookForLeft("tab",() => Promise.resolve(rows));
+    const talk = create({...app().app,request:() => new Promise(() => undefined)} as unknown as App,{terminal() {},changed() {}});
+    talk.setVisible(true); talk.show({id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never,true);
+    for (const name of order) { await vi.waitFor(() => { expect(waiting.has(name)).toBe(true); }); waiting.get(name)!(); await settle(5); }
+    expect(labelled(inPage(talk.root),"세션에 할 말").value).toBe("다음 질문");
+    talk.dispose();
+});
+
 it("keeps what is being written in sight when nothing can be said any more", () => {
     const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), box = () => root.querySelector(".talk-compose")!.hidden, say = vi.fn(async () => "s");
     talk.setVisible(true);

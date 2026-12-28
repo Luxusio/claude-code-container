@@ -4,8 +4,7 @@ import { createServer } from "node:http";
 /** What the CLI sent. Of files that it read only the kinds of their parts are kept. */
 export const seen = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
-/** A new home in which the CLI asks nothing before its first turn. */
-/** Claude Code names a folder with / on every system. */
+/** A new home in which the CLI asks nothing before its first turn. It names a folder with / on every system. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
     projects:{[folder.replaceAll("\\","/")]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
 export const environment = port => ({ANTHROPIC_BASE_URL:"http://127.0.0.1:" + port,ANTHROPIC_API_KEY:key,DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"});
@@ -16,7 +15,7 @@ function answerTo(request, script) {
     const blocks = request.messages.slice(from).filter(m => m.role === "user").flatMap(m => typeof m.content === "string" ? [{type:"text",text:m.content}] : m.content);
     const text = blocks.filter(b => b.type === "text").map(b => b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g,"")).filter(t => t.trim()).join("\n").trim();
     const results = blocks.filter(b => b.type === "tool_result").map(r => Array.isArray(r.content) ? r.content.map(c => c.type).join("+") : String(r.content).slice(0,300));
-    const files = [...text.matchAll(/^- (\/.*)$/gm)].map(m => m[1]), use = (name,input,i = 0) => ({type:"tool_use",id:"toolu_" + Date.now() + i,name,input});
+    const files = [...text.matchAll(/^- ((?:\/|[A-Za-z]:[\\/]).*)$/gm)].map(m => m[1]), use = (name,input,i = 0) => ({type:"tool_use",id:"toolu_" + Date.now() + i,name,input});
     if (request.tools?.length) seen.push({text,results});
     if (!request.tools?.length) return {text,out:[{type:"text",text:"제목"}]};
     const given = blocks.filter(b => b.type === "tool_result").flatMap(r => Array.isArray(r.content) ? r.content.map(c => c.text ?? "") : [String(r.content)]);

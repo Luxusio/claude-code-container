@@ -258,7 +258,7 @@ it("keeps what the user or another session did with a task while its new session
         delete s.meanwhile.act;
         // The new one would report on it as well, and so open it again.
         const {requestId,client} = s.starts.at(-1)!;
-        expect(s.ended.splice(0)).toEqual([{method:"stop",project,id:"given-" + requestId,client}]);
+        expect(s.ended.splice(0)).toEqual([{method:"claim",project,id:"given-" + requestId,client,open:[]},{method:"stop",project,id:"given-" + requestId,client}]);
         const now = (await s.list()).find(t => t.id === task.id)!;
         expect(now.session?.startsWith("given-") ?? false).toBe(false);
         expect(now.state).not.toBe("todo");

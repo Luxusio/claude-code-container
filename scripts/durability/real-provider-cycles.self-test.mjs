@@ -1808,13 +1808,17 @@ test("nonzero cycle exit cleans and verifies a tracked descendant process tree",
         "const { spawn } = require('child_process');",
         "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });",
         "console.log(`descendant=${child.pid}`);",
-        "setTimeout(() => process.exit(7), 200);",
+        "process.stdin.once('data', () => process.exit(7));",
     ].join("\n");
-    const result = await runCycle("android-emulator", 5000, (_command, _args, options) => spawn(
+    let child;
+    const running = runCycle("android-emulator", 30_000, (_command, _args, options) => (child = spawn(
         process.execPath,
         ["-e", fixture],
-        options,
-    ));
+        { ...options, stdio: ["pipe", "pipe", "pipe"] },
+    )));
+    // It ends only after the runner has noted both processes, which takes PowerShell a second. The runner hears the line first.
+    child.stdout.once("data", () => child.stdin.write("end"));
+    const result = await running;
     assert.equal(result.code, 7);
     assert.equal(result.timedOut, false);
     assert.equal(result.processTree.ok, true, result.processTree.errors.join("; "));

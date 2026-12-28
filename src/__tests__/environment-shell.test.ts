@@ -21,9 +21,9 @@ import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const id = "a".repeat(64);
-let home: string, root: string, children: ChildProcess[];
+let home: string, root: string, children: ChildProcess[], closed: Promise<unknown>[];
 beforeEach(() => {
-    home = temporaryHome(); root = join(home,"app"); children = [];
+    home = temporaryHome(); root = join(home,"app"); children = []; closed = [];
     for (const path of [root,join(home,"bin")]) mkdirSync(path);
     vi.stubEnv("HOME",home);
     vi.stubEnv("CCC_PROFILE","");
@@ -67,6 +67,8 @@ process.exit(0);`);
 });
 afterEach(async () => {
     for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
+    // A guardian writes to the terminal of its session. It may still clean up in the home folder until that is closed.
+    await Promise.all(closed);
     await vi.waitFor(() => expect(claims()).toHaveLength(0),20000).catch(() => undefined);
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
@@ -85,7 +87,9 @@ function run(command: string, args: string[]) {
     let text = "";
     child.stderr.on("data",chunk => { text += chunk; });
     children.push(child);
-    return {pid:child.pid!,gone:once(child,"exit"),text:() => text,end:() => child.kill(),ended:() => new Promise<{code: number | null; text: string}>(done => { if (child.exitCode !== null) done({code:child.exitCode,text}); else child.once("close",code => done({code,text})); })};
+    const close = once(child,"close");
+    closed.push(close);
+    return {pid:child.pid!,gone:once(child,"exit"),text:() => text,end:() => child.kill(),ended:async () => { await close; return {code:child.exitCode,text}; }};
 }
 /** One `ccc` command. `unnamed`: it still prepares and has named no container. `hangs`: Docker does not answer it. `end` is what its CLI does when the user leaves it. */
 async function session(name: string, tool: string, how?: "unnamed" | "hangs") {
@@ -93,9 +97,11 @@ async function session(name: string, tool: string, how?: "unnamed" | "hangs") {
     await until(() => expect(existsSync(join(home,name + "-ready"))).toBe(true)).catch(() => { throw new Error("Not started: " + child.text()); });
     return {pid:child.pid,gone:child.gone,end() { writeFileSync(join(home,name + "-end"),""); return child.ended(); }};
 }
+/** The guardian of the only session. */
+const onlyGuardian = () => createNativeSessionClaimObservationStore().read(captureNativeSessionOwnership(join(home,".ccc/run/locks",locks()[0])),{prefix:getProjectId(root)})!.observation.guardian;
 /** Kills the only session. Its guardian waits, so whoever comes next removes the record before it. */
 function killable(pid: number) {
-    const {guardian} = createNativeSessionClaimObservationStore().read(captureNativeSessionOwnership(join(home,".ccc/run/locks",locks()[0])),{prefix:getProjectId(root)})!.observation;
+    const guardian = onlyGuardian();
     return async () => {
         process.kill(guardian.pid,"SIGSTOP");
         process.kill(pid,"SIGKILL");
@@ -203,6 +209,15 @@ it.skipIf(process.platform === "win32")("stops the container when two sessions t
     expect(await Promise.all([preparing.end(),terminal.end()])).toEqual([{code:0,text:""},{code:0,text:""}]);
     expect(stops()).toBe(1);
     expect(locks()).toHaveLength(0);
+});
+
+it.skipIf(process.platform === "win32")("says nothing when the session is gone before its guardian can answer the goodbye",async () => {
+    const terminal = await session("terminal","command"), guardian = onlyGuardian();
+    process.kill(guardian.pid,"SIGSTOP");
+    const ended = terminal.end();
+    await terminal.gone.finally(() => process.kill(guardian.pid,"SIGCONT"));
+    expect(await ended).toEqual({code:0,text:""});
+    expect(stops()).toBe(1);
 });
 
 it.skipIf(process.platform === "win32")("stops the container that a killed session was to stop, after the last session",async () => {

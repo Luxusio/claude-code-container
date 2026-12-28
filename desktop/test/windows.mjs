@@ -76,10 +76,10 @@ try {
     assert(session.id,JSON.stringify(session));
     const at = {project:shop,id:session.id,client};
     pids.add(owner());
-    await app.api("sessionInput",{...at,data:"echo 한글 입력 가나다> 결과.txt\r"});
+    await app.api("sessionInput",{...at,data:"chcp | findstr /e \"949 65001\" > nul || chcp 65001 > nul\recho 한글 입력 가나다> 결과.txt\r"});
     const file = join(project,"결과.txt");
     await until("answer of the shell",() => existsSync(file) && readFileSync(file).length > 0);
-    // cmd.exe writes in the code page of the system: 949 on a Korean one, 65001 with the setting for UTF-8.
+    // cmd.exe writes in the code page of the system: 949 on a Korean one, 65001 with the setting for UTF-8. Others have no Korean letters.
     const written = readFileSync(file);
     assert(["utf-8","euc-kr"].some(name => new TextDecoder(name).decode(written).trim() === "한글 입력 가나다"),written.toString("hex"));
     await pause(1000);

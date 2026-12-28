@@ -80,7 +80,7 @@ function windowsProcessIdentity(pid, remainingMs) {
     return parseWindowsProcessIdentity(pid, result.stdout);
 }
 
-function windowsProcessIdentityScript(pid) {
+export function windowsProcessIdentityScript(pid) {
     return `${windowsSystemModulesOnly}; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction SilentlyContinue; $H = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { $H.StartTime.ToUniversalTime().ToString('o') } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = $P.CreationDate.ToUniversalTime().ToString('o') } }; [pscustomobject]$R | ConvertTo-Json -Compress }`;
 }
 

@@ -12,13 +12,12 @@ import { action, reading, type FeatureFactory } from "../../server/presentation/
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
-import { change } from "../adapters/process.js";
 import { asking, type Plan, type Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, noRepository, openRepository, operation, publicStatus, repositoryAbove, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
-import { changing, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
+import { changing, initialize, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
 import { askedLinks, straysIn } from "../adapters/links.js";
 import { digest } from "../adapters/files.js";
 import { forgetResult, keptResult } from "../adapters/settings.js";
@@ -288,7 +287,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 if (existsSync(join(cwd,".git"))) return;
                 const above = inside ? undefined : await repositoryAbove(cwd);
                 if (above) throw noRepository(above);
-                const {code,output} = await change(cwd,["init","--quiet"]);
+                const {code,output} = await initialize(cwd);
                 if (code !== 0) throw new ServerError("git-refused","변경 기록을 시작하지 못했습니다.",{output});
                 events.publish({type:"project.changed",project});
                 events.publish({type:"git.changed",project});

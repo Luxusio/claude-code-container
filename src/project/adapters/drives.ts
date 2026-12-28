@@ -19,9 +19,10 @@ async function soon<T>(answer: Promise<T>, milliseconds = limitMs): Promise<T | 
 
 /** Looks for drives that are gone, because one in the network keeps whoever touches it waiting for minutes.
  *  Each folder is asked by itself, and only its own question, failed or late, makes it away until it answers.
- *  Two questions run at a time, first for folders on the disk of CCC and last for those that are away; while both hang, nobody else is asked
- *  and what was known about the others stays. One that was never asked counts as away until it was, because touching it could stop the server.
- *  A look joins the round that runs, and ends with it, when both hang, or at its limit. */
+ *  Two questions run at a time, first for folders on the disk of CCC and last for those that are away. While both hang, a third one may run for a
+ *  folder that was never asked and is on no drive in doubt. Nobody else is asked then, and what was known about the others stays.
+ *  One that was never asked counts as away until it was, because touching it could stop the server.
+ *  A look joins the round that runs, and ends with it, when all that run hang, or at its limit. */
 export function driveWatch(ask: (path: string) => Promise<{dev: bigint}> = path => stat(path,{bigint:true})): Drives {
     const away = new Set<string>(), asking = new Map<string,WatchedFolder>(), late = new Set<string>(), listeners = new Set<() => void>(), more = new Set<() => readonly WatchedFolder[]>();
     /** The drive on which each folder was when it answered last, or that there was no folder. The recorded number may belong to another one by now. */
@@ -34,11 +35,13 @@ export function driveWatch(ask: (path: string) => Promise<{dev: bigint}> = path 
     const isOwn = (folder: WatchedFolder) => own !== undefined && deviceOf(folder) === own;
     const open = () => [...asking.values(),...waiting];
     /** The next one to ask. What may be on a drive that is being asked or is away comes after the others, so that one drive does not take both questions. */
-    function next() {
+    function next(): WatchedFolder | undefined {
+        const isExtra = asking.size === most && late.size === most;
+        if (asking.size >= most && !isExtra) return undefined;
         const doubtful = new Set([...asking.values(),...[...all.values()].filter(({path}) => away.has(path))].map(deviceOf));
         const rank = (folder: WatchedFolder) => away.has(folder.path) ? 3 : isOwn(folder) ? 0 : deviceOf(folder) !== undefined && doubtful.has(deviceOf(folder)) ? 2 : 1;
-        const ranks = waiting.map<number>(rank);
-        return waiting.splice(ranks.indexOf(Math.min(...ranks)),1)[0];
+        const ranks = waiting.map(folder => isExtra && (!unasked.has(folder.path) || rank(folder) > 1) ? Infinity : rank(folder)), first = Math.min(...ranks);
+        return first === Infinity ? undefined : waiting.splice(ranks.indexOf(first),1)[0];
     }
     function mark(path: string, isAway: boolean) {
         // Whoever looked meanwhile took it for away.
@@ -73,7 +76,7 @@ export function driveWatch(ask: (path: string) => Promise<{dev: bigint}> = path 
         goOn();
     }
     function goOn() {
-        while (asking.size < most && waiting.length) void question(next());
+        for (let folder = next(); folder; folder = next()) void question(folder);
         const isOver = asking.size === late.size;
         // Whoever looks does not wait for those that are away. They are asked all the same.
         if (isOver || open().every(({path}) => away.has(path))) for (const done of looks.splice(0)) done();
