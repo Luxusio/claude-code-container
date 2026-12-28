@@ -29,7 +29,7 @@ import { joined, operations, short } from "./words";
 import "./icons";
 
 /** Why a folder of the project cannot be read, as short as the list needs it. The message says more once it is chosen. */
-const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음"};
+const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음","folder-away":"드라이브 응답 없음"};
 
 /** The repository further up that has this folder. */
 const insideOf = ({details}: RequestError) => (details as {inside?: string} | undefined)?.inside;

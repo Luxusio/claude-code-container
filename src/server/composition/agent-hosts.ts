@@ -100,9 +100,11 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
         catch { return false; } // the file stays as it is until the project is used again
     }
     async function hostAll() {
+        await projects.look();
         for (const project of projects.list(true)) {
             const known = hosts.get(project.id);
-            const checkout = project.checkouts.find(c => c.path === known?.root && c.state === "ready") ?? project.checkouts.find(c => c.state === "ready");
+            // Its agents stay where they are while the drive of their folder does not answer.
+            const checkout = project.checkouts.find(c => c.path === known?.root && (c.state === "ready" || c.state === "away")) ?? project.checkouts.find(c => c.state === "ready");
             if (closing || !checkout) continue;
             if (!known) {
                 // Archiving hides a project. Agents that still work in it keep their connection.

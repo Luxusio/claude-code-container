@@ -1,7 +1,7 @@
 /** What `context.call` offers, with its input and answer. Each one needs the permission named in `Permission`.
  *  IDs of projects, checkouts and sessions are UUIDs that other operations and events provide. */
 export interface Operations {
-    "projects.list": {input: Record<string, never>; output: {id: string; name: string; checkouts: {id: string; state: "ready" | "missing" | "replaced"}[]}[]};
+    "projects.list": {input: Record<string, never>; output: {id: string; name: string; checkouts: {id: string; state: "ready" | "missing" | "replaced" | "away"}[]}[]};
     /** Sessions of one project. `state` is `running`, `exited`, `lost` or `unknown`. */
     "sessions.list": {input: {project: string}; output: {id: string; title: string; state: string; runtime: string; parent?: string}[]};
     "git.summary": {

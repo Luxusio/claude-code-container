@@ -1,3 +1,4 @@
+import { ProjectError } from "../../project/domain/registry.js";
 import { bootedAt } from "../../system/adapters/booted.js";
 import type { RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
@@ -99,6 +100,11 @@ export async function restoreSessions({projects,sessions,restored,names,client,e
                 // This server ends, which can fail any step. The start has the ID of the session, so the next server finds it if it took place after all.
                 if (closing() || error instanceof TerminalError && error.code === "closing") return restored.untried(s.id);
                 report(error);
+                // Its drive may come back, and then the next server opens it.
+                if (error instanceof ProjectError && error.code === "folder-away") {
+                    restored.untried(s.id);
+                    unread.add(project);
+                }
             }
         }
     } catch (error) { unread.add(project); report(error); }

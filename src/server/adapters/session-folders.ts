@@ -1,4 +1,5 @@
 import { resolve, sep } from "node:path";
+import { drives } from "../../project/adapters/drives.js";
 import { realPath } from "../../project/adapters/folders.js";
 import type { KnownFolder } from "../../project/domain/registry.js";
 import type { Projects } from "../../project/application/projects.js";
@@ -17,6 +18,7 @@ export function foldersOf(connected: readonly {id: string; path: string}[], {che
     const start = connected.find(c => c.id === cwdRef);
     if (!start || folder === undefined) return folders;
     const path = resolve(start.path,folder);
+    if (drives.isAway(path)) return [...folders,path];
     // It may be gone already. Then only its name is left.
     try { return [...folders,realPath(path)]; } catch { return [...folders,path]; }
 }

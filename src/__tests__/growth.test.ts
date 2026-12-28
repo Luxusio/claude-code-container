@@ -7,6 +7,7 @@ import { saidFile } from "../agent/adapters/said-file.js";
 import type { SavedCoordinator } from "../agent/adapters/server.js";
 import { turnLog } from "../failure/adapters/log-file.js";
 import { remembered } from "../private-json.js";
+import { driveWatch } from "../project/adapters/drives.js";
 import { createProjects } from "../project/application/projects.js";
 import type { Registry } from "../project/domain/registry.js";
 import { sessionNames } from "../server/adapters/names.js";
@@ -24,7 +25,7 @@ const failing = (error: unknown) => { throw error; };
 it("looks only at the folder of the project that somebody asks for", () => {
     const identity = {device:"1",inode:"1",born:"1"}, observe = vi.fn((_path: string) => identity);
     const registry: Registry = {version:1,projects:Array.from({length:200},(_,i) => ({id:"p" + i,name:"p" + i,createdAt:1,archived:false,checkouts:[{id:"c" + i,path:"/p" + i,identity}]}))};
-    const projects = createProjects({read:() => registry,update:run => run(registry)},{observe} as never,{id:randomUUID,now:() => 1});
+    const projects = createProjects({read:() => registry,update:run => run(registry)},{observe} as never,{id:randomUUID,now:() => 1},driveWatch());
     for (const {id} of projects.list(true)) expect(projects.list(true).find(p => p.id === id)?.checkouts.filter(c => c.state === "ready" && c.state === "ready")).toHaveLength(1);
     expect(observe).toHaveBeenCalledTimes(200);
     // The page still gets all of them.

@@ -1,4 +1,4 @@
-import type { LeavingFolder } from "../../project/domain/index.js";
+import type { CheckoutState, LeavingFolder } from "../../project/domain/index.js";
 import type { Base, FolderIdentity, GitLink, Records } from "../domain/records.js";
 
 export interface Status {
@@ -78,6 +78,8 @@ export interface Git {
 }
 export interface Places {
     exists(path: string): boolean;
+    /** Whether its drive does not answer. Then `exists` says nothing. */
+    isAway(path: string, identity?: FolderIdentity): boolean;
     canonical(path: string): string;
     identity(path: string): FolderIdentity | undefined;
     /** Whether `path` lies below `folder`. Not true for the folder itself. */
@@ -94,7 +96,7 @@ export interface Places {
 /** A session of CCC, in the words of the page. */
 export interface SessionView { id: string; title: string; projectName: string }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
-export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
+export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: CheckoutState}[] }
 /** `path` is where the folder really is, `recorded` where the project has it, `earlier` where the project had it before. */
 export interface LocatedCheckout { recorded: string; earlier: string[]; identity: FolderIdentity }
 export interface LocatedProject extends ProjectView { checkouts: (ProjectView["checkouts"][number] & LocatedCheckout)[] }

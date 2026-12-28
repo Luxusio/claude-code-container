@@ -224,7 +224,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         /** All by folder, the one with the newest first, whether it is a project or not. Those of archived projects are left out. `except`: sessions show them.
          *  `unplaced`: how many a container keeps for a folder that nothing here names. Its path in the container does not tell where it is. */
         async folders({kept,incomplete}: Awaited<ReturnType<typeof everywhere>>, except: ReadonlySet<string>) {
-            const real = await realPaths(kept), folders: TalkFolder[] = [], hidden: string[] = [], at = new Map<string,TalkFolder>();
+            const real = await realPaths(kept), folders: TalkFolder[] = [], hidden: string[] = [], away: string[] = [], at = new Map<string,TalkFolder>();
             const isHidden = (path?: string) => path !== undefined && hidden.some(h => sameSpelling(h,path));
             function add(path: string) {
                 if (isHidden(path)) return undefined;
@@ -237,6 +237,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             }
             for (const {id:project,loose,archived:put,checkouts} of projects.list(true)) for (const {id:checkout,path,state} of checkouts) {
                 if (put && !loose) hidden.push(path);
+                else if (state === "away") away.push(path);
                 else if (state === "ready") folders.push({path,project,checkout,...(loose ? {loose} : placeOf(path)),talks:[]});
             }
             for (const [cwd,path] of real) {
@@ -247,12 +248,12 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             // A container names a folder only by a hash of its path. Git knows more folders than those of conversations on this computer.
             for (const source of new Set(folders.filter(f => !f.loose).map(f => f.origin ?? f.path))) for (const path of [source,...treesOf(source)]) add(path);
             for (const source of [...hidden]) hidden.push(...treesOf(source));
-            const inside = new Map(folders.map(f => [inContainer(f.path),f])), hiddenInside = new Set(hidden.map(inContainer));
+            const inside = new Map(folders.map(f => [inContainer(f.path),f])), placed = new Set([...hidden,...away].map(inContainer));
             let unplaced = 0;
             for (const {talk,cwd} of kept) {
                 const folder = talk.environment === "docker" ? inside.get(cwd) : at.get(cwd);
                 if (folder) { if (!except.has(talk.id)) folder.talks.push(talk); }
-                else if (talk.environment === "docker" && cwd.startsWith("/project/") && !hiddenInside.has(cwd)) unplaced++;
+                else if (talk.environment === "docker" && cwd.startsWith("/project/") && !placed.has(cwd)) unplaced++;
             }
             return {folders:folders.filter(f => f.talks.length).map(f => ({...f,talks:newest(f.talks)})).sort((a,b) => b.talks[0].at - a.talks[0].at),unplaced,incomplete};
         },

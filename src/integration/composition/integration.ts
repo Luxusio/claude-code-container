@@ -201,7 +201,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (after) remember(after);
         } catch (error) { report(error); }
     }
-    const connected = (project: string, checkout: string) => projects.list(true).find(p => p.id === project)?.checkouts.some(c => c.id === checkout && c.state === "ready") === true;
+    /** While its drive does not answer, the work in a folder is not lost, so nobody begins it again elsewhere. */
+    const connected = (project: string, checkout: string) => projects.list(true).find(p => p.id === project)?.checkouts.some(c => c.id === checkout && (c.state === "ready" || c.state === "away")) === true;
     const untrusted = (id: string) => {
         const found = projects.list(true).find(p => p.id === id);
         return found && !found.trusted ? trustText(found.name) + " 프로젝트 화면에서 허용하면 이어서 진행합니다." : undefined;

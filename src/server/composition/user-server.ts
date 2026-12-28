@@ -7,6 +7,7 @@ import { turnLog } from "../../failure/adapters/log-file.js";
 import { noted } from "../../failure/adapters/incidents.js";
 import { agentsCommit, namesFromPrompt, restoresSessions } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../plugin/composition/session-command.js";
+import { drives } from "../../project/adapters/drives.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
@@ -123,6 +124,7 @@ async function become(entry: string, folder?: string) {
         await refresh();
         events.publish({type:"project.changed"});
     }
+    const unwatch = drives.onChange(() => { if (!closing) changed().catch(report); });
     const api = sessionApi({projects,owner,sessions,events,closing:ends,features,operations,agents:project => hosted(project)?.coordinator.registry,changed});
     const outside = outsideRequests({server:{id,key,origins:page.origins,...buildOf(entry)},features,repair,report,async open(path) {
         projects.open(path);
@@ -148,6 +150,7 @@ async function become(entry: string, folder?: string) {
     },3000);
     async function shut() {
         closing = true;
+        unwatch();
         ends.stop();
         clearInterval(republish);
         withdrawServer(id);
