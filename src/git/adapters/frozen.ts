@@ -105,7 +105,8 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
         // The user can have settings for some Git directories only, and this one is at another path now.
         const all = join(place,"user");
         if (state) writeFileSync(all,userSettings(settings),{mode:0o600});
-        return {place,env:{GIT_DIR:state ?? gitDir,GIT_COMMON_DIR:real ? commonDir : place,GIT_WORK_TREE:cwd,...alsoInside(folder),...(state ? userFile(all) : {})},isReal:real,
+        return {place,// Programs that Git starts compare these, and a shell on Windows writes them with slashes.
+            env:{GIT_DIR:slashes(state ?? gitDir),GIT_COMMON_DIR:slashes(real ? commonDir : place),GIT_WORK_TREE:slashes(cwd),...alsoInside(folder),...(state ? userFile(all) : {})},isReal:real,
             // A later server leaves this folder alone while Git still runs.
             started:pid => { try { noteProcess(place,pid); } catch { /* The disk is full. Git runs in any case. */ } },
             said:words => state ? withCommands(place,words) : words,
