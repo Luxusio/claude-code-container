@@ -83,7 +83,7 @@ describe("device-lab MCP Android real-device flows with fake SDK", () => {
 
     it("emitted physical status cannot convert a mismatched recorder into permission to finalize a running guest", { timeout: TIMEOUT }, async () => {
         const f = await startSettlementRecording("/sdcard/emitted-mismatch-real-recording.mp4");
-        const mismatched = { ...f.recording, processIdentity: { ...(f.recording.processIdentity as Record<string, unknown>), startToken: "successor-start" } };
+        const mismatched = { ...f.recording, processIdentity: { ...(f.recording.processIdentity as Record<string, unknown>), startToken: "successor-start", stable: undefined } };
         f.replaceRecording(mismatched);
         const status = await client.callTool({ name: "record_video", arguments: { action: "status", deviceId: f.deviceId } });
         expect(status.isError, JSON.stringify(status.content)).not.toBe(true); expect(parseToolJson(status).recording).toEqual(mismatched);
@@ -821,7 +821,7 @@ require(${JSON.stringify(originalAdbPath)});
             expect(originalRecording.active).toBe(true);
             const mismatchedRecording = {
                 ...originalRecording,
-                processIdentity: { ...(originalRecording.processIdentity as Record<string, unknown>), startToken: "mismatched" },
+                processIdentity: { ...(originalRecording.processIdentity as Record<string, unknown>), startToken: "mismatched", stable: undefined },
             };
             writeFileSync(statePath, JSON.stringify({
                 devices: state.devices.map((device) => device.id === deviceId ? { ...device, recording: mismatchedRecording } : device),
