@@ -82,7 +82,11 @@ export interface IssueService {
     item(connection: string, key: string): Promise<string>;
     /** The services that the user has connected, without addresses and tokens. */
     connections?(): {id: string; name: string; kind: string; issues: boolean; mergeRequests: boolean}[];
+    /** Those of these items that a start of the integration works on. `session` is missing while it is being opened. Asks no service. */
+    working?(items: string[]): Promise<Map<string,IssueWork>>;
 }
+/** `auto`: nobody pressed a button. */
+export interface IssueWork { session?: {project: string; session: string}; auto?: boolean; link?: {key: string; url: string} }
 /** `item`: the same for the same issue, also through another connection. */
 export interface TrackedIssue { item: string; key: string; title: string; status: string; url: string }
 
@@ -99,6 +103,8 @@ export interface BoardService {
      *  `since`: the event was not there at that time, or the user agreed to it then, so a start before does not count for it. Unknown: it counts as new.
      *  The run that it returns is then what the lists show for the issue, unless there is one already. */
     automatic(rule: string, issue: {connection: string; key: string; url?: string}, event: {id: string; there?: boolean; since?: number}, start: () => string | undefined): Promise<void>;
+    /** Those of these items that something started from a list works on. */
+    working?(items: string[]): Promise<Map<string,IssueWork>>;
 }
 
 /** Connects agents to the servers of the plugins that are on in their project. */

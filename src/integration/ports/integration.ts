@@ -28,6 +28,8 @@ export interface StartPorts {
     prepare(id: string, plan: StartPlan, branch: string, existing: string[]): Promise<PreparedCheckout[]>;
     /** The session starts in the first folder and may use the others. `title` tells the user which issue it is about. */
     open(id: string, plan: StartPlan, checkouts: string[], prompt: string | undefined, title: string): Promise<string>;
+    /** Those of these issues (`issueId`) that work goes on for that was not started here. */
+    elsewhere(issues: string[]): Promise<{has(issue: string): boolean}>;
     capacity(plan: StartPlan): Promise<{available: true} | ({available: false} & Blocked)>;
     /** Code and details of an expected refusal and a message for the user. */
     describe(error: unknown): {code?: string; message: string; details?: unknown};

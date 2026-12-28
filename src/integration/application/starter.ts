@@ -18,6 +18,9 @@ const line = (base: string | undefined) => base && (targetBranch(base,[]) ?? bas
 const full = (limit: number) => "동시에 개발할 수 있는 이슈는 " + limit + "개입니다. 자리가 나면 시작합니다.";
 /** Only an automation wants this issue, and it waits for the user. Its run let others go first, so it is started again only when the run has a place. */
 const held = (r: IssueRecord) => r.origin === "auto" && !r.watch && (r.reason === "mapping" || r.reason === "copy" || r.reason === "trust");
+/** An automation waits for it here. */
+const ofAutomation = (r: IssueRecord) => r.state === "waiting" && r.origin === "auto" && !r.watch;
+const elsewhereText = "이 이슈는 홈에서 시작한 작업이 진행 중입니다.";
 const place = (r: PlannedRepository) => r.mode === "shared" ? "연결된 폴더" : line(r.base) ?? "";
 /** `auto` is a step of an automation. It may try a failed issue again, a watch may not. `called`: the key that was asked for, which may be an earlier one. */
 interface Ask { connection: string; issue: Issue; called?: string; asked?: "manual" | "auto" | "watch"; watch?: string; choice?: CopyChoice }
@@ -206,6 +209,9 @@ export function createStarter(ports: StartPorts) {
         const known = ({connection,issue}: Ask) => places.get(connection)!.of(issue.key,[...all.values()]);
         const sessions = await mainSessions();
         const rooms = new Map<string,ReturnType<StartPorts["capacity"]>>();
+        // That work itself may be the automation that asks, or that waits here.
+        const byItself = (asked: Ask["asked"], old?: IssueRecord) => asked === "auto" || !!old && ofAutomation(old);
+        const taken = await ports.elsewhere(asks.filter(a => a.asked !== "auto").map(a => places.get(a.connection)!.idOf(a.issue.key)));
         async function judge({connection,issue,asked,watch,choice:chosen}: Ask, old: IssueRecord | undefined): Promise<IssueRecord> {
             const id = old?.id ?? ports.id();
             if (old?.state === "starting") return old;
@@ -219,6 +225,7 @@ export function createStarter(ports: StartPorts) {
             const origin = asked === "manual" && !watched ? "manual" : queued?.origin ?? "auto";
             // An automation that lost its issue because another one was cancelled asks again and must not lose its place.
             const at = queued?.at ?? (old?.withdrawn ? old.at : now);
+            const isTaken = !byItself(asked,old) && taken.has(places.get(connection)!.idOf(issue.key));
             const base: IssueRecord = {id,connection,key:issue.key,...(issue.title ? {title:issue.title} : {}),...(issue.url && isPlugin(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin,at,state:"waiting",
                 ...(watched ? {watch:watched} : {}),...(old?.earlier ? {earlier:old.earlier} : {}),...(old?.plan ? {plan:old.plan} : {}),...(old?.checkouts ? {checkouts:old.checkouts} : {}),...(old?.copy ? {copy:old.copy} : {})};
             // The answer of the user stays until it was used.
@@ -226,6 +233,8 @@ export function createStarter(ports: StartPorts) {
                 bases?: IssueRecord["bases"], account?: IssueRecord["account"]): IssueRecord => ({...base,reason,text,
                 ...(account ? {account} : {}),...(until === undefined ? {} : {until}),...(choice ? {choice} : {}),...(bases ? {bases} : {})});
 
+            // It leaves the queue: when that work is over, the issue needs no second one by itself.
+            if (isTaken) { const {watch:_watch,...rest} = base; return {...rest,state:"dismissed",text:elsewhereText}; }
             const decision = decide(mapping,issue,connection);
             // An active watch looks at it again by itself.
             if (decision.state === "waiting") return wait("mapping",decision.explanation.at(-1)!,active(watched) ? undefined : now + later);
@@ -241,9 +250,9 @@ export function createStarter(ports: StartPorts) {
             const planned = (record: IssueRecord): IssueRecord => old?.checkouts ? record : {...record,plan};
             if (stuck && stuck.until > now) return planned(wait(stuck.reason,stuck.text,stuck.until,stuck.bases,stuck.account));
             const others = [...all.values()].filter(r => r.id !== id);
-            const taken = others.filter(r => takesPlace(r,sessions.of(r))).length;
+            const running = others.filter(r => takesPlace(r,sessions.of(r))).length;
             const ahead = others.filter(r => r.state === "waiting" && r.reason === "limit" && r.at < base.at).length;
-            if (taken + ahead >= limit) return wait("limit",full(limit));
+            if (running + ahead >= limit) return wait("limit",full(limit));
             const kind = meaning([plan.runtime,plan.profile,plan.environment]);
             if (!rooms.has(kind)) rooms.set(kind,ports.capacity(plan));
             const room = await rooms.get(kind)!;
@@ -478,6 +487,17 @@ export function createStarter(ports: StartPorts) {
             for (const record of claimed) background(launch(record));
         },
         find,known,
+        /** Those of these issues (`issueId`) that a start from here works on. */
+        async working(issues: string[]) {
+            const {connections} = ports.config(), sessions = await mainSessions(), found = new Map<string,IssueRecord>();
+            for (const r of records.read()) {
+                const at = connections.find(c => c.id === r.connection), item = at && [r.key,...r.earlier ?? []].map(k => issueId(at,k)).find(i => issues.includes(i));
+                if (item && sessions.works(r)) found.set(item,r);
+            }
+            return found;
+        },
+        /** Whether a start from here works on this issue, or an automation waits here for it. */
+        async holds(connection: string, key: string) { const r = await find(connection,key); return !!r && (ofAutomation(r) || (await mainSessions()).works(r)); },
         /** Not settled issues with this key at the service of one connection, or at any. */
         open(key: string, connection?: string) {
             const has = connection === undefined ? () => true : recordsAt(connection).has, wanted = key.trim().toLowerCase();
