@@ -339,6 +339,65 @@ export const parts = {
         await dialog.getByRole("heading",{name:"다른 화면에서 삭제했습니다"}).waitFor();
         await dialog.getByRole("button",{name:"내 변경 버리기"}).waitFor();
     },
+    async "the focus goes along when an app shows its run instead of its inputs, also when it starts or ends"(t) {
+        await begin(t);
+        const run = {id:"run",createdAt:1,status:"running",sessions:[{project:"p",session:"s"}],subject:{key:"가".repeat(120)}};
+        const inside = () => t.page.evaluate(() => { const e = document.activeElement; return e.closest(".applet-now") ? "run" : e.closest(".applet-form") ? "form" : e.tagName; });
+        await t.on("appletRun",{failure:{}});
+        await t.page.locator(".applet-inputs textarea").fill("글");
+        await t.page.getByRole("button",{name:"실행",exact:true}).click();
+        await t.settle();
+        assert.equal(await inside(),"form");
+        await t.on("appletRun",{answer:{run:"run"}});
+        await t.on("automationRuns",{answer:{runs:[run]}});
+        await t.on("automationRun",{answer:{...run,event:{},steps:[]}});
+        await t.page.getByRole("button",{name:"실행",exact:true}).click();
+        await t.page.getByRole("button",{name:"중지"}).waitFor();
+        assert.equal(await inside(),"run");
+        // A long word ends inside of the tile.
+        assert.ok(await t.page.locator(".applet-going").evaluate(e => e.scrollWidth <= e.clientWidth));
+        await t.page.getByRole("button",{name:"중지"}).focus();
+        await t.on("automationRuns",{answer:{runs:[{...run,status:"done",endedAt:2}]}});
+        await t.tell("automation.run",{});
+        await t.page.getByRole("button",{name:"다시"}).waitFor();
+        assert.equal(await inside(),"run");
+    },
+    async "an input of an app keeps its row when its kind changes, and the focus stays when one goes"(t) {
+        await begin(t,{applets:[{...applet,inputs:["하나","둘","셋"].map(name => ({name,kind:"text"}))}]});
+        await t.page.getByRole("button",{name:"요약 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"앱 설정"}).click();
+        const rows = t.page.locator(".applet-edit"), away = t.page.getByRole("button",{name:"하나 빼기"});
+        await rows.first().locator(".ui-select").click();
+        await t.page.getByRole("option",{name:"고르기"}).or(t.page.getByRole("menuitemradio",{name:"고르기"})).click();
+        const top = e => e.getBoundingClientRect().top;
+        assert.ok(Math.abs(await away.evaluate(top) - await rows.first().locator(".ui-select").evaluate(top)) < 8);
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        await t.page.getByText("하나: 고를 수 있는 값을 하나 이상 적으세요.").waitFor();
+        await away.click();
+        assert.equal(await t.page.evaluate(() => document.activeElement.ariaLabel),"둘 빼기");
+    },
+    async "an app that was not made keeps its sentence until another one is there"(t) {
+        const making = {project:"p",session:"s",text:"영수증을 정리해 줘"};
+        await t.on("appletSetupState",{answer:{state:"completed",answer:"앱이 될 수 없습니다."}});
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{making}}]})})]});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.on("pluginSkills",{answer:{skills:[]}});
+        await t.page.getByRole("button",{name:"다시 만들기"}).click();
+        await t.page.locator("dialog textarea").waitFor();
+        await t.page.locator("dialog").getByRole("button",{name:"취소"}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        await t.settle();
+        assert.deepEqual(await t.calls("dashboardSave"),[]);
+    },
+    async "the design of an app shows its inputs before it is added"(t) {
+        const making = {project:"p",session:"s",text:"보고서"}, {rule:_rule,id:_id,revision:_revision,enabled:_enabled,...draft} = applet;
+        await t.on("appletSetupState",{answer:{state:"completed",draft:{...draft,inputs:["대상","길이","메모"].map(name => ({name,kind:"long"}))}}});
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{making}}]})})]});
+        const inputs = t.page.locator(".applet-making .applet-inputs");
+        await inputs.waitFor();
+        assert.ok(await inputs.evaluate(e => e.clientHeight >= e.scrollHeight && e.clientHeight > 100));
+        assert.ok(await t.page.getByRole("button",{name:"홈에 추가"}).evaluate(e => { const r = e.getBoundingClientRect(), tile = e.closest(".tile").getBoundingClientRect(); return r.bottom <= tile.bottom; }));
+    },
     async "the wish to arrange the page waits until the page is there"(t) {
         await begin(t,{held:true});
         await t.edit();
