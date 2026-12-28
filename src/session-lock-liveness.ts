@@ -189,6 +189,8 @@ function runProcessStartBatch(unique: number[]): Map<number, ProcessStartObserva
     if (result.error || result.status !== 0 || result.stderr?.trim()) return observations;
     return parseProcessStartObservations(result.stdout ?? "", unique);
 }
+/** How long `processStartToken` may take: on Windows it asks a second program if the first one does not answer. */
+export const startAnswerMs = () => process.platform === "win32" ? 2 * processAnswerMs("win32") : 1000;
 export function processStartToken(pid: number): string | null {
     // Worded the same for everybody who asks, whatever their language and time zone.
     const observed = observeProcessStart(pid, true);

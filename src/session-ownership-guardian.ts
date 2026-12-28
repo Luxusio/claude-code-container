@@ -1,7 +1,9 @@
 import "@ccc/device-lab/program-search.js";
 import { writeSync } from "fs";
 import { processStartToken, sessionLockLiveness } from "./session-lock-liveness.js";
-import { createSessionOwnershipGuardian } from "./session/application/session-ownership.js";
+import { createSessionOwnershipGuardian, isRecordedGuardian } from "./session/application/session-ownership.js";
+// Loaded now: an update can replace the files of this version long before the clean-up.
+import { cleanupCapturedNativeSessionOwnership } from "./session/composition/session-ownership.js";
 import { assertNativeSessionOwnership, rollbackCapturedNativeSessionOwnership, validateNativeSessionOwnership } from "./session/composition/session-ownership-native.js";
 import { decodeNativeSessionRuntimeInvocation } from "./session/adapters/session-ownership.js";
 import { createNativeSessionClaimObservationStore } from "./session/adapters/session-claim-observation.js";
@@ -66,9 +68,7 @@ const guardian = createSessionOwnershipGuardian({
         const snapshot = createNativeSessionClaimObservationStore().read(receipt, {
             ...binding, prefix: sessionClaimPrefix(getProjectId(binding.projectPath), binding.profile),
         });
-        if (!snapshot || snapshot.observation.guardian.pid !== process.pid
-            || (snapshot.observation.guardian.startToken !== null
-                && snapshot.observation.guardian.startToken !== processStartToken(process.pid))
+        if (!snapshot || !isRecordedGuardian(snapshot.observation.guardian, process.pid, processStartToken)
             || JSON.stringify(snapshot.runtimeInvocation) !== JSON.stringify(runtimeInvocation)) {
             throw new Error("Session guardian registration could not be verified.");
         }
@@ -89,7 +89,6 @@ const guardian = createSessionOwnershipGuardian({
     },
     rollback: rollbackCapturedNativeSessionOwnership,
     async cleanup(binding, receipt, containerId, runtimeInvocation) {
-        const { cleanupCapturedNativeSessionOwnership } = await import("./session/composition/session-ownership.js");
         await cleanupCapturedNativeSessionOwnership(binding, receipt, containerId, runtimeInvocation);
     },
     send(message) {
