@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, extname, join } from "node:path";
+import { delimiter, extname, join, normalize } from "node:path";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
@@ -41,7 +41,7 @@ async function askManager({command,ask}: typeof managers[number], wanted: string
     if (!program) return {where:"",files:[]};
     const where = [command,...ask(wanted)].join(" ");
     try {
-        const named = (await output(program,ask(wanted),folder,10_000)).trim().split(/\r?\n/)[0];
+        const said = (await output(program,ask(wanted),folder,10_000)).trim().split(/\r?\n/)[0], named = said && normalize(said);
         // On Windows it names the file without its ending.
         return {where,files:named ? extname(named) || !windows ? [named] : namesOf(named,env,true).filter(f => existsSync(f)) : []};
     } catch (error) { return {where,files:[],why:(error as Error).message}; }

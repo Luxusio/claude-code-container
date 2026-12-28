@@ -1,4 +1,4 @@
-import type { Search, Source } from "../../src/tool/domain/index.js";
+import type { Search } from "../../src/tool/domain/index.js";
 import type { PanelModule } from "../app/contract";
 import { failure } from "../app/failure";
 import { installs } from "../app/installs";
@@ -7,7 +7,6 @@ import { toolName } from "../sessions/parts/state";
 import { button, field, form, h, iconButton, input, row } from "../ui";
 import { toolIcon } from "../ui/atoms/icon";
 
-export const sources: Record<Source,string> = {chosen:"직접 고른 파일",path:"PATH",manager:"버전 관리 도구",official:"기본 설치 위치"};
 /** What is wrong with a tool that CCC cannot start. */
 export function problemOf({looked}: Pick<Search,"looked">) {
     const broken = looked.find(l => l.problem === "broken"), own = looked.find(l => l.source === "chosen");
@@ -33,10 +32,10 @@ export const mount: PanelModule["mount"] = (root,app) => {
         const {tool,found,looked} = search, name = toolName(tool), chosen = found?.source === "chosen" || looked.some(l => l.source === "chosen"), broken = looked.some(l => l.problem === "broken");
         return row({lead:toolIcon(tool),title:name + (found?.version ? " " + found.version : ""),data:{tool},tip:found?.path,stacked:true,
             ...(found ? {} : broken ? {tone:"bad" as const,state:"실행되지 않음"} : {}),
-            detail:found ? sources[found.source] + " · " + found.path : problemOf(search),
+            detail:found ? (found.source === "chosen" ? "직접 고른 파일 · " : "") + found.path : problemOf(search),
             actions:[chosen && button("자동으로 찾기",() => change(tool,null).catch(app.failed),{kind:"quiet"}),
                 !found && !chosen && Object.hasOwn(installs,tool) && button("설치",() => app.open("install",{tool})),
-                iconButton("folder",name + " 파일 고르기",() => pick(search))]});
+                iconButton("edit",name + " 파일 고르기",() => pick(search))]});
     }
     return reading.panel({});
 };
