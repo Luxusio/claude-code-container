@@ -1,3 +1,4 @@
+import { bootLimitMs } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
 import { waitForStartReadiness } from "@ccc/device-lab/providers/application/start-readiness.mjs";
 import { jsonResult } from "@ccc/device-lab/providers/responses.mjs";
 import { constants as osConstants } from "node:os";
@@ -104,9 +105,7 @@ function observations(result, diagnostics = false) {
 }
 
 export function startBootTimeoutMs(args, backend = args?.backend) {
-    return Number.isFinite(args?.bootTimeoutMs)
-        ? Math.min(600000, Math.max(1000, args.bootTimeoutMs))
-        : backend === "macos-vm" ? 300000 : 60000;
+    return bootLimitMs(backend, args?.bootTimeoutMs);
 }
 
 export async function finishStartReadiness(result, args, startedAt, invoke, {

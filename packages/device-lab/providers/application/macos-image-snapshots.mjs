@@ -49,7 +49,7 @@ export function createMacosImageSnapshots(ports, lifecycle) {
      * @returns {Promise<import("../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmLifecycleOutcome | undefined>} */
     async function clone(args, admittedDeviceId) {
         const name = "device_base_image_clone";
-        const { backend = "macos-vm", name: deviceName, sourceDeviceId, sourceImage, provider = "auto", memoryMb = 4096, cpus = 4, sshHost, sshPort = 22, sshUser, sshKeyPath, sshPassword, force = false } = args;
+        const { backend = "macos-vm", name: deviceName, sourceDeviceId, sourceImage, provider = "auto", memoryMb, cpus, sshHost, sshPort = 22, sshUser, sshKeyPath, sshPassword, force = false } = args;
         if (backend !== "macos-vm") {
             return undefined;
         }
@@ -90,8 +90,8 @@ export function createMacosImageSnapshots(ports, lifecycle) {
             name: deviceName,
             provider: sourceProvider,
             image: sourceImage || sourceDevice?.image || sourceRef,
-            memoryMb: sourceDevice?.memoryMb || memoryMb,
-            cpus: sourceDevice?.cpus || cpus,
+            memoryMb: memoryMb ?? sourceDevice?.memoryMb,
+            cpus: cpus ?? sourceDevice?.cpus,
             ssh,
             extra: {
                 clonedFrom: sourceDeviceId ? {
@@ -158,7 +158,7 @@ export function createMacosImageSnapshots(ports, lifecycle) {
             }
         }
         const target = tart.plan.providerInstance;
-        const clone = lifecycle.clone(tart.plan, sourceRef, target);
+        const clone = lifecycle.clone(tart.plan, sourceRef, target, { memoryMb, cpus });
         const r = clone.result;
         if (!r.ok) {
             if (sourceClaim && sourceDevice) {

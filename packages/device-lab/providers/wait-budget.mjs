@@ -1,3 +1,4 @@
+import { OPERATION_MAXIMUM_MS } from "./domain/operation-limits.mjs";
 /** @param {unknown} value @param {number} fallback @param {number} maximum */
 function boundedNumber(value, fallback, maximum) {
     return typeof value === "number" && Number.isFinite(value)
@@ -7,7 +8,7 @@ function boundedNumber(value, fallback, maximum) {
 
 /** @param {unknown} timeoutMs @param {unknown} intervalMs */
 export function createWaitBudget(timeoutMs, intervalMs) {
-    const timeout = boundedNumber(timeoutMs, 10000, 600000);
+    const timeout = boundedNumber(timeoutMs, 10000, OPERATION_MAXIMUM_MS);
     const interval = boundedNumber(intervalMs, 500, 60000);
     const deadline = performance.now() + timeout;
     const remaining = () => Math.max(0, deadline - performance.now());

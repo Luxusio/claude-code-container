@@ -1892,7 +1892,7 @@ describe("device-lab host broker physical attach and CLI", () => {
             tool: "device_snapshot_list",
             backend: "windows-vm",
             deviceId: "hyperv-dev",
-        }), expect.objectContaining({ rpcTimeoutMs: 150000 }));
+        }), expect.objectContaining({ rpcTimeoutMs: 60000 }));
         expect(log).toHaveBeenLastCalledWith(expect.stringContaining(`* before-install (${snapshotId})`));
 
         expect(await devicesCliAsync(["snapshot", "create", "hyperv-dev", "before-install"], cwd, undefined, { invokeOwnerRpc })).toBe(0);
@@ -1901,7 +1901,7 @@ describe("device-lab host broker physical attach and CLI", () => {
             backend: "windows-vm",
             deviceId: "hyperv-dev",
             snapshotName: "before-install",
-        }), expect.objectContaining({ rpcTimeoutMs: 150000 }));
+        }), expect.objectContaining({ rpcTimeoutMs: 120000 }));
         expect(log).toHaveBeenLastCalledWith(expect.stringContaining(`id: ${snapshotId}`));
 
         expect(await devicesCliAsync(["snapshot", "restore", "hyperv-dev", snapshotId.toUpperCase(), "--confirm-destructive", "--force"], cwd, undefined, { invokeOwnerRpc })).toBe(0);
@@ -1910,14 +1910,14 @@ describe("device-lab host broker physical attach and CLI", () => {
             snapshotId,
             confirmDestructive: true,
             force: true,
-        }), expect.any(Object));
+        }), expect.objectContaining({ rpcTimeoutMs: 285000 }));
 
         expect(await devicesCliAsync(["snapshot", "delete", "hyperv-dev", "before-install", "--confirm-destructive"], cwd, undefined, { invokeOwnerRpc })).toBe(0);
         expect(invokeOwnerRpc).toHaveBeenLastCalledWith("broker.device.tool.invoke", expect.objectContaining({
             tool: "device_snapshot_delete",
             snapshotName: "before-install",
             confirmDestructive: true,
-        }), expect.any(Object));
+        }), expect.objectContaining({ rpcTimeoutMs: 165000 }));
         for (const [, params] of invokeOwnerRpc.mock.calls) expect(params).not.toHaveProperty("incarnationId");
     });
 

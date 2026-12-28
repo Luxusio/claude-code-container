@@ -1,3 +1,4 @@
+import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { createQemuGuestTransferApplication } from "../application/qemu-guest-transfer.mjs";
 import { createQemuGuestAccessApplication } from "../application/qemu-guest-access.mjs";
 import { createQemuOwnedDataApplication } from "../application/qemu-owned-data.mjs";
@@ -519,12 +520,12 @@ function defaultSshGuestTransportRunner(transport, contextArg = {}, options = {}
         if (mkdirResult?.ok !== true) return { ok: false, action: "push", step: "mkdir", result: publicGuestExecResult(mkdirResult, lab, ssh, [paths.ssh, paths.scp]) };
         const what = transport.file ? ["--", join(transport.stagedPath, transport.file), `${destination}:${transport.guestPath}`]
             : ["-r", "--", `${transport.stagedPath}/.`, `${destination}:${transport.guestPath}/`];
-        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), ...what], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), ...what], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.guestTransferTimeoutMs });
         return { ok: copyResult?.ok === true, action: "push", kind: "ssh-guest-transport", result: publicGuestExecResult(copyResult, lab, ssh, [paths.ssh, paths.scp]) };
     }
     if (transport.action === "pull") {
         const what = transport.file ? ["--", `${destination}:${transport.guestPath}`] : ["-r", "--", `${destination}:${transport.guestPath}/.`];
-        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), ...what, `${transport.destinationPath}/`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), ...what, `${transport.destinationPath}/`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.guestTransferTimeoutMs });
         return { ok: copyResult?.ok === true, action: "pull", kind: "ssh-guest-transport", result: publicGuestExecResult(copyResult, lab, ssh, [paths.ssh, paths.scp]) };
     }
     return { ok: false, error: "unsupported-guest-ssh-transport-action", action: transport.action };
@@ -897,12 +898,16 @@ export function exportArtifacts(args = {}, options = {}) {
     return qemuOwnedDataApplication(options).exportArtifacts(args);
 }
 
+function guestTransferLimitMs(args, options) {
+    return operationLimitMs(args.helperTimeoutMs ?? args.timeoutMs ?? options.sshTimeoutMs, TRANSFER_USUAL_MS);
+}
+
 export function guestPush(args = {}, options = {}) {
-    return qemuGuestTransferApplication(options).push(args);
+    return qemuGuestTransferApplication({ ...options, guestTransferTimeoutMs: guestTransferLimitMs(args, options) }).push(args);
 }
 
 export function guestPull(args = {}, options = {}) {
-    return qemuGuestTransferApplication(options).pull(args);
+    return qemuGuestTransferApplication({ ...options, guestTransferTimeoutMs: guestTransferLimitMs(args, options) }).pull(args);
 }
 
 export function guestExec(args = {}, options = {}) {

@@ -1,3 +1,4 @@
+import { bootLimitMs } from "../../domain/operation-limits.mjs";
 import { androidLifecycleRefused, androidLifecycleConflict } from "../../domain/lifecycle/android-emulator-lifecycle.mjs";
 import { endedRecording } from "../../domain/lifecycle/machine-state.mjs";
 
@@ -360,11 +361,11 @@ export function createAndroidEmulatorLifecycle(ports) {
      * @param {{child: Child, runtime: import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorRuntime} | null} launched
      * @returns {Promise<import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorLifecycleOutcome>} */
     async function finishStart(discovery, device, starting, args, launched) {
-        const { deviceId, waitForBoot = true, bootTimeoutMs = 60000 } = args;
+        const { deviceId, waitForBoot = true, bootTimeoutMs } = args;
         const rollback = async () => launched ? rollbackStartedAndroidEmulator(discovery, device, launched.runtime) : undefined;
         if (!waitForBoot) return { kind: "started", device: starting, boot: { ready: false, skipped: true } };
 
-        const boot = await ports.waitForAndroidBoot(discovery, starting, bootTimeoutMs, launched?.child ?? null);
+        const boot = await ports.waitForAndroidBoot(discovery, starting, bootLimitMs("android-emulator", bootTimeoutMs), launched?.child ?? null);
         if (boot.reason === "emulator-process-exited") {
             const rolledBack = await rollback();
             const reverted = ports.transitionAndroidDevice(deviceId, starting, device);

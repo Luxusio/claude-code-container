@@ -29,6 +29,7 @@ function fixture(initial: Record<string, unknown> | null = device()) {
         timestamp: () => timestamp,
         prepareCreate: input => ({ kind: "ready", effect: { operation: "create", target: input.instance }, provider: input.provider, canCompensate: true, bootEligible: true }),
         prepareExisting: input => ({ kind: "ready", effect: { operation: input.parsed.command, target: input.instance }, provider: input.provider, canCompensate: false, bootEligible: true }),
+        prepareResize: (_effect, target, size) => ({ operation: `resize ${JSON.stringify(size)}`, target }),
         prepareDelete: (_effect, target) => { trace.push("prepare-delete"); return { operation: "compensate-delete", target }; },
         execute: effect => { trace.push(`execute:${effect.operation}`); return native(); },
         executeMetadata: purpose => { trace.push(`metadata:${purpose}`); return { ...native(), mode: "noop", provider: "host-broker-state" }; },
@@ -688,5 +689,32 @@ describe("broker macOS canonical stop and finite create effects", () => {
         f.ports.cleanupAuxiliary = async () => ({ committed: false, device: original, result: { ok: false, changed: false, appium: {}, recording: { reason: "identity-unconfirmed" }, minimizeWatchdog: {} } });
         expect(await createBrokerMacosVmLifecycle(f.ports).stop(f.input("device_stop"))).toMatchObject({ kind: "auxiliary-failed", device: original });
         expect(f.trace).toEqual([]); expect(f.current()).toBe(original);
+    });
+});
+
+describe("the size of a created macOS machine", () => {
+    const image = { provider: "tart", image: "base-image" };
+
+    it("is applied to the clone and recorded", async () => {
+        const f = fixture(null);
+        const result = await createBrokerMacosVmLifecycle(f.ports).create(f.input("device_create", { create: { ...image, cpus: 8, memoryMb: 8192 } }));
+        expect(result).toMatchObject({ kind: "completed", device: { cpus: 8, memoryMb: 8192 } });
+        expect(f.trace).toEqual(["execute:create", 'execute:resize {"memoryMb":8192,"cpus":8}', "claim"]);
+    });
+
+    it("takes the clone back when it cannot be applied", async () => {
+        const f = fixture(null), execute = f.ports.execute;
+        f.ports.execute = (effect, options) => effect.operation.startsWith("resize") ? native(false) : execute(effect, options);
+        const result = await createBrokerMacosVmLifecycle(f.ports).create(f.input("device_create", { create: { ...image, cpus: 8 } }));
+        expect(result).toMatchObject({ kind: "provider-failed", error: "macos-vm-size-failed" });
+        expect(f.trace).toEqual(["execute:create", "prepare-delete", "execute:compensate-delete"]);
+    });
+
+    it("is refused where no machine is made", async () => {
+        for (const create of [{ provider: "vz", image: "base-image", cpus: 8 }, { provider: "tart", memoryMb: 8192 }]) {
+            const f = fixture(null);
+            expect(await createBrokerMacosVmLifecycle(f.ports).create(f.input("device_create", { create }))).toMatchObject({ kind: "refused", error: "macos-vm-size-needs-tart-image" });
+            expect(f.trace).toEqual([]);
+        }
     });
 });

@@ -209,18 +209,16 @@ describe("authenticated macOS broker lifecycle", () => {
         const gate = new Promise<void>(resolve => { release = resolve; });
         const firstEntered = new Promise<void>(resolve => { entered = resolve; });
         const secondReceived = new Promise<void>(resolve => { received = resolve; });
-        const runner = vi.fn(successfulRunner());
-        const deviceToolRunner: NonNullable<DeviceBrokerOptions["deviceToolRunner"]> = async () => {
+        const native = successfulRunner();
+        const runner = vi.fn(async (...call: Parameters<typeof native>) => {
             entered();
             await gate;
-            return { status: 200, payload: { ok: true, result: { stdout: "held owner operation completed" } } };
-        };
-        const base = await start(runner, { deviceToolRunner, hyperVMonotonicNow: () => clock });
-        let first: Promise<Response> | undefined, queued: ReturnType<typeof invoke> | undefined;
+            return native(...call);
+        });
+        const base = await start(runner as unknown as typeof native, { hyperVMonotonicNow: () => clock });
+        let first: ReturnType<typeof invoke> | undefined, queued: ReturnType<typeof invoke> | undefined;
         try {
-            first = fetch(ownerRpcEndpoint(base, owner), { method: "POST", headers: ownerRpcHeaders(owner), body: JSON.stringify({
-                method: "broker.device.tool.invoke", params: { backend: "macos-vm", deviceId: original.id, tool: "device_exec", command: "owned fixture operation" },
-            }) });
+            first = invoke(base, "device_create", { name: "Held clone", provider: "tart", image: "base-image", requestTimeoutMs: 600000 });
             await firstEntered;
             // Observe the real second HTTP body, then let authentication and queue admission settle.
             server!.once("request", request => request.once("end", received));
@@ -230,14 +228,14 @@ describe("authenticated macOS broker lifecycle", () => {
             await secondReceived;
             await new Promise<void>(resolve => setImmediate(resolve));
             expect(settled).toBe(false);
-            expect(runner).not.toHaveBeenCalled();
+            expect(runner).toHaveBeenCalledTimes(1);
             clock = 10001;
             release();
             expect((await first).status).toBe(200);
             const result = await queued;
             expect(result).toMatchObject({ status: 504, body: { ok: false, error: "macos-tart-create-budget-exhausted" } });
-            expect(runner).not.toHaveBeenCalled();
-            expect(devices()).toEqual([original]);
+            expect(runner).toHaveBeenCalledTimes(1);
+            expect(devices()).toEqual([original, expect.objectContaining({ name: "Held clone" })]);
         } finally {
             release();
             await first?.catch(() => undefined);

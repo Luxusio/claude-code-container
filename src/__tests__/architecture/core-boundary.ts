@@ -15,6 +15,7 @@ const flowPeerLayers = new Map<string, CoreLayer>([
     ["application/device-flow.mjs", "application"],
     ["domain/device-flow.mjs", "domain"],
     ["ports/device-flow.mjs", "ports"],
+    ["domain/operation-limits.mjs", "domain"],
 ]);
 const runtimeNames = new Set([
     "process", "Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval",
@@ -110,7 +111,10 @@ export function coreBoundaryViolations(source: string, file: string, boundary: C
             : boundary.providerRoot && specifier.text.startsWith(".")
                 ? relative(resolve(boundary.providerRoot), resolve(dirname(file), specifier.text)).split(sep).join("/")
                 : undefined;
-        const peerLayer = boundary.providerRoot && peerSuffix ? flowPeerLayers.get(peerSuffix) : undefined;
+        // The broker and its providers share the rules in the providers' domain layer, which this graph checks too.
+        const peerLayer = !boundary.providerRoot || !peerSuffix ? undefined
+            : boundary.language === "ts" && peerSuffix.startsWith("domain/") && peerSuffix.endsWith(".mjs") ? "domain"
+            : flowPeerLayers.get(peerSuffix);
         if (peerLayer) {
             if (!(layer === "application" || peerLayer === "domain" || layer === "ports" && peerLayer === "ports" && typeOnly)) {
                 errors.push(`forbidden ${layer} dependency: ${specifier.text}`);

@@ -1,3 +1,4 @@
+import { OPERATION_MAXIMUM_MS } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
 import { TOOLS as OPERATIONS, DEVICE_FLOW_TOOL_NAMES as FLOW_OPERATIONS, SINGLE_BACKEND_TOOL_DEFAULTS as DEFAULTS } from "./operation-tools.mjs";
 import { createInputSchema, CREATE_TOOL_BACKENDS, createToolName } from "./creation-input.mjs";
 export { CREATE_TOOL_BACKENDS, createToolName } from "./creation-input.mjs";
@@ -123,7 +124,7 @@ export const TOOLS = selected.map((operation) => {
         tool.description += " Optional region crops without resizing; input coordinates remain relative to the full screenshot. Returns crop origin and full dimensions. Region supports PNG only.";
     }
     if (tool.name === "drag") {
-        schema.properties.timeoutMs = { type: "number", minimum: 1, maximum: 300000 };
+        schema.properties.timeoutMs = { type: "number", minimum: 1, maximum: OPERATION_MAXIMUM_MS };
         for (const key of ["x1", "y1", "x2", "y2"]) schema.properties[key] = { type: "integer", minimum: 0 };
         schema.properties.durationMs = { type: "integer", minimum: 1, maximum: 10000 };
         tool.description = "Drag from x1,y1 to x2,y2 in full screenshot pixels. Desktop uses the left button; mobile uses touch. durationMs defaults to 700. Supports mobile, X11, Sandbox, macOS and Hyper-V desktops.";

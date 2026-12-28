@@ -1,5 +1,7 @@
-const HELPER_TIMEOUT_PROPERTY = { type: "number", minimum: 1, maximum: 300000 };
-const BOUNDED_WAIT_TIMEOUT_PROPERTY = { type: "number", minimum: 1, maximum: 600000 };
+import { OPERATION_MAXIMUM_MS } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
+
+const HELPER_TIMEOUT_PROPERTY = { type: "number", minimum: 1, maximum: OPERATION_MAXIMUM_MS };
+const BOUNDED_WAIT_TIMEOUT_PROPERTY = { type: "number", minimum: 1, maximum: OPERATION_MAXIMUM_MS };
 const HYPER_V_BOOT_TIMEOUT_PROPERTY = { type: "number", minimum: 1, maximum: 1200000, description: "Maximum guest boot and transport wait in milliseconds. Hyper-V linux-vm GUI installation has a separate bounded first-start budget." };
 const BOUNDED_WAIT_INTERVAL_PROPERTY = { type: "number", minimum: 1, maximum: 60000 };
 const DEVICE_ID_PROPERTY = {

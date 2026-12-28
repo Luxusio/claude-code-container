@@ -1,3 +1,4 @@
+import { operationLimitMs, operationUsualMs } from "../../../providers/domain/operation-limits.mjs";
 import { desktopField, desktopInputFailure, DESKTOP_CONSOLE_TOOLS, hyperVConsoleKeyTokens, hyperVConsoleText, hyperVConsolePixel, validateWindowHandle, type DesktopRequest, type DesktopTarget, type DesktopOutcome, type DesktopFailureCategory, type DesktopPreparedEffect, type DesktopDirectAction, type DesktopGuestIntent } from '../domain/hyper-v-desktop-transfer.js';
 import type { HyperVDesktopTransferPorts } from '../ports/hyper-v-desktop-transfer.js';
 export function createHyperVDesktopTransferApplication<Console, Stage, Bytes extends {
@@ -285,7 +286,7 @@ export function createHyperVDesktopTransferApplication<Console, Stage, Bytes ext
                     }
                 };
             }
-            const timeoutMs = Math.min(300000, Math.max(1000, typeof parsed.params.helperTimeoutMs === "number" ? parsed.params.helperTimeoutMs : 30000));
+            const timeoutMs = Math.max(1000, operationLimitMs(parsed.params.helperTimeoutMs, operationUsualMs(parsed.tool)));
             const common = {
                 deviceRoot, privateRoot, sshPrivateKeyPath, knownHostsPath, guestUsername, networkAddress, timeoutMs
             };
@@ -491,7 +492,7 @@ export function createHyperVDesktopTransferApplication<Console, Stage, Bytes ext
                         }
                     };
                 }
-                const timeoutMs = Math.min(300000, Math.max(1000, typeof parsed.params.helperTimeoutMs === "number" ? parsed.params.helperTimeoutMs : 30000));
+                const timeoutMs = Math.max(1000, operationLimitMs(parsed.params.helperTimeoutMs, operationUsualMs(parsed.tool)));
                 const observation = await ports.direct(powershell, timeoutMs, {
                         selector: {
                             kind: "id", id: vmId

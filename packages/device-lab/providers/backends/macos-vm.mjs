@@ -1,3 +1,5 @@
+import { macosTartSizeArguments } from "../domain/macos-vm-size.mjs";
+import { BOOT_MAXIMUM_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { macosImageProviderRefusal } from "../domain/macos-image-snapshots.mjs";
@@ -72,6 +74,7 @@ const PROVIDERS = [
 
 const MACOS_PROVIDER_TIMEOUTS = {
     clone: 600000,
+    resize: 60000,
     delete: 60000,
     stop: 60000,
     ip: 10000,
@@ -102,6 +105,7 @@ const macosVmNativeLifecycle = createMacosVmLifecycleApplication({
         return result.error ? {error:{kind:'native',evidence:result.error}} : {plan:macosNativePlan(result.plan)};
     },
     cloneInstance: (plan,source,target) => macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,['clone',source,target],'clone')),
+    resizeInstance: (plan,instance,size) => macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,macosTartSizeArguments(instance,size),'resize')),
     deleteInstance: macosDeleteInstance,
     stopInstance: macosStopInstance,
     instanceState: plan => macosInstanceState(plan, plan.providerInstance),
@@ -990,7 +994,7 @@ function macosSshAuthenticationFailed(diagnostic) {
  * @returns {Promise<{ok:boolean,skipped:boolean,helper:Record<string,unknown>,error?:string,execution?:{status:number|null,signal?:string|null,timedOut?:boolean}}>} */
 export async function prepareMacosGuestHelper(device, allowanceMs, waitForReady = true, options = {}) {
     const startedAt = performance.now();
-    const duration = Number.isFinite(allowanceMs) && allowanceMs > 0 ? Math.min(600000, allowanceMs) : 0;
+    const duration = Number.isFinite(allowanceMs) && allowanceMs > 0 ? Math.min(BOOT_MAXIMUM_MS, allowanceMs) : 0;
     const inheritedDeadline = options.deadlineNs === undefined ? null
         : typeof options.deadlineNs === "string" && /^[0-9]{1,24}$/.test(options.deadlineNs) ? BigInt(options.deadlineNs) : 0n;
     const budget = { remainingMs: () => Math.max(0, Math.min(

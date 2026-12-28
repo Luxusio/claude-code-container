@@ -1,3 +1,4 @@
+import { operationLimitMs, OPERATION_MAXIMUM_MS, OPERATION_USUAL_MS } from "../../../providers/domain/operation-limits.mjs";
 export type BrokerAppiumExecution = {ok: boolean; pid?: number; processIdentity?: unknown; receipt: unknown};
 /** Semantic effect facts; native protocol evidence remains opaque to policy. */
 export type AppiumEffectObservation = {ok: boolean; receipt: unknown};
@@ -78,8 +79,6 @@ const DEVICE_BROKER_APPIUM_REQUEST_ALLOWLIST = new Map<string, ReadonlySet<Devic
     ["/appium/device/app_state", new Set(["POST"])],
 ]);
 export const DEVICE_BROKER_RPC_BODY_LIMIT = 64 * 1024;
-const DEVICE_BROKER_APPIUM_FETCH_MAX_TIMEOUT_MS = 300000;
-const DEVICE_BROKER_APPIUM_REQUEST_TIMEOUT_MS = 30000;
 function field(device: unknown, name: string): string | null {
     if (!device || typeof device !== "object") return null;
     const value = (device as Record<string, unknown>)[name];
@@ -274,7 +273,7 @@ export function validateAppiumRequestParams(params: unknown): AppiumRequestParam
     if (!parsed.ok) return parsed;
     const input = params as Record<string, unknown>;
     if (input.requestTimeoutMs !== undefined && (typeof input.requestTimeoutMs !== "number"
-        || !Number.isFinite(input.requestTimeoutMs) || input.requestTimeoutMs <= 0 || input.requestTimeoutMs > 600000)) {
+        || !Number.isFinite(input.requestTimeoutMs) || input.requestTimeoutMs <= 0 || input.requestTimeoutMs > OPERATION_MAXIMUM_MS)) {
         return { ok: false, reason: "invalid", error: "invalid-appium-request-timeout" };
     }
     const method = typeof input.method === "string" ? input.method.toUpperCase() : "GET";
@@ -518,10 +517,7 @@ export function appiumParamError(parsed: AppiumParamError): BrokerAppiumRefusal 
 }
 
 export function appiumWebDriverRequestTimeoutMs(commandTimeoutMs: number) {
-    return Math.min(
-        DEVICE_BROKER_APPIUM_FETCH_MAX_TIMEOUT_MS,
-        Math.max(DEVICE_BROKER_APPIUM_REQUEST_TIMEOUT_MS, Number.isFinite(commandTimeoutMs) ? commandTimeoutMs : 0),
-    );
+    return Math.max(OPERATION_USUAL_MS, operationLimitMs(commandTimeoutMs));
 }
 
 

@@ -1,3 +1,4 @@
+import { operationLimitMs, OPERATION_USUAL_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { createDeviceObservation } from "../application/device-observation.mjs";
@@ -35,14 +36,6 @@ const WINDOWS_SANDBOX_DIAGNOSTIC_FILE_LIMIT_BYTES = 4096;
 const WINDOWS_SANDBOX_MINIMIZE_RESULT_LIMIT_BYTES = 64;
 const WINDOWS_SANDBOX_UPLOAD_LIMIT_BYTES = 16 * 1024 * 1024;
 const WINDOWS_SANDBOX_OUTPUT_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
-export const WINDOWS_SANDBOX_HELPER_TIMEOUT_MS = 30000;
-export const WINDOWS_SANDBOX_HELPER_MAX_TIMEOUT_MS = 300000;
-
-export function windowsSandboxHelperTimeoutMs(value, fallback = WINDOWS_SANDBOX_HELPER_TIMEOUT_MS) {
-    const requested = Number(value);
-    if (!Number.isFinite(requested) || requested <= 0) return fallback;
-    return Math.min(WINDOWS_SANDBOX_HELPER_MAX_TIMEOUT_MS, Math.max(1, Math.trunc(requested)));
-}
 
 export function windowsDiscovery() { return deviceObservation.discovery(); }
 
@@ -957,8 +950,8 @@ async function waitForWindowsSandboxMinimizeConfirmation(resultPath, timeoutMs =
     return { ok: false, result: "", timedOut: true, error: `Windows Sandbox window was not minimized within ${timeoutMs}ms` };
 }
 
-async function windowsHelperRequest(device, type, payload = {}, requestedTimeoutMs = WINDOWS_SANDBOX_HELPER_TIMEOUT_MS) {
-    const timeoutMs = windowsSandboxHelperTimeoutMs(requestedTimeoutMs);
+async function windowsHelperRequest(device, type, payload = {}, requestedTimeoutMs = OPERATION_USUAL_MS) {
+    const timeoutMs = operationLimitMs(requestedTimeoutMs);
     const deadline = Date.now() + timeoutMs;
     const helper = ensureHelperWorkspace(device, false);
     let bootstrapFallback = null;
@@ -1344,7 +1337,7 @@ const windowsAccessPorts = {
     backend: () => windowsBackend(),
     exec: async (device, command, timeoutMs) => {
         // The helper ends the command itself and answers before the host stops waiting.
-        const commandTimeoutSec = Math.max(1, Math.floor(windowsSandboxHelperTimeoutMs(timeoutMs) / 1000) - 3);
+        const commandTimeoutSec = Math.max(1, Math.floor(operationLimitMs(timeoutMs) / 1000) - 3);
         const result = await windowsHelperRequest(device, 'exec', {command, commandTimeoutSec}, timeoutMs);
         if (result.error !== undefined) return {ok:false,outcome:{kind:'text',text:result.error}};
         const response = result.response;

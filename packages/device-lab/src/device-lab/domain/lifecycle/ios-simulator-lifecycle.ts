@@ -1,3 +1,4 @@
+import { bootLimitMs } from "../../../../providers/domain/operation-limits.mjs";
 /** Raw mutable broker carriers remain independent of direct-provider DTOs. */
 export interface BrokerIosLifecycleRequest {
     ok: true; backend: string; stateKey: string; command: string; deviceId: string;
@@ -81,7 +82,7 @@ export function brokerIosRecord(ownerId: string, parsed: BrokerIosLifecycleReque
 
 export type BrokerIosPublicationChange = { kind: "start"; ready?: boolean } | { kind: "stop" | "delete" };
 export function brokerIosBootTimeoutMs(parsed: BrokerIosLifecycleRequest): number {
-    return Number.isFinite(parsed.bootTimeoutMs) ? Math.min(600000, Math.max(1000, Number(parsed.bootTimeoutMs))) : 60000;
+    return bootLimitMs(parsed.backend, parsed.bootTimeoutMs);
 }
 export function brokerIosCreateCommand(ownerId: string, parsed: BrokerIosLifecycleRequest, create: Record<string, unknown>) {
     const name = String(create.name || parsed.deviceId);

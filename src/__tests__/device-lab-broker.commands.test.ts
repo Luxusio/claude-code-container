@@ -12588,7 +12588,7 @@ describe('emitted default-runner Windows Sandbox HTTP responsiveness', () => {
 });
 
 describe('emitted default-runner Android HTTP responsiveness', () => {
-    it('yields during native create and keeps the host allocation lock through provisioning and claim', async () => {
+    it('answers others during native create, and keeps the port it chose until the emulator is recorded', async () => {
         const fixture = await createAndroidHttpFixture('create');
         try {
             const params = {backend: 'android-emulator', command: 'device_create', deviceId: 'responsive-pixel', name: 'Responsive Pixel', port: 5586,
@@ -12597,14 +12597,14 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             await fixture.waitForGate(first);
             const conflicting = fixture.rpc(1, 'broker.command.invoke', {...params, deviceId: 'conflicting-pixel'});
             await fixture.assertResponsive(first);
-            expect(conflicting.settled()).toBe(false);
+            expect(await conflicting.result).toMatchObject({status: 409, body: {ok: false, error: 'android-emulator-port-conflict'}});
+            expect(first.settled()).toBe(false);
             expect(fixture.records()).toEqual([]);
             expect(fixture.records(1)).toEqual([]);
             expect(fixture.nativeCalls().filter(call => call.tool === 'avdmanager' && call.args[0] === 'create')).toHaveLength(1);
             fixture.release();
             const firstReply = await first.result;
             expect(firstReply, JSON.stringify({reply: firstReply, nativeCalls: fixture.nativeCalls()})).toMatchObject({status: 200, body: {ok: true, result: {device: {id: 'responsive-pixel', port: 5586, status: 'stopped'}}}});
-            expect(await conflicting.result).toMatchObject({status: 409, body: {ok: false, error: 'android-emulator-port-conflict'}});
             expect(fixture.records()).toEqual([expect.objectContaining({id: 'responsive-pixel', port: 5586, status: 'stopped'})]);
             expect(fixture.records(1)).toEqual([]);
             expect(fixture.nativeCalls().filter(call => call.tool === 'avdmanager' && call.args[0] === 'create')).toHaveLength(1);

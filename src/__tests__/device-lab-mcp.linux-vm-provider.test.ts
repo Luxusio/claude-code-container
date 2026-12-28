@@ -2454,8 +2454,8 @@ describe("device-lab Linux VM container-QEMU provider", () => {
                 sshCommandRunner: execute, sshTimeoutMs: 4321, now };
             const guestPath = action === "push" ? "/workspace/app" : "/artifacts/run";
             const response = action === "push"
-                ? guestPush({ labId: lab.id, sourcePath: workspace, guestPath }, options)
-                : guestPull({ labId: lab.id, guestPath, destinationPath: "native-transfer" }, options);
+                ? guestPush({ labId: lab.id, sourcePath: workspace, guestPath, helperTimeoutMs: 450000 }, options)
+                : guestPull({ labId: lab.id, guestPath, destinationPath: "native-transfer", helperTimeoutMs: 450000 }, options);
             const parsed = JSON.parse(JSON.stringify(response));
             const projected = { ok, status, stdout: "native <provider-internal>; secondary <provider-internal>",
                 stderr: "credential <provider-internal>; working <provider-internal>" };
@@ -2474,7 +2474,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             const copyCall = [receiver,
                 ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-P", "2222", "-i", keyPath, "-r", "--",
                     ...(action === "push" ? [`${lab.paths.workspaceDir}/.`, "ccc@127.0.0.1:/workspace/app/"]
-                        : ["ccc@127.0.0.1:/artifacts/run/.", `${destination}/`])], runOptions];
+                        : ["ccc@127.0.0.1:/artifacts/run/.", `${destination}/`])], { ...runOptions, timeoutMs: 450000 }];
             expect(execute.mock.calls).toEqual(action === "pull" ? [copyCall] : step === "mkdir" ? [mkdirCall] : [mkdirCall, copyCall]);
             expect(readFileSync(keyPath, "utf8")).toBe("fixture-key");
             if (ok) {

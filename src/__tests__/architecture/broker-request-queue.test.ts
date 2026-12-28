@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createBrokerRequestQueue } from "@ccc/device-lab/device-lab/application/broker-request-queue.js";
 import { brokerRequestLanes, type BrokerRequestLanes } from "@ccc/device-lab/device-lab/domain/broker-request-lanes.js";
-import { deviceStopLimitMs } from "@ccc/device-lab/device-lab/domain/operation-limits.js";
+import { deviceStopLimitMs } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
 
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 function fixture() {

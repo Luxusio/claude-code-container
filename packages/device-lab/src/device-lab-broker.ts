@@ -53,7 +53,7 @@ import type { BrokerWindowsSandboxLifecyclePorts } from "./device-lab/ports/life
 import { ownProcessStartToken } from "./device-lab/adapters/own-process.js";
 import { createBrokerRequestQueue } from "./device-lab/application/broker-request-queue.js";
 import { brokerRequestLanes } from "./device-lab/domain/broker-request-lanes.js";
-import { deviceStopLimitMs } from "./device-lab/domain/operation-limits.js";
+import { bootLimitMs, BOOT_MAXIMUM_MS, deviceStopLimitMs, operationLimitMs, operationProcessLimitMs, OPERATION_USUAL_MS } from "../providers/domain/operation-limits.mjs";
 import { IOS_SIMULATOR_INVENTORY_LIMIT_BYTES, iosSimulatorOwnerRefusal, resolveOwnedIosSimulator } from "./device-lab/domain/ios-simulator-target.js";
 import { createBrokerIosSimulatorLifecycle, createBrokerIosRecord, rollbackBrokerIosCreate } from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
 import { createBrokerMacosVmLifecycle, createBrokerMacosRecord, rollbackBrokerMacosCreate } from "./device-lab/application/lifecycle/macos-vm-lifecycle.js";
@@ -93,6 +93,7 @@ import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePh
 import { deviceLabProjectEnumerationErrorCode, enumerateDeviceProjectIds } from "./device-lab-project-state.js";
 import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceLabBinaryFile, readDeviceLabBinaryFileWithinRoot, readDeviceLabStateFile, readDeviceLabTextFile, withDeviceLabReadableFile, writeDeviceLabBinaryFile } from "./device-lab-state-file.js";
 import { isBrokerServeCommand } from "../providers/domain/broker-command.mjs";
+import { macosTartSizeArguments } from "../providers/domain/macos-vm-size.mjs";
 import { isAndroidWifiSerial } from "../providers/domain/android-wireless.mjs";
 import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts } from "../providers/domain/process-identity.mjs";
 import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, deviceRuntimeStartTokenAgrees, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
@@ -202,12 +203,8 @@ export const DEVICE_BROKER_PHYSICAL_LEASE_DIRECTORY_ENTRY_LIMIT = 1024;
 export const DEVICE_BROKER_AUTH_DIRECTORY_ENTRY_LIMIT = 1024;
 export const DEVICE_BROKER_COMMAND_TIMEOUT_MS = 5000;
 export const DEVICE_BROKER_ANDROID_INVENTORY_TIMEOUT_MS = 15000;
-const DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_MS = 30000;
-const DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_BUFFER_MS = 15000;
-export const DEVICE_BROKER_MAX_HELPER_TIMEOUT_MS = 300000;
-export const DEVICE_BROKER_MAX_OPERATION_TIMEOUT_MS = 600000;
 export const DEVICE_BROKER_HYPER_V_HOST_LOCK_WAIT_MS = 10 * 60 * 1000;
-export const DEVICE_BROKER_HYPER_V_MAX_BOOT_TIMEOUT_MS = 20 * 60 * 1000;
+export const DEVICE_BROKER_HYPER_V_MAX_BOOT_TIMEOUT_MS = BOOT_MAXIMUM_MS;
 const DEVICE_BROKER_HYPER_V_WINDOWS_NO_PROGRESS_TIMEOUT_MS = 5 * 60 * 1000;
 export const DEVICE_BROKER_HYPER_V_GUEST_SIGNAL_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -267,16 +264,11 @@ function hyperVLifecycleOperationTimeoutMs(parsed: CommandParamSuccess): number 
     if ((parsed.command !== "device_start" && parsed.command !== "device_reboot") || parsed.waitForBoot === false) {
         return DEVICE_BROKER_HYPER_V_LIFECYCLE_TIMEOUT_MS;
     }
-    const bootTimeoutMs = Number.isFinite(parsed.bootTimeoutMs)
-        ? Math.min(DEVICE_BROKER_HYPER_V_MAX_BOOT_TIMEOUT_MS, Math.max(1000, Number(parsed.bootTimeoutMs)))
-        : 5 * 60 * 1000;
-    return DEVICE_BROKER_HYPER_V_LIFECYCLE_TIMEOUT_MS + bootTimeoutMs
+    return DEVICE_BROKER_HYPER_V_LIFECYCLE_TIMEOUT_MS + bootLimitMs(parsed.backend, parsed.bootTimeoutMs)
         + (parsed.backend === "linux-vm" ? DEVICE_BROKER_HYPER_V_LINUX_GUI_TIMEOUT_MS : 0);
 }
 const DEVICE_BROKER_BOUNDED_WAIT_TOOLS = new Set(["mobile_wait_for_text", "mobile_wait_for_app"]);
 
-
-const DEVICE_BROKER_APPIUM_FETCH_MAX_TIMEOUT_MS = 300000;
 
 export const DEVICE_BROKER_APPIUM_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024;
 
@@ -5763,7 +5755,7 @@ async function readBoundedAppiumResponse(response: Response) {
 
 async function fetchAppiumJson(url: string, options: { method?: string; body?: unknown; timeoutMs?: number } = {}) {
     const controller = new AbortController();
-    const timeoutMs = Math.min(DEVICE_BROKER_APPIUM_FETCH_MAX_TIMEOUT_MS, Math.max(1, options.timeoutMs || DEVICE_BROKER_COMMAND_TIMEOUT_MS));
+    const timeoutMs = operationLimitMs(options.timeoutMs, DEVICE_BROKER_COMMAND_TIMEOUT_MS);
     const deadlineAt = performance.now() + timeoutMs;
     let timer: ReturnType<typeof setTimeout>;
     const abortAtDeadline = () => {
@@ -8319,28 +8311,10 @@ function deviceLabBackendToolArgs(parsed: DeviceToolParamSuccess): Record<string
     return Object.fromEntries(Object.entries(parsed.params).filter(([key]) => allowed.has(key)));
 }
 
-function boundedDeviceToolTimeoutMs(value: unknown, maximum: number, fallback: number): number {
-    const requested = Number(value);
-    if (!Number.isFinite(requested) || requested <= 0) return fallback;
-    return Math.min(maximum, Math.max(1, Math.trunc(requested)));
-}
-
 export function deviceBrokerBackendToolTimeoutMs(tool: string, params: Record<string, unknown> = {}, commandTimeoutMs = DEVICE_BROKER_COMMAND_TIMEOUT_MS, backend: string | null = ""): number {
-    const requestedHelperTimeoutMs = Number(params.helperTimeoutMs);
-    const helperDeadlineMs = Number.isFinite(requestedHelperTimeoutMs) && requestedHelperTimeoutMs > 0
-        ? boundedDeviceToolTimeoutMs(requestedHelperTimeoutMs, DEVICE_BROKER_MAX_HELPER_TIMEOUT_MS, DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_MS) + DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_BUFFER_MS
-        : DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_MS;
-    const requestedOperationTimeoutMs = Number(params.timeoutMs);
-    const operationDeadlineMs = DEVICE_BROKER_BOUNDED_WAIT_TOOLS.has(tool) && Number.isFinite(requestedOperationTimeoutMs) && requestedOperationTimeoutMs > 0
-        ? boundedDeviceToolTimeoutMs(requestedOperationTimeoutMs, DEVICE_BROKER_MAX_OPERATION_TIMEOUT_MS, DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_MS) + DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_BUFFER_MS
-        : DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_MS;
-    const boundedCommandTimeoutMs = boundedDeviceToolTimeoutMs(commandTimeoutMs, DEVICE_BROKER_MAX_OPERATION_TIMEOUT_MS, DEVICE_BROKER_COMMAND_TIMEOUT_MS);
-    return Math.max(
-        boundedCommandTimeoutMs,
-        DEVICE_BROKER_DEVICE_TOOL_TIMEOUT_MS,
-        helperDeadlineMs,
-        operationDeadlineMs,
-    ) + iosSessionPreparationMs(tool, backend);
+    const requestedMs = DEVICE_BROKER_BOUNDED_WAIT_TOOLS.has(tool) ? params.timeoutMs : params.helperTimeoutMs;
+    return Math.max(operationLimitMs(commandTimeoutMs, DEVICE_BROKER_COMMAND_TIMEOUT_MS), OPERATION_USUAL_MS, operationProcessLimitMs(tool, requestedMs))
+        + iosSessionPreparationMs(tool, backend);
 }
 
 async function defaultBrokerDeviceToolRunner(ownerId: string, parsed: DeviceToolParamSuccess, match: DeviceToolMatch, normalized: NormalizedBrokerOptions): Promise<BrokerRpcResult> {
@@ -10265,9 +10239,9 @@ function brokerMacosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerM
             let receipt: ProviderCommandResult;
             try {receipt = await runBudgetedProviderCommand(normalized, effect.command, options);}
             catch (error) {
-                // A successful clone's compensation may exhaust admission time.
+                // Sizing a clone, or its compensation, may exhaust admission time.
                 // Preserve the original claim failure and this refused cleanup.
-                if (!normalized.macosCreateRemainingMs || effect.command.args?.[0] !== "delete" || !(error instanceof CleanupOperationDeadlineError)) throw error;
+                if (!normalized.macosCreateRemainingMs || !["set", "delete"].includes(effect.command.args?.[0] ?? "") || !(error instanceof CleanupOperationDeadlineError)) throw error;
                 receipt = {mode: effect.command.mode, provider: effect.command.provider, status: null, error: "macos-tart-create-budget-exhausted", timedOut: true};
             }
             if (normalized.cleanupObservation) normalized.cleanupObservation.execution = receipt;
@@ -10284,6 +10258,7 @@ function brokerMacosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerM
                     : { mode: "exec", provider, executable, args: [parsed.command === "device_stop" ? "stop" : "delete", instance] };
             return { kind: "ready", effect: new NativeProviderLifecycleEffect(command), provider, canCompensate: Boolean(executable), bootEligible: command.mode === "detached" && Boolean(executable) };
         },
+        prepareResize: (effect, target, size) => new NativeProviderLifecycleEffect({ mode: "exec", provider: effect.command.provider, executable: effect.command.executable, args: macosTartSizeArguments(target, size) }),
         prepareDelete: (effect, target) => new NativeProviderLifecycleEffect({ mode: "exec", provider: effect.command.provider, executable: effect.command.executable, args: ["delete", target] }),
         observeIp: async (effect, instance, resolver, options) => {
             const receipt = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "tart", executable: effect.command.executable, args: resolver === "arp" ? ["ip", "--resolver=arp", instance] : ["ip", instance] }, options);
@@ -11068,7 +11043,7 @@ async function lifecycleCommandInvoke(ownerId: string, params: unknown, normaliz
     const macosStart = parsed.backend === "macos-vm" && parsed.command === "device_start" && !parsed.dryRun;
     if (macosStart && !normalized.macosStartRemainingMs) {
         const now = normalized.hyperVMonotonicNow;
-        const allowance = Number.isFinite(parsed.bootTimeoutMs) ? Math.min(600000, Math.max(1000, Number(parsed.bootTimeoutMs))) : 300000;
+        const allowance = bootLimitMs(parsed.backend, parsed.bootTimeoutMs);
         const deadline = Math.min(now() + allowance, normalized.cleanupDeadlineAt ?? Infinity);
         normalized = {...normalized, cleanupDeadlineAt: deadline, macosStartRemainingMs: () => Math.max(0, deadline - now())};
     }

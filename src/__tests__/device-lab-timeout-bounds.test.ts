@@ -1,17 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { bootLimitMs, BOOT_MAXIMUM_MS, operationLimitMs, OPERATION_MAXIMUM_MS, TRANSFER_USUAL_MS } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
+import { startBootTimeoutMs } from "../../device-lab-mcp/src/start-readiness.mjs";
 import {
-    WINDOWS_SANDBOX_HELPER_MAX_TIMEOUT_MS,
-    WINDOWS_SANDBOX_HELPER_TIMEOUT_MS,
-    windowsSandboxHelperTimeoutMs,
-} from "@ccc/device-lab/providers/backends/windows-sandbox.mjs";
-import {
-    MAX_DEVICE_HELPER_TIMEOUT_MS,
-    MAX_DEVICE_OPERATION_TIMEOUT_MS,
     HYPER_V_CREATE_RPC_TIMEOUT_MS,
     HYPER_V_HOST_LOCK_WAIT_MS,
     HYPER_V_LIFECYCLE_RPC_BUFFER_MS,
     HYPER_V_CLEANUP_RESERVE_MS,
-    HYPER_V_MAX_BOOT_TIMEOUT_MS,
     HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS,
     HYPER_V_LINUX_GUI_TIMEOUT_MS,
     brokerDeviceToolExecutionTimeout,
@@ -19,8 +13,6 @@ import {
 } from "../../device-lab-mcp/src/server.mjs";
 import { TOOLS, toolOperation } from "../../device-lab-mcp/src/tools.mjs";
 import {
-    DEVICE_BROKER_MAX_HELPER_TIMEOUT_MS,
-    DEVICE_BROKER_MAX_OPERATION_TIMEOUT_MS,
     DEVICE_BROKER_HYPER_V_CREATE_POST_ACQUIRE_BUDGET_MS,
     DEVICE_BROKER_HYPER_V_CLEANUP_RESERVE_MS,
     DEVICE_BROKER_HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS,
@@ -30,7 +22,6 @@ import {
     DEVICE_BROKER_HYPER_V_HOST_LOCK_WAIT_MS,
     DEVICE_BROKER_HYPER_V_IMAGE_ACQUIRE_TIMEOUT_MS,
     DEVICE_BROKER_HYPER_V_IMAGE_LOCK_WAIT_MS,
-    DEVICE_BROKER_HYPER_V_MAX_BOOT_TIMEOUT_MS,
     deviceBrokerBackendToolTimeoutMs,
 } from "@ccc/device-lab/device-lab-broker.js";
 import { IOS_APPIUM_SESSION_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
@@ -88,29 +79,29 @@ describe("device-lab public timeout bounds", () => {
         for (const tool of helperTools) {
             expect(toolProperty(tool, "timeoutMs"), tool).toEqual(expect.objectContaining({
                 minimum: 1,
-                maximum: MAX_DEVICE_HELPER_TIMEOUT_MS,
+                maximum: OPERATION_MAXIMUM_MS,
                 type: "number",
             }));
         }
 
         expect(toolProperty("start", "bootTimeoutMs")).toEqual(expect.objectContaining({
             minimum: 1,
-            maximum: HYPER_V_MAX_BOOT_TIMEOUT_MS,
+            maximum: BOOT_MAXIMUM_MS,
         }));
         expect(toolProperty("reboot", "bootTimeoutMs")).toEqual(expect.objectContaining({
             minimum: 1,
-            maximum: HYPER_V_MAX_BOOT_TIMEOUT_MS,
+            maximum: BOOT_MAXIMUM_MS,
         }));
         expect(toolProperty("exec", "timeoutMs")).toEqual(expect.objectContaining({
             type: "number",
             minimum: 1,
-            maximum: MAX_DEVICE_OPERATION_TIMEOUT_MS,
+            maximum: OPERATION_MAXIMUM_MS,
         }));
         expect(TOOLS.every(tool => !("helperTimeoutMs" in tool.inputSchema.properties))).toBe(true);
         for (const tool of ["wait_for_text", "wait_for_app"]) {
             expect(toolProperty(tool, "timeoutMs"), tool).toEqual(expect.objectContaining({
                 minimum: 1,
-                maximum: MAX_DEVICE_OPERATION_TIMEOUT_MS,
+                maximum: OPERATION_MAXIMUM_MS,
             }));
             expect(toolProperty(tool, "intervalMs"), tool).toEqual(expect.objectContaining({
                 minimum: 1,
@@ -121,13 +112,13 @@ describe("device-lab public timeout bounds", () => {
 
     it("caps MCP broker HTTP deadlines even when schema validation is bypassed", () => {
         expect(brokerDeviceToolExecutionTimeout("device_exec", { helperTimeoutMs: Number.MAX_SAFE_INTEGER })).toEqual({
-            rpcTimeoutMs: MAX_DEVICE_HELPER_TIMEOUT_MS + 30000,
+            rpcTimeoutMs: OPERATION_MAXIMUM_MS + 30000,
         });
         expect(brokerDeviceToolExecutionTimeout("mobile_wait_for_text", { backend: "android-emulator", timeoutMs: Number.MAX_SAFE_INTEGER })).toEqual({
-            rpcTimeoutMs: MAX_DEVICE_OPERATION_TIMEOUT_MS + 30000,
+            rpcTimeoutMs: OPERATION_MAXIMUM_MS + 30000,
         });
         expect(brokerDeviceToolExecutionTimeout("device_exec", { rpcTimeoutMs: Number.MAX_SAFE_INTEGER })).toEqual({
-            rpcTimeoutMs: MAX_DEVICE_OPERATION_TIMEOUT_MS + 30000,
+            rpcTimeoutMs: OPERATION_MAXIMUM_MS + 30000,
         });
         expect(brokerDeviceToolExecutionTimeout("device_record_video_status", { helperTimeoutMs: 5000 })).toEqual({
             rpcTimeoutMs: 35000,
@@ -196,7 +187,7 @@ describe("device-lab public timeout bounds", () => {
                 expect(snapshotRequestTimeout(action, { ...route, rpcTimeoutMs: 0 }))
                     .toEqual({ rpcTimeoutMs: 30000 });
                 expect(snapshotRequestTimeout(action, { ...route, rpcTimeoutMs: Number.MAX_SAFE_INTEGER }))
-                    .toEqual({ rpcTimeoutMs: MAX_DEVICE_OPERATION_TIMEOUT_MS + 30000 });
+                    .toEqual({ rpcTimeoutMs: OPERATION_MAXIMUM_MS + 30000 });
             }
         });
     });
@@ -261,23 +252,23 @@ describe("device-lab public timeout bounds", () => {
         expect(brokerLifecycleExecutionTimeout({ backend: "windows-vm", command: "device_start" })).toEqual({
             rpcTimeoutMs: HYPER_V_HOST_LOCK_WAIT_MS + HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS + (5 * 60 * 1000) + HYPER_V_CLEANUP_RESERVE_MS + HYPER_V_LIFECYCLE_RPC_BUFFER_MS,
         });
-        expect(brokerLifecycleExecutionTimeout({ backend: "linux-vm", command: "device_reboot", bootTimeoutMs: HYPER_V_MAX_BOOT_TIMEOUT_MS })).toEqual({
-            rpcTimeoutMs: HYPER_V_HOST_LOCK_WAIT_MS + HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS + HYPER_V_MAX_BOOT_TIMEOUT_MS + HYPER_V_LINUX_GUI_TIMEOUT_MS + HYPER_V_CLEANUP_RESERVE_MS + HYPER_V_LIFECYCLE_RPC_BUFFER_MS,
+        expect(brokerLifecycleExecutionTimeout({ backend: "linux-vm", command: "device_reboot", bootTimeoutMs: BOOT_MAXIMUM_MS })).toEqual({
+            rpcTimeoutMs: HYPER_V_HOST_LOCK_WAIT_MS + HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS + BOOT_MAXIMUM_MS + HYPER_V_LINUX_GUI_TIMEOUT_MS + HYPER_V_CLEANUP_RESERVE_MS + HYPER_V_LIFECYCLE_RPC_BUFFER_MS,
         });
         expect(brokerLifecycleExecutionTimeout({
             backend: "linux-vm",
             command: "device_reboot",
-            bootTimeoutMs: HYPER_V_MAX_BOOT_TIMEOUT_MS,
+            bootTimeoutMs: BOOT_MAXIMUM_MS,
             rpcTimeoutMs: 30000,
         })).toEqual({
-            rpcTimeoutMs: HYPER_V_HOST_LOCK_WAIT_MS + HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS + HYPER_V_MAX_BOOT_TIMEOUT_MS + HYPER_V_LINUX_GUI_TIMEOUT_MS + HYPER_V_CLEANUP_RESERVE_MS + HYPER_V_LIFECYCLE_RPC_BUFFER_MS,
+            rpcTimeoutMs: HYPER_V_HOST_LOCK_WAIT_MS + HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS + BOOT_MAXIMUM_MS + HYPER_V_LINUX_GUI_TIMEOUT_MS + HYPER_V_CLEANUP_RESERVE_MS + HYPER_V_LIFECYCLE_RPC_BUFFER_MS,
         });
         expect(brokerLifecycleExecutionTimeout({
             backend: "windows-vm",
             command: "device_start",
             bootTimeoutMs: Number.MAX_SAFE_INTEGER,
         })).toEqual({
-            rpcTimeoutMs: HYPER_V_HOST_LOCK_WAIT_MS + HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS + HYPER_V_MAX_BOOT_TIMEOUT_MS + HYPER_V_CLEANUP_RESERVE_MS + HYPER_V_LIFECYCLE_RPC_BUFFER_MS,
+            rpcTimeoutMs: HYPER_V_HOST_LOCK_WAIT_MS + HYPER_V_PROVIDER_LIFECYCLE_TIMEOUT_MS + BOOT_MAXIMUM_MS + HYPER_V_CLEANUP_RESERVE_MS + HYPER_V_LIFECYCLE_RPC_BUFFER_MS,
         });
         expect(brokerLifecycleExecutionTimeout({
             backend: "linux-vm",
@@ -304,13 +295,10 @@ describe("device-lab public timeout bounds", () => {
     });
 
     it("caps host broker child deadlines independently of the MCP server", () => {
-        expect(DEVICE_BROKER_MAX_HELPER_TIMEOUT_MS).toBe(MAX_DEVICE_HELPER_TIMEOUT_MS);
-        expect(DEVICE_BROKER_MAX_OPERATION_TIMEOUT_MS).toBe(MAX_DEVICE_OPERATION_TIMEOUT_MS);
-        expect(DEVICE_BROKER_HYPER_V_MAX_BOOT_TIMEOUT_MS).toBe(HYPER_V_MAX_BOOT_TIMEOUT_MS);
-        expect(deviceBrokerBackendToolTimeoutMs("device_exec", { helperTimeoutMs: Number.MAX_SAFE_INTEGER })).toBe(DEVICE_BROKER_MAX_HELPER_TIMEOUT_MS + 15000);
-        expect(deviceBrokerBackendToolTimeoutMs("mobile_wait_for_app", { timeoutMs: Number.MAX_SAFE_INTEGER })).toBe(DEVICE_BROKER_MAX_OPERATION_TIMEOUT_MS + 15000);
-        expect(deviceBrokerBackendToolTimeoutMs("device_exec", { timeoutMs: Number.MAX_SAFE_INTEGER })).toBe(30000);
-        expect(deviceBrokerBackendToolTimeoutMs("device_exec", { helperTimeoutMs: -1 })).toBe(30000);
+        expect(deviceBrokerBackendToolTimeoutMs("device_exec", { helperTimeoutMs: Number.MAX_SAFE_INTEGER })).toBe(OPERATION_MAXIMUM_MS + 15000);
+        expect(deviceBrokerBackendToolTimeoutMs("mobile_wait_for_app", { timeoutMs: Number.MAX_SAFE_INTEGER })).toBe(OPERATION_MAXIMUM_MS + 15000);
+        expect(deviceBrokerBackendToolTimeoutMs("device_exec", { timeoutMs: Number.MAX_SAFE_INTEGER })).toBe(45000);
+        expect(deviceBrokerBackendToolTimeoutMs("device_exec", { helperTimeoutMs: -1 })).toBe(45000);
     });
 
     it("composes the Hyper-V create deadline from every bounded phase", () => {
@@ -340,17 +328,38 @@ describe("device-lab public timeout bounds", () => {
 
         it("costs the other devices, and what opens no session, nothing", () => {
             for (const backend of ["android-emulator", "android-device", "windows-vm", "linux-vm"]) {
-                expect(deviceBrokerBackendToolTimeoutMs("mobile_tap", {}, undefined, backend)).toBe(30000);
+                expect(deviceBrokerBackendToolTimeoutMs("mobile_tap", {}, undefined, backend)).toBe(45000);
                 expect(brokerDeviceToolExecutionTimeout("mobile_tap", { backend })).toEqual({ rpcTimeoutMs: 60000 });
             }
-            expect(deviceBrokerBackendToolTimeoutMs("device_exec", {}, undefined, "ios-simulator")).toBe(30000);
+            expect(deviceBrokerBackendToolTimeoutMs("device_exec", {}, undefined, "ios-simulator")).toBe(45000);
         });
     });
 
-    it("caps direct Windows helper polling independently of routing", () => {
-        expect(WINDOWS_SANDBOX_HELPER_MAX_TIMEOUT_MS).toBe(MAX_DEVICE_HELPER_TIMEOUT_MS);
-        expect(windowsSandboxHelperTimeoutMs(Number.MAX_SAFE_INTEGER)).toBe(WINDOWS_SANDBOX_HELPER_MAX_TIMEOUT_MS);
-        expect(windowsSandboxHelperTimeoutMs(0)).toBe(WINDOWS_SANDBOX_HELPER_TIMEOUT_MS);
-        expect(windowsSandboxHelperTimeoutMs(0.5)).toBe(1);
+    describe("one operation, from the tool to the provider", () => {
+        const tools = ["device_exec", "device_screenshot", "device_upload", "device_download", "device_install_app", "mobile_install_app", "device_record_video_status", "device_record_video_stop"];
+
+        it.each(tools)("%s ends in the provider first, then in the child, then at the caller", tool => {
+            for (const helperTimeoutMs of [undefined, 5000, 300000, 600000]) {
+                const params = helperTimeoutMs === undefined ? {} : { helperTimeoutMs };
+                const child = deviceBrokerBackendToolTimeoutMs(tool, params);
+                expect(child).toBeGreaterThan(helperTimeoutMs ?? 0);
+                expect(brokerDeviceToolExecutionTimeout(tool, params).rpcTimeoutMs).toBeGreaterThan(child);
+            }
+        });
+
+        it.each(["device_upload", "device_download", "device_install_app", "mobile_install_app"])("%s has five minutes without asking", tool => {
+            expect(deviceBrokerBackendToolTimeoutMs(tool)).toBeGreaterThan(TRANSFER_USUAL_MS);
+        });
+
+        it("bounds what is asked for, and takes what is no time for nothing asked", () => {
+            expect([Number.MAX_SAFE_INTEGER, 0.5, 0, -1, "no", undefined].map(value => operationLimitMs(value))).toEqual([OPERATION_MAXIMUM_MS, 1, 30000, 30000, 30000, 30000]);
+        });
+
+        it("waits for a boot as long as the tool says it may", () => {
+            for (const backend of ["macos-vm", "windows-sandbox", "android-emulator", "ios-simulator", "linux-vm"]) {
+                expect(startBootTimeoutMs({ bootTimeoutMs: BOOT_MAXIMUM_MS }, backend)).toBe(BOOT_MAXIMUM_MS);
+                expect(bootLimitMs(backend, Number.MAX_SAFE_INTEGER)).toBe(BOOT_MAXIMUM_MS);
+            }
+        });
     });
 });
