@@ -202,6 +202,11 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
     return {
         place,
         isCopy,
+        /** The branch that CCC made for the shared copy in this folder, and the remote branch that it stands for. */
+        standIn(path: string) {
+            const copy = copyAt(path);
+            return copy?.shared && copy.upstream ? {branch:copy.branch,upstream:copy.upstream} : undefined;
+        },
         /** The same place, or the next one that nobody uses. */
         vacant(common: string, branch: string, taken: string[]) {
             const first = place(common,branch);

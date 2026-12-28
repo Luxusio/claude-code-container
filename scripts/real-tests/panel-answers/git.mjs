@@ -405,7 +405,7 @@ export const parts = {
             const before = (await t.calls("gitRun")).length;
             await t.page.getByRole("button",{name:"Push",exact:true}).click();
             const dialog = t.page.getByRole("dialog");
-            await dialog.getByText(/이름이 다른 origin\/main/).waitFor();
+            await dialog.getByText(/이름이 다른 origin\/main/).first().waitFor();
             assert.equal((await t.calls("gitRun")).length,before);
             assert.equal(await dialog.getByRole("textbox",{name:"원격 브랜치"}).inputValue(),"fix");
             await t.settle();
@@ -417,6 +417,46 @@ export const parts = {
             await t.page.getByText("origin/fix에 보냈습니다.",{exact:true}).waitFor();
             await t.close();
         }
+    },
+    async "a push goes to the followed branch of another name without a question once the user chose it"(t) {
+        await begin(t,{one:status("one",{branch:"fix",upstream:"origin/main",ahead:1,behind:0})});
+        await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await t.scope({project,checkout:"two"});
+        await t.scope({project,checkout:"one"});
+        await t.settle();
+        await t.on("gitPreview",{answer:{ids:{address:"a",remote:"",head:"1".repeat(40),branch:"fix"},warnings:[],facts:{branch:"fix",target:"origin/main"}}});
+        const push = t.page.getByRole("button",{name:"Push",exact:true}), dialog = t.page.getByRole("dialog");
+        await push.click();
+        await dialog.getByRole("combobox",{name:"보낼 곳"}).click();
+        await t.page.getByRole("option",{name:/^origin\/main/}).click();
+        assert.equal(await dialog.getByRole("textbox",{name:"원격 브랜치"}).inputValue(),"main");
+        await t.settle();
+        await dialog.getByRole("button",{name:"Push",exact:true}).click();
+        const first = await t.open("gitRun");
+        assert.equal(first.params.request.target,"main");
+        await t.answer(first.number,done);
+        await dialog.waitFor({state:"hidden"});
+        await t.settle();
+        await push.click();
+        const second = await t.open("gitRun");
+        assert.deepEqual(second.params.request,{kind:"push",remote:"origin",target:"main"});
+        assert.equal(await dialog.count(),0);
+        await t.answer(second.number,done);
+    },
+    async "a push from a branch that CCC named itself goes to the one that it stands for"(t) {
+        const {repositories} = await begin(t,{one:status("one",{branch:"main-2",upstream:"origin/main",ahead:1,behind:0})});
+        repositories[0].standIn = {branch:"main-2",upstream:"origin/main"};
+        await t.on("gitRepositories",{answer:{repositories}});
+        await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await t.on("gitPreview",{answer:{ids:{address:"a",remote:"",head:"1".repeat(40),branch:"main-2"},warnings:[],facts:{branch:"main-2",target:"origin/main"}}});
+        await t.close();
+        await t.panel("git",{project,checkout:"one"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const run = await t.open("gitRun");
+        assert.deepEqual(run.params.request,{kind:"push",remote:"origin",target:"main"});
+        assert.equal(await t.page.getByRole("dialog").count(),0);
+        await t.answer(run.number,done);
     },
     async "taking back one file leaves a staged file alone that Git would not list again"(t) {
         const added = row("b.log","staged","A"), mine = row("a.txt","unstaged");

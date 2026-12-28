@@ -208,4 +208,6 @@ export interface PointState { checkout: string; name: string; head?: string; bra
     submodules: {path: string; recorded: string; actual?: string; state: "same" | "different" | "missing" | "unreadable" | "skipped"}[] }
 /** Git state that the user recorded at a moment of a conversation. */
 export interface Point { id: string; project: string; session: string; at: number; note: string; states: PointState[] }
-export interface RepositorySummary { checkout: string; name: string; path: string; problem?: string; common?: string; branch?: string; detached?: boolean; head?: string; changes?: number; truncated?: boolean; ahead?: number; behind?: number; operation?: OperationKind; sessions: number }
+export interface RepositorySummary { checkout: string; name: string; path: string; problem?: string; common?: string; branch?: string; detached?: boolean; head?: string; changes?: number; truncated?: boolean; ahead?: number; behind?: number; operation?: OperationKind; sessions: number;
+    /** CCC made this branch for a shared copy, because another folder has the one that it stands for. Its work belongs to `upstream`. */
+    standIn?: {branch: string; upstream: string} }
