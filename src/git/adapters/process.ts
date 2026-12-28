@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
 import { endTree } from "../../process-tree.js";
 import type { Closed } from "./links.js";
@@ -265,8 +266,8 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
             done();
             const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
             release();
-            // Of a progress line only its last state is worth reading.
-            ok({code,timedOut,cancelled,output:redact(all).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
+            // Many tools of a hook write colors into a file as well, on Windows most of them. Of a progress line only its last state is worth reading.
+            ok({code,timedOut,cancelled,output:redact(stripVTControlCharacters(all)).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
         });
     });
 }

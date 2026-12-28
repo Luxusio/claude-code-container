@@ -83,7 +83,7 @@ await task("C8","팀 저장소의 훅, 서명, LFS, 서브모듈",async t => {
     });
     await t.step("a mistake in the code is refused with its line",async () => {
         put(shop,"src/price.js","export const price = ;\n"); await stage("price.js"); await save("SHOP-13 실수");
-        await panel.locator(".git-notice",{hasText:"SyntaxError"}).waitFor(); await inView("SyntaxError"); await shot("syntax");
+        await panel.locator(".git-notice",{hasText:"SyntaxError"}).waitFor(); await inView("SyntaxError"); assert.doesNotMatch(await notice.innerText(),/\x1b/); await shot("syntax");
         assert.equal(read(shop,"src/price.js"),"export const price = ;\n"); assert.equal(git("log","-1","--format=%s"),"SHOP-12 가격 수정");
         put(shop,"src/price.js","export const price = 9900;\n"); git("add","-A"); await message.fill("");
     });
