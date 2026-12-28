@@ -26,6 +26,9 @@ vi.mock("../system/adapters/helpers.js",async original => ({...await original<ty
     guarded.asked.push(name);
     if (guarded.refused.includes(name)) throw new ServerError("restart-needed","다시 시작하세요.");
 }}));
+// Whether the CLIs are installed on this computer makes no difference here.
+vi.mock("../tool/adapters/local.js",async original => ({...await original<typeof import("../tool/adapters/local.js")>(),
+    startOf:async () => ({file:process.execPath,args:[]})}));
 
 let home: string;
 beforeEach(() => {
