@@ -677,7 +677,7 @@ describe("actual CLI workspace removal composition", () => {
         await expect(run(["@feature", "rm", "-f"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()[0]).toBe("stderr:Error: Nested repository is not owned by the workspace source");
         expect(outwardTrace()[1]).toContain("-f does not lift this");
-        expect(outwardTrace()[1]).toContain("run `ccc @<branch>` in the source folder");
+        expect(outwardTrace()[1]).toMatch(/run `ccc ("?)@<branch>\1` in the source folder/);
         expect(fixture.removalReady).not.toHaveBeenCalled();
         expect(fixture.removalRunner).not.toHaveBeenCalled();
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();

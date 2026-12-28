@@ -276,6 +276,8 @@ describe("other working trees of the same repositories", () => {
     function fromContainer(source: string, tree: string, below: string) {
         const directory = join(source,".git/worktrees/tree");
         writeFileSync(join(directory,"gitdir"),`/project/work--feature-0123/${below}/.git\n`);
+        // Git hides this file on Windows, and there a hidden one cannot be written over.
+        rmSync(join(tree,".git"));
         writeFileSync(join(tree,".git"),"gitdir: /project/work-4567/.git/worktrees/tree\n");
         return directory;
     }
