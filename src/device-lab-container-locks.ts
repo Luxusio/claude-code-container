@@ -1,8 +1,8 @@
 import { randomBytes } from "crypto";
-import { readdirSync, readFileSync, renameSync, unlinkSync } from "fs";
 import { hostname } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
+import { listIn, readBelow, readFileNow, removeBelow, renameBelow, within } from "@ccc/safe-files";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
 import { getRuntimeInfo, runtimeSpawnSync } from "./container-runtime.js";
 
@@ -18,7 +18,7 @@ function said(answer: { status: number | null; error?: Error; stdout?: unknown }
 /** Linux computers can share a home folder. One that never had this container cannot tell whether it runs on another. */
 function otherComputer(bootId: string | null): boolean {
     if (process.platform !== "linux") return false;
-    try { return bootId !== readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(); } catch { return true; }
+    try { return bootId !== readFileNow("/proc/sys/kernel/random/boot_id", 1024).toString("utf8").trim(); } catch { return true; }
 }
 
 /** Whether a container of this name runs in an engine of this computer. An engine that does not answer leaves it unknown. */
@@ -48,39 +48,50 @@ export function containerRuns(name: string, bootId: string | null = null): boole
     } catch { return "unknown"; }
 }
 
-function lockOwner(file: string): { token: string; host: string; bootId: string | null } | null {
+/** A lock is a few words. A container can write anything in its place, and as much of it as it likes. */
+const LOCK_BYTES = 16 * 1024, MOST_FOLDERS = 100, MOST_LOCKS = 1000;
+/** Every question can take as long as an engine that does not answer. The next clean-up asks for the others. */
+const MOST_CONTAINERS = 8, ASKING_LIMIT_MS = 30_000;
+
+function lockOwner(ownerDirectory: string, file: string): { token: string; host: string; bootId: string | null } | null {
     try {
-        const lock = JSON.parse(readFileSync(file, "utf8")) as { token?: unknown; host?: unknown; bootId?: unknown } | null;
+        const lock = JSON.parse(readBelow(ownerDirectory, file, LOCK_BYTES).toString("utf8")) as { token?: unknown; host?: unknown; bootId?: unknown } | null;
         return typeof lock?.token === "string" && typeof lock.host === "string" ? { token: lock.token, host: lock.host, bootId: typeof lock.bootId === "string" ? lock.bootId : null } : null;
     } catch { return null; }
 }
 
 function locksBelow(ownerDirectory: string): string[] {
-    const files = (folder: string) => { try { return readdirSync(folder); } catch { return []; } };
-    return files(ownerDirectory).flatMap(kind => [
-        join(ownerDirectory, kind, "devices.mutation.lock"),
-        ...files(join(ownerDirectory, kind, "operations")).filter(name => name.endsWith(".lock")).map(name => join(ownerDirectory, kind, "operations", name)),
-    ]);
+    const names = (folder: string, most: number) => { try { return within(ownerDirectory, folder, held => listIn(held, most)).map(entry => entry.name); } catch { return []; } };
+    return names("", MOST_FOLDERS).flatMap(kind => [
+        `${kind}/devices.mutation.lock`,
+        ...names(`${kind}/operations`, MOST_LOCKS).filter(name => name.endsWith(".lock")).map(name => `${kind}/operations/${name}`),
+    ]).slice(0, MOST_LOCKS);
 }
 
 /** A program inside a container cannot be looked at from here, so the lock it held when its container was ended would stay for
  *  ever. Every program of a container ends with it: such a lock is taken away once no engine runs that container any more. */
 export function releaseLocksOfEndedContainers(ownerDirectory: string, runs: (name: string, bootId: string | null) => boolean | "unknown" = containerRuns): string[] {
-    const known = new Map<string, boolean | "unknown">();
+    const known = new Map<string, boolean | "unknown">(), until = performance.now() + ASKING_LIMIT_MS;
+    const stillRuns = ({ host, bootId }: { host: string; bootId: string | null }) => {
+        const asked = `${host} ${bootId}`;
+        if (!known.has(asked)) {
+            if (known.size >= MOST_CONTAINERS || performance.now() >= until) return "unknown";
+            known.set(asked, runs(host, bootId));
+        }
+        return known.get(asked);
+    };
     return locksBelow(ownerDirectory).filter(file => {
-        const lock = lockOwner(file);
+        const lock = lockOwner(ownerDirectory, file);
         // The host name of a container is its name. Locks of other computers stay.
-        if (!lock || lock.host === hostname() || !/^ccc-[a-z0-9._-]+$/i.test(lock.host)) return false;
-        const asked = `${lock.host} ${lock.bootId}`;
-        if (!known.has(asked)) known.set(asked, runs(lock.host, lock.bootId));
-        if (known.get(asked) !== false) return false;
+        if (!lock || lock.host === hostname() || !/^ccc-[a-z0-9._-]{1,200}$/i.test(lock.host)) return false;
+        if (stillRuns(lock) !== false) return false;
         // Under this name whoever takes the lock next still respects a claim that was moved by mistake.
         const moved = `${file}.${randomBytes(8).toString("hex")}.stale`;
         try {
-            renameSync(file, moved);
-            if (lockOwner(moved)?.token !== lock.token) return false;
-            unlinkSync(moved);
+            renameBelow(ownerDirectory, file, moved.slice(moved.lastIndexOf("/") + 1));
+            if (lockOwner(ownerDirectory, moved)?.token !== lock.token) return false;
+            removeBelow(ownerDirectory, moved);
             return true;
         } catch { return false; }
-    });
+    }).map(file => join(ownerDirectory, ...file.split("/")));
 }

@@ -46,7 +46,7 @@ export function readOwnerDeviceStateFile(file, limitBytes = OWNER_DEVICE_STATE_F
     let descriptor = null;
     try {
         const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
-        descriptor = openSync(file, fsConstants.O_RDONLY | noFollow);
+        descriptor = openSync(file, fsConstants.O_RDONLY | noFollow | (fsConstants.O_NONBLOCK ?? 0));
         const opened = fstatSync(descriptor);
         const path = lstatSync(file);
         if (!sameOpenedFile(opened, path)) throw stateError("owner-devices-state-invalid");

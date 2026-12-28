@@ -161,6 +161,13 @@ jobs:
           echo "TEMP=$(cygpath -w "$RUNNER_TEMP/José test")" >> "$GITHUB_ENV"
           echo "TMP=$(cygpath -w "$RUNNER_TEMP/José test")" >> "$GITHUB_ENV"
 
+      # What the container has for pictures and windows. Without them the tests of the clipboard skip themselves.
+      - name: X server and picture programs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xclip scrot
+
       - name: Test
         if: needs.scope.outputs.full == 'true'
         run: npx vitest run --shard ${{ matrix.part }}/4 --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts --exclude src/__tests__/chrome-devtools-integration.test.ts

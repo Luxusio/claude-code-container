@@ -319,7 +319,16 @@ it.each([false,true])("changes the status, person and comments of a Jira issue (
     await expect(at.status("AB-1","done")).rejects.toMatchObject({code:"refused",message:expect.stringContaining("Open")});
     expect([await at.assign("AB-1"),one.assignee]).toEqual(cloud ? ["me-1","me-1"] : ["me","me"]);
     expect(await at.assign("AB-1","김하나")).toBe(cloud ? "kim-1" : "kim");
-    await expect(at.assign("AB-1","김")).rejects.toMatchObject({code:"refused",message:expect.stringContaining("여럿")});
+    await expect(at.assign("AB-1","김")).rejects.toMatchObject({code:"refused",message:expect.stringContaining("김하나, 김하나둘")});
+    // One hit that only holds the words is somebody else.
+    await expect(at.assign("AB-1","하나둘")).rejects.toMatchObject({code:"refused",message:expect.stringContaining("비슷한 사람: 김하나둘")});
+    await expect(at.assign("AB-1","kim@example.co")).rejects.toMatchObject({code:"refused"});
+    expect(one.assignee).toBe(cloud ? "kim-1" : "kim");
+    s.people.push({...(cloud ? {accountId:"twin"} : {name:"twin"}),displayName:"김하나"});
+    await expect(at.assign("AB-1","김하나")).rejects.toMatchObject({code:"refused",message:expect.stringContaining("여럿")});
+    // Jira finds a person by an address that it does not show.
+    s.faults.push({match:"/user/search",status:200,body:[cloud ? {accountId:"lee-1",displayName:"이둘"} : {name:"lee",displayName:"이둘"}]});
+    expect(await at.assign("AB-1","lee@example.com")).toBe(cloud ? "lee-1" : "lee");
     const text = "끝냈습니다.\n자세한 내용: https://example.com/a?b=1", from = Date.now() - 1000;
     expect(await at.commented("AB-1",text,from)).toBe(false);
     s.faults.push({match:"POST /rest/api/" + (cloud ? 3 : 2) + "/issue/AB-1/comment",lose:true});
@@ -346,6 +355,19 @@ it("changes issues of GitHub and GitLab, where any other status is a label", asy
         await at.comment(key,"안녕\n둘째 줄");
         expect([await at.commented(key,"안녕\n둘째 줄",since),await at.commented(key,"다른 글",since)]).toEqual([true,false]);
     }
+});
+it("keeps the others whom an issue of GitLab is assigned to", async () => {
+    const lab = await gitlab(token);
+    open.push(lab);
+    lab.people.push({id:8,username:"lee"},{id:9,username:"kim"});
+    lab.issues.push({iid:2,title:"t",state:"opened",references:{full:"a/b#2"},assignees:[{id:8,username:"lee"}]});
+    const {assign} = connect("gitlab",lab.url).changes!(), sent = () => lab.requests.filter(r => r.method === "PUT").map(r => r.body);
+    expect(await assign("a/b#2","kim")).toBe("kim");
+    expect(await assign("a/b#2","kim")).toBe("kim");
+    // Where only one is possible, the first one counts.
+    expect(sent()).toEqual([{assignee_ids:[9,8]}]);
+    lab.faults.push({match:"PUT",status:200,body:{assignees:[]}});
+    await expect(assign("a/b#2")).rejects.toMatchObject({code:"refused",message:expect.stringContaining("담당자가 될 수 없는")});
 });
 it("adds the people who should review, and keeps those who were asked already", async () => {
     const lab = await gitlab(token);

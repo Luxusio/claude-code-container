@@ -17,6 +17,8 @@ export interface NativeContainerExistingLifecycleContext {
     beforeStop?(): void;
     beforeRemove?(): void;
     requiredMountDestinations(): readonly string[];
+    /** What the user can do when the engine gives this reason for not starting the container. */
+    explainStartFailure?(id: string, output: string): string | undefined;
     projectPath: string;
     profile?: string;
 }
@@ -34,6 +36,12 @@ export function createNativeContainerExistingLifecycle(
             const start = () => runner.spawnSync(["start", id], { stdio: PROGRESS_STDIO, timeout: 30_000, killSignal: "SIGKILL" });
             let started = start();
             if (!started.error && started.status !== 0 && invocation.runtime === "docker" && restoreIsolatedNetwork(runner.spawnSync, id)) started = start();
+            // The output went to the terminal. Another try tells the reason, too.
+            if (!started.error && started.status !== 0 && context.explainStartFailure) {
+                started = runner.spawnSync(["start", id], { stdio: ["ignore", "ignore", "pipe"], timeout: 30_000, killSignal: "SIGKILL" });
+                const advice = started.error || started.status === 0 ? undefined : context.explainStartFailure(id, String(started.stderr ?? ""));
+                if (advice) throw new Error(advice);
+            }
             if (started.error || started.status !== 0) {
                 throw new Error("Stopped container could not be restarted; automatic replacement was refused.", { cause: started.error ?? new Error((started.stderr ?? "").toString() || `Runtime exited with status ${started.status}`) });
             }

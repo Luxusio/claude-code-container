@@ -369,3 +369,13 @@ it("shows a CLI that asks something before its first prompt as waiting, until it
     host.registry.held(id);
     expect([state(id),host.registry.isStarting(id)]).toEqual(["working",false]);
 });
+
+it("takes what a container reports about the user for no proof outside of it", async () => {
+    const {host,url} = await serve(), inside = host.open("claude",undefined,"docker"), here = host.open("claude",undefined,"local"), {registry} = host;
+    await claude(url,inside.key,{hook_event_name:"UserPromptSubmit",session_id:randomUUID(),prompt:"x"});
+    expect(registry.askedByUser(inside.id)).toBe(true);
+    expect([inside.id,here.id,randomUUID()].map(id => registry.confined(id))).toEqual([true,false,true]);
+    // The user has let it work on the computer.
+    registry.permit(inside.id,{enabled:true,depth:1,children:1,runtimes:["claude"],environments:["docker","local"]});
+    expect(registry.confined(inside.id)).toBe(false);
+});

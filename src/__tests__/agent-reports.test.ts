@@ -79,7 +79,7 @@ it("knows who heard the rule for commits after a restart and in a later session 
 
 it("demands no tool of an agent that would stop it with a question", () => {
     const state = {...initial(),decisions:Array.from({length:2},(_,i) => ({id:"d" + i,topic:"x" + i,text:"y",by:"t",at:1}))};
-    const said = [senders,promptContext([{id:"m",from:"ccc",text:"x"}],2),briefing(state,{main:true,keys:[]},true,undefined),briefing(state,{main:false,keys:[]},true,undefined)].join("\n");
+    const said = [senders,promptContext([{id:"m",from:"ccc",text:"x"}],2),briefing(state,{main:true,keys:[],confined:false},true,undefined),briefing(state,{main:false,keys:[],confined:false},true,undefined)].join("\n");
     const demanded = [...new Set(said.match(/\b[a-z]+(?:_[a-z]+)+\b/g))];
     expect(demanded).toEqual(expect.arrayContaining(["read_agent_inbox","report_agent_message","thread_start",askTool]));
     expect(demanded.filter(tool => !unasked.includes(tool))).toEqual([]);
@@ -145,6 +145,24 @@ it("wakes a session of an automation twice for the same messages, and again when
             host.registry.send(undefined,id,text);
             expect([await woken(),await woken(),await woken(),await woken()]).toEqual([true,true,false,false]);
         }
+    } finally { host.shutdown(); }
+});
+
+it("gives Claude a path as words, and says before anything is sent that a command belongs into the terminal", async () => {
+    const {host,post} = await serve({}), claude = host.open("claude"), codex = host.open("codex");
+    try {
+        for (const {id} of [claude,codex]) host.said.asked(id,true);
+        for (const text of ["/compact","/plugin:skill 하나","  /help"]) expect(() => { host.said.say(claude.id,randomUUID(),text); }).toThrow(expect.objectContaining({code:"is-command"}));
+        expect(host.said.read(claude.id).said).toEqual([]);
+        for (const text of ["/home/me/a.ts 를 고쳐 줘","/가격 이 이상해","// 주석","/a.txt"]) {
+            const own = randomUUID(); host.said.say(claude.id,own,text); host.said.say(claude.id,own,text);
+            const order = await (await post(claude.key,"/link/next",{busy:false})).json() as {text: string};
+            expect(order.text).toBe("Message: " + text); await post(claude.key,"/link/entered",{ids:[own]});
+        }
+        // The one of Codex reads everything as words.
+        const own = randomUUID(); host.said.say(codex.id,own,"/compact"); expect(await (await post(codex.key,"/link/next",{busy:false})).json()).toMatchObject({text:"/compact"});
+        await post(codex.key,"/link/refused",{ids:[own]}); expect(host.said.read(codex.id).said).toMatchObject([{reach:"refused"}]);
+        await post(codex.key,"/link/refused",{ids:[own],unsure:true}); expect(host.said.read(codex.id).said).toMatchObject([{reach:"unsure"}]);
     } finally { host.shutdown(); }
 });
 

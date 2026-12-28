@@ -14,12 +14,15 @@ fi
 if [ ! -r "$BRIDGE_POLICY" ]; then
     return 1 2>/dev/null || exit 1
 fi
+BRIDGE_PNG="$(dirname "$BRIDGE_SCRIPT")/clipboard-shims/ccc-clipboard-png"
+[ -x "$BRIDGE_PNG" ] || BRIDGE_PNG=/usr/local/bin/ccc-clipboard-png
 source "$BRIDGE_POLICY" || { return 1 2>/dev/null || exit 1; }
 
 bridge_init() {
     umask 077
     bridge_tmp=$(mktemp -d "${TMPDIR:-/tmp}/ccc-clipboard.XXXXXXXX") || return 1
     bridge_ready_stage=""
+    bridge_png_sig=""
     clipboard_x11_sync_init
     export DISPLAY="$DISPLAY_N"
 }
@@ -111,6 +114,14 @@ bridge_read_host() {
         host_mode=image/png
         host_file="$bridge_tmp/host-image"
         host_sig="img:$(bridge_signature "$host_file")"
+        # Once for each picture, and before the last look at a local copy.
+        if [ -x "$BRIDGE_PNG" ]; then
+            if [ "$bridge_png_sig" != "$host_sig" ]; then
+                "$BRIDGE_PNG" "$host_file" > "$bridge_tmp/host-png" 9>&- || return 1
+                bridge_png_sig=$host_sig
+            fi
+            host_file="$bridge_tmp/host-png"
+        fi
     else
         # Text over 1 MiB counts as an empty clipboard. An error would keep the bridge from ever becoming ready.
         local result=0
