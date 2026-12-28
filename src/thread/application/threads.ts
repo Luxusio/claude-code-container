@@ -10,9 +10,9 @@ import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, 
 export class ThreadError extends CccError {
     constructor(code: "not-permitted" | "invalid" | "not-found" | "limit" | "conflict" | "unsupported" | "conversation-open", message: string) { super(code,message); this.name = "ThreadError"; }
 }
-/** What this needs to know about a session of the list. */
 /** Where a new thread works. */
 export interface Place { environment: string; profile: string }
+/** What this needs to know about a session of the list. */
 export interface ListedSession {
     /** Missing: the one that was asked about. */
     project?: string;
@@ -75,6 +75,8 @@ const isTalk = (runtime: string) => (talkRuntimes as readonly string[]).includes
 const isRun = (s: ListedSession) => s.mode === "pipe" && s.refs.runtime === "antigravity";
 const takesMessages = (tool: string) => tool === "claude" || tool === "codex";
 const runs = (s: ListedSession) => s.state === "running" || s.state === "unknown";
+/** The user closed it, and its program has ended. */
+const isShut = (s: ListedSession) => s.closed !== undefined && !runs(s);
 /** Without the name and the number of the tool. */
 const nameOf = ({title,label}: ListedSession) => label !== undefined && title.endsWith(" · " + label) ? title.slice(0,-label.length - 3) : title;
 
@@ -118,7 +120,8 @@ export function createThreads(ports: Ports) {
             const best = all.sort((a,b) => Number(runs(b)) - Number(runs(a)) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
             // A main conversation that ended before anything was said, for example at the sign-in. There is nothing to go on with.
             const isEmpty = !runs(best) && nameOf(best) === mainTitle && !talks.has(best.id);
-            return best.completed || isEmpty || best.closed !== undefined && !runs(best) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
+            // Closing ends the program. The conversation can go on, like the ones of before.
+            return best.completed || isEmpty || isShut(best) && !talks.has(best.id) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
         });
         // First, because a session that was opened again takes over only what still counts.
         if (state.notes.some(n => n.work?.old)) state = store(project).update(s => { dropGone(s,new Set(chosen.flatMap(c => c.keys))); return structuredClone(s); });
@@ -137,9 +140,9 @@ export function createThreads(ports: Ports) {
             const done = known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || now() - at > quietMs;
             const stateNow: ThreadState = waits ? "waiting" : works ? "working" : done ? "done" : "resting";
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
-            const said = words.get(key)?.words;
+            const said = words.get(key)?.words, isCut = (s.restored !== undefined || s.state === "lost") && said?.unanswered === true && !works && !waits;
             return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
-                ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
+                ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
         });
         for (const talk of past.talks) {
             if (talk.archived || talk.id === mainTalk || open.has(talk.id)) continue;
@@ -220,7 +223,7 @@ export function createThreads(ports: Ports) {
         }
         for (const t of threads) {
             const work = noteOf({notes:notes()},t.keys)?.work;
-            if (!work || work.session !== t.session || work.news && work.rested) continue;
+            if (!work || work.session !== t.session || work.news && work.rested || t.from.session && isShut(t.from.session)) continue;
             const news = await newsOf(project,t,work);
             if (!news) continue;
             if ("wait" in news) { ports.later(quiet + 1000,() => { notice(project); }); continue; }
@@ -229,10 +232,10 @@ export function createThreads(ports: Ports) {
             if (what === undefined) { if (!work.news) store(project).update(s => { know(s,work.session,meaning); }); continue; }
             await tell(work.session,t,{meaning,what,text},t.standing?.evidence,ports.shown(t.project ?? project,work.session,work.at).slice(-limits.files));
         }
-        // Work whose session is no thread any more: the user closed it, or it is gone.
+        // Work that the user ended by closing or archiving its session, or whose session is gone.
         const talks = ports.conversations(sessions.map(s => s.id));
         for (const {key,work} of notes()) {
-            if (!work || work.news || threads.some(t => t.session === work.session)) continue;
+            if (!work || work.news || threads.some(t => t.session === work.session && !(t.from.session && isShut(t.from.session)))) continue;
             // Another one may have gone on with it before it was closed.
             const session = sessions.find(s => s.id === work.session) ?? sessions.find(s => s.restored === work.session) ?? sessions.find(s => talks.get(s.id) === key), isClosed = session !== undefined && (session.completed === true || session.closed !== undefined);
             if (session ? !isClosed || runs(session) && !session.completed : incomplete || now() - (work.moved ?? work.at) < startup + quiet) continue;

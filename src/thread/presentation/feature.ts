@@ -148,8 +148,9 @@ export const createThreadFeature: FeatureFactory = context => {
     /** Says it in the session that runs, also if its CLI is still opening. */
     async function enter(project: string, id: string, text: string, requestId: string) {
         // Whoever opened it: a copy, one that was restored, or one that the user started takes its time as well.
-        const {createdAt = 0} = ((await sessions.list(project)).sessions as ListedSession[]).find(s => s.id === id) ?? {}, until = createdAt + opensWithin;
-        for (;;) {
+        const own = async () => ((await sessions.list(project)).sessions as ListedSession[]).find(s => s.id === id);
+        const until = ((await own())?.createdAt ?? 0) + opensWithin;
+        for (let tries = 1; ; tries++) {
             const said = services.delegation?.said(project);
             if (!said) throw new ServerError("older-server","이 프로젝트의 세션을 맡은 서버가 없습니다. 이전 버전의 CCC 서버를 종료하세요.");
             if (said.read(id).listens || Date.now() > until) try { said.say(id,requestId,text); return; }
@@ -159,6 +160,8 @@ export const createThreadFeature: FeatureFactory = context => {
                     : error.code === "is-command" ? commandWords : error.code === "inbox-full" ? "기다리는 메시지가 너무 많습니다. 답이 온 뒤 다시 보내세요." : error.message);
             }
             await pause(300);
+            // Now and then, because it can end before it takes anything.
+            if (tries % 5 === 0 && ["exited","lost"].includes((await own())?.state ?? "")) throw new ServerError("ended","답하기 전에 프로그램이 끝났습니다. 이 대화를 터미널로 보면 까닭이 있습니다.");
         }
     }
     /** What each request led to. A repeated request says nothing twice. */

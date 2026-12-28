@@ -23,7 +23,7 @@ import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { parts, beganOtherwise, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { parts, beganOtherwise, cutOff, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -74,7 +74,8 @@ export interface Opening {
     ways?: readonly {label: string; title?: string; run(): unknown}[];
     /** Beside the button that sends. */
     tools?: HTMLElement;
-    say(id: string, text: string): Promise<unknown>;
+    /** Answers with the session that got the words. */
+    say(id: string, text: string): Promise<string>;
 }
 
 /** The conversation of one session, as its CLI keeps it, and the place to go on with it. */
@@ -224,7 +225,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         drop();
         mine.files = [];
         drawFiles();
-        await say(crypto.randomUUID(),withFiles(text,paths),to);
+        await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target) {
@@ -234,12 +235,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         draw(room() === mine);
         let failure: ReturnType<typeof explain>;
         try {
-            await app.change({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine,done:() => undefined,async run(send) {
+            const {value} = await app.change<unknown>({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine,done:() => undefined,async run(send) {
                 try { return await (open ? open.say(id,text) : send("talkSay",{...of,requestId:id,text})); }
                 // Read here, because a failure that the page has told elsewhere has no words any more.
                 catch (error) { failure = explain(error); throw error; }
             }});
             own.arrived = true;
+            if (open) own.session = value as string;
             rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
@@ -252,6 +254,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         }
         draw();
     }
+    const sayNew = (text: string, to: Target) => say(crypto.randomUUID(),text,to);
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
     async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target) {
         if (of.session !== undefined) try {
@@ -267,7 +270,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
     async function repeat(own: ReturnType<typeof pending>[number], to: Target) {
         if (own.state === "failed") return say(own.id,own.text,to);
-        if (await takeBack(own,to)) await say(crypto.randomUUID(),own.text,to);
+        if (await takeBack(own,to)) await sayNew(own.text,to);
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
@@ -362,15 +365,25 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (now.more) put("more","",() => h("div",{class:"talk-mark"},"더 앞의 대화는 터미널에 있습니다"));
         const files = [...now.shown ?? []];
         const showUntil = (at: number) => { while (files.length && files[0].at < at) { const s = files.shift()!; put("shown:" + s.id,JSON.stringify(s) + (s.by === undefined ? "" : acts.source?.(s.by)?.title ?? ""),() => given(s)); } };
-        for (const part of parts(now.entries ?? [])) {
+        const all = now.entries ?? [], isCut = session?.restored !== undefined && cutOff(all,session.createdAt ?? 0), behind = isCut ? all.findIndex(e => e.id === isCut.next) : -1;
+        const early = behind < 0 ? all : all.slice(0,behind);
+        /** Nothing else says that CCC opened the session again, and that nobody goes on with the work by itself. */
+        const markCut = () => {
+            if (!isCut) return;
+            const goesOn = behind < 0 && !mine.own.size && now.listens && !now.busy && session?.state === "running" && session.closed === undefined;
+            put("cut",String(goesOn),() => h("div",{class:"talk-mark"},"프로그램이 꺼져 하던 일이 여기서 끊겼습니다. ",goesOn && button("이어서 하기",() => sayNew("프로그램이 꺼져서 하던 일이 끊겼습니다. 어디까지 됐는지 확인하고 이어서 해 주세요.",target()),{kind:"quiet"})));
+        };
+        for (const part of [...parts(early),...behind < 0 ? [] : [undefined,...parts(all.slice(behind))]]) {
+            if (!part) { markCut(); continue; }
             showUntil(part.at);
             const more = part.kind === "steps" ? acts.cards?.(part.steps) : undefined;
             put(part.id,JSON.stringify(part) + (more?.key ?? ""),() => more ? h("div",{class:"talk-made"},make(part),...more.elements()) : make(part));
         }
         showUntil(Infinity);
+        if (behind < 0) markCut();
         const runs = session?.state === "running";
         // Until a closed session ends, only the user can take that back. What was typed stays for then.
-        const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && session?.closed === undefined : now.listens && takes;
+        const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && !(runs && session?.closed !== undefined) : now.listens && takes;
         takesWords = canSay;
         shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
@@ -379,10 +392,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // It had arrived before the earlier page ended.
         for (const own of arrived) mine.own.delete(own.id);
         if (arrived.length) rooms.save();
-        for (const own of open) put("own:" + own.id,own.state + canSay + begins + waits + (own.failed ?? ""),() => {
+        // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
+        const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
+        for (const own of open) put("own:" + own.id,own.state + isDead(own) + canSay + begins + waits + (own.failed ?? ""),() => {
             const drop = button("지우기",async () => { if (await takeBack(own,target())) draw(); },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target()),{kind:"quiet"});
-            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
+            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다.",again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? ["보내는 중"] : [];

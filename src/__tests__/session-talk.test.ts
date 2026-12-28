@@ -16,7 +16,7 @@ import { talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { beganOtherwise, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { beganOtherwise, cutOff, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
@@ -30,6 +30,15 @@ describe("a line of a conversation file", () => {
         expect(claude("user",[{type:"tool_result",tool_use_id:"t1",is_error:true}])).toEqual([{ends:"t1",failed:true}]);
         expect(claude("user",[{type:"text",text:"봐 줘"},{type:"image"}])).toMatchObject([{kind:"user",text:"봐 줘",files:1}]);
         expect(claude("user",[{type:"text",text:"[Request interrupted by user for tool use]"}])).toMatchObject([{kind:"note",what:"stopped"}]);
+    });
+    it("of Claude that only fills a turn without an answer is none, but a failure is", () => {
+        const own = (more = {}) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text:"No response requested."}]},...more});
+        expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer"}]);
+    });
+    it("shows where work was cut off that began before the session was opened again", () => {
+        const user = {id:"a",at:1,kind:"user",text:"해 줘"} as const, step = {id:"b",at:2,kind:"step",tool:"Read",about:"",state:"running"} as const, answer = {id:"c",at:3,kind:"answer",text:"네"} as const, stopped = {id:"d",at:3,kind:"note",what:"stopped"} as const;
+        expect(cutOff([user,step],5)).toEqual({next:undefined}); expect(cutOff([user,step,{...answer,at:6}],5)).toEqual({next:"c"});
+        for (const all of [[],[user,answer],[user,step,stopped]]) expect(cutOff(all,5)).toBeUndefined();
     });
     it("of Claude that the user did not write is no message", () => {
         for (const more of [{isMeta:true},{isSidechain:true},{isCompactSummary:true}]) expect(claude("user","x",more)).toEqual([]);

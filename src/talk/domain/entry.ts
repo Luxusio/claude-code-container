@@ -27,6 +27,11 @@ export const word = (value: unknown) => typeof value === "string" ? value : "";
 
 /** What the user said in this entry. Undefined: nothing in it is from them. */
 export const saidIn = (e: TalkEntry) => e.kind === "user" ? e.text : e.kind === "wrapped" ? wordsIn(e.raw,e.proof) || undefined : undefined;
+/** The agent was asked or did something last, and gave no answer after it. If its program ended there, its work was cut off. */
+export function isUnanswered(entries: readonly TalkEntry[]) {
+    const last = [...entries].reverse().find(e => e.kind === "answer" || e.kind === "step" || e.kind === "note" && e.what === "stopped" || saidIn(e) !== undefined);
+    return last !== undefined && last.kind !== "answer" && last.kind !== "note";
+}
 /** Finds messages of the user by their text. Each entry stands for one message. `at`: when it was sent, by the clock of the same computer. */
 export function finder(entries: readonly TalkEntry[]) {
     const there = entries.flatMap(e => { const text = saidIn(e); return text === undefined ? [] : [{at:e.at,text}]; });

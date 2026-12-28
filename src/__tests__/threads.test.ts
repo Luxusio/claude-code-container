@@ -171,7 +171,7 @@ it("tells a question to Antigravity from its terminal, which takes nothing from 
     const t = withMain(); session("asks",{mode:"pipe",refs:{runtime:"antigravity"}}); talks.set("asks","one"); session("open",{mode:"pty",refs:{runtime:"antigravity"}}); talks.set("open","two");
     const {threads} = await t.read(project);
     expect(Object.fromEntries(threads.map(t => [t.id,t.asked]))).toEqual({one:true,two:undefined});
-    await expect(t.message(project,"two","또","m1")).rejects.toThrow("in a terminal");
+    await expect(t.message(project,"main","two","또","m1")).rejects.toThrow("in a terminal");
     const {made} = feature({sessions,begins:[]}), say = (thread: string) => made.actions!.threadSay.run({project,thread,tool:"claude",text:"또",requestId:thread} as never);
     await expect(say("open")).rejects.toMatchObject({code:"in-terminal"});
 });
@@ -351,6 +351,21 @@ it.each([["closed",{closed:1,state:"exited"}],["archived",{completed:true}]] as 
     expect(threadStore(project).read().notes.some(n => n.work)).toBe(false);
     await t.start(project,"main",{title:"둘",task:"일",tool:"claude",requestId:"r2"}); now += 60_000; done("new2"); await news(t); Object.assign(sessions[2],end); await news(t);
     expect(told).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a conversation as a thread after its session was closed, and leaves out an archived one", async () => {
+    const t = withMain(); session("a",{state:"exited",closed:now}); talks.set("a","one"); session("b",{state:"exited",completed:true}); talks.set("b","two");
+    expect(await shown(t)).toEqual([["one","resting"]]);
+    await t.message(project,"main","a","또","m1"); expect(resumed.mock.calls[0][0]).toMatchObject({session:{id:"a"}});
+    sessions = sessions.filter(s => s.id !== "again"); sessions.find(s => s.id === "a")!.state = "running"; expect(await shown(t)).toEqual([["one","resting"]]);
+});
+
+it("tells that the work of a session was cut off, until it goes on", async () => {
+    const t = withMain(); session("next",{restored:"before",createdAt:now}); talks.set("next","one"); read.mockResolvedValue({entries:[said("answer","네"),said("user","고쳐 줘")],more:false});
+    const cut = async () => { await t.read(project); await pass(); return (await t.read(project)).threads[0].cut; };
+    expect(await cut()).toBe(true);
+    sessions[1].activity = {state:"working",since:now + 1}; expect(await cut()).toBeUndefined();
+    now += 9000; sessions[1].activity = {state:"ready",since:now}; read.mockResolvedValue({entries:[said("user","고쳐 줘"),said("answer","고쳤습니다")],more:false}); expect(await cut()).toBeUndefined();
 });
 
 it("sends nothing to a thread that is being closed", async () => {
