@@ -17,7 +17,7 @@ export function windowsApp(t, id) {
     const pressed = (window, button, seconds) => { const r = hands("press",window,button,seconds); console.log("   " + r.stdout.trim()); return r.status === 0; };
     const press = (window, button, seconds = 60) => assert(pressed(window,button,seconds),`"${button}" in "${window}"`);
     const start = (file, ...args) => { const child = spawn(file,args,{env:t.env,cwd:t.home,detached:true,stdio:"ignore"}); child.unref(); started.push(child.pid); };
-    const begin = setup => { start(setup); const r = hands("front",basename(setup,".exe")); assert.equal(r.status,0,r.stdout + r.stderr); press("CCC","설치|Install",90); };
+    const begin = setup => { start(setup); const from = Date.now(), r = hands("front",basename(setup,".exe"),"",180); if (r.status !== 0) { look("no-setup"); console.log(spawnSync("powershell.exe",["-NoProfile","-Command","Get-Process | Sort-Object CPU -Descending | Select-Object -First 25 Id,ProcessName,CPU,MainWindowTitle | Format-Table -AutoSize | Out-String -Width 200"],{encoding:"utf8",windowsHide:true}).stdout); } assert.equal(r.status,0,r.stdout + r.stderr); console.log(`   the setup shows after ${Math.round((Date.now() - from) / 1000)} s`); press("CCC","설치|Install",90); };
     const opened = () => until(() => t.server() && alive(t.server().identity.pid),"the server",90000);
     const gone = () => until(() => !t.running().some(({command}) => /app\\CCC\.exe/i.test(command)),"the app ends",60000);
     /** What is asked when a window with words or changes in it closes. */
