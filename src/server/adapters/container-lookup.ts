@@ -2,7 +2,7 @@ import { posix, relative, sep } from "node:path";
 import { getRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 import { getContainerName, getManagedProjectContainerIdentity } from "../../docker.js";
 import { hostSocketAllowed } from "../../docker-access.js";
-import { controlsDocker, dockerProblem, engineProblem } from "../../environment/adapters/container.js";
+import { controlsDocker, hasProject, dockerProblem, engineProblem } from "../../environment/adapters/container.js";
 import type { EngineProblem } from "../../environment/domain/environment.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
@@ -37,6 +37,7 @@ export function runningContainer(root: string, cwd: string, profile?: string): P
 /** The same for a new session. Containers of older versions can control the Docker of this computer, so nothing new joins them unasked. */
 export function preparedContainer(root: string, cwd: string, profile?: string): PreparedDocker {
     const container = runningContainer(root,cwd,profile);
+    if (hasProject(container.containerId,root) === false) throw notReady();
     if (hostSocketAllowed(root)) return container;
     const access = controlsDocker(container.containerId);
     if (access === undefined) throw refusal(dockerProblem());

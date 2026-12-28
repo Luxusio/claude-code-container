@@ -7,7 +7,7 @@ function fixture() {
     const facts = { ownerDirectory: "/native/owner" };
     const ports: ContainerLaunchArgumentPorts<object> = {
         observeHostFacts: () => facts, identityLabels: () => [["duplicate", "first"], ["duplicate", "second"]],
-        readCliVersion: () => "version", readProjectMountIdentityLabel: () => "project.identity",
+        readCliVersion: () => "version", readFoldersLabel: () => "folders", readProjectMountIdentityLabel: () => "project.identity",
         readDeviceLabMountIdentityLabel: () => "device.identity", readCodexPackagesVolumeName: () => "packages",
         readCodexPackagesContainerDir: () => "/packages", readBrokerAuthContainerFile: () => "/auth",
     };
