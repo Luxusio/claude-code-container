@@ -158,6 +158,12 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
             if (at) at.setAttribute("aria-current","true");
         }
     }
+    /** A folder that was connected is a project now, and a conversation that was opened is the session that is shown. */
+    function became(key: string) {
+        if (talks.opened(key)) return chosen();
+        const path = /^[fn]:/.test(key) ? key.slice(2) : undefined, project = path !== undefined && store.projects().find(p => p.checkouts.some(c => c.path === path));
+        return project ? "p:" + project.id : undefined;
+    }
     function draw() {
         if (pressed) return;
         const query = search.value.trim();
@@ -168,7 +174,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         // Until everything that belongs into the list is known, the rows would only move.
         const waits = store.listed() === "loading" || store.listed() === "read" && !talks.settled();
         if (waits) return tree.replaceChildren(skeleton("tree"));
-        keepFocus(tree,search,() => { fill(query); });
+        keepFocus(tree,search,() => { fill(query); },{became,isLeft:key => !/^[fn]:/.test(key) && !talks.opened(key)});
     }
     function fill(query: string) {
         const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);

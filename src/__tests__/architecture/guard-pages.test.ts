@@ -21,3 +21,12 @@ it("lets only web/app/drafts.ts keep what the user wrote for several things",() 
         },
     });
 });
+it("lets only lateDrawing decide whether a late answer may draw over what the user does",() => {
+    hold("page-late-drawing",{
+        rule:"Take lateDrawing from web/ui. It draws as soon as the user has left the field. Asking for the focus in place drops the drawing instead.",
+        files:sources("web").filter(file => file !== "web/ui/organisms/late.ts"),
+        *find(tree) {
+            for (const node of nodes(tree)) if (ts.isPrefixUnaryExpression(node) && /\.contains\(document\.activeElement\)$/.test(node.operand.getText(tree))) yield {symbol:"focus",node};
+        },
+    });
+});

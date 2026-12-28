@@ -56,7 +56,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
             const rows = now.rules.slice(0,shown).map(r => row({title:r.name,stacked:true,tone:r.trouble ? "wait" : r.enabled ? "good" : "off",
                 detail:[startText(r),r.project && names.get(r.project),r.trouble && "시작하지 못함"].filter(Boolean).join(" · "),
                 data:{rule:r.id},open:() => app.open("automation",{automation:r.id}),
-                actions:r.trigger === "manual" ? [button("실행",() => start(r),{kind:"quiet",blocked:r.enabled ? "" : "꺼져 있는 자동화입니다."})] : [enabling(r)]}));
+                actions:r.trigger === "manual" ? [button("실행",() => start(r),{kind:"quiet",data:{key:"start:" + r.id},blocked:r.enabled ? "" : "꺼져 있는 자동화입니다."})] : [enabling(r)]}));
             list.replaceChildren(...(rows.length ? rows : [h("p",{class:"ui-quiet"},"아직 자동화가 없습니다.")]),
                 ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : []));
         }});

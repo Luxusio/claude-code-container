@@ -53,7 +53,7 @@ To install it, enter the full path of `plugin` at **플러그인 추가 → 폴�
 | `api` | Lowest version of this contract needed, now `0.2`. `choices`, `choicesFrom`, `past`, `automations` and `needs` came with it. Required. It is experimental: a later version may change it |
 | `title` | Name for the user |
 | `permissions` | What it asks CCC for, see below |
-| `settings` | What the user fills in: `key`, `title`, `type` (`text`, `number`, `boolean`, `choice` with `choices`, `secret`), and optionally `default`, `description`, `address`, `env`. The settings of a trigger may also have `choicesFrom`, see [Names instead of IDs](#names-instead-of-ids) |
+| `settings` | What the user fills in: `key`, `title`, `type` (`text`, `number`, `boolean`, `choice` with `choices`, `secret`), and optionally `default`, `description`, `address`, `required`, `env`. With `required: false` nobody is told that the value is missing. The settings of a trigger may also have `choicesFrom`, see [Names instead of IDs](#names-instead-of-ids) |
 | `views` | Screens: `id`, `title`, `tool`, and `place` with `panel`, `widget` or both. Default: `panel` |
 | `state` | Resources whose changes the views hear about. `{project}` is replaced by the ID of the project |
 | `domains` | Addresses of other computers that the views use, such as `https://api.example.com` |

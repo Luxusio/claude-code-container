@@ -34,7 +34,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
             if (!now) return list.replaceChildren();
             const names = new Map(now.projects.map(p => [p.id,p.loose ? "프로젝트 없음" : p.name])), more = now.tasks.length - shown;
             list.replaceChildren(...(now.tasks.length ? now.tasks.slice(0,shown).map(t => row({title:t.title,tip:t.title,stacked:true,tone:"off",detail:names.get(t.project) ?? "",data:{todo:t.id},
-                open:() => app.open("tasks",{task:t.id}),actions:[button("맡기기",() => give(t),{data:{give:t.id}})]})) : [h("p",{class:"ui-quiet"},"적어 둔 일이 없습니다.")]),
+                open:() => app.open("tasks",{task:t.id}),actions:[button("맡기기",() => give(t),{data:{give:t.id,key:"give:" + t.id}})]})) : [h("p",{class:"ui-quiet"},"적어 둔 일이 없습니다.")]),
                 ...(more > 0 ? [button(`${more}개 더 보기`,() => app.open("tasks",{}),{kind:"quiet"})] : []));
         }});
     const {give} = taskActions(app,found);
