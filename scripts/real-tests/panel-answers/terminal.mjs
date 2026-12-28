@@ -130,4 +130,28 @@ export const parts = {
         await t.page.getByRole("button",{name:"다시 연결"}).waitFor({state:"detached"});
         await t.page.locator(".term-screen:not(.fixed)").waitFor();
     },
+    async "a finger scrolls the output, and a program that uses the whole screen"(t) {
+        const first = () => t.page.locator(".xterm-rows > div").first().textContent();
+        const lines = Array.from({length:200},(_,i) => "line " + (i + 1)).join("\r\n");
+        await t.on("sessionRead",{answer:once(lines)});
+        await begin(t,shell("a"));
+        await t.page.locator(".xterm-rows > div").filter({hasText:"line 200"}).waitFor();
+        const keys = await t.page.context().newCDPSession(t.page), {x,y} = await t.page.locator(".xterm-screen").boundingBox();
+        const pull = async () => {
+            await keys.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x + 50,y:y + 50}]});
+            for (let way = 10; way <= 210; way += 10) await keys.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x + 50,y:y + 50 + way}]});
+            await keys.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+            await t.settle();
+        };
+        const before = Number((await first()).slice(5));
+        await pull();
+        const moved = before - Number((await first()).slice(5));
+        assert.ok(moved >= 9 && moved <= 14,"as far as the finger: " + moved);
+        assert.equal((await t.calls("sessionInput")).length,0);
+        await t.on("sessionRead",{answer:{...output("\x1b[?1049hfull"),cursor:lines.length + 12,end:lines.length + 12}});
+        await t.page.locator(".xterm-rows > div").filter({hasText:"full"}).first().waitFor();
+        await t.on("sessionRead",{held:true});
+        await pull();
+        assert.match((await t.calls("sessionInput")).map(c => c.params.data).join(""),/^(?:\x1b\[A){9,14}$/);
+    },
 };

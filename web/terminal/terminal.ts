@@ -135,6 +135,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         cursorAsked = !replaying && about === 6 && !term.options.disableStdin;
         return replaying;
     });
+    const rowHeight = () => (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
     const takes = () => status.owner && status.state === "running";
     const refused = () => { tell({note:notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
     /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
@@ -188,6 +189,24 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         term.options.macOptionClickForcesSelection = taken;
         term.options.altClickMovesCursor = !taken;
     },true);
+    // xterm follows a wheel, but no finger.
+    let finger: {y: number} | undefined;
+    root.addEventListener("touchstart",({touches}) => { finger = touches.length === 1 ? {y:touches[0].clientY} : undefined; },{passive:true});
+    root.addEventListener("touchmove",event => {
+        if (!finger || event.touches.length !== 1) return;
+        const {clientX,clientY} = event.touches[0], back = clientY > finger.y;
+        // A window that only watches can show less than all rows. The browser moves those, and its place counts from the end.
+        const hidden = root.classList.contains("fixed") ? root.scrollHeight - root.clientHeight : 0;
+        if (hidden > 1 && (back ? hidden + root.scrollTop > 1 : root.scrollTop < -1)) { finger.y = clientY; return; }
+        event.preventDefault();
+        const height = rowHeight(), rows = height ? Math.trunc((clientY - finger.y) / height) : 0;
+        if (!rows) return;
+        finger.y += rows * height;
+        if (term.buffer.active.type === "normal" && term.modes.mouseTrackingMode === "none") return term.scrollLines(-rows);
+        // The program scrolls by itself, and xterm tells it as it does for a wheel.
+        for (let n = Math.abs(rows); n > 0; n--) root.querySelector(".xterm-screen")!.dispatchEvent(new WheelEvent("wheel",
+            {deltaY:-Math.sign(rows),deltaMode:WheelEvent.DOM_DELTA_LINE,clientX,clientY,bubbles:true,cancelable:true}));
+    },{passive:false});
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
@@ -407,8 +426,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         /** What is on the screen now, and where its last line ends, in pixels from the top. */
         screen() {
             const {active} = term.buffer, lines = Array.from({length:term.rows},(_,i) => active.getLine(active.baseY + i)?.translateToString(true) ?? "");
-            const height = (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
-            return {text:lines.join("\n"),end:lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0) * height};
+            return {text:lines.join("\n"),end:lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0) * rowHeight()};
         },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
