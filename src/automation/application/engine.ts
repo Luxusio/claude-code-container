@@ -449,7 +449,8 @@ export function createEngine(ports: EnginePorts) {
             void drive(run.id);
             await ports.breathe();
         }
-        const failed = open.filter(r => Object.values(r.activities).some(a => a.state === "failed"));
+        // Read again: the user may have continued one meanwhile.
+        const failed = runs.open().filter(r => failureOf(r));
         for (const rule of new Set(failed.map(r => r.rule))) for (const run of failed.filter(r => r.rule === rule).slice(0,-maxFailed)) cancel(run.id,"실패한 실행이 많아 오래된 것부터 끝냈습니다.");
     }
     function cancel(id: string, message?: string) {

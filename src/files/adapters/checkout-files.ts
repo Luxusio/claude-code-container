@@ -125,7 +125,7 @@ function replace(root: string, path: string, wanted: Buffer, expected: string) {
         // Writing through a second name could reach a file of another project.
         writing(() => accessSync(join(held.at,name),constants.W_OK),() => new ServerError("file-readonly","This file is write-protected. Nothing was saved."));
         if (before.names > 1) throw new ServerError("file-shared","This file has other names (hard links). Nothing was saved.");
-        inFolder(() => { exchangeIn(held,name,wanted,before.mode,() => {
+        inFolder(() => { exchangeIn(held,name,wanted,before,() => {
             const latest = digest(read(held,name).bytes);
             if (latest !== expected) throw changed(latest);
         }); });

@@ -2056,7 +2056,7 @@ describe("assertWorkspaceBranch", () => {
     // A nested repository ccc declines to manage must not become one it will delete. Before the
     // skip existed the scan aborted the command outright, so `--force` could never reach this
     // content; the skip removed that accident and this is the guard that replaces it.
-    it("warns before deleting a workspace holding a repository it could not inspect, and -f goes through", () => {
+    it("keeps a workspace holding a repository it could not inspect, also with -f, until somebody has dealt with it", () => {
         const workspace = getWorkspacePath(repoPath, "feature-login");
         spawnSync("git", ["branch", "feature-login"], { cwd: repoPath, stdio: "pipe" });
         spawnSync("git", ["worktree", "add", workspace, "feature-login"], { cwd: repoPath, stdio: "pipe" });
@@ -2107,20 +2107,19 @@ describe("assertWorkspaceBranch", () => {
             expect(warned.errors.join(" "), "the warning reaches a terminal too")
                 .not.toContain(String.fromCharCode(0x1b));
             if (process.platform !== "win32") expect(warned.errors.join(" ")).toContain("\\u001b");
-            // The exact phrase, not just "-f": the workspace path contains a UUID, so a bare
-            // toContain("-f") passes on the path and would have let the advice disappear.
-            expect(warned.errors.join(" "), "and it must name the way through")
-                .toContain("re-run with -f");
+            expect(warned.errors.join(" "), "and it must name the way through").toContain("delete it yourself");
+            // Nobody has seen what is in it, so -f says no more than that the user has not looked.
+            expect(removeWorkspace(repoPath, "feature-login", { force: true }).errors.join(" ")).toContain("does not know what would be lost");
             expect(existsSync(uncommitted), "and nothing is lost yet").toBe(true);
 
-            // With -f: a command that removes a workspace removes what is inside it.
+            rmSync(nestedPath, { recursive: true });
             forced = removeWorkspace(repoPath, "feature-login", { force: true });
         } finally {
             process.stderr.write = originalWrite;
             rmSync(nestedSource, { recursive: true, force: true });
         }
 
-        expect(forced.errors, "-f is the operator saying they know").toEqual([]);
+        expect(forced.errors).toEqual([]);
         expect(forced.removed.length).toBeGreaterThan(0);
         expect(existsSync(workspace), "the workspace is gone").toBe(false);
     });
@@ -9890,7 +9889,7 @@ describe("a worktree registered on the other side of the container boundary", ()
         // decision and was false about the run: `ccc rm -f` prints this line and then deletes
         // those files. Same defect as the sibling NOTE's "will not delete it".
         expect(notice, "including what -f then does to them")
-            .toContain("`ccc @<branch> rm -f` deletes along with the workspace");
+            .toContain(`\`ccc ${workspaceMark("<branch>")} rm -f\` deletes along with the workspace`);
         // And the caveat, asserted rather than left to a line count. The only thing holding
         // it in place was the escaping test's assertion on how many lines this NOTE has, so
         // a reword to the OPPOSITE meaning — "and there is nothing you can do about that" —
@@ -10301,7 +10300,7 @@ describe("the remedy for an ownership refusal, run end to end", () => {
     function followTheRemedy(note: string, workspacePath: string, source: string, branch: string) {
         expect(note).toContain("delete the workspace directory yourself");
         rmSync(workspacePath, { recursive: true, force: true });
-        expect(note).toContain("run `ccc @<branch>` in the source folder");
+        expect(note).toContain(`run \`ccc ${workspaceMark("<branch>")}\` in the source folder`);
         try { return createWorkspace(source, branch); } catch (error) {
             const commands = (error as Error).message.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("git -"));
             expect(commands, (error as Error).message).not.toEqual([]);
@@ -11357,10 +11356,10 @@ describe("the skip NOTE, in both layouts", () => {
         expect(notice, "but it must not promise a repair by a command that raises")
             .not.toContain("the only one that repairs");
         expect(notice, "nor promise a deletion that is refused")
-            .not.toContain("`ccc @<branch> rm -f` deletes");
+            .not.toContain(`\`ccc ${workspaceMark("<branch>")} rm -f\` deletes`);
         // What it gives instead is the ownership refusal's remedy, which was run end to end
         // in this layout and terminates.
-        expect(notice.replace(/\s+/g, " "), "and it gives the one that works").toContain("then run `ccc @<branch>` in the source folder");
+        expect(notice.replace(/\s+/g, " "), "and it gives the one that works").toContain(`then run \`ccc ${workspaceMark("<branch>")}\` in the source folder`);
         expect(notice, "and not one that forgets other working trees").not.toContain("worktree prune");
     });
 });

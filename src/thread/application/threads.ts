@@ -1,5 +1,5 @@
 import type { Ask } from "../../agent/application/index.js";
-import { mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
+import { isAnswer, mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
 import { forUserOnly, meaningOf, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
@@ -139,7 +139,7 @@ export function createThreads(ports: Ports) {
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
             const said = words.get(key)?.words;
             return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
-                ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
+                ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
         });
         for (const talk of past.talks) {
             if (talk.archived || talk.id === mainTalk || open.has(talk.id)) continue;
@@ -271,7 +271,7 @@ export function createThreads(ports: Ports) {
             if (!waiting.length) return false;
             let state = store(project).read();
             // The user answered a question or wrote to it. That is worth a turn wherever it is.
-            const byUser = waiting.some(m => m.from === operator);
+            const byUser = waiting.some(m => m.from === operator || isAnswer(m.id));
             if (state.main?.session === session) {
                 state = refill(project,state);
                 if (!byUser && (state.stopped || state.turns <= 0)) return false;
@@ -351,6 +351,7 @@ export function createThreads(ports: Ports) {
             if (repeated !== undefined && repeated !== "undeliverable") return {thread:thread.id,state:"sent before"};
             if (thread.app) throw new ThreadError("unsupported","Only the desktop app of this tool opens this conversation. Start a new thread, and give it what it needs to know from thread_read.");
             if (thread.runs && from?.closed !== undefined) throw new ThreadError("conflict","The user is closing this thread right now, so nothing was sent. Tell the user what you wanted from it, and ask whether it should go on.");
+            if (isAsked && thread.runs && !thread.asked) throw new ThreadError("conflict","The user has this conversation open in a terminal, so nothing was sent. Ask the user to go on there or to end that session first.");
             if (isAsked && thread.runs) throw new ThreadError("conflict","It still works on the last question, and takes the next one after that. Wait until CCC reports its answer.");
             if (!isAsked && !takesMessages(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
             if (thread.open && !thread.runs) throw new ThreadError("conversation-open","This conversation is open in another program. Ask the user to go on there or to close it first.");

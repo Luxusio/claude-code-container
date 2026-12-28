@@ -1,19 +1,11 @@
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "fs";
+import { closeSync, constants as fsConstants, lstatSync, openSync, readSync } from "fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "path";
 
+import { sameOpenedFile, statOfOpened, statOfPath } from "./file-identity.mjs";
 import { DeviceLabStateFileError } from "../../domain/state-file-error.mjs";
 export { DeviceLabStateFileError };
 
 export const DEVICE_LAB_STATE_FILE_LIMIT_BYTES = 256 * 1024;
-
-/** @param {import("node:fs").Stats} opened @param {import("node:fs").Stats} path */
-function sameOpenedFile(opened, path) {
-    if (!opened.isFile() || !path.isFile() || path.isSymbolicLink()) return false;
-    if (opened.nlink !== 1 || path.nlink !== 1) return false;
-    if (opened.dev !== 0 && path.dev !== 0 && opened.dev !== path.dev) return false;
-    if (opened.ino !== 0 && path.ino !== 0 && opened.ino !== path.ino) return false;
-    return true;
-}
 
 /** @param {number} descriptor @param {number} limitBytes @param {string} prefix @returns {Buffer} */
 function readBounded(descriptor, limitBytes, prefix) {
@@ -37,7 +29,7 @@ export function readDeviceLabBinaryFile(file, prefix, limitBytes = DEVICE_LAB_ST
  * @param {string} file
  * @param {string} prefix
  * @param {number} limitBytes
- * @param {(descriptor: number, stat: import("node:fs").Stats) => Value} operation
+ * @param {(descriptor: number, stat: import("node:fs").BigIntStats) => Value} operation
  * @returns {Value | null}
  */
 export function withDeviceLabReadableFile(file, prefix, limitBytes, operation) {
@@ -46,8 +38,8 @@ export function withDeviceLabReadableFile(file, prefix, limitBytes, operation) {
     try {
         const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
         descriptor = openSync(file, fsConstants.O_RDONLY | noFollow | (fsConstants.O_NONBLOCK ?? 0));
-        const opened = fstatSync(descriptor);
-        const path = lstatSync(file);
+        const opened = statOfOpened(descriptor);
+        const path = statOfPath(file);
         if (!sameOpenedFile(opened, path)) throw new DeviceLabStateFileError(`${prefix}-state-invalid`);
         if (opened.size > limitBytes) throw new DeviceLabStateFileError(`${prefix}-file-too-large`);
         operationStarted = true;

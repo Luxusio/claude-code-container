@@ -25,7 +25,8 @@ const another = 5;
  *  "=": take away what stands there for certain. "-": what may stand there. "?": a mount that was taken
  *  away before while a program used it. Nothing is done about it, but it is no other folder. "~": a place that the container is meant to have. "rw", "ro": attach /ccc-src/0, 1, … in this order.
  *  Instead of a mount they have "<how> <device> <inode> <path>" of the folder that CCC saw. How: "1" if the engine runs on this
- *  system, "0" if not, "r" if not and nothing can be written there, or the name of a file that CCC put into the folder. After the path
+ *  system, "0" if not, "r" if not and nothing can be written there, the name of a file that CCC put into the folder, or
+ *  "p" if CCC could put none there, so that only the path can tell. After the path
  *  it stands once more in the other spelling of its accents. Another folder is not attached.
  *  Without steps it prints the mounts.
  *
@@ -50,6 +51,8 @@ open(my $self,"<","self/mountinfo") or die "mounts: $!\n"; my %source=map { $_->
 # On another system the numbers can differ, but not how the folder is called there without any link on the way.
 sub same { my ($from,$key)=@_; my ($here,$dev,$ino,$path)=split / /,$key,4; my @is=stat $from or return 0;
   return $is[1] eq $ino && $is[0] eq $dev if $here eq "1"; return 1 if $is[1] eq $ino || $here =~ /^\./ && -f "$from/$here";
+  # An engine that does not see the folder makes an empty one at the same path.
+  return 0 if $here !~ /^[pr]$/;
   my $root=(split / /,$source{$from},2)[1]; $root =~ s/\\([0-7]{3})/chr oct $1/ge; for ($root,$path) { utf8::decode($_); $_=lc }
   # The folder is a whole volume there. That says nothing about which one, unless it is a drive or nobody can prepare another one.
   return $here eq "r" || $path =~ m{^[a-z]:/?(\n|$)} if $root eq "/";
@@ -277,6 +280,8 @@ function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: 
     after.folders.sort((a,b) => wanted.findIndex(w => w.target === a.target) - wanted.findIndex(w => w.target === b.target));
     record(id,now.started,after);
     if (changed) throw new FolderAttachError("its place was changed inside the container. Stop the container, then nothing of it can reach the folder",before.folders.find(b => b.target === changed)?.host,true);
+    if (outcome.another && !native) throw new FolderAttachError("the container engine does not see it, or another folder is in its place now. "
+        + "Share the folder with the engine, then try again. Colima: colima start --mount <folder>:w. Docker Desktop: Settings > Resources > File sharing",add.length === 1 ? add[0].host : undefined);
     if (problem !== undefined) throw new FolderAttachError(problem,add.length === 1 ? add[0].host : undefined);
     for (const {host,proof} of add) assertBindMountSourceIdentity(host,proof);
     if (withdrawn !== undefined && after.held.some(h => h.target === withdrawn)) throw new FolderInUseError();
@@ -288,13 +293,14 @@ function withMarks(add: readonly {target: string; proof: ReturnType<typeof captu
     try {
         return use(steps.map(step => {
             const proof = step.host === undefined ? undefined : add.find(f => f.target === step.target)?.proof;
-            if (!proof || !lstatSync(proof.realpath).isDirectory()) return step;
+            if (!proof) return step;
             const name = mountMarkerName();
             let how = name;
-            try {
+            if (!lstatSync(proof.realpath).isDirectory()) how = "p";
+            else try {
                 createBelow(proof.realpath,name,"",{mode:0o600});
                 made.push({root:proof.realpath,name});
-            } catch (error) { how = (error as NodeJS.ErrnoException).code === "EROFS" ? "r" : "0"; }
+            } catch (error) { how = (error as NodeJS.ErrnoException).code === "EROFS" ? "r" : "p"; }
             return {...step,mount:step.mount!.replace(/^\S+/,how)};
         }));
     } finally {

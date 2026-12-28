@@ -1,4 +1,4 @@
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -165,4 +165,13 @@ it("opens text up to its limit and nothing else", async () => {
     await expect(call("fileRead",{...at,path:"latin"})).rejects.toMatchObject({code:"file-binary"});
     await expect(call("fileRead",{...at,path:"large"})).rejects.toMatchObject({code:"file-large"});
     await expect(call("fileRead",{...at,path:"none"})).rejects.toMatchObject({code:"file-missing"});
+});
+
+it.skipIf(process.getuid?.() !== 0 && !process.getgroups?.().some(g => g !== process.getgid!()))("keeps the owner and the group of a file that it saves", async () => {
+    const {call,at} = setup(), path = "src/한글.ts", file = join(home,"a",path), isRoot = process.getuid!() === 0;
+    const uid = isRoot ? 1234 : process.getuid!(), gid = isRoot ? 2345 : process.getgroups!().find(g => g !== process.getgid!())!;
+    chownSync(file,uid,gid);
+    const {revision} = await call("fileRead",{...at,path});
+    await call("fileWrite",{...at,path,text:"mine",revision});
+    expect([readFileSync(file,"utf8"),statSync(file).uid,statSync(file).gid]).toEqual(["mine",uid,gid]);
 });
