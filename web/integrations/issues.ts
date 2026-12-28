@@ -1,6 +1,6 @@
 import { createIntents } from "../app/change";
 import { arrange, keepPut } from "../app/dom";
-import { badge, button, details, empty, field, h, input, select, setButton, textarea, toggle } from "../ui";
+import { badge, button, details, empty, field, h, input, lateDrawing, select, setButton, textarea, toggle } from "../ui";
 import { describe, fieldsOf, isAdded, queryHelp, withValue, type Found, type Issue, type IssueRecord, type Linked, type Mapping, type MergeRequest,
     type State, type Watch } from "./model";
 import type { Host, View } from "./panel";
@@ -33,7 +33,10 @@ export function issuesView(host: Host): View {
     const trackers = () => state!.connections.filter(c => c.tracks);
     const dirty = () => draft !== undefined && JSON.stringify(draft) !== saved;
 
+    /** Tells the button of one draft from that of the next, also before it has an id. */
+    let drafts = 0;
     function choose(watch?: Watch) {
+        drafts++;
         const first = trackers()[0];
         found = undefined;
         if (!first) { draft = undefined; return; }
@@ -45,7 +48,7 @@ export function issuesView(host: Host): View {
     async function search() {
         if (!draft) return;
         const {connection,query} = draft, mine = ++turn;
-        const answer = await host.act(() => host.request<Found>("integrationIssues",{connection,query}),{place:problem,again:search});
+        const answer = await host.act(() => host.request<Found>("integrationIssues",{connection,query}),{place:problem,again:search,about:() => turn});
         // A later search, or another condition, owns the list now.
         if (!answer || mine !== turn || !host.alive()) return;
         found = answer;
@@ -69,7 +72,7 @@ export function issuesView(host: Host): View {
             saved = JSON.stringify({...d,id:next.id});
         }
         await host.reload();
-        if (isShown && draft === own && (!dirty() || !form.contains(document.activeElement))) drawForm();
+        if (isShown && draft === own && !dirty()) drawLater();
     }
     async function removeWatch(id: string) {
         const text = "이 조건으로 더 이상 이슈를 찾지 않습니다. 시작한 세션은 유지합니다.";
@@ -82,7 +85,8 @@ export function issuesView(host: Host): View {
         if (!error) return h("p",{class:"ui-quiet"},clock(at) + " 확인 · 이슈 " + count + "개" + (complete ? "" : " 이상"));
         return h("p",{},badge("감시 오류","bad")," " + error + (nextAt ? " " + clock(nextAt) + "에 다시 확인합니다." : ""));
     }
-    function drawForm() {
+    const {now:drawForm,late:drawLater} = lateDrawing(form,makeForm);
+    function makeForm() {
         if (!state || !draft)
             return form.replaceChildren(empty("연결된 이슈 서비스가 없습니다.",{action:{label:"연결 추가",run:() => host.show("connections")}}));
         const d = draft, {connections,watches} = state;
@@ -108,7 +112,7 @@ export function issuesView(host: Host): View {
         number.step = "0.5";
         const every = field("확인 간격 (분)",number);
         function checkAndSave() {
-            if (inRange(d.everySeconds)) return host.act(() => save({...d},d),{place:problem});
+            if (inRange(d.everySeconds)) return host.act(() => save({...d},d),{place:problem,about:() => draft});
             every.error("0.5분에서 1440분 사이로 입력하세요.");
             number.focus();
         }
@@ -127,11 +131,12 @@ export function issuesView(host: Host): View {
             }}),
                 d.enabled && toggle("찾은 이슈 자동 시작",{checked:d.autoStart,onchange(on) { d.autoStart = on; }})),
             d.enabled && h("div",{class:"ig-row"},every.root),
-            h("div",{class:"ig-row"},button(d.id ? "조건 저장" : "새 조건 저장",checkAndSave,{kind:"main"}),button("조회",search),
-                d.id && h("div",{class:"ig-apart"},button("조건 삭제",() => host.act(() => removeWatch(d.id!),{place:problem}),{kind:"quiet"}))),
+            h("div",{class:"ig-row"},button(d.id ? "조건 저장" : "새 조건 저장",checkAndSave,{kind:"main",data:{key:"save-watch:" + drafts}}),button("조회",search,{data:{key:"search"}}),
+                d.id && h("div",{class:"ig-apart"},button("조건 삭제",() => host.act(() => removeWatch(d.id!),{place:problem,about:() => draft}),{kind:"quiet",data:{key:"remove-watch"}}))),
             problem,status && watchStatus(status)));
     }
-    function drawTop() {
+    const {now:drawTop,late:drawTopLater} = lateDrawing(top,makeTop);
+    function makeTop() {
         const count = (is: (r: IssueRecord) => boolean) => state!.records.filter(is).length;
         const running = count(r => r.state === "starting" || r.main === "running"), waiting = count(r => r.state === "waiting");
         let limit = state!.limit;
@@ -146,7 +151,7 @@ export function issuesView(host: Host): View {
             number.focus();
         }
         top.replaceChildren(h("div",{class:"ig-row"},h("b",{},"개발 중 " + running + " / " + state!.limit),waiting > 0 && badge("대기 " + waiting,"wait")),
-            h("div",{class:"ig-row ig-limit"},most.root,button("적용",apply)),topProblem);
+            h("div",{class:"ig-row ig-limit"},most.root,button("적용",apply,{data:{key:"apply-limit"}})),topProblem);
     }
     async function start(connection: string, key: string, copy?: Copy) {
         const {value:record,told} = await host.change<IssueRecord>({about:key + " 이슈",done:r => r.state === "started" ? "세션을 시작했습니다." : r.text,
@@ -333,8 +338,8 @@ export function issuesView(host: Host): View {
             const fresh = !before || !draft || gone;
             if (fresh) choose(next.watches[0]);
             // Do not take a half-typed query or number away.
-            if (fresh || !dirty() && !form.contains(document.activeElement)) drawForm();
-            if (!before || !top.contains(document.activeElement) || before.limit !== next.limit) drawTop();
+            if (fresh) drawForm(); else if (!dirty()) drawLater();
+            if (!before || before.limit !== next.limit) drawTop(); else drawTopLater();
             drawList();
             if (fresh && draft && next.connections.find(c => c.id === draft!.connection)?.token) void search();
         },

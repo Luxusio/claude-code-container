@@ -3,7 +3,7 @@ import { questions } from "../accounts/parts/question";
 import { createIntent } from "../app/change";
 import type { App, PanelModule, Scope, Send } from "../app/contract";
 import { explain } from "../app/errors";
-import { h, loading, notice, toast } from "../ui";
+import { h, lateDrawing, loading, notice, toast } from "../ui";
 import { ruleActions } from "./actions";
 import { choicesFrom, noChoices } from "./choices";
 import { codeView, importView } from "./document";
@@ -368,9 +368,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         ground.environment = standard && standard.effective.environment === "docker" ? "docker" : "local";
         choicesOf = place;
     }
+    const renewal = lateDrawing(main,() => { if (!disposed) editor?.renew?.(); });
     async function loadAccounts() {
         const more = await offers.loadAccounts();
-        if (more && !disposed && !main.contains(document.activeElement)) editor?.renew?.();
+        if (more) renewal.late();
     }
     async function loadGround() {
         const [page,links] = await Promise.all([app.request("pageOptions").catch(() => undefined),

@@ -4,7 +4,7 @@ import type { Option, Tone } from "../ui";
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
 /** `<plugin>/<id>` for a service that a plugin adds. */
 export type Kind = BuiltinKind | `${string}/${string}`;
-export interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; description?: string }
+export interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; required?: boolean; description?: string }
 export interface AddedKind { kind: `${string}/${string}`; title: string; settings: Setting[] }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";
 export type Place = "local" | "docker";

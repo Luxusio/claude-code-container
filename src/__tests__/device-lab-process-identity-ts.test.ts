@@ -256,7 +256,7 @@ describe("native process identity remaining allowance", () => {
             if (String(args[0]) === `/proc/${process.pid}/stat`) remaining = 0;
             return output;
         }) as typeof nativeRead);
-        const expected = mismatch ? { ...actual, startToken: `${actual.startToken}0`, stable: undefined } : actual;
+        const expected = mismatch ? { ...actual, startToken: `${actual.startToken}0` } : actual;
         const probeLiveness = vi.fn(() => "alive" as const);
         expect(inspectDeviceRuntimeProcessIdentity(expected, process.pid, { remainingMs: () => remaining, probeLiveness }))
             .toEqual(mismatch ? { status: "mismatch", current: actual, liveness: "alive" } : { status: "unavailable", current: null, liveness: "unknown" });
@@ -280,7 +280,7 @@ describe("native process identity remaining allowance", () => {
         expect(actual).toBeTruthy();
         spawn.mockClear();
         expire = true;
-        const expected = mismatch ? { ...actual, startToken: `${actual.startToken}0`, stable: undefined } : actual;
+        const expected = mismatch ? { ...actual, startToken: `${actual.startToken}0` } : actual;
         const probeLiveness = vi.fn(() => "alive" as const);
 
         expect(inspectDeviceRuntimeProcessIdentity(expected, 321, { platform, remainingMs: () => remaining, probeLiveness }))

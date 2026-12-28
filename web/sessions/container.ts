@@ -1,4 +1,4 @@
-import { createIntent } from "../app/change";
+import { createIntents } from "../app/change";
 import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
 import { repairable, repairLabel, repairs } from "../environments/repair";
@@ -23,7 +23,8 @@ export function createContainer(app: App, name: string, target: () => {project: 
     let state: Container = checking;
     let asking: AbortController | undefined;
     let shown = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined;
-    const preparing = createIntent();
+    /** One of each container. The answer about one says nothing about the wish for another. */
+    const wishes = createIntents();
     /** A start that waits for the next state that lasts. */
     let waiting: {done(): void; failed(error: Error): void} | undefined;
 
@@ -107,7 +108,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
     }
     function prepare() {
         show({state:"working",label:"준비 중",text:working.prepare},instead());
-        const params = target();
+        const params = target(), preparing = wishes(JSON.stringify(params));
         // Whoever closes the dialog or chooses another place knows that the preparation goes on, but not that it failed.
         // It is shown here exactly as long as `ask` takes the answer.
         const mine = turn;

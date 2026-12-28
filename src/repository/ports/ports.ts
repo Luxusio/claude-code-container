@@ -49,6 +49,8 @@ export interface Git {
     /** Git holds the index of this worktree, as during its first checkout. */
     preparing(directory: string): boolean;
     contains(path: string, commit: string): Promise<boolean>;
+    /** The first commit that the current one goes back to. Every clone has the same. */
+    firstCommit(path: string): Promise<string | undefined>;
     /** Clones into a new folder. Answers `false` for the branch if the remote has no commits. */
     clone(url: string, directory: string): Promise<{defaultBranch?: string}>;
     origin(common: string): Promise<{url?: string; defaultBranch?: string}>;
@@ -86,7 +88,7 @@ export interface Places {
     /** Where a managed original lives. One place per repository. */
     original(key: string, name: string): string;
     /** Runs `fill` on a new folder and moves the finished result into place. Removes what earlier attempts left. */
-    publish<T>(directory: string, fill: (partial: string) => Promise<T>): Promise<T>;
+    publish(directory: string, fill: (partial: string) => Promise<void>): Promise<void>;
     digest(text: string): string;
 }
 /** A session of CCC, in the words of the page. */
@@ -128,8 +130,8 @@ export interface Ports {
      *  `unlocated`: others that may work here too, because a folder they were started with cannot be found.
      *  `known`: folders where a connected one may be now, if it was moved. */
     sessionsIn(path: string, known: readonly string[], connections: {project: string; id: string}[]): Promise<{here: SessionView[]; unlocated: SessionView[]}>;
-    /** Sessions of the ccc command and running containers that use this folder. */
-    outsideUsers(path: string): Promise<number>;
+    /** Sessions of the ccc command and running containers that use this folder. `unknown`: no session, but the containers cannot be asked. */
+    outsideUsers(path: string): Promise<number | "unknown">;
     /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
     beforeRemove?(folder: LeavingFolder): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */

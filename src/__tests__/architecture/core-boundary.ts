@@ -10,7 +10,7 @@ const hyperVDataModules = new Set([
     "@ccc/hyper-v/lifecycle", "@ccc/hyper-v/lifecycle/index.js",
 ]);
 const hyperVPurePlanningModules = new Set(["@ccc/hyper-v/lifecycle", "@ccc/hyper-v/lifecycle/index.js"]);
-const hyperVPurePlanners = new Set(["reconcileHyperVHostNetwork", "planHyperVHostNetworkCleanup"]);
+const hyperVPurePlanners = new Set(["hyperVHostSubnetIsFree", "reconcileHyperVHostNetwork", "planHyperVHostNetworkCleanup"]);
 const flowPeerLayers = new Map<string, CoreLayer>([
     ["application/device-flow.mjs", "application"],
     ["domain/device-flow.mjs", "domain"],
@@ -52,6 +52,7 @@ const sharedPolicies = new Map([
 const sharedProviderRules = [
     "providers/domain/lifecycle/machine-state.mjs", // what a look at a machine means
     "providers/domain/recorded-file.mjs", // what a look at a recording's file means
+    "providers/domain/device-name.mjs", // which id a name gives
     "providers/domain/android-wireless.mjs", // which Android serials are network addresses
 ];
 function namesSharedProviderRule(specifier: string, file: string): boolean {

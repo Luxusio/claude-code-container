@@ -10,7 +10,7 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 | `folderReveal` | `project, checkout?` | Shows a connected folder in the file manager of this computer. Never a path from the page. `folder-not-shown` without such a program |
 | `projectLoose` | | A project with an empty folder of its own in `~/.ccc/sessions`, for a session without a project (`loose`). The last one that was never used is given again. It is archived with its last session unless it still has an open task, and with one it is not given again. Its files stay, and `projectOpen` with its folder makes it an ordinary project. Folders of earlier versions stay in `~/ccc-sessions` and keep working |
 | `projectRename`, `projectArchive` | `project`, `name` or `archived` | The project |
-| `checkoutConnect`, `checkoutRelink`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
+| `checkoutConnect`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
 | `sessionList` | `project` | Sessions with `title`, `label` (tool and number, `Claude 2`), `parent`, `refs`, `state`, `pid`, `agent?`, `activity?`, `resumable?` |
 | `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was removed, the answer is `exited`, and nothing is started. That holds for good: the terminal owner keeps the used IDs in `~/.ccc/server/pty/used-requests`. |
 | `sessionRead` | `project, id, client, after, wait?` | `data, cursor, gap, missing?, owner, lease?, sequence?, state, cols, rows` |

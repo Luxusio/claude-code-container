@@ -1,4 +1,4 @@
-import { talkRuntimes, type TalkRuntime } from "../../agent/domain/conversation.js";
+import { talkRuntimes, type TalkRuntime } from "../../agent/domain/index.js";
 
 /** The AI tools that CCC starts on this computer, each by one command. */
 export const tools = talkRuntimes;

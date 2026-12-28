@@ -75,7 +75,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
         actions:[button("보관 해제",() => doing(talk.id,() => archiveTalk(app,talk,{},() => void doing("open",() => openTalk(app,folder,{...talk,archived:undefined})))),{data:{key:"a:" + talk.id}})]});
     function groupOf(group: Group, all: boolean) {
         const shown = all || open.has(group.id) ? group.items : group.items.slice(0,first), left = group.items.length - shown.length;
-        const made = section(group.name,[...shown.map(i => "session" in i ? sessionOf(i.session,i.at) : talkOf(i.folder,i.talk)),left > 0 && button("모두 보기 " + group.items.length,() => { open.add(group.id); draw(); },{kind:"quiet"})],group.path ? {hint:group.path} : {});
+        const made = section(group.name,[...shown.map(i => "session" in i ? sessionOf(i.session,i.at) : talkOf(i.folder,i.talk)),left > 0 && button("모두 보기 " + group.items.length,() => { open.add(group.id); draw(); },{kind:"quiet",data:{key:"o:" + group.id}})],group.path ? {hint:group.path} : {});
         made.dataset.group = group.id;
         return made;
     }
@@ -92,11 +92,16 @@ export const mount: PanelModule["mount"] = (root,app) => {
             .map(g => ({...g,items:!query || g.name.toLowerCase().includes(query) ? g.items : g.items.filter(({name}) => name.toLowerCase().includes(query))})).filter(g => g.items.length);
         const projects = chosen.value ? [] : store.projects().filter(p => p.archived && !p.loose && p.name.toLowerCase().includes(query));
         tools.hidden = !groups.length && !store.projects().some(p => p.archived && !p.loose);
+        // All of a project are shown: the first one that was not there before.
+        const became = (key: string) => {
+            const item = key.startsWith("o:") ? groups.find(g => g.id === key.slice(2))?.items[first] : undefined;
+            return item && "a:" + ("session" in item ? item.session.id : item.talk.id);
+        };
         keepFocus(list,search,() => { list.replaceChildren(...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),
             ...(projects.length ? [section("보관한 프로젝트",projects.map(p => row({lead:icon("folder"),title:p.name,tip:p.checkouts.map(c => c.path).join("\n"),
                 open() { app.select({project:p.id}); void store.loadSessions(p.id); },actions:[button("복원",() => doing(p.id,() => archiveProject(app,p)),{data:{key:"r:" + p.id}})]})))] : []),
             ...wanted.map(g => groupOf(g,!!query)),
-            ...(wanted.length || projects.length ? [] : [empty(tools.hidden ? "보관한 대화가 없습니다." : "찾는 대화가 없습니다.")])); });
+            ...(wanted.length || projects.length ? [] : [empty(tools.hidden ? "보관한 대화가 없습니다." : "찾는 대화가 없습니다.")])); },{became});
     }
     const stops = [onArchive(() => void talks.refresh()),store.on(() => { if (answer && known() !== drawn) draw(); })];
     return reading.panel({dispose() {

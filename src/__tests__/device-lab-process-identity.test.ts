@@ -21,6 +21,7 @@ import {
     terminateOwnedRuntimeProcessTree,
     waitForProcessIdentity,
 } from "@ccc/device-lab/providers/state/process-identity.mjs";
+import { compareProcessRecords } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { heldLauncher } from "./helpers/held-launcher.js";
 
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>() }));
@@ -83,6 +84,17 @@ describe("device runtime process identity", () => {
             await exited;
             rmSync(directory, { recursive: true, force: true });
         }
+    });
+
+    it("needs the fixed wording only for a record that was not written in it", () => {
+        const live = { pid: 42, startToken: "utc:Mon Dec 28 05:49:42 2026", commandHash: "a".repeat(64), stable: "b".repeat(64) };
+        expect(compareProcessRecords({ ...live }, live)).toBe("match");
+        expect(compareProcessRecords({ ...live, startToken: `${live.startToken}0` }, live)).toBe("mismatch");
+        expect(compareProcessRecords({ ...live, commandHash: "0".repeat(64) }, live)).toBe("mismatch");
+        const older = { ...live, startToken: "ps:Mo 28 Dez 06:49:42 2026", commandHash: "c".repeat(64) };
+        expect(compareProcessRecords(older, live)).toBe("match");
+        expect(compareProcessRecords({ ...older, stable: "d".repeat(64) }, live)).toBe("unavailable");
+        expect(compareProcessRecords({ ...older, startToken: "ps:Mo 28 Dez 06:49:41 2026" }, live)).toBe("mismatch");
     });
 
     it("reads the current process with a stable start token and hashed command", () => {

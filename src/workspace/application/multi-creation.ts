@@ -33,9 +33,9 @@ export function createMultiWorkspaceCreation<Prepared, Registration extends obje
         }
 
         // Atomic create: ensure parent exists, then non-recursive mkdir
-        ports.ensureWorkspaceParent(request);
+        if (!request.resume) ports.ensureWorkspaceParent(request);
         try {
-            ports.createWorkspaceExclusive(request);
+            if (!request.resume) ports.createWorkspaceExclusive(request);
         } catch (e) {
             if ((e as { code?: string }).code === "EEXIST") {
                 throw new Error(
@@ -56,6 +56,7 @@ export function createMultiWorkspaceCreation<Prepared, Registration extends obje
         try {
             for (const repo of gitRepos) {
                 const destPath = ports.destinationPath(request, repo.name);
+                if (request.resume && ports.pathExists(destPath)) continue;
                 const { action, prepared, registrationReceipt: registrationFence } = addWorktree({
                     repositoryPath: repo.path,
                     destinationPath: destPath,
@@ -95,7 +96,7 @@ export function createMultiWorkspaceCreation<Prepared, Registration extends obje
                     rollbackErrors.push(`${c.name}: ${(rollbackError as Error).message}`);
                 }
             }
-            if (rollbackErrors.length === 0) {
+            if (rollbackErrors.length === 0 && !request.resume) {
                 try {
                     ports.assertWorkspaceIdentity(request, workspaceIdentity);
                     if (ports.workspaceEntryCount(request) !== 0) {
@@ -119,6 +120,7 @@ export function createMultiWorkspaceCreation<Prepared, Registration extends obje
         const nonRepos = entries.filter((e) => !e.isGitRepo);
         for (const entry of nonRepos) {
             const destPath = ports.destinationPath(request, entry.name);
+            if (request.resume && ports.pathExists(destPath)) continue;
             try {
                 ports.copyEntry(entry.path, destPath);
                 if (!ports.pathExists(destPath)) {
@@ -169,7 +171,7 @@ export function createMultiWorkspaceCreation<Prepared, Registration extends obje
                 }
                 if (ports.pathExists(destPath)) {
                     rollbackErrors.push(`${entry.name}: partial copied content was preserved`);
-                } else if (rollbackErrors.length === 0) {
+                } else if (rollbackErrors.length === 0 && !request.resume) {
                     try {
                         ports.assertWorkspaceIdentity(request, workspaceIdentity);
                         if (ports.workspaceEntryCount(request) === 0) {

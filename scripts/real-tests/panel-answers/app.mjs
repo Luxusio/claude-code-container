@@ -48,4 +48,23 @@ export const parts = {
         const {params} = await t.page.waitForFunction(() => globalThis.t.calls.find(c => c.action === "dashboardSave")).then(h => h.evaluate(c => ({params:c.params})));
         assert.deepEqual(params.doc.root.children.map(c => c.tabs),[["session"],["one","three"]]);
     },
+    async "a folder that was connected keeps the focus, and Enter does not go on to the next one"(t) {
+        await t.on("projectList",{answer:{projects:[]}});
+        const talk = id => ({id,at:Date.now(),title:id,runtime:"claude",environment:"local",profile:"default"});
+        await t.on("conversationFolders",{answer:{folders:[{path:"/w/one",talks:[talk("x")]},{path:"/w/two",talks:[talk("y")]}],unplaced:0,incomplete:false}});
+        const made = project("a","one","/w/one");
+        await t.on("projectOpen",{answer:made});
+        await t.on("sessionList",{answer:{sessions:[]}});
+        await t.sidebar();
+        await t.settle();
+        await t.page.locator('[data-key="f:/w/one"]').focus();
+        await t.on("projectList",{answer:{projects:[made]}});
+        await t.page.keyboard.press("Enter");
+        await t.page.locator('[data-key="p:a"]').waitFor();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement.dataset.key),"p:a");
+        await t.page.keyboard.press("Enter");
+        await t.settle();
+        assert.deepEqual((await t.calls("projectOpen")).map(c => c.params.path),["/w/one"]);
+    },
 };

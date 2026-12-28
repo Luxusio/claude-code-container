@@ -185,12 +185,13 @@ export function pastedContent<T extends {name: string; type: string}>(text: stri
 const automatic = /^\x1b(?:\[[IO]|\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
 export const automaticAnswer = (data: string) => automatic.test(data);
 
-/** Whether a line that nobody has handed over stands in the terminal after this input. Enter hands it over, Ctrl+C and Ctrl+U drop it.
- *  Esc, arrows and the mouse write nothing, and a single digit answers a menu. */
-export function leavesText(before: boolean, data: string) {
+/** Whether a line that nobody has handed over stands in the terminal. `digit`: only one digit, which most likely answered a menu. */
+export type Line = boolean | "digit";
+/** The line after this input. Enter hands it over, Ctrl+C and Ctrl+U drop it. Esc, arrows and the mouse write nothing. */
+export function lineAfter(before: Line, data: string): Line {
     if (["\r","\x03","\x15"].includes(data.at(-1)!)) return false;
-    if (data.startsWith("\x1b") && !data.startsWith("\x1b[200~") || data.length === 1 && data < " " || data === "\x7f") return before;
-    return before || !/^\d$/.test(data);
+    if (data.startsWith("\x1b") && !data.startsWith("\x1b[200~") || data.length === 1 && data < " " || data === "\x7f") return before === true;
+    return before || !/^\d$/.test(data) ? true : "digit";
 }
 
 /** A path as terminals insert it for a dropped file. Programs that attach images recognise it.
