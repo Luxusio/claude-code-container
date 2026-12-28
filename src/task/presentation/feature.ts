@@ -65,7 +65,7 @@ export const createTaskFeature: FeatureFactory = context => {
             taskChange:action(z.strictObject({...one,title:title.optional(),steps,state:z.enum(["todo","doing","done"]).optional()}),async ({project,id,revision,...change}) =>
                 ({task:listed(await tasks.change(project,user,id,revision,change),project)})),
             /** Opens a session for a task of the list and gives it to that. */
-            taskGive:action(z.strictObject({...one,tool:z.enum(["claude","codex"]).default("claude")}),async ({project,id,revision,tool}) =>
+            taskGive:action(z.strictObject({...one,/** Without it: the default tool of the user. */ tool:z.enum(["claude","codex"]).optional()}),async ({project,id,revision,tool}) =>
                 ({task:listed(await tasks.give(project,id,revision,tool),project)})),
             taskImage:reading(z.strictObject({project,image:z.string().max(100)}),({project,image}) => {
                 const found = taskImages.read(project,image);
