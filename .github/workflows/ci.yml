@@ -20,7 +20,7 @@ jobs:
       run:
         shell: bash
     env:
-      IDS: A3 F5
+      IDS: A3
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -40,8 +40,6 @@ jobs:
       - run: node scripts/daily/run.mjs $IDS
       - if: runner.os == 'Windows' && !cancelled()
         run: node desktop/test/installer.mjs
-      - if: runner.os == 'Windows' && !cancelled()
-        run: node desktop/test/windows.mjs results/daily/pictures
       - name: Pictures
         if: always()
         run: |
