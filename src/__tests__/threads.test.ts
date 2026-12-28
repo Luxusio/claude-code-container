@@ -33,13 +33,14 @@ const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
     kept:{read},asks:() => [],work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
     registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
+    place:() => place,
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
     rest:async (_,id) => { rested.push(id); if (heldByWindow.has(id)) return false; sessions.find(s => s.id === id)!.state = "exited"; return true; },
     ask:async (_,_from,text) => { begun(text); const id = "run" + begun.mock.calls.length; session(id,{createdAt:now,mode:"pipe",refs:{runtime:"antigravity"}}); talks.set(id,"agy"); return id; },
     resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});
-let reach = new Map<string,Reach>(), leaves = false, rested: string[] = [], heldByWindow = new Set<string>();
-const start = () => { reach = new Map(); leaves = false; rested = []; heldByWindow = new Set(); return createThreads(ports()); };
+let reach = new Map<string,Reach>(), leaves = false, place = "local", rested: string[] = [], heldByWindow = new Set<string>();
+const start = () => { reach = new Map(); leaves = false; place = "local"; rested = []; heldByWindow = new Set(); return createThreads(ports()); };
 type Threads = ReturnType<typeof start>;
 const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
 const shown = async (t: Threads) => (await t.read(project)).threads.map(({id,state}) => [id,state]);
@@ -230,6 +231,15 @@ it("gives no work to a conversation outside of the container of the main one, un
     for (const id of ["here","old"]) await expect(t.message(project,id,"일","m1")).rejects.toMatchObject({code:"not-permitted"});
     expect(instructed).not.toHaveBeenCalled(); expect(resumed).not.toHaveBeenCalled();
     await t.message(project,"inside","일","m2"); leaves = true; await t.message(project,"here","일","m3"); expect(instructed).toHaveBeenCalledTimes(2);
+});
+
+it("starts no thread outside of the container of the main conversation, unless the user allows it", async () => {
+    const t = start(), wanted = {title:"일",task:"일",tool:"claude" as const}; session("main",{refs:{runtime:"claude",environment:"docker",profile:"default"}}); t.setMain(project,"main","claude");
+    await expect(t.start(project,{...wanted,requestId:"r1"})).rejects.toMatchObject({code:"not-permitted"}); expect(begun).not.toHaveBeenCalled();
+    leaves = true; const {thread} = await t.start(project,{...wanted,requestId:"r1"});
+    // The same request gets its answer again, also if the user has taken the permission back.
+    leaves = false; expect(await t.start(project,{...wanted,requestId:"r1"})).toEqual({thread});
+    place = "docker"; await t.start(project,{...wanted,requestId:"r2"}); expect(begun).toHaveBeenCalledTimes(2);
 });
 
 it("changes nothing for a project whose main conversation was never used", () => { expect(start().briefing(project,"a",true)).toBe(""); });

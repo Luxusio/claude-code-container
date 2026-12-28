@@ -56,6 +56,7 @@ export const createThreadFeature: FeatureFactory = context => {
             const open = (s: ListedSession) => services.delegation?.asks(of(s))?.pending(s.id) === true;
             return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),...(open(s) ? {asks:true} : {}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
         },
+        place:project => usual(project).environment,
         begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,text:asWords(request.text),client}))).session,
         resume:(project,from,requestId) => again(project,from,requestId),
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
