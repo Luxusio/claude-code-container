@@ -138,6 +138,8 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
     }
     /** Whatever happens here is no refusal of a feature. Those are answers of `routes`. */
     function refuse(res: ServerResponse, error: unknown) {
+        // The page went away while it was still sending. Nobody waits for an answer.
+        if (!res.req.complete && (error as NodeJS.ErrnoException | undefined)?.code === "ECONNRESET") return void res.destroy();
         const {status,body} = failed(error,{action:"page"});
         reply(res,status,body);
     }
