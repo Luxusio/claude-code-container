@@ -37,7 +37,7 @@ export interface FakeIosMcpContext {
     lifetimeEvidence?: string;
 }
 
-type Identity = { pid: number; startToken: string; commandHash: string };
+type Identity = { pid: number; startToken: string; commandHash: string; stable?: string };
 type Observation = { status: string; liveness?: string };
 export interface FakeIosLifetimeEffects {
     inspect(identity: Identity, pid: number): Observation;
@@ -150,7 +150,8 @@ function readAllocationJournal(owner: Owner): { allocations: Allocation[]; pendi
             }
             const start = pending.get(record.allocationId);
             if (keys !== "allocationId,identity,kind,pid,port,schema,token" || !start || start.pid !== record.pid || start.port !== record.port
-                || !record.identity || Object.keys(record.identity).sort().join(",") !== "commandHash,pid,startToken"
+                || !record.identity || Object.keys(record.identity).filter(key => key !== "stable").sort().join(",") !== "commandHash,pid,startToken"
+                || record.identity.stable !== undefined && !/^[a-f0-9]{64}$/.test(record.identity.stable)
                 || record.identity.pid !== record.pid || typeof record.identity.startToken !== "string" || !record.identity.startToken || record.identity.startToken.length > 512
                 || !appiumInvocationHashes(owner, record.port).includes(record.identity.commandHash)) throw new Error("allocation journal generation unavailable");
             const key = `${record.pid}:${record.identity.startToken}`;
