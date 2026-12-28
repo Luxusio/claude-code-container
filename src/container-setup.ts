@@ -997,7 +997,7 @@ esac`,
             return { kind: result.status === 0 ? "available" : "missing" };
         },
         installUv: (containerName: string) => {
-            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", "-e", "MISE_VERBOSE=1", containerName, "sh", "-c",
+            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", containerName, "sh", "-c",
                 boundedContainerMutation("~/.local/bin/mise use -g uv@latest")],
                 { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );
@@ -1011,6 +1011,7 @@ esac`,
                 case "npm-repairing": console.error(`${event.command} is installed but does not run${event.reason ? ` (${event.reason})` : ""}. Installing it again...`); break;
                 case "bubblewrap-installing": console.error("Installing bubblewrap for Codex..."); break;
                 case "uv-installing": process.stderr.write("\x1b[2m▸ Installing uv (one-time, ~30-60s)...\x1b[0m\n"); break;
+                case "uv-missing": console.error(`uv could not be installed${event.reason === "timeout" ? " in time" : ""}, so hooks that use it do not run yet. Everything else works. The next start tries again.`); break;
             }
             return undefined;
         },
@@ -1037,7 +1038,6 @@ esac`,
                         "bubblewrap-update": "Codex bubblewrap package index update",
                         "bubblewrap-install": "Codex bubblewrap installation",
                         "bubblewrap-confirmation": "Codex bubblewrap readiness check after installation",
-                        "uv-install": "Container uv installation",
                     };
                     throw new Error(`${operations[failure.mutation]} ${failure.reason === "timeout" ? "timed out" : "failed"}${diagnostic}`);
                 }

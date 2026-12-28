@@ -87,7 +87,9 @@ export function createContainerToolInstallation<ProbeHandle, Evidence>(ports: Co
         if (result.kind === "failed") return ports.fail({ kind: "uv-probe-failed", reason: result.reason }, result.evidence);
         if (result.kind === "available") return;
         ports.report({ kind: "uv-installing" });
-        requireMutation(ports.installUv(target), "uv-install");
+        // Only hooks of Claude use it. A session without them is better than none, for example without a network.
+        const installed = ports.installUv(target);
+        if (installed.kind === "failed") ports.report({ kind: "uv-missing", reason: installed.reason });
     }
     return { ensureClaude, ensureNpm, ensureCodexBubblewrap, ensureUv };
 }
