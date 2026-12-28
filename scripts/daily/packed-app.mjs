@@ -41,6 +41,7 @@ export async function openApp(t, project) {
         gone:() => until(() => !alive(pid),"the app ends",30000),
         /** The user closes the window. What works goes on without it. */
         async stop() {
+            if (windows) look("window-" + process.argv[1].split(/[\\/]/).at(-1).slice(0,3) + "-" + Date.now());
             const from = Date.now();
             leave();
             // Only a window with running sessions asks something, and the app needs a moment to know of them.
