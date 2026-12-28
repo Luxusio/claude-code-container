@@ -20,7 +20,7 @@ const git = (...args: string[]) => spawnSync("git",args,{cwd:inside("home/ccc"),
 const value = (key: string) => git("config",key).stdout.trim();
 const own = () => readFileSync(inside("home/ccc/.gitconfig"),"utf8");
 const here = (text: string) => text.replaceAll("/tmp/",inside("tmp/")).replaceAll("/home/ccc",inside("home/ccc"))
-    .replaceAll("/usr/local/lib/ccc",inside("usr/local/lib/ccc")).replaceAll("chown ccc:ccc","true");
+    .replaceAll("/usr/local/lib/ccc",inside("usr/local/lib/ccc")).replaceAll("/host-stage",inside("host-stage")).replaceAll("chown ccc:ccc","true");
 const docker = ((args: string[],options: object) => {
     if (args[0] === "container") return {status:0,stdout:project + "\n"};
     if (args[0] === "cp") return spawnSync("cp",["-P",args[1],here(args[2].slice(args[2].indexOf(":") + 1))]);
@@ -162,6 +162,21 @@ inContainer("uses neither the tools of the project nor the settings of root", ()
     tools = shims + delimiter + process.env.PATH; root = "[user\n";
     start();
     expect([value("user.name"),warned]).toEqual(["Me",[]]);
+});
+
+inContainer("brings back what the start of an earlier image emptied, and ends that", () => {
+    host("[user]\n\tname = Me\n\temail = me@example.org\n");
+    const stage = inside("host-stage/gitconfig"); mkdirSync(dirname(stage));
+    // As the entrypoint of that image does it.
+    const restart = () => { if (existsSync(stage)) { writeFileSync(inside("home/ccc/.gitconfig"),readFileSync(stage)); git("config","--global","--add","safe.directory","*"); } };
+    writeFileSync(stage,""); restart(); start();
+    writeFileSync(stage,""); restart();
+    expect(value("user.name")).toBe("");
+    start();
+    expect([value("user.name"),value("user.email"),existsSync(earlier),existsSync(stage),warned]).toEqual(["Me","me@example.org",false,false,[]]);
+    git("config","--global","user.email","inside@example.org");
+    restart(); start();
+    expect(["user.name","user.email"].map(value)).toEqual(["Me","inside@example.org"]);
 });
 
 inContainer("tries a change again at the next start if a Git holds the file, and says which file is in the way", () => {

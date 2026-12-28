@@ -6,6 +6,8 @@ import { gitSigningKeyRewriteShell } from "./ssh-material.js";
 export const stagedGitConfig = "/tmp/ccc-host-gitconfig";
 /** In the container: the settings of this computer as they were at the last start. */
 const last = "/usr/local/lib/ccc/host-gitconfig";
+/** An earlier image copies this file over ~/.gitconfig whenever the container starts. Mostly it is empty. */
+const former = "/host-stage/gitconfig";
 
 /** The program ends with this if a Git in the container holds the settings, and prints the file that says so. */
 export const gitConfigLocked = 75;
@@ -14,7 +16,7 @@ export const gitConfigLocked = 75;
  *  The changes are made in a copy, which takes the place of the file in one step. Whatever fails before that changes nothing, and the next start tries again. */
 const mergeProgram = String.raw`
 import fcntl, os, shutil, signal, stat, subprocess, sys, time
-staged, last, own, written = sys.argv[1:]
+staged, last, own, written, former = sys.argv[1:]
 home = os.stat(os.path.dirname(own))
 root = os.geteuid() == 0
 def as_user(on):
@@ -90,6 +92,10 @@ try:
     as_user(False)
     if before is not None: put(work, before)
     now, replaced = entries(work), False
+    if now and os.path.exists(former):
+        # What is missing was lost at the start of the container. Nobody deleted it.
+        lost = entries(former)
+        if lost is not None and now == {**lost, b"safe.directory": [*lost.get(b"safe.directory", []), b"*"]}: old = None
     include = last.encode()
     if now and include in now.get(b"include.path", []):
         # An earlier CCC included the settings of the computer.
@@ -138,6 +144,8 @@ finally:
 if ours: put(written, after or b"")
 else: remove(written)
 put(last, content)
+try: remove(former)
+except OSError: pass  # a mount of a still earlier CCC
 `;
 
 /** Puts the staged settings in their place. Settings that Git cannot read change nothing. Prints where it kept a file that it had to replace. */
@@ -152,7 +160,7 @@ export const gitConfigInstallShell = [
     gitSigningKeyRewriteShell(),
     "mkdir -p /usr/local/lib/ccc",
     "umask 077",
-    `/usr/bin/python3 -I - ${stagedGitConfig} ${last} ${containerGitConfig} ${writtenGitConfig} <<'CCC_GIT_CONFIG'${mergeProgram}CCC_GIT_CONFIG`,
+    `/usr/bin/python3 -I - ${stagedGitConfig} ${last} ${containerGitConfig} ${writtenGitConfig} ${former} <<'CCC_GIT_CONFIG'${mergeProgram}CCC_GIT_CONFIG`,
 ].join("\n");
 
 const git = (args: string[]) => {
