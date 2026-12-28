@@ -1,4 +1,4 @@
-import { asked, problemOf, ruleOf, summary, wrongValue, type Applet, type AppletDraft } from "../domain/index.js";
+import { asked, problemOf, ruleOf, summary, unfit, wrongValue, type Applet, type AppletDraft } from "../domain/index.js";
 
 interface Store<T> { read(): T; update<R>(change: (value: T) => R): R }
 export type AppletStore = Store<Applet[]>;
@@ -13,12 +13,14 @@ export interface AppletPorts {
     place(project: string): {environment: "local" | "docker"; profile: string};
     /** Makes the automation, or gives it this content. Returns its ID. The same request makes one. */
     rule(requestId: string, content: ReturnType<typeof ruleOf>, rule?: string): Promise<string>;
+    /** Whether the user still has this automation. */
+    hasRule(rule: string): boolean;
     dropRule(rule: string): Promise<void>;
     start(rule: string, requestId: string, input: unknown): Promise<{run: string}>;
 }
 const maximum = 100, maximumProposals = 20;
 
-export function createApplets({store,proposals,now,refuse,place,rule,dropRule,start}: AppletPorts) {
+export function createApplets({store,proposals,now,refuse,place,rule,hasRule,dropRule,start}: AppletPorts) {
     function known(id: string, list = store.read()) {
         const found = list.find(a => a.id === id);
         if (!found) throw refuse("not-found","삭제된 앱입니다.");
@@ -28,6 +30,12 @@ export function createApplets({store,proposals,now,refuse,place,rule,dropRule,st
         const wrong = problemOf(draft);
         if (wrong) throw refuse("invalid",wrong);
         return draft;
+    }
+    /** Gives the automation of the app this content. The user may have deleted it by itself. Its name is used up then, so the app gets another one. */
+    async function follow(applet: Applet, draft: AppletDraft) {
+        const kept = hasRule(applet.rule), id = await rule(kept ? applet.id : applet.id + "|" + applet.rule,ruleOf(draft,place(draft.project)),applet.rule);
+        if (id !== applet.rule) store.update(list => { const found = list.find(a => a.id === applet.id); if (found) found.rule = id; });
+        return id;
     }
     return {
         list: () => store.read(),
@@ -44,7 +52,7 @@ export function createApplets({store,proposals,now,refuse,place,rule,dropRule,st
             checked(draft);
             const before = known(id), changed = () => refuse("changed","그 사이에 앱이 바뀌었습니다. 다시 열어 확인하세요.");
             if (before.revision !== revision) throw changed();
-            await rule(id,ruleOf(draft,place(draft.project)),before.rule);
+            await follow(before,draft);
             return store.update(list => {
                 const found = known(id,list);
                 if (found.revision !== revision) throw changed();
@@ -61,9 +69,10 @@ export function createApplets({store,proposals,now,refuse,place,rule,dropRule,st
         async run(id: string, requestId: string, values: Record<string,string>) {
             const applet = known(id), wrong = wrongValue(applet,values);
             if (wrong) throw refuse("invalid",wrong.name + ": " + wrong.text);
+            const whole = unfit(applet,values);
+            if (whole) throw refuse("invalid",whole);
             // The user may have chosen another environment for the project since the last run.
-            await rule(id,ruleOf(applet,place(applet.project)),applet.rule);
-            const {run} = await start(applet.rule,requestId,{app:{ask:asked(applet,values),about:summary(applet,values),values}});
+            const {run} = await start(await follow(applet,applet),requestId,{app:{ask:asked(applet,values),about:summary(applet,values),values}});
             store.update(list => { const found = list.find(a => a.id === id); if (found) found.values = values; });
             return {run};
         },
