@@ -13,9 +13,10 @@ export function sameWords(said: string) {
 }
 /** What a file may be called in the folder of CCC. Its own name stays readable. */
 export function plainName(name: string) {
-    const clean = name.normalize("NFC").replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g,"_").replace(/^[.\s-]+/,"").trim();
+    const clean = name.replace(/\p{Cs}/gu,"_").normalize("NFC").replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g,"_").replace(/^[.\s-]+/,"").trim();
     const dot = clean.lastIndexOf("."), end = dot > 0 && clean.length - dot <= 12 ? clean.slice(dot) : "";
-    return (clean.slice(0,clean.length - end.length).slice(0,60) || "file") + end;
+    // By whole characters: half of one gets another name on the disk.
+    return ([...clean.slice(0,clean.length - end.length)].slice(0,60).join("") || "file") + end;
 }
 export const nameOf = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
 export const isPicture = (path: string) => /\.(png|jpe?g|gif|webp)$/i.test(path);
