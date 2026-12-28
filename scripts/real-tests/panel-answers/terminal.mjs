@@ -2,6 +2,8 @@ import { strict as assert } from "node:assert";
 
 const shell = (id,more = {}) => ({id,project:"p",source:"ccc",title:"터미널 " + id,state:"running",mode:"pty",parent:"s",refs:{runtime:"shell",environment:"local",cwdRef:"c"},...more});
 const output = (data = "",more = {}) => ({data,cursor:data.length,gap:false,sizes:[],end:data.length,owner:true,lease:1,sequence:0,exited:false,state:"running",cols:80,rows:24,...more});
+/** The program prints this once and nothing more. */
+const once = data => "=>asked.after ? " + JSON.stringify(output("",{cursor:data.length,end:data.length})) + " : " + JSON.stringify(output(data));
 /** The panel with the extra terminals of a session. */
 async function begin(t, ...shells) {
     await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/w",state:"ready"}]}],sessions:shells});
@@ -69,5 +71,29 @@ export const parts = {
             e.dispatchEvent(new DragEvent("drop",{dataTransfer,bubbles:true,cancelable:true}));
         });
         await t.page.getByText(/다른 파일은 파일의 경로를 입력하세요\./).waitFor();
+    },
+    async "what an input method writes after a text was selected with the mouse arrives whole"(t) {
+        await t.on("sessionRead",{answer:once("hello world\r\n")});
+        await begin(t,shell("a"));
+        await t.page.locator(".term-screen:not(.fixed) .xterm-rows > div").filter({hasText:"hello"}).waitFor();
+        const keys = await t.page.context().newCDPSession(t.page), line = await t.page.locator(".xterm-rows > div").filter({hasText:"hello"}).boundingBox();
+        const press = () => keys.send("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"Process",code:"KeyR",windowsVirtualKeyCode:229});
+        const typed = async () => (await t.calls("sessionInput")).map(c => c.params.data).join("");
+        const select = async () => {
+            await t.page.mouse.dblclick(line.x + 10,line.y + 5);
+            await t.page.mouse.click(line.x + 10,line.y + 5,{button:"right"});
+            assert.equal(await field(t).inputValue(),"hello");
+        };
+        await select();
+        await press();
+        await keys.send("Input.imeSetComposition",{text:"가",selectionStart:1,selectionEnd:1});
+        await keys.send("Input.insertText",{text:"가"});
+        await t.settle();
+        assert.equal(await typed(),"가");
+        await select();
+        await press();
+        await keys.send("Input.insertText",{text:"1"});
+        await t.settle();
+        assert.equal(await typed(),"가1");
     },
 };

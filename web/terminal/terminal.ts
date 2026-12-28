@@ -194,6 +194,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (types && awaited(status)) tell({note:early});
     },true);
 
+    // xterm puts selected text into its input field, for the menu of the right mouse button. What an input method writes there replaces that text,
+    // and xterm, which looks behind it, would miss the first syllable or take a digit for Backspace.
+    root.addEventListener("keydown",event => {
+        const field = event.target;
+        if (event.keyCode === 229 && !event.isComposing && field instanceof HTMLTextAreaElement && field.selectionStart !== field.selectionEnd) field.value = "";
+    },true);
     // xterm reads a completed syllable a moment later from its input field.
     let completed = false;
     root.addEventListener("compositionend",() => { completed = true; setTimeout(() => { completed = false; },0); },true);
