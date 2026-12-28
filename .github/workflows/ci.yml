@@ -24,10 +24,21 @@ jobs:
           $temp = Join-Path $env:RUNNER_TEMP "José test"
           New-Item -ItemType Directory $temp | Out-Null
           $env:TEMP = $temp; $env:TMP = $temp
-          node scripts/try-filter.mjs input
-          "x" | node scripts/try-filter.mjs input
-          node scripts/try-filter.mjs
-          npx vitest run src/__tests__/repository-safety.test.ts src/__tests__/plugin-slack.test.ts src/__tests__/folder-browse.test.ts src/__tests__/git-frozen.test.ts src/__tests__/index-codex-startup.test.ts src/__tests__/device-lab-android-avd-identity.test.ts src/__tests__/git-remote.test.ts src/__tests__/architecture/workspace-naming-facade.test.ts
-          $code = $LASTEXITCODE
-          npx vitest run src/__tests__/device-lab-broker.commands.test.ts -t "macOS video|charges owner cleanup"
-          exit $code
+          npx vitest run src/__tests__/repository-safety.test.ts src/__tests__/repository-removal.test.ts src/__tests__/system-helpers.test.ts src/__tests__/past-archive.test.ts
+          exit $LASTEXITCODE
+  folders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+      - run: printf 'FROM ubuntu:24.04\nRUN useradd -u 1000 -o -m ccc\nWORKDIR /project\nUSER ccc\n' | docker build -t ccc -
+      - run: npx vitest run src/__tests__/attached-folders.docker.test.ts
+        env:
+          CCC_RUNTIME: docker
