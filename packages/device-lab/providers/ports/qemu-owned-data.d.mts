@@ -30,6 +30,8 @@ export interface QemuOwnedDataPorts {
     copyFiles(plan: QemuCopyPlan, destination: string, replace: boolean): { ok: true; destinationPath: string; files: number; bytes: number } | QemuOwnedDataFailure;
     diskPath(lab: QemuLab): { ok: true; diskPath: string } | QemuOwnedDataFailure;
     fileExists(path: string): boolean;
+    /** Makes the disk of a machine that never started. */
+    materializeDisk(labId: string): { ok: boolean; [key: string]: unknown };
     qemuImgAvailable(): boolean;
     commandTimeoutMs(): unknown;
     executeSnapshot(action: string, name: string, diskPath: string, lab: QemuLab, timeoutMs: number): QemuExecution & { ok: boolean; then?: never };

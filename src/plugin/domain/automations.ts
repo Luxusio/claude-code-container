@@ -1,4 +1,5 @@
 import { PluginError } from "./errors.js";
+import { isRepositoryAddress } from "./source-address.js";
 
 type Data = Record<string,unknown>;
 const isObject = (value: unknown): value is Data => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -45,7 +46,7 @@ export function readNeeds(value: unknown, wrong: (reason: string) => never): Nee
         if (!isObject(item) || Object.keys(item).some(key => key !== "plugin" && key !== "from") || typeof item.plugin !== "string" || !pluginName.test(item.plugin)) return wrong("needs의 plugin 이름을 확인하세요.");
         const {plugin,from} = item;
         // A login in the address would go to everybody.
-        if (from !== undefined && (typeof from !== "string" || from.length > 1000 || /[\s\u0000-\u001f\u007f]/.test(from) || /^\w+:\/\/[^/]*:[^/]*@/.test(from))) return wrong("needs의 " + plugin + ": from에는 로그인 정보가 없는 Git 저장소 주소를 쓰세요.");
+        if (from !== undefined && (typeof from !== "string" || !isRepositoryAddress(from))) return wrong("needs의 " + plugin + ": from에는 로그인 정보가 없는 Git 저장소 주소를 쓰세요.");
         return {plugin,...(from === undefined ? {} : {from})};
     });
     return new Set(needs.map(n => n.plugin)).size === needs.length ? needs : wrong("needs의 plugin이 겹칩니다.");

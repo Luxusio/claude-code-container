@@ -7,6 +7,9 @@ import type { ObservedMountContract, RequiredMountContract } from "../../bind-mo
 import type { ContractInspection } from "../../container/ports/container-run-contract.js";
 
 const native = vi.hoisted(() => ({ spawn: vi.fn(), runtime: vi.fn() }));
+// These containers are made with their folders. How folders are attached later has its own tests.
+vi.mock("../../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
+vi.mock("../../folder-access.js", async original => ({ ...await original<typeof import("../../folder-access.js")>(), allowedFolders: () => [] }));
 vi.mock("child_process", async original => ({
     ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn,
 }));

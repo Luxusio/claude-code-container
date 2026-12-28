@@ -42,6 +42,7 @@ export async function cleanupCapturedNativeSessionOwnership(
             if (isNativeSessionOwnershipRevoked(receipt)) return;
             const claims = createNativeSessionClaims(withLifecycleLock);
             claims.settleCapturedResponsibilityInHeldLifecycleLock(binding, receipt, captured);
+            claims.stopLeftContainerInHeldLifecycleLock(prefix);
         });
     });
 }

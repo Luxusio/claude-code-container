@@ -9,8 +9,6 @@ import type { SessionCleanupPorts } from "../ports/session-cleanup.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
 import { getProjectId } from "../../utils.js";
 
-export { removeNativeSessionClaim, setupNativeSessionCleanupSignals } from "../adapters/session-cleanup.js";
-
 export function createNativeSessionCleanup(
     withLifecycleLock: SessionCleanupPorts["withLifecycleLock"],
     peerVetoes: SessionCleanupPorts["peerVetoes"],

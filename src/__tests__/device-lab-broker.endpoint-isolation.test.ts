@@ -1,5 +1,7 @@
 import { createHash } from "crypto";
+import { EventEmitter, once } from "events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { createServer as createTcpServer, type AddressInfo } from "net";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -297,6 +299,64 @@ describe("host broker endpoint and runtime isolation", () => {
                     expect(spawned).toHaveLength(1);
                     expect(terminateProcess).not.toHaveBeenCalled();
                 });
+        });
+
+        /** A started broker that ends at once, as one does that cannot have its port. */
+        function endsAtOnce(started: (port: string) => void): HostDeviceBrokerOptions["spawnImpl"] {
+            return ((_command: string, args: string[]) => {
+                started(args.at(-1)!);
+                const child = Object.assign(new EventEmitter(), { pid: undefined, unref: () => undefined });
+                setImmediate(() => { child.emit("exit", 1); child.emit("close", 1); });
+                return child;
+            }) as any;
+        }
+
+        it("goes on to a side port when an unknown program has the usual one", async () => {
+            const other = createTcpServer().listen(0, "127.0.0.1");
+            await once(other, "listening");
+            const port = (other.address() as AddressInfo).port;
+            const started: string[] = [];
+            vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no broker answers"));
+            writeRuntime("runtime.json", { name: "ccc-device-broker", managedBy: "ccc-host", pid: 1, port, platform: process.platform });
+            try {
+                const began = performance.now();
+                await ensureHostDeviceBroker({ cwd: join(home, "checkout"), cliPath: join(home, "trusted", "broker-entry.js"), timeoutMs: 100,
+                    startupTimeoutMs: 20_000, portProcessResolver: () => null, spawnImpl: endsAtOnce(to => { started.push(to); }) });
+                expect(started.slice(0, 2)).toEqual([String(port), "17375"]);
+                expect(performance.now() - began).toBeLessThan(10_000);
+            } finally { other.close(); }
+        });
+
+        it("uses the broker that another start brought up in the meantime", async () => {
+            await withBroker(async ({ port, options, terminateProcess }) => {
+                const reach = vi.mocked(fetch).getMockImplementation()!;
+                const inspect = options.portProcessResolver!;
+                let up = false, starts = 0;
+                vi.mocked(fetch).mockImplementation(async (input, init) => {
+                    if (!up) throw new Error("not up yet");
+                    return reach(input, init);
+                });
+                options.portProcessResolver = (asked, platform) => up ? inspect(asked, platform) : null;
+                options.spawnImpl = endsAtOnce(() => { starts++; up = true; });
+                expect(await ensureHostDeviceBroker(options)).toMatchObject({ ok: true, launched: false, reused: true, port });
+                expect(starts).toBe(1);
+                expect(terminateProcess).not.toHaveBeenCalled();
+            });
+        });
+
+        it("lets also the broker at the usual port know the sessions, so that it ends after them", async () => {
+            await withBroker(async ({ port, options }) => {
+                vi.mocked(fetch).mockRejectedValue(new Error("nobody listens there"));
+                const environments: NodeJS.ProcessEnv[] = [];
+                options.portProcessResolver = () => null;
+                options.sessionsDirectory = join(home, "locks");
+                options.spawnImpl = ((_command: string, _args: string[], { env }: { env: NodeJS.ProcessEnv }) => {
+                    environments.push(env);
+                    throw new Error("controlled spawn refusal");
+                }) as any;
+                await ensureHostDeviceBroker(options);
+                expect(environments).toMatchObject([{ CCC_DEVICE_BROKER_PORT: String(port), CCC_DEVICE_BROKER_SESSIONS: join(home, "locks") }]);
+            });
         });
 
         it("uses the usual broker of its own installation as before", async () => {

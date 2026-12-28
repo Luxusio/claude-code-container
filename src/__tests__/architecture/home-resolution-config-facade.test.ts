@@ -25,6 +25,10 @@ vi.mock("fs", async original => {
     }
     return wrapped;
 });
+// The lock has its own tests. These see the files of the settings alone.
+vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
+    ...await original<object>(), withSharedMutationLock: (_path: string, operation: () => unknown) => operation(),
+}));
 const native = await vi.importActual<typeof import("node:fs")>("node:fs");
 const facade = await import("../../home-layout.js");
 let root: string;

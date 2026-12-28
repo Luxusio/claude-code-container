@@ -28,7 +28,7 @@ import * as plugin from "../plugin/adapters/state.js";
 import { registry } from "../project/adapters/store.js";
 import { nativeStore } from "../repository/adapters/store.js";
 import { archivedTalks } from "../server/adapters/archived-talks.js";
-import { closedSessions, restoredSessions } from "../server/adapters/closed.js";
+import { closedSessions, laterArchives, restoredSessions } from "../server/adapters/closed.js";
 import type { JsonStoreOptions } from "../server/adapters/json-store.js";
 import { sessionNames } from "../server/adapters/names.js";
 import { descriptor as server, linksVersion } from "../server/adapters/state.js";
@@ -51,7 +51,7 @@ const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", now = () => 0, report = (erro
 function makeStores() {
     for (const make of [appletStore,proposalStore,automation.ruleStore,automation.sessionStore,automation.beforeStore,startStore,documentStore,environment.settingsStore,
         environment.operationStore,noticeStore,integration.settingsStore,integration.roomStore,integration.recordStore,integration.secretStore,
-        plugin.stateStore,plugin.secretStore,nativeStore,archivedTalks,closedSessions,restoredSessions,readOperations]) make();
+        plugin.stateStore,plugin.secretStore,nativeStore,archivedTalks,closedSessions,laterArchives,restoredSessions,readOperations]) make();
     assistantState(0);
     taskStore(id);
     threadStore(id);

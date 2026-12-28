@@ -176,7 +176,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // Links between agents and their helpers change without an event.
         every:5000,
         async read(wanted,signal) {
-            const {projects} = await app.request<{projects: {id: string; name: string}[]}>("projectList",{},signal);
+            const {projects} = await app.request("projectList",{},signal);
             const session = own !== undefined && wanted === only(own) ? own : undefined;
             const from = session !== undefined || projects.some(p => p.id === wanted) ? wanted : "";
             // Sessions of different projects can talk to each other, so those of one session are looked for everywhere.

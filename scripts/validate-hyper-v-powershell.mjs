@@ -243,18 +243,9 @@ async function elevatedRelayBootstrapSource() {
 // as a handshake timeout. Parsing alone does not prove loading, integrity or native execution.
 async function elevatedChildSources() {
     const module = pathToFileURL(join(repoRoot, "packages", "device-lab", "src", "device-lab", "broker", "hyper-v", "elevated-network-session.ts")).href;
-    const legacyModule = pathToFileURL(join(repoRoot, "packages", "device-lab", "src", "host-control", "hyper-v", "core.ts")).href;
-    const collect = `Promise.all([import(${JSON.stringify(module)}),import(${JSON.stringify(legacyModule)})]).then(([m,c]) => {
+    const collect = `import(${JSON.stringify(module)}).then((m) => {
         const programs = [m.hyperVElevatedNetworkChildPrograms(),m.hyperVElevatedNetworkChildPrograms(2147483647)]
             .flatMap((p) => [p.loader,p.child]);
-        for (const duration of [undefined,2147483647]) {
-            const command = c.elevatedNetworkCommand('C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe', 'Write-Output 1', 2000000000000, duration);
-            const outer = command.input ? Buffer.from(command.input,'base64').toString('utf8')
-                : Buffer.from(command.args[command.args.indexOf('-EncodedCommand')+1],'base64').toString('utf16le');
-            const inner = /\\$InnerEncodedTemplate = '([^']+)'/.exec(outer)?.[1];
-            if (!inner) throw new Error('legacy elevated child unavailable');
-            programs.push(outer,Buffer.from(inner,'base64').toString('utf16le'));
-        }
         process.stdout.write(JSON.stringify(programs));
     })`;
     const probe = spawnSync(process.execPath, ["--import", "tsx", "-e", collect], {
@@ -267,7 +258,7 @@ async function elevatedChildSources() {
     } catch {
         return null;
     }
-    if (!Array.isArray(programs) || programs.length !== 8
+    if (!Array.isArray(programs) || programs.length !== 4
         || programs.some((source) => typeof source !== "string" || !source)) return null;
     const directory = programFolder("hyper-v-elevated-child");
     return programs.map((source, index) => {

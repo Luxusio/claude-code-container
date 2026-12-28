@@ -28,6 +28,8 @@ export interface AccountPorts {
     logins: {
         /** The login of a profile, or without one that of this computer. Only looks. Undefined: there is none, or CCC cannot tell. */
         find(runtime: Runtime, profile?: string): FoundLogin | undefined;
+        /** Whether the settings of this profile say that its CLI needs no login, for example with an API key. */
+        needsNone(runtime: Runtime, profile: string): boolean;
         /** What `find` calls the login of this profile, also while nobody is signed in there. Undefined for Claude, which names the account itself. */
         placeOf(runtime: Runtime, profile: string): string | undefined;
         /** An earlier CCC took some logins out of their profiles. Puts them back and returns the profiles where that has to wait. */
@@ -38,6 +40,8 @@ export interface AccountPorts {
         known(runtime: Runtime, identity: string): Usage;
         /** False: nothing new. */
         report(identity: string, windows: Usage["windows"], email?: string): boolean;
+        /** Another account can sign in at the place that has this identity now. */
+        forget(identity: string): void;
     };
     digest(value: string): string;
     id(): string;

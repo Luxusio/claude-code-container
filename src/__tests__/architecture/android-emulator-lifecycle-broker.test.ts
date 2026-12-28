@@ -135,16 +135,16 @@ describe("Android emulator lifecycle original authenticated broker witnesses", (
         ["timed out", { stdout: "List of devices attached\n", timedOut: true }],
         ["output limited", { stdout: "List of devices attached\n", outputLimitExceeded: true }],
         ["native error at status zero", { stdout: "List of devices attached\n", error: "inventory failed" }],
-    ] as const)("refuses %s native stop inventory before process observation and publication", async (_label, inventory) => {
+    ] as const)("refuses %s native stop inventory before any kill and publication", async (_label, inventory) => {
         await withBroker("broker-inventory-refusal", async c => {
             const original = { id: "android-inventory-refusal", backend: "android-emulator", avdName: `ccc-${c.ownerId}-inventory-refusal`, port: 5668, status: "running" };
             c.write([original]);
             c.setRunner(command => ({ ...command, status: 0, stderr: "",
                 ...(command.args?.[0] === "devices" ? inventory : { stdout: "" }) }));
             const result = await c.rpc({ command: "device_stop", deviceId: original.id });
-            expect(result).toMatchObject({ status: 502, body: { ok: false, error: "android-emulator-stop-unconfirmed", detail: "inventory-unavailable" } });
+            expect(result).toMatchObject({ status: 503, body: { ok: false, error: "android-emulator-identity-unavailable", detail: expect.any(String) } });
             expect(c.calls.filter(row => row.command.args?.[0] === "devices")).toHaveLength(1);
-            expect(c.calls.some(row => row.command.provider === "process-inventory")).toBe(false);
+            expect(c.calls.some(row => row.command.args?.includes("kill"))).toBe(false);
             expect(androidRawState(c.home, c.ownerId).devices).toEqual([original]);
         });
     });
@@ -155,13 +155,13 @@ describe("Android emulator lifecycle original authenticated broker witnesses", (
             let inventories = 0;
             c.write([original]);
             c.setRunner(command => ({ ...command, status: 0, stderr: "",
-                stdout: command.args?.[0] === "devices"
-                    ? ++inventories === 1 ? "  List of devices attached  \r\nemulator-5670 offline\r\n" : "List of devices attached\nemulator-5670-other offline\n"
+                stdout: command.args?.includes("avd") ? `${original.avdName}\r\nOK\r\n` : command.args?.[0] === "devices"
+                    ? ++inventories === 1 ? "List of devices attached\nemulator-5670 device\n" : inventories === 2 ? "  List of devices attached  \r\nemulator-5670 offline\r\n" : "List of devices attached\nemulator-5670-other offline\n"
                     : "" }));
             const result = await c.rpc({ command: "device_stop", deviceId: original.id });
             expect(result).toMatchObject({ status: 200, body: { ok: true, result: { device: { status: "stopped" } } } });
-            expect(inventories).toBe(2);
-            expect(c.calls.filter(row => row.command.args?.[0] === "devices").map(row => row.options.timeoutMs)).toEqual([10000, 10000]);
+            expect(inventories).toBe(3);
+            expect(c.calls.filter(row => row.command.args?.[0] === "devices").map(row => row.options.timeoutMs)).toEqual([10000, 10000, 10000]);
             expect(c.calls.filter(row => row.command.provider === "process-inventory")).toHaveLength(2);
         });
     });
@@ -214,12 +214,19 @@ describe("Android emulator lifecycle original authenticated broker witnesses", (
             expect(pending).toMatchObject({ ...original, status: "starting", lifecycle: { runtimeId: expect.any(String), operation: "start", claimedAt: expect.any(String) } });
             expect(JSON.stringify(failed.body)).not.toContain("android-recovery-secret");
             const launchCount = c.calls.filter(row => row.command.provider === "emulator").length;
-            const repeated = await c.rpc({ command: "device_start", deviceId: original.id, waitForBoot: false });
-            expect(repeated.status).toBe(409);
+            // Its process still runs: nothing is launched a second time.
+            c.setRunner(command => ({ ...command, status: 0, stderr: "", stdout: command.args?.[0] === "devices" ? "List of devices attached\n" : command.args?.includes("sys.boot_completed") ? "0\n"
+                : command.provider === "process-inventory" ? `emulator -avd ${original.avdName} -port 5672\n` : "" }));
+            const repeated = await c.rpc({ command: "device_start", deviceId: original.id, waitForBoot: true, bootTimeoutMs: 1000 });
+            expect(repeated.status).toBe(502);
             expect(c.calls.filter(row => row.command.provider === "emulator")).toHaveLength(launchCount);
-            expect(androidRawState(c.home, c.ownerId).devices).toEqual([pending]);
-            c.setRunner(command => ({ ...command, status: command.args?.includes("kill") && !confirmed ? 7 : 0, stderr: "",
-                stdout: command.args?.[0] === "devices" ? `List of devices attached\n${confirmed ? "" : "emulator-5672 device\n"}` : "" }));
+            expect(androidRawState(c.home, c.ownerId).devices).toMatchObject([{ ...original, status: "starting" }]);
+            let killed = false;
+            c.setRunner(command => {
+                killed ||= confirmed && Boolean(command.args?.includes("kill"));
+                return { ...command, status: command.args?.includes("kill") && !confirmed ? 7 : 0, stderr: "",
+                    stdout: command.args?.includes("avd") ? `${original.avdName}\nOK\n` : command.args?.[0] === "devices" ? `List of devices attached\n${killed ? "" : "emulator-5672 device\n"}` : "" };
+            });
             const cleanup = await c.cleanup();
             expect(cleanup).toMatchObject({ status: 200, body: { ok: confirmed, result: { failed: confirmed ? 0 : 1 } } });
             expect(c.calls.filter(row => row.command.args?.includes("kill"))).toHaveLength(1);
@@ -229,7 +236,7 @@ describe("Android emulator lifecycle original authenticated broker witnesses", (
                 c.setRunner(command => { if (command.provider === "emulator") throw Error("second-owned-launch"); return { ...command, status: 0, stdout: "List of devices attached\n", stderr: "" }; });
                 await c.rpc({ command: "device_start", deviceId: original.id, waitForBoot: false });
                 expect((androidRawState(c.home, c.ownerId).devices[0].lifecycle as {runtimeId: string}).runtimeId).not.toBe((pending.lifecycle as {runtimeId: string}).runtimeId);
-            } else expect(androidRawState(c.home, c.ownerId).devices).toEqual([pending]);
+            } else expect(androidRawState(c.home, c.ownerId).devices).toMatchObject([{ ...original, status: "starting" }]);
         });
     });
 
@@ -384,7 +391,7 @@ describe("Android emulator lifecycle original authenticated broker witnesses", (
             c.setRunner(command => {
                 if (command.args?.includes("kill")) { c.write([successor]); injected = true; }
                 return { ...command, status: command.args?.includes("get-state") ? 1 : 0,
-                    stdout: command.args?.[0] === "devices" ? "List of devices attached\n" : "", stderr: command.args?.includes("get-state") ? "device not found" : "" };
+                    stdout: command.args?.includes("avd") ? `${original.avdName}\nOK\n` : command.args?.[0] === "devices" ? `List of devices attached\n${injected ? "" : "emulator-5674 device\n"}` : "", stderr: command.args?.includes("get-state") ? "device not found" : "" };
             });
             const stopped = await c.rpc({ command: "device_stop", deviceId });
             expect(injected).toBe(true);

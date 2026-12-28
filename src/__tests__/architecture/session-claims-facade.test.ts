@@ -13,6 +13,11 @@ const effects = vi.hoisted(() => ({
     directory: "", stat: vi.fn(), random: vi.fn(), token: vi.fn(), observe: vi.fn(), classify: vi.fn(),
     lock: vi.fn(), cleanup: vi.fn(), spawn: vi.fn(),
 }));
+// Its own test writes real files. Here the record goes to the same place in one step.
+vi.mock("../../session/adapters/whole-file.js", async () => {
+    const { writeFileSync } = await import("fs");
+    return { createWholeFile: (path: string, content: string) => writeFileSync(path, content, { mode: 0o600, flag: "wx" }) };
+});
 vi.mock("fs", async original => ({ ...await original<typeof import("node:fs")>(),
     lstatSync: (...args: unknown[]) => effects.stat(...args),
 }));
@@ -59,53 +64,6 @@ beforeEach(() => {
 afterEach(() => { session.clearSession(); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); });
 
 describe("session claims compatibility facade", () => {
-    it("isolates direct ownership receipts and cleanup hooks across host sessions", () => {
-        const releaseA = vi.fn(), releaseB = vi.fn();
-        const a = session.createHostSession({ registerCleanup: () => releaseA, ownershipLost: vi.fn() });
-        const b = session.createHostSession({ registerCleanup: () => releaseB, ownershipLost: vi.fn() });
-        const path = a.createSessionLock("project");
-        a.setupSignalHandlers();
-        b.setupSignalHandlers();
-        expect(() => b.setSession(path, "/project")).toThrow(/receipt/);
-        const recreate = vi.fn();
-        expect(b.recreateContainerWithoutInterruptingSessions("project", path, recreate)).toBe(false);
-        expect(recreate).not.toHaveBeenCalled();
-        expect(() => b.removeSessionLock(path)).toThrow(/receipt/);
-        expect(existsSync(path)).toBe(true);
-        b.cleanupSession();
-        b.clearSession();
-        expect(releaseB).toHaveBeenCalledOnce();
-        expect(releaseA).not.toHaveBeenCalled();
-        a.removeSessionLock(path);
-        a.clearSession();
-        expect(releaseA).toHaveBeenCalledOnce();
-        expect(existsSync(path)).toBe(false);
-    });
-
-    it("settles pending cancellation even if rollback disposal throws", async () => {
-        let cancellation: Promise<void> | void = undefined;
-        const dispose = vi.fn(() => { throw new Error("dispose failed"); });
-        const scope = session.createHostSession({
-            registerCleanup(cleanup) {
-                cancellation = cleanup();
-                return dispose;
-            },
-            ownershipLost: vi.fn(),
-        });
-        await expect(scope.acquireHostSessionOwnership({ projectId: "project", projectPath: "/project" },
-            () => ({ known: true, containerId: null, runtime: "docker" }))).rejects.toThrow(/disposal failed/);
-        await expect(cancellation).resolves.toBeUndefined();
-        scope.clearSession();
-        expect(dispose).toHaveBeenCalledOnce();
-    });
-
-    it("keeps the deprecated query alias behavior", () => {
-        writeClaim("project--current.lock", { version: 3, pid: process.pid, startToken: null, ownershipKind: "direct" });
-        writeClaim("project--p--work--other.lock", "123");
-        expect(session.getActiveSessionsForProject("project")).toEqual(session.getActiveSessionsForContainer("project"));
-        expect(session.getActiveSessionsForContainer("project")).toEqual(["project--current.lock"]);
-    });
-
     it.each(["opaque-start", null])("creates an exclusively owned direct claim under its guard for token %s", token => {
         effects.token.mockReturnValue(token);
         effects.random.mockImplementation(() => { expect(held).toBe(true); return Buffer.from(id, "hex"); });
@@ -208,33 +166,30 @@ describe("session claims compatibility facade", () => {
 
 
 describe("scoped administrative claim reconciliation", () => {
-    const reconcile = (inspectContainer: () => { known: boolean; containerId: string | null; running?: boolean }) =>
-        session.withContainerLifecycleLock("project", () => session.getSessionLockClaimsForContainer("project", { projectPath: root, inspectContainer }));
+    const reconcile = () =>
+        session.withContainerLifecycleLock("project", () => session.getSessionLockClaimsForContainer("project", { projectPath: root }));
 
-    it.each(["absent", "stopped", "running", "unknown"] as const)("retires a positively stale legacy file without inspecting a %s target", state => {
+    it("retires a positively stale legacy file without any effect on a container", () => {
         const legacy = writeClaim("project--legacy.lock", { version: 2, pid: 4242, startToken: "old-process" });
         effects.classify.mockReturnValue("stale");
-        const inspect = vi.fn(() => ({ known: state !== "unknown", containerId: state === "absent" ? null : containerId, running: state === "running" }));
-        expect(reconcile(inspect)).toEqual([]);
-        expect(inspect).not.toHaveBeenCalled(); expect(existsSync(legacy)).toBe(false); expect(effects.spawn).not.toHaveBeenCalled();
+        expect(reconcile()).toEqual([]);
+        expect(existsSync(legacy)).toBe(false); expect(effects.spawn).not.toHaveBeenCalled();
         expect(effects.cleanup).not.toHaveBeenCalled();
     });
     it("revokes a stale main claim even when its historical runtime is malformed", () => {
         const legacy = writeClaim("project--legacy.lock", "4242"); effects.classify.mockReturnValue("stale");
         writeFileSync(`${legacy}.runtime.json`, JSON.stringify({ PRIVATE_SELECTOR: "not-for-logs" }), { mode: 0o600 });
         const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        const inspect = vi.fn(() => ({ known: false, containerId: null }));
-        expect(reconcile(inspect)).toEqual([]);
-        expect(existsSync(legacy)).toBe(false); expect(inspect).not.toHaveBeenCalled();
+        expect(reconcile()).toEqual([]);
+        expect(existsSync(legacy)).toBe(false);
         expect(effects.spawn).not.toHaveBeenCalled(); expect(effects.cleanup).not.toHaveBeenCalled(); expect(warning).not.toHaveBeenCalled();
     });
-    it("rejects project/profile mismatches before inspecting or reclaiming any record", () => {
+    it("rejects project/profile mismatches before reclaiming any record", () => {
         const legacy = writeClaim("project--legacy.lock", "4242"); effects.classify.mockReturnValue("stale");
-        const inspect = vi.fn(() => ({ known: true, containerId: null }));
         expect(() => session.withContainerLifecycleLock("project--p--work", () => session.getSessionLockClaimsForContainer("project--p--work", {
-            projectPath: root, inspectContainer: inspect,
+            projectPath: root,
         }))).toThrow(/project\/profile does not match/);
-        expect(inspect).not.toHaveBeenCalled(); expect(readFileSync(legacy, "utf8")).toBe("4242"); expect(effects.spawn).not.toHaveBeenCalled();
+        expect(readFileSync(legacy, "utf8")).toBe("4242"); expect(effects.spawn).not.toHaveBeenCalled();
     });
 });
 
@@ -263,11 +218,9 @@ describe("native stale-parent retirement", () => {
                 tls: { enabled: false, verify: false, caFile: null, certFile: null, keyFile: null } } });
         effects.classify.mockImplementation(content => sessionLockOwner(content)?.pid === 4242 ? "stale" : "active");
         const claims = createNativeSessionClaims(session.withContainerLifecycleLock);
-        const scope = { runtimeInvocation: runtimeFacade.getRuntimeInvocation(), inspectContainer: vi.fn(), stopContainer: vi.fn() };
         const result = session.withContainerLifecycleLock("project", () =>
-            claims.reconcileSessionClaimsInHeldLifecycleLock("project", undefined, scope));
+            claims.reconcileSessionClaimsInHeldLifecycleLock("project"));
         expect(result).toEqual({ claims: [] }); expect(existsSync(own)).toBe(false);
-        expect(scope.inspectContainer).not.toHaveBeenCalled(); expect(scope.stopContainer).not.toHaveBeenCalled();
         expect(effects.spawn).not.toHaveBeenCalled(); expect(effects.cleanup).not.toHaveBeenCalled();
     });
 

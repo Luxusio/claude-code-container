@@ -2,7 +2,7 @@ import type {
     HyperVHostNetworkAdapter,
     HyperVNatIdentity,
     HyperVNetIPAddress,
-    HyperVNetNat,
+    HyperVHostNat,
     HyperVVirtualSwitch,
     HyperVVirtualSwitchIdentity,
     HyperVVMNetworkAdapter,
@@ -41,7 +41,7 @@ export type HyperVHostNetworkObservation = {
     readonly virtualSwitches: readonly HyperVVirtualSwitch[];
     readonly hostAdapters: readonly HyperVHostNetworkAdapter[];
     readonly ipv4Addresses: readonly HyperVNetIPAddress[];
-    readonly nats: readonly HyperVNetNat[];
+    readonly nats: readonly HyperVHostNat[];
     readonly vmNetworkAdapters: readonly HyperVVMNetworkAdapter[];
 };
 
@@ -64,7 +64,7 @@ export type HyperVHostNetworkCleanupObservation = {
     readonly virtualSwitches: readonly HyperVVirtualSwitch[];
     readonly hostAdapters: readonly HyperVHostNetworkAdapter[];
     readonly ipv4Addresses: readonly HyperVNetIPAddress[];
-    readonly nats: readonly HyperVNetNat[];
+    readonly nats: readonly HyperVHostNat[];
     readonly vmNetworkAdapters: readonly HyperVVMNetworkAdapter[];
 };
 

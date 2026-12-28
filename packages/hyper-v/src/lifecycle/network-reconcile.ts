@@ -5,7 +5,7 @@ import type {
     HyperVHostNetworkAdapter,
     HyperVHostNetworkSpec,
     HyperVNatIdentity,
-    HyperVNetNat,
+    HyperVHostNat,
     HyperVRemoveNetIPAddressRequest,
     HyperVRemoveNetNatRequest,
     HyperVRemoveVMSwitchRequest,
@@ -246,24 +246,24 @@ function singleNamedSwitch(
 }
 
 function singleNamedNat(
-    nats: readonly HyperVNetNat[],
+    nats: readonly HyperVHostNat[],
     network: HyperVHostNetworkSpec,
     operation: "ensure",
-): { readonly kind: "found"; readonly value: HyperVNetNat }
+): { readonly kind: "found"; readonly value: HyperVHostNat }
     | { readonly kind: "absent" }
     | HyperVHostNetworkConflictOutcome<"ensure">;
 function singleNamedNat(
-    nats: readonly HyperVNetNat[],
+    nats: readonly HyperVHostNat[],
     network: HyperVHostNetworkSpec,
     operation: "cleanup",
-): { readonly kind: "found"; readonly value: HyperVNetNat }
+): { readonly kind: "found"; readonly value: HyperVHostNat }
     | { readonly kind: "absent" }
     | HyperVHostNetworkConflictOutcome<"cleanup">;
 function singleNamedNat(
-    nats: readonly HyperVNetNat[],
+    nats: readonly HyperVHostNat[],
     network: HyperVHostNetworkSpec,
     operation: HyperVHostNetworkOperation,
-): { readonly kind: "found"; readonly value: HyperVNetNat }
+): { readonly kind: "found"; readonly value: HyperVHostNat }
     | { readonly kind: "absent" }
     | HyperVHostNetworkConflictOutcome {
     const named = nats.filter((candidate) => candidate.name === network.natName);
@@ -317,13 +317,21 @@ function cidrsOverlap(leftCidr: string, rightCidr: string): boolean {
     return prefixesOverlap(leftCidr, rightCidr.slice(0, separator), right.prefixLength);
 }
 
+/** Whether no other NAT or interface of the host uses this subnet. */
+export function hyperVHostSubnetIsFree(
+    observation: Pick<HyperVHostNetworkObservation, "nats" | "ipv4Addresses" | "hostAdapters">,
+    network: HyperVHostNetworkSpec,
+): boolean {
+    return foreignSubnetConflict(observation, network, observation.hostAdapters[0] ?? null) === null;
+}
+
 function foreignSubnetConflict(
     observation: Pick<HyperVHostNetworkObservation, "nats" | "ipv4Addresses">,
     network: HyperVHostNetworkSpec,
     expectedInterface: HyperVHostNetworkAdapter | null,
 ): HyperVHostNetworkConflictOutcome<"ensure"> | null {
     const natOverlap = observation.nats.some((nat) => nat.name !== network.natName
-        && cidrsOverlap(network.cidr, nat.internalAddressPrefix));
+        && nat.internalAddressPrefix !== null && cidrsOverlap(network.cidr, nat.internalAddressPrefix));
     if (natOverlap) return conflict("ensure", "foreign-nat-subnet-overlap");
 
     const interfaceOverlap = observation.ipv4Addresses.some((address) => {
@@ -479,7 +487,7 @@ export function reconcileHyperVHostNetwork(
         identity: {
             switchIdentity: { id: namedSwitch.id, name: namedSwitch.name },
             interfaceIndex: adapter.interfaceIndex,
-            natIdentity: { instanceId: namedNat.instanceId, name: namedNat.name },
+            natIdentity: { instanceId: namedNat.instanceId, name: network.natName },
         },
     };
 }
@@ -567,7 +575,7 @@ export function planHyperVHostNetworkCleanup(
         if (namedNat) {
             return actionOutcome(observation.privilege, "cleanup", {
                 kind: "remove-nat",
-                request: { identity: { instanceId: namedNat.instanceId, name: namedNat.name } },
+                request: { identity: { instanceId: namedNat.instanceId, name: network.natName } },
             });
         }
     }

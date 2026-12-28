@@ -1,3 +1,4 @@
+import type { Requests } from "./answers";
 import type { Kind } from "../../src/failure/domain/index.js";
 import type { NoticeContent } from "../ui/molecules/notice";
 
@@ -73,7 +74,7 @@ export type Send = <T = unknown>(action: string, params?: object) => Promise<T>;
 export interface App {
     /** Reads. It is cancelled when the panel is closed, so a change must not be sent this way: `web-change.test.ts` checks that.
      *  Rejects with RequestError, like `change`. Never repeated automatically. */
-    request<T = unknown>(action: string, params?: object, signal?: AbortSignal): Promise<T>;
+    request: Requests;
     /** Changes something. It goes on when the panel is closed. If the user does not see the end in the panel, the page tells it
      *  (`told`), and nothing says that failure again. */
     change<T>(change: Change<T>): Promise<{value: T; told: boolean}>;

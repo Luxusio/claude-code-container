@@ -54,3 +54,13 @@ Orca처럼 CLI를 구조화된 모드로 띄우는 방식은 같은 약속을 �
 ## 확인
 
 모델만 흉내 내고 나머지는 실제인 시험이다. `scripts/real-tests/session-talk.mjs`(화면의 모든 상태), `session-talk-claude.mjs`, `session-talk-codex.mjs`, `session-talk-container.mjs`(컨테이너 안의 두 CLI), `crash-recovery.mjs`와 `crash-recovery-container.mjs`(강제종료 뒤에 남는 것).
+
+## 프로그램이 감싼 메시지 (2026-12-28)
+
+대화 파일의 "사용자 메시지"에는 사용자가 치지 않은 것도 있다. 다른 세션이 전한 말, 백그라운드 작업 알림, 슬래시 명령, 붙여 넣은 글이 태그로 싸여 들어온다.
+
+- `src/talk/domain/wrapped.ts`의 `piecesOf`가 원문을 조각으로 나눈다. 대화에는 원문(`wrapped`)만 두고, 서버와 화면이 같은 함수로 읽는다.
+- 누가 보냈는지는 CLI가 메시지 옆에 적은 기록(`origin`, `promptSource`)만 증명한다. 태그는 누구나 칠 수 있다. 기록이 없으면 모양은 같게 보여 주되 "확인 안 됨"을 붙이고, 기록이 "직접 쳤다"고 하면 다른 곳에서 온 것으로 보지 않는다.
+- 모르는 태그는 글자 그대로 남는다. 모든 조각 아래에 "원문 보기"가 있어 빠지는 내용이 없다.
+- 일하는 중에 들어온 메시지는 Claude가 `queued_command` 첨부로만 남긴다. 이것도 대화에 넣는다.
+- 새 형식이 나오면 `piecesOf`에 뜻을 더하고 `web/gallery`에 지어낸 예를 넣는다. 실제 대화 내용은 시험에 넣지 않는다.

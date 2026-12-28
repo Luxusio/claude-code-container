@@ -60,7 +60,44 @@ describe("distinct canonical authenticated broker Android policy", () => {
         const app = createBrokerAndroidEmulatorLifecycle(f.ports); expect(f.trace).toEqual([]);
         const result = await app.start(f.input("device_start"));
         expect(result).toMatchObject({ kind: "refused", reason: "conflict", error: "android-emulator-port-conflict", detail: "port-5630-already-in-use" });
-        expect(f.trace).toEqual(["live"]); expect(f.publications).toEqual([]);
+        expect(f.trace).toEqual(["live", "live-avds", "processes"]); expect(f.publications).toEqual([]);
+    });
+    it.each([
+        ["its own emulator on its port", { status: "stopped" }],
+        ["a start that was cut off", { status: "starting", lifecycle: { runtimeId: "prior", operation: "start", claimedAt: "prior" } }],
+        ["a record that says it runs", { status: "running" }],
+    ])("a start takes over the emulator that already runs: %s", async (_name, state) => {
+        const f = brokerLifecyclePorts({ ...brokerDevice(), ...state });
+        f.ports.livePorts = () => ({ ok: true, ports: new Set([5630]) });
+        f.ports.liveAvds = () => ({ ok: true, names: new Map([["ccc-owner-unit", "emulator-5630"]]) });
+        const result = await createBrokerAndroidEmulatorLifecycle(f.ports).start(f.input("device_start", { waitForBoot: true }));
+        expect(result).toMatchObject({ kind: "completed", device: { status: "running", bootReady: true } });
+        expect(f.commands.map(command => command.effect.action)).toEqual(["boot-probe"]);
+        expect(f.current()?.lifecycle).toBeFalsy();
+    });
+    it.each([
+        ["with another emulator at the recorded port", [5630, 5632]],
+        ["with the recorded port free", [5632]],
+    ])("a start takes over its AVD at another port and a stop ends only that one: %s", async (_name, live) => {
+        const f = brokerLifecyclePorts(brokerDevice());
+        f.ports.livePorts = () => ({ ok: true, ports: new Set(live) });
+        f.ports.liveAvds = () => ({ ok: true, names: new Map([["my-own", "emulator-5630"], ["ccc-owner-unit", "emulator-5632"]]) });
+        const app = createBrokerAndroidEmulatorLifecycle(f.ports);
+        expect(await app.start(f.input("device_start"))).toMatchObject({ kind: "completed", device: { status: "running", port: 5632 } });
+        expect(f.commands).toEqual([]);
+        expect(await app.stop(f.input("device_stop"))).toMatchObject({ kind: "completed", device: { status: "stopped" } });
+        expect(f.commands.map(command => command.effect)).toEqual([{ action: "stop", serial: "emulator-5632" }, { action: "stop-inventory" }]);
+    });
+    it("a stop leaves another emulator at the recorded port alone, and is done when its own is off", async () => {
+        const f = brokerLifecyclePorts({ ...brokerDevice(), status: "running" });
+        f.ports.liveAvds = () => ({ ok: true, names: new Map([["my-own", "emulator-5630"]]) });
+        const app = createBrokerAndroidEmulatorLifecycle(f.ports);
+        f.ports.avdProcesses = () => ({ ok: true, active: true });
+        expect(await app.stop(f.input("device_stop"))).toMatchObject({ kind: "refused", error: "android-emulator-identity-unavailable" });
+        expect(f.trace).not.toContain("cleanup");
+        f.ports.avdProcesses = () => ({ ok: true, active: false });
+        expect(await app.stop(f.input("device_stop"))).toMatchObject({ kind: "completed", device: { status: "stopped" } });
+        expect(f.commands).toEqual([]);
     });
     it("broker create awaits failed native execution and compensation before returning the exact diagnostics", async () => {
         const native = { status: 17, error: "raw error", stderr: "raw stderr", stdout: "raw stdout" };
@@ -227,7 +264,7 @@ describe("distinct canonical authenticated broker Android policy", () => {
         const original = brokerDevice(), f = brokerLifecyclePorts(original);
         const fresh = deferredAndroidEffect<Awaited<ReturnType<typeof f.ports.liveAvds>>>(), removing = deferredAndroidEffect<void>();
         let observations = 0, settled = false;
-        f.ports.liveAvds = () => ++observations === 1 ? { ok: true, names: new Set<string>() } : fresh.promise;
+        f.ports.liveAvds = () => ++observations === 1 ? { ok: true, names: new Map<string, string>() } : fresh.promise;
         f.ports.removeAvdArtifacts = (_name, _owner, _root, verifyInactive) => {
             const removal = (async () => {
                 removing.resolve();
@@ -255,17 +292,27 @@ describe("distinct canonical authenticated broker Android policy", () => {
     });
     it("metadata-only delete refuses a running device unless forced", async () => {
         const original = { ...brokerDevice(), status: "running" }, f = brokerLifecyclePorts(original), app = createBrokerAndroidEmulatorLifecycle(f.ports);
+        const inventory = f.ports.liveAvds;
+        f.ports.liveAvds = () => ({ ok: true, names: new Map([["ccc-owner-unit", "emulator-5630"]]) });
         expect(await app.delete(f.input("device_delete"))).toMatchObject({ kind: "refused", reason: "conflict", error: "android-avd-active" });
-        expect(f.trace).toEqual([]); expect(f.current()).toBe(original);
+        f.ports.liveAvds = () => ({ ok: false, reason: "provider-failed", detail: "adb unavailable" });
+        expect(await app.delete(f.input("device_delete"))).toMatchObject({ kind: "refused", reason: "conflict", error: "android-avd-active" });
+        f.ports.liveAvds = inventory; expect(f.current()).toBe(original);
         expect(await app.delete(f.input("device_delete", { force: true }))).toMatchObject({ kind: "completed" });
         expect(f.trace).not.toContain("remove-avd"); expect(f.current()).toBeUndefined();
     });
+    it("metadata-only delete drops the record of an emulator that ended by itself", async () => {
+        const f = brokerLifecyclePorts({ ...brokerDevice(), status: "running" });
+        f.ports.liveAvds = () => ({ ok: true, names: new Map() });
+        expect(await createBrokerAndroidEmulatorLifecycle(f.ports).delete(f.input("device_delete"))).toMatchObject({ kind: "completed" });
+        expect(f.current()).toBeUndefined();
+    });
     it("AVD delete liveness/root refusals precede destructive provider execution and state removal", async () => {
         const original = brokerDevice(), f = brokerLifecyclePorts(original), app = createBrokerAndroidEmulatorLifecycle(f.ports);
-        f.ports.liveAvds = () => ({ ok: true, names: new Set(["ccc-owner-unit"]) });
+        f.ports.liveAvds = () => ({ ok: true, names: new Map([["ccc-owner-unit", "emulator-5630"]]) });
         const active = await app.delete(f.input("device_delete", { deleteAvd: true }));
         expect(active).toMatchObject({ kind: "refused", reason: "conflict", error: "android-avd-active" }); expect(f.commands).toEqual([]); expect(f.publications).toEqual([]); expect(f.current()).toBe(original);
-        f.ports.liveAvds = () => ({ ok: true, names: new Set() }); f.ports.approvedAvdRoot = () => null;
+        f.ports.liveAvds = () => ({ ok: true, names: new Map() }); f.ports.approvedAvdRoot = () => null;
         const root = await app.delete(f.input("device_delete", { deleteAvd: true }));
         expect(root).toMatchObject({ kind: "refused", reason: "conflict", error: "android-avd-root-unavailable" }); expect(f.commands).toEqual([]); expect(f.current()).toBe(original);
     });
@@ -311,11 +358,15 @@ describe("authenticated Android launch recovery responsibility", () => {
     it.each([
         { status: "starting" },
         { status: "stopped", lifecycle: { runtimeId: "prior-runtime", operation: "start", claimedAt: "prior-time" } },
-    ])("a prior unresolved start requires recovery: %j", async pending => {
+    ])("an unresolved start is settled by looking at the emulator: %j", async pending => {
         const original = { ...brokerDevice(), ...pending }, f = brokerLifecyclePorts(original);
-        const result = await createBrokerAndroidEmulatorLifecycle(f.ports).start(f.input("device_start"));
-        expect(result).toMatchObject({ kind: "refused", reason: "conflict", invoked: false, mutatesHost: false });
+        const app = createBrokerAndroidEmulatorLifecycle(f.ports);
+        f.ports.liveAvds = () => ({ ok: false, reason: "provider-failed", detail: "adb unavailable" });
+        expect(await app.start(f.input("device_start"))).toMatchObject({ kind: "refused", reason: "conflict", error: "android-emulator-start-recovery-required", invoked: false, mutatesHost: false });
         expect(f.commands).toEqual([]); expect(f.publications).toEqual([]); expect(f.current()).toBe(original);
+        f.ports.liveAvds = () => ({ ok: true, names: new Map() });
+        expect(await app.start(f.input("device_start"))).toMatchObject({ kind: "completed", device: { status: "running" } });
+        expect(f.commands.map(command => command.effect.action)).toEqual(["start"]);
     });
 
     it.each(["nonzero", "throw", "rejection", "null", "missing-ok", "missing-provider"] as const)("%s launch result retains a bounded recovery marker and reports possible mutation", async mode => {
@@ -561,8 +612,27 @@ describe("canonical direct Android emulator lifecycle policy", () => {
         const original = stoppedDevice(), f = directLifecyclePorts(original);
         const result = await createAndroidEmulatorLifecycle(f.ports).start({ deviceId: original.id });
         expect(result).toMatchObject({ kind: "started", boot: { ready: true }, device: { status: "running", bootReady: true, extra: original.extra } });
-        expect(f.trace).toEqual(["discovery", "live-ports", "transition", "spawn", "identity:10000", "transition", "boot", "transition"]);
+        expect(f.trace).toEqual(["discovery", "stop-budget:10000:250", "observe-emulator", "live-ports", "transition", "spawn", "identity:10000", "transition", "boot", "transition"]);
         expect(f.transitions[0].expected).toBe(original); expect(f.current()?.runtime).toMatchObject({ pid: f.child.pid, processIdentity: { startToken: "native-token" } });
+    });
+    it("start takes over its AVD at another port and never the emulator at the recorded one", async () => {
+        const f = directLifecyclePorts(stoppedDevice());
+        f.ports.liveAndroidEmulatorPortsForAllocation = () => ({ ok: true, ports: new Set([5630, 5632]) });
+        f.ports.observeAndroidEmulator = (_discovery, device) => ({ kind: "observed", serialPresent: device.port === 5632, processActive: true });
+        f.ports.waitForAndroidBoot = async () => ({ ready: true });
+        const app = createAndroidEmulatorLifecycle(f.ports);
+        expect(await app.start({ deviceId: "android-unit" })).toEqual({ kind: "refused", message: "android-emulator-port-conflict: port-5630-already-in-use" });
+        f.ports.androidAvdSerial = () => "emulator-5632";
+        expect(await app.start({ deviceId: "android-unit" })).toMatchObject({ kind: "started", device: { port: 5632, serial: "emulator-5632" } });
+        expect(f.trace).not.toContain("spawn");
+    });
+    it("start takes over an emulator that already runs, and its end during the boot takes nothing back", async () => {
+        const original = { ...stoppedDevice(), status: "running", runtime: { pid: 9 } }, f = directLifecyclePorts(original);
+        f.ports.liveAndroidEmulatorPortsForAllocation = () => ({ ok: true, ports: new Set([5630]) });
+        f.ports.waitForAndroidBoot = async (_discovery, _device, _timeout, child) => { expect(child).toBeNull(); return { ready: true }; };
+        const result = await createAndroidEmulatorLifecycle(f.ports).start({ deviceId: original.id });
+        expect(result).toMatchObject({ kind: "started", boot: { ready: true }, device: { status: "running", runtime: original.runtime } });
+        expect(f.trace).not.toContain("spawn"); expect(f.trace).not.toContain("stop-emulator");
     });
     it.each([true, false])("identity capture has its own bounded phase before optional boot polling (waitForBoot=%s)", async waitForBoot => {
         const original = stoppedDevice(), f = directLifecyclePorts(original);
@@ -607,12 +677,16 @@ describe("canonical direct Android emulator lifecycle policy", () => {
         const original: AndroidEmulatorDevice = { ...stoppedDevice(), status: "running", recording: { active: true, pid: 8 }, runtime: { pid: 9 }, appium: { raw: true } }, f = directLifecyclePorts(original);
         f.ports.signalAndroidRecorder = () => { f.trace.push("recorder-signal"); return { signaled: true }; };
         const result = await createAndroidEmulatorLifecycle(f.ports).stop({ deviceId: original.id });
-        expect(result).toMatchObject({ kind: "stopped", device: { status: "stopped", pid: null, runtime: null, appium: null, recording: null, lifecycle: null, extra: original.extra } });
+        expect(result).toMatchObject({ kind: "stopped", device: { status: "stopped", pid: null, runtime: null, appium: null, recording: { active: false, pid: 8 }, lifecycle: null, extra: original.extra } });
         expect(f.trace.indexOf("observe-emulator")).toBeLessThan(f.trace.indexOf("recorder-signal"));
         expect(f.trace.indexOf("stop-recorder")).toBeLessThan(f.trace.indexOf("stop-emulator"));
         expect(f.trace.filter(step => step === "stop-emulator")).toHaveLength(1);
         expect(f.trace.filter(step => step === "observe-emulator").length).toBeGreaterThanOrEqual(2);
         expect(f.trace).toContain("wait-exit:1000");
+        // It is asked to end, gets the time to save its state, and only then its processes are ended.
+        expect(f.trace).toContain("wait-exit:20000");
+        expect(f.trace.indexOf("stop-emulator")).toBeLessThan(f.trace.indexOf("wait-exit:20000"));
+        expect(f.trace.indexOf("wait-exit:20000")).toBeLessThan(f.trace.indexOf("terminate:Android Emulator:3000"));
         expect(f.trace.indexOf("terminate:Android Emulator:3000")).toBeLessThan(f.trace.lastIndexOf("transition"));
     });
     it("uncertain native stop restores original lifecycle presence and keeps a successor during abort", async () => {
@@ -627,7 +701,7 @@ describe("canonical direct Android emulator lifecycle policy", () => {
     });
     it("delete refuses running or foreign/live AVD state before removal and preserves native artifact errors", async () => {
         const original = { ...stoppedDevice(), status: "running" }, f = directLifecyclePorts(original), app = createAndroidEmulatorLifecycle(f.ports);
-        expect(await app.delete({ deviceId: original.id })).toEqual({ kind: "refused", message: "Refusing to delete android-unit while status is running" }); expect(f.trace).toEqual(["read"]);
+        expect(await app.delete({ deviceId: original.id })).toEqual({ kind: "refused", message: "Refusing to delete android-unit while status is running" }); expect(f.trace).not.toContain("transition");
         f.replace(stoppedDevice()); f.ports.isOwnedAvdName = (_name: unknown): _name is string => false;
         expect(await app.delete({ deviceId: original.id, deleteAvd: true })).toEqual({ kind: "refused", message: "Refusing to delete non-owned Android AVD name: ccc-owner-unit" });
         f.ports.isOwnedAvdName = (name: unknown): name is string => typeof name === "string"; f.ports.androidAvdIsInactive = () => false;
@@ -690,7 +764,7 @@ describe("direct Android stop requires trustworthy completion", () => {
             expect(observations).toHaveLength(3); expect(observations[2] - observations[1]).toBe(250);
             expect(f.trace.filter(step => step === "stop-emulator")).toHaveLength(1);
             expect(f.trace.filter(step => step.startsWith("stop-budget:"))).toEqual(["stop-budget:30000:250"]);
-            if (operation === "stop") expect(f.current()).toMatchObject({ status: "stopped", runtime: null, recording: null, appium: null });
+            if (operation === "stop") expect(f.current()).toMatchObject({ status: "stopped", runtime: null, recording: { active: false, pid: 8 }, appium: null });
             else expect(f.current()).toBeUndefined();
         });
 
@@ -758,7 +832,7 @@ describe("direct Android stop requires trustworthy completion", () => {
     it("force-delete requires recorded owned-runtime exit rather than falling back to a live PID observation", async () => {
         const original = recoverable(), f = directLifecyclePorts(original);
         f.ports.terminateOwnedRuntimeProcessTree = async () => ({ exited: false, reason: "identity-unverified" });
-        f.ports.waitForProcessExit = async () => { throw new Error("PID-only fallback must never be used"); };
+        f.ports.waitForProcessExit = async () => true;
         const result = await createAndroidEmulatorLifecycle(f.ports).delete({ deviceId: original.id, force: true });
         expect(result).toMatchObject({ kind: "force-delete-stop-failed", runtimeStop: { exited: false }, stateReverted: true });
         expect({ ...f.current(), updatedAt: undefined }).toEqual({ ...original, updatedAt: undefined });

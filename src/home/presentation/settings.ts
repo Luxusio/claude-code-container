@@ -1,6 +1,5 @@
-import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { z } from "zod";
-import { cccConfigIsUnreadable, configFile, readCccConfig, updateCccConfig } from "../../home-layout.js";
+import { cccConfigIsUnreadable, readCccConfig, updateCccConfig } from "../../home-layout.js";
 import { withoutPrivate } from "../../dashboard/domain/index.js";
 import type { Entry } from "../../dashboard/application/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -91,21 +90,19 @@ export class SettingsChanged extends Error {}
 export function applySettings(candidate: unknown, expected: unknown) {
     const {defaultTool, inbox, usage, sessions} = fileSchema.parse(candidate);
     const base = fileSchema.parse(expected);
-    return withSharedMutationLock(configFile() + ".web.lock", () => {
-        updateCccConfig(config => {
-            if (JSON.stringify(strictSettings(config)) !== JSON.stringify(base)) {
-                throw new SettingsChanged("Settings changed since preview");
-            }
-            if (defaultTool !== base.defaultTool) config.defaultTool = defaultTool;
-            const parts = {
-                inbox: withChanges(config.inbox, base.inbox, inbox),
-                usage: withChanges(config.usage, base.usage, usage),
-                sessions: withChanges(config.sessions, base.sessions ?? {}, sessions ?? {}),
-            };
-            for (const [name, value] of Object.entries(parts)) if (value !== undefined) config[name] = value;
-        });
-        return portableSettings();
+    updateCccConfig(config => {
+        if (JSON.stringify(strictSettings(config)) !== JSON.stringify(base)) {
+            throw new SettingsChanged("Settings changed since preview");
+        }
+        if (defaultTool !== base.defaultTool) config.defaultTool = defaultTool;
+        const parts = {
+            inbox: withChanges(config.inbox, base.inbox, inbox),
+            usage: withChanges(config.usage, base.usage, usage),
+            sessions: withChanges(config.sessions, base.sessions ?? {}, sessions ?? {}),
+        };
+        for (const [name, value] of Object.entries(parts)) if (value !== undefined) config[name] = value;
     });
+    return portableSettings();
 }
 
 const general = ({defaultTool, inbox, usage, sessions}: General): General => ({defaultTool, inbox, usage, ...(sessions ? {sessions} : {})});

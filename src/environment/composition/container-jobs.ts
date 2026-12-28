@@ -10,7 +10,7 @@ import type { ContainerExecPorts } from "../../container/ports/container-exec.js
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
 import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership, prepareProjectContainerStartup } from "../../docker.js";
-import { hostSocketAllowed } from "../../container-restart-guidance.js";
+import { hostSocketAllowed } from "../../docker-access.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
@@ -46,7 +46,7 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     const before = observeContainer(root,job.profile);
     if (before.state === "unavailable") throw new JobError(before.reason ?? "engine-unavailable","Docker is not available. Start it, then try again.");
     if (before.state === "unverified") throw new JobError("container-unverified","The container with this name could not be verified as this project's own. It was left unchanged.");
-    if (before.socket && !hostSocketAllowed())
+    if (before.socket && !hostSocketAllowed(root))
         throw new JobError("replace-needed","The existing container can control the Docker of this computer. It was left unchanged. Replace it to continue without that access.");
     if (before.state === "running" && before.kept) return ready();
     let refused = false;
@@ -89,13 +89,14 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
 
 /** Claims that may end with this job: sessions the user agreed to end, and those of CCC itself. */
 const accepts = (job: Job, prefix: string, name: string) => job.accepted.includes(claimKey(name)) || internal(readClaim(prefix,name).tool);
-function lifecycle(job: Job) {
+/** `asked` is called right before the first command that changes the container. */
+function lifecycle(job: Job, asked: () => void) {
     return createNativeContainerDestructiveLifecycle({
         resolvePath:path => path,projectId:getProjectId,containerName:getContainerName,
         withLifecycleLock:withContainerLifecycleLock,
         // Compared under the lock that every new session needs, so nobody slips in between.
         sessionClaims(prefix,projectPath,profile) {
-            const names = getSessionLockClaimsForContainer(prefix,{projectPath,profile,inspectContainer:() => inspectSessionContainerOwnership(projectPath,profile)});
+            const names = getSessionLockClaimsForContainer(prefix,{projectPath,profile});
             if (names.some(name => !accepts(job,prefix,name))) throw new JobError("changed","Another session started meanwhile. Nothing was ended. Check again what is affected.");
             return [];
         },
@@ -115,21 +116,23 @@ function lifecycle(job: Job) {
             return found.containerId ? {containerId:found.containerId,running:found.running === true} : null;
         },
         cleanupDevices(path,timeout,profile) {
+            asked();
             const cleanup = {kind:"observed" as const,stopped:0,skipped:0,failed:0};
             for (const {status} of cleanupOwnerDevices(path,timeout,profile).results) cleanup[status]++;
             return cleanup;
         },
     });
 }
-function guarded(job: Job, operation: "stop" | "remove") {
+function guarded(job: Job, operation: "stop" | "remove", asked: () => void) {
     // The page named what a replacement loses, and the user agreed. Work of sessions still moves to the profile if it can.
-    const change = () => lifecycle(job)[operation](job.root,normalizeProfile(job.profile),{force:operation === "remove"});
+    const change = () => lifecycle(job,asked)[operation](job.root,normalizeProfile(job.profile),{force:operation === "remove"});
     if (!job.left && isWorktreeWorkspace(job.root)) runWorktreeLifecycleOperation(job.root,change); else change();
 }
-/** A command may time out although Docker finishes it. The container decides. */
-async function confirmed(change: () => void, done: () => boolean, milliseconds: number) {
-    let failure: unknown;
-    try { change(); } catch (error) { if (error instanceof JobError) throw error; failure = error; }
+/** A command may time out although Docker finishes it. The container decides. An error from before Docker was asked
+ *  is the answer: waiting would only hide its reason. */
+async function confirmed(change: (asked: () => void) => void, done: () => boolean, milliseconds: number) {
+    let failure: unknown, asked = false;
+    try { change(() => { asked = true; }); } catch (error) { if (!asked || error instanceof JobError) throw error; failure = error; }
     for (const end = Date.now() + milliseconds; !done(); await delay(1000)) {
         if (Date.now() > end) throw new JobError("unconfirmed","CCC cannot tell whether Docker finished this. " + ((failure as Error | undefined)?.message ?? ""));
     }
@@ -143,7 +146,7 @@ async function released(job: Job) {
 
 export async function stop(job: Job, progress: Progress) {
     progress("stopping");
-    await confirmed(() => guarded(job,"stop"),() => {
+    await confirmed(asked => guarded(job,"stop",asked),() => {
         const now = observeContainer(job.root,job.profile,job.left);
         return now.state === "stopped" || now.state === "none";
     },20000);
@@ -156,7 +159,7 @@ export async function replace(job: Job, progress: Progress, ready: () => void) {
     prepareProjectContainerStartup();
     progress("removing");
     // Stops and removes under one lock. A refusal therefore always means that nothing was ended.
-    await confirmed(() => guarded(job,"remove"),() => observeContainer(job.root,job.profile).state === "none",90000);
+    await confirmed(asked => guarded(job,"remove",asked),() => observeContainer(job.root,job.profile).state === "none",90000);
     await released(job);
     try { await prepare(job,progress,ready); }
     catch (error) { throw new JobError("not-recreated","The old container was removed, but the new one could not be prepared. " + (error as Error).message); }

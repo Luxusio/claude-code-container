@@ -8,8 +8,7 @@ status: current
 
 ## Requirement
 The typed Device Lab delete/orphan operations, and the retained dry-run
-`hyperVDeleteCommand` and `hyperVRecoverOrphanCommand` (packages/device-lab/src/host-control/hyper-v/
-lifecycle.ts), MUST verify attached-hard-disk ownership by **owned-directory
+`hyperVDeleteCommand` (packages/device-lab/src/host-control/hyper-v/lifecycle.ts), MUST verify attached-hard-disk ownership by **owned-directory
 containment**, not exact set-equality and not a pure expected-set subset:
 
 ```
@@ -41,7 +40,7 @@ checkpoint stage, so its active disk is an `.avhdx`.
 ## Invariant / consistency
 - **Ownership authority** is the `Notes` marker (owner+device+incarnation),
   verified before any disk inspection. The disk guard is secondary.
-- `hyperVRecoverOrphanCommand` marked-VM disk check MUST use the same
+- The orphan recovery's marked-VM disk check MUST use the same
   containment relaxation. Its **unmarked**-VM path stays strict (single expected
   disk) — with no marker there is no ownership proof, so no leniency.
 - The delete media (DVD) guard stays a plain subset check — DVD media

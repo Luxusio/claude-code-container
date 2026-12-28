@@ -1,8 +1,8 @@
 import { posix, relative, sep } from "node:path";
 import { getRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 import { getContainerName, getManagedProjectContainerIdentity } from "../../docker.js";
-import { hostSocketAllowed } from "../../container-restart-guidance.js";
-import { controlsDocker, dockerProblem, engineProblem } from "../../environment/adapters/container.js";
+import { hostSocketAllowed } from "../../docker-access.js";
+import { controlsDocker, hasProject, dockerProblem, engineProblem } from "../../environment/adapters/container.js";
 import type { EngineProblem } from "../../environment/domain/environment.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
@@ -14,10 +14,11 @@ import { ServerError } from "./errors.js";
 const reasons: Record<EngineProblem,string> = {"engine-missing":"Docker is not installed.","engine-unavailable":"Docker is not running. Start it, then try again.","engine-unsupported":"Web terminals support Docker containers only."};
 const refusal = (code: EngineProblem) => new ServerError(code,reasons[code]);
 /** The container engine of this computer, whichever it is. */
-export const engine = (): NativeRuntimeInvocation => getRuntimeInvocation();
+export function engine(): NativeRuntimeInvocation {
+    try { return getRuntimeInvocation(); } catch { throw refusal(engineProblem()); }
+}
 function dockerEngine() {
-    let invocation: NativeRuntimeInvocation;
-    try { invocation = engine(); } catch { throw refusal(engineProblem()); }
+    const invocation = engine();
     if (invocation.runtime !== "docker") throw refusal("engine-unsupported");
     return invocation;
 }
@@ -37,7 +38,8 @@ export function runningContainer(root: string, cwd: string, profile?: string): P
 /** The same for a new session. Containers of older versions can control the Docker of this computer, so nothing new joins them unasked. */
 export function preparedContainer(root: string, cwd: string, profile?: string): PreparedDocker {
     const container = runningContainer(root,cwd,profile);
-    if (hostSocketAllowed()) return container;
+    if (hasProject(container.containerId,root) === false) throw notReady();
+    if (hostSocketAllowed(root)) return container;
     const access = controlsDocker(container.containerId);
     if (access === undefined) throw refusal(dockerProblem());
     if (access === null) throw notReady();

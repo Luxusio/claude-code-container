@@ -14,7 +14,7 @@ export function createNativeCodexHarnessPorts(): CodexHarnessPorts {
             const result = runner.spawnSync([
                 "exec", "-i", "--workdir", "/home/ccc",
                 "--env", "HOME=/home/ccc", "--env", "GIT_TERMINAL_PROMPT=0",
-                containerName, "python3", "-",
+                containerName, "python3", "-I", "-",
             ], {input: CODEX_HARNESS_BOOTSTRAP, encoding: "utf-8", timeout: 135000});
             const output = result.stdout?.trim() ?? "";
             if (result.error || result.status !== 0) {

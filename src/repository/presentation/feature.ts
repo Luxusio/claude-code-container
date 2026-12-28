@@ -72,7 +72,9 @@ export const createRepositoryFeature: FeatureFactory = context => {
                 throw new ServerError("provider-failed",found.title + " did not answer. Check its connection in the settings.",{service:found.title});
             }
             // The answer of an outside service: only complete entries with an address CCC would clone.
-            return {repositories:z.array(z.unknown()).parse(rows).slice(0,100).flatMap(row => {
+            const list = z.array(z.unknown()).safeParse(rows);
+            if (!list.success) throw new ServerError("provider-failed",found.title + " gave an answer that CCC does not understand. Its plugin " + found.plugin.id + " may need an update.",{service:found.title});
+            return {repositories:list.data.slice(0,100).flatMap(row => {
                 const value = remote.safeParse(row);
                 if (!value.success) return [];
                 try { parseRemote(value.data.cloneUrl); return [value.data]; } catch { return []; }

@@ -1,4 +1,4 @@
-import { h, icon, iconButton } from "./dom";
+import { h, icon, iconButton, keepFocus } from "./dom";
 import "./activity.css";
 import type { App } from "./contract";
 import { homeOf, keyOf, placeOfCheckout } from "./family";
@@ -6,6 +6,7 @@ import { shortcut } from "./keys";
 import { sessionWords } from "../../src/agent/domain/index.js";
 import { found } from "./labels";
 import { panels } from "./panels";
+import { holds } from "./search";
 import type { Project, Session, Store } from "./store";
 import { put as isPut, relations, waits as waiting, workShown, type Row } from "./tree";
 import { renameSession } from "../sessions/name";
@@ -61,7 +62,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     }
     /** Sessions of a project that the search leaves: those in use, those that are over, and those that the user archived. */
     function sessionsOf(p: Project, query: string) {
-        const named = !p.loose && p.name.toLowerCase().includes(query);
+        const named = !p.loose && holds(p.name,query);
         const matches = (s?: Session) => !query || named || !!s && found(s,query);
         const {active,archived} = store.rows(p.id);
         // A match keeps the rows it is nested in.
@@ -149,18 +150,23 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const view = store.view(), selected = chosen(view);
         for (const button of root.querySelectorAll<HTMLElement>("[data-key]")) if (button.dataset.key === selected) button.setAttribute("aria-current","page"); else button.removeAttribute("aria-current");
         // The work of an agent has no row of its own. The one that leads to it is marked instead.
-        if ("project" in view && view.session && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
-            const row = relations(store.sessions(view.project)).row(view.session);
-            (tree.querySelector(`[data-key="s:${CSS.escape(row)}"]`) ?? tree.querySelector(`[data-key="p:${CSS.escape(view.project)}"]`))?.setAttribute("aria-current","true");
-        } else if ("project" in view && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
-            // One that was made for another working tree has no line of its own either.
+        const line = (key: string) => tree.querySelector(`[data-key="${CSS.escape(key)}"]`);
+        if ("project" in view && !line(selected)) {
+            // A project that was made for another working tree has no line of its own either.
             const own = store.project(view.project), home = own && keyOf(homeOf(own,store.projects()));
-            if (home) tree.querySelector(`[data-key="${CSS.escape(home)}"]`)?.setAttribute("aria-current","true");
+            const at = view.session && line("s:" + relations(store.sessions(view.project)).row(view.session)) || line("p:" + view.project) || home && line(home);
+            if (at) at.setAttribute("aria-current","true");
         }
+    }
+    /** A folder that was connected is a project now, and a conversation that was opened is the session that is shown. */
+    function became(key: string) {
+        if (talks.opened(key)) return chosen();
+        const path = /^[fn]:/.test(key) ? key.slice(2) : undefined, project = path !== undefined && store.projects().find(p => p.checkouts.some(c => c.path === path));
+        return project ? "p:" + project.id : undefined;
     }
     function draw() {
         if (pressed) return;
-        const query = search.value.trim().toLowerCase();
+        const query = search.value.trim();
         const state = JSON.stringify([chosen(),query,store.home().elsewhere,[...open],[...asking],talks.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
         // A click marks its row before the list is drawn. Going back at once needs no new list, but the mark has to go back too.
         if (state === drawn) return mark();
@@ -168,7 +174,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         // Until everything that belongs into the list is known, the rows would only move.
         const waits = store.listed() === "loading" || store.listed() === "read" && !talks.settled();
         if (waits) return tree.replaceChildren(skeleton("tree"));
-        const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
+        keepFocus(tree,search,() => { fill(query); },{became,isLeft:key => !/^[fn]:/.test(key) && !talks.opened(key)});
+    }
+    function fill(query: string) {
         const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);
         // Whoever searches means everything.
         const elsewhere = query ? [] : store.home().elsewhere, seen = projects.filter(p => !p.archived && !elsewhere.includes(p.id));
@@ -185,17 +193,18 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         tree.replaceChildren(...(query ? all : ordered(all)).flatMap(b => b.rows));
         if (more) tree.append(more);
         // What is archived stands in the settings. Whoever searches finds it here too.
-        const put = query ? [...hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
+        const put = query ? [...hidden.filter(p => holds(p.name,query)).map(p =>
             contextMenu(bare({class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)),
                 async () => (await menus()).projectMenu(app,p))),
             ...store.projects().filter(p => !p.archived).flatMap(p => sessionsOf(p,query).away.flatMap(row => sessionRow(p.id,row))),...talks.archived(query)] : [];
-        if (!all.length && !put.length) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
-        tree.append(...recentRows(loose,query));
+        // Its heading is always there.
+        const recent = recentRows(loose,query);
+        if (!all.length && !put.length && !(query && recent.length > 1)) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
+        tree.append(...recent);
         if (put.length) tree.append(h("div",{class:"group"},h("span",{},"보관")),...put);
         const missing = talks.warning();
         if (missing) tree.append(h("p",{class:"empty"},missing));
         mark();
-        if (focused) tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }
     store.on(() => {
         draw();

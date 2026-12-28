@@ -9,12 +9,12 @@ const ports: InstallerPorts = {
     imageLabel: () => null, buildContainer: () => ({ status: "ready" }),
     resolvePath: path => path, joinPath: (...parts) => parts.join("/"), parentPath: () => "/", basePath: path => path,
     exists: () => false, pathKind: () => "missing", realPath: path => path,
-    createExclusiveDirectory: () => undefined, createTemporaryDirectory: prefix => prefix + "owned",
+    withDestinationLock: (_file, operation) => operation(), isLeftoverDirectory: () => false, listDirectory: () => [], canWrite: () => true, createTemporaryDirectory: prefix => prefix + "owned",
     removeEmptyDirectory: () => undefined, renamePath: () => undefined,
     removeFile: () => undefined, removeDirectory: () => undefined, ensureDirectory: () => undefined, makeReadable: () => undefined,
     copy: () => undefined, writeUnixPackage: () => undefined, unixWrapperContent: () => "native Unix launcher",
     writeUnixLauncher: () => undefined, writeWindowsLauncher: () => undefined,
-    observeUnixLauncherAliases: () => [], publishUnixLauncherAlias: () => undefined,
+    observeUnixLauncherAliases: () => [], restoreUnixLauncherAliases: () => [], publishUnixLauncherAlias: () => undefined,
     readUserPath: () => "", writeUserPath: () => undefined, present: () => undefined,
     terminate: code => { throw new Error(`terminated ${code}`); },
 };
@@ -33,7 +33,7 @@ function consumedContracts() {
     const { renamePath, ...missingRename } = ports; void renamePath;
     // @ts-expect-error publication and restoration require explicit native rename
     createInstallerApplication(missingRename);
-    const { createExclusiveDirectory, ...missingGuard } = ports; void createExclusiveDirectory;
+    const { withDestinationLock, ...missingGuard } = ports; void withDestinationLock;
     // @ts-expect-error cooperative exclusion cannot be omitted
     createInstallerApplication(missingGuard);
     const { createTemporaryDirectory, ...missingStage } = ports; void createTemporaryDirectory;
@@ -61,7 +61,7 @@ function consumedContracts() {
     // @ts-expect-error publication cannot continue before a rename settles
     const deferredRename: InstallerPorts = { ...ports, renamePath: async () => undefined };
     // @ts-expect-error guard acquisition must be exclusive before publication begins
-    const deferredGuard: InstallerPorts = { ...ports, createExclusiveDirectory: async () => undefined };
+    const deferredGuard: InstallerPorts = { ...ports, withDestinationLock: async () => undefined };
     // @ts-expect-error stage creation must return an immediate owned path
     const deferredStage: InstallerPorts = { ...ports, createTemporaryDirectory: async () => "/stage" };
     // @ts-expect-error guard release cannot become an unawaited operation

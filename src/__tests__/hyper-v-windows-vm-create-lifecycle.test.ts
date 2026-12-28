@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-    effectKindOfStep,
     planHyperVVirtualMachineCreation,
     planHyperVVirtualMachineCreationCompensation,
 } from "@ccc/hyper-v/lifecycle/vm-create-reconcile.js";
@@ -426,38 +425,7 @@ const EVERY_STEP_KIND: readonly HyperVCreateStep[] = ([
         firmware: { generation: 1, startupOrder: ["IDE", "CD"] },
     }))]);
 
-describe("every step says whether it leaves residue", () => {
-    // The pairing the plan promised. `effectKindOfStep` is exhaustive, so a new step kind does
-    // not compile until someone decides whether it leaves something behind -- which is what
-    // makes "a step cannot be added without saying how to undo it" true rather than intended.
-    // Asserting the exact answer, not merely that there is one. A `not.toThrow()` here could
-    // not fail: the throw is reachable only through an unhandled kind, which does not compile.
-    // A test with no failing input is the defect this file fixed in its own freeze test, and
-    // it let `rename-adapter` claim to produce a `vm-created` effect -- which would schedule a
-    // remove-vm for a rename.
-    it.each([
-        ["ensure-directory", "directory-created"],
-        ["copy-base-image", "file-created"],
-        ["create-vm", "vm-created"],
-        ["rename-adapter", null],
-        ["set-adapter-mac", null],
-        ["add-adapter", null],
-        ["set-processor-count", null],
-        ["disable-dynamic-memory", null],
-        ["set-vm-settings", null],
-        ["set-bios-startup-order", null],
-        ["configure-firmware", null],
-    ] as readonly (readonly [HyperVCreateStep["kind"], HyperVCreateEffect["kind"] | null])[])(
-        "maps %s to %s",
-        (kind, expected) => {
-            const step = EVERY_STEP_KIND.find((candidate) => candidate.kind === kind);
-            expect(step, `no planner emits a ${kind} step`).toBeDefined();
-            expect(effectKindOfStep(step as HyperVCreateStep)).toBe(expected);
-        },
-    );
-
-    // Every kind above must actually be reachable from the planner, or the table is asserting
-    // about steps nothing produces.
+describe("steps and their compensation", () => {
     it("covers every step kind the planner can emit", () => {
         expect([...new Set(EVERY_STEP_KIND.map((step) => step.kind))].sort())
             .toEqual([
@@ -473,21 +441,6 @@ describe("every step says whether it leaves residue", () => {
                 "set-processor-count",
                 "set-vm-settings",
             ]);
-    });
-
-    // Only three steps can leave residue. Everything else changes the VM, and removing the VM
-    // undoes all of it at once.
-    it("names residue for exactly the three steps that create something", () => {
-        const steps = planHyperVVirtualMachineCreation(request());
-        const withEffects = steps
-            .map((step) => [step.kind, effectKindOfStep(step)] as const)
-            .filter(([, effect]) => effect !== null);
-        expect(withEffects).toEqual([
-            ["ensure-directory", "directory-created"],
-            ["ensure-directory", "directory-created"],
-            ["copy-base-image", "file-created"],
-            ["create-vm", "vm-created"],
-        ]);
     });
 
     // Each effect kind maps to its own compensation. There is no catch-all: an `else` would

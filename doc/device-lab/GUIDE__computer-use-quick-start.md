@@ -309,8 +309,10 @@ still require verified stop; foreign locks and unverified ownership evidence
 remain preserved.
 
 Windows Hyper-V E2E validates the VM address, prefix, and gateway against the
-configured managed network. Normal hosts use `172.29.0.0/24`; nested hosts
-(`CCC_HYPER_V_NESTED_HOST=1`) use `172.30.0.0/24`. The test rejects mismatched
+configured managed network. Normal hosts start with `172.29.0.0/24`; nested hosts
+(`CCC_HYPER_V_NESTED_HOST=1`) start with `172.30.0.0/24`. When another network of the
+computer overlaps, CCC takes the next free one of its fixed list and records it in the
+network state; an existing CCC network keeps its subnet. The test rejects mismatched
 subnets, gateway addresses, and reserved/out-of-range host addresses.
 
 Persisted Hyper-V allocation addresses use the same configured subnet as the

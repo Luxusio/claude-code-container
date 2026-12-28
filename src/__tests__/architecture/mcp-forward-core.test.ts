@@ -11,6 +11,7 @@ function fixture(claude: string | undefined = undefined, host: string | undefine
     const effect = (name: string) => { events.push(name); if (failures.has(name)) throw failures.get(name); };
     const ports = {
         resolveClaudeProfile(profile?: string) { effect(`resolve:${profile ?? "default"}`); return { path: "claude" }; },
+        withClaudeProfile<T>(_binding: { path: string }, operation: () => T): T { effect("lock-claude"); return operation(); },
         readClaudeProfileDocument(binding: { path: string }) { expect(binding.path).toBe("claude"); effect("read-claude"); return claude === undefined ? undefined : () => claude; },
         readHostMcpDocument() { effect("read-host"); return host === undefined ? undefined : () => host; },
         createManagedMcpServers() {
@@ -37,8 +38,8 @@ function fixture(claude: string | undefined = undefined, host: string | undefine
 }
 
 describe("inward synchronous MCP regeneration", () => {
-    it.each(["resolveClaudeProfile", "readClaudeProfileDocument", "readHostMcpDocument", "createManagedMcpServers", "withCodexProfileLock", "prepareCodexProfile", "publishCodexProfile", "publishClaudeProfile"])("requires callable %s at construction", name => {
-        const names = ["resolveClaudeProfile", "readClaudeProfileDocument", "readHostMcpDocument", "createManagedMcpServers", "withCodexProfileLock", "prepareCodexProfile", "publishCodexProfile", "publishClaudeProfile"];
+    it.each(["resolveClaudeProfile", "withClaudeProfile", "readClaudeProfileDocument", "readHostMcpDocument", "createManagedMcpServers", "withCodexProfileLock", "prepareCodexProfile", "publishCodexProfile", "publishClaudeProfile"])("requires callable %s at construction", name => {
+        const names = ["resolveClaudeProfile", "withClaudeProfile", "readClaudeProfileDocument", "readHostMcpDocument", "createManagedMcpServers", "withCodexProfileLock", "prepareCodexProfile", "publishCodexProfile", "publishClaudeProfile"];
         const absent = Object.fromEntries(names.filter(key => key !== name).map(key => [key, () => undefined]));
         // Intentionally malformed runtime inputs exercise the construction boundary.
         expect(() => createMcpConfigRegenerator(absent as never)).toThrow(name);
@@ -90,7 +91,14 @@ describe("inward synchronous MCP regeneration", () => {
         expect(() => f.generator.build()).toThrow(TypeError);
         expect(f.writes.codex).toContain("# ccc-managed-mcp end");
         expect(f.writes.claude).toBeUndefined();
-        expect(f.events.at(-1)).toBe("unlock");
+        expect(f.events.at(-1)).toBe("read-claude");
+    });
+
+    it("leaves an unchanged Claude document alone", () => {
+        const first = fixture(); first.generator.build();
+        const second = fixture(first.writes.claude);
+        second.generator.build();
+        expect(second.events).not.toContain("publish-claude");
     });
 
     it("suppresses only unchanged Codex publication", () => {
@@ -101,12 +109,12 @@ describe("inward synchronous MCP regeneration", () => {
         expect(second.events).toContain("publish-claude");
     });
 
-    it.each(["resolve:default", "read-claude", "managed", "read-host", "lock:default", "prepare:default", "publish-codex", "publish-claude"])("retains raw port failure and prior survivors at %s", point => {
+    it.each(["resolve:default", "managed", "read-host", "lock-claude", "read-claude", "lock:default", "prepare:default", "publish-codex", "publish-claude"])("retains raw port failure and prior survivors at %s", point => {
         const f = fixture(); const cause = { point }; f.failures.set(point, cause);
         let thrown: unknown; try { f.generator.build(); } catch (error) { thrown = error; }
         expect(thrown).toBe(cause);
         expect(f.writes.claude).toBeUndefined();
-        expect(Boolean(f.writes.codex)).toBe(point === "publish-claude");
+        expect(Boolean(f.writes.codex)).toBe(["read-claude", "lock-claude", "publish-claude"].includes(point));
     });
 
     it("a bare restore failure prevents preparation and both publications", () => {

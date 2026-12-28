@@ -24,6 +24,7 @@ import {
     writeFileSync,
 } from "fs";
 import { homedir } from "os";
+import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { dirname, join } from "path";
 import { DEFAULT_PROFILE_NAME as domainDefaultProfileName, normalizeProfile as normalizeProfileRequest } from "./home/domain/profile-request.js";
 
@@ -78,6 +79,8 @@ const layoutPaths = createHomeLayoutPaths({
 }, DEFAULT_PROFILE_NAME, DEFAULT_PROFILE_MARKER, DEFAULT_PROFILE_ENTRIES);
 
 const cccConfig = createCccConfig({
+    // The name is the one that the web page of earlier versions locks.
+    exclusively: (path, operation) => { withSharedMutationLock(path + ".web.lock", operation); },
     resolveConfigPath: () => configFile(),
     resolveHomePath: () => cccHome(),
     get createDirectory() {

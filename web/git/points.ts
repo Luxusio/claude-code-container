@@ -1,4 +1,5 @@
 import type { Point, PointState } from "../../src/git/domain/model";
+import { createIntent } from "../app/change";
 import { explain } from "../app/errors";
 import { button, empty, field, form, h, input, loading, notice } from "../ui";
 import { tinted } from "./facts";
@@ -17,8 +18,7 @@ export class Points {
     async record() {
         const {project,session} = this.place, {app,history,message} = this.git;
         if (!session) return;
-        // The same ID for every attempt, so a lost answer does not record twice.
-        const note = input({max:500}), requestId = crypto.randomUUID();
+        const note = input({max:500}), recording = createIntent();
         let told = false;
         const recorded = await form({
             title:"이 대화의 Git 상태 기록",
@@ -28,7 +28,7 @@ export class Points {
                 field("메모 (선택)",note).root],
             async submit() {
                 ({told} = await app.change({about:"대화의 Git 상태",of:{project,session},done:() => "기록했습니다.",
-                    run:send => send("gitPointAdd",{project,session,requestId,note:note.value.trim()})}));
+                    run:send => recording.run(note.value.trim(),requestId => send("gitPointAdd",{project,session,requestId,note:note.value.trim()}))}));
             },
             failed(error) {
                 const shown = explain(error);

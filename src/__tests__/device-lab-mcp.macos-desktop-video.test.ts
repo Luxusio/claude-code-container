@@ -127,7 +127,7 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
             mimeType: "image/png",
         });
         const screenshotLog = readFileSync(logPath, "utf-8");
-        const localScreenshotPath = screenshotLog.match(/ccc@127\.0\.0\.1:\/tmp\/ccc-macos-[0-9a-f-]+-[0-9a-f-]+-screenshot\.png (\S+)/)?.[1];
+        const localScreenshotPath = screenshotLog.match(/ccc@127\.0\.0\.1:\/tmp\/ccc-macos-[0-9a-f-]+-[0-9a-f-]+-screenshot\.png (.+)/)?.[1];
         expect(localScreenshotPath).toMatch(/ccc-macos-screenshot-/);
         expect(existsSync(localScreenshotPath || "")).toBe(false);
 

@@ -16,5 +16,5 @@ export function withCodexConfigLock<T>(operation: () => T, profile?: string): T 
     const lock = normalizeProfile(profile) === undefined
         ? join(cccHome(), "codex-config.lock")
         : join(locksDir(), `codex-config-${key}.lock`);
-    return withSharedMutationLock(lock, operation, { waitMs: 300_000, reclaimStale: false });
+    return withSharedMutationLock(lock, operation, { waitMs: 300_000 });
 }

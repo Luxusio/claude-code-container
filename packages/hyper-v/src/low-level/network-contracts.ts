@@ -341,6 +341,14 @@ export type HyperVNetNat = HyperVNatIdentity & {
     readonly internalAddressPrefix: IPv4Cidr;
 };
 
+// A NAT found on the host may belong to another program, so its name and prefix are
+// reported as Windows gives them. `null` means that the NAT has no internal prefix.
+export type HyperVHostNat = {
+    readonly instanceId: HyperVNatInstanceId;
+    readonly name: string;
+    readonly internalAddressPrefix: string | null;
+};
+
 // One IPv4 neighbour-table entry. `state` stays an opaque native string: which states count
 // as a usable answer is a reconciliation policy, not a decoding fact.
 export type HyperVNetNeighbor = {
@@ -431,7 +439,7 @@ export type HyperVWindowsNetworkClient = {
     getNetIPAddresses(selector: HyperVNetIPAddressSelector, options?: HyperVWindowsCallOptions): Promise<readonly HyperVNetIPAddress[]>;
     createNetIPAddress(request: HyperVCreateNetIPAddressRequest, options?: HyperVWindowsCallOptions): Promise<HyperVNetIPAddress>;
     removeNetIPAddress(request: HyperVRemoveNetIPAddressRequest, options?: HyperVWindowsCallOptions): Promise<void>;
-    getNetNats(selector: HyperVNatSelector, options?: HyperVWindowsCallOptions): Promise<readonly HyperVNetNat[]>;
+    getNetNats(selector: HyperVNatSelector, options?: HyperVWindowsCallOptions): Promise<readonly HyperVHostNat[]>;
     createNetNat(request: HyperVCreateNetNatRequest, options?: HyperVWindowsCallOptions): Promise<HyperVNetNat>;
     removeNetNat(request: HyperVRemoveNetNatRequest, options?: HyperVWindowsCallOptions): Promise<void>;
 };

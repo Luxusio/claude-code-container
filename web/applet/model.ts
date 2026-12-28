@@ -1,6 +1,8 @@
 import type { Applet as Saved, AppletDraft, AppletIcon, AppletInput } from "../../src/applet/domain/index.js";
+import { canonical, type Json } from "../../src/automation/domain/json.js";
 import type { DashboardDocument, WidgetEntry } from "../../src/dashboard/domain/index.js";
-import type { App } from "../app/contract";
+import { mayBeDone } from "../app/change";
+import type { App, Send } from "../app/contract";
 import type { Kind } from "../home/kinds";
 import { addIcons } from "../ui/atoms/icon";
 
@@ -31,4 +33,20 @@ export const looks: Record<AppletIcon,{title: string; tint: Kind["tint"]}> = {
 export function appletKind({name,icon,inputs}: Pick<Applet,"name" | "icon" | "inputs">): Kind {
     // Without anything to give, a small one has room for its button.
     return {title:name,icon,tint:looks[icon].tint,size:"medium",sizes:inputs.length ? ["medium","large"] : ["small","medium","large"]};
+}
+/** The server keeps texts without the spaces around them. */
+const content = ({name,icon,action,project,runtime,work,inputs}: AppletDraft) => canonical(JSON.parse(JSON.stringify({name,icon,action,project,runtime,work,inputs}),(_key,value: unknown) => typeof value === "string" ? value.trim() : value) as Json);
+/** Saves one app, however often the user has to press for it. An attempt whose answer was lost may have changed it already. If the server
+ *  has exactly what was sent, it goes on from there. Anything else is the change of somebody else, and stays refused. */
+export function createSave({id,revision}: Pick<Applet,"id" | "revision">) {
+    let sent: AppletDraft | undefined;
+    return async (send: Send, draft: AppletDraft) => {
+        if (sent) {
+            const now = (await send<{applets: Applet[]}>("appletList")).applets.find(a => a.id === id);
+            if (now && content(now) === content(sent)) ({revision} = now);
+        }
+        try { ({revision} = await send<Applet>("appletSave",{id,revision,draft})); }
+        catch (error) { sent = mayBeDone(error) ? draft : undefined; throw error; }
+        sent = undefined;
+    };
 }

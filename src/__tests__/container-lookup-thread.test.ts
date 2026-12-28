@@ -5,16 +5,16 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import ts from "typescript";
 import { expect, it, vi } from "vitest";
-import { captureNativeRuntimeInvocation } from "../container-runtime.js";
 import { containerLookup, type Question } from "../server/adapters/containers.js";
 import { ServerError } from "../server/adapters/errors.js";
+import { dockerInvocation } from "./helpers/docker-invocation.js";
 
-const prepared = () => ({invocation:JSON.parse(JSON.stringify(captureNativeRuntimeInvocation("docker"))) as unknown,containerId:"a".repeat(64),cwd:"/project/x"});
+const prepared = () => ({invocation:JSON.parse(JSON.stringify(dockerInvocation())) as unknown,containerId:"a".repeat(64),cwd:"/project/x"});
 /** A thread that answers when the test says so. */
 function standin() {
     const threads: (EventEmitter & {asked: Question[]})[] = [];
     const open = vi.fn(() => {
-        const thread = Object.assign(new EventEmitter(),{asked:[] as Question[],unref:vi.fn(),postMessage(question: Question) { this.asked.push(question); }});
+        const thread = Object.assign(new EventEmitter(),{asked:[] as Question[],unref:vi.fn(),terminate:vi.fn(),postMessage(question: Question) { this.asked.push(question); }});
         threads.push(thread);
         return thread as unknown as Worker;
     });
@@ -69,6 +69,21 @@ it("passes on why there is no container, and starts another thread after one tha
     threads[1].emit("message",{id:threads[1].asked[0].id,value:prepared()});
     await third;
     expect(open).toHaveBeenCalledTimes(2);
+});
+
+it("looks for the container engine again before it names it, once the last look is old", async () => {
+    const {threads,open} = standin(), {invocation} = prepared();
+    let time = 0;
+    const lookup = containerLookup(open,async () => undefined,() => time), first = lookup.engine();
+    await vi.waitFor(() => expect(threads[0]?.asked).toHaveLength(1));
+    threads[0].emit("message",{id:threads[0].asked[0].id,value:invocation});
+    await first;
+    time = 60000;
+    const second = lookup.engine();
+    await vi.waitFor(() => expect(threads[1]?.asked).toHaveLength(1));
+    threads[1].emit("message",{id:threads[1].asked[0].id,value:invocation});
+    await second;
+    expect(threads[0].asked).toHaveLength(1);
 });
 
 it("is the only way of the server to the code that waits for Docker", () => {

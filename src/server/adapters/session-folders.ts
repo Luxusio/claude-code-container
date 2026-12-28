@@ -46,12 +46,14 @@ interface Surroundings {
 export async function runningSessions(projects: Located, sessions: Pick<Sessions,"list">, known: readonly string[]): Promise<WorkingSession[]> {
     const found = await Promise.all(projects.located(known).map(async ({id:project,name:projectName,checkouts}) => {
         const open = (await sessions.list(project)).sessions.filter(s => s.state === "running" || s.state === "unknown");
-        return open.map(({id,title,refs}) => {
+        return open.map(({id,title,source,refs}) => {
             const about = {id,title,project,projectName};
-            if (!("checkouts" in refs)) {
-                // A session from the user's own terminal does not say where it works. It was opened in the project folder.
-                const first = checkouts.slice(0,1).map(c => c.id);
-                return {...about,checkouts:first,folders:foldersOf(checkouts,{checkouts:first}),unlocated:false};
+            // An older client in the user's own terminal did not say it.
+            if (!("checkouts" in refs)) return {...about,checkouts:[],folders:[],unlocated:true};
+            if (source === "external") {
+                // It names the folder in which the user opened it.
+                const isThere = refs.checkouts.every(used => checkouts.some(c => c.id === used && c.state === "ready"));
+                return {...about,checkouts:refs.checkouts,folders:foldersOf(checkouts,refs),unlocated:!isThere};
             }
             const {startFolder,otherFolders = []} = refs;
             const startedIn = startFolder && projects.whereIs(startFolder,known);

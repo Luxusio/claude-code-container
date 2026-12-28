@@ -1,4 +1,4 @@
-import { IntegrationError, isStatusKind, issueKey, issueUrl, sameText, validRepository, type Connection, type IntegrationCode, type Issue, type MergeRequest, type ReviewRequest } from "../domain/index.js";
+import { filtersOf, IntegrationError, isStatusKind, issueKey, issueUrl, sameText, validRepository, type Connection, type IntegrationCode, type Issue, type MergeRequest, type ReviewRequest } from "../domain/index.js";
 import { httpClient, maxPages, plain, readable, timeOf, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
@@ -14,7 +14,7 @@ const refusals: ReadonlySet<IntegrationCode> = new Set<IntegrationCode>(["refuse
 /** GitLab has no query language. The user writes the filters of its issue list: scope=assigned_to_me&state=opened */
 function parse(query: string): Record<string,string> {
     const result: Record<string,string> = {};
-    for (const [name,value] of new URLSearchParams(query.trim().replace(/^\?/,""))) {
+    for (const [name,value] of filtersOf(query)) {
         if (!filters.has(name)) throw new IntegrationError("invalid","GitLab 조건에 쓸 수 없는 이름입니다: " + plain(name,40));
         result[name] = value;
     }
@@ -135,8 +135,12 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
                 return merge(repository,(await call({path:"/projects/{0}/merge_requests",segments:[at(repository)],body:{source_branch:source,target_branch:target,title,description:body},write:true,signal})).value as RawMerge);
             },
             async review(repository, id, people) {
-                const reviewer_ids = await Promise.all(people.map(p => personOf(p,signal)));
-                await call({path:"/projects/{0}/merge_requests/{1}",segments:[at(repository),id],method:"PUT",body:{reviewer_ids},write:true,signal});
+                const request = {path:"/projects/{0}/merge_requests/{1}",segments:[at(repository),id],signal};
+                const wanted = await Promise.all(people.map(p => personOf(p,signal)));
+                // GitLab replaces the whole list, and somebody may have asked others already.
+                const asked = list<{id?: unknown}>(((await call(request)).value as {reviewers?: unknown})?.reviewers).flatMap(r => typeof r?.id === "number" ? [r.id] : []);
+                const reviewer_ids = [...new Set([...asked,...wanted])];
+                if (reviewer_ids.length > asked.length) await call({...request,method:"PUT",body:{reviewer_ids},write:true});
             },
         }),
     };

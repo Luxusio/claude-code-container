@@ -168,13 +168,13 @@ describe("persistent nested Hyper-V development workflow", () => {
         expect(() => nestedLaunchCommand("a".repeat(32), "b".repeat(64), "22.1.0", "linux;whoami")).toThrow();
     });
     it("keeps the nested network separate in both allocation and gateway configuration", () => {
-        const script = "import {HYPER_V_NETWORK_GATEWAY as gateway,HYPER_V_NETWORK_PREFIX as prefix} from './packages/device-lab/src/host-control/hyper-v/contracts.ts'; import {hyperVDeterministicNetworkAddresses as addresses} from './packages/device-lab/src/device-lab/broker/hyper-v/network.ts'; console.log(JSON.stringify({gateway,prefix,addresses:addresses('owner','vm')}));";
+        const script = "import {HYPER_V_NETWORK_GATEWAY as gateway,HYPER_V_NETWORK_PREFIX as prefix,HYPER_V_NETWORK_SUBNETS as subnets} from './packages/device-lab/src/host-control/hyper-v/contracts.ts'; console.log(JSON.stringify({gateway,prefix,subnets}));";
         const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { env: { ...process.env, CCC_HYPER_V_NESTED_HOST: "1" }, encoding: "utf8" });
         expect(result.status, result.stderr).toBe(0);
         const network = JSON.parse(result.stdout);
         expect(network.gateway).toBe("172.30.0.1");
         expect(network.prefix).toBe("172.30.0.0/24");
-        expect(network.addresses.every((address: string) => address.startsWith("172.30.0."))).toBe(true);
+        expect(network.subnets[0]).toEqual({ prefix: "172.30.0.0/24", gateway: "172.30.0.1" });
     });
     it("snapshots edited and new source files, excluding ignored data and credentials", () => {
         const root = mkdtempSync(join(tmpdir(), "ccc-nested-source-"));
@@ -190,7 +190,8 @@ describe("persistent nested Hyper-V development workflow", () => {
             writeFileSync(join(root, ".env"), "secret");
             const snapshot = snapshotNestedSource(root, join(root, "results"));
             const extracted = join(root, "unpack"); mkdirSync(extracted);
-            const unpack = spawnSync("tar", ["-xzf", snapshot.archive, "-C", extracted]);
+            // Another tar in the PATH, such as the one of Git, takes the drive letter for a computer.
+            const unpack = spawnSync(process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar", ["-xzf", snapshot.archive, "-C", extracted]);
             expect(unpack.status).toBe(0);
             expect(readFileSync(join(extracted, "main.ts"), "utf8")).toBe("working-tree-change");
             expect(readFileSync(join(extracted, "new.ts"), "utf8")).toBe("new-module");

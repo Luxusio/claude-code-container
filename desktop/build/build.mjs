@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { pack, thin } from "./pack.mjs";
+import { list, pack, thin } from "./pack.mjs";
 
 const desktop = dirname(import.meta.dirname), root = dirname(desktop), work = join(desktop,".work"), out = join(desktop,"out");
 const node = {version:"24.24.0",files:{
@@ -115,6 +115,7 @@ for (const target of targets) {
     const pty = join(runtime,"ccc/node_modules/node-pty");
     for (const name of readdirSync(pty)) if (!["lib","prebuilds","package.json","LICENSE"].includes(name)) rmSync(join(pty,name),{recursive:true});
     for (const name of readdirSync(join(pty,"prebuilds"))) if (name !== target) rmSync(join(pty,"prebuilds",name),{recursive:true});
+    if (platform === "win32") writeFileSync(join(runtime,"files"),JSON.stringify(list(runtime)));
     const [folder] = await packager({dir:app,out,overwrite:true,platform,arch,electronVersion:json(join(desktop,"node_modules/electron/package.json")).version,
         name:own.productName,executableName:own.productName,appBundleId:"com.github.luxusio.ccc",appCategoryType:"public.app-category.developer-tools",icon:join(desktop,"build/icon"),
         asar:true,prune:false,extraResource:[runtime],quiet:true,win32metadata:{CompanyName:"Luxusio",FileDescription:"CCC"},

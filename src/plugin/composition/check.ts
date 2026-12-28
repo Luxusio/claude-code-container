@@ -1,9 +1,9 @@
 import type { Operations } from "@ccc/plugin-sdk";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { checkRequest } from "../adapters/core-operations.js";
-import { readFolder } from "../adapters/copies.js";
+import { readFolder, writeCopy } from "../adapters/copies.js";
 import { pluginHost } from "../adapters/host.js";
 import { defaultLimits, type Launcher } from "../adapters/process.js";
 import { admit, isDoubtfulPath, parsePlugin } from "../domain/index.js";
@@ -27,7 +27,7 @@ const examples: {[K in keyof Operations]: Operations[K]["output"]} = {
 export async function checkPlugin(folder: string, print: (line: string) => void, launcher?: Launcher): Promise<boolean> {
     const temporary = mkdtempSync(join(tmpdir(),"ccc-check-")), directory = join(temporary,"copy"), data = join(temporary,"data");
     const problems: string[] = [], answered = new Set<string>();
-    let output = () => "";
+    const outputs: (() => string)[] = [];
     try {
         const {files,omitted} = await readFolder(resolve(folder)), manifest = parsePlugin(files,process.platform), {name,version,main} = manifest;
         print(name + " " + version);
@@ -36,11 +36,7 @@ export async function checkPlugin(folder: string, print: (line: string) => void,
         const doubtful = files.map(f => f.path).filter(isDoubtfulPath);
         if (doubtful.length) print("비밀 값이 없는지 확인하세요: " + doubtful.join(", "));
         mkdirSync(data);
-        for (const {path,bytes} of files) {
-            const file = join(directory,...path.split("/"));
-            mkdirSync(dirname(file),{recursive:true});
-            writeFileSync(file,bytes,{mode:0o400});
-        }
+        await writeCopy(directory,files);
         const problem = (_code: string, message: string) => { problems.push(message); };
         print("스킬: " + (manifest.skills.join(", ") || "없음"));
         if (manifest.automations.length) print("준비된 자동화: " + manifest.automations.map(a => a.id + " (빈칸: " + (a.blanks.map(b => b.title).join(", ") || "없음") + ")").join(", "));
@@ -52,6 +48,7 @@ export async function checkPlugin(folder: string, print: (line: string) => void,
         async function checkServers() {
             const servers = createServers({enabled:() => [{plugin:manifest,root:directory,revision:"check"}],space:() => "check",data:() => data,
                 report:error => { problems.push((error as Error).message); }});
+            outputs.push(() => servers.output(name,"check"));
             try {
                 for (const server of Object.keys(manifest.servers)) print("도구 (" + server + "): " + (await servers.tools(project,name,server)).join(", "));
                 for (const view of manifest.views) {
@@ -71,14 +68,15 @@ export async function checkPlugin(folder: string, print: (line: string) => void,
                 },
                 failure:error => ({code:"failed",message:(error as Error).message}),report:() => undefined,
                 events:{contributions:() => undefined,problem,gaveUp:problem,idle:() => undefined}});
-            output = host.output;
+            outputs.push(host.output);
             try {
                 for (const {kind,id,data} of await host.start()) print("등록: " + kind + " " + id + (typeof data.title === "string" ? " (" + data.title + ")" : ""));
             } finally { await host.stop(); }
         }
     } catch (error) { problems.push((error as Error).message); }
     finally { rmSync(temporary,{recursive:true,force:true}); }
-    if (output()) print("출력:\n" + output().trimEnd());
+    const output = outputs.map(read => read().trimEnd()).filter(Boolean).join("\n");
+    if (output) print("출력:\n" + output);
     for (const problem of problems) print("문제: " + problem);
     if (problems.length && answered.size) print("CCC 대신 예시 값으로 답했습니다. 그 값 때문에 생긴 문제인지도 확인하세요.");
     print(problems.length ? "사용할 수 없습니다." : "사용할 수 있습니다.");

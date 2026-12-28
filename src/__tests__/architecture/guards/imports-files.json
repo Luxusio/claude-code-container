@@ -53,6 +53,9 @@
   "packages/device-lab/providers/state/shared-mutation-lock.mjs": {
     "fs": 1
   },
+  "packages/device-lab/providers/state/this-machine.mjs": {
+    "fs": 1
+  },
   "packages/device-lab/providers/state/windows-system-powershell.mjs": {
     "fs": 1
   },
@@ -101,9 +104,6 @@
   "packages/device-lab/src/device-lab/broker/hyper-v/vm-create-preflight.ts": {
     "fs": 1
   },
-  "packages/device-lab/src/host-control/hyper-v/powershell-assets.ts": {
-    "fs": 1
-  },
   "packages/device-lab/src/program-search.ts": {
     "fs": 1
   },
@@ -143,10 +143,19 @@
   "src/device-lab-cleanup.ts": {
     "fs": 1
   },
+  "src/device-lab-container-locks.ts": {
+    "fs": 1
+  },
   "src/docker.ts": {
     "fs": 1
   },
   "src/doctor.ts": {
+    "fs": 1
+  },
+  "src/feature-directory.ts": {
+    "fs": 1
+  },
+  "src/folder-access.ts": {
     "fs": 1
   },
   "src/git/presentation/feature.ts": {
@@ -188,9 +197,6 @@
   "src/real-path.ts": {
     "fs": 1
   },
-  "src/scanner.ts": {
-    "fs": 1
-  },
   "src/server/composition/user-server.ts": {
     "fs": 1
   },
@@ -207,9 +213,6 @@
     "fs": 1
   },
   "src/used-requests.ts": {
-    "fs": 1
-  },
-  "src/worktree.ts": {
     "fs": 1
   },
   "src/wsl-bind-source-proof.ts": {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,16 @@ vi.mock("fs", async original => {
         readFileSync: ((path: import("fs").PathOrFileDescriptor, options: unknown) => { fail("read", path); return actual.readFileSync(path, options as BufferEncoding); }) as typeof actual.readFileSync,
         writeFileSync: ((path: import("fs").PathOrFileDescriptor, data: string, options: unknown) => { fail("write", path); f.writes.push(String(path)); return actual.writeFileSync(path, data, options as import("fs").WriteFileOptions); }) as typeof actual.writeFileSync,
     };
+});
+
+vi.mock("@ccc/safe-files", async original => {
+    const actual = await original<typeof import("@ccc/safe-files")>();
+    return { ...actual, overwriteBelow: (root: string, name: string, ...rest: [string]) => {
+        const path = join(root, name), key = `write:${path}`;
+        if (f.faults.has(key)) throw f.faults.get(key);
+        f.writes.push(path);
+        actual.overwriteBelow(root, name, ...rest);
+    } };
 });
 
 let api: typeof import("../../mcp-forward.js");
@@ -74,7 +84,7 @@ describe("private native facade, real lock and direct filesystem publication", (
         expect(readFileSync(codex, "utf8")).toContain('url = "http://host.docker.internal:9"');
         expect(f.writes.filter(path => path === claude || path === codex)).toEqual([codex, claude]);
         const inode = statSync(codex).ino; f.writes = []; api.buildMcpConfig(profile);
-        expect(statSync(codex).ino).toBe(inode); expect(f.writes).not.toContain(codex); expect(f.writes).toContain(claude);
+        expect(statSync(codex).ino).toBe(inode); expect(f.writes).not.toContain(codex); expect(f.writes).not.toContain(claude);
     });
     it("direct writes retain existing regular-file inode and mode", () => {
         const { claude, codex } = prepare("existing"); mkdirSync(dirname(codex), { recursive: true });
@@ -90,21 +100,107 @@ describe("private native facade, real lock and direct filesystem publication", (
         }
         expect(readFileSync(codex, "utf8")).toContain('model = "keep"'); expect(JSON.parse(readFileSync(claude, "utf8")).theme).toBe("keep");
     });
-    it("direct writes retain existing inode and mode through file symlinks", context => {
-        const { claude, codex } = prepare("linked"); mkdirSync(dirname(codex), { recursive: true });
-        const codexTarget = join(f.home, "codex-target"); const claudeTarget = join(f.home, "claude-target");
-        writeFileSync(codexTarget, 'model = "keep"\n'); writeFileSync(claudeTarget, '{"theme":"keep"}');
-        chmodSync(codexTarget, 0o640); chmodSync(claudeTarget, 0o644);
-        fileSymlinkOrSkip(context, codexTarget, codex); fileSymlinkOrSkip(context, claudeTarget, claude);
-        const codexBefore = statSync(codexTarget); const claudeBefore = statSync(claudeTarget);
+    it("direct writes of the Claude state, which only the user can link, retain inode and mode through the link", context => {
+        const { claude } = prepare("linked");
+        const claudeTarget = join(f.home, "claude-target");
+        writeFileSync(claudeTarget, '{"theme":"keep"}'); chmodSync(claudeTarget, 0o644);
+        fileSymlinkOrSkip(context, claudeTarget, claude);
+        const claudeBefore = statSync(claudeTarget);
         api.buildMcpConfig("linked");
-        expect(lstatSync(codex).isSymbolicLink()).toBe(true); expect(lstatSync(claude).isSymbolicLink()).toBe(true);
-        expect(statSync(codexTarget).ino).toBe(codexBefore.ino); expect(statSync(claudeTarget).ino).toBe(claudeBefore.ino);
-        expect(statSync(codexTarget).mode).toBe(codexBefore.mode); expect(statSync(claudeTarget).mode).toBe(claudeBefore.mode);
-        if (process.platform !== "win32") {
-            expect(statSync(codexTarget).mode & 0o777).toBe(0o640); expect(statSync(claudeTarget).mode & 0o777).toBe(0o644);
-        }
-        expect(readFileSync(codexTarget, "utf8")).toContain('model = "keep"'); expect(JSON.parse(readFileSync(claudeTarget, "utf8")).theme).toBe("keep");
+        expect(lstatSync(claude).isSymbolicLink()).toBe(true);
+        expect(statSync(claudeTarget).ino).toBe(claudeBefore.ino); expect(statSync(claudeTarget).mode).toBe(claudeBefore.mode);
+        expect(JSON.parse(readFileSync(claudeTarget, "utf8")).theme).toBe("keep");
+    });
+    it("neither reads nor writes a Codex config through a link, which a container can make, and starts without it", context => {
+        const { claude, codex } = prepare("linked"); mkdirSync(dirname(codex), { recursive: true });
+        const target = join(f.home, "codex-target"); writeFileSync(target, 'model = "keep"\n');
+        fileSymlinkOrSkip(context, target, codex);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        expect(api.buildMcpConfig("linked")).toEqual(["host"]);
+        expect(warn.mock.calls).toEqual([[expect.stringMatching(/is a link.*Replace the link/)]]);
+        expect(warn.mock.calls[0][0]).toContain(codex);
+        warn.mockRestore();
+        expect(readFileSync(target, "utf8")).toBe('model = "keep"\n');
+        expect(lstatSync(codex).isSymbolicLink()).toBe(true);
+        expect(JSON.parse(readFileSync(claude, "utf8")).mcpServers.host).toBeDefined();
+        expect(existsSync(lockPath("linked"))).toBe(false);
+    });
+    const servers = (file: string) => Object.keys((JSON.parse(readFileSync(file, "utf8")) as { mcpServers: object }).mcpServers).sort();
+    const atHome = (mcpServers: object) => { writeFileSync(join(f.home, ".claude.json"), JSON.stringify({ mcpServers })); };
+    it("keeps a server that was added in the container, and takes back only what an earlier start copied", () => {
+        const { claude } = prepare();
+        api.buildMcpConfig();
+        const state = JSON.parse(readFileSync(claude, "utf8")) as { mcpServers: Record<string, object> };
+        state.mcpServers.mine = { command: "npx", args: ["mine"], env: { KEY: "k" } };
+        writeFileSync(claude, JSON.stringify(state));
+        atHome({ other: { command: "npx" } });
+        api.buildMcpConfig();
+        expect(servers(claude)).toEqual(["chrome-devtools", "device-lab", "mine", "other"]);
+        expect((JSON.parse(readFileSync(claude, "utf8")) as typeof state).mcpServers.mine).toEqual({ command: "npx", args: ["mine"], env: { KEY: "k" } });
+    });
+    it("does not know what an earlier CCC copied, and still takes its former servers away", () => {
+        const { claude } = prepare("before");
+        writeFileSync(claude, JSON.stringify({ mcpServers: { playwright: { command: "npx" }, mine: { command: "npx" }, retired: { command: "/opt/ccc/x11-mcp/server.mjs" } } }));
+        api.buildMcpConfig("before");
+        expect(servers(claude)).toEqual(["chrome-devtools", "device-lab", "host", "mine"]);
+    });
+    it("reads a state that Claude is still saving again, and never shows an empty or cut off one", () => {
+        const { claude } = prepare();
+        writeFileSync(claude, JSON.stringify({ theme: "keep", mcpServers: { "chrome-devtools": { long: "x".repeat(5000) } } }, null, 2));
+        const whole = readFileSync(claude, "utf8"), states: string[] = [];
+        writeFileSync(claude, whole.slice(0, 100));
+        const wait = vi.spyOn(Atomics, "wait").mockImplementation(() => { writeFileSync(claude, whole); return "timed-out"; });
+        try { api.buildMcpConfig(); } finally { wait.mockRestore(); }
+        states.push(readFileSync(claude, "utf8"));
+        expect(JSON.parse(states[0])).toMatchObject({ theme: "keep", mcpServers: { host: {} } });
+        expect(states[0]).toBe(states[0].trimEnd());
+        expect(readdirSync(dirname(claude)).filter(name => name.includes("unreadable"))).toEqual([]);
+    });
+    it("leaves programs for Windows out with a reason, and unwraps those that only start another one", () => {
+        const { claude, codex } = prepare(), warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        atHome({ wrapped: { type: "stdio", command: "cmd", args: ["/c", "npx", "-y", "tool"] }, whole: { command: "C:\\Windows\\System32\\cmd.exe", args: ["/d", "/C", "npx.cmd -y tool"] }, windows: { command: "C:\\tools\\x.exe" }, plain: { command: "node", args: ["a.js"] } });
+        try {
+            expect(api.buildMcpConfig()).toEqual(["wrapped", "whole", "plain"]);
+            expect(warn.mock.calls.flat().join()).toContain("windows runs C:\\tools\\x.exe");
+        } finally { warn.mockRestore(); }
+        const { mcpServers } = JSON.parse(readFileSync(claude, "utf8")) as { mcpServers: Record<string, object> };
+        for (const name of ["wrapped", "whole"]) expect(mcpServers[name]).toMatchObject({ command: "npx", args: ["-y", "tool"] });
+        expect(readFileSync(codex, "utf8")).not.toContain("windows");
+    });
+    it("tells Codex the headers of a server under the name it reads", () => {
+        const { claude, codex } = prepare();
+        atHome({ api: { type: "http", url: "https://a.test/mcp", headers: { Authorization: "Bearer x" } } });
+        api.buildMcpConfig();
+        const text = readFileSync(codex, "utf8");
+        expect(text).toContain('http_headers = { Authorization = "Bearer x" }');
+        expect(text).not.toMatch(/^(headers|type) =/m);
+        expect(JSON.parse(readFileSync(claude, "utf8")).mcpServers.api).toMatchObject({ type: "http", headers: { Authorization: "Bearer x" } });
+    });
+    it.each(["[mcp_servers.host]\nurl = \"https://mine\"\n", "[mcp_servers]\nhost = { url = \"https://mine\" }\n", "mcp_servers.host.url = \"https://mine\"\n", "[mcp_servers.'host'.env]\nA = \"1\"\n"])("keeps the server that the user gave Codex under the same name: %s", own => {
+        const { codex } = prepare(); mkdirSync(dirname(codex), { recursive: true });
+        writeFileSync(codex, own);
+        api.buildMcpConfig(); api.buildMcpConfig();
+        const text = readFileSync(codex, "utf8");
+        expect(text.startsWith(own.trimEnd())).toBe(true);
+        expect(text).not.toContain("host.docker.internal");
+        expect(text.match(/# ccc-managed-mcp (begin|end)/g)).toHaveLength(2);
+    });
+    it("keeps what Codex wrote at the end of the file, which is before the last line of the block", () => {
+        const { codex } = prepare(), end = "# ccc-managed-mcp end";
+        api.buildMcpConfig();
+        const added = '[mcp_servers.added]\ncommand = "npx"\n\n[mcp_servers.added.env]\nA = "1"\n\n[projects."/project/x"]\ntrust_level = "trusted"\n';
+        writeFileSync(codex, readFileSync(codex, "utf8").replace(end, added + "\n" + end));
+        api.buildMcpConfig();
+        const once = readFileSync(codex, "utf8");
+        for (const line of added.split("\n").filter(Boolean)) expect(once.split(line)).toHaveLength(2);
+        expect(once.match(/\[mcp_servers\.host\]/g)).toHaveLength(1);
+        api.buildMcpConfig();
+        expect(readFileSync(codex, "utf8")).toBe(once);
+        // A block of an earlier CCC does not name its servers.
+        writeFileSync(codex, once.replace(/# ccc-managed-mcp servers.*\n/, "").replace(end, '[projects."/project/y"]\ntrust_level = "trusted"\n' + end));
+        api.buildMcpConfig();
+        expect(readFileSync(codex, "utf8")).toContain("/project/y");
+        expect(readFileSync(codex, "utf8").match(/\[mcp_servers\.host\]/g)).toHaveLength(1);
     });
     it("refuses exact container marker with no Codex publication or restoration", () => {
         const { claude, codex } = prepare(); vi.stubEnv("container", "docker"); const restore = vi.fn();

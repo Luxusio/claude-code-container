@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { prepareRemoval, removal, type RemovalPorts } from "../../desktop/src/removal.js";
+import type { Prepared } from "../../desktop/src/containers.js";
 
 /** `last`: which step ends the last program. */
 function ports(last: "stop" | "endRest" | undefined, more: Partial<RemovalPorts> = {}) {
@@ -44,4 +45,29 @@ it("ends nothing while a session runs that the user wants to keep",async () => {
     expect(await prepareRemoval({...all,ask:undefined,endRest:nobody})).toBe(removal.refused);
     expect(nobody).not.toHaveBeenCalled();
     expect(steps).toEqual([]);
+});
+const box = {name:"shop"} as Prepared;
+it("asks about containers that go on without a session, and stops them before the server that can do it",async () => {
+    const {all,steps} = ports("stop"), asked = vi.fn(async () => "stop" as const);
+    expect(await prepareRemoval({...all,prepared:async () => [box],askPrepared:asked,stopPrepared:async () => { steps.push("containers"); return []; }})).toBe(removal.ready);
+    expect(asked).toHaveBeenCalledWith([box]);
+    expect(steps).toEqual(["containers","stop"]);
+});
+it("leaves them alone if the user wants that, or if nobody can be asked",async () => {
+    const stopPrepared = vi.fn(async () => []), more = {prepared:async () => [box],stopPrepared};
+    expect(await prepareRemoval({...ports("stop",more).all,askPrepared:async () => "leave"})).toBe(removal.ready);
+    expect(await prepareRemoval(ports("stop",more).all)).toBe(removal.ready);
+    expect(stopPrepared).not.toHaveBeenCalled();
+});
+it("changes nothing when the user cancels, also not the sessions they agreed to end",async () => {
+    const end = vi.fn(async () => []), {all,steps} = ports("stop",{state:async () => ({sessions:[{}]}) as unknown as Awaited<ReturnType<RemovalPorts["state"]>>,ask:async () => true,end});
+    expect(await prepareRemoval({...all,prepared:async () => [box],askPrepared:async () => "cancel"})).toBe(removal.refused);
+    expect([steps,end.mock.calls.length]).toEqual([[],0]);
+});
+it("removes CCC although Docker does not answer, and tells of a container that did not stop",async () => {
+    const unfinished = vi.fn(async () => { /* told */ });
+    expect(await prepareRemoval({...ports("stop",{unfinished}).all,prepared:async () => { throw new Error("no Docker"); },askPrepared:async () => "stop"})).toBe(removal.ready);
+    expect(unfinished).not.toHaveBeenCalled();
+    expect(await prepareRemoval({...ports("stop",{unfinished}).all,prepared:async () => [box],askPrepared:async () => "stop",stopPrepared:async left => left})).toBe(removal.ready);
+    expect(unfinished).toHaveBeenCalledTimes(1);
 });

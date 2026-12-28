@@ -53,7 +53,7 @@ if (process.platform === "win32" && !process.env[Symbol.for("ccc.homeFollows")])
 }
 
 // A test that names its own PATH must not find the programs of the user.
-if (process.platform === "win32") process.env.CCC_PROGRAM_FOLDERS = "given";
+process.env.CCC_PROGRAM_FOLDERS = "given";
 
 // A failed comparison or a child's output can print the environment, and logs keep it. Tests never need the user's real secrets.
 // Settings of Git from the surroundings (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0 …) go as a whole: Git refuses to start with a part of them.

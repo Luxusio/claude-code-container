@@ -1,4 +1,5 @@
 import { button, h, iconButton, select, setButton, setOptions, textarea, bare } from "../ui";
+import { createIntent } from "../app/change";
 import type { Git } from "./git";
 
 /** A line of a file in one version, as the user saw it. */
@@ -34,7 +35,7 @@ export class Review {
     /** The sessions that can get a message now. Undefined: not known. */
     private receivers: string[] | undefined;
     /** The identity of a message whose answer may have been lost. The server recognizes it if the same is sent again. */
-    private sent: {id: string; meaning: string} | undefined;
+    private readonly asking = createIntent();
     private sending = false;
     private reading = 0;
     private readonly spot = h("p",{class:"ui-quiet"});
@@ -139,15 +140,12 @@ export class Review {
     private async request() {
         const {app,folder:{scope:{project}}} = this.git, {folder,notes} = this, session = this.target.value, text = requestText(notes);
         if (this.sending || !project || !session) return;
-        const meaning = session + "\n" + text, name = app.sessionName?.(project,session) ?? "세션", said = `‘${name}’에 수정 요청을 보냈습니다. 쉬고 있는 세션은 다음 입력 때 읽습니다.`;
-        if (this.sent?.meaning !== meaning) this.sent = {id:crypto.randomUUID(),meaning};
-        const {id:requestId} = this.sent;
+        const name = app.sessionName?.(project,session) ?? "세션", said = `‘${name}’에 수정 요청을 보냈습니다. 쉬고 있는 세션은 다음 입력 때 읽습니다.`;
         this.sending = true;
         this.enable();
         try {
             const {told} = await app.change({about:`‘${name}’ 세션의 수정 요청`,of:{project,session},shown:() => this.git.folder.visible && this.folder === folder,
-                done:() => said,run:send => send("messageSend",{project,session,text,requestId})});
-            this.sent = undefined;
+                done:() => said,run:send => this.asking.run([session,text],requestId => send("messageSend",{project,session,text,requestId}))});
             // The user may have added something meanwhile.
             this.all.set(folder,(this.all.get(folder) ?? []).filter(note => !notes.includes(note)));
             if (!told) this.git.message.say(said);

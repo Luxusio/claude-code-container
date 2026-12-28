@@ -1,3 +1,4 @@
+import type { Answers } from "./answers";
 import type { App } from "./contract";
 import { button, h, icon, iconButton, input, loading, setButton, bare } from "../ui";
 import { newId } from "../ui/element";
@@ -11,7 +12,7 @@ import "./folders.css";
 interface Listing { path: string; parent?: string; entries: {name: string; repository: boolean; project?: string}[]; cut?: true }
 
 /** Folders in which the user worked with an AI tool, also without CCC. */
-interface Used { path: string; project?: string; origin?: string; loose?: true }
+type Used = Omit<Answers["conversationFolders"]["folders"][number],"talks">;
 /** The list does not wait longer for them. */
 const patience = 3000, most = 6;
 
@@ -111,7 +112,7 @@ export function createFolders(app: App, changed: () => void) {
         if (chosen && to !== undefined) choose(to);
         try {
             const [next,before] = await Promise.all([app.request<Listing>("folderBrowse",to === undefined ? {} : {path:to}),to === undefined
-                ? Promise.race([app.request<{folders: Used[]}>("conversationFolders").catch(() => undefined),new Promise<undefined>(done => setTimeout(done,patience))]) : undefined]);
+                ? Promise.race([app.request("conversationFolders").catch(() => undefined),new Promise<undefined>(done => setTimeout(done,patience))]) : undefined]);
             if (to === undefined) [home,used] = [next.path,mainOnes(before?.folders ?? []).slice(0,most)];
             if (mine !== turn) return;
             const from = shown && next.path === shown.parent ? folderName(shown.path) : undefined;

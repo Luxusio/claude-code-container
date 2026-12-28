@@ -96,8 +96,12 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         await server.end("SIGTERM");
         server = await serve();
         await page.goto(server.url + "#v/home");
-        await page.locator(".tile .board summary").click();
-        await row("AB-1").getByText("완료 · 4/4 단계").waitFor();
+        // The tiles are made anew when the layout of the home arrives, and that can come after the click.
+        await until(async () => {
+            if (await row("AB-1").getByText("완료 · 4/4 단계").isVisible()) return true;
+            await page.locator(".tile .board summary").click();
+            await page.waitForTimeout(500);
+        },"the finished issue");
         await row("AB-1").getByRole("button",{name:"다시 시작"}).click();
         await box.getByRole("button",{name:"다시 시작"}).click();
         await until(async () => (await runs()).length === 3,"the second start");

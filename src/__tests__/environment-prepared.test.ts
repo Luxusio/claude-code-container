@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Coordinator } from "../agent/adapters/server.js";
 import { bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "../container/adapters/container-mount-observations.js";
 import type { ContainerExecPorts, ContainerStartOptions } from "../container/ports/container-exec.js";
-import { _resetRuntimeCacheForTest, captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
+import { _resetRuntimeCacheForTest, _setRuntimeInfoForTest, captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
 import { containerRunning, observeContainer } from "../environment/adapters/container.js";
 import { projectToolsTrusted } from "../environment/adapters/mise.js";
 import { preparedContainerPorts } from "../environment/composition/prepared-container.js";
@@ -27,6 +27,8 @@ beforeEach(() => {
     vi.stubEnv("HOME",home);
     for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CCC_AGY_ACCOUNTS","CCC_DOCKER_SOCKET"]) vi.stubEnv(name,"");
     vi.spyOn(console,"error").mockImplementation(() => undefined);
+    // The computer may have no Docker.
+    _setRuntimeInfoForTest({runtime:"docker"});
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 

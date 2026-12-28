@@ -110,6 +110,21 @@ it("bounds active jobs and keeps cancellation pending until process exit", async
     expect((await post("spawn",task)).ok).toBe(true);
 });
 
+it("keeps the answer of a job that ended by itself after nobody could stop it", async () => {
+    const job = await (await post("spawn",{provider:"claude",text:"test"})).json() as {id:string};
+    await post("cancel",job);
+    jobs.at(-1)!.finish(true,"done after all");
+    expect(await (await post("result",job)).json()).toMatchObject({phase:"completed",result:"done after all"});
+    expect(host.registry.outcome(job.id)).toEqual({state:"completed",answer:"done after all"});
+});
+
+it("remembers the folder and profile that a terminal of the user names, and opens one that names none", async () => {
+    const place = {checkout:"30000000-0000-4000-8000-000000000001",profile:"work"};
+    const [named,older] = await Promise.all([{provider:"claude",...place},{provider:"claude"}].map(async data => (await (await post("open",data)).json() as {id: string}).id));
+    expect(host.registry.place(named)).toEqual({...place,environment:"docker"});
+    expect(host.registry.place(older)).toEqual({environment:"docker"});
+});
+
 it("extracts final provider output without treating CLI chatter as a result", () => {
     expect(finalText("claude",'noise\n{"type":"result","result":"ok"}')).toBe("ok");
     expect(finalText("codex",'{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}')).toBe("ok");

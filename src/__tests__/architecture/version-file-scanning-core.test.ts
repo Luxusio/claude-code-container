@@ -23,14 +23,9 @@ function fixture(tree: Record<string, VersionScanEntry[]>, fault?: string) {
                 throw Error("child");
             return `${dir}/${name}`;
         },
-        observeFileByteSize(path) {
-            trace.push(`size:${path}`);
-            if (fault === `size:${path}`)
-                throw Error("size");
-            return path.includes("large") ? 102401 : 102400;
-        },
-        readVersionFileText(path) {
+        readVersionFileText(path, most) {
             trace.push(`read:${path}`);
+            expect(most).toBe(102400);
             if (fault === `read:${path}`)
                 throw Error("read");
             return path;
@@ -86,21 +81,17 @@ describe("version discovery through explicit synchronous observations", () => {
         expect(f.trace).toEqual([
             "list:root",
             "child:.nvmrc",
-            "size:root/.nvmrc",
             "read:root/.nvmrc",
             "source:root/.nvmrc",
             "child:sub",
             "list:root/sub",
             "child:.node-version",
-            "size:root/sub/.node-version",
             "read:root/sub/.node-version",
             "source:root/sub/.node-version",
             "child:Cargo.toml",
-            "size:root/sub/Cargo.toml",
             "read:root/sub/Cargo.toml",
             "source:root/sub/Cargo.toml",
             "child:go.mod",
-            "size:root/go.mod",
             "read:root/go.mod",
             "source:root/go.mod"
         ]);
@@ -144,7 +135,7 @@ describe("version discovery through explicit synchronous observations", () => {
         ]);
         expect(f.trace).not.toContain("list:root/skip");
         expect(f.trace).not.toContain("list:root/.hidden");
-        expect(f.trace).not.toContain("size:root/link");
+        expect(f.trace).not.toContain("read:root/link");
         const snapshot = createVersionScanIgnoredDirectories([
             "custom"
         ]);
@@ -210,22 +201,7 @@ describe("version discovery through explicit synchronous observations", () => {
         expect(f.trace.includes("list:root")).toBe(lists);
         expect(result.size).toBe(lists ? 1 : 0);
     });
-    it("reads the inclusive byte limit but never reads oversized files", () => {
-        const f = fixture({
-            root: [
-                entry(".nvmrc"),
-                entry("large.csproj")
-            ]
-        });
-        expect([
-            ...createVersionFileScanner(f.ports, new Set())(request).keys()
-        ]).toEqual([
-            ".nvmrc"
-        ]);
-        expect(f.trace).not.toContain("read:root/large.csproj");
-    });
     it.each([
-        "size",
         "read",
         "source"
     ])("%s failure skips only that file", boundary => {

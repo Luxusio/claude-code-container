@@ -6,13 +6,18 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator } from "../agent/adapters/server.js";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
+import { _setRuntimeInfoForTest } from "../container-runtime.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { TerminalError, UnansweredRequest } from "../terminal/domain/session.js";
 import { createSessions, type HostedProject, type SessionPorts, type StartSession } from "../server/composition/sessions.js";
 
 let home: string;
-beforeEach(() => { home = realpathSync(mkdtempSync(join(tmpdir(),"ccc-docker-"))); vi.stubEnv("HOME",home); vi.stubEnv("USERPROFILE",home); vi.stubEnv("CCC_PROFILE",""); });
+beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(),"ccc-docker-"))); vi.stubEnv("HOME",home); vi.stubEnv("USERPROFILE",home); vi.stubEnv("CCC_PROFILE","");
+    // This computer may have no container program.
+    _setRuntimeInfoForTest({runtime:"docker"});
+});
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
 /** The terminal owner and the container are stand-ins. Nothing is run. */

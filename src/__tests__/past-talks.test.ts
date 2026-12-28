@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -95,6 +95,16 @@ it("finds what Claude and Codex kept for a folder, on this computer and in every
     ]);
 });
 
+it("leaves out what a container linked from elsewhere, and says that something is missing", async () => {
+    const folder = join(home,".ccc/profiles/work/claude"), elsewhere = join(home,"elsewhere"), cwd = inContainer();
+    const a = claude(1,"안에 있는 일",{folder,cwd});
+    claude(2,"밖에 있는 일",{folder:elsewhere,cwd});
+    expect(await sessions.past(project)).toMatchObject({incomplete:false,talks:[{id:a}]});
+    symlinkSync(join(elsewhere,"projects",cwd.replace(/[^A-Za-z0-9]/g,"-")),join(folder,"projects/linked"),"junction");
+    const {talks,incomplete} = await sessions.past(project);
+    expect([talks.map(t => t.id),incomplete]).toEqual([[a],true]);
+});
+
 it("prefers the name that the CLI gives, and shows none that could hold a secret", async () => {
     const named = claude(1,"첫 줄",{more:[{type:"ai-title",aiTitle:"자동 이름"},{type:"custom-title",customTitle:"내 이름"},{type:"ai-title",aiTitle:"더 새로운 자동 이름"}]});
     const secret = claude(2,"password: hunter2!"), thread = codex(3,"첫 줄");
@@ -158,6 +168,29 @@ it("knows the folders that apps make for a conversation without a project", asyn
     nativeProjects().open(codexMade);
     expect((await loose()).get(codexMade)).toBeUndefined();
     expect(nativeProjects().open(codexMade,undefined,true).project.loose).toBeUndefined();
+});
+
+it("offers no folder that the system throws away, until the user connects it", async () => {
+    const temporary = join(home,"temp"), tried = join(temporary,"trial/shop"); mkdirSync(tried,{recursive:true});
+    claude(1,"시험",{cwd:tried}); claude(2,"내 일");
+    for (const name of ["TEMP","TMP","TMPDIR"]) vi.stubEnv(name,temporary);
+    expect((await folders()).folders.map(f => f.path)).toEqual([root]);
+    nativeProjects().open(tried);
+    expect((await folders()).folders.map(f => f.path)).toEqual([root,tried]);
+});
+
+it("opens a copy of one that is open elsewhere, and leaves the original to others", async () => {
+    const id = claude(1,"결제 오류");
+    await start({conversation:id,copy:true});
+    expect(open[0].args.slice(-3)).toEqual(["--resume",id,"--fork-session"]);
+    // Until its CLI reports, nobody knows which conversation the copy has. The original stays in the list.
+    expect(talks.size).toBe(0);
+    expect((await list()).map(t => t.id)).toEqual([id]);
+    await start({conversation:id});
+    expect(open).toHaveLength(2);
+    await start({conversation:id,copy:true});
+    expect(open).toHaveLength(3);
+    await expect(start({copy:true})).rejects.toMatchObject({code:"unsupported"});
 });
 
 it("leaves out what Codex copied from Claude, until somebody goes on with the copy", async () => {

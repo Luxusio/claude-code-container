@@ -223,7 +223,9 @@ describe.skipIf(process.platform === 'win32' || !isDockerAvailable() || isInside
             expect(runCcc(['rm'], { cwd: testProjectDir, timeout: 30000, env: { HOME: gitHomeDir } }).status).toBe(0)
         })
 
-        it('ccc stop stops the container', { timeout: 30000 }, () => {
+        it('ccc stop stops the container', { timeout: 120000 }, () => {
+            const setup = runCcc(['echo', 'setup'], { cwd: testProjectDir, timeout: 60000 })
+            expect(setup.status, cccDiagnostic(setup)).toBe(0)
             const result = runCcc(['stop'], { cwd: testProjectDir, timeout: 30000 })
             expect(result.stdout).toContain('Container stopped')
         })

@@ -1,6 +1,6 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import type { TalkEntry } from "../../talk/domain/index.js";
+import { saidIn, type TalkEntry } from "../../talk/domain/index.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
 export const automaticTurns = 20;
@@ -70,13 +70,13 @@ export interface Thread {
 const line = (text: string, most: number) => { const one = text.trim().replace(/\s+/g," "); return one.length > most ? one.slice(0,most - 1) + "…" : one; };
 /** What the user asked last and how the last answer ended. Taken from the conversation as it is, so it costs no turn. */
 export function wordsOf(entries: readonly TalkEntry[]): Words {
-    const last = (kind: TalkEntry["kind"]) => { for (let i = entries.length - 1; i >= 0; i--) { const e = entries[i]; if (e.kind === kind && !(e.kind === "user" && e.text === wakingWords)) return e; } return undefined; };
-    const said = last("user"), answer = last("answer");
-    return {...(said && "text" in said && said.text ? {said:line(said.text,limits.words)} : {}),...(answer && "text" in answer ? {answer:line(answer.text,limits.words)} : {})};
+    const last = (words: (e: TalkEntry) => string | undefined) => { for (let i = entries.length - 1; i >= 0; i--) { const text = words(entries[i]); if (text) return line(text,limits.words); } return undefined; };
+    const said = last(e => { const text = saidIn(e); return text === wakingWords ? undefined : text; }), answer = last(e => e.kind === "answer" ? e.text : undefined);
+    return {...(said ? {said} : {}),...(answer ? {answer} : {})};
 }
 /** What was said, the newest last, as much as fits. `before`: how many of the newest to leave out, for an earlier part. */
 export function pageOf(entries: readonly TalkEntry[], before: number) {
-    const all = entries.flatMap(e => e.kind === "user" || e.kind === "answer" ? [{who:e.kind === "user" ? "user" as const : "agent" as const,at:e.at,text:e.text}] : []);
+    const all = entries.flatMap(e => { const said = saidIn(e), text = e.kind === "answer" ? e.text : said; return text === undefined ? [] : [{who:e.kind === "answer" ? "agent" as const : "user" as const,at:e.at,text}]; });
     const end = Math.max(0,all.length - before), page: typeof all = [];
     let left: number = limits.page, i = end;
     for (; i > 0; i--) {

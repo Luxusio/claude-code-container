@@ -62,6 +62,8 @@ const unasked = ["task_list","task_add","task_update","automation_guide","automa
     "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add",
     // It gives the user a copy of a file of the session's own folders. Nothing leaves this computer.
     "file_show",
+    // It asks the user itself.
+    "folder_request",
     // They read the session's own messages, say what became of one, and tell the user something. A question would stop a session that was woken for a message.
     "read_agent_inbox","report_agent_message","notify_operator"];
 /** Claude writes a path of Windows in its rules as `//c/folder`. */

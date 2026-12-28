@@ -1,7 +1,7 @@
-// CLI compatibility facade. Embedded callers supply their own cancellation scope.
+// The session of this process.
 import { cliSession as cli } from "./session/composition/host-session.js";
 export {
-    createHostSession, withContainerLifecycleLock, withProjectFamilyLifecycleLock,
+    withContainerLifecycleLock, withProjectFamilyLifecycleLock,
     withProjectFamilyLifecycleLockAsync, withContainerLifecycleLockAsync, withContainerSetupLockAsync,
 } from "./session/composition/host-session.js";
 
@@ -26,7 +26,6 @@ export const {
     getSessionLockClaimsForContainer,
     getSessionLockClaimsForProjectFamily,
     getActiveSessionsForProjectFamily,
-    getActiveSessionsForProject,
     hasOtherActiveSessions,
     hasOtherSessionClaims,
     recreateContainerWithoutInterruptingSessions,

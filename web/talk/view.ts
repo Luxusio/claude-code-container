@@ -12,6 +12,7 @@ import { page } from "../app/page";
 import { markdown } from "../assistant/markdown";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { icon } from "../ui/atoms/icon";
+import { setTip } from "../ui/atoms/tip";
 import { textarea } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
@@ -19,6 +20,7 @@ import { details } from "../ui/molecules/layout";
 import { askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
 import { parts, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
 import { bare } from "../ui/atoms/bare";
@@ -52,6 +54,8 @@ export interface Opening {
     shown?: Answer["shown"];
     /** Why the user cannot go on in it now. Stands in place of the message box. */
     cannot?: string;
+    /** What the user can do about that. */
+    ways?: readonly {label: string; title?: string; run(): unknown}[];
     /** Beside the button that sends. */
     tools?: HTMLElement;
     say(id: string, text: string): Promise<unknown>;
@@ -89,7 +93,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const submit = iconButton("up","보내기",() => void write());
     submit.classList.add("talk-send");
     const tools = h("span",{class:"talk-tools",hidden:true});
-    const why = h("span",{class:"ui-quiet"},""), typeThere = button("터미널에서 입력하기",acts.terminal), closed = h("div",{class:"talk-closed",hidden:true},why,typeThere);
+    const why = h("span",{class:"ui-quiet"},""), typeThere = button("터미널에서 입력하기",acts.terminal), ways = h("span",{class:"talk-ways"}), closed = h("div",{class:"talk-closed",hidden:true},why,typeThere,ways);
     const compose = h("div",{class:"talk-compose"},names,files,h("div",{class:"talk-write"},add,field,tools,submit),chosen);
     const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing"},status,look,stop),acts.above,compose,acts.below,closed));
 
@@ -267,6 +271,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     function make(part: Part): HTMLElement {
         if (part.kind === "user") return h("div",{class:"talk-own"},...words(part.text,part.files));
+        if (part.kind === "wrapped") return h("div",{class:"talk-wrapped"},...wrapped(part.raw,part.proof,words),!!part.files && h("span",{class:"talk-file"},"사진 " + part.files + "장"));
         if (part.kind === "answer") return h("div",{class:"talk-answer"},...markdown(part.text));
         if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "woken" ? "다른 대화의 소식을 읽었습니다" : part.what === "summary" ? "앞의 대화를 요약했습니다" : "멈췄습니다");
         const failed = part.steps.filter(s => s.state === "failed").length;
@@ -335,6 +340,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
         typeThere.hidden = !!opening;
         if (opening?.cannot) setText(why,opening.cannot);
+        const offered = opening?.cannot ? opening.ways ?? [] : [], key = opening?.key + " " + offered.map(w => w.label).join();
+        if (ways.dataset.shown !== key) {
+            ways.dataset.shown = key;
+            ways.replaceChildren(...offered.map(({label,title},i) => { const made = button(label,() => opening?.ways?.[i]?.run(),{kind:i ? "quiet" : "plain"}); setTip(made,title); return made; }));
+        }
         if (!session || opening) return;
         setText(why,session.refs.runtime === "claude"
             ? "Claude Code의 플러그인이 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."

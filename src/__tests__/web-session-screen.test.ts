@@ -3,7 +3,7 @@ import { relations, treeRows, type TreeSession } from "../../web/app/tree.js";
 import { found, nameOf, sessionState } from "../../web/app/labels.js";
 import { createStore, parse } from "../../web/app/store.js";
 import { decode, encode } from "../../web/files/text.js";
-import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, type InputPorts } from "../../web/terminal/input.js";
+import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type InputPorts, type Line } from "../../web/terminal/input.js";
 
 const s = (id: string, parent?: string, extra: Partial<TreeSession> = {}): TreeSession => ({id,parent,state:"running",source:"ccc",...extra});
 const shape = (rows: {id: string; depth: number}[]) => rows.map(r => r.depth + r.id);
@@ -335,4 +335,10 @@ it("writes back every line end as it was read", () => {
     }
     expect(encode(decode("a\r\nb\r\n"),"a\nX\nb\n")).toBe("a\r\nX\r\nb\r\n");
     expect(encode(decode("a\nb\r\nc\n"),"a\nb\r\ncX\n")).toBe("a\nb\r\ncX\n");
+});
+
+it("takes only text for a line that is being written", () => {
+    const after = (...inputs: string[]) => inputs.reduce(lineAfter,false as Line) === true;
+    for (const inputs of [["\x1b"],["2","\x1b[B","1"],["1","\x7f","2"],["\x1b[A","\x1b[B"],["2"],["a","\r"],["a","\x03"],["\x1b[<0;3;4M"]]) expect(after(...inputs),JSON.stringify(inputs)).toBe(false);
+    for (const inputs of [["a"],["2","a"],["1","0"],["1","2","3"],["a","\x1b[D"],["\x1b[200~글\x1b[201~"]]) expect(after(...inputs),JSON.stringify(inputs)).toBe(true);
 });

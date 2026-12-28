@@ -64,7 +64,7 @@ export type ContainerExecReport =
     | { kind: "ownership-unconfirmed" | "restarted" }
     | { kind: "cleanup-failed"; cause: unknown }
     | { kind: "mcp-forwarded"; names: string[] }
-    | { kind: "environment-skipped"; keys: string[] }
+    | { kind: "environment-skipped" | "environment-multiline"; keys: string[] }
     | { kind: "codex-preparation"; result: ContainerExecCodexPreparation };
 export interface ContainerWorkspacePorts {
     ensureRuntime(): void;

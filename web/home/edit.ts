@@ -3,6 +3,7 @@ import type { App } from "../app/contract";
 import { keepPut } from "../app/dom";
 import { createGrid } from "../dashboard/live";
 import { askWidget, firstSize } from "../dashboard/widget-form";
+import { askWhose, theirsOf } from "../dashboard/conflict";
 import type { Catalog } from "../dashboard/widgets";
 import { button, h, iconButton, menu, setButton, type MenuItem } from "../ui";
 import { glide } from "../ui/motion";
@@ -142,18 +143,27 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
     }
     let ended!: () => void;
     const end = new Promise<void>(resolve => { ended = resolve; });
-    async function finish(keep: boolean) {
+    /** `base`: what the arrangement goes on top of. */
+    async function finish(keep: boolean, base = chosen.revision): Promise<void> {
         if (keep && page.dataset.changed === "true") try {
             const of = {kind:"dashboard",id:doc.id};
             await app.change({about:"홈",done:() => "저장했습니다.",async run(send) {
-                await send("dashboardSave",{...of,base:chosen.revision,doc});
+                await send("dashboardSave",{...of,base,doc});
                 if (chosen.builtin) await send("dashboardSelect",of);
             }});
             // The parts are read again before the editor goes, so the page never shows the state before.
             await homes.load();
             homes.use(doc.id);
             await saved();
-        } catch (error) { return app.failed(error); }
+        } catch (error) {
+            const theirs = theirsOf(error);
+            if (!theirs) return app.failed(error);
+            const choice = await askWhose(theirs);
+            if (choice === "mine") return finish(true,theirs.revision ?? 0);
+            if (!choice) return;
+            await homes.load().catch(app.failed);
+            await saved()?.catch(app.failed);
+        }
         for (const {id,element} of parts) {
             for (const child of element.children) (child as HTMLElement).inert = false;
             tools.get(id)!.head.remove();

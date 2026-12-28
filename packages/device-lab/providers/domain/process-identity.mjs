@@ -49,14 +49,19 @@ export function relateStartTokens(left,right) {
     return family(left) === family(right) ? 'different' : 'unknown';
 }
 
+/** For records whose own start and command are in the wording of whoever wrote them.
+ * @param {Partial<ProcessRecord>} record @param {Partial<ProcessRecord>} live */
+const sameFixedWording = (record,live) => !(record.startToken?.startsWith('utc:') && live.startToken?.startsWith('utc:'))
+    && typeof record.stable === 'string' && record.stable !== '' && record.stable === live.stable;
+
 /** Same PID and start, whatever program runs: a launcher runs the final program in its own place.
  * @param {unknown} expected @param {unknown} current @returns {StartRelation} */
 export function relateProcessStart(expected,current) {
     const record = recordOf(expected), live = recordOf(current);
     if (!record || !live || !validPid(record.pid) || !validPid(live.pid)) return 'unknown';
     if (record.pid !== live.pid) return 'different';
-    if (record.stable && record.stable === live.stable) return 'same';
-    return relateStartTokens(record.startToken,live.startToken);
+    const start = relateStartTokens(record.startToken,live.startToken);
+    return start === 'unknown' && sameFixedWording(record,live) ? 'same' : start;
 }
 
 /** Whether the same program runs in the same process.
@@ -65,7 +70,7 @@ export function sameProcessRecord(expected,current) {
     const record = recordOf(expected), live = recordOf(current);
     if (!record || !live || relateProcessStart(record,live) !== 'same') return false;
     return typeof record.commandHash === 'string' && record.commandHash === live.commandHash
-        || typeof record.stable === 'string' && record.stable === live.stable;
+        || sameFixedWording(record,live);
 }
 
 /** The answer for whoever wants to end the recorded process: only a match permits it.
@@ -120,6 +125,11 @@ export function parseWindowsProcessFacts(output) {
     const command = /** @type {Record<string,unknown>} */ (facts).commandLine;
     return text('startToken') && typeof command === 'string' && command ? {startToken:`windows:${text('startToken')}`,commandLine:command} : null;
 }
+
+/** How long one question about a process may take. PowerShell alone needs several seconds on a slow or busy computer.
+ * No answer in that time means "unknown".
+ * @param {string} platform */
+export const processAnswerMs = platform => platform === 'win32' ? 20_000 : 5000;
 
 /** The answer of `kill(pid,0)`. No permission means that a process with this number runs.
  * @param {string|undefined} code of the error, or undefined without one @returns {'alive'|'exited'|'unknown'} */

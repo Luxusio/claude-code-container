@@ -1,11 +1,13 @@
 import {matchesPattern} from "../domain/version-files.js";
 import type {VersionFileScanningPorts, VersionFileScanRequest} from "../ports/version-file-scanning.js";
 
+const longest = 100 * 1024;
+
 export function createVersionFileScanner(
     ports: VersionFileScanningPorts,
     ignoredDirectories: ReadonlySet<string>
 ): (request: VersionFileScanRequest) => Map<string, string> {
-    for (const name of ["listDirectoryEntries", "observeFileByteSize", "readVersionFileText", "childPath", "sourcePath"] as const) {
+    for (const name of ["listDirectoryEntries", "readVersionFileText", "childPath", "sourcePath"] as const) {
         if (typeof ports?.[name] !== "function") {
             throw new TypeError(`Version file scanning requires a callable ${name} port.`);
         }
@@ -28,15 +30,11 @@ export function createVersionFileScanner(
                     }
                 } else if (entry.isFile() && matchesPattern(entry.name)) {
                     try {
-                        const size = ports.observeFileByteSize(fullPath);
-                        // Skip files larger than 100KB
-                        if (size <= 100 * 1024) {
-                            const content = ports.readVersionFileText(fullPath);
-                            const relPath = ports.sourcePath(baseDirectory, fullPath);
-                            results.set(relPath, content);
-                        }
+                        const content = ports.readVersionFileText(fullPath, longest);
+                        const relPath = ports.sourcePath(baseDirectory, fullPath);
+                        results.set(relPath, content);
                     } catch {
-                        // Skip unreadable files
+                        // Skip unreadable and larger files
                     }
                 }
             }

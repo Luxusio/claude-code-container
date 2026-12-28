@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "fs";
+import { constants } from "os";
 import { bindNativeRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
 import { captureNativeSessionOwnership, removeCapturedNativeSessionOwnership } from "./session-ownership.js";
 import { CleanupResponsibilityIncomplete } from "../domain/session-claims.js";
@@ -8,10 +9,6 @@ import type { SessionOwnershipReceipt } from "../ports/session-ownership.js";
 import type { SessionDeviceCleanupCounts, SessionDeviceCleanupFailure } from "../ports/session-cleanup.js";
 import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
 import { processStartToken } from "../../session-lock-liveness.js";
-
-export function removeNativeSessionClaim(lockFile: string): undefined {
-    return removeNativeOwnedSessionClaim(lockFile);
-}
 
 /** The shell of a page is a docker client, whose new claim has no ownership kind. The process that can stop the
  *  container for it registers about a second later. Older claims of this kind have no such process. */
@@ -94,6 +91,8 @@ export function setupNativeSessionCleanupSignals(cleanupSession: () => void | Pr
     let completion: Promise<void> | null = null;
     let finished = false;
     let disposed = false;
+    // A caller must see that a signal ended this command, as every shell reports it.
+    let interrupted = 0;
     const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
     const handlers = new Map<NodeJS.Signals, () => void>();
     const dispose = () => {
@@ -104,7 +103,7 @@ export function setupNativeSessionCleanupSignals(cleanupSession: () => void | Pr
     const exit = () => {
         finished = true;
         dispose();
-        process.exit(process.exitCode ?? 0);
+        process.exit(process.exitCode ?? interrupted);
     };
     const fail = (error: unknown) => {
         process.exitCode = 1;
@@ -114,6 +113,7 @@ export function setupNativeSessionCleanupSignals(cleanupSession: () => void | Pr
     };
     const cleanup = (signal: NodeJS.Signals) => {
         if (finished || disposed) return;
+        interrupted ||= 128 + constants.signals[signal];
         if (completion) {
             process.once(signal, handlers.get(signal)!);
             return;

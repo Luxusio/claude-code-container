@@ -73,8 +73,7 @@ Codex-container/
 │   ├── session.ts             # Session lock file management
 │   ├── scanner.ts             # Project tool detection for mise
 │   ├── container-setup.ts     # Codex binary installation in container
-│   ├── localhost-proxy.ts     # Transparent localhost proxy (macOS/Windows)
-│   ├── localhost-proxy-setup.ts # Proxy + iptables setup in container
+│   ├── localhost-proxy-setup.ts # Checks the proxy in the container (Go, scripts/localhost-proxy)
 │   ├── clipboard-server.ts    # Host clipboard bridge
 │   ├── mcp-forward.ts         # MCP server forwarding
 │   ├── worktree.ts            # Git worktree workspace management
