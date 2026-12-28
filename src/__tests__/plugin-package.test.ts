@@ -69,6 +69,9 @@ it("tells the user of a plugin for a later CCC to update, whatever else is new i
     for (const change of [{},{gestures:[]},{permissions:["everything"]}]) expect(() => parsePlugin(later(change),"linux")).toThrow("API 0.9");
     expect(() => checkApi(later({}))).toThrow("API 0.9");
     expect(() => checkApi(files)).not.toThrow();
+    // Whoever made it for a later CCC did not say so in `api`.
+    for (const own of [{permissions:["project.read","moon.read"]},{provides:["moons"]},{settings:[{key:"a",title:"A",type:"moon"}]},{views:[{id:"v",title:"V",tool:"t",place:["moon"]}]}])
+        expect(() => checkApi(changed("plugin.json",v => { Object.assign(v.extensions[ccc],own); }))).toThrow(/moon.*CCC를 업데이트/);
     expect(() => checkApi(changed("plugin.json",v => { delete v.extensions; }))).not.toThrow();
 });
 it.each(["https://token@github.com/a/b.git","https://user:pw@github.com/a/b.git"])("refuses the address %s of another plugin, as the installation does", from => {

@@ -6,7 +6,7 @@ import { bindingStore } from "../account/adapters/store.js";
 import { accountFeature } from "../account/presentation/feature.js";
 import { coordinator } from "../agent/adapters/server.js";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
-import { captureNativeRuntimeInvocation } from "../container-runtime.js";
+import { _setRuntimeInfoForTest, captureNativeRuntimeInvocation } from "../container-runtime.js";
 import { createProfile } from "../profile.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { delegatedJobs } from "../server/adapters/jobs.js";
@@ -44,6 +44,8 @@ beforeEach(async () => {
     home = temporaryHome(); open = []; confirm = "yes"; suspended = false; invocation = {} as never; container = "a".repeat(64);
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
     vi.stubEnv("HOME",home);
+    // Asks no Docker of this computer.
+    _setRuntimeInfoForTest({runtime:"docker"});
     logins = standinLogins(home);
     createProfile("work"); mkdirSync(join(home,"app")); mkdirSync(join(home,"bin"));
     logins.codex("work");

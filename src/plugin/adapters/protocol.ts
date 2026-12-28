@@ -36,7 +36,8 @@ const data: Record<Provided,z.ZodType<Record<string,unknown>>> = {
     environments:z.strictObject({title}),
     choices:z.strictObject({title,uses:z.array(z.string().min(1).max(100)).max(20).optional()}),
 };
-const described = z.array(z.strictObject({kind:z.enum(provided),id:name,data:z.record(z.string(),z.unknown()),methods:z.array(z.string().max(40)).max(10)})).max(200);
+const listOf = <T extends Provided>(kind: z.ZodType<T>) => z.array(z.strictObject({kind,id:name,data:z.record(z.string(),z.unknown()),methods:z.array(z.string().max(40)).max(10)})).max(200);
+const described = listOf(z.enum(provided));
 const n = z.int().nonnegative();
 const failure = z.object({code:z.string().max(60).transform(code => code || undefined).optional(),message:z.string()});
 export const fromPlugin = z.discriminatedUnion("t",[
@@ -53,7 +54,8 @@ export const fromPlugin = z.discriminatedUnion("t",[
 ]);
 export type FromPlugin = z.infer<typeof fromPlugin>;
 
-export const storedContributions = described;
+/** What a later CCC stored can have kinds that this one does not know. */
+export const storedContributions = listOf(z.string().min(1) as unknown as z.ZodType<Provided>);
 export function readContributions(value: unknown): Described[] {
     const list = described.safeParse(value);
     if (!list.success) throw new Error("등록 정보의 형식이 올바르지 않습니다: " + list.error.issues[0].path.join("."));
