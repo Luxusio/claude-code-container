@@ -1,5 +1,6 @@
 // G2: the CCC that is installed now is used, then replaced by this one while sessions run, and at the end put back once.
-//   DAILY_EARLIER=<claude-code-container-….tgz of the earlier version>
+//   DAILY_EARLIER=<claude-code-container-….tgz of the earlier version>, installed with npm
+//   DAILY_EARLIER_SETUP=<CCC-Test-Setup-….exe of the earlier version> DAILY_SETUP=<that of this one>: the app on Windows, with its installer
 // The data is filled in with the requests of the page, because the pages of two versions differ. What a person sees afterwards is looked at in the page.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -8,8 +9,9 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as claudeModel from "../real-tests/fixtures/claude-model.mjs";
 import { alive, delay, task, until, windows } from "./kit.mjs";
+import { windowsApp } from "./windows-app.mjs";
 
-const uuid = () => crypto.randomUUID(), earlier = process.env.DAILY_EARLIER, example = join(dirname(fileURLToPath(import.meta.url)),"../../packages/plugin-sdk/example");
+const uuid = () => crypto.randomUUID(), earlier = process.env.DAILY_EARLIER_SETUP ?? process.env.DAILY_EARLIER, setups = !!process.env.DAILY_EARLIER_SETUP, example = join(dirname(fileURLToPath(import.meta.url)),"../../packages/plugin-sdk/example");
 const step = (id, type, input = {}, more = {}) => ({id,type,input,...more}), draft = (trigger, ...steps) => ({trigger,limit:1,steps});
 await task("G2","설치된 버전에서 새 버전으로",async t => {
     if (!earlier) return t.skip("all","DAILY_EARLIER names no package of an earlier version");
@@ -18,8 +20,8 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
     // A proxy that the tools in a container need to be installed.
     if (process.env.DAILY_PROXY) Object.assign(t.env,{HTTPS_PROXY:process.env.DAILY_PROXY,https_proxy:process.env.DAILY_PROXY,NO_PROXY:"localhost,127.0.0.1",no_proxy:"localhost,127.0.0.1"});
     // On Windows the files of a running program can't be replaced: the installer puts each version into a folder of its own, and so does this.
-    const place = pack => join(t.home,windows && pack === earlier ? "npm-earlier" : "npm"), bin = pack => windows ? place(pack) : join(place(pack),"bin"), path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH"), shared = process.env.DAILY_CCC;
-    const present = join(shared,readdirSync(shared).find(f => f.endsWith(".tgz")));
+    const place = pack => join(t.home,windows && pack === earlier ? "npm-earlier" : "npm"), bin = pack => windows ? place(pack) : join(place(pack),"bin"), path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH"), shared = process.env.DAILY_CCC, app = setups && windowsApp(t,"G2");
+    const present = setups ? process.env.DAILY_SETUP : join(shared,readdirSync(shared).find(f => f.endsWith(".tgz")));
     const usual = t.env[path];
     // The process of the server is started by its file, as the desktop app does it.
     const program = pack => join(place(pack),windows ? "" : "lib","node_modules/claude-code-container/dist/system/composition/server-process.js");
@@ -40,7 +42,7 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
     const settings = join(t.home,".claude.json"); writeFileSync(settings,JSON.stringify({...JSON.parse(readFileSync(settings,"utf8")),oauthAccount:{accountUuid:"first",organizationUuid:"stand-in",emailAddress:"hong@example.com"}}));
 
     let server, page, tab;
-    const {open} = await t.browser(), api = async (action, input = {}) => {
+    const {open} = setups ? {} : await t.browser(), api = async (action, input = {}) => {
         const r = await fetch(server.url + "/api",{method:"POST",headers:{"Content-Type":"application/json",/* An installation blocks this program for longer than the server keeps a connection. */ Connection:"close",Origin:new URL(server.url).origin},body:JSON.stringify({action,...input})}).catch(e => { throw new Error(action + ": " + e.message + " " + e.cause?.message); }), value = await r.json();
         if (!r.ok) throw Object.assign(new Error(action + ": " + value.code + " " + value.message),{code:value.code});
         return value;
@@ -65,7 +67,10 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
     const keep = (name, value) => writeFileSync(join(process.env.DAILY_OUT,`G2-${process.platform}-${name}.json`),JSON.stringify(value,null,1));
     const steady = async (what, body) => { try { return await body(); } catch (error) { throw new Error(what + ": " + error.message,{cause:error}); } };
 
-    await t.step("the earlier version is installed and starts",async () => { install(earlier); server = await t.serve(shop); page = await open(server.url); });
+    await t.step("the earlier version is installed and starts",async () => {
+        if (setups) { await app.first(earlier); server = {url:t.server().url}; page = await app.open(); }
+        else { install(earlier); server = await t.serve(shop); page = await open(server.url); }
+    });
     await t.step("a week of work: projects, talks, a thread, a copy, automations, a plugin, an account",async () => {
         for (const [name,folder] of [["shop",shop],["blog",blog],["past",past]]) ids[name] = (await api("projectOpen",{path:folder})).id;
         await api("projectTrust",{project:ids.shop,trusted:true});
@@ -80,7 +85,7 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
         await until(async () => has(await read(ids.shop,ids.main),"답: "),"the main session answers",60000);
         ids.shell = (await start(ids.shop,"shell")).id;
         const typed = {project:ids.shop,id:ids.shell,client:uuid()}; await api("sessionClaim",typed);
-        await api("sessionInput",{...typed,data:windows ? "$n=0; while ($true) { $n++; [IO.File]::WriteAllText(\"$env:HOME\\count\",$n); Start-Sleep -Milliseconds 200 }\r" : "KEEP=살아있음; n=0; while [ $n -lt 100000 ]; do n=$((n+1)); echo $n > \"$HOME/count\"; sleep 0.2; done\r"});
+        await api("sessionInput",{...typed,data:windows ? 'for /l %n in (1,1,1000000) do @(echo %n>"%USERPROFILE%\\count" & ping -n 2 127.0.0.1 >nul)\r' : "KEEP=살아있음; n=0; while [ $n -lt 100000 ]; do n=$((n+1)); echo $n > \"$HOME/count\"; sleep 0.2; done\r"});
         const make = async (name, content) => { const {id,revision} = await api("automationCreate",{requestId:uuid(),name,project:ids.shop,draft:content}); await api("automationActivate",{rule:id,revision}); return id; };
         ids.asking = await make("배포 확인",draft({type:"manual",settings:{}},step("ask","ask",{question:"배포할까요?",choices:[{id:"yes",label:"예"},{id:"no",label:"아니요"}]})));
         ids.timed = await make("아침 정리",draft({type:"schedule",settings:{zone:"Asia/Seoul",time:"09:00",days:[1,2,3,4,5]}},step("note","transform",{text:"아침"})));
@@ -122,7 +127,7 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
         await api("talkSay",{project:ids.shop,session:ids.ask,requestId:uuid(),text:"명령 하나 실행해 줘"}); await until(async () => (await read(ids.shop,ids.ask)).asks?.length,"the question of Claude");
         await api("talkSay",{project:ids.blog,session:ids.other,requestId:uuid(),text:"오래 걸리는 일"}); await delay(600);
         await api("talkSay",{project:ids.blog,session:ids.other,requestId:uuid(),text:"그다음 일"});
-        kept.before = await all(); keep("before",kept.before); kept.url = server.url; kept.owner = t.owner().identity.pid;
+        kept.before = await all(); keep("before",kept.before); kept.url = server.url; kept.owner = t.owner().identity.pid; kept.server = t.server().identity.pid;
     });
     const count = () => Number(readFileSync(join(t.home,"count"),"utf8"));
     async function change(pack, name) {
@@ -134,17 +139,21 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
         const pid = t.server().identity.pid; await api("systemStop"); await until(() => !alive(pid),"the server ends",10000);
         await delay(500); server.terminal.close(); server = await t.serve(shop);
     };
+    /** The user starts the setup while the app is open, and looks at the app afterwards. */
+    const over = async (setup, name) => { await app.over(setup,name); page = await app.open(name); server = {url:t.server().url}; };
     const compare = (before, after) => {
         const lines = [];
         for (const key of Object.keys(before)) { const [a,b] = [before[key],after[key]].map(v => Array.isArray(v) ? v.map(x => JSON.stringify(x)) : [JSON.stringify(v)]); for (const x of a) if (!b.includes(x)) lines.push("- " + key + " " + x); for (const x of b) if (!a.includes(x)) lines.push("+ " + key + " " + x); }
         return lines.join("\n");
     };
     await t.step("the new version is installed over it while everything runs, and takes over",async () => {
+        if (setups) { await over(present,"update"); assert.notEqual(t.server().identity.pid,kept.server,"the new server took over"); return; }
         const answer = await change(present,"the new version");
         assert.deepEqual([answer.owner,answer.state],["reachable","readable"]);
         await replace();
     });
     await t.also("the open page finds the new server by itself and keeps the words",async () => {
+        if (setups) { await go("shop","claude"); await delay(2000); await t.picture(page,"2-app-again"); t.note("words after the update of the app: " + JSON.stringify(await field().inputValue())); return; }
         await delay(6000); await t.picture(page,"2-same-page"); t.note("same address: " + (server.url === kept.url));
         assert.equal(await field().inputValue(),"쓰다 만 글");
     });
@@ -155,7 +164,7 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
         assert.deepEqual(kept.after.automations.map(a => a.name),kept.before.automations.map(a => a.name));
     });
     await t.also("the running sessions are the same ones, and the shell counts on",async () => {
-        assert.equal(t.owner().identity.pid,kept.owner); const n = count(); await delay(1000); assert(count() > n);
+        assert.equal(t.owner().identity.pid,kept.owner); const n = count(); await until(() => count() > n,"the shell counts on",5000);
         for (const [project,name,words] of [["shop","claude","메뉴판 만들기"],["shop","codex","사진 정리"],["shop","main","메인에서 인사"],["blog","other","글 쓰기"],["shop","archived","끝난 일"],["shop","ended","닫은 일"],["past","old","옛날 일"]]) assert(has(await steady(name,() => read(ids[project],ids[name])),words),name + " has its talk");
     });
     await t.also("the long answer and the message after it arrive once",async () => { await until(async () => has(await read(ids.blog,ids.other),"답: 그다음 일"),"the next answer",30000); assert.equal(t.said.claude.filter(s => s.text.includes("그다음 일")).length,1); });
@@ -203,6 +212,10 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
         for (const name of ["자동화","플러그인","계정"]) { await page.locator("#settings").click(); await page.locator(".sections, .tree").getByText(name,{exact:true}).first().click({timeout:3000}).catch(() => t.note("no " + name + " in the settings")); await delay(1200); await t.picture(page,"6-" + name); }
     });
     await t.step("back to the earlier version",async () => {
+        if (setups) {
+            kept.forward = await all(); const pid = t.server().identity.pid; await over(earlier,"back");
+            t.note("the app of the earlier version " + (t.server().identity.pid === pid ? "keeps the newer server" : "started its own server")); return;
+        }
         const answer = await change(earlier,"the earlier version");
         kept.forward = await all(); keep("forward",kept.forward);
         kept.refused = answer.state !== "readable" || !["reachable","absent"].includes(answer.owner);
@@ -212,13 +225,13 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
         await delay(3000); await page.goto(server.url); await delay(3000); await t.picture(page,"7-back");
         for (const action of ["projectList","automationList","pluginList","accountList","dashboardRead","inboxList"]) await api(action).then(v => t.note("back, " + action + ": ok"),e => t.note("back, " + action + ": " + e.message));
         for (const [project,name] of [["shop","claude"],["shop","codex"],["shop","main"],["blog","other"],["shop","resumed"],["shop","shell"]]) await (name === "shell" ? list(ids.shop) : read(ids[project],ids[name])).then(v => t.note("back, " + name + ": ok, listens " + v.listens),e => t.note("back, " + name + ": " + e.message));
-        const n = count(); await delay(1000); assert(count() > n,"the shell counts on");
+        const n = count(); await until(() => count() > n,"the shell counts on",5000);
         await say(ids.shop,ids.claude,"되돌린 뒤").then(() => t.note("back, words arrive"),e => t.note("back, words: " + e.message));
         await page.locator(".tree .project",{hasText:"가게 shop"}).click(); await delay(1500); await t.picture(page,"8-back-project");
         const files = execFileSync(process.execPath,["-e",`const fs=require("fs"),p=require("path");const w=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?w(p.join(d,e.name)):/\\.json\\.v\\d+$/.test(e.name)?[p.join(d,e.name)]:[]);console.log(w(process.argv[1]).join("\\n"))`,join(t.home,".ccc/server")],{encoding:"utf8"}); t.note("backups: " + files.replaceAll(t.home,"~").trim().split("\n").join(", "));
     });
     await t.step("and to the new one again, with nothing lost",async () => {
-        await change(present,"the new version again"); await replace();
+        if (setups) await over(present,"forward"); else { await change(present,"the new version again"); await replace(); }
         const again = await all(); keep("again",again); const diff = compare(kept.forward,again); console.log(diff.slice(0,4000));
         for (const s of kept.forward.sessions) assert(again.sessions.some(x => x.id === s.id),"session " + s.title);
         assert.deepEqual(again.automations.map(a => [a.name,a.enabled]),kept.forward.automations.map(a => [a.name,a.enabled]));
