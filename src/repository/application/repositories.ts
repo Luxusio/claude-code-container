@@ -1,4 +1,4 @@
-import { assign, chooseBase, isSame, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type GitLink, type Repository } from "../domain/index.js";
+import { assign, chooseBase, isSame, leftText, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type GitLink, type LeftContainer, type Repository } from "../domain/index.js";
 import type { Git, Ports, ProjectView } from "../ports/index.js";
 import type { Agreed, BranchCheck, BranchEnd, LookOptions, Seen, WorkingCopies } from "./working-copies.js";
 
@@ -443,7 +443,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         const {status,facts,files,branch,branchEnd} = seen;
         return {copy:copy.id,path:copy.path,branch,head:status?.head,base:copy.base,branchEnd,
             ...facts,files:[...files ?? [],...seen.hidden].slice(0,20),commits:seen.commits,
-            ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,tags:seen.tags,contents:seen.contents,
+            ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,tags:seen.tags,containers:seen.containers,contents:seen.contents,
             unlocated:seen.unlocated.map(({title,projectName}) => ({title,project:projectName})),
             submodules:seen.submodules,release:seen.release,objections:objections(facts)};
     }
@@ -459,11 +459,11 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         // Waiting for the lock would remove the copy as soon as it is complete.
         if (making.has(copy.id)) throw stillMaking();
         const repository = store.read().repositories.find(r => r.id === copy.repository)!;
-        const branch = await guarded(repository,async (): Promise<BranchEnd | undefined> => {
+        const done = await guarded(repository,async (): Promise<{end?: BranchEnd; containers: LeftContainer[]}> => {
             // Waiting for the lock takes a while, and the user may have moved the folder meanwhile.
             observe(copy.project);
             const current = copyOf(copy.id);
-            if (!current) return undefined;
+            if (!current) return {containers:[]};
             const {path} = current;
             const connection = projects.located([path]).find(p => p.id === copy.project)?.checkouts.find(c => c.id === current.checkout);
             return folders.vacate(path,async () => {
@@ -471,15 +471,16 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 const {removal,refused} = folders.clear(repository.common,seen,agreed,
                     {unfinished:state === "planned",begun:state === "removing",deletion:seen.deletion});
                 if (refused) throw new RepositoryError(refused.code,refused.message,report(current,seen));
-                const end = await folders.remove(removal);
+                const {end,containers} = await folders.remove(removal);
                 // The last connection of a project stays and shows that its folder is gone.
                 if (connection) projects.release(copy.project,connection.id,connection.identity);
                 store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
-                return removal.deletion ? end : seen.branchEnd;
+                return {end:removal.deletion ? end : seen.branchEnd,containers};
             });
         });
         ports.changed(copy.project);
-        return {removed:copy.path,branch};
+        const left = leftText(done.containers);
+        return {removed:copy.path,branch:done.end,...(left === undefined ? {} : {left})};
     }
 
     return {

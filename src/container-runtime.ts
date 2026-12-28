@@ -157,6 +157,14 @@ function isRuntimeOnPath(name: RuntimeName): boolean {
     return result.status === 0;
 }
 
+/** Neither Docker nor Podman is on this computer, so there can be no container either. A program that only doesn't answer counts as there. */
+export function lacksContainerRuntime(): boolean {
+    if (_runtimeOverride || process.env.CCC_RUNTIME) return false;
+    refreshProgramFolders();
+    return (["docker","podman"] as const).every(name =>
+        (spawnSync(hostProgram(name), ["--version"], { windowsHide: true, stdio: "ignore", timeout: 5000, killSignal: "SIGKILL" }).error as NodeJS.ErrnoException | undefined)?.code === "ENOENT");
+}
+
 /**
  * Compose selection policy with the current override, environment and native probe.
  * Throws if neither runtime is available and no override is set.

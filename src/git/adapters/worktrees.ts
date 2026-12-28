@@ -7,7 +7,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
 import { awaited, dropBranch, realBranch, usedBy } from "./branches.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
-import { objections } from "../../repository/domain/index.js";
+import { leftText, objections } from "../../repository/domain/index.js";
 import { correctMarker, readLink, slashes } from "./files.js";
 import { handOver } from "../../repository/adapters/git.js";
 import { surviving } from "./lock.js";
@@ -176,8 +176,8 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         const {removal,refused} = around.copies.clear(repo.commonDir,now,agreed);
         if (refused) throw late(wording(refused,now,0));
         const disconnect = await around.disconnecting(repo,path);
-        await around.copies.remove(removal);
-        return withNote({state:"done",head:found.head},disconnect());
+        const {containers} = await around.copies.remove(removal);
+        return withNote(withNote({state:"done",head:found.head},disconnect()),leftText(containers));
     });
     if (reason) return refusal(ids,facts,reason);
     if (needed) return refusal(ids,facts,blocked("in-use",needed));
@@ -189,7 +189,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         if (objection) return refusal(ids,facts,wording(objection,seen,0));
         return plan(ids,{...facts,tags:seen.tags},removing(options),{confirm:{field:"missing",
             message:"폴더를 찾을 수 없습니다. 옮겼거나 연결하지 않은 디스크에 있다면, 정리한 뒤에는 그 폴더를 Git으로 쓸 수 없고 스테이징한 내용도 사라집니다."
-                + [...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen)].map(text => " " + text).join("")}});
+                + [...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen),...containerText(seen)].map(text => " " + text).join("")}});
     }
     const target = await openRepository(path), links = readLink(path);
     if (target.refused.length) return refusal(ids,facts,blocked("untrusted","이 사본의 설정에 허용하지 않은 명령이 있습니다. 그 사본을 열어 먼저 확인하세요."));
@@ -201,7 +201,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     const losses = [...(seen.ignored.length ? [`Git이 무시하는 파일 ${seen.ignored.length}개 항목도 함께 삭제되고 되돌릴 수 없습니다.`] : []),
         ...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen)];
     return plan(ids,{...facts,files,ignored:seen.ignored.slice(0,200),tags:seen.tags,lost:seen.commits.map(commit => ({...commit,author:"",at:0}))},removing(options),{
-        warnings:found.container ? ["컨테이너에서도 쓰는 사본입니다. 해당 컨테이너를 먼저 멈추세요."] : [],
+        warnings:seen.containers.length || !found.container ? containerText(seen) : ["컨테이너에서도 쓰는 사본입니다. 해당 컨테이너를 먼저 멈추세요."],
         ...(objection ? wording(objection,seen,state.all.length) : {}),
         ...(losses.length ? {confirm:{field:"ignored",message:losses.join(" ")}} : {})});
 }
@@ -209,6 +209,7 @@ const lostText = "어느 브랜치에도 없는 커밋이 있습니다. 먼저 �
 const tagText = ({tags}: Seen) => `다른 곳에 없는 커밋이 함께 지워지고 되찾을 수 없습니다(${tags.length}건).`;
 const unlocatedText = ({unlocated}: Seen) => unlocated.length ? ["작업 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: "
     + names(unlocated.map(({title,projectName}) => `${title} (프로젝트 ${projectName})`)) + ". 그렇다면 제거하지 말고 먼저 그 세션을 끝내세요."] : [];
+const containerText = ({containers}: Seen) => containers.length ? ["이 사본에서 쓰던 멈춘 컨테이너도 함께 지웁니다. 그 안에 따로 설치한 프로그램과 파일은 사라집니다: " + names(containers)] : [];
 /** The words of this panel for what the shared check found. */
 function wording({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {
     switch (code) {
@@ -216,6 +217,7 @@ function wording({code,message}: {code: string; message: string}, {facts,hidden,
             if (sessions.length) return blocked("sessions",`실행 중인 세션 ${sessions.length}개를 먼저 끝내세요.`);
             return blocked(code,"이 폴더나 그 안의 폴더를 쓰는 세션 또는 컨테이너가 있습니다. 먼저 끝내세요.");
         case "operation": return blocked("unfinished","끝나지 않은 " + facts.operation + " 작업이 있습니다.");
+        case "files-open": return blocked(code,"다른 프로그램이 이 사본의 파일을 열고 있습니다. 그 프로그램에서 닫은 뒤 다시 시도하세요: " + names(facts.open ?? []));
         case "dirty": return changes || !hidden.length ? blocked(code,`커밋하지 않은 변경 ${changes || facts.changes}개가 있습니다. 먼저 커밋하거나 stash에 넣으세요.`)
             : blocked("hidden",`Git에 숨긴 수정(assume-unchanged, skip-worktree) ${hidden.length}개가 있습니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: ` + names(hidden));
         case "unpushed": return blocked("lost-commits",lostText + status?.head);

@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isHeld } from "../../git/adapters/files.js";
 import type { Args } from "../../git/adapters/process.js";
 import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
 import { connectionProblem } from "../../git/domain/connection.js";
@@ -341,6 +342,14 @@ export const nativeGit: Git = {
             if (kind === "repository" || kind === "worktree") return at;
             if (at === dirname(at)) return undefined;
         }
+    },
+    open:async path => {
+        if (process.platform !== "win32") return [];
+        const rows = (await within(path,git => git.read(["status","--porcelain=v2","-z","--no-renames","--untracked-files=no","--ignore-submodules=all"]))).split("\0");
+        // Staged ones are changes in any case.
+        const names = rows.filter(row => row.startsWith("1 .M ")).map(row => row.split(" ").slice(8).join(" ")), found: string[] = [];
+        for (const name of names) if (await isHeld(join(path,name))) found.push(name);
+        return found;
     },
     emptySubmodules:async path => existsSync(join(path,".gitmodules")) ? submodules(path,await within(path,git => entries(git.read))).filter(name => !readdirSync(join(path,name)).length).length : 0,
     operation,
