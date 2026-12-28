@@ -50,6 +50,14 @@ it("gives what a closed tab had not sent to the next one that shows the thing, o
     expect(three.moved).toHaveBeenCalledExactlyOnceWith("a","a");
     expect(await (await tab("four")).shows("a")).toBe("");
 });
+it("gives the words of a closed tab at the first look to who waits for them", async () => {
+    const {drafts} = await tab("a");
+    drafts.set("one",{text:"by hand"});
+    await crash();
+    const later = await tab("b");
+    expect(await later.drafts.fetched("one")).toEqual({text:"by hand"});
+    expect(await later.drafts.fetched("two")).toBeUndefined();
+});
 it("leaves the words of a thing for the window that shows it", async () => {
     (await tab("one")).drafts.set("a",{text:"for a"});
     (await tab("two")).drafts.set("b",{text:"for b"});

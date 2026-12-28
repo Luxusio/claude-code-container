@@ -64,8 +64,8 @@ export function take(name: string): unknown[] {
 }
 /** The same, for who can wait. */
 export async function fetched(name: string) { await claim(name); return take(name); }
-/** `as`: the name it has from now on. */
-function claim(name: string, as = name): Promise<void> {
+/** Waits for what a tab left that is gone. `as`: the name it has from now on. */
+export function claim(name: string, as = name): Promise<void> {
     const found = others.get(name);
     if (!found || !rows) return claims.get(name) ?? Promise.resolve();
     others.delete(name);

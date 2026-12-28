@@ -3,7 +3,7 @@
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-unsent.cjs
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PW ?? "playwright-core");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
@@ -140,6 +140,42 @@ sandbox(async t => { try {
     await now.git.locator(".git-remark-text").getByText("이 줄은 빼 주세요").waitFor();
     await page.locator('[data-tool="git"]').click();
     console.log("PASS the message of a commit and a remark on a line come back too");
+
+    // What was typed for a conflict is in the file as soon as that is shown, and two windows lose nothing to each other.
+    const own = (...args) => ["-c","user.name=a","-c","user.email=a@example.org",...args], three = t.folder("three"), inThree = (...args) => spawnSync("git",own(...args),{cwd:three,encoding:"utf8"});
+    const lines = middle => writeFileSync(join(three,"c.txt"),"x\n" + middle + "\nz\n");
+    inThree("init","-qb","main"); lines("y"); inThree("add","."); inThree("commit","-qm","a");
+    inThree("switch","-qc","side"); lines("SIDE"); inThree("commit","-qam","b");
+    inThree("switch","-q","main"); lines("MAIN"); inThree("commit","-qam","c"); inThree("merge","side");
+    const third = (await server.api("projectOpen",{path:three})).id;
+    const conflict = async page => {
+        const git = page.locator('[data-panel="git"]');
+        if (!await git.isVisible()) await page.locator('[data-tool="git"]').click();
+        await git.getByRole("tab",{name:"변경"}).click();
+        await git.locator(".git-row",{hasText:"c.txt"}).first().click();
+        const text = git.locator(".git-conflict textarea");
+        await text.waitFor();
+        return {text,git};
+    };
+    page = await at(context,third);
+    const other = await at(context,third);
+    await (await conflict(page)).text.fill("x\nby hand\nz\n");
+    await t.delay(300);
+    await (await conflict(other)).text.fill("x\nin the other window\nz\n");
+    await t.delay(700);
+    await crash(context);
+    context = await open();
+    page = await at(context,third);
+    let solved = await conflict(page);
+    await t.until(async () => await solved.text.inputValue() === "x\nin the other window\nz\n","what was typed last for the conflict");
+    await solved.git.getByText("by hand").waitFor();
+    await t.delay(500);
+    await page.reload();
+    solved = await conflict(page);
+    await t.until(async () => await solved.text.inputValue() === "x\nin the other window\nz\n","the same after one more reload");
+    await page.close();
+    page = await at(context,one);
+    console.log("PASS what was typed for a conflict comes back into the file, and that of a second window beside it");
 
     // The tip of a project does not come back over the conversation while the pointer rests after a click.
     const tip = page.locator(".ui-tip:popover-open"), row = page.locator(".tree .project button").filter({hasText:"one"}).first();

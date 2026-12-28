@@ -1,4 +1,4 @@
-import { isSafe, keep as keepWritten, leave, onLeft, rename, take } from "./written";
+import { claim, isSafe, keep as keepWritten, leave, onLeft, rename, take } from "./written";
 
 /** What the user wrote and has not sent, by the id of the thing it is for. It is never kept anywhere else in the page: a panel that turns to another
  *  thing shows the draft of that one, and what comes late changes the draft it was started for, not the one on screen. */
@@ -7,6 +7,8 @@ export interface Drafts<T> {
     of(id: string): T;
     /** The same, without making one. */
     known(id: string): T | undefined;
+    /** The same with what a closed window left for it, for who can wait. `known` has that only later, and then `moved` tells. */
+    fetched(id: string): Promise<T | undefined>;
     set(id: string, draft: T): void;
     /** The user has sent it or thrown it away. */
     forget(id: string): void;
@@ -90,6 +92,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
             return draft;
         },
         known:found,
+        async fetched(id) { if (kept) await claim(nameOf(id)); return found(id); },
         set(id,draft) { all.set(id,draft); save(); },
         forget:drop,
         keep(which) { for (const [id,draft] of all) if (!which(id,draft)) drop(id); },
