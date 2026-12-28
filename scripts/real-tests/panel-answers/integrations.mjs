@@ -19,7 +19,53 @@ async function begin(t,first = state()) {
 }
 const query = t => t.page.getByRole("textbox",{name:"JQL"});
 
+/** Presses a control by keyboard and tells whether the focus is still at work in the panel, and where. */
+const pressed = t => async (name,role = "button") => {
+    const control = t.page.getByRole(role,{name,exact:true}).first();
+    await control.focus();
+    await t.page.keyboard.press(role === "switch" ? " " : "Enter");
+    await t.settle();
+    return t.page.evaluate(() => { const e = document.activeElement; return e === document.body ? "nowhere" : e.getAttribute("aria-label") || e.labels?.[0]?.innerText.trim() || e.innerText.trim(); });
+};
+
 export const parts = {
+    async "the keyboard goes on where it was after every change of a condition and an issue"(t) {
+        const waiting = record({state:"waiting",reason:"environment",text:"컨테이너",main:undefined,session:undefined}), first = state({records:[waiting]});
+        await begin(t,first);
+        const at = pressed(t);
+        for (const name of ["새 이슈 감시","찾은 이슈 자동 시작","새 이슈 감시"]) assert.notEqual(await at(name,"switch"),"nowhere",name);
+        await t.on("integrationIssueStart",{answer:waiting});
+        assert.equal(await at("다시 확인"),"다시 확인");
+        await t.on("integrationIssueCancel",{answer:{...waiting,state:"dismissed"}});
+        await t.on("integrationState",{answer:{...first,records:[]}});
+        assert.notEqual(await at("취소"),"nowhere");
+    },
+    async "the keyboard goes to what was added to a mapping, and to the next thing after a removal"(t) {
+        const {tab} = await begin(t), at = pressed(t);
+        await tab("솔루션 매핑");
+        await t.settle();
+        for (const name of ["솔루션 추가","저장소 추가","기준 브랜치 추가","저장소 삭제","솔루션 삭제","값 추가","되돌리기"]) assert.notEqual(await at(name),"nowhere",name);
+    },
+    async "the keyboard goes into the form of a connection and back to where it was opened"(t) {
+        const {tab} = await begin(t), at = pressed(t);
+        await tab("연결");
+        await t.settle();
+        assert.notEqual(await at("연결 추가"),"nowhere");
+        assert.equal(await at("취소"),"연결 추가");
+        assert.notEqual(await at("수정"),"nowhere");
+        assert.equal(await at("취소"),"수정");
+        await at("수정");
+        await t.on("integrationConnectionSave",{answer:{id:"j",baseUrl:"https://j.example"}});
+        assert.equal(await at("저장"),"수정");
+    },
+    async "the long name of a connection stays inside a narrow panel of mappings"(t) {
+        await t.page.setViewportSize({width:380,height:800});
+        const {tab} = await begin(t,state({connections:[connection({name:"아주긴연결이름".repeat(12)}),connection({id:"h",kind:"github",name:"나"})]}));
+        await tab("솔루션 매핑");
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => { const box = document.querySelector(".ccc-integrations"), end = box.getBoundingClientRect().right;
+            return [...box.querySelectorAll("button, button .ui-label")].filter(b => b.getBoundingClientRect().right > end + 1).map(b => b.className); }),[]);
+    },
     async "a merge request that is being written keeps the focus while other issues change"(t) {
         const {news,press} = await begin(t,state({records:[record()]}));
         await t.on("integrationMergeRequests",{answer:{repositories:[{checkout:"c",repository:"shop",source:"a-1",target:"main",connection:"h",kind:"github",requests:[]}]}});

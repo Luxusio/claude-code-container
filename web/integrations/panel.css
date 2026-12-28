@@ -5,6 +5,7 @@
 .ccc-integrations p{overflow-wrap:anywhere}.ccc-integrations p:not(.ui-notice p){margin:6px 0}
 .ccc-integrations a{color:var(--focus)}
 .ig-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.ig-row>.ui-button{max-width:100%}.ig-row>.ui-button>.ui-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ig-row>.ig-apart{margin-left:auto}.ig-row>.ui-toggle{margin-right:8px}
 .ig-row>.ui-field{margin:0}.ig-row>.ui-field>.ui-input{width:110px}
 .ig-limit{align-items:flex-start}.ig-limit>.ui-button{margin-top:22px}

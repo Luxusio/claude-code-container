@@ -4,6 +4,7 @@ import { statusText } from "../boards/words";
 import { badge, button, details, empty, field, h, input, lateDrawing, select, setButton, textarea, toggle } from "../ui";
 import { describe, fieldsOf, isAdded, queryHelp, withValue, type Elsewhere, type Found, type Issue, type IssueRecord, type Linked, type Mapping, type MergeRequest,
     type State, type Watch } from "./model";
+import { controlOf, drawAround, keyed } from "./focus";
 import type { Host, View } from "./panel";
 
 type Draft = Omit<Watch,"id" | "status"> & {id?: string};
@@ -89,7 +90,7 @@ export function issuesView(host: Host): View {
         if (!error) return h("p",{class:"ui-quiet"},clock(at) + " 확인 · 이슈 " + count + "개" + (complete ? "" : " 이상"));
         return h("p",{},badge("감시 오류","bad")," " + error + (nextAt ? " " + clock(nextAt) + "에 다시 확인합니다." : ""));
     }
-    const {now:drawForm,late:drawLater} = lateDrawing(form,makeForm);
+    const {now:drawForm,late:drawLater} = lateDrawing(form,() => drawAround(form,makeForm,() => controlOf(form,"watch")));
     function makeForm() {
         if (!state || !draft)
             return form.replaceChildren(empty("연결된 이슈 서비스가 없습니다.",{action:{label:"연결 추가",run:() => host.show("connections")}}));
@@ -122,9 +123,9 @@ export function issuesView(host: Host): View {
         }
         const {status} = watches.find(w => w.id === d.id) ?? {};
         form.replaceChildren(h("div",{class:"ig-card"},
-            h("div",{class:"ig-grid"},field("조건",condition).root,field("연결",connection).root),
+            h("div",{class:"ig-grid"},field("조건",keyed("watch",condition)).root,field("연결",keyed("watch-connection",connection)).root),
             field(help.label,query).root,
-            h("div",{class:"ig-row"},toggle("새 이슈 감시",{checked:d.enabled,onchange(on) { 
+            h("div",{class:"ig-row"},keyed("watch-on",toggle("새 이슈 감시",{checked:d.enabled,onchange(on) { 
                 d.enabled = on;
                 if (!on) {
                     d.autoStart = false;
@@ -132,14 +133,14 @@ export function issuesView(host: Host): View {
                     if (!inRange(d.everySeconds)) d.everySeconds = watches.find(w => w.id === d.id)?.everySeconds ?? usualSeconds;
                 }
                 drawForm();
-            }}),
-                d.enabled && toggle("찾은 이슈 자동 시작",{checked:d.autoStart,onchange(on) { d.autoStart = on; }})),
+            }})),
+                d.enabled && keyed("watch-start",toggle("찾은 이슈 자동 시작",{checked:d.autoStart,onchange(on) { d.autoStart = on; }}))),
             d.enabled && h("div",{class:"ig-row"},every.root),
             h("div",{class:"ig-row"},button(d.id ? "조건 저장" : "새 조건 저장",checkAndSave,{kind:"main",data:{key:"save-watch:" + drafts}}),button("조회",search,{data:{key:"search"}}),
-                d.id && h("div",{class:"ig-apart"},button("조건 삭제",() => host.act(() => removeWatch(d.id!),{place:problem,about:() => draft}),{kind:"quiet",data:{key:"remove-watch"}}))),
+                d.id && h("div",{class:"ig-apart"},button("조건 삭제",() => host.act(() => removeWatch(d.id!),{place:problem,about:() => draft}),{kind:"quiet",data:{key:"remove-watch:" + d.id}}))),
             problem,status && watchStatus(status)));
     }
-    const {now:drawTop,late:drawTopLater} = lateDrawing(top,makeTop);
+    const {now:drawTop,late:drawTopLater} = lateDrawing(top,() => drawAround(top,makeTop,() => undefined));
     function makeTop() {
         const count = (is: (r: IssueRecord) => boolean) => state!.records.filter(is).length;
         const running = count(r => r.state === "starting" || r.main === "running"), waiting = count(r => r.state === "waiting");
@@ -197,6 +198,7 @@ export function issuesView(host: Host): View {
     }
     function actions(id: string, connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const made: HTMLButtonElement[] = [];
+        const keyOf = (label: string) => ({key:"issue:" + id + ":" + label});
         function add(label: string, run: () => Promise<unknown>, quiet = false) {
             made.push(button(label,async () => {
                 busy.add(id);
@@ -204,12 +206,12 @@ export function issuesView(host: Host): View {
                 lock();
                 try { await host.act(run,{place:problemOf(id)}); }
                 finally { busy.delete(id); redo(id); drawList(); }
-            },{kind:quiet ? "quiet" : "plain"}));
+            },{kind:quiet ? "quiet" : "plain",data:keyOf(label)}));
         }
         // The line may be drawn anew while it runs, and none of its other actions fits then.
         const lock = () => { for (const each of made) setButton(each,{busy:true}); };
         const starter = (label: string, copy?: Copy) => add(label,() => start(connection,key,copy));
-        const fields = fieldsOf(state!.mapping,connection), open = (label: string, run: () => void) => { made.push(button(label,run)); };
+        const fields = fieldsOf(state!.mapping,connection), open = (label: string, run: () => void) => { made.push(button(label,run,{data:keyOf(label)})); };
         const settings = () => open("매핑 설정",() => host.explain(issue?.fields[fields.solutionField] ?? [],issue?.fields[fields.cycleField] ?? []));
         const waiting = r?.state === "waiting", unconfirmed = r?.state === "starting" && r.reason === "unconfirmed";
         const other = holds(r) ? undefined : issue?.elsewhere;
@@ -305,8 +307,9 @@ export function issuesView(host: Host): View {
         const known = lines.get(id), box = r && merges.get(r.id), places = host.projects().find(p => p.id === r?.plan?.project)?.checkouts;
         const now = JSON.stringify([connection,key,r,issue,busy.has(id),!!box,places,fieldsOf(state!.mapping,connection)]);
         if (known?.key === now && [...known.element.children].includes(problemOf(id)) && (!box || box.parentNode === known.element)) return known.element;
-        const element = known?.element ?? h("div",{class:"ig-item"});
-        arrange(element,parts(id,connection,key,r,issue));
+        // It takes the focus itself when the button that had it does not fit any more.
+        const element = known?.element ?? h("div",{class:"ig-item",tabIndex:-1});
+        drawAround(element,() => { arrange(element,parts(id,connection,key,r,issue)); },() => element);
         lines.set(id,{element,key:now});
         return element;
     }
@@ -321,11 +324,17 @@ export function issuesView(host: Host): View {
     }
     function drawList() {
         if (!state) return;
+        const isInside = [list,others].some(e => e.contains(document.activeElement));
         const records = new Map(state.records.map(r => [r.id,r])), shown = new Set<string>();
         /** Its record, also one that was made after the list was read. An issue without one is known by its connection and key. */
         function own(issue: Issue, connection: string) {
             const r = records.get(issue.record ?? "") ?? state!.records.find(x => x.connection === connection && x.key === issue.key);
-            if (r) shown.add(r.id);
+            if (r) {
+                shown.add(r.id);
+                // Its first start gave it a record. It stays the same line, and keeps the focus.
+                const before = connection + " " + issue.key, known = lines.get(before);
+                if (known && !lines.has(r.id)) { lines.set(r.id,known); lines.delete(before); }
+            }
             return line(r?.id ?? connection + " " + issue.key,connection,issue.key,r,issue);
         }
         const first = found ? [h("h3",{},"이슈 " + found.issues.length + (found.complete ? "" : "개 이상")),
@@ -338,6 +347,7 @@ export function issuesView(host: Host): View {
         for (const [parent,wanted] of [[list,first],[others,second]] as const) for (const [i,e] of wanted.entries()) if (e.isConnected && e.parentNode !== parent) keepPut(parent,e,parent.children[i] ?? null);
         arrange(list,first);
         arrange(others,second);
+        if (isInside && !list.contains(document.activeElement) && !others.contains(document.activeElement)) controlOf(form,"search")?.focus();
         const drawn = new Set<Element>([...first,...second]);
         for (const [id,{element}] of lines) if (!drawn.has(element)) lines.delete(id);
     }
