@@ -74,6 +74,7 @@ import {
 import {
     runtimeCli,
     runtimeSpawnSync,
+    containerEngineAdvice,
     getRuntimeInvocation,
     bindNativeRuntimeInvocation,
     runWithNativeRuntimeInvocation,
@@ -887,7 +888,7 @@ export function prepareCodexConfigForContainer(containerName: string, profile?: 
     }).prepare(containerName, profile);
 }
 
-export function isDockerRunning(): boolean {
+function askEngine(): { runs: boolean; said: string } {
     const result = runtimeSpawnSync(["info"], {
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
@@ -898,7 +899,11 @@ export function isDockerRunning(): boolean {
         const stderr = (result.stderr ?? "").toString().trim();
         if (stderr) console.error(`[ccc:debug] ${runtimeCli()} info failed: ${stderr}`);
     }
-    return result.status === 0;
+    return { runs: result.status === 0, said: String(result.stderr ?? "") };
+}
+
+export function isDockerRunning(): boolean {
+    return askEngine().runs;
 }
 
 const CONTAINER_RUNTIME_REPAIR_HINTS: Record<ContainerRuntimeRepairCategory, string> = {
@@ -910,15 +915,17 @@ const CONTAINER_RUNTIME_REPAIR_HINTS: Record<ContainerRuntimeRepairCategory, str
 };
 
 export function ensureDockerRunning(): void {
+    let said = "";
     const result = createContainerRuntimeReadiness({
-        isRunning: () => isDockerRunning(),
+        isRunning: () => { const answer = askEngine(); said = answer.said; return answer.runs; },
         runtimeInfo: () => getRuntimeInfo(),
     }).run();
     if (result.kind === "ready") return;
 
-    console.error(`Error: ${result.runtime} is not running.`);
-    console.error(CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory]);
-    throw new ContainerEngineUnavailableError(`${result.runtime} is not running.`);
+    const advice = containerEngineAdvice(said), problem = `${result.runtime} ${advice ? "cannot be reached" : "is not running"}.`;
+    console.error(`Error: ${problem}`);
+    console.error(advice ?? CONTAINER_RUNTIME_REPAIR_HINTS[result.repairCategory]);
+    throw new ContainerEngineUnavailableError(problem);
 }
 
 /** The engine takes the filter for a pattern, and a profile name may contain a dot. */

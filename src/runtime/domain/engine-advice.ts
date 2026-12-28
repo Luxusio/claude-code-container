@@ -1,0 +1,55 @@
+import type { RuntimeName } from "./container-runtime.js";
+
+export interface EngineConnection {
+    readonly runtime: RuntimeName;
+    /** Where the engine is looked for, such as `unix:///var/run/docker.sock`. */
+    readonly address: string | null;
+    /** The virtual machine that Podman makes on macOS and Windows. */
+    readonly machine: boolean;
+    readonly platform: NodeJS.Platform;
+    readonly wsl: boolean;
+    /** The variable that chose the address, if one did. */
+    readonly chosenBy: string | undefined;
+}
+
+const starts: Array<[RegExp, string]> = [
+    [/\/\.colima\//, "Docker is set to use Colima. Start it with: colima start."],
+    [/\/\.rd\//, "Docker is set to use Rancher Desktop. Open it and wait until it is ready."],
+    [/\/\.orbstack\//, "Docker is set to use OrbStack. Open it and wait until it is ready."],
+    [/\/\.docker\/(?:desktop|run)\//, "Open Docker Desktop and wait until it says that the engine is running."],
+    [/^unix:\/\/\/run\/user\/\d+\/docker\.sock$/, "Start the Docker of your own user with: systemctl --user start docker."],
+];
+
+/** Why the engine cannot be reached and what to do, where more is known than that it does not run. */
+export function engineAdvice(said: string, engine: EngineConnection): string | undefined {
+    const {runtime, platform} = engine, address = engine.address ?? "", name = runtime === "docker" ? "Docker" : "Podman";
+    if (runtime === "docker" && /permission denied while trying to connect|pipe\/[^\n]*access is denied/i.test(said)) {
+        return "Your user may not use Docker. " + (platform === "win32"
+            ? "Add it to the group docker-users in Computer Management, then sign out of Windows and in again."
+            : "On Linux, sudo usermod -aG docker \"$USER\" allows it from the next time you sign in. Whoever may use Docker can do on this computer what root can.");
+    }
+    if (engine.machine) return "Start the machine of Podman with: podman machine start.";
+    if (/^(?:tcp|ssh|https?):\/\//i.test(address)) {
+        let host: string;
+        try { host = new URL(address).host; } catch { return undefined; }
+        if (!host) return undefined;
+        const back = engine.chosenBy ? `Remove ${engine.chosenBy} from your environment`
+            : runtime === "docker" ? "Run: docker context use default" : "Choose another one with: podman system connection default <name>";
+        return `${name} is set to use the computer ${host}${engine.chosenBy ? ` (${engine.chosenBy})` : ""}, which does not answer. `
+            + `Check that it is on, that you can reach it and that ${name} runs there. ${back} to use another ${name}.`;
+    }
+    if (runtime !== "docker") return undefined;
+    const start = starts.find(([place]) => place.test(address))?.[1];
+    if (start) return start;
+    return platform === "linux" && engine.wsl
+        ? "Open Docker Desktop on Windows, with the integration for this WSL distribution switched on in its settings. If Docker is installed inside of WSL, start it with: sudo service docker start."
+        : undefined;
+}
+
+/** What to do about a Docker context that no longer exists, from the words of `docker context inspect`. */
+export function lostContextAdvice(said: string, chosenByVariable: boolean): string | undefined {
+    const name = /context "([^"\x00-\x1f\x7f]{1,200})"(?:: context not found| is not found)/i.exec(said)?.[1];
+    return name && `Docker is set to use the context "${name}", which does not exist any more. `
+        + (chosenByVariable ? "Remove DOCKER_CONTEXT from your environment, or set it to one of: docker context ls."
+            : "Go back to the usual one with: docker context use default. The others are shown by: docker context ls.");
+}

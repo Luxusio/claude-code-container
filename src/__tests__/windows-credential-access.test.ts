@@ -109,7 +109,7 @@ describe("Windows credential access repair with modeled Windows bindings", () =>
         if (fault === "linked private directory") native.stat.mockImplementation((path: string) => ({ isDirectory: () => true, isSymbolicLink: () => path.endsWith("app-server-control") }));
         if (fault.startsWith("same user")) {
             expect(repair).not.toThrow();
-            const activeUser = nativeCalls().findIndex(([, args]) => args[1] === "active-container");
+            const activeUser = nativeCalls().findIndex(([, args]) => args[0] === "exec" && args[1] === "active-container");
             expect(activeUser).toBeGreaterThan(-1);
             const repairIndex = nativeCalls().findIndex(([, args]) => args.includes("-i"));
             expect(repairIndex).toBeGreaterThan(activeUser);

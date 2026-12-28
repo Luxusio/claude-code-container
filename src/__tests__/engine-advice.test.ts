@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import { engineAdvice, lostContextAdvice, type EngineConnection } from "../runtime/domain/engine-advice.js";
+
+const docker: EngineConnection = { runtime: "docker", address: "unix:///var/run/docker.sock", machine: false, platform: "linux", wsl: false, chosenBy: undefined };
+const refused = "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock";
+
+describe("advice for an engine that does not answer", () => {
+    it.each<[string, string, Partial<EngineConnection>, RegExp]>([
+        ["a user without the right on Linux", refused, {}, /may not use Docker.*usermod -aG docker/],
+        ["a user without the right on Windows", "error during connect: open //./pipe/docker_engine: Access is denied.", { platform: "win32", address: "npipe:////./pipe/docker_engine" }, /docker-users/],
+        ["another computer from a variable", "", { address: "tcp://build.test:2376", chosenBy: "DOCKER_HOST" }, /computer build\.test:2376 \(DOCKER_HOST\).*Remove DOCKER_HOST/],
+        ["another computer from a context", "", { address: "ssh://build.test" }, /computer build\.test,.*docker context use default/],
+        ["Colima", "", { platform: "darwin", address: "unix:///Users/a/.colima/default/docker.sock" }, /colima start/],
+        ["Docker of the user", "", { address: "unix:///run/user/1000/docker.sock" }, /systemctl --user start docker/],
+        ["WSL", "", { wsl: true }, /Docker Desktop on Windows/],
+        ["the machine of Podman", "", { runtime: "podman", machine: true, address: "ssh://core@127.0.0.1:5000/run/podman.sock" }, /podman machine start/],
+    ])("names cause and remedy: %s", (_name, said, engine, expected) => {
+        expect(engineAdvice(said, { ...docker, ...engine })).toMatch(expected);
+    });
+
+    it("shows no sign-in name or password of an address", () => {
+        expect(engineAdvice("", { ...docker, address: "tcp://someone:secret@build.test:2376" })).not.toMatch(/someone|secret/);
+    });
+
+    it("leaves everything else to the usual advice", () => {
+        expect(engineAdvice("Cannot connect to the Docker daemon", docker)).toBeUndefined();
+        expect(engineAdvice("", { ...docker, address: "tcp://" })).toBeUndefined();
+        expect(engineAdvice("", { ...docker, runtime: "podman", address: null })).toBeUndefined();
+    });
+});
+
+it("names a context that is gone, and where it was chosen", () => {
+    const said = 'context "colima": context not found: open /home/a/.docker/contexts/meta/x/meta.json: no such file or directory';
+    expect(lostContextAdvice(said, true)).toMatch(/"colima".*Remove DOCKER_CONTEXT/);
+    expect(lostContextAdvice(said, false)).toMatch(/"colima".*docker context use default/);
+    expect(lostContextAdvice("something else", false)).toBeUndefined();
+});

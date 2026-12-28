@@ -120,6 +120,12 @@ describe("native Docker endpoint composition", () => {
         expect(contextCalls()).toHaveLength(1);
     });
 
+    it("names a chosen context that no longer exists", () => {
+        fixture(); vi.stubEnv("DOCKER_CONTEXT", "colima");
+        native.spawn.mockReturnValue({ ...result(1, ""), stderr: 'context "colima": context not found: open /x/meta.json: no such file or directory' });
+        expect(() => runtime.getRuntimeInfo()).toThrow(/context "colima", which does not exist any more.*DOCKER_CONTEXT/);
+    });
+
     it.each(["ssh://remote@example.test", "unix:///host-selected.sock"])("uses native metadata to resolve host override %j without a context override", host => {
         fixture(); vi.stubEnv("DOCKER_HOST", host);
         expect(runtime.getRuntimeInfo().dockerDesktop).toBe(host.startsWith("unix:"));

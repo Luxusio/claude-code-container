@@ -60,7 +60,7 @@ function assertOnlyInfoProbe() {
 
 beforeEach(() => {
     vi.resetAllMocks();
-    vi.stubEnv("DEBUG", "");
+    vi.stubEnv("DEBUG", ""); vi.stubEnv("WSL_DISTRO_NAME", "");
 });
 afterEach(() => { runtimeFacade._resetRuntimeCacheForTest(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -142,6 +142,13 @@ describe("container runtime readiness facade failure behavior", () => {
             expect(console.error).not.toHaveBeenCalled();
             expect(process.exit).not.toHaveBeenCalled();
         }
+    });
+
+    it("says that the user has no right to use Docker, and not that Docker is stopped", () => {
+        const f = fixture("docker", "docker-native", 1, "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock");
+        expect(thrown(() => docker.ensureDockerRunning())).toMatchObject({ message: "docker cannot be reached." });
+        assertOnlyInfoProbe();
+        expect(f.trace).toEqual(["probe", "info", "Error: docker cannot be reached.", expect.stringContaining("may not use Docker")]);
     });
 
     const steps = ["probe", "info", "report:1", "report:2"];
