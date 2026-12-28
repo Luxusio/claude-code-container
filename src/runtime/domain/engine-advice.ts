@@ -21,13 +21,29 @@ function remoteHost(address: string): string {
     return /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)$/i.test(hostname) ? "" : host;
 }
 const refuses = (said: string) => /permission denied while trying to connect|dial unix [^\n]*: connect: permission denied|pipe\/[^\n]*access is denied/i.test(said);
-/** Colima has one folder for each profile. */
-const colimaProfile = (address: string) => /\/(?:\.colima|\.config\/colima)\/([^/]+)\/docker\.sock$/.exec(address)?.[1];
+/** What `ssh` says, and the one that Podman has built in. */
+const refusesLogin = (said: string) => /permission denied \([\w,-]+\)|permission denied, please try again|too many authentication failures|ssh: unable to authenticate/i.test(said);
+const unknownKey = (said: string) => /host key verification failed|knownhosts: key/i.test(said);
+/** Colima has one folder for each profile. Older ones keep the socket of the usual profile above them. */
+function colimaProfile(address: string) {
+    const found = /\/(?:\.colima|\.config\/colima)\/(?:([^/]+)\/)?docker\.sock$/.exec(address);
+    return found ? found[1] ?? "default" : undefined;
+}
 export function engineCause(said: string, {runtime, address, machine}: Pick<EngineConnection, "runtime" | "address" | "machine">): EngineCause | undefined {
     // First, because the other computer can be the one that refuses.
     if (!machine && remoteHost(address ?? "")) return "remote";
     if (runtime !== "docker") return undefined;
     return refuses(said) ? "forbidden" : colimaProfile(address ?? "") ? "colima" : undefined;
+}
+
+/** How the other computer is, as the rest of a sentence. */
+function remoteTrouble(said: string, name: string): string {
+    if (refuses(said)) return `refuses your user. Whoever looks after it can allow your user there to use ${name}.`;
+    if (refusesLogin(said)) return "does not accept your SSH sign-in. Sign in there with ssh in a terminal, without a password: "
+        + "your key has to be allowed there and, if it has a passphrase, be in the SSH agent (ssh-add).";
+    if (unknownKey(said)) return "has an SSH key that this computer does not know, or another one than before. Connect with ssh in a terminal to see which. "
+        + "If it changed, ask whoever looks after that computer before you accept it.";
+    return `does not answer. Check that it is on, that you can reach it and that ${name} runs there.`;
 }
 
 const starts: Array<[RegExp, string]> = [
@@ -50,8 +66,7 @@ export function engineAdvice(said: string, engine: EngineConnection): string | u
     if (cause === "remote") {
         const back = engine.chosenBy ? `Remove ${engine.chosenBy} from your environment`
             : runtime === "docker" ? "Run: docker context use default" : "Choose another one with: podman system connection default <name>";
-        return `${name} is set to use the computer ${remoteHost(address)}${engine.chosenBy ? ` (${engine.chosenBy})` : ""}, which ${refuses(said) ? "refuses your user. "
-            + `Whoever looks after it can allow your user there to use ${name}.` : `does not answer. Check that it is on, that you can reach it and that ${name} runs there.`} ${back} to use another ${name}.`;
+        return `${name} is set to use the computer ${remoteHost(address)}${engine.chosenBy ? ` (${engine.chosenBy})` : ""}, which ${remoteTrouble(said, name)} ${back} to use another ${name}.`;
     }
     if (cause === "colima") {
         const profile = colimaProfile(address)!;

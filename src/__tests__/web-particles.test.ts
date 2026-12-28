@@ -15,7 +15,7 @@ it("says which version of a plugin goes on", async () => {
     const version = {revision:"a",version:"1.2",skills:[],servers:[],views:[],provides:[],automations:[],permissions:[],domains:[],needs:[]};
     const plugin = {name:"p",state:"running",active:"a",versions:[version],waiting:{...version,revision:"b",version:"1.3",from:"1.2",base:"a"}};
     const shown = review(plugin as never,false,{projects:"all",approve() {},decline() {}}) as HTMLElement;
-    expect(shown.textContent).toContain("지금 버전(1.2)을 계속 사용합니다.");
+    expect(shown.textContent).toContain("확인할 때까지 지금 버전(1.2)을 계속 사용합니다.");
 });
 it("counts the issues that an automatic start would take", async () => {
     const {issuesView} = await import("../../web/integrations/issues.js");

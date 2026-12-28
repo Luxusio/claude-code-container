@@ -24,7 +24,7 @@ jobs:
           $temp = Join-Path $env:RUNNER_TEMP "José test"
           New-Item -ItemType Directory $temp | Out-Null
           $env:TEMP = $temp; $env:TMP = $temp
-          npx vitest run src/__tests__/repository-safety.test.ts src/__tests__/repository-removal.test.ts src/__tests__/system-helpers.test.ts src/__tests__/past-archive.test.ts
+          npx vitest run src/__tests__/repository-safety.test.ts src/__tests__/repository-removal.test.ts src/__tests__/system-helpers.test.ts src/__tests__/past-archive.test.ts src/__tests__/device-lab-android-avd-identity.test.ts src/__tests__/device-lab-file-numbers.test.ts src/__tests__/index-codex-startup.test.ts
           exit $LASTEXITCODE
   folders:
     runs-on: ubuntu-latest

@@ -43,7 +43,7 @@ export class Remotes {
     /** Where a push goes. The user can have told Git to send to another remote than the one that a branch follows, such as an own copy of the project. */
     private get place() {
         const {target} = this, {pushRemote,branch = ""} = this.git.folder.status ?? {};
-        return !pushRemote || pushRemote === target.remote ? target : {follows:false,remote:pushRemote,branch};
+        return !pushRemote || pushRemote === target.remote ? target : {follows:false,remote:pushRemote,branch:this.isStandIn(this.git.folder.status!) ? target.branch : branch};
     }
     private async cancel() {
         const {app,folder} = this.git, {project} = folder.scope;
@@ -101,7 +101,7 @@ export class Remotes {
         // What the user sees now. A branch that an agent turns to meanwhile is another one, with another place on the remote.
         const status = this.git.folder.status!, target = this.place;
         // Git lets a new branch follow the one that it began at. Whether the work belongs there is for the user to say.
-        if (target.follows && target.branch !== status.branch) return this.send(status,{...target,branch:status.branch},`${status.branch} 브랜치는 이름이 다른 ${status.upstream}을(를) 따라갑니다. 보낼 원격 브랜치를 확인하세요.`);
+        if (target.follows && target.branch !== status.branch && !this.isStandIn(status) && !status.meant) return this.send(status,{...target,branch:status.branch},target.branch);
         // Both sides have commits of their own. Usually the user wants to have both, and only after an amend or a rebase the own ones instead.
         if (!target.follows || !status.ahead || !status.behind) return this.send(status,target);
         const way = select([{value:"pull",label:"Pull로 받아 합친 뒤 다시 Push (권장)"},{value:"replace",label:`원격의 커밋 ${status.behind}개를 지우고 내 커밋으로 바꾸기`}]);
@@ -110,12 +110,18 @@ export class Remotes {
             failed:error => { this.git.failed(error); return undefined; },submit:async () => undefined})
             .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull(undefined,status,target) : this.send(status,target); });
     }
-    /** `note`: what the user has to know about the place. */
-    private send(status: Status, {remote,branch}: Remotes["target"], note = "") {
+    /** CCC gave the branch its name itself. The user only knows the one that it stands for. */
+    private isStandIn({branch,upstream}: Status) {
+        const {repositories,checkout} = this.git.folder, own = repositories.find(r => r.checkout === checkout)?.standIn;
+        return own?.branch === branch && own.upstream === upstream;
+    }
+    /** `followed`: the branch follows this one of another name on the remote, and the user has not said yet which of both is meant. */
+    private send(status: Status, {remote,branch}: Remotes["target"], followed?: string) {
         const {refs} = this.git.folder;
         const where = select(refs!.remoteNames.map(value => ({value,label:value})),{value:remote}), target = input({value:branch,code:true,max:250});
+        const either = followed ? select([{value:branch,label:`${remote}/${branch} (같은 이름)`},{value:followed,label:`${remote}/${followed} (지금 따라가는 브랜치)`}]) : undefined;
         const {upstream} = status, ahead = () => upstream === where.value + "/" + target.value.trim() && status.ahead;
-        let follow = !upstream || !!note;
+        let follow = !upstream || !!followed;
         return this.git.ask({
             // A branch that is new there gets its name from the user.
             quick:!!upstream && (upstream === remote + "/" + branch || status.pushRemote === remote && refs!.remotes.some(known => known.name === remote + "/" + branch)),
@@ -127,7 +133,12 @@ export class Remotes {
             fields:refresh => {
                 target.addEventListener("input",refresh);
                 where.addEventListener("change",refresh);
-                return [...(note ? [h("p",{},note)] : []),field("원격",where).root,field("원격 브랜치",target).root,checkbox("이 원격 브랜치를 계속 사용",{checked:follow,onchange(checked) {
+                either?.addEventListener("change",() => {
+                    where.value = remote!;
+                    target.value = either.value;
+                    refresh();
+                });
+                return [...(either ? [h("p",{},`${branch} 브랜치는 이름이 다른 ${upstream}을(를) 따라갑니다. 어디로 보낼지 고르세요.`),field("보낼 곳",either).root] : []),field("원격",where).root,field("원격 브랜치",target).root,checkbox("이 원격 브랜치를 계속 사용",{checked:follow,onchange(checked) {
                     follow = checked;
                     refresh();
                 }})];

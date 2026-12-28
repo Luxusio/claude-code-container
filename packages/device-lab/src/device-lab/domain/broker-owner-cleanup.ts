@@ -59,6 +59,8 @@ export interface CleanupCommandTarget {
     deviceId: string;
     /** Goes on without a video that is still on the device. */
     force?: boolean;
+    /** Nobody asked for this stop: a session ended. Then force ends what runs, but gives up no video. */
+    unasked?: boolean;
 }
 export function cleanupRecord(value: unknown): value is PhysicalRecord { return Boolean(value && typeof value === "object" && !Array.isArray(value)); }
 export function isPhysicalState(stateKey: string) { return stateKey === "android-device" || stateKey === "ios-device"; }

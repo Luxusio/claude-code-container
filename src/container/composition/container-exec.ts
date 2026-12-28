@@ -6,10 +6,11 @@ import { accountEnvironment } from "../../credentials/domain/session-account.js"
 import { spawnSync } from "child_process";
 import { terminalEnvironment } from "../../tooling/domain/terminal-environment.js";
 import { basename, resolve } from "path";
+import { replacementQuestion } from "../domain/container-replacement.js";
 import type { ContainerExecPorts, ContainerExecReport, ContainerExecReplacementReason } from "../ports/container-exec.js";
 import { finishScript, runContainerCommand, sessionMarker } from "../../container-command.js";
 import { deviceBrokerSharing } from "../../device-broker-sharing.js";
-import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE } from "../../utils.js";
+import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt } from "../../utils.js";
 import { ensureExecClipboard, validateClipboardSelection } from "../../clipboard-server.js";
 import { clipboardPortFile } from "../../home-layout.js";
 import { runtimeCli, runtimeSpawnSync, getRuntimeInvocation, currentNativeRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "../../container-runtime.js";
@@ -22,7 +23,7 @@ import {
 } from "../../docker.js";
 import {
     acquireHostSessionOwnership, withProjectFamilyLifecycleLockAsync, withContainerLifecycleLockAsync,
-    withContainerSetupLockAsync, getSessionsHoldingContainer,
+    withContainerSetupLockAsync, getActiveSessionsForContainer, getSessionsHoldingContainer,
     beginSessionStartupInHeldLifecycleLock, recordSessionOwnStartInHeldLifecycleLock,
     publishSessionReadyInHeldLifecycleLock,
     setSessionCleanupEnabled, confirmSessionOwnership, cleanupSession, getCurrentSessionOwnershipReceipt,
@@ -163,8 +164,14 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         worktreeMounts: getWorktreeGitMounts,
         containerName: getContainerName,
         containerStatus: getContainerStatus,
-        sessionClaims: getSessionsHoldingContainer,
+        sessionClaims: getActiveSessionsForContainer,
+        holdingClaims: getSessionsHoldingContainer,
         lockName: basename,
+        async askReplacement(replacement) {
+            if (!process.stdin.isTTY || !(process.stdout.isTTY || process.stderr.isTTY)) return undefined;
+            const answer = await prompt(replacementQuestion(replacement), true);
+            return answer === "y" || answer === "yes";
+        },
         async prepareDeviceBroker(path, profile) {
             const result = await ensureHostDeviceBroker({ ...deviceBrokerSharing(), cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],
                 bindHost: DEVICE_BROKER_DEFAULT_HOST, probeHost: DEVICE_BROKER_DEFAULT_HOST, startupTimeoutMs: 2500, keepStarting: true });
@@ -210,7 +217,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             const result = runtimeSpawnSync(["exec", "-w", workdir, target, "sh", "-c",
                 "mise trust -a >/dev/null 2>&1 || true; mise install -y"], { stdio: PROGRESS_STDIO });
             if (!result.error && !result.signal && result.status !== 0)
-                console.error("Some project tools could not be installed. The next ccc start tries again; or run mise install in a shell of this project.");
+                console.error("Some project tools could not be installed. The next ccc start with no other session in this project tries again; or run mise install in a shell of this project.");
             return !result.error && !result.signal && result.status === 0;
         },
         startClipboardBridge(target, connection, readiness = { required: true }) {

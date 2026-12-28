@@ -131,6 +131,13 @@ it("does not send the user to another project if the folder belongs to this one"
     expect(shown).toMatchObject({kind:"input",text:"이미 이 프로젝트에 연결된 폴더입니다. 다른 폴더를 고르세요."});
 });
 
+it("names what stops Git from writing into a repository, and what to do about it", () => {
+    const path = "/r/.git/config.worktree";
+    const said = (details: object) => explain(failure("not-permitted",{action:"repositoryPrepare",original:"Git would change files elsewhere."},details));
+    expect(said({path,to:"/home/u/.bashrc"})).toMatchObject({next:{panel:"git"},text:expect.stringMatching(/변경 화면.*허용[\s\S]*\n링크: \/r\/\.git\/config\.worktree → \/home\/u\/\.bashrc$/)});
+    expect(said({path})?.text).toMatch(/지우거나[\s\S]*\n항목: \/r\/\.git\/config\.worktree$/);
+});
+
 it("explains a code that a finished operation left like the same failure of a request", () => {
     expect(explainCode("interrupted")).toMatchObject({kind:"unsure",text:expect.stringContaining("현재 상태를 확인하세요")});
     expect(explainCode("engine-missing")).toMatchObject({kind:"outside",title:"Docker를 사용할 수 없습니다"});
@@ -142,7 +149,7 @@ const withoutText = `
     cancelled code confirm conflicts container contribution-refused delivery-missing disabled diverged duplicate ended exists fetch-first
     gone held here hidden id-changed inbox-full incompatible input integrity invalid-name lost-commits main manifest-invalid merge-commit
     missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository not-allowed not-configured
-    not-connected not-linked not-permitted nothing nothing-staged options others-staged output outside overlap overwrites package-invalid
+    not-connected not-linked nothing nothing-staged options others-staged output outside overlap overwrites package-invalid
     package-too-large package-unsafe permission-review place-unknown plugin-missing project-needed raced replay repository-invalid
     review-needed running same sessions setting-invalid several-addresses staged step-missing stopped target-folder too-large unauthorized
     uncertain unknown-session unknown-state untrusted up-to-date upload-incomplete whole-file

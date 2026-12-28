@@ -34,9 +34,3 @@ export function deriveRuntimeFlavor(runtime: RuntimeName, remote: boolean, rootl
 export function dockerCapabilityEndpointIsLocal(endpoint: string | null): boolean {
     return endpoint !== null && /^(?:unix|npipe):\/\//i.test(endpoint);
 }
-
-export function isWindowsDesktopEndpoint(platform: string, endpoint: string | null): boolean {
-    return platform === "win32"
-        && endpoint?.replace(/\\/g, "/").toLowerCase()
-            === "npipe:////./pipe/dockerdesktoplinuxengine";
-}

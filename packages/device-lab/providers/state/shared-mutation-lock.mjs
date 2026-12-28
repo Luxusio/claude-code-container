@@ -8,25 +8,13 @@ import { hostname, uptime } from "os";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "path";
 import { setTimeout as delay } from "node:timers/promises";
 import { compareProcess, inspectProcessIdentity, probeProcessLiveness, recordedRuntimeProcessEnded, readProcessIdentity, readProcessIdentityAsync } from "./process-identity.mjs";
+import { sameDirectory, statOfPath } from "../adapters/state/file-identity.mjs";
 import { DeviceLabStateFileError, readDeviceLabBinaryFile, withDeviceLabReadableFile } from "./state-file.mjs";
 
 const SHARED_MUTATION_LOCK_FILE_LIMIT_BYTES = 16 * 1024;
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 
-/** @typedef {{path:string,stats:import('fs').Stats}} DirectoryIdentity */
-/** @param {import('fs').Stats} left @param {import('fs').Stats} right @returns {boolean} */
-function sameDirectory(left, right) {
-    if (!left.isDirectory() || !right.isDirectory() || left.isSymbolicLink() || right.isSymbolicLink()) return false;
-    const leftHasFileId = left.dev !== 0 && left.ino !== 0;
-    const rightHasFileId = right.dev !== 0 && right.ino !== 0;
-    if (leftHasFileId || rightHasFileId) {
-        return leftHasFileId && rightHasFileId && left.dev === right.dev && left.ino === right.ino;
-    }
-    const leftHasBirthtime = Number.isFinite(left.birthtimeMs) && left.birthtimeMs > 0;
-    const rightHasBirthtime = Number.isFinite(right.birthtimeMs) && right.birthtimeMs > 0;
-    return leftHasBirthtime && rightHasBirthtime && left.birthtimeMs === right.birthtimeMs;
-}
-
+/** @typedef {{path:string,stats:import('fs').BigIntStats}} DirectoryIdentity */
 /** @param {string} file @returns {string[]} */
 function managedDirectoryComponents(file) {
     const absolute = isAbsolute(file) ? resolve(file) : resolve(process.cwd(), file);
@@ -60,7 +48,7 @@ function assertStateDirectoriesUnchanged(identities) {
     for (const identity of identities) {
         let current;
         try {
-            current = lstatSync(identity.path);
+            current = statOfPath(identity.path);
         } catch (error) {
             throw invalidStateDirectory(`${identity.path}: ${nativeErrorCode(error) || "missing"}`);
         }
@@ -76,7 +64,7 @@ function secureStateParentDirectory(file) {
         assertStateDirectoriesUnchanged(identities);
         let stats;
         try {
-            stats = lstatSync(path);
+            stats = statOfPath(path);
         } catch (error) {
             if (nativeErrorCode(error) !== "ENOENT") throw error;
             try {
@@ -84,7 +72,7 @@ function secureStateParentDirectory(file) {
             } catch (mkdirError) {
                 if (nativeErrorCode(mkdirError) !== "EEXIST") throw mkdirError;
             }
-            stats = lstatSync(path);
+            stats = statOfPath(path);
         }
         // On Windows, directory junctions created through Node are reported as
         // symbolic links by lstat. File-id/birthtime checks above then detect

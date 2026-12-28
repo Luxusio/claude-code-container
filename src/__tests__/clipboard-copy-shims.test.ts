@@ -144,7 +144,7 @@ describe.skipIf(process.platform === "win32")("actual clipboard copy shell clien
         expect(result.code, result.stderr).toBe(0);
         expectWrite(sample);
     });
-    it.each<[string, string[]]>([["xclip", ["-r", "-sel", "c"]], ["wl-copy", ["-n"]]])("%s leaves out one last line break with %j", async (name, args) => {
+    it.each<[string, string[]]>([["xclip", ["-r", "-sel", "c"]], ["wl-copy", ["-n"]], ["wl-copy", ["-nf"]]])("%s leaves out one last line break with %j", async (name, args) => {
         expect((await run(name, args)).code).toBe(0);
         expectWrite(sample.subarray(0, -1));
     });
@@ -158,19 +158,25 @@ describe.skipIf(process.platform === "win32")("actual clipboard copy shell clien
         const result = await run("xclip", ["-sel", "clip", join(fixtureRoot, "missing")]);
         expect(result.code).toBe(1); expect(result.stderr).toContain("missing"); expect(captured).toEqual([]);
     });
-    it("xsel without a mode prints when nothing comes in, and copies otherwise", async () => {
+    it("xsel without a mode prints when nothing can come in, and copies otherwise", async () => {
         responseStatus = 200; responseBody = Buffer.from("kept\n");
-        expect((await run("xsel", ["-b"], Buffer.alloc(0))).stdout).toEqual(responseBody);
+        // As in the shell of an AI tool.
+        writeFileSync(join(fixtureRoot, "from-null"), `exec sh '${join(fixtureRoot, "xsel")}' "$@" </dev/null\n`);
+        expect((await run("from-null", ["-b"])).stdout).toEqual(responseBody);
         expect(captured.map(request => request.method)).toEqual(["GET"]);
         captured.length = 0;
         expect((await run("xsel", ["-b"])).code).toBe(0);
+        expectWrite(sample);
+    });
+    it("xclip copies what it gets on its input when that is named as the file", async () => {
+        expect((await run("xclip", ["-sel", "clip", "/dev/stdin"])).code).toBe(0);
         expectWrite(sample);
     });
     it("xsel clears the clipboard", async () => {
         expect((await run("xsel", ["-bc"])).code).toBe(0);
         expectWrite(Buffer.alloc(0));
     });
-    it.each<[string, string[]]>([["xclip", ["-sel", "clip", "-o"]], ["xsel", ["-ob"]], ["wl-paste", ["-n", "-ttext/plain"]]])("%s reads with the common options %j", async (name, args) => {
+    it.each<[string, string[]]>([["xclip", ["-sel", "clip", "-o"]], ["xsel", ["-ob"]], ["wl-paste", ["-n", "-ttext/plain"]], ["wl-paste", ["-nt", "text/plain"]]])("%s reads with the common options %j", async (name, args) => {
         responseStatus = 200; responseBody = Buffer.from("text\n");
         expect((await run(name, args)).stdout).toEqual(responseBody);
     });
@@ -224,7 +230,7 @@ describe.skipIf(process.platform === "win32")("actual clipboard copy shell clien
         expectWrite(sample);
     });
 
-    it.each([["wl-copy", []], ["xclip", ["-selection", "clipboard"]], ["xsel", ["-b", "-i"]]])(
+    it.each([["wl-copy", []], ["xclip", ["-selection", "clipboard"]], ["xsel", ["-b"]]])(
         "%s supports empty stdin as clear", async (name, args) => {
             const result = await run(name as string, args as string[], Buffer.alloc(0));
             expect(result.code, result.stderr).toBe(0);
