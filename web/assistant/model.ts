@@ -25,7 +25,7 @@ const doing: Record<Doing,string> = {looking:"세션을 찾는 중",starting:"�
 /** What goes on now, in one line. Empty: nothing to say. */
 export function statusText({status,working,entries}: Pick<Conversation,"status" | "working" | "entries">) {
     if (status.state === "starting") return "Claude를 시작하는 중";
-    if (status.state === "setup") return "Claude가 자기 화면에서 확인을 기다립니다";
+    if (status.state === "setup") return "Claude가 아직 답하지 않습니다. 터미널에서 묻는 것이 있으면 답해 주세요.";
     if (status.state === "thinking") return status.doing ? doing[status.doing] : "생각하는 중";
     if (entries.some(e => e.kind === "question" && e.answer === undefined)) return "결정을 기다립니다";
     return working ? `세션 ${working}개가 일하는 중` : "";

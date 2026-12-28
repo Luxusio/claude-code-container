@@ -1,9 +1,9 @@
-// E2: work starts from an issue of Jira and of GitHub. Both services are stand-ins on this computer.
+// E5: work starts from an issue of Jira and of GitHub. Both services are stand-ins on this computer.
 import { strict as assert } from "node:assert";
 import { github, jira } from "../real-tests/integration-standins.mjs";
 import { task, until } from "./kit.mjs";
 
-await task("E2","이슈에서 개발 시작",async t => {
+await task("E5","홈의 이슈 목록 두 개",async t => {
     t.env.CCC_AUTOMATION = "1";
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}});
     t.settleClaude(project);

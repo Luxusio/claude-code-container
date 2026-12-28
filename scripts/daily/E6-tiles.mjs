@@ -1,10 +1,10 @@
-// E3: 홈 is made to one's own liking, and a session that waits for an answer is found and answered from there.
+// E6: 홈 is made to one's own liking, and a session that waits for an answer is found and answered from there.
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { task, until } from "./kit.mjs";
 
-await task("E3","홈과 알림",async t => {
+await task("E6","홈의 위젯",async t => {
     t.env.CCC_AUTOMATION = "1";
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}});
     t.settleClaude(project);

@@ -64,6 +64,15 @@ it("needs the user's agreement, then hands their words over once and keeps the a
     expect(talk(start())).toMatchObject([{kind:"user",text:"안녕",reach:"read"},{kind:"answer",text:"안녕하세요"}]);
 });
 
+it("sends the user to the terminal of a new CLI that says nothing, before they have waited for long", async () => {
+    const a = await begin();
+    expect(await a.status()).toMatchObject({state:"starting"});
+    now += 8000;
+    expect(await a.status()).toMatchObject({state:"setup"});
+    await turn(a,"안녕하세요");
+    expect(await a.status()).toMatchObject({state:"idle"});
+});
+
 it("tells the main agent and the user when work is done, stuck or ended, once for each", async () => {
     const a = await begin(); await turn(a,"맡겼습니다");
     a.noted({...place,linked:true},"started","테스트 고치기","work:1"); a.noted(place,"started","테스트 고치기","work:1");

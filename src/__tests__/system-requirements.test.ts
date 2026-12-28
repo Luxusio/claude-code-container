@@ -18,7 +18,7 @@ import type { Catalog, Definition } from "../../web/automation/model.js";
 import { notes } from "../../web/sessions/create.js";
 import { builtinSteps } from "../automation/adapters/steps.js";
 import { allowHostSocket, hostSocketAllowed } from "../docker-access.js";
-import { noted } from "../failure/adapters/incidents.js";
+import { noted, reporter } from "../failure/adapters/incidents.js";
 import { environment } from "../plugin/adapters/process.js";
 import { drives } from "../project/adapters/drives.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -117,6 +117,20 @@ it("logs a failure of background work without its message, which can hold foreig
     expect(lines[0]).toMatch(/^1970-01-01T00:00:00.000Z Background work: SyntaxError\n {4}.*__tests__\/system-requirements\.test\.ts:/);
     expect(lines[1]).toContain("ServerError state-unreadable");
     expect(lines.join()).not.toContain("private-text");
+});
+
+it("logs nothing about background work that is refused because the server ends", () => {
+    const lines: string[] = [], ports = {now:() => new Date(0),number:() => "",log:(line: string) => { lines.push(line); }};
+    let ends = false;
+    const report = reporter(() => ends,ports);
+    report(new ServerError("closing","x"));
+    expect(lines).toHaveLength(1);
+    ends = true;
+    report(new ServerError("closing","x"));
+    expect(lines).toHaveLength(1);
+    report(new TypeError("x"));
+    report(undefined);
+    expect(lines).toHaveLength(3);
 });
 
 it("logs that waiting messages were lost, without their text", () => {
