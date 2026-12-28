@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { request, type Server } from "http";
-import { mkdtempSync, rmSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { EventEmitter } from "events";
@@ -226,6 +226,29 @@ describe("authenticated clipboard text copy (actual HTTP handler)", () => {
         expect((await get("/clipboard/image/png")).status).toBe(204);
         expect((await http(port, "newer text").response).status).toBe(204);
         expect((await get("/clipboard/text")).body.toString()).toBe("newer text");
+    });
+
+    it("keeps a path that a container wrote a text, and still reads the image of a path that the user copied", async () => {
+        const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]), path = join(fixtureHome, "picture.png");
+        writeFileSync(path, image);
+        const port = await start(), get = (path: string) => http(port, "", { method: "GET", path }).response;
+        for (const text of [path, ` "${path}"\t`]) {
+            expect((await http(port, text).response).status).toBe(204);
+            expect((await get("/clipboard/image/png")).status).toBe(204);
+            expect((await get("/clipboard/text")).body.toString()).toBe(text);
+        }
+        const second = join(fixtureHome, "second.png");
+        writeFileSync(second, image);
+        nativeText = Buffer.from(second);
+        expect((await http(port, "other").response).status).toBe(204);
+        nativeText = Buffer.from(second);
+        expect((await get("/clipboard/image/png")).body).toEqual(image);
+    });
+
+    it("gives only the text if PowerShell found an image by a path that must not be read", () => {
+        const output = JSON.stringify({ marker: 5, targets: ["image/png", "application/x-ccc-image-file"], text: null, imagePng: "iVBORw0KGgo=", imageFrom: "C:\\a.png" });
+        expect(mod.parseWindowsClipboardSnapshot(output, () => false)).toMatchObject({ marker: "5", targets: ["text/plain"], text: Buffer.from("C:\\a.png"), imagePng: null });
+        expect(mod.parseWindowsClipboardSnapshot(output)?.imagePng).toBeInstanceOf(Buffer);
     });
 
     it.each(["text", "image"])("does not restore an in-flight old %s snapshot after a write", async kind => {

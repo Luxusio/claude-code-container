@@ -874,6 +874,18 @@ export function parseClipboardImagePathText(input: string): string[] {
     return [];
 }
 
+/** Texts from containers that look like the path of an image. Whoever wrote them there must not get such a file of this computer. */
+const pathsFromContainers = new Set<string>();
+const pathIn = (text: string) => text.trim().replace(/^['"]+|['"]+$/g, "").trim();
+function rememberTextOfContainer(text: string): void {
+    const path = pathIn(text);
+    if (!isImageFilePath(path)) return;
+    pathsFromContainers.delete(path);
+    pathsFromContainers.add(path);
+    if (pathsFromContainers.size > 1000) pathsFromContainers.delete(pathsFromContainers.values().next().value!);
+}
+const isFromContainer = (text: string) => pathsFromContainers.has(pathIn(text));
+
 export function buildImageFileClipboardFallbackFromPaths(
     paths: string[],
     options: {
@@ -889,11 +901,17 @@ export function buildImageFileClipboardFallbackFromPaths(
 
 
 
-export function parseWindowsClipboardSnapshot(output: string): Omit<ClipboardSnapshot, "timestamp"> | null {
+/** `mayRead`: whether a file that a text in the clipboard names may be taken for that text. */
+export function parseWindowsClipboardSnapshot(output: string, mayRead: (text: string) => boolean = () => true): Omit<ClipboardSnapshot, "timestamp"> | null {
     if (!output) return null;
     try {
         const json = JSON.parse(output);
         if (!validNativeSnapshotShape(json)) return null;
+        if (typeof json.imageFrom === "string" && !mayRead(json.imageFrom)) {
+            json.targets = ["text/plain"];
+            json.text = json.imageFrom;
+            json.imagePng = null;
+        }
         const rawTargets = json.targets;
         const targets = Array.isArray(rawTargets) ? rawTargets
             : typeof rawTargets === "string" ? [rawTargets]
@@ -914,7 +932,7 @@ export function parseWindowsClipboardSnapshot(output: string): Omit<ClipboardSna
     }
 }
 
-function validNativeSnapshotShape(value: unknown): value is { targets: string | string[]; text?: string | null; imagePng?: string | null; marker?: unknown; changeCount?: unknown } {
+function validNativeSnapshotShape(value: unknown): value is { targets: string | string[]; text?: string | null; imagePng?: string | null; marker?: unknown; changeCount?: unknown; imageFrom?: unknown } {
     if (!value || typeof value !== "object") return false;
     const json = value as Record<string, unknown>;
     return (typeof json.targets === "string" || (Array.isArray(json.targets) && json.targets.every(t => typeof t === "string")))
@@ -1035,6 +1053,7 @@ export function buildWindowsClipboardReadCommand(): string {
         "  try { $img.Dispose() } catch { }",
         "}",
         "$text = [System.Windows.Forms.Clipboard]::GetText()",
+        "$fromText = !$r.imagePng",
         "if ($text -and !$r.imagePng -and !$r.text) {",
         "  $file = $text.Trim().Trim([char]34).Trim([char]39)",
         "  $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()",
@@ -1060,6 +1079,7 @@ export function buildWindowsClipboardReadCommand(): string {
         "  } catch { }",
         "  try { $img.Dispose() } catch { }",
         "}",
+        "if ($text -and $r.imagePng -and $fromText) { $r.imageFrom = $text }",
         "if ($text -and !$r.imagePng -and !$r.text) { $r.targets += 'text/plain'; $r.text = $text }",
         "$r | ConvertTo-Json -Compress",
         "} catch { '{\"error\":\"clipboard-read-failed\"}' } finally { $ErrorActionPreference = $previousErrorActionPreference }",
@@ -1083,7 +1103,7 @@ async function readAllClipboardWindows(): Promise<Omit<ClipboardSnapshot, "times
     const command = buildWindowsClipboardReadCommand();
 
     const output = await runPSCommand(command);
-    const snapshot = parseWindowsClipboardSnapshot(output);
+    const snapshot = parseWindowsClipboardSnapshot(output, text => !isFromContainer(text));
     if (!snapshot) throw new ClipboardReadError();
     return snapshot;
 }
@@ -1212,7 +1232,7 @@ async function captureNativeClipboard(plat: ClipboardPlatform): Promise<Clipboar
         return {
             kind: "captured", snapshot,
             fileReferences: needsFallback ? readClipboardFileReferences(plat, snapshot.targets) : [],
-            textImagePaths: needsFallback && snapshot.text ? parseClipboardImagePathText(snapshot.text.toString("utf8")) : [],
+            textImagePaths: needsFallback && snapshot.text && !isFromContainer(snapshot.text.toString("utf8")) ? parseClipboardImagePathText(snapshot.text.toString("utf8")) : [],
         };
     } catch (error) {
         if (error instanceof ClipboardReadError) return { kind: "unavailable" };
@@ -1440,6 +1460,7 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                 }
                 try {
                     const text = await readClipboardUpload(req);
+                    rememberTextOfContainer(text);
                     await writeClipboardText(text, plat);
                     res.writeHead(204);
                     res.end();
