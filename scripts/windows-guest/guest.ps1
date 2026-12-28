@@ -18,7 +18,9 @@ public static class Guest {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     static Guest() { SetProcessDPIAware(); }
     // Older programs do not say themselves what their parts are. What knows that instead is loaded at the first use, and only if that comes from a program and not from a script.
-    public static void Know() { ClientSettings.RegisterClientSideProviders(new ClientSideProviderDescription[0]); }
+    // Therefore on a thread of its own, where nothing of the script lies below.
+    static void Load() { ClientSettings.RegisterClientSideProviders(new ClientSideProviderDescription[0]); GC.KeepAlive(typeof(Guest)); }
+    public static void Know() { var one = new System.Threading.Thread(Load); one.Start(); one.Join(); }
     static void Send(params Input[] all) { if (SendInput((uint)all.Length, all, Marshal.SizeOf(typeof(Input))) != all.Length) throw new Exception("Windows does not take input now."); }
     static Input Move(uint flags, int data) { var one = new Input(); one.Kind = 0; one.Any.Mouse.Flags = flags; one.Any.Mouse.Data = data; return one; }
     static Input Press(ushort code, ushort scan, uint flags) { var one = new Input(); one.Kind = 1; one.Any.Key.Code = code; one.Any.Key.Scan = scan; one.Any.Key.Flags = flags; return one; }
@@ -61,7 +63,8 @@ function Read-Window($element,[int]$depth,$lines) {
     try { $own = $element.GetUpdatedCache($wanted) } catch { return }
     $at = $own.Cached; $box = $at.BoundingRectangle
     if (-not $box.IsEmpty -and -not $at.IsOffscreen) {
-        $value = if ($at.IsPassword) { $null } else { $own.GetCachedPropertyValue([Windows.Automation.ValuePattern]::ValueProperty,$true) }
+        # A password has none, and Windows refuses to tell it.
+        $value = if ($at.IsPassword) { $null } else { try { $own.GetCachedPropertyValue([Windows.Automation.ValuePattern]::ValueProperty,$true) } catch { $null } }
         if ($value -isnot [string]) { $value = $null }
         $line = [ordered]@{depth=$depth;kind=($at.ControlType.ProgrammaticName -replace '^ControlType\.','');name=[string]$at.Name;id=[string]$at.AutomationId;value=$value
             left=[int]$box.Left;top=[int]$box.Top;right=[int]$box.Right;bottom=[int]$box.Bottom;isFocused=[bool]$at.HasKeyboardFocus;isOff=(-not $at.IsEnabled);isPassword=[bool]$at.IsPassword}
