@@ -57,3 +57,23 @@ it.each([["there is something to read first",{warnings:["w"]},false],["it asks f
         await vi.advanceTimersByTimeAsync(400);
         expect(sheet.ran).toEqual([]);
     });
+
+it("waits for a closed session to end, and keeps what the user ticked meanwhile", async () => {
+    const wait = {blocked:{code:"closing",message:"방금 닫은 세션"},confirm:{field:"ignored",message:"m"}} as unknown as Partial<Preview>, sheet = opened(wait,true);
+    sheet.write("copy");
+    await vi.advanceTimersByTimeAsync(400);
+    const form = inPage(document.body).querySelectorAll("form")[0], tick = form.querySelectorAll("input").at(-1)! as unknown as HTMLInputElement;
+    tick.checked = true;
+    tick.onchange!({target:tick} as unknown as Event);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(form.querySelectorAll("input").at(-1)).toBe(tick);
+    sheet.enter();
+    expect(sheet.ran).toEqual([]);
+    delete wait.blocked;
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(form.querySelectorAll("input").at(-1)).toBe(tick);
+    expect(form.textContent).not.toContain("방금 닫은 세션");
+    sheet.enter();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sheet.ran).toMatchObject([{name:"copy",ignored:true}]);
+});

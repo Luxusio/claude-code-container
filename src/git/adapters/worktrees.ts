@@ -214,8 +214,9 @@ const containerText = ({containers}: Seen) => containers.length ? ["이 사본�
 function wording({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {
     switch (code) {
         case "in-use":
-            if (sessions.length && sessions.every(s => s.closing)) return blocked("closing","방금 닫은 세션이 끝나기를 기다리는 중입니다. 30초 안에 끝나면 여기서 바로 제거할 수 있습니다.");
-            if (sessions.length) return blocked("sessions",`실행 중인 세션 ${sessions.length}개를 먼저 끝내세요.`);
+            const running = sessions.filter(s => !s.closing).length;
+            if (running) return blocked("sessions",`실행 중인 세션 ${running}개를 먼저 끝내세요.`);
+            if (sessions.length) return blocked("closing","방금 닫은 세션이 끝나기를 기다리는 중입니다. 30초쯤 걸리고, 끝나면 여기서 바로 제거할 수 있습니다.");
             return blocked(code,"이 폴더나 그 안의 폴더를 쓰는 세션 또는 컨테이너가 있습니다. 먼저 끝내세요.");
         case "operation": return blocked("unfinished","끝나지 않은 " + facts.operation + " 작업이 있습니다.");
         case "files-open": return blocked(code,"다른 프로그램이 이 사본의 파일을 열고 있습니다. 그 프로그램에서 닫은 뒤 다시 시도하세요: " + names(facts.open ?? []));
