@@ -307,14 +307,17 @@ export function clearPlaces(folder: string) {
         // An earlier server can have had the number of this one.
         if (!pid || mine.has(name)) continue;
         const processes = new Map([[pid,""]]);
+        let isOlder = false;
         try {
+            // Then its server had the number that this one has now.
+            isOlder = pid === process.pid && lstatSync(join(folder,name)).mtimeMs < performance.timeOrigin;
             for (const note of readdirSync(join(folder,name))) {
                 const found = /^process-(\d+)$/.exec(note);
                 if (found) processes.set(Number(found[1]),text(join(folder,name,note)));
             }
         } catch { continue; /* It belongs to somebody else, or is just gone. */ }
         // Git goes on without the server that started it. Until both have ended, there can be something to bring back.
-        if (![...processes].every(([number,started]) => hasEnded(number,started))) {
+        if (![...processes].every(([number,started]) => (isOlder && number === pid) || hasEnded(number,started))) {
             isDone = false;
             continue;
         }

@@ -1,7 +1,7 @@
 import type { Row } from "../../src/git/domain/model";
 import { button, h, icon, iconButton, setButton, setTip } from "../ui";
 import type { Git } from "./git";
-import { isPartial } from "./facts";
+import { isPartial, isWork } from "./facts";
 import { codeSign, codeWord, pathLine, tree, type Line } from "./files";
 import { VirtualList } from "./list";
 import { pathText, split } from "./words";
@@ -86,7 +86,7 @@ export class Changes {
             const rows = all.filter(r => partOf(r) === part).sort(byPath), chosen = rows.filter(r => this.picked.has(r.id));
             if (part === "conflict" && !rows.length) return [];
             const label = (chosen.length ? `선택 ${chosen.length}개 ` : "모두 ") + (part === "staged" ? "해제" : "스테이징");
-            const act = part === "conflict" || !rows.length ? {} : {act:{label,rows:chosen.length ? chosen : rows}}, open = !this.closed.has(part);
+            const act = part === "conflict" || !rows.length ? {} : {act:{label,rows:chosen.length ? chosen : rows.some(isWork) ? rows.filter(isWork) : rows}}, open = !this.closed.has(part);
             const lines: Line<Row>[] = !open ? [] : this.folders ? tree(rows,path => this.closed.has(part + ":" + path)) : rows.map(row => ({row,depth:0}));
             return [{part,title,count:rows.length,open,...act},...lines.map(line => ({part,...line}))];
         });
@@ -128,6 +128,7 @@ export class Changes {
                 this.menu(row,line);
             }},
         codeSign(row.code),pathLine(this.folders ? split(row.path).name : row.path),row.submodule && h("span",{class:"sub"},"서브모듈"),
+        row.behind && h("span",{class:"sub",tip:"이 폴더는 저장소에 기록된 것보다 이전 상태입니다. 터미널에서 git submodule update를 실행하면 맞춰집니다."},"업데이트 전"),
         !this.git.full && this.twice(row) && h("span",{class:"sub"},row.layer === "staged" ? "먼저 바뀐 부분" : "그 뒤에 바뀐 부분"),
         row.layer !== "conflict" && this.mover(partOf(row),[row]));
         if (this.folders) line.style.paddingLeft = this.indent(depth);
