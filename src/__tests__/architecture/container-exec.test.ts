@@ -50,7 +50,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         async familyLock<T>(_id: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         acquireOwnership: async () => ({lockFile: "/owned/session.lock", existingId: options.running ? "final-id" : null}),
         inspectSessionContainer: () => ({known: true, containerId: options.running ? "final-id" : null}),
-        verifyStoppedSessionContainerForReplacement: vi.fn(() => false),
+        verifySessionContainerForReplacement: vi.fn(() => false),
         ensureClipboard: async () => null, validateClipboard: async selection => selection,
         clipboardPortFile: () => "/owned/clipboard.port", clipboardConnection: () => ({}),
         assertReadable: vi.fn(), worktreeMounts: () => [], containerName: () => "ccc-repo",
@@ -59,7 +59,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         async lifecycleLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async setupLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T> { return operation(stateGuard); },
-        prepareContainer: () => ({start: (...args) => ports.startContainer(...args), initialize: vi.fn()}),
+        prepareContainer: () => ({start: (...args) => ports.startContainer(...args), initialize: vi.fn(), tryNewOne: vi.fn()}),
         startContainer: (_path, _ensure, {onReady, onStarted, onBeforeMutation}) => {
             const id = options.replace && first ? "setup-id" : "final-id"; first = false;
             if (!options.running) { onBeforeMutation?.(); onStarted(id); } onReady(id, {startedByInvocation: !options.running}); return "ccc-repo";
@@ -288,7 +288,7 @@ describe("acquired session lifetime", () => {
         {name: "container preparation", wrapped: true, restores: 0, install: (f, failure) => { f.ports.prepareContainer = () => { throw failure; }; }},
         {name: "state admission", wrapped: true, restores: 0, install: (f, failure) => { f.ports.stateLock = async () => { throw failure; }; }},
         {name: "lifecycle admission", wrapped: true, restores: 0, install: (f, failure) => { f.ports.lifecycleLock = async () => { throw failure; }; }},
-        {name: "startup initialization", wrapped: true, restores: 0, install: (f, failure) => { f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw failure; }}); }},
+        {name: "startup initialization", wrapped: true, restores: 0, install: (f, failure) => { f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw failure; }}); }},
         {name: "asynchronous MCP setup", wrapped: true, restores: 1, install: (f, failure) => { vi.mocked(f.ports.buildMcpConfig).mockRejectedValue(failure); }},
         {name: "project tool setup", wrapped: true, restores: 1, install: (f, failure) => { vi.mocked(f.ports.installProjectTools).mockImplementation(() => { throw failure; }); }},
         {name: "Codex configuration", wrapped: true, restores: 1, install: (f, failure) => { vi.mocked(f.ports.prepareCodexConfig).mockImplementation(() => { throw failure; }); }},
@@ -345,7 +345,7 @@ describe("acquired session lifetime", () => {
             else {
                 let acknowledgements = 0;
                 if (checkpoint === "failure-ack") {
-                    f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw primary; }});
+                    f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw primary; }});
                     vi.mocked(f.ports.report).mockImplementation(report => { if (report.kind === "ownership-unconfirmed") throw new Error("report failed"); });
                 }
                 vi.mocked(f.ports.confirmOwnership).mockImplementation(async () => {
@@ -399,9 +399,9 @@ describe("acquired session lifetime", () => {
         f.ports.containerStatus = () => ({exists: true, running: false, containerId: oldId, imageId: "old-image"});
         f.ports.stateLock = async operation => { stateHeld = true; try { return await operation(f.stateGuard); } finally { stateHeld = false; } };
         f.ports.lifecycleLock = async (_prefix, operation) => { lifecycleHeld = true; try { return await operation(); } finally { lifecycleHeld = false; } };
-        f.ports.verifyStoppedSessionContainerForReplacement = vi.fn((path, profile, expectedId, guard) => {
+        f.ports.verifySessionContainerForReplacement = vi.fn((path, expectedId, guard, startedHere) => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true);
-            expect([path, profile, expectedId, guard]).toEqual(["/project/repo", undefined, oldId, f.stateGuard]);
+            expect([path, expectedId, guard, startedHere]).toEqual(["/project/repo", oldId, f.stateGuard, false]);
             if (outcome === "peer") f.ports.holdingClaims = () => ["session.lock", "other.lock"];
             if (outcome === "changed-id") f.ports.containerStatus = () => ({exists: true, running: false, containerId: nextId, imageId: "other-image"});
             return outcome !== "unverified";
@@ -412,7 +412,7 @@ describe("acquired session lifetime", () => {
             throw new Error("controlled preflight ends here");
         };
         return expect(f.exec("/repo", ["codex"])).rejects.toMatchObject({cause: {message: "controlled preflight ends here"}}).then(() => {
-            expect(f.ports.verifyStoppedSessionContainerForReplacement).toHaveBeenCalledOnce();
+            expect(f.ports.verifySessionContainerForReplacement).toHaveBeenCalledOnce();
             expect(replacement).toHaveBeenCalledTimes(outcome === "verified" ? 1 : 0);
             expect(f.ports.beginSessionStartupInHeldLifecycleLock).not.toHaveBeenCalled();
             expect(f.ports.recordSessionOwnStartInHeldLifecycleLock).not.toHaveBeenCalled();
@@ -509,7 +509,7 @@ describe("acquired session lifetime", () => {
 
     it("reused startup failure never grants permission to stop the joined container", async () => {
         const f = fixture({running: true}), failure = new Error("join initialization failed");
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw failure; }});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw failure; }});
         await expect(f.exec("/repo", ["codex"])).rejects.toMatchObject({cause: failure});
         expect(f.ports.publishSessionReadyInHeldLifecycleLock).toHaveBeenLastCalledWith("final-id", {startedByInvocation: false});
         expect(f.ports.recordSessionOwnStartInHeldLifecycleLock).not.toHaveBeenCalled();
@@ -652,7 +652,7 @@ describe("acquired session lifetime", () => {
 
     it.each([false, true])("retains setupFailure's exact wrapper for undefined setup failure (cleanup failure=%s)", async cleanupFails => {
         const f = fixture(), wrapper = new Error("wrapped undefined", {cause: undefined}), cleanup = new Error("cleanup failed");
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw undefined; }});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw undefined; }});
         f.ports.setupFailure = vi.fn(() => wrapper);
         if (cleanupFails) vi.mocked(f.ports.cleanupSession).mockImplementation(() => { throw cleanup; });
         const result = await settled(f.exec("/repo", ["codex"]));
@@ -870,7 +870,7 @@ describe("container exec semantic workflow", () => {
         };
         vi.mocked(f.ports.confirmOwnership).mockImplementation(async () => { expect(held).toBe(false); publications.push("ack"); });
         const initialize = vi.fn(() => { expect(held).toBe(false); expect(publications.slice(0, 5)).toEqual(["intent", "own-start", "ready", "released", "ack"]); });
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize});
         await expect(f.exec("/repo", ["codex"])).resolves.toBe(0);
         expect(initialize).toHaveBeenCalledOnce();
         expect(f.ports.recordSessionOwnStartInHeldLifecycleLock).toHaveBeenCalledOnce();
@@ -880,7 +880,7 @@ describe("container exec semantic workflow", () => {
     it.each(["intent", "own-start", "ready"] as const)("a failed durable %s publication cannot continue into initialization or command execution", async checkpoint => {
         const f = fixture(), failure = new Error("durable publication rejected: " + checkpoint);
         const initialize = vi.fn();
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize});
         if (checkpoint === "intent") f.ports.beginSessionStartupInHeldLifecycleLock = vi.fn(() => { throw failure; });
         else if (checkpoint === "own-start") f.ports.recordSessionOwnStartInHeldLifecycleLock = vi.fn(() => { throw failure; });
         else f.ports.publishSessionReadyInHeldLifecycleLock = vi.fn(() => { throw failure; });
@@ -895,7 +895,7 @@ describe("container exec semantic workflow", () => {
 
     it("a reused ready target publishes no own-start compensation before a failing helper", async () => {
         const f = fixture({running: true}), failure = new Error("joined initialization failed");
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => { throw failure; }});
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => { throw failure; }});
         await expect(f.exec("/repo", ["codex"])).rejects.toMatchObject({cause: failure});
         expect(f.ports.beginSessionStartupInHeldLifecycleLock).not.toHaveBeenCalled();
         expect(f.ports.publishSessionReadyInHeldLifecycleLock).toHaveBeenCalledExactlyOnceWith("final-id", {startedByInvocation: false});
@@ -917,7 +917,7 @@ describe("container exec semantic workflow", () => {
         });
         const prepare = vi.fn(() => {
             expect(setupHeld).toBe(true); expect(stateHeld).toBe(false); expect(lifecycleHeld).toBe(false);
-            return {start: f.ports.startContainer, initialize};
+            return {start: f.ports.startContainer, initialize, tryNewOne: vi.fn()};
         });
         f.ports.prepareContainer = prepare;
         await f.exec("/repo", ["codex"]);
@@ -940,7 +940,7 @@ describe("container exec semantic workflow", () => {
             try { return await operation(f.stateGuard); }
             finally { held = false; }
         };
-        f.ports.prepareContainer = () => ({start, initialize: id => {
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start, initialize: id => {
             expect(held).toBe(false);
             expect(id).toBe("final-id");
         }});
@@ -967,7 +967,7 @@ describe("container exec semantic workflow", () => {
     });
     it("helper failure retains acknowledged exact startup identity for cleanup", async () => {
         const f = fixture(), failure = new Error("SSH initialization failed");
-        f.ports.prepareContainer = () => ({start: f.ports.startContainer, initialize: () => {
+        f.ports.prepareContainer = () => ({tryNewOne: vi.fn(), start: f.ports.startContainer, initialize: () => {
             expect(f.ports.publishSessionReadyInHeldLifecycleLock).toHaveBeenLastCalledWith("final-id", {startedByInvocation: true});
             expect(f.ports.confirmOwnership).toHaveBeenCalled(); throw failure;
         }});

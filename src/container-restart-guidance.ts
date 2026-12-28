@@ -11,6 +11,8 @@ export class ContainerRestartRequiredError extends Error {
         readonly workspacePath: string,
         readonly runtime: RuntimeName,
         readonly profile?: string,
+        /** `restart`: it is used again once it was stopped, and no files are lost. */
+        readonly remedy: "anew" | "restart" = "anew",
     ) {
         super(`Running container contract failed safety validation (${reason}); preserving the existing running container without joining it.`);
         this.name = "ContainerRestartRequiredError";

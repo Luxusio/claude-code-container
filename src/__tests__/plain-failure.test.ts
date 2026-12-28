@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { DEEPEST_FOLDER, levelsBelowDrive, tooDeep } from "../container/domain/folder-depth.js";
+import { wayOn } from "../session/domain/unusable-container.js";
+import { CccError } from "../failure/domain/index.js";
 import { keepFailure, plainReason } from "../failure/adapters/plain-failure.js";
 
 it("names the step and the first cause once", () => {
@@ -14,6 +16,13 @@ it("names the step and the first cause once", () => {
     expect(plainReason(new Error("Setup failed", { cause: undefined }))).toBe("Setup failed");
     const round = new Error("round"); round.cause = round;
     expect(plainReason(round)).toBe("round");
+});
+
+it("cuts what a program said, and nothing of what CCC tells the user to do", () => {
+    expect(plainReason(new Error("x".repeat(500)))).toHaveLength(400);
+    const advice = wayOn("project-bind-unverified", "docker", "ccc-app-a1b2c3d4e5f6")!;
+    expect(plainReason(new Error("Container setup failed", { cause: new CccError("container", advice) }))).toContain(advice);
+    expect(plainReason(new CccError("container", "one\ntwo\nthree\nfour"))).toBe("one two three four");
 });
 
 it("keeps everything about failures in one file, and says when it cannot", () => {

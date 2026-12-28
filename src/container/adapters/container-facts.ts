@@ -57,7 +57,8 @@ function foreignDevices(host: Record<string, unknown> | null | undefined, kvm: N
     return [
         ...paths.filter(path => path !== kvm?.device),
         ...requests.length ? ["requested by name, such as a graphics card"] : [],
-        ...groups.map(String).filter(group => group !== String(kvm?.group)).map(group => `of the group ${group}`),
+        // The one that CCC gave with /dev/kvm. An update of this computer can give the device another number.
+        ...(groups.length === 1 && kvm && paths.includes(kvm.device) ? [] : groups).map(String).filter(group => group !== String(kvm?.group)).map(group => `of the group ${group}`),
     ];
 }
 

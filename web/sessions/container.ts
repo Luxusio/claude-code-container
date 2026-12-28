@@ -135,7 +135,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
                 const text = (working[operation.action] ?? working.prepare) + " " + phase + ". " + (tell.after ?? "이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.");
                 show({state:"working",label:"준비 중",text},...instead());
                 timer = setTimeout(follow,1000);
-            } else if (operation?.code === "replace-needed") outdated(unusable(problems["replace-needed"]));
+            } else if (operation?.code === "replace-needed") outdated(unusable([problems["replace-needed"],whyFailed(operation)].filter(Boolean).join(" ")));
             else if (operation?.action === "prepare" && operation.state !== "done") {
                 const why = whyFailed(operation);
                 refuse({...unusable([problems[operation.code ?? ""] ?? problems["prepare-failed"],why].filter(Boolean).join(" ")),label:"준비 필요",
