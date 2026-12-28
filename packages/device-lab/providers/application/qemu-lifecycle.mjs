@@ -102,9 +102,7 @@ function start(args = {}) {
         return { ok: true, ownerId: ctx.owner, dryRun: true, lab: publicLab(planLab), ...planned.preview, providerStatus: status, materialized };
     }
     if (!status.available) return { ok: /** @type {false} */ (false), error: "lab-provider-unsupported", providerStatus: status };
-    // A machine that ended by itself, or before its container started again, is started like a stopped one.
-    const gone = loaded.lab.runtimeState === "running" && ports.inspectRuntime(loaded.lab.runtime).status === "exited";
-    if (loaded.lab.runtimeState === "running" && !gone) return { ownerId: ctx.owner, reused: true, ...prepareStartedLab(loaded.lab, true) };
+    if (loaded.lab.runtimeState === "running") return { ownerId: ctx.owner, reused: true, ...prepareStartedLab(loaded.lab, true) };
     const shouldMaterialize = Boolean(loaded.lab.image?.sourceImage);
     const materialized = !shouldMaterialize
         ? { ok: true, materialized: false, skipped: true, reason: "source-image-not-configured", lab: loaded.lab }
@@ -116,19 +114,23 @@ function start(args = {}) {
     const stored = materialized.materialized === true ? ports.readLab(ctx, loaded.lab.id) : loaded;
     if (!stored.ok) return stored;
     const startLabState = stored.lab;
-    const started = launch(startLabState, ctx, status, false, materialized.materialized === true);
-    if (!started.ok) return { ok: /** @type {false} */ (false), error: "lab-start-failed", result: started.presentation };
     const timestamp = ports.clock();
-    const lab = {
+    const runtimeId = ports.runtimeId();
+    /** @param {import('../ports/qemu-lifecycle.mjs').QemuNativeRuntimeReceipt|undefined} runtime */
+    const running = (runtime) => ({
         ...startLabState,
         runtimeState: "running",
         updatedAt: timestamp,
-        runtime: {
-            runtimeId: ports.runtimeId(),
-            ...started.runtime,
-            startedAt: timestamp,
-        },
-    };
+        runtime: { runtimeId, ...runtime, startedAt: timestamp },
+    });
+    let recorded = false;
+    // Recorded before the wait for a refusal: when this process is ended in that time, the machine is still known.
+    const started = launch(startLabState, ctx, status, false, materialized.materialized === true, (runtime) => { ports.writeLab(ctx, running(runtime)); recorded = true; });
+    if (!started.ok) {
+        if (recorded) ports.writeLab(ctx, startLabState);
+        return { ok: /** @type {false} */ (false), error: "lab-start-failed", result: started.presentation };
+    }
+    const lab = running(started.runtime);
     ports.writeLab(ctx, lab);
     return { ownerId: ctx.owner, ...prepareStartedLab(lab), materialized: publicMaterializedResult(materialized), started: started.presentation };
 }
@@ -304,8 +306,8 @@ function validateGuestSsh(ctx, args = {}) {
     };
 }
 
-/** @param {QemuLab} lab @param {import('../ports/qemu-lifecycle.mjs').QemuScope} ctx @param {{available:boolean,qemu:string|null}} status @param {boolean} dryRun @param {boolean} preferDiskImage */
-function launch(lab, ctx, status, dryRun, preferDiskImage) {
+/** @param {QemuLab} lab @param {import('../ports/qemu-lifecycle.mjs').QemuScope} ctx @param {{available:boolean,qemu:string|null}} status @param {boolean} dryRun @param {boolean} preferDiskImage @param {(runtime: import('../ports/qemu-lifecycle.mjs').QemuNativeRuntimeReceipt) => void} [spawned] */
+function launch(lab, ctx, status, dryRun, preferDiskImage, spawned) {
     const materializedDisk = lab.image?.disk?.path || null;
     const disk = preferDiskImage && materializedDisk
         ? materializedDisk
@@ -323,7 +325,7 @@ function launch(lab, ctx, status, dryRun, preferDiskImage) {
         diskImage: disk || null,
         ssh: lab.guest?.ssh ?? null,
         dryRun,
-    }, ctx, status);
+    }, ctx, status, spawned);
 }
 
     return { create, start, stop, reboot, delete: deleteLab, provisionGuestAgent: guestAgentProvision, validateGuestSsh };

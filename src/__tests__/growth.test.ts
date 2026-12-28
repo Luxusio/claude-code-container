@@ -10,7 +10,7 @@ import { remembered } from "../private-json.js";
 import { createProjects } from "../project/application/projects.js";
 import type { Registry } from "../project/domain/registry.js";
 import { sessionNames } from "../server/adapters/names.js";
-import { saveCoordinator } from "../server/adapters/state.js";
+import { linksVersion, saveCoordinator } from "../server/adapters/state.js";
 import { attachmentFolder, keepFile, markSent, removeUnsent } from "../talk/adapters/attachments.js";
 import { createHandover } from "../talk/presentation/attach.js";
 import { withFiles } from "../talk/domain/files.js";
@@ -52,7 +52,7 @@ it("keeps what an earlier version can read before it writes agent links and wait
     const read = (file: string) => JSON.parse(fs.readFileSync(file,"utf8")) as unknown;
     const first = save("state/coordinator-" + project + ".json",links);
     saveCoordinator(project,{...links,port:43211}); saveCoordinator(project,{...links,port:43212});
-    expect([read(first + ".v1"),read(first)]).toEqual([links,{version:2,...links,port:43212}]);
+    expect([read(first + ".v1"),read(first)]).toEqual([links,{version:linksVersion,...links,port:43212}]);
     const old = {version:1,sessions:{a:{said:[{id:"1",text:"안녕",at:1,reach:"waiting"}],done:[]}}}, second = save("said/" + project + ".json",old), said = saidFile(project,failing);
     said.keep(said.read()); said.keep({});
     expect([read(second + ".v1"),read(second)]).toEqual([old,{version:2,sessions:{}}]);

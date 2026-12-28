@@ -310,7 +310,9 @@ describe("macOS VM backend with fake Tart provider", () => {
         }));
 
         const logBefore = readFileSync(logPath, { encoding: "utf-8", flag: "a+" });
-        const started = await handleMacosTool("device_start", { deviceId });
+        process.env.FAKE_TART_LIST = JSON.stringify([{ Name: `ccc-${ownerId()}-${deviceId}`, State: "stopped", Running: false }]);
+        let started: Awaited<ReturnType<typeof handleMacosTool>>;
+        try { started = await handleMacosTool("device_start", { deviceId }); } finally { delete process.env.FAKE_TART_LIST; }
         expect(started?.isError, (started?.content as Array<{ text?: string }>)[0]?.text).not.toBe(true);
         const persisted = JSON.parse(readFileSync(macosStatePath(), "utf-8")) as {
             devices: Array<{ id: string; lifecycle?: unknown; status: string; lastLifecycleRecovery?: { runtimeId: string } }>;
@@ -321,7 +323,7 @@ describe("macOS VM backend with fake Tart provider", () => {
         }));
         expect(persisted.devices.find((device) => device.id === deviceId)?.lifecycle).toBeUndefined();
         const newLog = readFileSync(logPath, "utf-8").slice(logBefore.length);
-        expect(newLog).toContain(`tart stop ccc-`);
+        expect(newLog).not.toContain("tart stop ccc-");
         expect(newLog).toMatch(/tart run (?:--with-softnet )?ccc-/);
 
         expect((await handleMacosTool("device_stop", { deviceId }))?.isError).not.toBe(true);

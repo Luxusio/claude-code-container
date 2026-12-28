@@ -27,5 +27,7 @@ export interface BrokerMacosVmLifecyclePorts<Effect> {
     readonly observeIp: (effect: Effect, instance: string, resolver: "default" | "arp", options: {timeoutMs: number; outputLimit: number}) => BrokerMacosIpObservation | Promise<BrokerMacosIpObservation>;
     /** What the provider says about the machine now. */
     readonly observeMachine?: (effect: Effect, instance: string, options: {timeoutMs: number; outputLimit: number}) => MachineState | Promise<MachineState>;
+    /** A start whose machine ended while it booted, with what the provider said about it. */
+    readonly endedStart?: (effect: Effect, started: BrokerMacosProviderResult) => BrokerMacosProviderResult;
     readonly provisionGuestHelper: (ownerId: string, expected: unknown, device: Record<string, unknown>, options: {remainingMs: () => number; waitForReady: boolean}) => BrokerMacosHelperPreparation | Promise<BrokerMacosHelperPreparation>;
 }
