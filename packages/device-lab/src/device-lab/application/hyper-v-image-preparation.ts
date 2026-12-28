@@ -38,6 +38,8 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
     ): Promise<{ observation: HyperVBaseImageObservation; prepared: boolean }> {
         const imagePath = ports.joinPath(ownerProfileRoot, "base.vhdx");
         const manifestPath = ports.joinPath(ownerProfileRoot, "manifest.json");
+        // First what an interrupted import published without its manifest.
+        try { ports.settleAcquisition(ownerProfileRoot); } catch { /* still in use; it is compared with the new source below */ }
         const manifestWasPresent = ports.manifestPresent(manifestPath);
         for (const abandoned of ports.abandonedImports(ownerProfileRoot)) {
             // It may still be mounted. What cannot be removed now stays for the next import.
@@ -46,6 +48,7 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
         }
         const stagedSource = await ports.stageFile(ports.resolvePath(ports.cwd), sourceImage, ownerProfileRoot, "hyper-v-base-image-source", deadlineAt);
         let removeStagedSource = true;
+        let recorded = false;
         let publishedIdentity: { dev: number; ino: number } | null = null;
         let manifestTemporaryPath: string | null = null;
         let publishedManifestIdentity: { dev: number; ino: number } | null = null;
@@ -115,6 +118,8 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
             } else {
                 // The staged copy is already private; it becomes the base image and is checked again under its final name.
                 const stagedStat = await ports.fileIdentity(stagedSource);
+                ports.beginAcquisition(ownerProfileRoot);
+                recorded = true;
                 await ports.linkFile(stagedSource, imagePath);
                 publishedIdentity = { dev: stagedStat.dev, ino: stagedStat.ino };
                 await ports.unlinkFile(stagedSource);
@@ -172,6 +177,7 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
         } finally {
             if (manifestTemporaryPath) { try { await ports.unlinkFile(manifestTemporaryPath); } catch { /* best effort */ } }
             if (removeStagedSource) { try { await ports.unlinkFile(stagedSource); } catch { /* best effort */ } }
+            if (recorded) { try { ports.settleAcquisition(ownerProfileRoot); } catch { /* the next import settles it */ } }
         }
     }
 

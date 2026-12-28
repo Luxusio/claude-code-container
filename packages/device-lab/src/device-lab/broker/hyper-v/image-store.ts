@@ -100,8 +100,9 @@ export function hyperVOwnerImageProfileRoot(privateRoot: string, ownerId: string
     return join(privateRoot, "owners", ownerId, "images", "hyper-v", profile);
 }
 
-// Written before the first file of an acquisition and removed after its manifest is committed (or
-// after its files are gone). While it is there, base.vhdx without a manifest is that acquisition's.
+// Written before the first file of an acquisition, or before an import publishes base.vhdx, and removed after
+// the manifest is committed (or after the files are gone). While it is there, base.vhdx without a manifest is
+// a leftover of that work.
 const ACQUISITION_RECORD = ".acquisition.json";
 // Names that only an acquisition uses. The .retained names were given to files of failed acquisitions.
 const ACQUISITION_LEFTOVER = /^(?:base\.partial\.vhdx|\.acquire-work|\.(?:partial|work)-uncertain-[a-f0-9]{24}\.retained)$/;

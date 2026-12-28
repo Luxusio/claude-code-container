@@ -189,6 +189,16 @@ describe("imported Hyper-V image transaction", () => {
         ]);
     });
 
+    it("replaces a base that an import killed before its manifest left, and leaves no record", async () => {
+        const test = fixture();
+        mkdirSync(test.profileRoot, { recursive: true });
+        writeFileSync(join(test.profileRoot, ".acquisition.json"), JSON.stringify({ version: 1 }));
+        writeFileSync(test.imagePath, "another-image");
+        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: true, prepared: true, imagePath: test.imagePath }));
+        expect(readFileSync(test.imagePath, "utf8")).toBe("source-vhdx-bytes");
+        expect(readdirSync(test.profileRoot).filter((name) => name !== "prepare.lock").sort()).toEqual(["base.vhdx", "manifest.json"]);
+    });
+
     it("maps an MBR image to generation one", async () => {
         const test = fixture("mbr");
         const result = await test.prepare();
