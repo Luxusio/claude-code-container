@@ -120,6 +120,26 @@ it("survives an error with an unusable code, and hears the next event", async ()
     expect(await s.find("test.one")).toMatchObject({state:"running",problem:{code:"plugin-error"}});
 });
 
+it("only a plugin with a permission of a later CCC does not start", async () => {
+    const first = server(), state = join(home,".ccc/server/plugins/state.json");
+    for (const name of ["test.one","test.two"]) await first.connect(writePlugin(join(home,name),code(""),{name}));
+    await first.feature.stop!();
+    // As a later CCC with the same API leaves it.
+    const manifest = JSON.parse(readFileSync(join(home,"test.two/plugin.json"),"utf8"));
+    Object.values(manifest.extensions as Record<string,{permissions: string[]}>)[0].permissions = ["moon.read"];
+    const revision = await copies.save("test.two",[{path:"main.mjs",bytes:readFileSync(join(home,"test.two/main.mjs"))},{path:"plugin.json",bytes:Buffer.from(JSON.stringify(manifest))}]);
+    const saved = JSON.parse(readFileSync(state,"utf8")), two = saved.content.plugins.find((p: {id: string}) => p.id === "test.two");
+    Object.assign(two,{follow:false,active:revision});
+    Object.assign(two.versions[0],{revision,manifest:{...two.versions[0].manifest,permissions:["moon.read"]}});
+    writeFileSync(state,JSON.stringify(saved));
+    const s = server({restart:[]});
+    await s.feature.start!();
+    await until(async () => (await s.find("test.two")).problem,"the reason");
+    expect(await s.find("test.two")).toMatchObject({problem:{code:"incompatible",message:expect.stringContaining("moon.read")}});
+    expect((await who(s)).version).toBe("a");
+    expect(await s.ask("test.two","who")).not.toHaveProperty("value");
+});
+
 it("a full failure to store a problem is reported and does not end the server", async () => {
     const s = server(), state = join(home,".ccc/server/plugins/state.json");
     const folder = writePlugin(join(home,"one"),code(`context.register("sessionListeners",{id:"l",events:["session.ended"],async handle() { await new Promise(ok => setTimeout(ok,300)); throw new Error("late"); }});`),
@@ -175,7 +195,7 @@ it("a late registration and the last crash do not end the server while the state
     const saved = readFileSync(state,"utf8"), ids = () => s.service.list("steps").map(q => q.id), extra = "test.one/extra";
     await query(s,"later");
     // Written by a newer CCC, for example.
-    writeFileSync(state,saved.replace(/"version":\s*1/,'"version":2'));
+    writeFileSync(state,saved.replace(/"version":\s*\d+/,'"version":99'));
     await until(() => ids().includes(extra),"late registration");
     // It is offered, but a step needs its settings, and those are in the state.
     expect(await s.ask("test.one","extra")).toMatchObject({code:"state-newer"});

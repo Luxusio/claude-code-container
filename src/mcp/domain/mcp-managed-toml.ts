@@ -235,19 +235,23 @@ function codexAssignmentUsesRetiredX11Server(code: string): boolean {
     }
 }
 
+/** The block is the end of what CCC writes, so without it the text was cut off. */
+export const isWholeCodexConfig = (text: string) => text.includes(CODEX_MANAGED_END);
+
 /** The names in the line of the block that lists them. Undefined in a block of an earlier CCC. */
 function managedNames(block: readonly TomlStatement[]): string[] | undefined {
     const line = block.find(({raw}) => raw.startsWith(CODEX_MANAGED_NAMES));
     try { return line && (JSON.parse(line.raw.slice(CODEX_MANAGED_NAMES.length)) as string[]); } catch { return undefined; }
 }
-/** What others wrote between the marks: every table but those of the servers that CCC wrote there. */
-function foreignTables(block: readonly TomlStatement[]): TomlStatement[] {
-    const names = managedNames(block);
+/** What others wrote between the marks: every table but those of the servers that CCC wrote there. An earlier CCC did not say which ones,
+ *  so there only those count that it writes again now. */
+function foreignTables(block: readonly TomlStatement[], again: readonly string[]): TomlStatement[] {
+    const names = managedNames(block) ?? again;
     let foreign = true;
     return block.filter(({raw, code}) => {
         if (isTomlTableHeader(code)) {
             const table = codexMcpTable(code);
-            foreign = !table || names !== undefined && !names.includes(table.name);
+            foreign = !table || !names.includes(table.name);
         }
         return foreign && ![CODEX_MANAGED_NOTE, ""].includes(raw.trim()) && !raw.startsWith(CODEX_MANAGED_NAMES);
     });
@@ -270,14 +274,24 @@ function definedServers(configToml: string): Set<string> {
     return names;
 }
 
-function stripCodexManagedMcpTables(configToml: string): string {
+/** `mcp_servers = { … }` on one line. TOML lets nobody add a server to it anywhere else. */
+export function hasClosedServers(configToml: string): boolean {
+    for (const {code} of tomlStatements(configToml)) {
+        if (isTomlTableHeader(code)) return false;
+        const key = /^\s*([A-Za-z0-9_-]+|"[^"\\]*"|'[^']*')\s*=\s*\{/.exec(code)?.[1];
+        if (key?.replace(/["']/g, "") === "mcp_servers") return true;
+    }
+    return false;
+}
+
+function stripCodexManagedMcpTables(configToml: string, again: readonly string[]): string {
     const statements = tomlStatements(configToml);
     const unmanaged: TomlStatement[] = [];
     for (let i = 0; i < statements.length; i += 1) {
         if (statements[i].raw.trim() === CODEX_MANAGED_BEGIN) {
             const end = statements.findIndex((statement, index) => index > i && statement.raw.trim() === CODEX_MANAGED_END);
             if (end !== -1) {
-                const foreign = foreignTables(statements.slice(i + 1, end));
+                const foreign = foreignTables(statements.slice(i + 1, end), again);
                 if (foreign.length) unmanaged.push({raw: "\n", code: "\n"}, ...foreign);
                 i = end;
                 continue;
@@ -309,9 +323,9 @@ function stripCodexManagedMcpTables(configToml: string): string {
 }
 
 export function renderCodexManagedMcpConfig(mcpServers: Record<string, McpServerConfig>, existing: string): string {
-    const preserved = stripCodexManagedMcpTables(existing);
+    const preserved = stripCodexManagedMcpTables(existing, Object.keys(mcpServers));
     // A second table of the same name would make the whole file unreadable. The user's own one counts.
-    const defined = definedServers(preserved), servers = Object.entries(mcpServers).filter(([name]) => !defined.has(name));
+    const defined = definedServers(preserved), servers = hasClosedServers(preserved) ? [] : Object.entries(mcpServers).filter(([name]) => !defined.has(name));
     const managedBlock = [
         CODEX_MANAGED_BEGIN,
         CODEX_MANAGED_NOTE,

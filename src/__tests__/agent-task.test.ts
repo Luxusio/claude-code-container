@@ -265,6 +265,7 @@ it("puts only plain words behind a command of Claude, because skills can run the
         expect(message(risky)).toEqual({message:expect.stringMatching(/^\/ops:cause Read the input [\w ]+ first\.$/),kept:risky});
     expect(message("a\n`b`","codex")).toEqual({message:assigned("$ops:cause a\n`b`")});
     expect(called("claude",{command:"review"},"x").message).toBe("/review x");
+    expect([message(" "),called("codex",skill,"")]).toEqual([{message:"/ops:cause"},{message:assigned("$ops:cause")}]);
 });
 
 local("hands the input of a skill over with a tool, keeps it until the report, and asks for the result when the agent stops", async () => {

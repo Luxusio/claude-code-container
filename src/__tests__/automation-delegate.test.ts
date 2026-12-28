@@ -362,6 +362,10 @@ it("calls a skill by the name that the CLI knows, waits for its plugin, and refu
     context.events.publish({type:"plugin.changed",data:{plugin:"ops"}});
     await s.engine.idle();
     expect(jobs.map(j => [j.work.prompt,j.work.skill])).toEqual([["A-1",{plugin:"ops",command:"cause"}]]);
+    // An event can also leave nothing to say. The skill itself says what to do.
+    await start(s,manual([job({prompt:"",skill:{skill:"review"}})]));
+    expect(jobs.at(-1)!.work).toMatchObject({prompt:"",skill:{command:"review"}});
+    jobs.pop();
     // The user's own skill is in no list of CCC.
     await start(s,manual([job({skill:{skill:"review"}})]));
     expect(jobs[1].work.skill).toEqual({command:"review"});

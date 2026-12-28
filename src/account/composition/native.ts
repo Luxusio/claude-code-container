@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import { earlierLogins, returnEarlierLogin } from "../../credentials/adapters/earlier-login.js";
-import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, computerLogin, placeIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
+import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, codexLoginAt, computerLogin, placeIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
 import { createProfile, listProfiles, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { dropUsage, forgetProfile } from "../adapters/forget.js";
@@ -30,13 +30,18 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
         }
         return antigravityLogin(separateFolder(".gemini",profile) ?? join(homedir(),".gemini"),antigravityPlace(profile));
     }
+    /** What was told about this login. The one that Codex has now can be of another account than the one before at the same place. */
+    function reported(identity: string) {
+        const last = reportedUsageStore.read()[identity];
+        return last && (codexLoginAt(identity,listProfiles()) ?? 0) <= last.at ? last : undefined;
+    }
     return {
         connections:connectionStore,bindings:bindingStore,conversations:conversationStore,
         profiles:{list:listProfiles,valid:validateProfileName,create(name) { forgetProfile(name); createProfile(name); },
             homeServers:homeMcpServers,servers:mcpServersOf,dropHomeServers:dropHomeMcpServers},
         logins:{
             find(runtime,profile) {
-                const login = loginOf(runtime,profile), email = login && (login.email ?? shownEmail(reportedUsageStore.read()[login.identity]?.email).email);
+                const login = loginOf(runtime,profile), email = login && (login.email ?? shownEmail(reported(login.identity)?.email).email);
                 return login && {...login,...(email === undefined ? {} : {email})};
             },
             needsNone:(runtime,profile) => runtime === "claude" && claudeWithoutLogin(profile),
@@ -53,11 +58,11 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
             /** A window that was reset since says nothing any more. */
             known(runtime,identity) {
                 if (runtime === "antigravity") return tellsNothing;
-                const last = reportedUsageStore.read()[identity], windows = last?.windows.filter(w => w.reset === undefined || w.reset > Date.now()) ?? [];
-                return windows.length ? {state:"ready",windows,checkedAt:last.at} : {state:"waiting",windows:[]};
+                const last = reported(identity), windows = last?.windows.filter(w => w.reset === undefined || w.reset > Date.now()) ?? [];
+                return last && windows.length ? {state:"ready",windows,checkedAt:last.at} : {state:"waiting",windows:[]};
             },
             report(identity,windows,email) {
-                const at = Date.now(), last = reportedUsageStore.read()[identity];
+                const at = Date.now(), last = reported(identity);
                 if (last && at - last.at < fresh && last.email === email && JSON.stringify(last.windows) === JSON.stringify(windows)) return false;
                 reportedUsageStore.update(all => {
                     all[identity] = {windows,at,...(email === undefined ? {} : {email})};

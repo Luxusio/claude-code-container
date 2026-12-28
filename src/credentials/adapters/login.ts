@@ -51,6 +51,14 @@ export function claudeWithoutLogin(profile: string): boolean {
 }
 export const codexLogin = (profile: string): OwnLogin | undefined =>
     isFile(join(profileCodexDir(profile),"auth.json")) ? {stable:true,identity:placeIdentity("codex",profile)} : undefined;
+/** When the login at this place was last written, by a sign-in or a renewal. Undefined for a place without one. */
+export function codexLoginAt(identity: string, profiles: readonly string[]): number | undefined {
+    const profile = profiles.find(name => placeIdentity("codex",name) === identity);
+    const folder = profile !== undefined ? profileCodexDir(profile) : placeIdentity("codex","computer") === identity ? join(homedir(),".codex") : undefined;
+    const found = folder === undefined ? undefined : lstatSync(join(folder,"auth.json"),{throwIfNoEntry:false});
+    // Whole milliseconds, like the times that it is compared with.
+    return found && Math.floor(found.mtimeMs);
+}
 /** `folder`: what a container of this profile has as ~/.gemini. */
 export const antigravityLogin = (folder: string, place: string): OwnLogin | undefined =>
     isFile(join(folder,"antigravity-cli/antigravity-oauth-token")) ? {stable:true,identity:placeIdentity("agy",place)} : undefined;

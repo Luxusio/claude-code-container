@@ -25,7 +25,7 @@ beforeEach(() => {
     vi.resetAllMocks(); native.events.length = 0;
     native.home.mockImplementation(() => { native.events.push("home"); return "/fixture/home"; });
     native.exists.mockImplementation((path: string) => { native.events.push(`exists:${path}`); return true; });
-    native.spawn.mockImplementation(() => { native.events.push("spawn"); return { status: 0, get error() { throw Error("unread error"); }, get stdout() { throw Error("unread stdout"); }, get stderr() { throw Error("unread stderr"); } }; });
+    native.spawn.mockImplementation(() => { native.events.push("spawn"); return { status: 0, get error() { throw Error("unread error"); }, stdout: "", get stderr() { throw Error("unread stderr"); } }; });
 });
 afterEach(() => vi.restoreAllMocks());
 describe("actual native host credential refresh composition", () => {

@@ -42,14 +42,15 @@ export function wrongValue({inputs}: Pick<AppletDraft,"inputs">, values: Record<
     }
     return undefined;
 }
-/** What the agent reads. Text, so that every CLI and every skill understands it. */
-export function asked({inputs}: Pick<AppletDraft,"inputs">, values: Record<string,string>): string {
-    const given = inputs.flatMap(i => { const value = values[i.name]?.trim(); return value ? [{...i,value}] : []; });
-    return given.map(({name,value,bare}) => bare ? value : name + (value.includes("\n") ? ":\n" : ": ") + value).join("\n") || "입력 없이 실행했습니다.";
+/** What the user gave, as the agent reads it: text, so that every CLI and every skill understands it. A skill can do without any. */
+export function given({inputs}: Pick<AppletDraft,"inputs">, values: Record<string,string>): string {
+    const all = inputs.flatMap(i => { const value = values[i.name]?.trim(); return value ? [{...i,value}] : []; });
+    return all.map(({name,value,bare}) => bare ? value : name + (value.includes("\n") ? ":\n" : ": ") + value).join("\n");
 }
+export const asked = (applet: Pick<AppletDraft,"inputs">, values: Record<string,string>) => given(applet,values) || "입력 없이 실행했습니다.";
 /** What is wrong with the values as a whole, once they stand in the message to the agent. */
 export function unfit(applet: Pick<AppletDraft,"inputs" | "work">, values: Record<string,string>): string | undefined {
-    const message = promptOf(applet.work).replace(placeholder,() => asked(applet,values)), first = applet.inputs.find(i => values[i.name]?.trim());
+    const message = promptOf(applet.work).replace(placeholder,() => asked(applet,values)).replace(skillInput,() => given(applet,values)), first = applet.inputs.find(i => values[i.name]?.trim());
     if (message.startsWith("-")) return (first?.name ?? "입력") + ": -로 시작할 수 없습니다. 앞에 다른 말을 쓰세요.";
     if (message.length <= maximumPrompt) return undefined;
     const length = ({name}: AppletInput) => values[name]?.trim().length ?? 0, longest = applet.inputs.reduce((a,b) => length(b) > length(a) ? b : a);
@@ -60,7 +61,7 @@ export const summary = ({inputs}: Pick<AppletDraft,"inputs">, values: Record<str
     inputs.flatMap(i => values[i.name]?.trim() || []).join(", ").replace(/\s+/g," ").slice(0,60);
 
 const shown = "\n\n(Your result is shown in a small window in CCC. Put the outcome first, in short Markdown and in the language of the user.)\n\n";
-const placeholder = "{{app.ask}}", promptOf = (work: AppletWork) => ("skill" in work ? "" : work.task.trim() + shown) + placeholder;
+const placeholder = "{{app.ask}}", skillInput = "{{app.input}}", promptOf = (work: AppletWork) => "skill" in work ? skillInput : work.task.trim() + shown + placeholder;
 /** One block, started by hand. The condition keeps every other place from starting it without its inputs. */
 export function ruleOf({name,project,runtime,work}: AppletDraft, {environment,profile}: {environment: "local" | "docker"; profile: string}) {
     const place = {runtime,environment,...(environment === "docker" ? {profile} : {})};
