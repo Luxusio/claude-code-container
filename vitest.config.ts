@@ -39,7 +39,7 @@ export default defineConfig({
     // Distribution tests separately exercise compiled package exports.
     resolve: {
         alias: [
-            ...['plugin-sdk', 'environment-local', 'runtime-shell'].map(name => ({
+            ...['plugin-sdk', 'environment-local', 'runtime-shell', 'safe-files'].map(name => ({
                 find: '@ccc/' + name, replacement: fileURLToPath(new URL('./packages/' + name + '/src/index.ts', import.meta.url)),
             })),
             { find: /^(?:@ccc\/device-lab|#device-lab)\/providers\/(.+)$/, replacement: fileURLToPath(new URL('./packages/device-lab/providers/', import.meta.url)) + '$1' },
