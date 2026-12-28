@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
-import { bindMountArgs, runtimeCli, runtimeSpawnSync } from "../../container-runtime.js";
+import { bindMountArgs, isContainerHostRemote, runtimeCli, runtimeSpawnSync } from "../../container-runtime.js";
 import { runDir } from "../../home-layout.js";
 import { assertBindMountSourceIdentity, bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "./container-mount-observations.js";
 import { changesFor, mountedAt, type AttachedFolder, type Recorded } from "../domain/attached-folders.js";
@@ -20,6 +20,8 @@ const moved = 4;
  *  <device as in mountinfo> <root>", so it is found again wherever it stands.
  *  "=": take away what stands there for certain. "-": what may stand there. "?": only look whether something still uses this mount,
  *  which was taken away before. "~": a place that the container is meant to have. "rw", "ro": attach /ccc-src/0, 1, … in this order.
+ *  Instead of a mount they have "<1 if the engine runs on this system> <device> <inode> <path>" of the folder that CCC saw, and
+ *  the path once more in the other spelling of its accents. Another folder is not attached.
  *  Without steps it prints the mounts.
  *
  *  Says for each step by number: "tree" the mount that will be attached, "there", "undone", "gone", and "held" for a mount that a
@@ -40,11 +42,19 @@ sub mountid { open(my $i,"<","self/fdinfo/".fileno($_[0])) or die "fdinfo: $!\n"
 sub pause { select(undef,undef,undef,0.2) }
 my (@steps,@known,$n); $n=0; my $none="";
 open(my $self,"<","self/mountinfo") or die "mounts: $!\n"; my %source=map { $_->{at}=>$_->{src} } parse(<$self>);
+# On another system the numbers can differ, but not how the folder is called there without any link on the way.
+sub same { my ($from,$key)=@_; my ($here,$dev,$ino,$path)=split / /,$key,4; my @is=stat $from or return 0;
+  return 1 if $is[1] eq $ino && (!$here || $is[0] eq $dev); return 0 if $here;
+  my $root=(split / /,$source{$from},2)[1]; $root =~ s/\\([0-7]{3})/chr oct $1/ge; for ($root,$path) { utf8::decode($_); $_=lc }
+  # A whole drive.
+  return $path =~ m{^[a-z]:/?(\n|$)} if $root eq "/";
+  return grep { length >= length $root && substr($_,-length $root) eq $root } split /\n/,$path }
 for (my $i=0; @todo; $i++) { my ($how,$to,$key)=splice(@todo,0,3);
   if ($how eq "~") { push @known,$to; next }
   my $step={i=>$i,how=>$how,to=>$to,key=>$key}; push @steps,$step;
   next if $how !~ /^r/;
-  my $from="/ccc-src/".$n++; my $tree=ok("open_tree $to",syscall(428,-100,$from,0x88001));
+  my $from="/ccc-src/".$n++; same($from,$key) or die "$to: another folder is in its place now\n";
+  my $tree=ok("open_tree $to",syscall(428,-100,$from,0x88001));
   if ($how eq "ro") { my $a=pack("Q4",1,0,0,0); ok("read-only $to",syscall(442,$tree,$none,0x9000,$a,32)) }
   open(my $fh,"<&=",$tree) or die "tree: $!\n"; my @about=stat $from; my $id=mountid($fh);
   @$step{qw(tree fh dir id)}=($tree,$fh,-d $from ? 1 : 0,$id);
@@ -182,21 +192,27 @@ function mountsOf(id: string): Set<string> | undefined {
     return all.has("/") ? all : undefined;
 }
 
+/** macOS and Linux can spell the same name in two ways. */
+const spellings = (path: string) => path.includes("\n") ? "" : [...new Set([path,path.normalize("NFC"),path.normalize("NFD")])].join("\n");
+
 /** Makes these folders, and no others that CCC attached before, available in a running container. Throws if one is missing afterwards.
  *  `withdrawn`: a place that must be empty then, whatever was written down about it. Throws if a program still uses what was there. */
 export function attachFolders(id: string, folders: readonly AttachedFolder[], withdrawn?: string): void {
     const now = look(id);
     if (!now) throw new FolderAttachError("the container is not running");
-    change(id,now,folders,recorded(id,now.started),withdrawn);
+    change(id,now,folders,recorded(id,now.started),false,withdrawn);
 }
-function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: readonly AttachedFolder[], before: Saved, withdrawn?: string) {
-    const wanted = folders.map((folder): Recorded & {proof: ReturnType<typeof captureBindMountSourceIdentity>} => {
+function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: readonly AttachedFolder[], before: Saved, keep: boolean, withdrawn?: string) {
+    type Seen = Recorded & {proof: ReturnType<typeof captureBindMountSourceIdentity>};
+    const seen = ({host,target,readonly}: AttachedFolder): Seen => {
         // Docker Desktop makes an empty folder where none is, so it has to be there before.
         try {
-            const proof = captureBindMountSourceIdentity(folder.host);
-            return {...folder,identity:bindMountSourceIdentityDigest(proof),proof};
-        } catch { throw new FolderAttachError("it does not exist or cannot be read",folder.host); }
-    });
+            const proof = captureBindMountSourceIdentity(host);
+            return {host,target,...(readonly ? {readonly} : {}),identity:bindMountSourceIdentityDigest(proof),proof};
+        } catch { throw new FolderAttachError("it does not exist or cannot be read",host); }
+    };
+    const kept = (f: AttachedFolder) => keep ? before.folders.find(b => b.target === f.target && b.host === f.host && !b.readonly === !f.readonly) : undefined;
+    let wanted = folders.map((folder): Recorded | Seen => kept(folder) ?? seen(folder));
     let mounted = mountsOf(id);
     if (!mounted) {
         const {output,problem} = run(now.image,now.pid,[]);
@@ -207,8 +223,18 @@ function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: 
         ...(withdrawn !== undefined && !before.folders.some(b => b.target === withdrawn) ? [{target:withdrawn}] : []),
         // Only CCC attaches something directly below /project. What Docker put there itself is no such folder.
         ...(before.damaged ? [...mounted].filter(at => /^\/project\/[^/]+$/.test(at) && !now.own.includes(at)).map(target => ({target})) : [])];
-    const {gone,add} = changesFor(wanted,before.folders,mounted,unsure.map(u => u.target));
+    const {gone,add:adding} = changesFor(wanted,before.folders,mounted,unsure.map(u => u.target));
+    const add = adding.flatMap((f): Seen[] => {
+        try { return ["proof" in f ? f : seen(f)]; }
+        catch (error) {
+            // One that is gone from the computer must not keep another one from being taken back.
+            if (withdrawn === undefined) throw error;
+            wanted = wanted.filter(w => w !== f);
+            return [];
+        }
+    });
     if (!gone.length && !add.length && withdrawn === undefined) return;
+    const native = process.platform === "linux" && !isContainerHostRemote();
     const steps: Step[] = [
         ...gone.flatMap((target): Step[] => {
             const own = before.folders.find(b => b.target === target);
@@ -216,7 +242,8 @@ function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: 
             return mounts.length ? mounts.map(mount => ({how:"=",target,mount})) : [{how:own ? "=" : "-",target}];
         }),
         ...before.held.map((h): Step => ({how:"?",...h})),
-        ...add.map((f): Step => ({how:f.readonly ? "ro" : "rw",target:f.target,host:f.host})),
+        ...add.map((f): Step => ({how:f.readonly ? "ro" : "rw",target:f.target,host:f.host,
+            mount:[native ? 1 : 0,f.proof.dev,f.proof.ino,spellings(f.proof.realpath.replaceAll("\\","/"))].join(" ")})),
         ...[...now.own,...wanted.map(w => w.target)].map((target): Step => ({how:"~",target}))];
     // Whatever happens now, nothing of it may count as attached before it is.
     record(id,now.started,{folders:before.folders.filter(b => !gone.includes(b.target)),held:before.held,
@@ -251,7 +278,7 @@ export function changeAttached(id: string, next: (before: AttachedFolder[]) => A
     const before = recorded(id,now.started);
     // The others that stood there would be taken away with nobody to bring them back.
     if (before.damaged) throw new FolderAttachError("CCC cannot read what it attached to this container. Stop the container and start it again",undefined,withdrawn !== undefined);
-    change(id,now,next(before.folders.map(({identity:_identity,mount:_mount,...folder}) => folder)),before,withdrawn);
+    change(id,now,next(before.folders.map(({identity:_identity,mount:_mount,...folder}) => folder)),before,true,withdrawn);
 }
 
 /** Whether CCC attached anything to this container at any time. */
