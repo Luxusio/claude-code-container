@@ -9,9 +9,10 @@ import { isNamedTool, namedProfile } from "./credentials/domain/session-account.
 import { spawnSync } from "child_process";
 import { linkedCodexPorts, preparedContainerPorts } from "./environment/composition/prepared-container.js";
 import { linkedCodexVariable, preparedContainerVariable } from "./environment/domain/environment.js";
-import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
+import { createContainerExec } from "./container/application/container-exec.js";
 import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
-import { createNativeContainerExecPorts, ensureContainerExecSetupAvailable, ensureContainerExecTools, containerExecReplacementBlockReason } from "./container/composition/container-exec.js";
+import { createNativeContainerExecPorts } from "./container/composition/container-exec.js";
+import { MANAGED_CONTAINER_NAME_PATTERN } from "./container/domain/managed-names.js";
 import { ensureDirs } from "./container/composition/host-directories.js";
 import type { ContainerExecOptions } from "./container/ports/container-exec.js";
 import { createWorkspaceOpen } from "./workspace/application/open.js";
@@ -22,7 +23,7 @@ import * as workspaceRemovalPresentation from "./workspace/presentation/workspac
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
 import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
 import { mkdirSync, realpathSync, writeFileSync } from "fs";
-import { basename, dirname, join, relative, resolve } from "path";
+import { dirname, join, relative, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import {
     scanVersionFiles,
@@ -40,53 +41,9 @@ import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters
 import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
 import { formatContainerStartupError } from "./container-restart-guidance.js";
 import { allowHostSocket, hostSocketAllowed, hostSocketAlways } from "./docker-access.js";
-import { maybeAttachCodexClipboardImage } from "./codex-clipboard-image.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
-import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerConfirmedStopped, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer, getContainerStatus } from "./docker.js";
-import { ensureTools } from "./container-setup.js";
-import { createSessionLock, getActiveSessionsForContainer, getSessionLockClaimsForProjectFamily, recreateContainerWithoutInterruptingSessions, withContainerSetupLockAsync, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
-
-export const RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE = "Update available; deferred because the existing container is running. It will be applied after the container stops.";
-export const INITIALLY_RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE = "Update available; deferred because the container was running when this session started. Restart ccc after that session exits to upgrade.";
-export const CONTAINER_SETUP_RESTART_MESSAGE = "Container became unavailable during setup, restarting...";
-
-export function containerUpdateDeferredMessage(containerWasInitiallyRunning: boolean): string {
-    return containerWasInitiallyRunning
-        ? INITIALLY_RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE
-        : RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE;
-}
-
-export function ensureSetupContainerAvailable(
-    containerId: string,
-    restart: () => Promise<string> | string,
-    runningProbe: typeof isContainerRunning = isContainerRunning,
-    log: (message: string) => void = console.log,
-): Promise<string> {
-    return ensureContainerExecSetupAvailable(containerId, restart, { running: runningProbe, log });
-}
-
-type ContainerSetupLock = <T>(
-    containerPrefix: string,
-    operation: () => Promise<T> | T,
-) => Promise<T>;
-
-export async function withContainerSetupReadiness<T>(
-    containerPrefix: string,
-    operation: () => Promise<T> | T,
-    setupLock: ContainerSetupLock = withContainerSetupLockAsync,
-): Promise<T> {
-    return setupLock(containerPrefix, operation);
-}
-
-export function ensureToolsForSetupContainer(
-    containerId: string,
-    setupTool: ToolDefinition,
-    restart: () => Promise<string> | string,
-    runningProbe: typeof isContainerRunning = isContainerRunning,
-    installer: typeof ensureTools = ensureTools,
-): Promise<string> {
-    return ensureContainerExecTools(containerId, setupTool, restart, { running: runningProbe, install: installer, log: console.log });
-}
+import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
+import { getSessionLockClaimsForProjectFamily, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
 import {
     validateProfileName,
     listProfiles,
@@ -98,7 +55,7 @@ import {
     ensureProfile,
 } from "./profile.js";
 import { liveSessionsOfProfile } from "./profile-sessions.js";
-import { getToolByName, getAllTools, getDefaultTool, type ToolDefinition } from "./tool-registry.js";
+import { getToolByName, getAllTools, type ToolDefinition } from "./tool-registry.js";
 import { heldVariable, staysOpen } from "./terminal/domain/held.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
 import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
@@ -106,89 +63,8 @@ import { parseRuntimeOverride } from "./runtime/domain/container-runtime.js";
 import { devicesCliAsync } from "./device-lab-admin.js";
 import { labsCli } from "./lab-runner-admin.js";
 
-export function createWorktreeSessionLock(
-    projectId: string,
-    workspacePath: string,
-    profile?: string,
-    familyLock: typeof withProjectFamilyLifecycleLock = withProjectFamilyLifecycleLock,
-    workspaceGuard: typeof assertWorkspaceReady = assertWorkspaceReady,
-    lockCreator: typeof createSessionLock = createSessionLock,
-    sourcePath?: string,
-): string {
-    return familyLock(projectId, () => {
-        workspaceGuard(workspacePath, spawnSync, sourcePath, { allowTrackedGitlinks: true });
-        return lockCreator(projectId, profile);
-    });
-}
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-
-export function replaceStoppedContainerWithoutInterruptingSessions(
-    containerName: string,
-    containerPrefix: string,
-    currentLockFile: string,
-    expectedContainerId: string,
-    expectedImageId: string,
-    replace: (containerId: string) => void,
-    replacementGuard: typeof recreateContainerWithoutInterruptingSessions = recreateContainerWithoutInterruptingSessions,
-    statusProbe: typeof getContainerStatus = getContainerStatus,
-    containerWasInitiallyRunning = false,
-): boolean {
-    if (containerWasInitiallyRunning) return false;
-    let stoppedContainerId: string | null = null;
-    return replacementGuard(
-        containerPrefix,
-        currentLockFile,
-        () => replace(stoppedContainerId!),
-        () => {
-            const status = statusProbe(containerName);
-            if (
-                !status.exists
-                || status.running
-                || status.containerId !== expectedContainerId
-                || status.imageId !== expectedImageId
-            ) return false;
-            stoppedContainerId = status.containerId;
-            return true;
-        },
-    );
-}
-
-export function stoppedContainerReplacementBlockReason(
-    containerName: string,
-    containerPrefix: string,
-    currentLockFile: string,
-    stoppedProbe: typeof isContainerConfirmedStopped = isContainerConfirmedStopped,
-    sessionProbe: typeof getActiveSessionsForContainer = getActiveSessionsForContainer,
-    containerWasInitiallyRunning = false,
-): string | null {
-    // A later stopped observation must not let this invocation reverse the
-    // ownership decision it made after finding an already-running container.
-    // The next CCC invocation can recover it after taking a fresh baseline.
-    if (containerWasInitiallyRunning) {
-        return "the container was running when this session started";
-    }
-    if (!stoppedProbe(containerName)) {
-        return "the container is not confirmed stopped";
-    }
-    const currentLockName = basename(currentLockFile);
-    const otherClaims = sessionProbe(containerPrefix).filter((claim) => claim !== currentLockName);
-    return otherClaims.length > 0
-        ? `${otherClaims.length} live or indeterminate session lock claim(s) remain`
-        : null;
-}
-
-export function containerReplacementBlockReason(
-    containerName: string,
-    containerPrefix: string,
-    currentLockFile: string,
-    expectedContainerId: string,
-    sessionProbe: typeof getActiveSessionsForContainer = getActiveSessionsForContainer,
-    statusProbe: typeof getContainerStatus = getContainerStatus,
-): string | null {
-    return containerExecReplacementBlockReason(containerName, containerPrefix, currentLockFile, expectedContainerId, { claims: sessionProbe, status: statusProbe, lockName: basename });
-}
 
 
 // === Helpers ===
@@ -208,13 +84,6 @@ function runProjectToolDetection(miseConfigPath: string, scannedFiles: Map<strin
             + [...assumed].map(tool => `${tool} ${tools.get(tool)}`).join(", "));
     }
     return undefined;
-}
-
-export function resolveExecTools(
-    cmd: string[],
-    optionsTool?: ToolDefinition,
-): { setupTool: ToolDefinition; commandTool?: ToolDefinition } {
-    return resolveContainerExecTools(cmd, optionsTool, { tool: getToolByName, defaultTool: getDefaultTool });
 }
 
 /**
@@ -239,16 +108,6 @@ export function buildToolInvocation(tool: ToolDefinition, args: string[]): strin
         return [tool.binary, first, ...rest];
     }
     return [tool.binary, ...tool.defaultFlags, ...args];
-}
-
-export async function maybeAttachCodexClipboardImageForCommand(
-    projectPath: string,
-    cmd: string[],
-    commandTool?: ToolDefinition,
-    clipboard?: { url?: string; token?: string },
-    attachClipboardImage: typeof maybeAttachCodexClipboardImage = maybeAttachCodexClipboardImage,
-): Promise<string[]> {
-    return attachContainerExecClipboardImage(projectPath, cmd, commandTool, clipboard, attachClipboardImage);
 }
 
 const miseConfigSetup = createMiseConfigSetup({
@@ -393,7 +252,8 @@ function showStatus(): void {
         ],
         { encoding: "utf-8" },
     );
-    const containers = (result.stdout ?? "").trim().split("\n").filter(Boolean);
+    const containers = (result.stdout ?? "").trim().split("\n")
+        .filter(line => MANAGED_CONTAINER_NAME_PATTERN.test(line.split("\t")[0]));
 
     console.log("\nContainers:");
     if (containers.length === 0) {

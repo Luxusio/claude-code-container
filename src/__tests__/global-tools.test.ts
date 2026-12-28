@@ -46,7 +46,7 @@ describe("ensureTools (npm tools)", () => {
         spawnSyncMock.mockReset();
         runtime._resetRuntimeCacheForTest();
         preloadNativeRuntimeFixture(runtime);
-        vi.spyOn(console, "log").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
         vi.spyOn(console, "warn").mockImplementation(() => {});
     });
 
@@ -63,7 +63,7 @@ describe("ensureTools (npm tools)", () => {
 
         // Selected-tool check + exact requested-tool proof, no install.
         expect(spawnSyncMock).toHaveBeenCalledTimes(2);
-        expect(console.log).not.toHaveBeenCalled();
+        expect(console.error).not.toHaveBeenCalled();
     });
 
     it("installs agy natively and verifies the exact executable without npm", () => {
@@ -86,37 +86,35 @@ describe("ensureTools (npm tools)", () => {
     it("installs the selected missing tool and creates its wrapper", () => {
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
-        spawnSyncMock.mockReturnValueOnce(makeResult(0)); // cleanup stale dirs
-        spawnSyncMock.mockReturnValueOnce(makeResult(0)); // cleanup stale shims
+        spawnSyncMock.mockReturnValueOnce(makeResult(0)); // Node installation
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // npm install success
-        spawnSyncMock.mockReturnValueOnce(makeResult(0)); // mise reshim
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // wrapper fixturecli
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // requested-tool proof
 
         ensureTools(container, getToolByName("fixturecli")!);
 
-        expect(spawnSyncMock).toHaveBeenCalledTimes(8);
+        expect(spawnSyncMock).toHaveBeenCalledTimes(6);
 
-        // Verify install command uses mise exec node@24 (index 3 after cleanup)
-        const installCall = spawnSyncMock.mock.calls[4];
+        // Verify install command uses mise exec node@24 
+        const installCall = spawnSyncMock.mock.calls[3];
         expect(installCall[0]).toBe("docker");
         const installArgs = installCall[1] as string[];
         expect(installArgs).toContain("exec");
         expect(installArgs).toContain(container);
         const shCmd = installArgs[installArgs.length - 1];
-        expect(shCmd).toContain("mise exec node@24");
+        expect(shCmd).toContain("exec node@24 -- npm install -g");
         expect(shCmd).toContain("fixture-cli");
         expect(shCmd).not.toContain("@openai/codex");
         expect(shCmd).not.toContain("opencode-ai");
 
         // Verify wrapper creation
-        const wrapperCall = spawnSyncMock.mock.calls[6];
+        const wrapperCall = spawnSyncMock.mock.calls[4];
         const wrapperArgs = wrapperCall[1] as string[];
         const wrapperCmd = wrapperArgs[wrapperArgs.length - 1];
         expect(wrapperCmd).toContain("mise exec node@24 -- fixturecli");
         expect(wrapperCmd).toContain("chmod +x");
 
-        expect(console.log).toHaveBeenCalledWith("Installing fixturecli...");
+        expect(console.error).toHaveBeenCalledWith("Installing fixturecli...");
     });
 
     it("does not inspect missing inactive tools", () => {
@@ -133,16 +131,15 @@ describe("ensureTools (npm tools)", () => {
     it("warns, skips wrappers, and fails when install leaves the requested tool absent", () => {
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
-        spawnSyncMock.mockReturnValueOnce(makeResult(0)); // cleanup stale dirs
-        spawnSyncMock.mockReturnValueOnce(makeResult(0)); // cleanup stale shims
+        spawnSyncMock.mockReturnValueOnce(makeResult(0)); // Node installation
         spawnSyncMock.mockReturnValueOnce(makeResult(1)); // npm install FAIL
 
         expect(() => ensureTools(container, getToolByName("fixturecli")!)).toThrow(
             "Container fixturecli installation failed",
         );
 
-        // 1 check + 2 cleanups + failed install; no later mutation or proof.
-        expect(spawnSyncMock).toHaveBeenCalledTimes(5);
+        // 2 checks + Node + failed install; no later mutation or proof.
+        expect(spawnSyncMock).toHaveBeenCalledTimes(4);
     });
 
     it("checks only the selected tool in one docker exec", () => {
@@ -292,7 +289,12 @@ printf '1.0.0\\n'
         const directory = mkdtempSync(join(tmpdir(), "ccc-launcher-"));
         try {
             writeFileSync(join(directory, "codex"), `#!/bin/sh\nexec ~/.local/bin/mise exec node@${version} -- codex "$@"\n`, { mode: 0o755 });
-            const result = actualSpawnSync("/bin/sh", ["-c", probe.replaceAll("/home/ccc/.local/bin", directory)], { encoding: "utf-8" });
+            mkdirSync(join(directory, ".local", "bin"), { recursive: true });
+            mkdirSync(join(directory, "bin"));
+            writeFileSync(join(directory, ".local", "bin", "mise"), `#!/bin/sh\necho "${directory}"\n`, { mode: 0o755 });
+            writeFileSync(join(directory, "bin", "codex"), "", { mode: 0o755 });
+            const result = actualSpawnSync("/bin/sh", ["-c", probe.replaceAll("/home/ccc/.local/bin", directory)],
+                { encoding: "utf-8", env: { ...process.env, HOME: directory } });
             expect(result.stdout.trim()).toBe(answer);
         } finally {
             rmSync(directory, { recursive: true, force: true });

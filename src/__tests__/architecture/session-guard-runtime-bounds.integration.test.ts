@@ -107,15 +107,15 @@ fs.appendFileSync(process.env.FIXTURE_TRACE,JSON.stringify({kind:'result',guarde
             expect(result, output).toEqual({ code: 0, signal: null });
             const rows = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
             const options = rows.filter(row => row.kind === "options");
-            expect(options.map(row => row.operation)).toEqual(operation === "rm" ? ["stop", "diff", "rm"] : [operation]);
+            expect(options.map(row => row.operation)).toEqual(operation === "rm" ? ["stop", "diff", "rm", "inspect"] : operation === "stop" ? ["stop", "inspect"] : [operation]);
             for (const row of options) {
-                expect(row.timeout).toBe(row.operation === "info" ? 10_000 : row.operation === "diff" ? 60_000 : 30_000);
+                expect(row.timeout).toBe({ info: 10_000, diff: 60_000, inspect: 5_000 }[row.operation as string] ?? 120_000);
                 expect(row.killSignal).toBe("SIGKILL");
                 expect(row.shell).toBe(false);
             }
             expect(rows.filter(row => row.kind === "stubborn")).toEqual([{ kind: "stubborn", operation }]);
             expect(rows.at(-1)).toEqual({ kind: "result", guarded: true,
-                outcome: operation === "info" ? "docker is not running." : operation === "stop" ? "Failed to stop container." : "Failed to remove container.",
+                outcome: operation === "info" ? "docker is not running." : `The container engine did not ${operation === "stop" ? "stop" : "remove"} the container within 2 minutes. It may still be working on it. Wait a moment and run the same command again.`,
                 released: true, reacquired: true, finallyReleased: true });
         } finally {
             clearTimeout(watchdog);

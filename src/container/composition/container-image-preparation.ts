@@ -50,9 +50,9 @@ export function createNativeContainerImagePreparation(helpers: NativeContainerIm
         pull: ref => helpers.pullImage(ref),
         tag: (source, target) => helpers.tagImage(source, target),
         reportStale: (label, version) => {
-            console.log(`Image version mismatch (have v${label}, need v${version}). Pulling update...`);
+            console.error(`Image version mismatch (have v${label}, need v${version}). Pulling update...`);
         },
-        reportPull: version => { console.log(`Pulling ccc image v${version} from registry...`); },
+        reportPull: version => { console.error(`Pulling ccc image v${version} from registry...`); },
         reportFallback: ref => { console.warn(`Warning: Failed to pull ${ref}. Using existing image.`); },
     });
     const request = {

@@ -366,6 +366,15 @@ vi.mock("fs", async (importOriginal) => {
     };
 });
 
+// The mount proof reads and writes through this package. The projects of these tests are only names, so it uses the same stand-ins.
+// container-mount-files.test.ts tries the proof with real files.
+vi.mock("@ccc/safe-files", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@ccc/safe-files")>()),
+    createBelow: (root: string, path: string, content: string) => mockWriteFileSync(join(root, path), content),
+    readBelow: (root: string, path: string) => mockReadFileSync(join(root, path)),
+    removeBelow: (root: string, path: string) => mockRmSync(join(root, path), { force: true }),
+}));
+
 const mockCleanupOwnerDevices = vi.fn();
 vi.mock("../device-lab-cleanup.js", () => ({
     cleanupOwnerDevices: (...args: unknown[]) => mockCleanupOwnerDevices(...args),
@@ -393,7 +402,6 @@ const {
     getContainerIdentity,
     getManagedProjectContainerIdentity,
     isContainerExists,
-    isContainerImageOutdated,
     getContainerStatus,
     isImageExists,
     getImageLabel,
@@ -1263,42 +1271,6 @@ describe("docker.ts module exports", () => {
         });
     });
 
-    describe("isContainerImageOutdated", () => {
-        it("returns true when container image SHA differs from current image SHA", () => {
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:oldimage111\n"))  // container inspect
-                .mockReturnValueOnce(makeResult(0, "sha256:newimage222\n")); // image inspect
-            expect(isContainerImageOutdated("my-container")).toBe(true);
-        });
-
-        it("returns false when container image SHA matches current image SHA", () => {
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:sameimage\n"))  // container inspect
-                .mockReturnValueOnce(makeResult(0, "sha256:sameimage\n")); // image inspect
-            expect(isContainerImageOutdated("my-container")).toBe(false);
-        });
-
-        it("returns false when container inspect fails (fail-open)", () => {
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(1, ""));  // container inspect fails
-            expect(isContainerImageOutdated("my-container")).toBe(false);
-        });
-
-        it("returns false when image inspect fails (fail-open)", () => {
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:oldimage\n"))  // container inspect ok
-                .mockReturnValueOnce(makeResult(1, ""));                   // image inspect fails
-            expect(isContainerImageOutdated("my-container")).toBe(false);
-        });
-
-        it("returns false when container inspect returns empty stdout", () => {
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, ""))                    // container inspect empty
-                .mockReturnValueOnce(makeResult(0, "sha256:newimage\n")); // image inspect
-            expect(isContainerImageOutdated("my-container")).toBe(false);
-        });
-    });
-
     describe("container-manager socket access", () => {
         beforeEach(() => resetContainerManagerSocketAccessWarningForTest());
 
@@ -2064,7 +2036,7 @@ describe("docker.ts module exports", () => {
             spawnSyncMock.mockReturnValue(makeResult(0));
             expect(pullImage("repo/ccc:1.0.0")).toBe(true);
             expect(spawnSyncMock).toHaveBeenCalledWith(
-                "docker", ["pull", "repo/ccc:1.0.0"], { stdio: "inherit", windowsHide: true },
+                "docker", ["pull", "repo/ccc:1.0.0"], { stdio: ["ignore", 2, 2], windowsHide: true },
             );
         });
 
@@ -2203,7 +2175,7 @@ describe("docker.ts module exports", () => {
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "podman",
                 ["pull", `docker.io/luxusio/claude-code-container:${CLI_VERSION}`],
-                { stdio: "inherit", windowsHide: true },
+                { stdio: ["ignore", 2, 2], windowsHide: true },
             );
             mockExit.mockRestore();
         });
@@ -3859,7 +3831,7 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, driftMountsJson));
 
             expect(() => startProjectContainer(projectPath, ensureDirs)).toThrow(
-                "Container replacement requires a lifecycle/session guard.",
+                "Running container contract failed saf",
             );
             expectNoContainerReplacement();
         });
@@ -4748,7 +4720,7 @@ describe("docker.ts module exports", () => {
             const ready = vi.fn();
 
             expect(startProjectContainer(projectPath, ensureDirs, { onReady: ready })).toBe(getContainerName(projectPath));
-            expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL", windowsHide: true });
+            expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: ["ignore", 2, 2], timeout: 30000, killSignal: "SIGKILL", windowsHide: true });
             expect(stoppedExecAttempts).toBe(0);
             if (source === "/run/host-services/docker.proxy.sock") {
                 const startIndex = spawnSyncMock.mock.calls.findIndex(call => (call[1] as string[])[0] === "start");
@@ -5071,7 +5043,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(projectPath, ensureDirs)).toThrow();
             const runs = spawnSyncMock.mock.calls.filter(call => (call[1] as string[])[0] === "run");
             expect(runs).toHaveLength(1);
-            expect(runs[0][1]).toContain(`${source}:/var/run/docker.sock`);
+            expect(runs[0][1]).toContain(`type=bind,src=${source},dst=/var/run/docker.sock`);
             expect(runs[0][1]).not.toContain("/var/run/docker.sock:/var/run/docker.sock");
         });
 

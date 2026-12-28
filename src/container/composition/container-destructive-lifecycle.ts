@@ -2,6 +2,7 @@ import { createContainerDestructiveLifecycle } from "../application/container-de
 import { runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { rescueWork } from "../../credentials/adapters/kept-work.js";
+import { containerInspectExplicitlyNotFound } from "../adapters/container-create-lifecycle.js";
 import type {
     ContainerDestructiveCommandObservation,
     ContainerDestructiveLifecycleOutcome,
@@ -11,6 +12,9 @@ import type {
 type NativeDestructivePorts = "stop" | "remove" | "reportNotFound" | "reportStopping"
     | "reportStopped" | "reportRemoving" | "reportRemoved" | "reportDeviceCleanupFailure"
     | "throwSessionClaims";
+
+/** Stopping waits for the programs inside, and removing deletes the files of the container. Both take long on a busy computer. */
+const COMMAND_TIMEOUT_MS = 2 * 60_000;
 
 function commandObservation(result: unknown): ContainerDestructiveCommandObservation {
     if (!result || typeof result !== "object" || Array.isArray(result)) return { kind: "unconfirmed" };
@@ -26,8 +30,20 @@ function commandObservation(result: unknown): ContainerDestructiveCommandObserva
 export function createNativeContainerDestructiveLifecycle(
     ports: Omit<ContainerDestructiveLifecyclePorts, NativeDestructivePorts>,
 ) {
+    let timedOut = false;
+
     function createLifecycle(operation: "stop" | "rm", profile?: string, force = false) {
         let invocation: NativeRuntimeInvocation | undefined;
+        /** A command that failed or was cut off may have done its work all the same, so the container itself decides. */
+        function settle(id: string, args: string[], done: typeof containerInspectExplicitlyNotFound): ContainerDestructiveCommandObservation {
+            const result = runtimeSpawnSync(args, { stdio: "inherit", timeout: COMMAND_TIMEOUT_MS, killSignal: "SIGKILL" });
+            const observed = commandObservation(result);
+            if (observed.kind === "completed") return observed;
+            timedOut = (result?.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+            const inspected = runtimeSpawnSync(["inspect", "--format", "{{.State.Running}}", id],
+                { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 5_000, killSignal: "SIGKILL" });
+            return done(inspected) ? { kind: "completed" } : observed;
+        }
         function inRuntime<T>(operation: () => T): T {
             invocation ??= getRuntimeInvocation();
             return runWithNativeRuntimeInvocation(invocation, operation);
@@ -38,13 +54,12 @@ export function createNativeContainerDestructiveLifecycle(
             ensureRuntime: () => inRuntime(() => ports.ensureRuntime()),
             managedIdentity: (name, path) => inRuntime(() => ports.managedIdentity(name, path)),
             stop: (id) => inRuntime(() => {
-                const stopped = runtimeSpawnSync(["stop", id], { stdio: "inherit", timeout: 30_000, killSignal: "SIGKILL" });
-                return commandObservation(stopped);
+                return settle(id, ["stop", id], inspected => commandObservation(inspected).kind === "completed"
+                    && String(inspected.stdout ?? "").trim() === "false");
             }),
             remove: (id) => inRuntime(() => {
                 rescueWork(runtimeSpawnSync, id, invocation!.runtime, force);
-                const removed = runtimeSpawnSync(["rm", id], { stdio: "inherit", timeout: 30_000, killSignal: "SIGKILL" });
-                return commandObservation(removed);
+                return settle(id, ["rm", id], containerInspectExplicitlyNotFound);
             }),
             reportNotFound: () => { console.log("Container not found"); },
             reportStopping: (name, fullPath) => { console.log(`Stopping container ${JSON.stringify(name)} for workspace ${JSON.stringify(fullPath)}...`); },
@@ -68,8 +83,10 @@ export function createNativeContainerDestructiveLifecycle(
 
     function renderOutcome(outcome: ContainerDestructiveLifecycleOutcome): undefined {
         if (outcome.kind === "indeterminate") {
-            throw new Error(outcome.reason === "container-stop-unconfirmed"
-                ? "Failed to stop container." : "Failed to remove container.");
+            const verb = outcome.reason === "container-stop-unconfirmed" ? "stop" : "remove";
+            throw new Error(timedOut
+                ? `The container engine did not ${verb} the container within ${COMMAND_TIMEOUT_MS / 60_000} minutes. It may still be working on it. Wait a moment and run the same command again.`
+                : `Failed to ${verb} container.`);
         }
     }
 

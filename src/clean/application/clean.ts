@@ -1,3 +1,4 @@
+import { MANAGED_CONTAINER_NAME_PATTERN, isManagedVolumeName } from "../../container/domain/managed-names.js";
 import type { CleanFailure, CleanInventoryResult, CleanOptions, CleanOutcome, ContainerInfo, ImageInfo } from "../domain/clean.js";
 import type { CleanPorts, CleanRuntimePorts } from "../ports/clean.js";
 
@@ -31,7 +32,7 @@ export function createClean(ports: CleanPorts): (options: CleanOptions) => Promi
             return { kind: "failed", failure: { kind: "inventory-unavailable", inventory: "containers" }, removed: 0 };
         }
         const allContainers = containersResult.items.filter((container) =>
-            /^[a-f0-9]{12,64}$/i.test(container.id) && container.name.startsWith("ccc-"));
+            /^[a-f0-9]{12,64}$/i.test(container.id) && MANAGED_CONTAINER_NAME_PATTERN.test(container.name));
         const imagesResult = listImages(runtime);
         if (imagesResult.kind === "unavailable") {
             return { kind: "failed", failure: { kind: "inventory-unavailable", inventory: "images" }, removed: 0 };
@@ -43,7 +44,7 @@ export function createClean(ports: CleanPorts): (options: CleanOptions) => Promi
             if (volumesResult.kind === "unavailable") {
                 return { kind: "failed", failure: { kind: "inventory-unavailable", inventory: "volumes" }, removed: 0 };
             }
-            volumes = volumesResult.items;
+            volumes = volumesResult.items.filter(isManagedVolumeName);
         }
 
         // Determine which containers to remove
@@ -113,10 +114,7 @@ export function createClean(ports: CleanPorts): (options: CleanOptions) => Promi
 
         const stopNames = new Set(containersToStop.map((container) => container.name));
         for (const c of containersToRemove) {
-            const containerPrefix = c.name.startsWith("ccc-") ? c.name.slice("ccc-".length) : "";
-            if (!containerPrefix) {
-                return { kind: "failed", failure: { kind: "unmanaged-container", name: c.name }, removed };
-            }
+            const containerPrefix = c.name.slice("ccc-".length);
             let failure: CleanFailure | undefined;
             ports.withLifecycleLock(containerPrefix, () => {
                 const sessionClaims = ports.sessionClaims(containerPrefix);
@@ -160,11 +158,9 @@ export function createClean(ports: CleanPorts): (options: CleanOptions) => Promi
         // Remove volumes
         for (const v of volumes) {
             ports.capturePublication()({ kind: "removing-volume", name: v });
-            const r = runtime.removeVolume(v);
-            if (!r.ok) {
-                return { kind: "failed", failure: { kind: "remove-volume-failed", name: v }, removed };
-            }
-            removed++;
+            // A container that stays still uses it. Everything else can go all the same.
+            if (runtime.removeVolume(v).ok) removed++;
+            else ports.capturePublication()({ kind: "volume-kept", name: v });
         }
 
         ports.capturePublication()({ kind: "completed", removed });

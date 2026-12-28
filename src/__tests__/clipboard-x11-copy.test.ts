@@ -673,6 +673,16 @@ process.exit(result.status??94);
         }
     });
 
+    it("becomes ready with an empty clipboard while the host holds more than 1 MiB of text", async () => {
+        hostText = Buffer.alloc(1048577, "a");
+        await startControl();
+        expect(await cycle()).toBe("DONE:0");
+        expect(posts).toEqual([]);
+        hostText = Buffer.from("short again");
+        await cycle();
+        expect(await read()).toEqual(hostText);
+    });
+
     it("does not publish oversized local text or overwrite it from the host", async () => {
         await startControl();
         await cycle();

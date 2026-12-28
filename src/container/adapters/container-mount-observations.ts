@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "crypto";
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { join, normalize, posix, resolve } from "path";
+import { basename, dirname, join, normalize, posix, resolve } from "path";
+import { createBelow, readBelow, removeBelow, UnsafeFile } from "@ccc/safe-files";
 import { containerEngineFailureHint, getRuntimeInfo, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { projectPathsEquivalent } from "../../utils.js";
@@ -16,8 +17,8 @@ const CONTAINER_MANAGER_SOCKET = "/var/run/docker.sock";
 const PROJECT_MOUNT_IDENTITY_LABEL = "ccc.project.mount-identity";
 
 type DirectoryMountChallenge = {
+    root: string;
     markerName: string;
-    markerPath: string;
     markerContent: string;
 };
 
@@ -34,7 +35,7 @@ function cleanupMountVerificationSession(session: MountVerificationSession): voi
     let cleanupError: unknown;
     for (const challenge of session.directoryChallenges.values()) {
         try {
-            rmSync(challenge.markerPath, { force: true });
+            removeBelow(challenge.root, challenge.markerName);
         } catch (error) {
             cleanupError ??= error;
         }
@@ -52,11 +53,11 @@ function getDirectoryMountChallenge(
     if (existing) return existing;
     const markerName = `.ccc-mount-identity-${randomBytes(16).toString("hex")}`;
     const challenge = {
+        root: expected.realpath,
         markerName,
-        markerPath: join(expected.realpath, markerName),
         markerContent: randomBytes(32).toString("hex"),
     };
-    writeFileSync(challenge.markerPath, challenge.markerContent, { flag: "wx", mode: 0o600 });
+    createBelow(challenge.root, markerName, challenge.markerContent, { mode: 0o600 });
     session.directoryChallenges.set(containerPath, challenge);
     return challenge;
 }
@@ -262,20 +263,21 @@ function readStoppedProjectMountMarker(containerId: string, markerPath: string):
         const engineFailure = result.status !== 0 ? containerEngineFailureHint(result.stderr) : undefined;
         if (engineFailure) throw new ContainerEngineUnavailableError(engineFailure);
         if (result.error || result.signal || result.status !== 0) return result;
-        const before = lstatSync(destination, { bigint: true });
-        if (!before.isFile() || before.isSymbolicLink() || before.size !== 64n) {
-            return { status: 0, stdout: "" };
+        try {
+            return { status: 0, stdout: readBelow(directory, "marker", 64).toString("utf8") };
+        } catch (error) {
+            // The container put something else there than the marker.
+            if (error instanceof UnsafeFile) return { status: 0, stdout: "" };
+            throw error;
         }
-        const content = readFileSync(destination, "utf8");
-        const after = lstatSync(destination, { bigint: true });
-        return after.isFile() && !after.isSymbolicLink() && after.size === 64n && sameFileIdentity(before, after)
-            ? { status: 0, stdout: content }
-            : { status: 0, stdout: "" };
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
 }
 
+/** Settings and state of a tool that are mounted as one file. Those of Claude grow to several MiB with the number of projects. */
+const MOUNTED_FILE_LIMIT = 64 * 1024 * 1024;
+const readMountedSource = (path: string): Buffer => readBelow(dirname(path), basename(path), MOUNTED_FILE_LIMIT);
 /** A guard against a wait without an end. Measured: up to 5 seconds, once more than 30. */
 const LATE_VIEW_LIMIT_MS = 60_000;
 /** Docker Desktop shows new content of a file at once, but cut to the size that the file had before, until it learns of the new one.
@@ -327,18 +329,16 @@ function proveContainerSeesCurrentBindSource(
                 verification = { kind: "verified", via: "identity" };
             }
         } else if (typeof observed.isFile === "function" && observed.isFile()) {
-            if (observed.size > 1024 * 1024) {
-                return { kind: "mismatch", reason: `bind source file is too large to verify for ${containerPath}` };
-            }
-            let expectedContent = readFileSync(expected.realpath);
+            let expectedContent = readMountedSource(expected.realpath);
             const fileIdentity = observeBindMountSourceIdentity(hostPath, expected);
             if (fileIdentity.kind !== "verified") return fileIdentity;
             const readMounted = () => runtimeSpawnSync(["exec", containerId, "cat", containerPath],
                 {
                     encoding: null,
                     stdio: ["pipe", "pipe", "pipe"],
-                    maxBuffer: 1024 * 1024 + 1,
-                    timeout: 5000,
+                    maxBuffer: MOUNTED_FILE_LIMIT + 1,
+                    // Docker Desktop hands over a few MiB each second at worst.
+                    timeout: 5000 + Math.ceil(expectedContent.length / (1024 * 1024)) * 1000,
                     killSignal: "SIGKILL",
                 },
             );
@@ -348,7 +348,7 @@ function proveContainerSeesCurrentBindSource(
             const sleeper = new Int32Array(new SharedArrayBuffer(4));
             for (const until = Date.now() + LATE_VIEW_LIMIT_MS; isCut() && Date.now() < until;) {
                 Atomics.wait(sleeper, 0, 0, 200);
-                expectedContent = readFileSync(expected.realpath);
+                expectedContent = readMountedSource(expected.realpath);
                 result = readMounted();
             }
             const engineFailure = result.status !== 0 ? containerEngineFailureHint(Buffer.isBuffer(result.stderr) ? result.stderr.toString("utf8") : result.stderr) : undefined;
@@ -365,7 +365,7 @@ function proveContainerSeesCurrentBindSource(
                     ? { kind: "mismatch", reason: `bind file is not readable for ${containerPath}` }
                     : { kind: "retryable", reason: `container exec unavailable for ${containerPath}` };
             } else {
-                const currentContent = readFileSync(expected.realpath);
+                const currentContent = readMountedSource(expected.realpath);
                 if (!currentContent.equals(expectedContent)) {
                     verification = { kind: "retryable", reason: `bind source file changed during proof for ${containerPath}` };
                 } else if (isCut()) {
@@ -383,7 +383,9 @@ function proveContainerSeesCurrentBindSource(
         if (error instanceof ContainerEngineUnavailableError) throw error;
         verification = {
             kind: "retryable",
-            reason: `bind source proof failed for ${containerPath}`,
+            reason: error instanceof UnsafeFile
+                ? `the file for ${containerPath} cannot be checked. ${error.message}${error.trouble === "large" ? ` (more than ${MOUNTED_FILE_LIMIT / 1024 / 1024} MiB)` : ""}`
+                : `bind source proof failed for ${containerPath}`,
         };
     } finally {
         const finalIdentity = observeBindMountSourceIdentity(hostPath, expected);

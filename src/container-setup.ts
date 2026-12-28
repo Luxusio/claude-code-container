@@ -12,6 +12,7 @@ import { CLAUDE_BIN_PATH } from "./tooling/domain/tool-layout.js";
 import { createRequestedToolSetup } from "./tooling/application/requested-tool-setup.js";
 import { createContainerToolInstallation } from "./tooling/application/container-installation.js";
 import type { NpmInstallationDefinition } from "./tooling/ports/container-installation.js";
+import { PROGRESS_STDIO } from "./progress-output.js";
 
 // Claude's native install layout inside the container.
 //
@@ -701,7 +702,7 @@ function reportProbeNotes(stderr: string | undefined, seen: Set<string>): void {
         // be removed — would otherwise be reported twice for one start.
         if (seen.has(safe)) continue;
         seen.add(safe);
-        console.log(safe);
+        console.error(safe);
     }
 }
 
@@ -776,6 +777,46 @@ export function buildClaudeLauncherReportCommand(
     ].join("\n");
 }
 
+/**
+ * The launcher starts the tool from the newest installed Node 24, so it is only present when the
+ * tool is there too: another project can bring a newer Node into the shared volume. A launcher for
+ * an earlier Node version counts as missing, so that containers from before move over.
+ */
+export function buildNpmWrapperProbe(tool: NpmInstallationDefinition): string {
+    const wrapper = `/home/ccc/.local/bin/${tool.cmd}`;
+    return `{ [ -x ${wrapper} ] && grep -qF ' exec node@24 -- ' ${wrapper} && `
+        + "node_dir=$(MISE_OFFLINE=1 timeout -k 1s 5s ~/.local/bin/mise where node@24 2>/dev/null) && "
+        + `[ -x "$node_dir/bin/${tool.cmd}" ]; } || echo ${tool.cmd}`;
+}
+
+/** Downloading Node gets its own time limit; an installed one is not updated here. */
+export const NPM_RUNTIME_INSTALL =
+    "MISE_OFFLINE=1 ~/.local/bin/mise where node@24 >/dev/null 2>&1 || ~/.local/bin/mise install node@24";
+
+/**
+ * Every project's container installs into the same volume. One at a time: npm removes and renames
+ * the folders another npm is writing. Who waited finds the tool there and is done.
+ */
+export function buildNpmToolInstallScript(tool: NpmInstallationDefinition): string {
+    const [scope, name] = tool.pkg.includes("/") ? tool.pkg.split("/") : ["", tool.pkg];
+    const leftovers = `"$modules/${scope ? `${scope}/` : ""}.${name}-"*`;
+    return `set -e
+mise=~/.local/bin/mise
+data="\${MISE_DATA_DIR:-$HOME/.local/share/mise}"
+exec 9>"$data/.ccc-npm.lock"
+flock -w 280 9 || { echo "Another container is still installing tools; try again shortly." >&2; exit 124; }
+node_dir=$("$mise" where node@24)
+if [ -x "$node_dir/bin/${tool.cmd}" ]; then exit 0; fi
+modules=$("$mise" exec node@24 -- npm root -g)
+rm -rf ${leftovers}
+rm -f "$data/shims/${tool.cmd}"
+"$mise" exec node@24 -- npm install -g ${tool.pkg}
+"$mise" reshim`;
+}
+
+/** `mise ls` also lists what is only configured, for example after an interrupted download. */
+const UV_PROBE = "MISE_OFFLINE=1 ~/.local/bin/mise ls --global --installed 2>/dev/null | grep -q '^uv '";
+
 type ToolProcessEvidence = Pick<ReturnType<typeof runtimeSpawnSync>, "status" | "error"> & {
     stdout?: string | Buffer | null;
     stderr?: string | Buffer | null;
@@ -823,15 +864,13 @@ function nativeContainerToolInstallation() {
                     "-c",
                     boundedContainerMutation(getToolByName("claude")!.installCommand),
                 ],
-                { stdio: "inherit", timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
+                { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );
             return effect(result);
         },
         getNpmTools: () => getNpmTools(),
         probeNpmWrapper: (containerName: string, tool: NpmInstallationDefinition) => {
-            // A launcher for an earlier Node version counts as missing, so that containers from before move over.
-            const result = runtimeSpawnSync(["exec", containerName, "sh", "-c",
-                `{ [ -x /home/ccc/.local/bin/${tool.cmd} ] && grep -qF ' exec node@24 -- ' /home/ccc/.local/bin/${tool.cmd}; } || echo ${tool.cmd}`],
+            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", containerName, "sh", "-c", buildNpmWrapperProbe(tool)],
                 { encoding: "utf-8", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS },
             );
             if (result.error || result.status !== 0) return failed(result, false);
@@ -863,36 +902,21 @@ esac`,
             const state = result.stdout.trim();
             return { kind: state === "READY" ? "ready" : state === "MISSING" ? "missing" : "invalid" };
         },
-        cleanupNpmPackage: (containerName: string, tool: NpmInstallationDefinition) => {
-            const name = tool.pkg.split("/").pop();
-            const scope = tool.pkg.includes("/") ? tool.pkg.split("/")[0] + "/" : "";
-            const cleanupPattern = `"$gdir/${scope}.${name}-"*`;
+        installNpmRuntime: (containerName: string) => {
             const result = runtimeSpawnSync([
                     "exec", "-w", "/home/ccc", containerName, "sh", "-c",
-                    boundedShortContainerMutation(`gdir=$(~/.local/bin/mise exec node@24 -- npm root -g 2>/dev/null) && rm -rf ${cleanupPattern} 2>/dev/null`),
+                    boundedContainerMutation(NPM_RUNTIME_INSTALL),
                 ],
-                { stdio: "ignore", timeout: CONTAINER_TOOL_SHORT_MUTATION_TIMEOUT_MS },
-            );
-            return effect(result);
-        },
-        cleanupNpmShim: (containerName: string, tool: NpmInstallationDefinition) => {
-            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", containerName, "sh", "-c", boundedShortContainerMutation(`rm -f ~/.local/share/mise/shims/${tool.cmd}`)],
-                { stdio: "ignore", timeout: CONTAINER_TOOL_SHORT_MUTATION_TIMEOUT_MS },
+                { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );
             return effect(result);
         },
         installNpm: (containerName: string, tool: NpmInstallationDefinition) => {
             const result = runtimeSpawnSync([
                     "exec", "-w", "/home/ccc", containerName, "sh", "-c",
-                    boundedContainerMutation(`~/.local/bin/mise exec node@24 -- npm install -g ${tool.pkg}`),
+                    boundedContainerMutation(buildNpmToolInstallScript(tool)),
                 ],
-                { stdio: "inherit", timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
-            );
-            return effect(result);
-        },
-        reshimNpm: (containerName: string) => {
-            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", containerName, "sh", "-c", boundedShortContainerMutation("~/.local/bin/mise reshim")],
-                { stdio: "ignore", timeout: CONTAINER_TOOL_SHORT_MUTATION_TIMEOUT_MS },
+                { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );
             return effect(result);
         },
@@ -922,17 +946,17 @@ esac`,
                     "exec", "-u", "root", containerName,
                     "timeout", "-k", "5s", `${CONTAINER_TOOL_MUTATION_INNER_TIMEOUT_SECONDS}s`,
                     "apt-get", "-o", "APT::Update::Error-Mode=any", "update",
-                ], { stdio: "inherit", timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS })),
+                ], { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS })),
                 install: () => effect(runner.spawnSync([
                     "exec", "-u", "root", containerName,
                     "timeout", "-k", "5s", `${CONTAINER_TOOL_MUTATION_INNER_TIMEOUT_SECONDS}s`,
                     "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends", "bubblewrap",
-                ], { stdio: "inherit", timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS })),
+                ], { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS })),
             };
         },
         probeUv: (containerName: string) => {
             const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", containerName, "sh", "-c",
-                "~/.local/bin/mise ls --global 2>/dev/null | grep -q '^uv '"],
+                UV_PROBE],
                 { encoding: "utf-8", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS },
             );
             if (result.error || (result.status !== 0 && result.status !== 1)) return failed(result, false);
@@ -941,16 +965,16 @@ esac`,
         installUv: (containerName: string) => {
             const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", "-e", "MISE_VERBOSE=1", containerName, "sh", "-c",
                 boundedContainerMutation("~/.local/bin/mise use -g uv@latest")],
-                { stdio: "inherit", timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
+                { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );
             return effect(result);
         },
         report: event => {
             switch (event.kind) {
-                case "claude-restored": console.log(event.version ? `Reusing claude ${event.version} from the shared volume.` : "Reusing claude from the shared volume."); break;
-                case "claude-installing": console.log("Installing claude (first run)..."); break;
-                case "npm-installing": console.log(`Installing ${event.command}...`); break;
-                case "bubblewrap-installing": console.log("Installing bubblewrap for Codex..."); break;
+                case "claude-restored": console.error(event.version ? `Reusing claude ${event.version} from the shared volume.` : "Reusing claude from the shared volume."); break;
+                case "claude-installing": console.error("Installing claude (first run)..."); break;
+                case "npm-installing": console.error(`Installing ${event.command}...`); break;
+                case "bubblewrap-installing": console.error("Installing bubblewrap for Codex..."); break;
                 case "uv-installing": process.stderr.write("\x1b[2m▸ Installing uv (one-time, ~30-60s)...\x1b[0m\n"); break;
             }
             return undefined;
@@ -969,10 +993,8 @@ esac`,
                     const operations = {
                         "claude-install": "Claude installation",
                         "npm-cache": `Container ${failure.command} cached executable probe`,
-                        "npm-cleanup": `Container ${failure.command} cleanup`,
-                        "npm-shim-cleanup": `Container ${failure.command} shim cleanup`,
+                        "npm-runtime": `Node.js installation for ${failure.command}`,
                         "npm-install": `Container ${failure.command} installation`,
-                        "npm-reshim": `Container ${failure.command} reshim`,
                         "npm-wrapper": `Container ${failure.command} wrapper creation`,
                         "bubblewrap-probe": "Codex bubblewrap readiness probe",
                         "bubblewrap-update": "Codex bubblewrap package index update",
@@ -1020,8 +1042,9 @@ export function ensureTools(containerName: string, activeTool: ToolDefinition): 
                     throw new Error("Antigravity CLI probe failed. Check the container and existing agy executable.");
                 }
                 const install = getToolByName("agy")!.installCommand;
-                const result = runtimeSpawnSync(["exec", "-w", "/tmp", target, "bash", "-o", "pipefail", "-c", install],
-                    { stdio: "inherit", timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS });
+                const result = runtimeSpawnSync(["exec", "-w", "/tmp", target,
+                    "timeout", "-k", "5s", `${CONTAINER_TOOL_MUTATION_INNER_TIMEOUT_SECONDS}s`, "bash", "-o", "pipefail", "-c", install],
+                    { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS });
                 if (result.error || result.status !== 0 || probe().status !== 0) {
                     throw new Error("Antigravity CLI installation failed. Check access to antigravity.google and retry.");
                 }

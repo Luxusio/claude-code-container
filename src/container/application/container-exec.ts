@@ -122,14 +122,13 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             const targetContainer = ports.containerName(fullPath, profile);
             ports.report({ kind: "progress", phase: "checking" });
             const containerStatus = ports.containerStatus(targetContainer);
-            let wasAlreadyRunning = containerStatus.running;
             const sessionContainerPrefix = profile ? `${projectId}--p--${profile}` : projectId;
             // Image and numeric-user upgrades are reconciled together by startProjectContainer.
             // It retains the previous immutable image/mount evidence until Codex state
             // migration completes, under the startup and existing session guards.
 
             // Start or get container (with extra mounts for worktree workspaces)
-            if (!wasAlreadyRunning) ports.report({ kind: "progress", phase: "starting" });
+            if (!containerStatus.running) ports.report({ kind: "progress", phase: "starting" });
             ports.report({ kind: "progress", phase: "broker" });
             const brokerPort = await ports.prepareDeviceBroker(fullPath, profile).catch((error) => {
                 ports.report({ kind: "broker-failed", cause: error });
@@ -164,7 +163,6 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             const startContainer = async (
                 mounts = worktreeMounts.length > 0 ? worktreeMounts : undefined,
                 portFile: string | undefined = clipboardMountPath,
-                onRecreate: (() => void) | undefined = () => { wasAlreadyRunning = false; },
             ): Promise<string> => {
                 const readyId = await ports.stateLock(async bindGuard => {
                     clipboardSelection = await ports.validateClipboard(clipboardSelection, bindGuard);
@@ -178,7 +176,6 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                             mounts,
                             clipboardPortFile: selectedPortFile,
                             profile,
-                            onRecreate,
                             replacementGuard: recreate => recreateInsideLifecycleLock(recreate, bindGuard),
                             onReady: (containerId, handoff) => {
                                 requiresLiveVerification = false;
@@ -224,10 +221,10 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 await ports.confirmOwnership();
                 ports.configLock(() => ports.restoreConfig(readyContainerName, profile), profile);
 
-                // Skip heavy setup if the container was already running before this
-                // launch; the setup lock guarantees a simultaneous creator has finished
-                // that work before this joiner reaches the lightweight path.
-                if (!wasAlreadyRunning) {
+                // Skip heavy setup if an earlier session finished it for this run of the
+                // container. A session that was stopped in between leaves no record.
+                const setup = ports.containerSetup(readyContainerName);
+                if (!setup.complete) {
                     // Setup steps. spawnSync blocks the event loop so wrapping in Promise.all
                     // doesn't actually parallelize — run each step with its own progress line
                     // so the user can see exactly where time is being spent.
@@ -246,21 +243,22 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
 
                     // Verify container is still running before exec.
                     readyContainerName = await ensureContainerExecSetupAvailable(
-                        readyContainerName, () => startContainer(undefined, undefined, undefined),
+                        readyContainerName, () => startContainer(undefined, undefined),
                         { running: ports.containerRunning, restarted: () => ports.report({ kind: "restarted" }) },
                     );
                     await ports.confirmOwnership();
                 } else {
-                    // Container already running — only rebuild MCP config (lightweight, may have changed)
+                    // Only rebuild MCP config (lightweight, may have changed)
                     const forwardedMcp = await ports.buildMcpConfig(profile, () => ports.restoreConfig(readyContainerName, profile));
                     if (forwardedMcp.length > 0) {
                         ports.report({ kind: "mcp-forwarded", names: forwardedMcp });
                     }
                 }
 
-                if (!wasAlreadyRunning) {
+                if (!setup.complete) {
                     ports.report({ kind: "progress", phase: "mise" });
                     ports.installProjectTools(readyContainerName, projectMountPath);
+                    setup.finish(readyContainerName);
                 }
 
                 // This is deliberately the final restart-capable readiness step. A
@@ -269,7 +267,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 if (shouldEnsureTool) {
                     ports.report({ kind: "progress", phase: "tools" });
                     readyContainerName = await ensureContainerExecTools(
-                        readyContainerName, setupTool, () => startContainer(undefined, undefined, undefined),
+                        readyContainerName, setupTool, () => startContainer(undefined, undefined),
                         { running: ports.containerRunning, install: ports.installTools, restarted: () => ports.report({ kind: "restarted" }), installFailure: cause => ports.setupToolFailure(cause) },
                     );
                     await ports.confirmOwnership();
@@ -308,7 +306,8 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             );
             // Ordinary commands do not depend on paste; keep synchronization in
             // the background while coding tools retain the first-sync gate.
-            ports.startClipboardBridge(containerName, clipboard, { required: commandTool !== undefined });
+            try { ports.startClipboardBridge(containerName, clipboard, { required: commandTool !== undefined }); }
+            catch (cause) { ports.report({ kind: "clipboard-unavailable", cause }); }
             const environment = ports.observeCommandEnvironment();
             if (environment.skippedKeys.length > 0) ports.report({ kind: "environment-skipped", keys: environment.skippedKeys });
             const envEntries: Array<[string, string]> = [
@@ -336,6 +335,8 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 envEntries.push(["BROWSER", "/usr/local/bin/ccc-open-url"]);
             }
             if (options.env) envEntries.push(...Object.entries(options.env));
+            const multiline = envEntries.filter(([, value]) => /[\r\n\0]/.test(value)).map(([key]) => key);
+            if (multiline.length > 0) ports.report({ kind: "environment-multiline", keys: [...new Set(multiline)] });
 
             let preparationStatus: number | null = null;
             let prepared: Prepared | undefined;

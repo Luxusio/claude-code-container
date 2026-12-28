@@ -18,10 +18,13 @@ import {
     openSync,
     readFileSync,
     statSync,
+    realpathSync,
 } from "fs";
 import { homedir } from "os";
-import { dirname, join, posix, resolve } from "path";
+import { basename, dirname, join, posix, resolve } from "path";
 import { fileURLToPath } from "url";
+import { MANAGED_CONTAINER_NAME_PATTERN, labStateVolumeName } from "./container/domain/managed-names.js";
+import { ContainerSilentError } from "./container/domain/container-silent.js";
 import { createContainerSessionHandoff } from "./container/application/container-session-handoff.js";
 import { createContainerLaunchArguments } from "./container/application/container-launch-arguments.js";
 import { createContainerRuntimeReadiness } from "./runtime/application/container-runtime-readiness.js";
@@ -80,6 +83,7 @@ import {
     getRuntimeInfo,
 } from "./container-runtime.js";
 import { ensureIdentityImage, normalizeImageId, getIdentityLabels, getIdentityMiseVolumeName, getIdentityCodexPackagesVolumeName, resolveContainerIdentity, type ContainerIdentity as ContainerUserIdentity } from "./container-identity.js";
+import { PROGRESS_STDIO } from "./progress-output.js";
 import { beginRuntimeBindCreation, recordRuntimeBindAuthority, settleRuntimeBindCreation, withRuntimeBindGuard, withRuntimeBindGuardAsync } from "./runtime/adapters/runtime-bind-authority.js";
 import type { RuntimeBindCreationTicket, RuntimeBindGuard } from "./runtime/ports/runtime-bind-authority.js";
 import { codexConfigFileAclScript, codexConfigDirectoryAclScript } from "./codex-config-acl.js";
@@ -89,6 +93,7 @@ import { createHostCredentialRefresh } from "./credentials/application/host-refr
 import { separateFolder } from "./account/adapters/profile-settings.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
+import { gitSshCommand } from "./credentials/adapters/ssh-material.js";
 export { gitSigningKeyRewriteShell, sshCredentialCopyShell } from "./credentials/adapters/ssh-material.js";
 import { cleanupOwnerDevices } from "./device-lab-cleanup.js";
 import { deviceLabContainerName, deviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
@@ -271,7 +276,9 @@ function deviceLabMountContractIdentity(
 }
 
 function prepareDeviceLabMountSources(stateRoot: string, ownerId: string): PreparedDeviceLabMountSources {
-    const cccRoot = ensureStableDirectory(dirname(stateRoot), "CCC state root");
+    // The way to the home folder may lead through links, for example to another disk. Below it nothing may.
+    const home = dirname(dirname(stateRoot));
+    const cccRoot = ensureStableDirectory(join(realpathSync(home), basename(dirname(stateRoot))), "CCC state root");
     const stableStateRoot = ensureStableDirectory(join(cccRoot.path, "devices"), "device-lab state root");
     const ownersRoot = ensureStableDirectory(join(stableStateRoot.path, "owners"), "device-lab owners root");
     const ownerRoot = ensureStableDirectory(join(ownersRoot.path, ownerId), "device-lab owner root");
@@ -398,6 +405,7 @@ export function buildDockerRunArgs(opts: DockerRunArgsOptions): string[] {
         "--hostname", plan.hostname, "--network", plan.network,
         "--security-opt", `seccomp=${plan.seccomp}`];
     for (const capability of plan.capabilities) args.push("--cap-add", capability);
+    for (const capability of plan.droppedCapabilities) args.push("--cap-drop", capability);
     if (plan.init) args.push("--init");
     for (const operation of plan.operations) {
         switch (operation.kind) {
@@ -423,7 +431,7 @@ export function buildDockerRunArgs(opts: DockerRunArgsOptions): string[] {
                 args.push(...runtimeExtraRunArgs());
                 break;
             case "ssh-command":
-                args.push("-e", "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/.ssh-copy/known_hosts -o IdentityFile=/tmp/.ssh-copy/id_rsa -o IdentityFile=/tmp/.ssh-copy/id_ed25519");
+                args.push("-e", `GIT_SSH_COMMAND=${gitSshCommand}`);
                 break;
             case "env":
                 args.push("-e", `${operation.key}=${operation.value}`);
@@ -460,7 +468,7 @@ export function isLabRunnerProfile(profile?: string): boolean {
 }
 
 export function getLabRunnerStateVolumeName(containerName: string): string {
-    return `${containerName}-lab-state`;
+    return labStateVolumeName(containerName);
 }
 
 export function buildContainerVmRunConfig(containerName: string): LabRunnerRunConfig {
@@ -533,9 +541,6 @@ function resolveHostSocketPath(): string {
 export function getContainerName(projectPath: string, profile?: string): string {
     return deviceLabContainerName(projectPath, profile);
 }
-
-const MANAGED_CONTAINER_NAME_PATTERN =
-    /^ccc-[a-z0-9-]*-[a-f0-9]{12}(?:--p--([a-z0-9][a-z0-9_.-]{0,63}))?$/;
 
 export interface ManagedProjectNamespaceCollision {
     containerId: string;
@@ -904,6 +909,11 @@ export function ensureDockerRunning(): void {
     throw new ContainerEngineUnavailableError(`${result.runtime} is not running.`);
 }
 
+/** The engine takes the filter for a pattern, and a profile name may contain a dot. */
+function exactNameFilter(name: string): string {
+    return `name=^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;
+}
+
 export function isContainerRunning(
     containerIdentifier: string,
     identifierKind: "name" | "id" = "name",
@@ -911,7 +921,7 @@ export function isContainerRunning(
     if (identifierKind === "id" && !/^[a-f0-9]{64}$/i.test(containerIdentifier)) return false;
     const containerFilter = identifierKind === "id"
         ? `id=${containerIdentifier}`
-        : `name=^${containerIdentifier}$`;
+        : exactNameFilter(containerIdentifier);
     const result = runtimeSpawnSync(["ps", "-q", "-f", containerFilter],
         { encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL" },
     );
@@ -1083,7 +1093,7 @@ function canExecContainerAfterBriefRetry(containerName: string): boolean {
 }
 
 export function isContainerExists(containerName: string): boolean {
-    const result = runtimeSpawnSync(["ps", "-aq", "--no-trunc", "-f", `name=^${containerName}$`],
+    const result = runtimeSpawnSync(["ps", "-aq", "--no-trunc", "-f", exactNameFilter(containerName)],
         { encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL" },
     );
     // Unknown must not bypass contract validation or authorize creation of a
@@ -1098,8 +1108,7 @@ export function isContainerExists(containerName: string): boolean {
 const SESSION_CONTAINER_LIST_TIMEOUT_MS = 30_000;
 
 function getListedContainerId(containerName: string): SessionContainerInspection {
-    const literalName = containerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const result = runtimeSpawnSync(["ps", "-aq", "--no-trunc", "-f", `name=^${literalName}$`],
+    const result = runtimeSpawnSync(["ps", "-aq", "--no-trunc", "-f", exactNameFilter(containerName)],
         { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: SESSION_CONTAINER_LIST_TIMEOUT_MS, killSignal: "SIGKILL" },
     );
     if (result.error || result.signal || result.status !== 0) {
@@ -1137,32 +1146,6 @@ export function isImageExists(): boolean {
         encoding: "utf-8",
     });
     return (result.stdout ?? "").trim().length > 0;
-}
-
-/**
- * Check if a container's image is outdated compared to the current IMAGE_NAME image.
- */
-export function isContainerImageOutdated(containerName: string): boolean {
-    try {
-        const containerResult = runtimeSpawnSync(["inspect", containerName, "--format", "{{.Image}}"],
-            { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-        );
-        if (containerResult.status !== 0) return false;
-
-        const imageResult = runtimeSpawnSync(["inspect", IMAGE_NAME, "--format", "{{.Id}}"],
-            { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-        );
-        if (imageResult.status !== 0) return false;
-
-        const containerImageSha = (containerResult.stdout ?? "").trim();
-        const currentImageSha = (imageResult.stdout ?? "").trim();
-
-        if (!containerImageSha || !currentImageSha) return false;
-
-        return containerImageSha !== currentImageSha;
-    } catch {
-        return false;
-    }
 }
 
 // === Combined Status (single inspect) ===
@@ -1216,7 +1199,7 @@ export function getImageLabel(imageName: string, label: string): string | null {
 }
 
 export function pullImage(imageRef: string): boolean {
-    const result = runtimeSpawnSync(["pull", imageRef], { stdio: "inherit" });
+    const result = runtimeSpawnSync(["pull", imageRef], { stdio: PROGRESS_STDIO });
     return result.status === 0;
 }
 
@@ -1586,13 +1569,19 @@ export function syncManagedMcpBundles(containerName: string): void {
     }
 }
 
-/** Validate the effective exec user, never infer it from mutable labels alone. */
+/** Validate the effective exec user, never infer it from mutable labels alone. Throws if the container gives no answer. */
 function containerExecIdentityMatches(containerId: string, identity: ContainerUserIdentity): boolean {
     const result = runtimeSpawnSync(["exec", containerId, "sh", "-c",
         'printf "%s:%s:%s:%s" "$(id -u)" "$(id -g)" "$(id -un)" "$HOME"'],
         { encoding: "utf-8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] });
-    return !result.error && result.status === 0
-        && result.stdout.trim() === `${identity.uid}:${identity.gid}:ccc:/home/ccc`;
+    if (result.error || result.status !== 0) {
+        const paused = runtimeSpawnSync(["inspect", "--format", "{{.State.Paused}}", containerId],
+            { encoding: "utf-8", timeout: 5_000, stdio: ["ignore", "pipe", "pipe"] });
+        throw new ContainerSilentError(paused.status === 0 && String(paused.stdout).trim() === "true"
+            ? `The container is paused. Continue it with: ${runtimeCli()} unpause ${containerId.slice(0, 12)}`
+            : "The container did not answer, so its user could not be checked. Nothing was changed. Wait a moment and run the same command again.");
+    }
+    return result.stdout.trim() === `${identity.uid}:${identity.gid}:ccc:/home/ccc`;
 }
 
 /** Preparation pins the image before any shared mutation guard is acquired. */
@@ -1685,7 +1674,7 @@ function startProjectContainerLocked(
     ensureDirs: () => void,
     options: ProjectContainerStartOptions = {},
 ): string {
-    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard, onReady, onStarted, onBeforeMutation } = options;
+    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, onReady, onStarted, onBeforeMutation } = options;
     const initiallyRunningContainerId = options.expectedRunningId;
     if (bindGuard.root !== resolve(cccHome())) throw new Error("Container startup requires the current CCC home's bind-publication guard.");
     const { identity, imageId, existingContainerId } = prepared;
@@ -1749,7 +1738,8 @@ function startProjectContainerLocked(
         if (runtimeInfo.runtime === "docker" && runtimeInfo.dockerDesktop) {
             sshAgentSocket = "/run/host-services/ssh-auth.sock";
         }
-    } else {
+    } else if (process.platform !== "win32") {
+        // The agent of Windows listens at a named pipe, which no container can open.
         const hostSock = process.env.SSH_AUTH_SOCK;
         if (hostSock && existsSync(hostSock)) sshAgentSocket = hostSock;
     }
@@ -2033,8 +2023,7 @@ function startProjectContainerLocked(
                 id, verificationMounts, labRunner, fullPath, identity, reportReason, bindGuard,
             ),
         isRunning: isContainerRunning,
-        canExec: canExecContainer,
-        canExecAfterBriefRetry: canExecContainerAfterBriefRetry,
+        canExec: canExecContainerAfterBriefRetry,
         deviceSourcesMatch: () => preparedDeviceLabMountSourcesMatch(preparedDeviceLabSources),
         syncMcp: (id) => { queueHelper(id, syncManagedMcpBundles); },
         fixSsh: (id) => { queueHelper(id, fixSshPermissions); },
@@ -2146,6 +2135,12 @@ function startProjectContainerLocked(
             return runArgs;
         },
         beforeCreating: prepareRetainedState,
+        // The engine answered, so nothing is being created any more. After a timeout it may still be.
+        afterRefusedCreate: () => {
+            if (!creation || !getListedContainerId(containerName).known) return;
+            settleRuntimeBindCreation(bindGuard, creation);
+            creation = undefined;
+        },
         createFailureHint: CONTAINER_INIT_UNAVAILABLE_HINT,
         labWarning: () => isLabRunnerProfile(profile) && labRunner.status === "unsupported"
             ? { unsupportedReason: labRunner.unsupportedReason }

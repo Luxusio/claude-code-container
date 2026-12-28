@@ -39,6 +39,13 @@ for line in evidence.splitlines():
 sys.exit(kind if kind is not None else 13)
 `;
 
+/** The names under which OpenSSH looks for a key by itself, those that most people use first. */
+const SSH_KEY_NAMES = ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk"];
+
+/** Git runs this in a shell. Only keys that are there are named, because ssh complains about the others. */
+export const gitSshCommand = "ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/.ssh-copy/known_hosts"
+    + ` $(for key in ${SSH_KEY_NAMES.join(" ")}; do [ ! -f /tmp/.ssh-copy/$key ] || printf " -o IdentityFile=/tmp/.ssh-copy/%s" $key; done)`;
+
 export function gitSigningKeyRewriteShell(): string {
     return [
         "config_path=$1",
@@ -50,7 +57,7 @@ export function gitSigningKeyRewriteShell(): string {
         "  normalized_signing_key=$(printf '%s' \"$signing_keys\" | tr '\\\\' '/')",
         "  key_name=${normalized_signing_key##*/}",
         "  case \"$key_name\" in",
-        "    id_rsa|id_ed25519|id_ecdsa|id_dsa|id_ed25519_sk|id_ecdsa_sk)",
+        `    ${SSH_KEY_NAMES.join("|")})`,
         "      expected_signing_key=$host_ssh_root/$key_name",
         "      copied_signing_key=$copied_ssh_root/$key_name",
         "      if [ -f \"$copied_ssh_root/.ccc-copy-complete\" ] && [ ! -L \"$copied_ssh_root/.ccc-copy-complete\" ] && [ \"$normalized_signing_key\" = \"$expected_signing_key\" ] && [ -f \"$copied_signing_key\" ] && [ ! -L \"$copied_signing_key\" ]; then",

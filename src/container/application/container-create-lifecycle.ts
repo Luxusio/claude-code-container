@@ -37,7 +37,7 @@ export function createContainerCreateLifecycle<PreparedCreate>(ports: ContainerC
             ports.assertFilesystemSources();
             const result = ports.create(prepared);
             if (result.kind === "failed") {
-                ports.reportCreateFailure();
+                ports.reportCreateFailure(result.reason);
                 return { kind: "refused", failure: { kind: "create-failed" } };
             }
             const createdContainerId = result.containerId;

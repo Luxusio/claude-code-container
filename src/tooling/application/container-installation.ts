@@ -47,10 +47,8 @@ export function createContainerToolInstallation<ProbeHandle, Evidence>(ports: Co
         if (cached.kind === "invalid") return ports.fail({ kind: "npm-cache-invalid", command: tool.cmd });
         if (cached.kind === "missing") {
             ports.report({ kind: "npm-installing", command: tool.cmd });
-            requireMutation(ports.cleanupNpmPackage(target, tool), "npm-cleanup", tool.cmd);
-            requireMutation(ports.cleanupNpmShim(target, tool), "npm-shim-cleanup", tool.cmd);
+            requireMutation(ports.installNpmRuntime(target), "npm-runtime", tool.cmd);
             requireMutation(ports.installNpm(target, tool), "npm-install", tool.cmd);
-            requireMutation(ports.reshimNpm(target), "npm-reshim", tool.cmd);
         }
         requireMutation(ports.writeNpmWrapper(target, tool), "npm-wrapper", tool.cmd);
     }

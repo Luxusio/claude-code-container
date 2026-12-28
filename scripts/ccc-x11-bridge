@@ -95,7 +95,7 @@ bridge_http_get() {
     response=$(curl -fs --connect-timeout 2 --max-time 5 "$@" \
         -H "Authorization: Bearer $token" -o "$destination" \
         -w '%{http_code}:%header{x-ccc-clipboard-marker}' \
-        "$url/clipboard/$endpoint" 2>/dev/null) || return 1
+        "$url/clipboard/$endpoint" 2>/dev/null) || return
     http_status=${response%%:*}
     http_marker=${response#*:}
     [[ "$http_marker" =~ ^[0-9]{1,20}$ ]] || http_marker=""
@@ -112,8 +112,11 @@ bridge_read_host() {
         host_file="$bridge_tmp/host-image"
         host_sig="img:$(bridge_signature "$host_file")"
     else
-        bridge_http_get text "$bridge_tmp/host-text" --max-filesize 1048576 || return 1
-        [ "$(wc -c < "$bridge_tmp/host-text")" -le 1048576 ] || return 1
+        # Text over 1 MiB counts as an empty clipboard. An error would keep the bridge from ever becoming ready.
+        local result=0
+        bridge_http_get text "$bridge_tmp/host-text" --max-filesize 1048576 || result=$?
+        [ "$result" = 0 ] || [ "$result" = 63 ] || return 1
+        if [ "$result" = 63 ] || [ "$(wc -c < "$bridge_tmp/host-text")" -gt 1048576 ]; then : > "$bridge_tmp/host-text"; fi
         host_mode=UTF8_STRING
         host_file="$bridge_tmp/host-text"
         host_sig="txt:$(bridge_signature "$host_file")"

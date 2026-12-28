@@ -32,7 +32,7 @@ vi.mock("../container-runtime.js", async () => {
     const runner = () => { const capturedCli = "docker"; return { invocation,
         spawnSync: (args: readonly string[], options?: import("child_process").SpawnSyncOptions) => mocks.spawn(capturedCli, args, options),
     }; };
-    return { ...({ runtimeCli: () => "docker", getRuntimeInfo: () => ({ rootless: false, flavor: "docker-native" }) }), getRuntimeInvocation: () => invocation, bindNativeRuntimeInvocation: runner,
+    return { ...({ selinuxRunArgs: () => [], bindMountSpec: (source: string, target: string) => `type=bind,src=${source},dst=${target}`, runtimeCli: () => "docker", getRuntimeInfo: () => ({ rootless: false, flavor: "docker-native" }) }), getRuntimeInvocation: () => invocation, bindNativeRuntimeInvocation: runner,
         runtimeSpawnSync: (args: readonly string[], options?: import("child_process").SpawnSyncOptions) => runner().spawnSync(args, options),
         runWithNativeRuntimeInvocation: <T>(_invocation: unknown, operation: () => T): T => operation() };
 });

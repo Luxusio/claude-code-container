@@ -168,6 +168,7 @@ vi.mock("../session.js", async original => {
     withContainerLifecycleLock: (_key: string, operation: () => unknown) => operation(),
     withContainerSetupLockAsync: async (_key: string, operation: () => unknown) => operation(),
 }; });
+vi.mock("../container/adapters/setup-record.js", () => ({ observeContainerSetup: () => ({ complete: f.running, finish: vi.fn() }) }));
 vi.mock("../container-setup.js", () => ({
     CLAUDE_BIN_PATH: "/home/ccc/.local/bin/claude", ensureUvAvailable: () => f.events.push("uv"),
     ensureClaudeInContainer: f.claude,
@@ -408,7 +409,7 @@ it.each([false, true])("native prepared command preserves literal arguments and 
     try {
         expect(await ports.launchCommand(prepared, { interactive: true, terminal })).toBe(17);
         expect(f.envEntries).toEqual(environment);
-        expect(f.command).toHaveBeenCalledExactlyOnceWith("podman", ["exec", "-w", "/project/repo-id", "--env-file", "/fixture/exec.env", ...(terminal ? ["-it", "-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor", "-e", "TERM_PROGRAM=vscode", "-e", "TERM_PROGRAM_VERSION=fixture-version", "-e", "COLORFGBG=15;0"] : []), "-e", expect.stringMatching(/^CCC_TERMINAL_SESSION=[0-9a-f-]{36}$/), f.finalId, ...argumentsToCommand], true, expect.objectContaining({invocation: expect.objectContaining({version: 1}), spawnSync: expect.any(Function)}), ["exec", f.finalId, "/bin/sh", "-c", expect.any(String), "ccc", expect.stringMatching(/^[0-9a-f-]{36}$/)]);
+        expect(f.command).toHaveBeenCalledExactlyOnceWith("podman", ["exec", "-w", "/project/repo-id", "--env-file", "/fixture/exec.env", ...(terminal ? ["-it", "-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor", "-e", "TERM_PROGRAM=vscode", "-e", "TERM_PROGRAM_VERSION=fixture-version", "-e", "COLORFGBG=15;0"] : ["-i"]), "-e", expect.stringMatching(/^CCC_TERMINAL_SESSION=[0-9a-f-]{36}$/), f.finalId, ...argumentsToCommand], true, expect.objectContaining({invocation: expect.objectContaining({version: 1}), spawnSync: expect.any(Function)}), ["exec", f.finalId, "/bin/sh", "-c", expect.any(String), "ccc", expect.stringMatching(/^[0-9a-f-]{36}$/)]);
         expect(f.events).not.toContain("unlink");
     } finally { ports.disposeCommand(prepared); }
     expect(f.events).toEqual(["unlink"]);
@@ -514,7 +515,7 @@ it("native project setup and clipboard bridge keep their existing argv and strea
         .mockReturnValue({status: 0, stdout: "", stderr: ""});
     expect(() => ports.installProjectTools(f.finalId, "/project/path with spaces")).not.toThrow();
     ports.startClipboardBridge(f.finalId, {url: "http://127.0.0.1:4321", token: "literal:token $(not shell)"});
-    expect(f.spawn).toHaveBeenNthCalledWith(1, "docker", ["exec", "-w", "/project/path with spaces", f.finalId, "sh", "-c", "mise trust -a >/dev/null 2>&1 || true; mise install -y || true"], {stdio: "inherit"});
+    expect(f.spawn).toHaveBeenNthCalledWith(1, "docker", ["exec", "-w", "/project/path with spaces", f.finalId, "sh", "-c", "mise trust -a >/dev/null 2>&1 || true; mise install -y || true"], {stdio: ["ignore", 2, 2]});
     expect(f.spawn).toHaveBeenNthCalledWith(2, "docker", ["exec", "-d", "--env-file", expect.any(String), f.finalId, "/usr/local/bin/ccc-x11-bridge"], {stdio: "ignore", timeout: 15000});
     expect(f.spawn).toHaveBeenNthCalledWith(3, "docker", ["exec", "--env-file", expect.any(String), f.finalId, "/usr/local/bin/ccc-x11-bridge", "--wait-ready"], {stdio: "ignore", timeout: 15000});
 });

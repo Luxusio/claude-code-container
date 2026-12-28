@@ -24,9 +24,10 @@ additional validation, retry or resource effect is added.
 Daemon socket sources bypass caller-container translation. Ordinary absolute
 caller paths translate only in nested Docker, regardless of test-runner markers,
 using the first longest destination match with its path boundary. Windows Desktop source
-normalization precedes native path joining. Readonly suffix precedes SELinux Z;
-named volumes do not relabel. Relabel off/force short circuits remain distinct
-from auto Podman observation. Runtime extra arguments observe facts before the
+normalization precedes native path joining. On a host with SELinux the
+container runs with `label=disable`; files of the host are never relabelled,
+because a label for one container shuts out every other program that uses them.
+`CCC_SELINUX_RELABEL=off|force` decides without looking at Podman. Runtime extra arguments observe facts before the
 unconditional cgroups override and the conditional nested-container marker.
 
 The network is part of the plan: the isolated network when the caller gives one,

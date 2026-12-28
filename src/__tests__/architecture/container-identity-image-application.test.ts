@@ -26,6 +26,7 @@ function fixture(observations: (IdentityImageObservation | null)[]) {
         observeAccount: observed => { effect("probe", observed.Id); return "1234:2345:/home/ccc:ccc"; },
         tagBase: (original, tag) => { effect("tag", original, tag); return undefined; },
         buildImage: (tag, name, target, expected) => { effect("build", tag, name, target, expected); return undefined; },
+        removeOutdatedImages: name => { effect("outdated", name); return undefined; },
         removeDerivedImage: name => { effect("remove", name); return undefined; },
     };
     return { events, ports };
@@ -47,7 +48,7 @@ describe("whole identity image application", () => {
     it("tags the original bare base, builds and revalidates before returning the original bare Id", () => {
         const { ports, events } = fixture([null, image()]);
         expect(prepareIdentityImage(base, identity, ports)).toBe(builtId);
-        expect(events.map(event => event[0])).toEqual(["digest", "lock", "inspect", "tag", "build", "inspect", "probe", "unlock"]);
+        expect(events.map(event => event[0])).toEqual(["digest", "lock", "inspect", "tag", "build", "inspect", "probe", "outdated", "unlock"]);
         expect(events[3]).toEqual(["tag", base, `ccc-identity-base:${base}`]);
         expect(events[4]).toEqual(["build", `ccc-identity-base:${base}`, "ccc-identity:known-label-hash", identity, labels]);
     });

@@ -121,8 +121,8 @@ export function createNativeContainerCreateLifecycle(
         reportLabWarning() {
             return receiver.reportLabWarning();
         },
-        reportCreateFailure() {
-            return receiver.reportCreateFailure();
+        reportCreateFailure(reason) {
+            return receiver.reportCreateFailure(reason);
         },
         prepareCreate() {
             return receiver.prepareCreate();

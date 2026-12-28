@@ -21,7 +21,7 @@ export const EXCLUDE_ENV_KEYS = new Set([
     // Claude
     "CLAUDE_CONFIG_DIR",
     // CCC internal
-    "CCC_TOOL",
+    "CCC_TOOL", "CCC_CONTAINER_NAME",
     // Windows system (paths are meaningless inside Linux container)
     "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
     "ProgramFiles", "ProgramFiles(x86)", "ProgramData",
