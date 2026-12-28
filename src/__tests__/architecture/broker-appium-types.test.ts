@@ -225,6 +225,12 @@ describe("Appium request contracts", () => {
         for (const text of ["", "\u0000", "a\u001bb", "a\u0008"]) expect(post("ios-simulator", "/keys", { text, value: [...text] })).toMatchObject({ ok: false, error: "invalid-appium-keys-body" });
     });
 
+    it("clears a clipboard and fills it with a long text, and refuses what is not Base64", () => {
+        const clipboard = (content: unknown) => post("android-emulator", "/appium/device/set_clipboard", { content, contentType: "plaintext", label: "text" });
+        for (const text of ["", "short", "가".repeat(14_000)]) expect(clipboard(Buffer.from(text).toString("base64"))).toMatchObject({ ok: true });
+        for (const content of [undefined, "a", "ab\ncd", "a=bc", "ab c"]) expect(clipboard(content)).toMatchObject({ ok: false, error: "invalid-appium-clipboard-body" });
+    });
+
     it("rejects a path escaping the broker-owned WebDriver session", () => {
         expect(validateAppiumRequestParams({ backend: "android-emulator", deviceId: "pixel", method: "GET", path: "/../source" })).toEqual({
             ok: false, reason: "invalid", error: "invalid-appium-request-path",

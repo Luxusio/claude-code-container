@@ -124,8 +124,8 @@ describe("X11 public native controls",()=>{
         expect(fixture.calls).toEqual([["xdotool",argv]]);
     });
     it.each([["up","4"],["down","5"],["left","6"],["right","7"]])("maps %s scroll with the default amount",async(direction,button)=>{
-        expect(payload(await display("display_scroll",{x:2,y:4,direction}))).toMatchObject({scrolled:{x:2,y:4,direction,amount:3},provider:"xdotool"});
-        expect(fixture.calls).toEqual([["xdotool",["mousemove","2","4","click","--repeat","3",button]]]);
+        expect(payload(await display("display_scroll",{x:2,y:4,direction}))).toMatchObject({scrolled:{x:2,y:4,direction,amount:1},provider:"xdotool"});
+        expect(fixture.calls).toEqual([["xdotool",["mousemove","2","4","click","--repeat","1",button]]]);
     });
     it("preserves explicit scroll amount and refuses unknown direction before execution",async()=>{
         await display("display_scroll",{x:2,y:4,direction:"down",amount:0});

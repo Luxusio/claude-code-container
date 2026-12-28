@@ -312,6 +312,7 @@ export function createDeviceRequest(ports) {
             launchHost: args?.launchHost,
             port: args?.port,
             timeoutMs: args?.timeoutMs,
+            brokerProbeTimeoutMs: args?.brokerProbeTimeoutMs,
             rpcTimeoutMs: args?.rpcTimeoutMs,
             launchTimeoutMs: args?.launchTimeoutMs,
             appiumPort: args?.appiumPort,
@@ -390,7 +391,6 @@ export function createDeviceRequest(ports) {
             const probe = ports.implicitBrokerProbeOptions({ ...routeArgs, port: args.port ?? args.brokerPort });
             if (!probe) return implicitBrokerUnavailableResult("device-lifecycle-broker");
             brokerArgs = { ...routeArgs, ...probe,
-                ...(ports.macosTartCreateRpcTimeoutMs({...args, command: name}) !== null ? {timeoutMs: args.timeoutMs, brokerProbeTimeoutMs: probe.brokerProbeTimeoutMs ?? probe.timeoutMs} : {}),
                 devicePort: args.devicePort };
         }
         const result = await ports.invokeBrokerLifecycle({
@@ -427,7 +427,6 @@ export function createDeviceRequest(ports) {
             const result = await ports.invokeBrokerLifecycle({
                 ...args,
                 ...probe,
-                ...(ports.macosTartCreateRpcTimeoutMs({...args, command: name}) !== null ? {timeoutMs: args.timeoutMs, brokerProbeTimeoutMs: probe.brokerProbeTimeoutMs ?? probe.timeoutMs} : {}),
                 ...brokerLifecycleExecutionTimeout({ ...args, backend: requestedBackend, command: name }),
                 devicePort: args?.port,
                 action: "invoke",
@@ -948,14 +947,32 @@ export function createDeviceRequest(ports) {
         ];
     }
 
+    /** @param {import("../ports/device-request.mjs").DeviceRecord} device @param {string} [backend] */
+    function listed(device, backend) {
+        return !backend || device.backend === backend || (backend === CURRENT_DISPLAY_DEVICE_ID && device.id === CURRENT_DISPLAY_DEVICE_ID);
+    }
+
     /** @param {Args} [args] @returns {Promise<Result>} */
     async function handleDeviceList(args = {}) {
         if (!optsOutOfImplicitBroker(args)) {
             const probe = ports.implicitBrokerProbeOptions(args);
             if (probe) {
                 const inventory = await ports.observeBrokerInventory({ ...args, ...probe });
+                // The display and the QEMU machines live in the container. The broker does not know them.
+                const display = ports.currentDisplayTarget(), machines = ports.listLinuxVmDevices();
                 if (!inventory.ok || !Array.isArray(inventory.backends)) {
-                    return ports.presentBrokerReceipt(inventory.receipt, {routedBy: "device-list-broker-implicit"});
+                    const failure = /** @type {{error?: unknown, remedy?: unknown}} */ (inventory.receipt);
+                    const ofContainer = [display, ...machines].filter((device) => listed(device, args.backend));
+                    if (args.backend !== CURRENT_DISPLAY_DEVICE_ID && ofContainer.length === 0) return ports.presentBrokerReceipt(inventory.receipt, {routedBy: "device-list-broker-implicit"});
+                    return ports.jsonResult({
+                        ownerId: ports.ownerId(),
+                        devices: ofContainer,
+                        ...(args.backend === CURRENT_DISPLAY_DEVICE_ID ? {} : { partial: true, errors: [{
+                            error: typeof failure?.error === "string" ? failure.error : "broker-inventory-unavailable",
+                            ...(typeof failure?.remedy === "string" ? { remedy: failure.remedy } : {}),
+                        }] }),
+                        routedBy: "device-list-broker-implicit",
+                    });
                 }
                 const failed = inventory.backends.filter((entry) => entry?.error
                     && (!args.backend || LIFECYCLE_STATE_BACKENDS.get(entry.stateKey || "") === args.backend));
@@ -971,17 +988,16 @@ export function createDeviceRequest(ports) {
                 return ports.jsonResult({
                     ownerId: ports.ownerId(),
                     devices: [
-                        ports.currentDisplayTarget(),
+                        display,
                         ...inventory.backends.flatMap((entry) => Array.isArray(entry?.devices) ? entry.devices : []),
-                        // These live in the container. The broker does not know them.
-                        ...ports.listLinuxVmDevices(),
-                    ].filter((device) => !args.backend || device.backend === args.backend || (args.backend === CURRENT_DISPLAY_DEVICE_ID && device.id === CURRENT_DISPLAY_DEVICE_ID)),
+                        ...machines,
+                    ].filter((device) => listed(device, args.backend)),
                     ...(failed.length > 0 ? { partial: true, errors: failed.map(({ stateKey, error }) => ({ stateKey, error })) } : {}),
                     routedBy: "device-list-broker-implicit",
                 });
             }
         }
-        return ports.jsonResult({ ownerId: ports.ownerId(), devices: directDeviceList().filter((device) => !args.backend || device.backend === args.backend || (args.backend === CURRENT_DISPLAY_DEVICE_ID && device.id === CURRENT_DISPLAY_DEVICE_ID)), routedBy: "device-list-direct" });
+        return ports.jsonResult({ ownerId: ports.ownerId(), devices: directDeviceList().filter((device) => listed(device, args.backend)), routedBy: "device-list-direct" });
     }
 
     /** @param {string} name @param {Args} args */

@@ -41,7 +41,7 @@ function x11(ports, name, args) {
         if (!desktopPointValid(args.x, args.y)) return refused('invalid-pointer-coordinates');
         return observed(name, args, ports.movePointer(Number(args.x), Number(args.y)));
     }
-    const { x, y, button = 'left', key, text, direction, amount = 3 } = args;
+    const { x, y, button = 'left', key, text, direction, amount = 1 } = args;
     if (name === 'display_click') return observed(name, { ...args, button }, ports.click(x, y, button));
     if (name === 'display_double_click') return observed(name, { ...args, button }, ports.doubleClick(x, y, button));
     if (name === 'display_key') return observed(name, args, ports.key(key));
