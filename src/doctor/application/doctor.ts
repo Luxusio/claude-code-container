@@ -1,11 +1,15 @@
-import type { DoctorCheck, DoctorReport, DoctorRequest } from "../domain/doctor.js";
+import type { DoctorCheck, DoctorReport, DoctorRequest, DoctorRuntimeInfo } from "../domain/doctor.js";
 import type { DoctorPorts } from "../ports/doctor.js";
 
 /** Complete synchronous diagnosis; native authority is supplied by trusted composition. */
 export function createDoctor(ports: DoctorPorts): (request: DoctorRequest) => DoctorReport {
     return ({ projectId, containerName }) => {
         const checks: DoctorCheck[] = [];
-        const info = ports.runtimeInfo();
+        let info: DoctorRuntimeInfo;
+        try { info = ports.runtimeInfo(); } catch (error) {
+            checks.push({ kind: "runtime-unknown", status: "error", reason: error instanceof Error ? error.message : String(error) });
+            return { ok: false, checks };
+        }
         if (!ports.daemonRunning()) {
             checks.push({ kind: "runtime", status: "error", info, version: null });
             return { ok: false, checks };

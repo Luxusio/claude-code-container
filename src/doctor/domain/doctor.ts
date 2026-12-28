@@ -18,6 +18,8 @@ export type DoctorLauncherObservation =
     | { kind: "missing" };
 export type DoctorCheck =
     | { kind: "runtime"; status: "ok" | "error"; info: DoctorRuntimeInfo; version: string | null }
+    /** Which engine it is could not be found out. */
+    | { kind: "runtime-unknown"; status: "error"; reason: string }
     | { kind: "image"; status: DoctorSeverity; image: DoctorImageObservation; expectedVersion: string }
     | { kind: "container"; status: "ok" | "warn"; state: "running" | "stopped" | "missing"; name: string }
     | { kind: "mise-cache"; status: "ok" | "warn"; volumeName: string; exists: boolean }
