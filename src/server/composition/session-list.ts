@@ -42,7 +42,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         const all = await listSessions(owner,project), registry = agentsOf(project);
         for (const s of all) if (hasEnded(s)) registry?.over(s.id);
         const gone = all.filter(s => s.state === "lost").map(s => s.id);
-        if (gone.length) try { lost?.(project,gone); } catch (error) { report?.(error); }
+        try { lost?.(project,gone); } catch (error) { report?.(error); }
         return all;
     }
     /** The same for a start. What cannot be read cannot be repeated either: the new owner sets that file aside and begins an empty list. */

@@ -1,9 +1,14 @@
 import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, openTree, projectOf, ProjectError, release, relink } from "../domain/registry.js";
-import type { FolderIdentity, KnownFolder, Project } from "../domain/registry.js";
+import type { Checkout, CheckoutState, FolderIdentity, KnownFolder, Project } from "../domain/registry.js";
 import type { Clock, ProjectFolders, ProjectStore } from "../ports/store.js";
 
 export function createProjects(store: ProjectStore, folders: ProjectFolders, clock: Clock) {
-    const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(c => ({id:c.id,path:c.path,state:checkoutState(c,folders.observe)}))});
+    /** Looks at the folder only for who asks for its state, and once. Most callers take one project out of the list, and there can be hundreds. */
+    function shownCheckout(checkout: Checkout) {
+        let state: CheckoutState | undefined;
+        return {id:checkout.id,path:checkout.path,get state() { return state ??= checkoutState(checkout,folders.observe); }};
+    }
+    const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(shownCheckout)});
     /** A project in a new folder. The folder goes again if the project cannot be saved, so another try gets the same name. */
     function begin(path: string, change: (project: Project) => void = () => {}) {
         try {

@@ -33,7 +33,7 @@ let quitting = false, asking = false, again = false;
 
 const tell = (options: Electron.MessageBoxOptions) => show(window && !window.isDestroyed() ? window : undefined,options);
 const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ""; } };
-const isPage = (url: string) => address !== undefined && originOf(url) === originOf(address.url);
+const isPage = (url: string) => address !== undefined && [originOf(address.url),...address.origins ?? []].includes(originOf(url));
 
 /** Asked once for each start of a server, because the user may have changed the shell files. */
 async function shellEnvironment() {

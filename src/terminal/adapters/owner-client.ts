@@ -5,6 +5,7 @@ import { request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { turnLog } from "../../failure/adapters/log-file.js";
 import { closingAgent } from "../../closing-agent.js";
 import { Hold, type Fate } from "../application/hold.js";
 import {
@@ -137,14 +138,15 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
         preparePrivateDirectory(directory);
         let over = true;
         function run() {
-            const log = openSync(join(directory,"owner.log"),"a",0o600);
+            turnLog(log);
+            const errors = openSync(log,"a",0o600);
             over = false;
             try {
                 // A new session and no inherited terminal: closing the server's terminal must not reach it.
-                const child = spawn(command,args,{cwd:homedir(),detached:true,stdio:["ignore","ignore",log],windowsHide:true,env:process.env});
+                const child = spawn(command,args,{cwd:homedir(),detached:true,stdio:["ignore","ignore",errors],windowsHide:true,env:process.env});
                 child.once("error",() => { over = true; }).once("exit",() => { over = true; });
                 child.unref();
-            } finally { closeSync(log); }
+            } finally { closeSync(errors); }
         }
         // If several servers launch at once, the owner's own lock lets one win and the others end.
         // A process that still lives gets time: macOS examines newly installed programs on their first start.

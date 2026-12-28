@@ -50,7 +50,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 - If more than 1 Mi characters wait for that terminal, the owner pauses the program until they are read.
 - On macOS node-pty 1.1.0 leaves two terminal devices open for each start, and a computer has 511. The owner closes them itself. One kernel queue per start remains open until the owner ends; it is no terminal device. node-pty fixes both in 1.2.0, which is not released yet. If the computer has fewer terminals left than a start needs, the start is refused with `terminals-exhausted`. On macOS a start needs two, because the library opens one more for a moment.
 - Every request names a project. A session of another project answers `not-found`.
-- Limits: 8 running and 16 listed sessions per project and kind, 64 running in total. A start in a full list removes the session that ended longest ago and is not archived.
+- Limits: 8 running sessions and 16 that are not archived per project and kind, 64 running in total. A start in a full list removes the session that ended longest ago and is not archived. Archived sessions do not count and stay until the user removes them. The output of the 64 that ended last stays in memory. All projects together keep 2000 records.
 - What is stored about a session, and what is not, is [listed below](#what-is-on-disk).
 - Deleting or damaging `~/.ccc/run` or `~/.ccc/server/{pty,state}` is repaired by the living process within seconds, also if only the socket is gone. New clients wait for that. A sign of life in the other folder prevents a second owner or server.
 - A second `ccc agent serve` adds its folder to the running server, prints the same address and ends. A silent but living server or owner is never replaced.

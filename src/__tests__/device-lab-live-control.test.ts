@@ -159,6 +159,11 @@ describe("live wire", () => {
     });
 
     it("refuses a stream that is something else", () => {
+        // An event is refused by its length alone, before the rest of it arrives.
+        const head = Buffer.from([0, 0, 32, 0, 1]), large = encodeLiveFrame(1, { ...picture, data: new Uint8Array(2 * 1024 * 1024) }), seen = vi.fn();
+        expect(() => readLiveMessages(seen)(head)).toThrow("live-wire-invalid");
+        readLiveMessages(seen)(large);
+        expect(seen).toHaveBeenCalledTimes(1);
         expect(() => readLiveMessages(() => undefined)(Buffer.from("Error: no such container\n"))).toThrow("live-wire-invalid");
         expect(() => readLiveLines(() => undefined)(Buffer.alloc(70_000, 97))).toThrow("live-wire-invalid");
     });

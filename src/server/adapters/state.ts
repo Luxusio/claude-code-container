@@ -11,6 +11,7 @@ import { cccHome, runDir } from "../../home-layout.js";
 import { askLocal } from "../../local-request.js";
 import { readPrivateJson } from "../../private-json.js";
 import { ServerError } from "./errors.js";
+import { keepEarlier } from "./json-store.js";
 
 // Not in run/: that folder may be deleted while this server works, and must not hide it.
 export const serverDirectory = () => join(cccHome(),"server","state");
@@ -125,7 +126,10 @@ export function setCoordinatorAside(project: string): number | undefined {
     return port;
 }
 export const coordinatorIsSaved = (project: string) => existsSync(savedFile(project));
-export const saveCoordinator = (project: string, value: SavedCoordinator) => writeJsonFileAtomically(savedFile(project),{version:linksVersion,...value});
+export function saveCoordinator(project: string, value: SavedCoordinator) {
+    keepEarlier(savedFile(project),linksVersion);
+    writeJsonFileAtomically(savedFile(project),{version:linksVersion,...value});
+}
 
 type Published = ReturnType<typeof endpoint>;
 /** A coordinator of an earlier version may still serve this folder. PIDs alone cannot tell. */
