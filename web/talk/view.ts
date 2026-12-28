@@ -6,6 +6,7 @@ import { isPicture, nameOf, withFiles, filesIn } from "../../src/talk/domain/fil
 import type { App, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { createDrafts, joinTexts } from "../app/drafts";
+import { settled } from "../app/written";
 import { explain, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { runtimes, sessionState } from "../app/labels";
@@ -23,7 +24,7 @@ import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { parts, beganOtherwise, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { parts, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -57,6 +58,52 @@ function roomIn(value: unknown): Room | undefined {
     return {draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
         own:new Map(own.map(o => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}]))};
 }
+type Moved = (from: string, to: string) => void;
+/** What the user wrote in each conversation, and what is known of it. One for all places of the page that show conversations: the same one can be the main one of its
+ *  project, a thread beside that, and a session by itself. */
+function createRooms() {
+    const views = new Set<Moved>(), store = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
+        written:isLeft,
+        join(a,b) {
+            for (const [id,own] of a.own) b.own.set(id,own);
+            b.files.unshift(...a.files);
+            return Object.assign(b,{...a,...b,answer:b.answer ?? a.answer,listened:a.listened || b.listened,draft:joinTexts(a.draft,b.draft)});
+        },
+        kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
+        moved(from,to) { for (const moved of views) moved(from,to); }});
+    const pins = createDrafts<Pin[]>({fresh:() => [],written:all => all.some(p => p.text.trim()),
+        // The viewer writes into the list that it was given.
+        join(a,b) { b.unshift(...a); return b; },
+        kept:{name:"pins",out(all) { const some = all.filter(p => p.text.trim()).map(p => ({...p})); return some.length ? some : undefined; },in:value => value as Pin[]}});
+    const rooms: typeof store = {...store,save() { store.save(); names.save(); }};
+    /** By session: the conversation that it shows, if the page has another key for that. A session that goes on with it takes this along.
+     *  Kept as long as something of the user is kept there, or the page of the session would not find that after a reload. */
+    const laterKeys = new Map<string,string>(), names = createDrafts<{key: string; /** Its words may be known a moment later than this. */ found?: true}>({fresh:() => ({key:""}),written:() => false,join:(_,b) => b,
+        kept:{name:"talk-of",out({key,found}) { const its = store.known(key); return (its ? roomOut(its) : found) ? key : undefined; },in:value => typeof value === "string" ? {key:value,found:true} : undefined},
+        moved(from,session) {
+            const name = names.known(session);
+            if (from !== session || !name) return;
+            name.key = laterKeys.get(name.key) ?? name.key;
+            store.move(session,name.key);
+            for (const moved of views) moved(session,name.key);
+        }});
+    const keyOfSession = (session: string) => names.known(session)?.key ?? session;
+    return {rooms,pins,views,keyOfSession,
+        /** This session shows the conversation with that key now, and the one before it does no longer. */
+        shows(session: string, key: string) {
+            if (keyOfSession(session) === key) return;
+            names.keep((_,name) => name.key !== key);
+            names.set(session,{key});
+            rooms.move(session,key);
+            names.save();
+            // Whether its session is still listed says nothing about the conversation.
+            delete rooms.known(key)?.project;
+        },
+        move(from: string, to: string) { laterKeys.set(from,to); names.each(name => { if (name.key === from) name.key = to; }); rooms.move(from,to); },
+        end() { rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); names.end(); }};
+}
+let shared: ReturnType<typeof createRooms> | undefined;
+function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
 const sizeOf = (bytes: number) => bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + "MB" : Math.max(1,Math.round(bytes / 1024)) + "KB";
 /** A conversation that the user can go on with although no session shows it now: their next words open one. */
 export interface Opening {
@@ -78,8 +125,8 @@ export interface Opening {
     tools?: HTMLElement;
     /** Which one a new session would use now. */
     tool?: string;
-    /** `send`: of the change that this is a part of, which also tells the end. */
-    say(id: string, text: string, send: Send, tool?: string): Promise<unknown>;
+    /** `send`: of the change that this is a part of, which also tells the end. Answers with the session that got the words. */
+    say(id: string, text: string, send: Send, tool?: string): Promise<string>;
 }
 
 /** The conversation of one session, as its CLI keeps it, and the place to go on with it. */
@@ -87,26 +134,19 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Stand above and below the place where the user writes. */ above?: HTMLElement; below?: HTMLElement;
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined}) {
-    const rooms = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
-        written:isLeft,
-        join(a,b) {
-            for (const [id,own] of a.own) b.own.set(id,own);
-            b.files.unshift(...a.files);
-            return Object.assign(b,{...a,...b,answer:b.answer ?? a.answer,listened:a.listened || b.listened,draft:joinTexts(a.draft,b.draft)});
-        },
-        kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
-        // What is on screen has only another name, so nobody is disturbed who is typing.
-        moved(from,to) {
-            if (opening?.key === from) opening = {...opening,key:to};
-            if (hereId() !== to) return;
-            if (field.value !== room().draft) field.value = room().draft;
-            if (from === to) { drawFiles(); draw(); }
-        }});
+    const conversations = shared ??= createRooms(), {rooms,pins:drafts,keyOfSession} = conversations;
+    /** The conversation that is drawn here. */
+    let here = "";
+    // What is on screen has only another name, so nobody is disturbed who is typing.
+    const moved: Moved = (from,to) => {
+        if (opening?.key === from) opening = {...opening,key:to};
+        if (here === from) here = to;
+        if (here !== to) return;
+        if (field.value !== room().draft) field.value = room().draft;
+        if (from === to) { drawFiles(); draw(); }
+    };
+    conversations.views.add(moved);
     const cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
-    const drafts = createDrafts<Pin[]>({fresh:() => [],written:pins => pins.some(p => p.text.trim()),
-        // The viewer writes into the list that it was given.
-        join(a,b) { b.unshift(...a); return b; },
-        kept:{name:"pins",out(pins) { const some = pins.filter(p => p.text.trim()).map(p => ({...p})); return some.length ? some : undefined; },in:value => value as Pin[]}});
     let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
@@ -123,7 +163,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const compose = h("div",{class:"talk-compose"},names,files,over,h("div",{class:"talk-write"},add,field,tools,submit),chosen);
     const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing"},status,look,stop),acts.above,compose,acts.below,closed));
 
-    const hereId = () => opening?.key ?? session?.id ?? "", room = () => rooms.of(hereId());
+    const hereId = () => opening?.key ?? (session ? keyOfSession(session.id) : ""), room = () => rooms.of(hereId());
     const at = () => ({project:session!.project,session:session!.id}), target = (): Target => ({mine:rooms.hold(hereId()),of:about(),open:opening}), about = () => session ? at() : {project:opening!.project};
     /** Where the shown session works, for what helps after a failure. */
     const place = () => session ? scopeOf(session) : opening && {project:opening.project};
@@ -212,7 +252,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         field.focus();
     }
     /** Without its picture, unless the conversation shows that by now. */
-    function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
     function takeOut(f: Given) { const mine = room(); release(f); mine.files = mine.files.filter(o => o !== f); rooms.save(); }
     function drawFiles() {
         const given = room().files;
@@ -244,7 +283,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         drop();
         mine.files = [];
         drawFiles();
-        await say(crypto.randomUUID(),withFiles(text,paths),to);
+        await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {
@@ -252,14 +291,17 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
+        // If the page ends now, the next one must not offer the words as if they had never been sent.
+        await settled();
         let failure: ReturnType<typeof explain>;
         try {
-            await app.change({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine(),done:() => undefined,async run(send) {
+            const {value} = await app.change<unknown>({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine(),done:() => undefined,async run(send) {
                 try { return await (open ? open.say(id,text,send,tool) : send("talkSay",{...of,requestId:id,text})); }
                 // Read here, because a failure that the page has told elsewhere has no words any more.
                 catch (error) { failure = explain(error); throw error; }
             }});
             own.arrived = true;
+            if (open) own.session = value as string;
             rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
@@ -272,6 +314,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         }
         draw();
     }
+    const sayNew = (text: string, to: Target, tool?: string) => say(crypto.randomUUID(),text,to,tool);
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
     async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target) {
         if (of.session !== undefined) try {
@@ -287,7 +330,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
     async function repeat(own: ReturnType<typeof pending>[number], to: Target) {
         if (own.state === "failed") return say(own.id,own.text,to);
-        if (await takeBack(own,to)) await say(crypto.randomUUID(),own.text,to,own.tool);
+        if (await takeBack(own,to)) await sayNew(own.text,to,own.tool);
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
@@ -384,15 +427,25 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (now.more) put("more","",() => h("div",{class:"talk-mark"},"더 앞의 대화는 터미널에 있습니다"));
         const files = [...now.shown ?? []];
         const showUntil = (at: number) => { while (files.length && files[0].at < at) { const s = files.shift()!; put("shown:" + s.id,JSON.stringify(s) + (s.by === undefined ? "" : acts.source?.(s.by)?.title ?? ""),() => given(s)); } };
-        for (const part of parts(now.entries ?? [])) {
+        const all = now.entries ?? [], isCut = session?.restored !== undefined && cutOff(all,session.createdAt ?? 0), behind = isCut ? all.findIndex(e => e.id === isCut.next) : -1;
+        const early = behind < 0 ? all : all.slice(0,behind);
+        /** Nothing else says that CCC opened the session again, and that nobody goes on with the work by itself. */
+        const markCut = () => {
+            if (!isCut) return;
+            const goesOn = behind < 0 && !mine.own.size && now.listens && !now.busy && session?.state === "running" && session.closed === undefined;
+            put("cut",String(goesOn),() => h("div",{class:"talk-mark"},"프로그램이 꺼져 하던 일이 여기서 끊겼습니다. ",goesOn && button("이어서 하기",() => sayNew("프로그램이 꺼져서 하던 일이 끊겼습니다. 어디까지 됐는지 확인하고 이어서 해 주세요.",target()),{kind:"quiet"})));
+        };
+        for (const part of [...parts(early),...behind < 0 ? [] : [undefined,...parts(all.slice(behind))]]) {
+            if (!part) { markCut(); continue; }
             showUntil(part.at);
             const more = part.kind === "steps" ? acts.cards?.(part.steps) : undefined;
             put(part.id,JSON.stringify(part) + (more?.key ?? ""),() => more ? h("div",{class:"talk-made"},make(part),...more.elements()) : make(part));
         }
         showUntil(Infinity);
+        if (behind < 0) markCut();
         const runs = session?.state === "running";
         // Until a closed session ends, only the user can take that back. What was typed stays for then.
-        const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && session?.closed === undefined : now.listens && takes;
+        const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && !(runs && session?.closed !== undefined) : now.listens && takes;
         takesWords = canSay;
         shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
@@ -401,10 +454,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // It had arrived before the earlier page ended.
         for (const own of arrived) mine.own.delete(own.id);
         if (arrived.length) rooms.save();
-        for (const own of open) put("own:" + own.id,own.state + canSay + begins + waits + (own.failed ?? ""),() => {
+        // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
+        const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
+        for (const own of open) put("own:" + own.id,own.state + isDead(own) + canSay + begins + waits + (own.failed ?? ""),() => {
             const drop = button("지우기",async () => { if (await takeBack(own,target())) draw(); },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target()),{kind:"quiet"});
-            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
+            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다.",again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? ["보내는 중"] : [];
@@ -417,9 +472,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         if (back !== undefined) { stuck = false; log.scrollTop = back; back = undefined; } else toLast();
-        const doing = now.entries?.at(-1);
         setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인이나 폴더 확인일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
-            ? doing?.kind === "step" && doing.state === "running" ? [verbOf(doing.tool),doing.about].filter(Boolean).join(" · ") : "생각하는 중" : "");
+            ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
         // What was typed stays in sight, also if it cannot be sent now.
@@ -467,6 +521,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         void write();
     });
     field.addEventListener("blur",drop);
+    /** Puts what the user wrote for this conversation into the box. */
+    function refresh() {
+        here = hereId();
+        if (field.value !== room().draft) field.value = room().draft;
+        drawFiles();
+        ready();
+    }
     let followed: string | undefined;
     /** Reads while the session is on screen, also behind its terminal: only the answer tells whether there is a conversation. */
     function sync() {
@@ -479,16 +540,20 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     return {
         root,own,
         /** Its CLI has listened to the page, so nothing keeps the user in the terminal. While a server starts again the view stays as it is. */
-        listens:(id: string) => rooms.known(id)?.listened === true,
+        listens:(id: string) => rooms.known(keyOfSession(id))?.listened === true,
         /** Whether something that the user wrote there would be lost with it. */
-        written(id: string) { const mine = rooms.known(id); return !!mine && isLeft(mine); },
-        known:(id: string) => !!rooms.known(id)?.answer?.entries?.length,
+        written(id: string) { const mine = rooms.known(keyOfSession(id)); return !!mine && isLeft(mine); },
+        known:(id: string) => !!rooms.known(keyOfSession(id))?.answer?.entries?.length,
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
-            const other = (as?.key ?? next?.id) !== (opening?.key ?? session?.id), appears = root.hidden && shown;
-            if (other && !root.hidden) room().at = stuck ? undefined : log.scrollTop;
+            if (next && as) conversations.shows(next.id,as.key);
+            const key = as?.key ?? (next ? keyOfSession(next.id) : ""), other = key !== here, appears = root.hidden && shown;
+            if (other && here && !root.hidden) rooms.of(here).at = stuck ? undefined : log.scrollTop;
             session = next;
             opening = as;
-            if (next && !as) room().project = next.project;
+            here = key;
+            // The user may have written or sent something at another place since.
+            if (!other && appears) refresh();
+            if (next && key === next.id) room().project = next.project;
             field.placeholder = as?.placeholder ?? "무엇을 할까요?";
             if (tools.firstElementChild !== (as?.tools ?? null)) tools.replaceChildren(...(as?.tools ? [as.tools] : []));
             tools.hidden = !as?.tools;
@@ -496,8 +561,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (other) {
                 cards.clear();
                 log.replaceChildren();
-                field.value = room().draft;
-                drawFiles();
+                refresh();
             }
             sync();
             drawOwn();
@@ -505,11 +569,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (next || as) draw(back === undefined && (appears || other));
             if (focus && shown && !compose.hidden) field.focus();
         },
-        setVisible(next: boolean) { visible = next; sync(); if (next) draw(); },
+        setVisible(next: boolean) { visible = next; if (next && (session || opening)) refresh(); sync(); if (next) draw(); },
         /** The conversation has another key from now on, for example because its tool only now named it. */
-        move:(from: string, to: string) => { rooms.move(from,to); },
+        move:(from: string, to: string) => { conversations.move(from,to); },
         /** What was written for a session that the user removed cannot be reached any more, so it is no reason to ask. */
         dirty:() => rooms.written((id,{project}) => project === undefined || id === hereId() || page().store.listed(project) !== "read" || !!page().store.session(project,id)) || drafts.written(),
-        dispose() { asking?.abort(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); drafts.end(); for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); }); },
+        dispose() { asking?.abort(); conversations.views.delete(moved); if (!conversations.views.size) { conversations.end(); shared = undefined; } for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); }); },
     };
 }

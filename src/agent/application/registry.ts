@@ -369,6 +369,24 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             });
         }
     }
+    /** Also narrows everything below, so taking a permission back leaves no way around it. Never widens a child.
+     *  Nor does it give a session more than its own parent has. True if it was reduced for that reason.
+     *  If it cannot be stored, only what it takes back applies. */
+    function permit(id: string, create: CreatePermission) {
+        const session = lookup(undefined, id), above = find(session.parent), before = permission(session);
+        const wanted = {...create,depth:Math.min(create.depth,maximumDepth),children:Math.min(create.children,maximumChildren)};
+        const allowed = above ? within(wanted,permission(above)) : wanted;
+        const narrow = (parent: Session) => { for (const child of sessions.filter(s => s.parent === parent.id)) { child.create = within(permission(child),permission(parent)); narrow(child); } };
+        session.create = allowed;
+        narrow(session);
+        if (changed(id)) return !covered(wanted,allowed);
+        session.create = common(before,allowed);
+        narrow(session);
+        const widened = !covered(allowed,before), narrowed = !covered(before,allowed);
+        if (widened && !narrowed) throw new AgentError("unavailable","CCC could not store this permission, so nothing was changed.");
+        throw new AgentError("not-saved","What this takes back applies now, but CCC could not store that yet. "
+            + "A crash before it can would bring the earlier permission back. Nothing more was allowed.");
+    }
     return {
         /** Reported by the hooks of the CLI: the name of an event and of a notification, never a text. `byUser`: whether the user wrote this prompt.
          *  An agent of an earlier version does not tell that. Its questions then count as answered, but nothing counts as wanted by the user. */
@@ -708,24 +726,9 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                     receives:hasChannel(far.session.provider),messages:true}] : [];
             });
         },
-        /** Also narrows everything below, so taking a permission back leaves no way around it. Never widens a child.
-         *  Nor does it give a session more than its own parent has. True if it was reduced for that reason.
-         *  If it cannot be stored, only what it takes back applies. */
-        permit(id: string, create: CreatePermission) {
-            const session = lookup(undefined, id), above = find(session.parent), before = permission(session);
-            const wanted = {...create,depth:Math.min(create.depth,maximumDepth),children:Math.min(create.children,maximumChildren)};
-            const allowed = above ? within(wanted,permission(above)) : wanted;
-            const narrow = (parent: Session) => { for (const child of sessions.filter(s => s.parent === parent.id)) { child.create = within(permission(child),permission(parent)); narrow(child); } };
-            session.create = allowed;
-            narrow(session);
-            if (changed(id)) return !covered(wanted,allowed);
-            session.create = common(before,allowed);
-            narrow(session);
-            const widened = !covered(allowed,before), narrowed = !covered(before,allowed);
-            if (widened && !narrowed) throw new AgentError("unavailable","CCC could not store this permission, so nothing was changed.");
-            throw new AgentError("not-saved","What this takes back applies now, but CCC could not store that yet. "
-                + "A crash before it can would bring the earlier permission back. Nothing more was allowed.");
-        },
+        permit,
+        /** The user lets it work in one more environment. What else it may do stays. */
+        letLeaveTo(id: string, environment: string) { const own = permission(lookup(undefined,id)); if (!own.environments.includes(environment)) permit(id,{...own,environments:[...own.environments,environment]}); },
         list(caller?: string) {
             messages.expire();
             return sessions.filter(s => visible(caller, s, sessions)).map(s => ({

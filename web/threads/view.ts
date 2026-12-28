@@ -1,4 +1,6 @@
 import { family, homeId } from "../../src/project/domain/home.js";
+import { talkRuntimes } from "../../src/agent/domain/conversation.js";
+import { isRepairable } from "../../src/environment/domain/engine-causes.js";
 import type { App, Send } from "../app/contract";
 import { keepPut } from "../app/dom";
 import { placeIn, placeOfCheckout } from "../app/family";
@@ -38,7 +40,7 @@ interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** On 
 
 /** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
 export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
-    const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>(), copies = new Map<string,ReturnType<typeof startSession>>();
+    const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>(), copies = new Map<string,ReturnType<typeof startSession>>(), /** Sessions that are a copy. Their tool writes nothing before the first words. */ copied = new Set<string>();
     let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", listed = "", focusMain = false, pastMain: string | undefined;
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
     const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
@@ -121,7 +123,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 // They have asked for another look, and it would only have to be prepared.
                 else if (tried && state === "prepare") go();
             },local:() => { end(() => { done(true); }); }});
-            box.append(container.root,button("보내지 않기",() => { end(() => { failed(new Error("컨테이너를 준비하지 않았습니다.")); }); },{kind:"quiet"}));
+            box.append(h("p",{class:"ui-quiet"},"컨테이너가 준비되면 보냅니다."),container.root,button("보내지 않기",() => { end(() => { failed(new Error("컨테이너를 준비하지 않았습니다.")); }); },{kind:"quiet"}));
             box.dataset.fixed = String(!canMove);
             box.dataset.project = shownFor;
             preparing.append(box);
@@ -139,7 +141,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     async function say(send: Send, of: string, params: {thread?: string; tool?: Tool}, requestId: string, text: string) {
         const run = (here = false) => send<{session: string; project: string}>("threadSay",{project:of,...params,requestId,text,...(here ? {here} : {})});
         const {session,project:opened} = await run().catch(async (error: unknown) => {
-            if ((error as {code?: string}).code !== "environment-not-ready") throw error;
+            const {code} = error as {code?: string};
+            // Without Docker nothing can be prepared, but the same place says so and offers this computer.
+            if (code !== "environment-not-ready" && !isRepairable(code)) throw error;
             // The folder of the thread may only be connected now.
             if (params.thread !== undefined) await Promise.all([store.load(),threads.refresh()]);
             const thread = params.thread === undefined ? undefined : read?.threads.find(t => t.id === params.thread), own = store.project(thread?.project ?? of);
@@ -178,6 +182,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             try {
                 const {value:made,told} = await app.change({about:"사본으로 이어가기",of:{project:of},done:() => "사본을 새 스레드로 열었습니다.",run:start});
                 copies.delete(thread.id);
+                copied.add(made.id);
                 await threads.refresh();
                 if (!told && place().thread === thread.id) { place().thread = made.id; draw(true); }
             } catch (error) { if (!undecided(error)) copies.delete(thread.id); app.failed(error); }
@@ -313,8 +318,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         // A session that shows it says by itself what is new.
         if (own) readAt.delete(thread.id);
         const said = own || isGone ? kept.get(thread.id) : past(of.id,thread.id,thread.state + thread.at);
-        beside.show(own,true,focus,{key:"thread " + thread.id,project:thread.project ?? of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:said?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : "아직 나눈 대화가 없습니다",
-            ...(isGone ? {cannot:"이 스레드는 닫혔거나 보관되었습니다. 쓰던 글이 필요하면 복사해 두세요."} : !talksHere(thread) ? {cannot:"터미널에서 열려 있는 대화입니다.",ways:[{label:"터미널로 보기",run:() => { openThere(thread); }}]} : isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : isElsewhere(thread) ? {cannot:"다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
+        beside.show(own,true,focus,{key:"thread " + thread.id,project:thread.project ?? of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:said?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : copied.has(thread.session ?? "") ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다",
+            ...(isGone ? {cannot:"이 스레드는 닫혔거나 보관되었습니다. 쓰던 글이 필요하면 복사해 두세요."} : !talksHere(thread) ? {cannot:"터미널에서 열려 있는 대화입니다.",ways:[{label:"터미널로 보기",run:() => { openThere(thread); }}]} : isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : isElsewhere(thread) ? {cannot:thread.tool === "codex" ? "Codex가 이 대화를 아직 열어 두고 있습니다. 터미널에서 닫은 뒤에도 한동안 그럴 수 있습니다. 사본으로는 바로 이어갈 수 있습니다." : "다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
             ...(said ? {entries:said.entries,more:said.more,shown:said.shown} : isGone ? {entries:[]} : {}),say:(id,text,send) => say(send,of.id,{thread:thread.id},id,text)});
     }
     function draw(intoThread = false) {

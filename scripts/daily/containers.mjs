@@ -1,0 +1,15 @@
+// Containers of one user of the everyday tasks. Every task has a home of its own, so nothing else can be meant.
+import { spawnSync } from "node:child_process";
+
+export const engine = process.env.DAILY_ENGINE ?? "docker";
+export const run = (...args) => { const r = spawnSync(engine,args,{encoding:"utf8"}); if (r.status !== 0) throw new Error(engine + " " + args.join(" ") + ":\n" + r.stderr); return r.stdout.trim(); };
+export function containers(home) {
+    const ids = run("ps","-aq","--no-trunc").split("\n").filter(Boolean);
+    return ids.length ? JSON.parse(run("inspect",...ids)).filter(c => c.Mounts.some(m => (m.Source ?? "").startsWith(home + "/"))).map(c => ({id:c.Id,name:c.Name.replace(/^\//,""),state:c.State.Status,labels:c.Config.Labels})) : [];
+}
+export function cleanUp(home) { for (const {id} of containers(home)) run("rm","-f",id); }
+/** What an update brings: another image under the same name. */
+export function newImage() {
+    const r = spawnSync(engine,["build","-t","ccc","-"],{input:"FROM ccc\nLABEL daily.update=" + Date.now() + "\n",encoding:"utf8"});
+    if (r.status !== 0) throw new Error(r.stderr);
+}

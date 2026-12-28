@@ -4,7 +4,7 @@ import type { Next } from "../app/errors";
 import type { Ask } from "../../src/agent/application/asks.js";
 import { wakingWords } from "../../src/agent/domain/message.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
-import { finder, saidIn, type TalkEntry } from "../../src/talk/domain/entry.js";
+import { finder, isUnanswered, saidIn, type TalkEntry } from "../../src/talk/domain/entry.js";
 
 export type { Said, TalkEntry };
 /** `entries` is missing if the page has them already. */
@@ -35,6 +35,8 @@ const ownVerbs: [RegExp,string][] = [[/^thread_(list|read)$/,"스레드 보기"]
 /** The name of a tool of CCC itself. Another server can have one that is called the same. */
 export const ownTool = (tool: string) => /^mcp__ccc_agent__(\w+)$/.exec(tool)?.[1];
 export const verbOf = (tool: string) => (ownTool(tool) === undefined ? verbs : ownVerbs).find(([names]) => names.test(ownTool(tool) ?? tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
+/** What the agent does now. `last`: of the conversation. The number of a thread or task says nothing to the user. */
+export const doingNow = (last: TalkEntry | undefined) => last?.kind === "step" && last.state === "running" ? [verbOf(last.tool),/^[0-9a-f-]{36}$/.test(last.about) ? "" : last.about].filter(Boolean).join(" · ") : "생각하는 중";
 /** "파일 읽기 3 · 명령 실행 2", in the order in which each came first. */
 export function summary(steps: readonly Step[]) {
     const counts = new Map<string,number>();
@@ -45,8 +47,13 @@ export function summary(steps: readonly Step[]) {
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
     /** The one that the user had chosen for it, where a new session gets it. */ tool?: string;
-    /** The server has taken it. */ arrived?: true;
+    /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
     /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }
+/** Where the work of a session was cut off that was opened again at that time: before the first entry that came after it. */
+export function cutOff(entries: readonly TalkEntry[], opened: number) {
+    const i = entries.findIndex(e => e.at >= opened), before = i < 0 ? entries : entries.slice(0,i);
+    return isUnanswered(before) ? {next:entries[i]?.id} : undefined;
+}
 /** Whether nothing since `at` is missing: the part of the conversation that is known begins before it. */
 const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: number) => !more || entries.some(e => e.at < at);
 /** The user said other words in a new session before the ones that it was opened for, for example while Codex asked whether it may trust the folder. Codex then never gets those. */

@@ -15,7 +15,8 @@ const state = z.object({
         done:z.object({is:z.boolean(),at:z.number()}).optional()})),
     decisions:z.array(z.object({id:key,topic:z.string().max(limits.topic),text:z.string().max(limits.decision),by:key,at:z.number(),over:z.literal(true).optional(),inside:z.literal(true).optional()})),
     heard:z.record(key,key),
+    wishes:z.array(z.object({card:key,by:key,thread:key,title:z.string().max(1000),text:z.string().max(limits.task * 4),message:key})).optional(),
 });
-/** One file for each project. No text of a conversation is in it, except the decisions. Without the file, every conversation is still there. */
+/** One file for each project. No text of a conversation is in it, except the decisions and work that waits for a yes of the user. Without the file, every conversation is still there. */
 export const threadStore = (project: string) => jsonStore<State>({file:"threads/" + project + ".json",version:4,schema:state,initial,migrate:(content,version) => version === 1 ? fromFirst(content) : content});
 export type ThreadStore = ReturnType<typeof threadStore>;
