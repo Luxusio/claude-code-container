@@ -112,6 +112,7 @@ import { createNativeContainerRunContractPorts } from "./container/adapters/cont
 import type { StoppedMountPreflight } from "./container/ports/container-mount-verification.js";
 import {
     assertBindMountSourceIdentity,
+    assertBindSourcesCanBeProved,
     bindMountSourceIdentityDigest,
     bindSourceIsTrustedFilesystemAlias,
     canonicalHostPath,
@@ -1983,6 +1984,7 @@ function startProjectContainerLocked(
     if (previousDestinations.has("/run/ccc/clipboard.port") && clipboardPortFile) {
         verificationMounts.push(filesystemBind(clipboardPortFile, "/run/ccc/clipboard.port", true, "core"));
     }
+    const assertNewContainerCanBeChecked = () => assertBindSourcesCanBeProved(requiredOf(!managerSocket && canAttachFolders(imageId)));
     let mutationIntentPublished = false;
     const beforeMutation = () => {
         if (existingContainerId !== undefined) {
@@ -2092,7 +2094,7 @@ function startProjectContainerLocked(
         finish: (id) => { finish(id, restartedByInvocation); },
     }, {
         startCli: cli,
-        beforeStop: beforeMutation,
+        beforeStop: () => { assertNewContainerCanBeChecked(); beforeMutation(); },
         beforeStart: () => {
             if (existingContainerId === undefined) prepareRetainedState(); else assertRetainedTarget(false);
             pointAgent();
@@ -2105,7 +2107,7 @@ function startProjectContainerLocked(
             restartedByInvocation = true;
             publishStarted(id);
         },
-        beforeRemove: prepareRetainedState,
+        beforeRemove: () => { assertNewContainerCanBeChecked(); prepareRetainedState(); },
         requiredMountDestinations: () => verificationMounts.map(mount => mount.containerPath),
         projectPath: fullPath,
         profile,
