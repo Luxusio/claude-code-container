@@ -202,3 +202,31 @@ it("leaves the lines as they are while the user holds one, so that the click rea
     vi.runAllTimers();
     vi.useRealTimers();
 });
+
+it("does not wait for the end of a press that a menu took, and waits for the click of a finger", () => {
+    vi.useFakeTimers();
+    const page = new EventTarget(), {list} = (vi.stubGlobal("window",page), open(5)), lines = inPage(list.host).children[0];
+    const says = (at: EventTarget, name: string, more = {}) => at.dispatchEvent(Object.assign(new Event(name),more));
+    says(lines,"pointerdown",{button:2});
+    list.reset(6);
+    says(lines,"pointerdown",{button:0});
+    says(page,"contextmenu");
+    list.reset(7);
+    const line = list.row(2);
+    says(lines,"pointerdown",{button:0});
+    says(page,"pointerup",{pointerType:"touch"});
+    list.reset(8);
+    vi.advanceTimersByTime(100);
+    expect(list.row(2)).toBe(line);
+    says(page,"click");
+    vi.advanceTimersByTime(0);
+    expect(list.row(2)).not.toBe(line);
+    // A finger that moved away makes no click.
+    const next = list.row(2);
+    says(lines,"pointerdown",{button:0});
+    says(page,"pointerup",{pointerType:"touch"});
+    list.reset(9);
+    vi.runAllTimers();
+    expect(list.row(2)).not.toBe(next);
+    vi.useRealTimers();
+});
