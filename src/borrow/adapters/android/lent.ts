@@ -3,7 +3,7 @@ import type { Planned, Step } from "../../domain/index.js";
 import { Elsewhere, Unfit, type May, type Plan, type Running, type View } from "../../ports/index.js";
 import { testPlace } from "../../domain/index.js";
 import { quoted, type Link } from "./link.js";
-import { cut, keys, launch } from "./phone.js";
+import { cut, keys, launch, nodesOf } from "./phone.js";
 import { pictureOf, readCapture } from "./picture.js";
 import { readScreen, type Place } from "./screen.js";
 import { type } from "./typing.js";
@@ -57,7 +57,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
     }
     async function read(): Promise<Look> {
         const {at,id,got} = await steady(async () => {
-            const said = await shell("uiautomator dump /dev/tty",dumpMs).catch(() => ""), xml = /<hierarchy[^]*<\/hierarchy>/.exec(said)?.[0];
+            const xml = await nodesOf(link);
             // While something moves Android cannot name what is there. The picture shows it all the same.
             if (!xml) return {places:new Map<string,Place>(),text:undefined};
             return [...xml.matchAll(/\bpackage="([^"]*)"/g)].every(([,app]) => mayApp(app)) ? readScreen(xml) : undefined;

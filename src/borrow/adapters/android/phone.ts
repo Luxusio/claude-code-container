@@ -9,6 +9,13 @@ const lookMs = 15_000, typedMs = 5000, installMs = 180_000, shellMs = 60_000, mo
 export const keys: Record<string,number> = {enter:66,escape:111,back:4,home:3,tab:61,delete:112,backspace:67,search:84,recents:187,up:19,down:20,left:21,right:22,space:62,volumeup:24,volumedown:25};
 export const cut = (text: string) => text.length > mostSaid ? "(the beginning is cut)\n" + text.slice(-mostSaid) : text;
 
+/** What Android names on the screen, as it writes it down. Undefined while something moves. */
+export async function nodesOf(link: Link): Promise<string | undefined> {
+    // It writes only into files. A connection of ours has no terminal that could stand for one.
+    const file = "/data/local/tmp/ccc-" + randomUUID() + ".xml";
+    const said = await link.shell("uiautomator dump " + file + " >/dev/null 2>&1; cat " + file + "; rm -f " + file,lookMs,true).catch(() => "");
+    return /<hierarchy[^]*<\/hierarchy>/.exec(said)?.[0];
+}
 /** Opens an app as its icon does. False if it has none. */
 export async function launch(link: Link, app: string) {
     const start = (await link.shell("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER " + quoted(app),undefined,true)).trim().split("\n").at(-1)!;
@@ -26,7 +33,7 @@ export function leadAndroid(link: Link, close: () => Promise<void>): Device {
     /** While something moves Android cannot say what is on the screen. The picture shows it all the same. */
     async function read() {
         for (let tries = 0; tries < 2; tries++) {
-            const said = await shell("uiautomator dump /dev/tty",lookMs).catch(() => ""), xml = /<hierarchy[^]*<\/hierarchy>/.exec(said)?.[0];
+            const xml = await nodesOf(link);
             if (xml) return readScreen(xml);
         }
         return undefined;
