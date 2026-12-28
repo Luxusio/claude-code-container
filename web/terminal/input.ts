@@ -25,8 +25,8 @@ export function createInput(ports: InputPorts) {
     let lease: number | undefined, sequence = 0, running = false, clock = 0, since = 0;
     let doubt: Doubt | undefined;
     let ready = true;
-    /** The last text was put together from several keys. */
-    let together = false;
+    /** The last text was put together from several keys, and when it was delivered. */
+    let together = false, burst = -apart;
     /** The newest claim that this window knows of. */
     let newest = 0;
 
@@ -87,10 +87,16 @@ export function createInput(ports: InputPorts) {
         running = true;
         try {
             while (lease !== undefined && items.length) {
+                const early = items[0].data === "\r" ? burst + apart - performance.now() : 0;
+                if (early > 0) {
+                    burst = -apart;
+                    await ports.settle(early);
+                    continue;
+                }
                 const {data,typed} = next();
                 if (typeof data === "string") {
                     if (!await deliver(data,typed)) break;
-                    if (together && items[0]?.data === "\r") await ports.settle(apart);
+                    if (together) burst = performance.now();
                     continue;
                 }
                 let text: string;

@@ -123,10 +123,10 @@ export async function place(t, page, project, tool, view) {
         async empty() { await field.click(); await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.press("Delete"); },
         /** Waits for what a person sees before Enter. */
         ready: (text, timeout) => view === "talk" ? until(async () => (await field.inputValue()).includes(text),"the field holds the text",timeout) : until(async () => { const s = await t.screen(page); return s.includes(text) || /\[Pasted (?:text|Content)/i.test(s); },"the terminal shows the text",timeout),
-        /** Pictures below the field, or in the line of the program. */
+        /** Pictures below the field, or in the line of the program. The state of Codex below it (" · ") repeats the first message. */
         async shown(count, timeout = 10000) {
             if (view === "talk") return until(async () => await page.locator(".talk-files .talk-file img").count() === count && !await page.locator(".talk-files").getByText("전달하는 중").count(),count + " small pictures",timeout);
-            return until(async () => ((await t.screen(page)).split(/답: [^\n]*/).at(-1).match(/\[Image[^\]]*\]/g) ?? []).length >= count,count + " pictures in the line",timeout);
+            return until(async () => ((await t.screen(page)).split(/답: [^\n]*/).at(-1).replace(/^.* · .*$/gm,"").match(/\[Image[^\]]*\]/g) ?? []).length >= count,count + " pictures in the line",timeout);
         },
         /** Enter, and what the model then got. */
         async send(timeout = 15000) {

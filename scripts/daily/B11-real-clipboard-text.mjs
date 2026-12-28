@@ -36,8 +36,8 @@ await task("B11","진짜 클립보드의 글" + (where === "app" ? " (앱)" : ""
             if (words) await at.type(words);
             const from = Date.now();
             await at.paste("text");
-            // Claude Code itself takes the path of a picture for the picture, in every terminal.
-            const own = tool === "claude" && view === "terminal" && text === picture;
+            // Claude Code itself takes the path of a picture for the picture, in every terminal. Codex does it when it can read the path: a space ends it, but not on Windows.
+            const own = (tool === "claude" || process.platform === "win32") && view === "terminal" && text === picture;
             await (own ? at.shown(1) : at.ready(wanted.split("\n").at(-1).slice(-12)));
             const stood = await at.stood();
             if (text.length > 5000) console.log(`   ${lines(text)} lines: there after ${((Date.now() - from) / 1000).toFixed(1)} s, the page stood still for ${stood} ms`);
@@ -50,7 +50,7 @@ await task("B11","진짜 클립보드의 글" + (where === "app" ? " (앱)" : ""
             }
             const got = await at.send();
             clear = true;
-            if (own) return t.note("Claude Code in a terminal attaches the picture whose path is pasted; it does so without CCC too");
+            if (own) return t.note(`${tool} in a terminal attaches the picture whose path is pasted; it does so without CCC too`);
             // Claude Code marks what was pasted.
             const read = got.text.replace(/<\/?pasted_content id="\w+">\n?/g,"").trim();
             if (read !== wanted) {

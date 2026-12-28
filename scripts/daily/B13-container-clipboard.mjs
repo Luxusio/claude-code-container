@@ -52,7 +52,12 @@ await task("B13","컨테이너 안에 그림 붙여넣기",async t => {
         await paste("a screenshot after it","screen",[],["640x400"]);
         await paste("a copied picture file","files",[other],["222x111"]);
         await paste("the path of a picture stays no picture","text",[picture],[]);
-        await t.also(tool + " ends",async () => { terminal.interrupt(); await delay(300); terminal.interrupt(); await delay(3000); const {text} = await terminal.run("echo fertig"); assert.match(text,/fertig/); });
+        await t.also(tool + " ends",async () => {
+            terminal.interrupt(); await delay(300); terminal.interrupt();
+            const from = Date.now();
+            await until(() => /\$ *$/.test(terminal.screen().trimEnd()),"the shell is back",120000);
+            console.log(`   the shell is back after ${((Date.now() - from) / 1000).toFixed(1)} s`);
+            const {text} = await terminal.run("echo fertig"); assert.match(text,/fertig/); });
     }
     await t.also("ccc rm",async () => { const {code,text} = await terminal.run("ccc rm --yes",120000); assert.equal(code,0,text); });
 });
