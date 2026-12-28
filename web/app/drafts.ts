@@ -9,6 +9,8 @@ export interface Drafts<T> {
     known(id: string): T | undefined;
     /** The same with what a closed window left for it, for who can wait. `known` has that only later, and then `moved` tells. */
     fetched(id: string): Promise<T | undefined>;
+    /** The draft of this thing for who works on it for longer. Ask each time: when two turn out to be one, it is the joined one from then on. */
+    hold(id: string): () => T;
     set(id: string, draft: T): void;
     /** The user has sent it or thrown it away. */
     forget(id: string): void;
@@ -54,6 +56,14 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         if (value === undefined) own.delete(id); else own.add(id);
         keepWritten(nameOf(id),value);
     }
+    /** What became of a draft that was joined with another one. */
+    const became = new WeakMap<object,T>();
+    function joined(earlier: T, later: T) {
+        const one = join(earlier,later);
+        for (const draft of [earlier,later]) if (draft !== one && typeof draft === "object" && draft) became.set(draft,one);
+        return one;
+    }
+    function now(draft: T): T { return typeof draft === "object" && draft && became.has(draft) ? now(became.get(draft)!) : draft; }
     /** With what an earlier page left for it. */
     function found(id: string): T | undefined {
         let draft = all.get(id);
@@ -61,7 +71,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         const left = kept ? take(nameOf(id)).reverse() : [];
         for (const value of left) {
             const earlier = kept!.in(value);
-            if (earlier !== undefined) draft = draft === undefined ? earlier : join(earlier,draft);
+            if (earlier !== undefined) draft = draft === undefined ? earlier : joined(earlier,draft);
         }
         if (draft !== undefined) all.set(id,draft);
         // From now on it is in the record only if it is kept here.
@@ -93,6 +103,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         },
         known:found,
         async fetched(id) { if (kept) await claim(nameOf(id)); return found(id); },
+        hold(id) { const draft = drafts.of(id); return () => now(draft); },
         set(id,draft) { all.set(id,draft); save(); },
         forget:drop,
         keep(which) { for (const [id,draft] of all) if (!which(id,draft)) drop(id); },
@@ -104,7 +115,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
             const there = known || shown ? found(to) : undefined;
             if (mine === undefined) { if (isLeft && shown) moved?.(from,to); return; }
             drop(from);
-            all.set(to,there === undefined ? mine : join(mine,there));
+            all.set(to,there === undefined ? mine : joined(mine,there));
             save();
             moved?.(from,to);
         },

@@ -20,6 +20,7 @@ import { createWorkspaceOpenPresentation } from "./workspace/presentation/open-p
 import { runWorktreeLifecycleOperation } from "./workspace/composition/worktree-lifecycle.js";
 import * as workspaceCliRemoval from "./workspace/application/cli-removal.js";
 import * as workspaceRemovalPresentation from "./workspace/presentation/workspace-removal-presentation.js";
+import type { WorkspaceCliContainerRuntime } from "./workspace/ports/cli-removal.js";
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
 import { workspaceMark } from "./workspace/adapters/workspace-command.js";
 import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
@@ -46,7 +47,7 @@ import { isMissingOrEmpty } from "./workspace/adapters/files.js";
 import { clearEmptiedWorkspace } from "./workspace/composition/creation.js";
 import { concerns, interrupted } from "./workspace/adapters/moves.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, workspaceCurrentBranch, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
-import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
+import { getContainerName, ensureDockerRunning, isDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
 import { getActiveSessionsForProjectFamily, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
 import {
     validateProfileName,
@@ -63,7 +64,7 @@ import { getToolByName, getAllTools, type ToolDefinition } from "./tool-registry
 import { endWhenAsked } from "./terminal/adapters/asked.js";
 import { heldVariable, staysOpen } from "./terminal/domain/held.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
-import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
+import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, lacksContainerRuntime, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
 import { parseRuntimeOverride } from "./runtime/domain/container-runtime.js";
 import { devicesCliAsync } from "./device-lab-admin.js";
 import { labsCli } from "./lab-runner-admin.js";
@@ -297,13 +298,16 @@ function handleWorktreeList(cwd: string, profile?: string): void {
 
     console.log("\n=== Workspaces ===\n");
 
+    // Without an answer of the engine nobody knows about containers.
+    let answers = false;
+    try { answers = !lacksContainerRuntime() && isDockerRunning(); } catch { /* The one that CCC_RUNTIME names is not there. */ }
     for (const ws of workspaces) {
         const containerName = getContainerName(ws.path, profile);
         let status = "";
         try {
-            if (isContainerRunning(containerName)) {
+            if (answers && isContainerRunning(containerName)) {
                 status = " (running)";
-            } else if (isContainerExists(containerName)) {
+            } else if (answers && isContainerExists(containerName)) {
                 status = " (stopped)";
             }
         } catch {
@@ -558,6 +562,8 @@ export function removeWorkspaceThenContainers<T extends { errors: string[] }>(
 
 const invokeWorkspaceCliRemoval = Reflect.apply;
 
+const noContainers: WorkspaceCliContainerRuntime = { listNames: () => ({ kind: "listed", names: [] }), stop: () => undefined, remove: () => undefined };
+
 async function handleWorktreeRemove(cwd: string, branch: string, force: boolean): Promise<void> {
     const log = (message: string): undefined => {
         const receiver = console;
@@ -570,6 +576,8 @@ async function handleWorktreeRemove(cwd: string, branch: string, force: boolean)
         return undefined;
     };
     let settled = false;
+    // Without Docker or Podman there is no container to remove first, and nobody has to install one to delete a folder.
+    const lacksRuntime = lacksContainerRuntime();
     const removeWith = (remove: typeof removeWorkspace) => workspaceCliRemoval.createWorkspaceRemoval({
         resolveSource: sourcePath => resolve(sourcePath),
         selectWorkspacePath: () => getWorkspacePath,
@@ -585,14 +593,14 @@ async function handleWorktreeRemove(cwd: string, branch: string, force: boolean)
         selectRuntimeReadiness: () => {
             const ready = ensureDockerRunning;
             return () => {
-                ready();
+                if (!lacksRuntime) ready();
                 return undefined;
             };
         },
         selectContainerName: () => getContainerName,
         selectManagedIdentity: () => getManagedProjectContainerIdentity,
         selectExists: () => isContainerExists,
-        selectContainerRuntime: () => createNativeWorkspaceCliContainerRuntime(undefined, undefined, force),
+        selectContainerRuntime: () => lacksRuntime ? noContainers : createNativeWorkspaceCliContainerRuntime(undefined, undefined, force),
         selectRemoveWorkspace: () => remove,
         publish: (event) => workspaceRemovalPresentation.renderWorkspaceRemovalProgress(event, force, log, error),
         selectStrandedRegistrations: () => strandedBranchRegistrations,
@@ -1044,7 +1052,7 @@ export async function main(): Promise<void> {
     if (unknown !== undefined) {
         console.error(`Error: ccc ${command} does not know "${terminalSafeLiteral(unknown)}". Nothing was changed. To see the usage: ccc --help`
             + (command === "shell" ? "\nTo run a command in the container, leave out the word shell, for example: ccc npm install" : "")
-            + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc ${workspaceMark(terminalSafeLiteral(unknown))} rm` : ""));
+            + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc ${workspaceMark(unknown)} rm` : ""));
         process.exit(1);
     }
     let cwd = process.cwd();

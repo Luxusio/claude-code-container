@@ -144,6 +144,11 @@ it("sends event names only, in the background, and gives up without a word", asy
     const {key} = host.open("claude"), hooks = claudeHooks(url);
     for (const [event,groups] of Object.entries(hooks)) for (const {async,timeout} of groups.filter(g => !waits(g)).at(-1)!.hooks) {
         if (event.startsWith("Subagent")) continue;
+        if (event === "SessionStart") {
+            // What is said next must not come before the conversation it belongs to.
+            expect(groups).toEqual([expect.objectContaining({matcher:"resume",hooks:[expect.objectContaining({timeout:5})]})]);
+            continue;
+        }
         // Claude Code ignores `async` for an interrupt.
         expect([event,async,timeout]).toEqual(event === "Interrupt" ? [event,undefined,2] : [event,true,5]);
     }

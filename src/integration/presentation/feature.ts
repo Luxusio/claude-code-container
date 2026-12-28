@@ -1,7 +1,8 @@
 import type { ZodType } from "zod";
 import { action, reading, type Feature, type FeatureContext } from "../../server/presentation/feature.js";
 import { createIntegration, type IntegrationOptions } from "../composition/integration.js";
-import { checkMapping, decide, issueId, issueKey, type Connection, type Issue } from "../domain/index.js";
+import { checkMapping, decide, issueId, issueKey, issueUrl, type Connection, type Issue, type IssueRecord } from "../domain/index.js";
+import type { IssueWork } from "../../server/presentation/services.js";
 import { translated } from "../adapters/errors.js";
 import { localRegistry, register } from "./contributions.js";
 import * as input from "./schemas.js";
@@ -23,9 +24,14 @@ export function createIntegrationFeature(context: FeatureContext, {answerMs = 10
         const page = await integration.open(c).search(query,integration.wanted(c.id,mapping),200);
         // One look at the records for all issues. `record`: the ID of what CCC knows of it.
         const known = await starter.known(c.id,page.issues.map(i => i.key));
-        const issues = page.issues.map((issue: Issue, i) => ({...issue,record:known[i]?.id,decision:decide(mapping,issue,c.id)}));
+        // Without an answer the list is shown all the same. A start asks again, and is refused then.
+        const others = await Promise.resolve(context.services.board?.working?.(page.issues.map(i => issueId(c,i.key)))).catch(() => undefined);
+        const issues = page.issues.map((issue: Issue, i) => ({...issue,record:known[i]?.id,decision:decide(mapping,issue,c.id),...elsewhere(others?.get(issueId(c,issue.key)))}));
         return {complete:page.complete,issues};
     }
+    const linkOf = (r: IssueRecord) => r.url ?? issueUrl(integration.connection(r.connection),r.key);
+    /** Work that was started from a list of 홈. */
+    const elsewhere = (work: IssueWork | undefined) => work ? {elsewhere:{...(work.session ? {session:work.session} : {})}} : {};
     const tracked = (c: Connection, {key,title,status,url}: Issue) => ({item:issueId(c,key),key,title,status,url});
     context.services.issues = {
         search:(name,query) => translated(async () => {
@@ -35,6 +41,9 @@ export function createIntegrationFeature(context: FeatureContext, {answerMs = 10
         item:(name,key) => translated(() => { const c = integration.choose(name,integration.tracks); return issueId(c,issueKey(c.kind,key)); }),
         connections:() => integration.config().connections.map(c => ({id:c.id,name:c.name,kind:c.kind,issues:integration.tracks(c),mergeRequests:integration.hosts(c)})),
         reviews:() => translated(() => integration.reviews()),
+        working:async items => new Map([...await starter.working(items)].map(([item,r]) => [item,{
+            ...(r.session && r.plan ? {session:{project:r.plan.project,session:r.session}} : {}),...(r.origin === "auto" ? {auto:true} : {}),
+            ...(linkOf(r) ? {link:{key:r.key,url:linkOf(r)}} : {})}])),
         get:(name,key) => translated(async () => {
             const c = integration.choose(name,integration.tracks), issue = await integration.open(c).get(issueKey(c.kind,key),integration.wanted(c.id));
             return {...tracked(c,issue),data:{issue,connection:c.id}};
@@ -61,6 +70,9 @@ export function createIntegrationFeature(context: FeatureContext, {answerMs = 10
             integrationIssues:asked(input.search,({connection,query}) => find(connection,query)),
             /** The issue record makes a repetition return the same session, so no request ID is needed. */
             integrationIssueStart:guarded(input.start,async ({connection,key,copy}) => {
+                const c = integration.connection(connection), item = issueId(c,issueKey(c.kind,key));
+                const other = (await context.services.board?.working?.([item]))?.get(item);
+                if (other && !await starter.holds(connection,key)) return elsewhere(other);
                 const task = starter.start(connection,key,"manual",copy);
                 let timer: NodeJS.Timeout | undefined;
                 const record = await Promise.race([task,new Promise<undefined>(done => { timer = setTimeout(() => done(undefined),answerMs); })]).finally(() => clearTimeout(timer));

@@ -35,7 +35,7 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
         return [{label:name,hint:(p.loose ? "최근" : p.name) + (life === "running" ? "" : " · " + label),logo,run:() => store.show({project:p.id,session:s.id})}];
     }));
     return [...sessions,{label:"새 세션",hint:"프로젝트 없이",icon:"plus",run:back => newSession(undefined,back)},
-        ...named.map(p => ({label:"새 세션",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
+        ...named.map(p => ({label:"새 스레드",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
         ...named.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
 }
 

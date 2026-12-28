@@ -10,6 +10,30 @@ const { sandbox } = require("./web-support.cjs");
 
 /** The one that is open, so that none stays when a check fails. */
 let context;
+/** A Claude that takes messages as scripts/claude-link does, and answers each in its conversation file. */
+const listener = `
+const fs = require("node:fs"), path = require("node:path"), {randomUUID} = require("node:crypto"), {execFile} = require("node:child_process"), args = process.argv.slice(2);
+const {CCC_AGENT_URL:url,CCC_AGENT_KEY:key,HOME} = process.env, at = args.indexOf("--session-id"), id = at < 0 ? randomUUID() : args[at + 1], file = path.join(HOME,".claude/projects/some-folder",id + ".jsonl");
+const settings = JSON.parse(args[args.indexOf("--settings") + 1]), pause = ms => new Promise(done => setTimeout(done,ms));
+const post = (to, body) => fetch(url + to,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify(body)});
+const hook = command => new Promise(done => { const child = execFile("/bin/sh",["-c",command],() => done()); child.stdin.on("error",() => {}); child.stdin.end(JSON.stringify({session_id:id,hook_event_name:"UserPromptSubmit"})); });
+const line = (type, content) => fs.appendFileSync(file,JSON.stringify({type,uuid:randomUUID(),timestamp:new Date().toISOString(),sessionId:id,cwd:process.cwd(),message:{role:type,content}}) + "\\n");
+fs.mkdirSync(path.dirname(file),{recursive:true});
+async function answer(text, ids) {
+    line("user",text);
+    for (const group of settings.hooks.UserPromptSubmit) for (const one of group.hooks) await hook(one.command);
+    if (ids) await post("/link/entered",{ids});
+    line("assistant",[{type:"text",text:"답: " + text}]);
+    await post("/link/ended",{answer:"",reason:"answer"});
+}
+// The first words come with the start of the program.
+answer(args.at(-1)).then(async () => { for (;;) {
+    let order = {op:"none"};
+    try { order = await (await post("/link/next",{busy:false})).json(); } catch { await pause(200); }
+    if (order.op === "prompt") await answer(order.text,order.ids);
+    await pause(20);
+} });
+`;
 sandbox(async t => { try {
     t.program("claude","setInterval(() => {},1000);");
     const folder = t.folder("one"), git = (...args) => execFileSync("git",["-c","user.name=a","-c","user.email=a@example.org",...args],{cwd:folder});
@@ -84,7 +108,8 @@ sandbox(async t => { try {
     await field(page).fill("보낼 말");
     await t.delay(700);
     await field(page).press("Enter");
-    // There is no container here, so it is still on its way.
+    // There is no container here, so it is still on its way, and says what that takes.
+    await page.locator(".thread-main .talk-note").getByText("대화를 시작하는 중입니다").waitFor();
     await page.locator(".thread-main .talk-bubble").getByText("보낼 말").waitFor();
     await t.delay(400);
     await crash(context);
@@ -95,8 +120,11 @@ sandbox(async t => { try {
     await server.api("environmentChoose",{choice:{environment:"local",profile:"default"}});
     // The same message is still tried by the server for some seconds, and then can be sent once more.
     await t.until(async () => {
-        const again = page.getByRole("button",{name:"다시 보내기"});
-        if (await again.count()) await again.click();
+        // Without a container the page asks whether it may run on this computer.
+        for (const name of ["다시 보내기","이 컴퓨터에서 실행"]) {
+            const next = page.getByRole("button",{name});
+            if (await next.count()) await next.first().click();
+        }
         await t.delay(500);
         return (await server.api("sessionList",{project:one})).sessions.length > 0;
     },"the session of the message");
@@ -111,6 +139,30 @@ sandbox(async t => { try {
     assert.equal(await value(page),"","it was deleted");
     assert.equal(await page.getByRole("button",{name:"다시 보내기"}).count(),0);
     console.log("PASS a message that was on its way can be sent again, and what was sent or deleted does not come back");
+
+    // Words that came back are sent like any others: they stay in sight, and so does the answer. On the page of the session, because there the
+    // conversation is being read before the words come back.
+    t.program("claude",listener);
+    await field(page).fill("첫 질문");
+    await field(page).press("Enter");
+    const [{id:talking}] = await t.until(async () => { const {sessions} = await server.api("sessionList",{project:two}); return sessions.length && sessions; },"the session of the question");
+    const inSession = async () => {
+        const shown = await t.page(context,server.url + "#p/" + two + "/" + talking), log = shown.locator(".term .talk-log"), words = shown.locator(".term .talk-write textarea");
+        await log.getByText("답: 첫 질문",{exact:true}).waitFor();
+        return {log,words};
+    };
+    let talk = await inSession();
+    await talk.words.fill("다음 질문");
+    await t.delay(700);
+    await crash(context);
+    context = await open();
+    talk = await inSession();
+    await t.until(async () => await talk.words.inputValue() === "다음 질문","the words in the session");
+    await talk.words.press("Enter");
+    await talk.log.getByText("답: 다음 질문",{exact:true}).waitFor();
+    assert.equal(await talk.log.locator(".talk-bubble").getByText("다음 질문",{exact:true}).count(),1);
+    page = await at(context,two);
+    console.log("PASS what came back can be sent, and its answer appears");
 
     // The same for what is written in Git: the message of a commit, and a remark on a line that is not even finished.
     const work = async () => {

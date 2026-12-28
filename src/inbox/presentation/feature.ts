@@ -37,7 +37,7 @@ export const createInboxFeature: FeatureFactory = context => {
     context.services.inbox = {raise:inbox.raise,close:inbox.close,onAnswer:inbox.onAnswer};
 
     /** Without internal keys. The text of an open question is shown only here. */
-    const shown = (n: Notice) => ({id:n.id,kind:n.kind,project:n.project,session:n.session,title:n.title,text:n.text,choices:n.choices,reply:n.reply,feature:n.source.feature,
+    const shown = (n: Notice) => ({id:n.id,kind:n.kind,project:n.project,session:n.session,title:n.title,text:n.text,choices:n.choices,reply:n.reply,feature:n.source.feature,about:n.about,
         checkout:n.source.feature === "git" ? n.source.id : undefined,
         at:n.at,revision:n.revision,read:n.read,state:n.state,choice:n.answer?.choice,answerable:needsAnswer(n),attention:needsAttention(n)});
     let failure = "";

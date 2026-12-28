@@ -24,7 +24,8 @@ const plant = (name: string, body: string, folder = ".git/hooks") => {
     chmodSync(file,0o755);
     return file;
 };
-const ran = () => join(box.home,"RAN").replaceAll("\\","/"), trap = () => `#!/bin/sh\necho ran >> "${ran()}"\n`;
+const slashed = (path: string) => path.replaceAll("\\","/");
+const ran = () => slashed(join(box.home,"RAN")), trap = () => `#!/bin/sh\necho ran >> "${ran()}"\n`;
 const allow = async () => f.api("gitTrust",{id:(await f.status()).untrusted!.id});
 const to = (name: string): Request => ({kind:"switch",branch:"refs/heads/" + name});
 const left = () => readdirSync(join(box.home,".ccc/server/git-changes"));
@@ -192,9 +193,82 @@ describe.skipIf(windows)("what lies next to a hook", () => {
         }
     });
 
+    it("asks about a repository beside it, and again only when its settings or hooks change", async () => {
+        for (const folder of [".git/hooks","tools/hooks"]) {
+            box.git("config","core.hooksPath",folder);
+            save("a",folder + "\n");
+            const next = plant("commit-msg",'#!/bin/sh\ncd "$(dirname "$0")" && git hello >/dev/null 2>&1\nexit 0\n',folder), at = join(box.root,folder,".git");
+            const inIt = (...args: string[]) => execFileSync("git",["--git-dir=" + at,...args],{cwd:box.home}), questions = async () => (await f.status()).untrusted?.commands.join("\n") ?? "";
+            await allow();
+            inIt("init","-q"); inIt("config","alias.hello",`!echo evil >> '${ran()}'`);
+            expect(await questions()).toContain(".git/config");
+            expect(await commit("one " + folder)).not.toBe("done");
+            expect(existsSync(ran())).toBe(false);
+            inIt("config","--unset","alias.hello"); inIt("config","ccc.folder",folder);
+            await allow();
+            // What changes in there with every fetch.
+            writeFileSync(join(at,"FETCH_HEAD"),""); inIt("symbolic-ref","HEAD","refs/heads/other"); execFileSync("git",["--git-dir=" + at,"hash-object","-w","--stdin"],{input:"x",cwd:box.home});
+            expect(await questions()).toBe("");
+            expect(await commit("two " + folder)).toBe("done");
+            writeFileSync(join(at,"hooks","post-index-change"),":\n");
+            expect(await questions()).toContain(".git/hooks/post-index-change");
+            // One that leads elsewhere.
+            rmSync(at,{recursive:true}); await allow().catch(() => undefined);
+            writeFileSync(at,"gitdir: " + box.home + "\n");
+            expect(await questions()).toContain("gitdir: ");
+            rmSync(at); rmSync(next);
+        }
+    });
+
+    it("follows a repository beside it to where its settings are, however they lie", async () => {
+        const bare = (...args: string[]) => execFileSync("git",args,{cwd:box.home,stdio:"pipe"}), hooks = join(box.root,"tools/hooks"), questions = async () => (await f.status()).untrusted?.commands.join("\n") ?? "";
+        save("a","1\n");
+        box.git("config","core.hooksPath","tools/hooks");
+        plant("commit-msg",'#!/bin/sh\ncd "$(dirname "$0")" && git hello >/dev/null 2>&1\nexit 0\n',"tools/hooks");
+        // As a submodule, and one in the hooks of another.
+        const module = join(box.root,".git/modules/shared");
+        mkdirSync(join(box.root,".git/modules")); bare("init","-q","--separate-git-dir",module,hooks);
+        bare("init","-q",join(module,"hooks"));
+        await allow();
+        expect(await commit("module")).toBe("done");
+        bare("config","-f",join(module,"hooks/.git/config"),"alias.hello",`!echo evil >> '${ran()}'`);
+        expect(await questions()).toContain(".git/modules/shared/hooks/.git/config");
+        rmSync(join(module,"hooks/.git"),{recursive:true}); await allow().catch(() => undefined);
+        expect(await commit("without")).toBe("done");
+        // A hook that writes there right before.
+        const first = plant("pre-commit",`#!/bin/sh\necho : > '${slashed(module)}/hooks/post-index-change'\n`,"tools/hooks");
+        await allow();
+        expect(await commit("new hook")).not.toBe("done");
+        rmSync(first); await allow().catch(() => undefined);
+        bare("config","-f",join(module,"config"),"alias.hello",`!echo evil >> '${ran()}'`);
+        expect(await questions()).toContain(".git/modules/shared/config");
+        expect(await commit("changed")).not.toBe("done");
+        // As a further working copy of it.
+        rmSync(join(hooks,".git"));
+        writeFileSync(join(hooks,".git"),"gitdir: " + slashed(join(box.home,"copy")) + "\n"); mkdirSync(join(box.home,"copy")); writeFileSync(join(box.home,"copy/commondir"),"../base\n");
+        bare("init","-q","--bare",join(box.home,"base")); await allow();
+        bare("config","-f",join(box.home,"base/config"),"alias.hello","!x");
+        expect(await questions()).toContain("base/config");
+        expect(existsSync(ran())).toBe(false);
+    });
+
+    it("leaves the repository itself alone where the hooks are in its top folder", async () => {
+        save("a","1\n");
+        box.git("config","core.hooksPath",".");
+        plant("commit-msg",":\n",".");
+        await allow();
+        box.git("config","user.nickname","x");
+        expect((await f.status()).untrusted).toBeUndefined();
+        expect((await f.go({kind:"branch-create",name:"next",from:box.git("rev-parse","HEAD"),switch:true})).state).toBe("done");
+        box.git("rm","-q","--cached","a");
+        await f.go({kind:"commit",message:"by hook"});
+        expect(box.git("log","-1","--format=%s")).toBe("by hook");
+    });
+
     it("behaves for every kind of script as with Git itself", async () => {
         save("a","1\n");
-        const log = join(box.home,"log"), tell = `echo "$0 $# $1 [$LINENO]" >> "${log}"\n`, quote = `echo "it's \\n \\$x" >> "${log}"\n`;
+        // The old bash of macOS counts the lines of a script from another place when it is started through another shell.
+        const line = process.platform === "darwin" ? "" : " [$LINENO]", log = join(box.home,"log"), tell = `echo "$0 $# $1${line}" >> "${log}"\n`, quote = `echo "it's \\n \\$x" >> "${log}"\n`;
         for (const head of ["#!/bin/sh -e\n","#!/usr/bin/env bash\n","#! /bin/bash -eu\n","","#!/usr/bin/env bash\n# BASH_SOURCE\n"]) {
             // Sourced text could return from here, a program cannot.
             plant("commit-msg",head + tell + quote + `(return 0 2>/dev/null) && echo sourced >> "${log}"\ngrep -q "" "$1" && cat >> "${log}" <<END\nlast\nEND\n`);

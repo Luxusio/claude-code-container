@@ -29,7 +29,9 @@ async function start(platform: string) {
         }
         async loadFile() { this.at = "file:///start.html"; }
         close() {
-            if (!this.leaves()) return;
+            const event = {defaultPrevented:false,preventDefault() { this.defaultPrevented = true; }};
+            this.emit("close",event);
+            if (event.defaultPrevented || !this.leaves()) return;
             this.gone = true;
             this.emit("closed");
             if (windows.every(w => w.gone)) app.emit("window-all-closed");
@@ -155,4 +157,17 @@ it("opens no window on macOS while it ends, but after its end or when the end is
     stopped();
     await settle();
     expect([app.relaunch.mock.calls.length,app.exit.mock.calls.length]).toEqual([1,1]);
+});
+it("keeps the window behind the question about sessions when its X is pressed on Windows",async () => {
+    const {app,boxes,windows} = await start("win32");
+    vi.mocked(server.state as () => Promise<object>).mockResolvedValue({sessions:[{project:"p",id:"s",title:"t",projectName:"n"}],login:"off"});
+    windows[0].close();
+    await settle();
+    expect([windows[0].gone,boxes.map(b => b.message)]).toEqual([false,["실행 중인 세션이 1개 있습니다"]]);
+    await boxes[0].choose("취소");
+    expect([windows.length,windows[0].gone,app.exit.mock.calls.length]).toEqual([1,false,0]);
+    windows[0].close();
+    await settle();
+    await boxes[1].choose("계속 실행하고 종료");
+    expect([windows.length,windows[0].gone,app.exit.mock.calls.length]).toEqual([1,true,1]);
 });

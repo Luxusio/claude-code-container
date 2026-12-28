@@ -6,6 +6,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { processAnswerMs } from "../../packages/device-lab/providers/domain/process-identity.mjs";
+import { windowsProcessIdentityScript } from "../../packages/device-lab/providers/state/process-identity.mjs";
 import { isWindowsLxWorkspaceLink, removeWindowsLxWorkspaceLink } from "../windows-lx-workspace-link.mjs";
 import { buildWorkspacePackages, runtimePackages } from "../workspace-build.mjs";
 
@@ -135,12 +137,10 @@ function workspace(t, { otherPhysical = false, tag = "0xa000001d", platform = "w
             // Build admission also observes its own process through the shared-lock
             // SDK on native Windows. Keep that observation separate from LX repair.
             assert.deepEqual(args.slice(0, -1), ["-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-Command"]);
-            assert.equal(args.at(-1), "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = " + process.pid
-                + "' -ErrorAction SilentlyContinue; $H = Get-Process -Id " + process.pid
-                + " -ErrorAction SilentlyContinue; if ($P -and $H) { [pscustomobject]@{ startToken = $H.StartTime.ToUniversalTime().ToString('o'); commandLine = [string]$P.CommandLine } | ConvertTo-Json -Compress }");
+            assert.equal(args.at(-1), windowsProcessIdentityScript(process.pid));
             assert.equal(options.windowsHide, true);
             assert.equal(options.killSignal, "SIGKILL");
-            assert.ok(options.timeout > 0 && options.timeout <= 5_000);
+            assert.ok(options.timeout > 0 && options.timeout <= processAnswerMs("win32"));
             return { status: 0, stdout: JSON.stringify({ startToken: "2026-10-31T00:00:00.0000000Z", commandLine: "node workspace LX fixture" }) };
         }
         if (/fsutil\.exe$/i.test(command)) {

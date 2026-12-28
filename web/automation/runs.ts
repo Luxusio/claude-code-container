@@ -36,6 +36,7 @@ export const runList = (runs: RunSummary[], named: boolean, startedBy: RunPorts[
 
 function stateOf(a: Activity | undefined, ended: boolean) {
     if (!a) return badge("실행 전");
+    if (a.state === "waiting" && ended) return badge("끝내지 않음");
     if (a.state === "waiting") return runBadge({status:a.wait!.reason,wait:a.wait});
     const done = {executed:"완료",reconciled:"완료 · 이전 결과 확인",confirmed:"완료 · 사용자가 확인"}[a.how ?? "executed"];
     const [text,tone]: [string,Tone] = {
@@ -54,7 +55,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
     const first = (): ButtonOptions => { const kind = main ? "main" : "plain"; main = false; return {kind}; };
 
     async function cancel() {
-        const sure = await app.confirm({title:"실행 취소",action:"실행 취소",danger:true,
+        const sure = await app.confirm({title:"이 실행을 취소할까요?",action:"실행 취소",keep:"계속 실행",danger:true,
             text:"다음 단계를 실행하지 않고, 맡긴 작업이 아직 진행 중이면 끝냅니다. 이미 연 터미널 세션과 외부 작업은 그대로 남습니다."});
         if (sure) await act("automationCancel");
     }
@@ -72,6 +73,13 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
         }});
         text.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing) send.click(); });
         return [choices.length > 0 && h("div",{class:"ui-actions"},...choices),h("div",{class:"ui-actions auto-reply"},text,send)];
+    }
+    /** What the user can do about it, and a way not to wait for the next look. */
+    function waysOn({reason,cause,account}: NonNullable<Activity["wait"]>): Child {
+        const looks = reason === "limit" && r.status !== "paused" && button("지금 다시 확인",() => act("automationLook"));
+        const place = account ? button(accountsNext.label,() => app.open(accountsNext.panel))
+            : cause === "container" && button("실행 환경 열기",() => app.open("environments",r.project ? {project:r.project} : {}));
+        return (place || looks) && h("div",{class:"ui-actions"},place,looks);
     }
     /** The failure was stored with the run, in the words of its time. */
     function failure({error}: Activity, lost: unknown): Child[] {
@@ -92,13 +100,14 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
             const lost = (a.error?.details as {session?: unknown} | undefined)?.session;
             // A step such as the start of an issue may choose the project itself. A step that waits or failed may name its session too.
             const {session = a.session ?? lost,project = r.project,answer,untrusted} = (a.output ?? {}) as Record<string,unknown>;
-            const {wait} = a, targets = a.target ? [a.target] : a.targets ?? [];
+            // Nothing goes on in a run that has ended, whatever it waited for.
+            const wait = r.endedAt ? undefined : a.wait, targets = a.target ? [a.target] : a.targets ?? [];
             content.push(
                 ...failure(a,lost),
                 a.note && h("p",{class:"ui-quiet"},a.note),
                 wait?.question && h("p",{class:"auto-question"},wait.question),
-                wait?.account && h("div",{class:"ui-actions"},button(accountsNext.label,() => app.open(accountsNext.panel))),
                 !!wait?.until && h("p",{class:"ui-quiet"},"다시 확인: " + timeText(wait.until)),
+                wait && waysOn(wait),
                 ...(wait && ["answer","approval","unconfirmed"].includes(wait.reason) ? answers(wait) : []),
                 untrusted === true && typeof answer === "string" && raw("에이전트의 답변 · CCC가 확인하지 않은 글입니다",answer),
             );
@@ -108,12 +117,12 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
             if (again || place) content.push(h("div",{class:"ui-actions"},again,place));
             const record = details(`기록 · 시도 ${a.attempts.length}회`,[
                 ...targets.map(t => h("p",{class:"ui-quiet"},`대상 ${t.branch ?? ""} ${t.head ?? "커밋 확인 안 됨"} · 작업 폴더 ${t.checkout}`)),
-                raw("입력",a.input),a.output !== undefined && raw("결과",a.output),raw("요청 ID",a.requestId),raw("시도",a.attempts.map(attempt).join("\n")),
+                raw("단계 ID",s.id),raw("입력",a.input),a.output !== undefined && raw("결과",a.output),raw("요청 ID",a.requestId),raw("시도",a.attempts.map(attempt).join("\n")),
             ]);
             record.dataset.key = s.id;
             content.push(record);
         }
-        const made = section(s.title || title(s.type),content,{actions:[h("span",{class:"ui-quiet"},s.id),stateOf(a,!!r.endedAt)]});
+        const made = section(s.title || title(s.type),content,{actions:[stateOf(a,!!r.endedAt)]});
         made.classList.add("auto-card",...(nested ? ["auto-nested"] : []));
         return made;
     }

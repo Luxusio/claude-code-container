@@ -29,6 +29,10 @@ export interface Place { project: string; checkout: string; profile: string; roo
     left?: boolean;
 }
 
+/** A container that was not deleted with its folder. `used`: there is a folder again. `work`: it may hold the only copy of files of sessions.
+ *  `failed`: nothing in it is lost, only Docker did not delete it. `unknown`: nobody can tell what became of it. */
+export interface Undeleted { name: string; why: "used" | "runs" | "work" | "unverified" | "failed" | "unknown" }
+
 export type Action = "prepare" | "stop" | "replace";
 export type Phase = "waiting" | "checking" | "image" | "starting" | "setup" | "stopping" | "removing";
 /** The latest operation of a container. Finished ones only explain what happened last. */

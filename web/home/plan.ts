@@ -9,6 +9,7 @@ import { toggle } from "../ui/atoms/toggle";
 import { timeText } from "../ui/atoms/time";
 import { h } from "../ui/element";
 import { row } from "../ui/molecules/layout";
+import { runText, runTone } from "../automation/parts/run";
 
 const shown = 8;
 /** Every rule that can be on, without those behind the button of an issue list. First what is on: what starts by the clock, the next one first, and then the others by name. */
@@ -16,15 +17,20 @@ export const activeRules = (rules: RuleSummary[]) => rules.filter(r => (r.enable
     .sort((a,b) => Number(b.enabled) - Number(a.enabled) || (a.next ?? Infinity) - (b.next ?? Infinity) || a.name.localeCompare(b.name));
 /** What starts by an event needs what the event says, so it is not started here. */
 export const startable = (r: RuleSummary) => r.enabled && (r.trigger === "manual" || r.trigger === "schedule");
-export const startText = (r: RuleSummary) => r.next !== undefined ? timeText(r.next) : r.trigger === "manual" ? "직접 시작" : r.trigger === "schedule" ? "" : "이벤트로 시작";
+export const startText = (r: RuleSummary) => r.next !== undefined ? "다음 " + timeText(r.next) : r.trigger === "manual" ? "직접 시작" : r.trigger === "schedule" ? "" : "이벤트로 시작";
+
+/** How the latest run went, or that it goes on. */
+export const lastText = ({last}: Pick<RuleSummary,"last">) => last && runText(last) + " " + timeText(last.at);
 
 export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const homes = shared(), problem = h("div"), list = h("div"), reading = createReading(app);
     const starts = createIntents();
+    /** A row stays where it was first shown. Else the next click hits another rule after one was switched off. */
+    const places = new Map<string,number>();
     async function start(r: RuleSummary) {
         // The rule itself asks for the project.
         if (r.needsProject) return app.open("automation",{automation:r.id});
-        if (!await app.confirm({title:"직접 시작",text:"‘" + r.name + "’ 자동화를 실제로 실행합니다.",action:"실행"})) return;
+        if (!await app.confirm({title:"지금 실행할까요?",text:"‘" + r.name + "’ 자동화를 실제로 실행합니다.",action:"실행"})) return;
         const again = starts(r.id).open();
         try {
             await app.change({about:"자동화 ‘" + r.name + "’",done:() => startedText(again),
@@ -52,9 +58,11 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         draw(now) {
             tell?.(now && {value:String(now.rules.filter(r => r.enabled).length),caption:"켜진 자동화"});
             if (!now) return list.replaceChildren();
+            for (const {id} of now.rules) if (!places.has(id)) places.set(id,places.size);
+            const rules = [...now.rules].sort((a,b) => places.get(a.id)! - places.get(b.id)!);
             const names = new Map(now.names), more = now.rules.length - shown;
-            const rows = now.rules.slice(0,shown).map(r => row({title:r.name,stacked:true,tone:r.trouble ? "wait" : r.enabled ? "good" : "off",
-                detail:[startText(r),r.project && names.get(r.project),r.trouble && "시작하지 못함"].filter(Boolean).join(" · "),
+            const rows = rules.slice(0,shown).map(r => row({title:r.name,stacked:true,tone:r.trouble ? "wait" : r.last && ["bad","wait"].includes(runTone(r.last)) ? runTone(r.last) : r.enabled ? "good" : "off",
+                detail:[lastText(r),startText(r),r.project && names.get(r.project),r.trouble && "시작하지 못함"].filter(Boolean).join(" · "),
                 data:{rule:r.id},open:() => app.open("automation",{automation:r.id}),
                 actions:r.trigger === "manual" ? [button("실행",() => start(r),{kind:"quiet",data:{key:"start:" + r.id},blocked:r.enabled ? "" : "꺼져 있는 자동화입니다."})] : [enabling(r)]}));
             list.replaceChildren(...(rows.length ? rows : [h("p",{class:"ui-quiet"},"아직 자동화가 없습니다.")]),

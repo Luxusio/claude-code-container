@@ -1,5 +1,5 @@
 import "./panel.css";
-import type { App, PanelModule, Send } from "../app/contract";
+import { RequestError, type App, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading, notice, tabs } from "../ui";
 import { connectionsView } from "./connections";
@@ -17,6 +17,8 @@ export interface Attempt {
     about?(): unknown;
     /** Only for reading and for requests that carry their ID. */
     again?(): unknown;
+    /** Leads to the place for a new token, where the service refused the stored one. */
+    login?(): unknown;
     /** What tells whether it took effect. By default the state is read again. */
     check?(): unknown;
 }
@@ -48,11 +50,11 @@ export const mount: PanelModule["mount"] = (root, app) => {
     const ending = new AbortController();
     let visible = false, stale = true, state: State | undefined, projects: Project[] = [], reading: Promise<void> | undefined;
     const alive = () => !ending.signal.aborted;
-    function failed(error: unknown, {place,again,check = reload}: Attempt = {}) {
+    function failed(error: unknown, {place,again,check = reload,login}: Attempt = {}) {
         if (!alive()) return;
         if (!place?.isConnected) return app.failed(error,{again,check});
-        const shown = explain(error), next = shown?.next;
-        if (shown) place.replaceChildren(notice(shown,{again,check,next:next && {label:next.label,run:() => app.open(next.panel,next.scope)}}));
+        const shown = explain(error), next = shown?.next, renew = error instanceof RequestError && error.code === "login" && (login ?? (() => show("connections")));
+        if (shown) place.replaceChildren(notice(shown,{again,check,next:renew ? {label:"토큰 다시 입력",run:renew} : next && {label:next.label,run:() => app.open(next.panel,next.scope)}}));
     }
     async function reload() { stale = true; await load(); }
     const host: Host = {

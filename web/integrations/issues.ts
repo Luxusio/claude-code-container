@@ -1,12 +1,16 @@
 import { createIntents } from "../app/change";
 import { arrange, keepPut } from "../app/dom";
+import { statusText } from "../boards/words";
 import { badge, button, details, empty, field, h, input, lateDrawing, select, setButton, textarea, toggle } from "../ui";
-import { describe, fieldsOf, isAdded, queryHelp, withValue, type Found, type Issue, type IssueRecord, type Linked, type Mapping, type MergeRequest,
+import { describe, fieldsOf, isAdded, queryHelp, withValue, type Elsewhere, type Found, type Issue, type IssueRecord, type Linked, type Mapping, type MergeRequest,
     type State, type Watch } from "./model";
 import type { Host, View } from "./panel";
 
 type Draft = Omit<Watch,"id" | "status"> & {id?: string};
 type Copy = "keep" | "new";
+/** It goes on here, or an automation waits here for it. */
+const holds = (r: IssueRecord | undefined) => r?.state === "starting" || r?.state === "waiting" && r.origin === "auto" || r?.state === "started" && r.main !== "ended";
+const already = "홈에서 시작한 작업이 진행 중입니다.";
 const requestStates = {open:"열림",merged:"병합됨",closed:"닫힘"};
 const shortName = (ref: string) => ref.replace(/^refs\/heads\//,"이 컴퓨터의 ").replace(/^refs\/tags\//,"태그 ");
 const openly = (m: Mapping) => (m.solutions.length ? m.solutions : [m]).some(s => (s.environment ?? m.environment) === "local");
@@ -59,7 +63,7 @@ export function issuesView(host: Host): View {
         const {issues,complete} = await host.request<Found>("integrationIssues",{connection:d.connection,query:d.query});
         const text = "지금 조건에 맞는 이슈는 " + issues.length + (complete ? "개" : "개 이상") + "입니다. 이 이슈와 앞으로 할당되는 이슈를 한 번에 "
             + state!.limit + "개까지 자동으로 시작합니다."
-            + (openly(state!.mapping) ? " 이 컴퓨터에서 실행하는 이슈는 CCC가 격리하지 않습니다. 이슈를 쓴 사람의 내용으로 CLI가 내 파일과 로그인을 사용할 수 있습니다." : "");
+            + (openly(state!.mapping) ? " 이 컴퓨터에서 실행하는 이슈는 CCC가 격리하지 않습니다. 이슈를 쓴 사람의 내용으로 AI 도구가 내 파일과 로그인을 사용할 수 있습니다." : "");
         return host.confirm({title:"자동 시작",text,action:"자동 시작 사용"});
     }
     /** `d` is what was there when the user pressed. They may go on with `own` meanwhile, or turn to another condition. */
@@ -154,11 +158,17 @@ export function issuesView(host: Host): View {
             h("div",{class:"ig-row ig-limit"},most.root,button("적용",apply,{data:{key:"apply-limit"}})),topProblem);
     }
     async function start(connection: string, key: string, copy?: Copy) {
-        const {value:record,told} = await host.change<IssueRecord>({about:key + " 이슈",done:r => r.state === "started" ? "세션을 시작했습니다." : r.text,
-            run:send => send<IssueRecord>("integrationIssueStart",{connection,key,...(copy ? {copy} : {})})});
+        const {value:record,told} = await host.change<IssueRecord & {elsewhere?: Elsewhere}>({about:key + " 이슈",done:r => r.elsewhere ? already : r.state === "started" ? "세션을 시작했습니다." : r.text,
+            run:send => send<IssueRecord & {elsewhere?: Elsewhere}>("integrationIssueStart",{connection,key,...(copy ? {copy} : {})})});
         await host.reload();
         // Who looks at something else by then stays there.
         if (told) return;
+        if (record.elsewhere) {
+            host.say(key + ": " + already);
+            const {session} = record.elsewhere, shown = found?.issues.find(i => i.key === key);
+            if (shown) shown.elsewhere = record.elsewhere;
+            return session && host.select(session.project,session.session);
+        }
         if (record.state === "started" && record.plan && record.session) host.select(record.plan.project,record.session);
         else if (record.text) host.say(key + ": " + record.text);
     }
@@ -202,7 +212,10 @@ export function issuesView(host: Host): View {
         const fields = fieldsOf(state!.mapping,connection), open = (label: string, run: () => void) => { made.push(button(label,run)); };
         const settings = () => open("매핑 설정",() => host.explain(issue?.fields[fields.solutionField] ?? [],issue?.fields[fields.cycleField] ?? []));
         const waiting = r?.state === "waiting", unconfirmed = r?.state === "starting" && r.reason === "unconfirmed";
-        if (r?.state === "started" && r.main !== "ended") open("세션 열기",() => host.select(r.plan!.project,r.session!));
+        const other = holds(r) ? undefined : issue?.elsewhere;
+        // A second session beside the one of 홈 would do the same work again.
+        if (other) { if (other.session) open("세션 열기",() => host.select(other.session!.project,other.session!.session)); }
+        else if (r?.state === "started" && r.main !== "ended") open("세션 열기",() => host.select(r.plan!.project,r.session!));
         else if (r?.state === "started") starter("새 세션 시작");
         else if (r?.state === "starting") { if (unconfirmed) starter("다시 확인"); }
         else if (waiting && r.reason === "copy") {
@@ -300,9 +313,9 @@ export function issuesView(host: Host): View {
     function parts(id: string, connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const status = r && describe(r), decision = issue?.decision, url = issue?.url || r?.url, title = issue?.title ?? r?.title;
         const expected = decision && (decision.state === "waiting" ? "시작하면 대기합니다. " : "") + (decision.explanation.at(-1) ?? "");
-        const note = r ? r.text : expected;
+        const note = !holds(r) && issue?.elsewhere ? already : r ? r.text : expected;
         return [h("div",{class:"ig-title"},url ? link(key,url) : h("b",{},key),title && h("span",{}," " + title),
-                issue && h("small",{class:"ui-quiet"},issue.status),status && badge(status.text,status.tone)),
+                issue && h("small",{class:"ui-quiet"},statusText(issue.status)),status && badge(status.text,status.tone)),
             actions(id,connection,key,r,issue),note && h("p",{class:"ig-wide ui-quiet"},note),
             ...(r?.checkouts ?? []).map(c => place(r!,c)),problemOf(id),r && merges.get(r.id)].filter(e => e instanceof HTMLElement);
     }

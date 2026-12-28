@@ -294,7 +294,7 @@ sandbox(async t => {
     await refused.locator("xpath=..").getByRole("button",{name:"메시지 닫기"}).click();
     await page.getByLabel("동시 실행 수").fill("2");
     // The switch says what is true, and the keyboard stays on it.
-    const on = page.getByRole("switch",{name:"켜짐"});
+    const on = page.getByRole("switch",{name:/^(?:켜짐|꺼짐)$/});
     await on.press("Space");
     await t.until(async () => !(await server.api("automationRead",{rule:asking.id})).enabled,"rule is off");
     await t.until(async () => await on.evaluate(e => e === document.activeElement && !e.checked),"the switch is off and has the focus");

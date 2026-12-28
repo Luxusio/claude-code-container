@@ -1,5 +1,6 @@
 import type { CheckoutState, LeavingFolder } from "../../project/domain/index.js";
 import type { Base, FolderIdentity, GitLink, Records } from "../domain/records.js";
+import type { LeftContainer } from "../domain/removal.js";
 
 export interface Status {
     head?: string;
@@ -36,6 +37,8 @@ export interface Git {
     enclosing(path: string): string | undefined;
     /** `except`: names of working trees below it that are looked at on their own. */
     status(path: string, except?: readonly string[]): Promise<Status>;
+    /** Changed files that another program keeps from everyone, so that nobody can tell what is in them. Only Windows has them. */
+    open(path: string): Promise<string[]>;
     /** Submodules without files, as Git leaves them in a new worktree. */
     emptySubmodules(path: string): Promise<number>;
     operation(directory: string): string | undefined;
@@ -139,6 +142,13 @@ export interface Ports {
     sessionsIn(path: string, known: readonly string[], connections: {project: string; id: string}[]): Promise<{here: SessionView[]; unlocated: SessionView[]}>;
     /** Sessions of the ccc command and running containers that use this folder. `unknown`: no session, but the containers cannot be asked. */
     outsideUsers(path: string): Promise<number | "unknown">;
+    /** Containers that stand still. Without this port nobody looks for them. */
+    containers?: {
+        /** By path, only of those that have any. */
+        stopped(paths: string[]): Promise<Map<string,string[]>>;
+        /** Deletes them after their folder. Answers those that stay. */
+        discard(path: string, names: string[]): Promise<LeftContainer[]>;
+    };
     /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
     beforeRemove?(folder: LeavingFolder): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */

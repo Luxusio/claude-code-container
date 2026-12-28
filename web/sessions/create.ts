@@ -41,7 +41,7 @@ async function chooseFolder(app: App, options: {title: string; about: string; no
 
 /** One dialog for every new project: a name, and the folder with its files if there is one. Without a folder it gets a new one. */
 export async function createProject(app: App, back?: Element | null) {
-    let made: Project | undefined, making = createIntent(), main: (state: Main) => void = () => { /* until the dialog is there */ };
+    let made: Project | undefined, isKnown = false, making = createIntent(), main: (state: Main) => void = () => { /* until the dialog is there */ };
     const source = createSource(app,changed), name = input({max:100,placeholder:"프로젝트 이름",label:"프로젝트 이름",oninput:changed});
     /** The name that came with the folder. It goes with it, unless the user has written another one. */
     let given = "";
@@ -60,10 +60,13 @@ export async function createProject(app: App, back?: Element | null) {
             const path = source.folder(), called = name.value.trim();
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
                 run:send => path ? send<Project>("projectOpen",{path,name:called}) : making.run(called,requestId => send<Project>("projectCreate",{name:called,requestId}))})).value;
+            isKnown = !!page().store.project(made.id);
             page().store.put(made);
             await page().store.load();
         }});
     if (!made) return;
+    // It keeps its own name, whatever was just written.
+    if (isKnown) app.say("이미 추가한 폴더라서 ‘" + made.name + "’ 프로젝트를 열었습니다.");
     // Whoever adds a project wants to work in it. Its main conversation is there without a question before it.
     app.select({project:made.id});
 }
@@ -136,7 +139,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
         if (held) choice.focus();
     }).catch(error => waiting.replaceChildren(failure(app,error,{again:read,check:read}) ?? ""));
     void read();
-    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 세션",about:project.id,action:"시작",back,body:[body],
+    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 스레드",about:project.id,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
         prepare:() => choice?.prepare(),
         submit:() => choice?.submit(),

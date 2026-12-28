@@ -156,7 +156,7 @@ export interface IssueRecord {
     /** One mapped name that stands for several commits, and the exact names to choose from. */
     bases?: {base: string; choices: string[]; /** Where it does. Missing in records of older versions. */ repository?: string};
     session?: string;
-    /** The automation that wanted it was cancelled or paused, or first needs a place of its own. It is `dismissed` until an automation asks again.
+    /** The automation that wanted it was cancelled or paused, or first needs a place of its own, or 홈 works on the issue. It is `dismissed` until an automation asks again.
      *  With `starting`: the start that is under way ends without a session, unless somebody asks again before. */
     withdrawn?: boolean;
 }

@@ -3,6 +3,8 @@ import { createServer } from "node:http";
 
 /** What the user or a tool said last, turn by turn. Codex also asks for a title of the conversation, which is left out. */
 export const seen = [];
+/** Every picture that reached the model, in order: its kind and its bytes. */
+export const pictures = [];
 export const settings = (port, folder) => `model = "stand-in"
 model_provider = "stand"
 check_for_update_on_startup = false
@@ -22,21 +24,30 @@ function answerTo(request) {
     const use = (name,input) => ({type:"function_call",id:"f" + n,call_id:"call" + n,name,arguments:JSON.stringify(input)});
     if (text.includes("task title")) return {text:"",item:say("제목")};
     seen.push(last.type === "function_call_output" ? "result: " + (typeof last.output === "string" ? last.output : JSON.stringify(last.output)) : text);
+    const fresh = request.input.slice(request.input.findLastIndex(i => i.type === "message" && i.role === "assistant" || i.type === "function_call") + 1);
+    for (const {image_url:url} of fresh.flatMap(i => [i.content,i.output]).flatMap(c => Array.isArray(c) ? c : []).filter(c => c.type === "input_image")) {
+        const [,type,data] = /^data:([^;]+);base64,(.*)$/s.exec(url) ?? [undefined,"address",""];
+        pictures.push({type,data:Buffer.from(data,"base64")});
+    }
     if (last.type === "function_call_output") return {text,item:say("결과를 받았습니다. " + seen.at(-1).slice(0,300))};
+    // Codex looks at a picture by its path.
+    const files = [...text.matchAll(/^- (\/.*|[A-Za-z]:\\.*)$/gm)].map(m => m[1]).filter(path => /\.(?:png|jpe?g|gif|webp)$/i.test(path));
+    if (files.length) return {text,item:files.map((path,i) => ({...use("view_image",{path}),id:"f" + n + "-" + i,call_id:"call" + n + "-" + i}))};
     if (text.includes("명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex",sandbox_permissions:"require_escalated",justification:"파일 만들기"})};
     return {text,item:say("답: " + text.trim().split("\n").at(-1).slice(0,60))};
 }
 export async function model() {
     const server = createServer((req,res) => {
         let body = "";
-        req.on("data",d => { body += d; }).on("end",() => {
+        // A character can come in two pieces.
+        req.setEncoding("utf8").on("data",d => { body += d; }).on("end",() => {
             if (!req.url.endsWith("/responses")) return res.writeHead(404).end();
             n++;
             const {text,item} = answerTo(JSON.parse(body)), response = {id:"r" + n,usage:{input_tokens:1,output_tokens:1,total_tokens:2}};
             setTimeout(() => {
                 res.writeHead(200,{"content-type":"text/event-stream"});
-                for (const [type,data] of [["response.created",{response:{id:response.id}}],["response.output_item.added",{output_index:0,item:{...item,...(item.content ? {content:[]} : {})}}],
-                    ["response.output_item.done",{output_index:0,item}],["response.completed",{response}]]) res.write(`event: ${type}\ndata: ${JSON.stringify({type,...data})}\n\n`);
+                const events = [item].flat().flatMap((one,output_index) => [["response.output_item.added",{output_index,item:{...one,...(one.content ? {content:[]} : {})}}],["response.output_item.done",{output_index,item:one}]]);
+                for (const [type,data] of [["response.created",{response:{id:response.id}}],...events,["response.completed",{response}]]) res.write(`event: ${type}\ndata: ${JSON.stringify({type,...data})}\n\n`);
                 res.end();
             },text.includes("오래") ? 8000 : 50);
         });

@@ -72,17 +72,19 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
             giveBack();
             done(value);
         });
-        box.querySelector<HTMLElement>("[autofocus],input:not([hidden]),.ui-select,textarea")?.focus();
+        box.querySelector<HTMLElement>("[autofocus],input:not([hidden]),.ui-select,textarea")?.focus({preventScroll:true});
+        // The browser has scrolled to the button with the focus, and below a long text the title and the question would be out of sight.
+        box.scrollTop = 0;
     });
 }
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something,
  *  or if the question is `sudden`: it comes while the user types elsewhere, and their Enter is not meant for it. */
-export function confirm({title,text,effects,action,
-    danger = false,sudden = false,signal,back}: {title: string; text?: string; effects?: Child; action: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
+export function confirm({title,text,effects,action,keep = "취소",
+    danger = false,sudden = false,signal,back}: {title: string; text?: string; effects?: Child; action: string; keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
     back?: Element | null}): Promise<boolean> {
     let actions: HTMLElement | undefined;
     const answer = dialog<true>(title,close => {
-        const no = button("취소",() => close()), yes = button(action,() => close(true),{kind:danger ? "danger" : "main"});
+        const no = button(keep,() => close()), yes = button(action,() => close(true),{kind:danger ? "danger" : "main"});
         (danger || sudden ? no : yes).autofocus = true;
         return [text && h("p",{},text),effects,actions = h("div",{class:"ui-actions end"},no,yes)];
     },{signal,back}).then(value => value === true);

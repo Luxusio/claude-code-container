@@ -48,7 +48,7 @@ export interface IssueWatch { connection(): Connection; /** In the language of t
 export function createIntegration(context: FeatureContext, options: IntegrationOptions = {}) {
     const {projects,sessions,services,events,operations,report} = context;
     const settings = settingsStore(), records = recordStore(), secrets = secretStore();
-    const client = randomUUID(), ending = new AbortController();
+    const ending = new AbortController();
     /** Everything that uses a connection as it is now. Ends when its address or token changes. */
     const lives = new Map<string,AbortController>(), cache = new Map<string,{of: string; service: Service}>();
     function life(id: string) {
@@ -218,6 +218,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             } catch { return undefined; }
         },
         connected,untrusted,
+        elsewhere:async issues => issues.length && await services.board?.working?.(issues) || new Set<string>(),
         async continued(plan,branch) {
             const known = (await repositories(plan.project)).repositories;
             const checkouts: PreparedCheckout[] = [], existing: string[] = [];
@@ -238,7 +239,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return {checkouts,existing};
         },
         open:async (requestId,plan,[checkout,...others],prompt,title) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
-            profile:plan.profile,origin:"automation",client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
+            profile:plan.profile,origin:"automation",cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
                 if ((error as {code?: string}).code !== "environment-not-ready") throw error;
                 throw new CccError("environment-not-ready",(error as Error).message,{details:{path:folder(plan.project,checkout)}});
             })).id,

@@ -38,6 +38,9 @@ export interface FlowPorts {
 const placeText = (environment: string) => environment === "docker" ? "Docker 컨테이너에서 실행" : "이 컴퓨터에서 실행, 내 권한 전체";
 const dragged = "application/x-ccc-block";
 
+/** What the first field of an agent's block is called, also where it is said to be empty. */
+const taskLabel = (skill: boolean) => skill ? "스킬에 함께 줄 내용" : "할 일";
+
 /** One start and the blocks below it, from top to bottom. A block opens in its place. */
 export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     const root = h("div",{class:"auto-flow"}), foot = h("div",{class:"auto-foot"}), {catalog} = ports;
@@ -198,7 +201,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             button("다른 스킬",async () => { const next = await chooseSkill(); if (next) { s.input.skill = {...next}; draw(); } }));
         const own = blocks.listOf(d(),place), follows = [...(place === "failed" ? d().steps : []),...own.slice(0,own.indexOf(s))].some(x => x.type === job);
         const asked = d().steps.map(x => x.when && blocks.judgement(d(),x.when)).filter(j => j?.step === s).map(j => "‘" + j!.phrase + "’");
-        return [chosen,...text(s,place,skill ? "스킬에 함께 줄 내용" : "할 일",skill ? "예: 이슈 번호나 지켜야 할 것" : "예: 알림의 원인을 찾아 근거와 함께 정리해 줘. 코드는 바꾸지 마."),
+        return [chosen,...text(s,place,taskLabel(!!skill),skill ? "예: 이슈 번호나 지켜야 할 것" : "예: 알림의 원인을 찾아 근거와 함께 정리해 줘. 코드는 바꾸지 마."),
             follows && toggle("새 대화에서 시작",{checked:s.input.fresh === true,onchange(on) { if (on) s.input.fresh = true; else delete s.input.fresh; }}),
             follows && h("p",{class:"ui-quiet"},"끄면 앞 AI 블록의 대화를 이어 갑니다. 검토처럼 새로운 눈이 필요한 일에 켜세요."),
             asked.length > 0 && h("p",{class:"ui-quiet"},"일을 마칠 때 " + [...new Set(asked)].join(", ") + "에 맞는지도 답합니다."),
@@ -248,7 +251,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         return node;
     }
     function block(s: StepDefinition, place: Place, group?: Group) {
-        const seen = look(s,place), title = titleOf(catalog,s), missing = lacking(s,catalog).map(n => s.type === job && s.input.skill && n === "맡길 작업" ? "스킬에 함께 줄 내용" : n);
+        const seen = look(s,place), title = titleOf(catalog,s), missing = lacking(s,catalog).map(n => s.type === job && n === "맡길 작업" ? taskLabel(!!s.input.skill) : n);
         const ends = s.type === "condition", name = ends ? blocks.sentence(s.when ?? [],seen.from,seen.words) || "조건이 없습니다" : title;
         const detail = ends ? "아니면 여기서 끝냅니다" : detailOf(s,seen), skill = s.type === job && !!s.input.skill;
         const made = card(s.id,face(pictureOf(s.type,catalog,skill),skill && !s.title ? skillName(s.input.skill as unknown as ChosenSkill,skills) : name,detail,missing.length ? "채울 것: " + missing.join(", ") : ""),
@@ -283,10 +286,11 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
 
     function trigger() {
-        const [title,detail] = whenText(d(),ports.title,catalog), {from,words} = look(d().steps[0],"steps"), {when} = d();
+        const {from,words} = look(d().steps[0],"steps"), {when} = d();
         const lacks = ports.lacks(), note = lacks ?? (w.unclear === "all" ? "시작할 때를 문장에서 찾지 못했습니다. 눌러서 고르세요" : w.unclear ? "문장에 적은 때를 모두 읽지는 못했습니다. 눌러서 확인하세요" : "");
         const only = when?.length ? blocks.sentence(when,from,words) : "";
-        return h("div",{},card("when",face(startPicture(d().trigger.type),title,[!note && detail,only].filter(Boolean).join(" · "),note),() => {
+        const shown = (note: string) => { const [title,detail] = whenText(d(),ports.title,catalog); return face(startPicture(d().trigger.type),title,[!note && detail,only].filter(Boolean).join(" · "),note); };
+        return h("div",{},card("when",shown(note),() => {
             const host = h("div"), about = () => blocks.material(d(),[],blocks.known(d(),d().steps[0],"steps",catalog));
             let old = about();
             form = visualEditor(host,d(),{catalog,choices:ports.choices(),problems:[],formats:w.formats,only:"trigger",changed() {
@@ -294,6 +298,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
                 w.unclear = undefined;
                 if (next !== old) blocks.followStart(d(),old,next,blocks.crew(d()) ?? ports.crew());
                 old = next;
+                root.querySelector('[data-block="when"] .auto-face')?.replaceChildren(...shown(ports.lacks() ?? ""));
             }});
             const values = blocks.known(d(),d().steps[0],"steps",catalog).filter(s => !s.path.startsWith("steps."));
             return [host,only && h("p",{class:"ui-quiet"},"이 조건에 맞을 때만 시작합니다: " + only),h("div",{class:"ui-actions"},button(only ? "조건 고치기" : "조건 추가",async () => {

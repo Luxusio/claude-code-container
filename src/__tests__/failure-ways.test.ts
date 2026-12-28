@@ -62,3 +62,9 @@ it("offers to try again only where that can help", () => {
     const useless = (code: string) => explain(new RequestError(code,"",undefined,{kind:"outside"}))?.useless;
     expect([useless("time-limit"),useless("stash-partial"),useless("timeout")]).toEqual([true,true,undefined]);
 });
+it("shows what a program has written about its failure, and sends the user there", () => {
+    const refused = (output: string, text = "커밋하지 못했습니다.") => explain(new RequestError("commit-failed","",{output},{kind:"outside",original:text}))!;
+    expect(refused("lint: 1 error")).toMatchObject({output:"lint: 1 error",text:"커밋하지 못했습니다. 아래에 나온 이유를 확인해 고친 뒤 다시 시도하세요."});
+    expect(refused("lint: 1 error","막혔습니다. 다시 여세요.").text).toBe("막혔습니다. 다시 여세요.");
+    expect(refused("")).not.toHaveProperty("output");
+});

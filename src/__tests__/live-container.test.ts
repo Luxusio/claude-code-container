@@ -7,18 +7,28 @@ const child = vi.hoisted(() => ({now:undefined as unknown}));
 vi.mock("../container-runtime.js",async original => ({...await original<object>(),bindNativeRuntimeInvocation:() => ({spawn:() => child.now})}));
 
 let program: EventEmitter & {stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: ReturnType<typeof vi.fn>};
-beforeEach(() => { child.now = program = Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill:vi.fn()}); });
+const running = () => Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill:vi.fn()});
+beforeEach(() => { child.now = program = running(); });
 const list = () => listScreens({invocation:{},containerId:"c",cwd:"/"} as never);
-async function says(text: string) {
+async function says(text: string, code = 0) {
     program.stdout.end(text);
     await new Promise(done => program.stdout.once("end",done));
-    program.emit("close",0);
+    program.emit("close",code);
 }
 
 it("reads the screens of a container, without what does not belong there",async () => {
     const screen = {id:"a",kind:"web",title:"T",address:"http://localhost/",session:""}, found = list();
     await says(JSON.stringify([{...screen,more:1}]));
     expect(await found).toEqual([screen]);
+});
+it("tells that the browser of the agent is no screen on the network of the host, unless an app has a window",async () => {
+    const nothing = list();
+    await says("[]",45);
+    expect(await nothing).toBe("shared");
+    child.now = program = running();
+    const app = {id:"x11",kind:"x11",title:"T",address:"",session:""}, found = list();
+    await says(JSON.stringify([app]),45);
+    expect(await found).toEqual([app]);
 });
 it("stops a program that writes without an end",async () => {
     const found = list(), refused = expect(found).rejects.toThrow("too long");

@@ -11,5 +11,6 @@ it("says in words that a container has a folder from an earlier CCC, and which s
     }
     expect(replacementQuestion(old)).toMatch(/Kept: .*Claude and Codex/);
     expect(replacementQuestion(old)).toMatch(/OpenCode .*sign in once more/);
+    expect(replacementQuestion(old)).toMatch(/OpenCode .*only be read \(opencode export <id>\), not continued/);
     expect(replacementQuestion({ ...old, reason: "container contract changed" })).toContain("container contract changed");
 });

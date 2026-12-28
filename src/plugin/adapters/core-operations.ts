@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Operations } from "@ccc/plugin-sdk";
 import { z } from "zod";
 import type { FeatureContext } from "../../server/presentation/feature.js";
@@ -51,7 +50,7 @@ export function checkRequest(manifest: Plugin, operation: string, input: unknown
 /** Carries out requests of plugin code and pages. The permission is checked here, on every call. */
 export function coreOperations(context: Pick<FeatureContext,"projects" | "sessions" | "services">,
     call: (project: string, plugin: string, tool: string, input: Record<string,unknown>) => Promise<unknown>) {
-    const {projects,sessions,services} = context, client = randomUUID();
+    const {projects,sessions,services} = context;
     const absent = (): never => { throw new PluginError("unavailable","이 기능은 지금 사용할 수 없습니다."); };
     const known = (id: string) => { if (!projects.list(true).some(p => p.id === id)) throw new PluginError("not-found","연결된 프로젝트가 아닙니다."); };
     const run: {[K in keyof Input]: (plugin: string, input: Input[K]) => Operations[K]["output"] | Promise<Operations[K]["output"]>} = {
@@ -59,7 +58,7 @@ export function coreOperations(context: Pick<FeatureContext,"projects" | "sessio
         "sessions.list":async (_plugin,{project}) => (await sessions.list(project)).sessions.map(s => ({id:s.id,title:s.title,state:s.state,runtime:s.refs.runtime,parent:s.parent})),
         "git.summary":(_plugin,{project,checkout}) => services.git?.summary(project,checkout) ?? absent(),
         "sessions.start":async (_plugin,{prompt,...input}) => {
-            const {id} = await sessions.start({...input,origin:"automation",client,cols:80,rows:24,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})});
+            const {id} = await sessions.start({...input,origin:"automation",cols:80,rows:24,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})});
             return {id};
         },
         // Prefixed, so a plugin cannot replace or close a notice of something else. As one origin it cannot push the others out either.

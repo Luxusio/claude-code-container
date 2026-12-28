@@ -6,7 +6,7 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { Place } from "../domain/index.js";
 
 type Context = Pick<FeatureContext,"projects" | "sessions" | "services" | "report">;
-const title = "메인 에이전트", client = randomUUID();
+const title = "메인 에이전트";
 /** The conversation of an earlier CLI cannot be opened. A new one gets it from CCC. */
 const cannotContinue = new Set(["conversation-unknown","conversation-gone","conversation-unverified","conversation-open","other-account","not-found","unsupported"]);
 export const codeOf = (error: unknown) => error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "internal";
@@ -21,7 +21,7 @@ export function claudeEngine({projects,sessions,services,report}: Context, instr
     }
     async function start(project: string, resumeOf?: string): Promise<Place> {
         // An agent's own session: it is not in the list of the user, and is not opened again unasked.
-        const {id} = await sessions.start({project,environment:"local",runtime:"claude",origin:"agent",client,cols:100,rows:30,requestId:randomUUID(),title,main:instructions,linked:true,
+        const {id} = await sessions.start({project,environment:"local",runtime:"claude",origin:"agent",cols:100,rows:30,requestId:randomUUID(),title,main:instructions,linked:true,
             ...(resumeOf ? {resumeOf} : {})});
         return {project,session:id};
     }

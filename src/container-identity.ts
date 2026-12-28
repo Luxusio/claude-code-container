@@ -26,13 +26,15 @@ export function resolveContainerIdentity(
 
 function checked(args: string[], input?: string): string {
     const timeout = args[0] === "build" ? IDENTITY_BUILD_TIMEOUT_MS : 600_000;
-    const result = runtimeSpawnSync(args, { encoding: "utf-8", input, timeout, maxBuffer: 16 * 1024 * 1024 });
+    // Whoever sits before it sees how far the build is. Elsewhere its last lines belong to the error.
+    const shown = args[0] === "build" && process.stderr.isTTY === true;
+    const result = runtimeSpawnSync(args, { encoding: "utf-8", input, timeout, maxBuffer: 16 * 1024 * 1024, ...(shown ? { stdio: ["pipe", 2, 2] } : {}) });
     if (result.error || result.status !== 0) {
         const detail = result.error?.message || `exit ${result.status}`;
         const recentStderr = result.stderr?.trim().slice(-4096);
         throw new Error(`Container identity ${args[0]} failed: ${detail}${recentStderr ? `\n${recentStderr}` : ""}`);
     }
-    return result.stdout.trim();
+    return (result.stdout ?? "").trim();
 }
 
 function inspectImage(name: string): IdentityImageObservation | null {
@@ -81,6 +83,7 @@ function buildImage(baseTag: string, name: string, identity: ContainerIdentity, 
         "USER ccc",
         "",
     ].join("\n");
+    console.error("Preparing the CCC image for your user (only once for each version, this can take some minutes)...");
     // Nothing is loaded, and a rootless Podman has a network for a build only where the system allows it.
     checked(["build", "--pull=false", "--network", "none", "-t", name, "-"], dockerfile);
     return undefined;

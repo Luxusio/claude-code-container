@@ -294,6 +294,28 @@ it("finds conflict markers anywhere in a large file", async () => {
     box.put("big",lines.join("\n") + "\n<<<<<< six\nx <<<<<<< inside\n"); expect((await f.preview({kind:"resolve",file:row.id,choice:"file"})).confirm).toBeUndefined();
 });
 
+it.each(["is looked at","asks","sends"])("ends a push on request while it %s", async when => {
+    let quiet = when !== "sends";
+    const held: Socket[] = [], server = createServer(from => {
+        held.push(from); from.on("error",() => {});
+        if (quiet) return;
+        // The first connection asks, and only the one that sends gets no answer.
+        const child = spawn("git",["daemon","--inetd","--export-all","--enable=receive-pack","--base-path=" + box.home]);
+        from.pipe(child.stdin); child.stdout.pipe(from); child.stdin.on("error",() => {});
+    }).listen(0,"127.0.0.1"); await new Promise(r => server.once("listening",r));
+    try {
+        const there = join(box.home,"there"); save("a","1\n"); box.git("clone","-q","--bare",box.root,there); box.git("remote","add","origin",`git://127.0.0.1:${(server.address() as AddressInfo).port}/there`); save("a","2\n");
+        const request = {kind:"push",remote:"origin",target:"main"} as const, seen = quiet ? {} : (await f.preview(request)).ids, before = held.length, id = randomUUID();
+        const pushing = (when === "is looked at" ? f.api("gitPreview",{request,requestId:id}) : f.run(request,seen,id)).then(() => ({code:"done"}),(e: {code: string}) => e);
+        if (!quiet) { await expect.poll(() => held.length).toBe(before + 1); quiet = true; }
+        await expect.poll(() => held.length,{timeout:20000}).toBe(before + (when === "sends" ? 2 : 1));
+        expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:true});
+        const from = performance.now(), {code} = await pushing;
+        expect([code,performance.now() - from < 5000]).toEqual([when === "sends" ? "unconfirmed" : "cancelled",true]);
+        expect(box.git("rev-parse","HEAD~")).toBe(execFileSync("git",["rev-parse","main"],{cwd:there,encoding:"utf8"}).trim());
+    } finally { for (const s of held) s.destroy(); server.close(); }
+});
+
 it("does not let a silent remote hold up local work, and stops it on request", async () => {
     const sockets: Socket[] = [], server = createServer(s => { s.on("error",() => {}); sockets.push(s); }).listen(0,"127.0.0.1"); await new Promise(r => server.once("listening",r));
     try {
@@ -340,6 +362,18 @@ exec "${real}" "$@"
     chmodSync(join(bin,"git"),0o755);
     process.env.PATH = bin + delimiter + path;
 }
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("says that a commit changed nothing where nobody may write", async () => {
+    save("a","1\n");
+    box.put("a","2\n"); box.git("add","a");
+    const before = box.git("rev-parse","HEAD"), request: Request = {kind:"commit",message:"two"}, {ids} = await f.preview(request), id = randomUUID();
+    chmodSync(join(box.root,".git"),0o555);
+    try {
+        const error = await f.run(request,ids,id).catch(error => error as Error & {code: string});
+        expect([(error as {code?: string}).code,String(error)]).toEqual(["disk",expect.stringMatching(/바뀐 것은 없습니다\. .*권한을 확인/)]);
+    } finally { chmodSync(join(box.root,".git"),0o755); }
+    expect([box.git("rev-parse","HEAD"),box.git("diff","--cached","--name-only")]).toEqual([before,"a"]);
+    expect(await f.run(request,ids,randomUUID())).toMatchObject({state:"done"});
+});
 it.each(["log","rev-parse"])("does not call a commit failed because Git gave no answer after it (%s)", async question => {
     const start = save("a","1\n");
     box.put("a","2\n");

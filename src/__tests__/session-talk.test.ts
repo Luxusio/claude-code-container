@@ -14,15 +14,19 @@ import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
 import { talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
-import { filesIn, plainName, withFiles } from "../talk/domain/files.js";
+import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { beganOtherwise, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
 const claude = (type: string, content: unknown, more = {}) => claudeLine({type,uuid:"u1",timestamp:at,message:{content},...more});
 
 describe("a line of a conversation file", () => {
+    it("tells no number of a thread as what the agent does now", () => {
+        const step = (about: string) => doingNow({id:"s",at:1,kind:"step",tool:"mcp__ccc_agent__thread_message",about,state:"running"});
+        expect(step(randomUUID())).toBe("스레드에 맡기기"); expect(step("영수증")).toBe("스레드에 맡기기 · 영수증");
+    });
     it("of Claude is a message, an answer or a step", () => {
         expect(claude("user","고쳐 줘")).toMatchObject([{kind:"user",text:"고쳐 줘"}]);
         expect(claude("assistant",[{type:"thinking",thinking:"x"},{type:"text",text:"네"},{type:"tool_use",id:"t1",name:"Read",input:{file_path:"a.ts"}}]))
@@ -30,6 +34,15 @@ describe("a line of a conversation file", () => {
         expect(claude("user",[{type:"tool_result",tool_use_id:"t1",is_error:true}])).toEqual([{ends:"t1",failed:true}]);
         expect(claude("user",[{type:"text",text:"봐 줘"},{type:"image"}])).toMatchObject([{kind:"user",text:"봐 줘",files:1}]);
         expect(claude("user",[{type:"text",text:"[Request interrupted by user for tool use]"}])).toMatchObject([{kind:"note",what:"stopped"}]);
+    });
+    it("of Claude that only fills a turn without an answer is none, but a failure is", () => {
+        const own = (more = {}) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text:"No response requested."}]},...more});
+        expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer"}]);
+    });
+    it("shows where work was cut off that began before the session was opened again", () => {
+        const user = {id:"a",at:1,kind:"user",text:"해 줘"} as const, step = {id:"b",at:2,kind:"step",tool:"Read",about:"",state:"running"} as const, answer = {id:"c",at:3,kind:"answer",text:"네"} as const, stopped = {id:"d",at:3,kind:"note",what:"stopped"} as const;
+        expect(cutOff([user,step],5)).toEqual({next:undefined}); expect(cutOff([user,step,{...answer,at:6}],5)).toEqual({next:"c"});
+        for (const all of [[],[user,answer],[user,step,stopped]]) expect(cutOff(all,5)).toBeUndefined();
     });
     it("of Claude that the user did not write is no message", () => {
         for (const more of [{isMeta:true},{isSidechain:true},{isCompactSummary:true}]) expect(claude("user","x",more)).toEqual([]);
@@ -161,6 +174,7 @@ describe("attached files", () => {
         const said = withFiles("봐 줘",["/a/b/결제 화면.png","/a/c.pdf"]);
         expect(filesIn(said)).toEqual({text:"봐 줘",paths:["/a/b/결제 화면.png","/a/c.pdf"]});
         expect(filesIn(withFiles("",["/a"]))).toEqual({text:"",paths:["/a"]});
+        for (const [text,kept] of [["\n \r\n    if (a) {\n\t\tb();\n    }\n \n","    if (a) {\n\t\tb();\n    }"],["  말","  말"],[" \n\t\n",""]]) expect(spoken(text)).toBe(kept);
         expect(filesIn("Attached files:\nnothing")).toEqual({text:"Attached files:\nnothing",paths:[]});
     });
     it("get a name that stays in its folder", () => {

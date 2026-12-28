@@ -1,19 +1,21 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { orderIn } from "../../board/domain/index.js";
-import { saidIn, type TalkEntry } from "../../talk/domain/index.js";
+import { saidIn, type KeptTalk, type TalkEntry } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
 export const automaticTurns = 20;
 /** Threads that the main session keeps at work at the same time. */
 export const together = {least:1,usual:3,most:8} as const;
-export const limits = {title:80,task:8192,topic:60,decision:500,decisions:300,index:40,words:240,page:16000,briefing:3000,files:12,search:200} as const;
+export const limits = {title:80,task:8192,topic:60,decision:500,decisions:300,index:40,wishes:5,words:240,page:16000,briefing:3000,files:12,search:200} as const;
 /** A thread in which nothing happens for this long counts as finished, as in the projects of Claude. */
 export const quietMs = 7 * 86400000;
 
 export interface Decision { id: string; topic: string; text: string; /** The thread in which it was made. */ by: string; at: number; /** A later one took its place. */ over?: true;
     /** Recorded by a session that is confined to its container, so nobody outside knows whether the user said it. */ inside?: true }
+/** Work for a thread outside of the container of the session that gives it. It waits for the answer of the user. `card`: the question. */
+export interface Wish { card: string; by: string; thread: string; title: string; text: string; message: string }
 export interface State {
     main?: {session: string; tool: string; conversation?: string; since: number};
     /** Automatic turns that are left, and when the user last filled them up. */
@@ -26,12 +28,13 @@ export interface State {
     decisions: Decision[];
     /** The last decision that each session heard of. */
     heard: Record<string,string>;
+    wishes?: Wish[];
 }
 export const initial = (): State => ({turns:automaticTurns,most:together.usual,notes:[],decisions:[],heard:{}});
 
 /** `waiting`: only the user can end it. `resting`: it can go on. */
 export type ThreadState = "waiting" | "working" | "resting" | "done";
-export interface Words { said?: string; answer?: string }
+export interface Words { said?: string; answer?: string; /** Nothing came after what was asked or done last. */ unanswered?: true }
 /** One thread as the page and the main session see it. `id`: its conversation or its session. */
 export interface Thread {
     id: string;
@@ -53,8 +56,12 @@ export interface Thread {
     /** Nothing opens it any more. */
     unopenable?: true;
     open?: true;
+    /** The user closed it. It goes on only if they want that. */
+    closed?: true;
     /** Its last run ended without an answer. */
     failed?: true;
+    /** Its program ended in the middle of its work, with the computer or by itself. */
+    cut?: true;
     words?: Words;
     /** Where a conversation from before goes on. */
     talk?: {runtime: string; environment: "local" | "docker"; profile: string; checkout?: string};
@@ -66,10 +73,10 @@ export interface Thread {
 
 const line = (text: string, most: number) => { const one = text.trim().replace(/\s+/g," "); return one.length > most ? one.slice(0,most - 1) + "…" : one; };
 /** What the user asked last and how the last answer ended. Taken from the conversation as it is, so it costs no turn. */
-export function wordsOf(entries: readonly TalkEntry[]): Words {
+export function wordsOf({entries,unanswered}: Pick<KeptTalk,"entries" | "unanswered">): Words {
     const last = (words: (e: TalkEntry) => string | undefined) => { for (let i = entries.length - 1; i >= 0; i--) { const text = words(entries[i]); if (text) return line(text,limits.words); } return undefined; };
     const said = last(e => { const text = saidIn(e); return text === wakingWords || text === undefined ? undefined : orderIn(text).text; }), answer = last(e => e.kind === "answer" ? e.text : undefined);
-    return {...(said ? {said} : {}),...(answer ? {answer} : {})};
+    return {...(said ? {said} : {}),...(answer ? {answer} : {}),...(unanswered ? {unanswered:true} : {})};
 }
 /** What was said, the newest last, as much as fits. `before`: how many of the newest to leave out, for an earlier part. */
 export function pageOf(entries: readonly TalkEntry[], before: number) {
@@ -89,8 +96,8 @@ export function pageOf(entries: readonly TalkEntry[], before: number) {
 const quoted = (text: string) => JSON.stringify(text);
 const states: Record<ThreadState,string> = {waiting:"waits for the user",working:"works now",resting:"can go on",done:"finished"};
 export const inWords = (t: Thread, time: (at: number) => string) => ({id:t.id,title:t.title,tool:t.tool,state:states[t.state],last_active:time(t.at),
-    ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
-    ...(t.app ? {only_in_its_app:true} : {}),...(t.open ? {open_in_another_program:true} : {}),
+    ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.cut ? {interrupted:"its program ended in the middle of the work"} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
+    ...(t.app ? {only_in_its_app:true} : {}),...(t.unopenable ? {cannot_go_on:true} : {}),...(t.open ? {open_in_another_program:true} : {}),...(t.closed ? {closed_by_user:true} : {}),
     ...(t.words?.said ? {user_said_last:t.words.said} : {}),...(t.words?.answer ? {last_answer:t.words.answer} : {})});
 
 const mainRule = "This is the main conversation of a project in CCC. The other conversations of the project are its threads: full sessions with their own memory, which the user can open and talk to as well. "

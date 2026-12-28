@@ -47,9 +47,10 @@ export function registerThreadTools(server: McpServer, threads: Threads, project
             tool:z.enum(["claude","codex"]).optional().describe("Default: the tool of this session. Another one only if the user wants it."),files,request_id:z.uuid().describe("A new UUID for each thread. Repeat it only if the answer was lost.")},
     },async ({title,task,tool,files,request_id}) => answer({...await threads.start(project,session,{title,task:withKept(task,files),tool:tool ?? threads.toolOf(project),requestId:request_id}),state:"started"}));
     server.registerTool("thread_message",{
-        description:"Give a thread more work or an answer. One that is not open goes on in its earlier conversation, with all it knew.",
-        inputSchema:{thread:line(200),text:line(room),files,message_id:z.uuid().describe("A new UUID for each message. Repeat it only if the answer was lost.")},
-    },async ({thread,text,files,message_id}) => answer(await threads.message(project,session,thread,withKept(text,files),message_id)));
+        description:"Give a thread more work or an answer. One that is not open goes on in its earlier conversation, with all it knew. One with `closed_by_user` needs `reopen`. If you may not give work there, CCC asks the user on a card.",
+        inputSchema:{thread:line(200),text:line(room),files,reopen:z.boolean().optional().describe("Only for a thread that the user closed, and only if the user wants it to go on."),
+            message_id:z.uuid().describe("A new UUID for each message. Repeat it only if the answer was lost.")},
+    },async ({thread,text,files,reopen,message_id}) => answer(await threads.message(project,session,thread,withKept(text,files),message_id,reopen)));
     server.registerTool("thread_done",{
         description:"Mark a thread as finished, or take that back. Only if nothing is left to do there. It closes nothing, and the user can go on in it.",
         inputSchema:{thread:line(200),done:z.boolean().optional().describe("Default: true.")},

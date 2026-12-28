@@ -15,7 +15,12 @@ export function mountStart(root: HTMLElement, app: App, actions: {open(path: str
         const choice = folders.choice();
         if (accept.ariaBusy === "true" || !("path" in choice)) return;
         setButton(accept,{busy:true});
-        try { app.select({project:(await actions.open(choice.path)).id}); }
+        const asked = location.hash;
+        try {
+            const {id} = await actions.open(choice.path);
+            // The page may have heard of the project before this answer and opened it. Then the user can be somewhere else by now.
+            if (location.hash === asked) app.select({project:id});
+        }
         catch (error) { folders.refused(error); }
         finally { setButton(accept,{busy:false}); }
     }

@@ -1,4 +1,5 @@
 import type { Branch, Followed, RepositorySummary, Request, Status, Worktree } from "../../src/git/domain/model";
+import { placeOfNext, steps } from "../app/errors";
 import { checkbox, field, h, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
 import type { SheetOptions } from "./sheet";
@@ -6,6 +7,10 @@ import type { SheetOptions } from "./sheet";
 type MergeMode = "ff" | "no-ff" | "ff-only";
 export const pullWays = [{value:"ff-only",label:"빨리 감기만"},{value:"ff",label:"병합"},{value:"rebase",label:"내 커밋을 위로 옮기기 (rebase)"}];
 const mergeWays = [{value:"ff",label:"가능하면 빨리 감기"},{value:"no-ff",label:"항상 병합 커밋 생성"},{value:"ff-only",label:"빨리 감기만"}];
+
+/** The remote branch was chosen for the branch of that time and belongs to no other. Tells why it cannot be used any more. */
+export const otherBranch = ({branch}: Record<string,string>, {branch:old}: Status, undone: string, press: string) => branch === undefined || branch === old ? undefined
+    : `그 사이 현재 브랜치가 ${old}에서 ${branch || "브랜치 없는 상태"}(으)로 바뀌어 ${undone} 않았습니다. 이 창을 닫고 ${press} 다시 누르세요.`;
 
 /** What can be done with branches and working copies. Everything is shown before it runs. */
 export class BranchActions {
@@ -110,7 +115,7 @@ export class BranchActions {
         return this.git.ask({
             // There is only one way as long as nothing was committed here.
             quick:!!pull && (!ahead || way !== undefined),
-            ...(pull ? {shown:{ids:{head:pull.head,branch:pull.branch}}} : {}),
+            ...(pull ? {shown:{ids:{head:pull.head,branch:pull.branch}},over:({ids}) => otherBranch(ids,pull,"합치지","Pull을")} : {}),
             title:pull ? "Pull: " + name : "병합: " + name,
             action:pull ? "적용" : "병합",
             request:(): Request => how.value === "rebase" ? {kind:"rebase",onto:source} : {kind:"merge",source,mode:how.value as MergeMode},
@@ -147,11 +152,17 @@ export class BranchActions {
         });
     }
     removeWorktree(tree: Worktree) {
-        const {folder} = this.git;
-        return this.git.ask({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),done:() => {
-            void folder.loadRepositories();
-            void folder.loadReferences();
-        }});
+        const {folder,app} = this.git;
+        return this.git.ask({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),
+            way(code) {
+                const next = code === "environment-running" ? steps[code] : undefined;
+                return typeof next === "object" ? {label:next.label,run:() => app.open(next.panel,placeOfNext(next,{project:tree.project ?? folder.scope.project,checkout:tree.checkout}))} : undefined;
+            },
+            done:() => {
+                void folder.loadRepositories();
+                void folder.loadReferences();
+            },
+        });
     }
     async lockWorktree({id,path,locked}: Worktree) {
         await this.git.run({kind:"worktree-lock",worktree:id,locked:locked === undefined},{worktree:path,locked:locked ?? "open"});
