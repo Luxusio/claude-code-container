@@ -112,7 +112,8 @@ describe("Clipboard snapshot actual public facade composition", () => {
         mod.createClipboardServer("secret", "darwin");
         const result = await request(0, "/clipboard/targets");
         expect(result.status).toBe(200); expect(result.body).toBe("image/png\ntext/plain\n");
-        expect(native.spawn.mock.calls.map(([command]) => command)).toEqual(["osascript", "pbpaste", "pngpaste"]);
+        // The copied files come first, because a converted picture can be the icon of one.
+        expect(native.spawn.mock.calls.map(([command]) => command)).toEqual(["osascript", "pbpaste", "osascript", "pngpaste"]);
     });
     it("returns 503 for failed Darwin legacy capture and recovers without caching empty data", async () => {
         native.platform = "darwin"; let failed = true;

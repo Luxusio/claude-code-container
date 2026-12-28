@@ -127,7 +127,10 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         if (!isJson) return void res.writeHead(403).end();
         if (url === "/probe") {
             // An open page asks this before it sends anything private to whoever has this port now.
-            const {challenge} = await json(req,1024) as {challenge?: unknown};
+            let asked: {challenge?: unknown} | null | undefined;
+            // Any program of this computer can ask, and what it sends is no failure of CCC to write down.
+            try { asked = await json(req,1024) as typeof asked; } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+            const challenge = asked?.challenge;
             if (typeof challenge !== "string" || !/^[a-f0-9]{64}$/.test(challenge)) return void res.writeHead(400).end();
             return reply(res,200,{sealed:sealed(challenge,host)});
         }

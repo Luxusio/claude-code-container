@@ -9,7 +9,7 @@ import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { Hold } from "../../terminal/application/hold.js";
 import type { Origin } from "../../terminal/domain/index.js";
-import { TerminalError } from "../../terminal/domain/session.js";
+import { maxRunning, nobody, TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { protectShell } from "../adapters/environments.js";
@@ -70,6 +70,8 @@ export interface HostedProject { coordinator: Coordinator; port: number; watch(i
 export interface SessionPorts {
     projects: Projects;
     owner: OwnerClient;
+    /** This server itself. It opens sessions, but types into none. */
+    client?: string;
     entry: string;
     /** Coordinator of a project, or undefined if an earlier CCC version still serves it. */
     hosted(project: string): HostedProject | undefined;
@@ -175,7 +177,7 @@ export function createSessions(ports: SessionPorts) {
     /** The only way from here to the terminal owner. `about`: what the title of an earlier session said. */
     function openIn({request,project,refs,hold}: Start, id: string, command: Command, runtime = labelOf(request.runtime), about?: string) {
         const {client,requestId,cols,rows,title} = request;
-        return openTerminal(owner,{project:project.id,client,id,requestId,size:{cols,rows},label:named(title ?? about,runtime),refs,command},
+        return openTerminal(owner,{project:project.id,client:client === ports.client ? nobody : client,id,requestId,size:{cols,rows},label:named(title ?? about,runtime),refs,command},
             hold,left => names?.began(project.id,id,left));
     }
     /** A runtime or an environment of a plugin. */
@@ -312,10 +314,21 @@ export function createSessions(ports: SessionPorts) {
             && (request.account === undefined || ports.accounts?.()?.accountOf(id)?.account === request.account);
         if (!isSame) throw new TerminalError("conflict","This request ID already started a different session.");
     }
+    /** What fills the project, so that the user knows what to end: how many run, and the names of those that wait for words, the longest first.
+     *  Nothing if it is all projects together that are full. */
+    async function crowd(project: string, mode: "pty" | "pipe") {
+        const running = (await list(project)).sessions.flatMap(s => s.source === "ccc" && s.mode === mode && s.state === "running" ? [s] : []);
+        if (running.length < maxRunning) return undefined;
+        const resting = running.flatMap(s => s.activity && ["idle","ready"].includes(s.activity.state) ? [{title:s.title,since:s.activity.since}] : []);
+        return {running:running.length,resting:resting.sort((a,b) => a.since - b.since).slice(0,3).map(s => s.title)};
+    }
     /** The place of a closed session is free for the user, although its program goes on for a moment. */
     async function withRoom<T>(project: string, mode: "pty" | "pipe", opens: () => Promise<T>): Promise<T> {
         for (;;) try { return await opens(); }
-            catch (error) { if (!(error instanceof TerminalError) || error.code !== "limit" || !await ports.makeRoom?.(project,mode)) throw error; }
+            catch (error) {
+                if (!(error instanceof TerminalError) || error.code !== "limit") throw error;
+                if (!await ports.makeRoom?.(project,mode)) throw new TerminalError("limit",error.message,error.incident,await crowd(project,mode).catch(() => undefined));
+            }
     }
     async function openOnce(request: StartSession) {
         const earlier = (await terminalsForStart(request.project)).find(s => s.requestId === request.requestId);

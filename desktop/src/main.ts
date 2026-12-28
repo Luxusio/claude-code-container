@@ -100,7 +100,7 @@ async function look() {
         response = await tell({type:"warning",message:"CCC 서버가 꺼졌습니다",detail:"열려 있던 터미널은 계속 실행됩니다. 서버를 시작하면 이어집니다.",buttons:["서버 시작","CCC 종료"],defaultId:0,cancelId:0});
     } finally { asking = false; }
     // The user may close the window or quit while the server starts.
-    if (response === 1) await end(); else await connect();
+    if (response === 1) await end(); else { reopen(); await connect(); }
 }
 
 interface Bounds { x?: number; y?: number; width: number; height: number; zoom?: number; maximized?: boolean }
@@ -116,6 +116,10 @@ function savedBounds(): Bounds {
     } catch { return usual; }
 }
 
+/** For a user who opens CCC. While its window is gone but it still waits for its end, it opens again after that. */
+function open() { if ((asking || quitting) && !window) again = true; else openWindow(); }
+/** The end that this waited for was cancelled. */
+function reopen() { if (again && !quitting) { again = false; openWindow(); } }
 function openWindow() {
     if (window && !window.isDestroyed()) {
         if (unseen) return;
@@ -227,7 +231,7 @@ async function quit() {
             if (own.mayStop(at,state)) await own.stop(at).catch(() => undefined);
         }
         leave();
-    } finally { asking = false; }
+    } finally { asking = false; reopen(); }
 }
 
 /** For the uninstaller, which runs the app without a window. `--silent`: nobody is there to answer. */
@@ -278,18 +282,16 @@ if (process.argv.includes("--prepare")) void prepareStart();
 else if (!app.requestSingleInstanceLock()) app.exit(removing ? removal.busy : 0);
 else if (closing) app.exit(0);
 else {
-    // Its window is gone already, but it waits for the server to end. The user wants CCC to be open.
     app.on("second-instance",(_event,args) => {
         if (removing) return;
         // The installer waits for the end of this app. Its questions have to be seen.
         if (args.includes("--quit")) { again = false; if (window) openWindow(); void quit(); }
-        else if ((asking || quitting) && !window) again = true;
-        else openWindow();
+        else open();
     });
     app.on("before-quit",event => { if (!quitting && !systemEnds) { event.preventDefault(); void quit(); } });
     // On macOS an app stays without a window. On Windows closing it is leaving, and only a cancelled one opens it again.
     if (!removing) app.on("window-all-closed",() => { if (process.platform !== "darwin" && !asking) void quit().then(() => { if (!quitting) openWindow(); }); });
-    app.on("activate",() => { systemStays(); openWindow(); });
+    app.on("activate",() => { systemStays(); if (!removing) open(); });
     app.on("browser-window-focus",systemStays);
     void app.whenReady().then(() => {
         // Comes before the request to quit. Sessions need no question: the server is not stopped here. Unsaved changes still ask.

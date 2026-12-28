@@ -1,5 +1,5 @@
 import { workspaceMark } from "../workspace/adapters/workspace-command.js";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { assertWorkspaceReady, getWorkspacePath, getWorktreeGitMounts, isWorktreeWorkspace, listWorkspaces } from "../worktree.js";
@@ -272,6 +272,37 @@ describe("other working trees of the same repositories", () => {
             expect(existsSync(path)).toBe(false);
         }
     });
+    /** What Git writes when a session makes one inside its container: paths that only exist there. */
+    function fromContainer(source: string, tree: string, below: string) {
+        const directory = join(source,".git/worktrees/tree");
+        writeFileSync(join(directory,"gitdir"),`/project/work--feature-0123/${below}/.git\n`);
+        writeFileSync(join(tree,".git"),"gitdir: /project/work-4567/.git/worktrees/tree\n");
+        return directory;
+    }
+    it("that a session made in its container are not deleted with work in them, also with -f", async () => {
+        const source = repository("work"), below = ".claude/worktrees/tree", {path} = await open(source,"feature"), tree = join(path,below);
+        git(path,"worktree","add","-q",tree,"-b","side");
+        const directory = fromContainer(source,tree,below), inside = (...args: string[]) => git(tree,"--git-dir=" + directory,"--work-tree=" + tree,...args);
+        writeFileSync(join(tree,"mine.txt"),"mine\n");
+        expect((await remove(source,"feature",true)).errors.join()).toContain("not committed. It was made in a container");
+        rmSync(join(tree,"mine.txt"));
+        inside("checkout","-q","--detach"); inside("commit","-q","--allow-empty","-m","mine");
+        const mine = inside("rev-parse","HEAD"), {errors} = await remove(source,"feature",true);
+        expect(errors.join()).toContain(mine);
+        paste(/Keep it with: (git .*)/.exec(errors[0])![1]);
+        // A copy of a working tree is no work of its own.
+        cpSync(join(path,".git"),join(path,"copy/.git"));
+        expect((await remove(source,"feature",true)).errors).toEqual([]);
+        expect([existsSync(path),registered(source)]).toEqual([false,1]);
+    });
+    it("that nothing knows any more are not deleted either", async () => {
+        const source = repository("work"), {path} = await open(source,"feature"), tree = join(path,"tree");
+        git(path,"worktree","add","-q",tree,"-b","side");
+        rmSync(fromContainer(source,tree,"tree"),{recursive:true});
+        expect((await remove(source,"feature",true)).errors.join()).toContain("delete it yourself");
+        rmSync(tree,{recursive:true});
+        expect((await remove(source,"feature",true)).errors).toEqual([]);
+    });
     it("beside each other whose repository is elsewhere count as one", async () => {
         const folder = at("work"), bare = join(at(),"store.git");
         mkdirSync(folder);
@@ -411,7 +442,7 @@ describe("commits in other repositories of a workspace", () => {
             git(at(),"clone","-q",origin,own); git(own,"fetch","-q","--tags"); git(own,"checkout","-q","v1");
             expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
             git(own,"checkout","-q","main");
-            expect(await kept(folder,own,commit(own))).toContain("push them");
+            expect(await kept(folder,own,commit(own,name))).toContain("push them");
             git(own,"push","-q","origin","HEAD:refs/heads/" + name.replace("/","-"));
             expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
             git(own,"checkout","-q","--detach");
@@ -432,6 +463,39 @@ describe("commits in other repositories of a workspace", () => {
         const {path} = await open(folder,"feature"), sha = commit(join(path,"tools/tool"));
         paste(/(git --git-dir=.*?) \./.exec(await kept(folder,join(path,"tools/tool"),sha))![1]);
         expect(git(tool,"branch","--contains",sha)).toContain("kept-");
+        expect((await remove(folder,"feature",true)).errors).toEqual([]);
+        expect(existsSync(path)).toBe(false);
+    });
+    it("are kept in every stash", async () => {
+        const folder = several("work"), tool = repository("work/tools/tool"), {path} = await open(folder,"feature"), own = join(path,"tools/tool");
+        for (const text of ["first","second"]) { writeFileSync(join(own,"a.txt"),text); git(own,"stash","-q"); }
+        const all = ["stash@{0}","stash@{1}"].map(name => git(own,"rev-parse",name)), error = await kept(folder,own,all[0]);
+        expect(error).toContain("stash@{1} " + all[1].slice(0,12));
+        // The older one is still missing in the source.
+        git(tool,"fetch","-q",own,all[0] + ":refs/heads/saved");
+        paste(/(git --git-dir=.*?) \./.exec(await kept(folder,own,all[1]))![1]);
+        expect(git(tool,"branch","--contains",all[1])).toContain("kept-");
+        expect((await remove(folder,"feature",true)).errors).toEqual([]);
+    });
+    it("are kept when only a tag has them and the working tree in which they were made is gone", async () => {
+        const folder = repository("work"), origin = repository("origin"), {path} = await open(folder,"feature"), own = join(path,"clone"), tree = at("tree");
+        git(at(),"clone","-q",origin,own);
+        git(own,"worktree","add","-q","--detach",tree);
+        vi.stubEnv("GIT_COMMITTER_DATE",Math.ceil(Date.now() / 1000) + 60 + " +0000");
+        const sha = commit(tree);
+        git(own,"tag","only",sha); git(own,"worktree","remove",tree);
+        await kept(folder,own,sha);
+    });
+    it("are not made up in the mirror that a tool keeps, or in damaged test data of the repository", async () => {
+        const folder = repository("work"), origin = repository("origin"), broken = join(folder,"tests/broken.git");
+        git(at(),"clone","-q","--bare",origin,broken); writeFileSync(join(broken,"config"),"[broken");
+        git(folder,"add","-Af"); git(folder,"commit","-qm","test data");
+        const {path} = await open(folder,"feature"), place = join(path,"cache");
+        git(at(),"clone","-q","--mirror",origin,join(place,"mirror"));
+        // Go fetches the branches as they are into a repository without a rule for it.
+        git(at(),"init","-q","--bare",join(place,"fetched")); git(join(place,"fetched"),"remote","add","origin",origin); git(join(place,"fetched"),"fetch","-q","origin","refs/heads/*:refs/heads/*");
+        commit(origin,"later"); git(join(place,"mirror"),"fetch","-q");
+        expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
         expect((await remove(folder,"feature",true)).errors).toEqual([]);
         expect(existsSync(path)).toBe(false);
     });

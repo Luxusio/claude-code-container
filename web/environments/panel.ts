@@ -289,8 +289,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function drawLeft(left: Left[]) {
         update(remains,left,() => {
             const held = remains.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
-            remains.replaceChildren(...left.length ? [section("연결이 끊긴 폴더의 컨테이너",[h("div",{class:"env-body"},...left.map(leftRow))],
-            {hint:"폴더의 연결을 해제했거나 폴더가 이동 또는 삭제됐지만 컨테이너는 계속 실행 중이거나 실행 중일 수 있습니다."})] : []);
+            remains.replaceChildren(...left.length ? [section("목록에 없는 폴더의 컨테이너",[h("div",{class:"env-body"},...left.map(leftRow))],
+            {hint:"폴더의 연결을 해제했거나, 폴더가 이동 또는 삭제됐거나, 프로젝트를 보관했지만 컨테이너는 계속 실행 중이거나 실행 중일 수 있습니다."})] : []);
             if (held) (remains.querySelector<HTMLElement>(`[data-key="${CSS.escape(held)}"]`) ?? status.text).focus({preventScroll:true});
         });
     }

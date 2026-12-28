@@ -1,4 +1,4 @@
-import type { Stats } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import {
     readDeviceLabStateFile,
     readDeviceLabBinaryFile,
@@ -15,7 +15,7 @@ const validated: typeof token | null = readDeviceLabStateFile<typeof token>("exp
 const binary: Buffer | null = readDeviceLabBinaryFile("file", "prefix");
 const fenced: Buffer | null = readDeviceLabBinaryFileWithinRoot("root", "file", "prefix");
 const text: string | null = readDeviceLabTextFile("file", "prefix");
-const callback: { descriptor: number; stat: Stats } | null = withDeviceLabReadableFile("file", "prefix", 9, (descriptor, stat) => ({ descriptor, stat }));
+const callback: { descriptor: number; stat: BigIntStats } | null = withDeviceLabReadableFile("file", "prefix", 9, (descriptor, stat) => ({ descriptor, stat }));
 writeDeviceLabBinaryFile("root", "file", Buffer.from("bytes"), "prefix", { allowNestedCreate: true });
 const opaque = { content: "{}" };
 const ports: StateFileReadPorts<typeof opaque, typeof token> = {

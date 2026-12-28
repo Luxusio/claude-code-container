@@ -1,4 +1,4 @@
-import { mac } from "../app/keys";
+import { mac, shortcutKey } from "../app/keys";
 
 /** What the program beside the screen understands (`doc/device-lab/GUIDE__live-screen.md`). */
 export type LiveInput = {type: string} & Record<string,unknown>;
@@ -79,7 +79,7 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
             return send({type:"text",text:event.key});
         }
         if (event.isComposing || event.keyCode === 229 || ["Unidentified","Dead","Process","Meta"].includes(event.key)) return;
-        const command = mac ? event.metaKey : event.ctrlKey, key = event.key;
+        const command = mac ? event.metaKey : event.ctrlKey, key = command ? shortcutKey(event) : event.key;
         if (command && key.toLowerCase() === "v") return;
         if (event.metaKey) {
             if (!mac || !commands.has(key.length === 1 ? key.toLowerCase() : key)) return;
