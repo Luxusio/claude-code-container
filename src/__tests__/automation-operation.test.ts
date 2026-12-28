@@ -687,6 +687,25 @@ it("ends the oldest failed runs when a rule fails all the time",async () => {
     expect(runsOf(s,rule).filter(r => !r.ended)).toHaveLength(100);
     expect(notices.size).toBe(100);
 });
+
+it("does not end a failed run that the user has just continued",async () => {
+    const s = await serve();
+    execute.mockRejectedValue(Object.assign(new Error("거절됨"),{code:"refused"}));
+    const rule = enable(s,manual([step("a","fake/write")],{limit:20,failed:[step("after","fake/write")]})), pause = enable(s,manual([step("wait","delay",{minutes:1})]));
+    const ids: string[] = [];
+    for (let i = 0; i < 102; i++) { ids.push(s.start(rule,randomUUID(),{}).run); clock++; }
+    await start(s,pause);
+    await s.engine.idle();
+    execute.mockResolvedValue({wait:{reason:"event",key:"later"}});
+    // One goes on already, though what followed its failure stays failed. The other one is continued during the round.
+    s.engine.retry(ids[0],"a",1);
+    await s.engine.idle();
+    clock += 60000;
+    const round = s.engine.tick();
+    s.engine.retry(ids[1],"a",1);
+    await round; await s.engine.idle();
+    expect(ids.slice(0,2).map(id => state(s,id))).toEqual(["event","event"]);
+});
 it("does not start a rule again through its commit in a later folder while an older look at that folder is on its way",async () => {
     const heads: Record<string,number> = {[checkout]:1,[other]:1};
     let blocked: (() => void) | undefined, block = false;

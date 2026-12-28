@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
+import { isElsewhere } from "../../real-path.js";
 import { observedRealpath, pathExistsStrict, relativePathEscapesRoot } from "./file-identity.js";
 import {
     gitFileRecordedDirectory, gitLinkKind, isBrokenWorktreeLink, isLinkedWorktreeCheckout, primarySourceRepositoryForWorktree, UNREACHABLE_PATH_CODES,
@@ -100,7 +101,7 @@ export function scanDirectory(
 function repositoryOfWorktree(path: string): string | undefined {
     if (!isLinkedWorktreeCheckout(path)) return undefined;
     const directory = dirname(dirname(gitFileRecordedDirectory(join(path, ".git")) ?? path));
-    return existsSync(directory) ? observedRealpath(directory) : undefined;
+    return !isElsewhere(directory, path) && existsSync(directory) ? observedRealpath(directory) : undefined;
 }
 
 const repositoryDataOf = (path: string) => repositoryOfWorktree(path) ?? observedRealpath(join(path, ".git"));

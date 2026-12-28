@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { readFileNow } from "@ccc/safe-files";
+import { namedPlace } from "../../real-path.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { Inbox } from "../application/index.js";
 
@@ -23,7 +24,7 @@ export function maybeUnfinished(folder: string): boolean | undefined {
         const link = join(at,".git");
         // A worktree or submodule has a file that names its Git folder.
         const named = statSync(link).isDirectory() ? link : /^gitdir: (.+)$/m.exec(readFileNow(link,longestLink).toString("utf8"))?.[1];
-        const directory = named && resolve(at,named);
+        const directory = named && namedPlace(at,named);
         return !directory || !existsSync(directory) || unfinished.some(name => existsSync(join(directory,name)));
     } catch { return true; }
 }

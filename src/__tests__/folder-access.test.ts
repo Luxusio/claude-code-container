@@ -13,6 +13,11 @@ import { requestStore } from "../environment/adapters/state.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+// Paths of Windows tell by their text whether they lead to another computer. Here they do on every system.
+vi.mock("../real-path.js",async original => {
+    const real = await original<typeof import("../real-path.js")>();
+    return {...real,isElsewhere:(path: string, folder: string) => real.isElsewhere(path,folder,true)};
+});
 let home: string, project: string, photos: string;
 beforeEach(() => {
     home = realpathSync.native(temporaryHome());
@@ -181,4 +186,10 @@ it("asks again after a restart of the server, until the session knows the decisi
     const third = asking();
     await third.folders.resume();
     expect(third.asks.read("s")).toEqual([]);
+});
+
+it("does not ask for a folder on another computer", async () => {
+    const {asks,request} = asking();
+    expect(await request("//nas/share/photos")).toEqual({state:"refused",why:expect.stringContaining("on another computer")});
+    expect(asks.read("s")).toEqual([]);
 });

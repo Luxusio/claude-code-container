@@ -122,7 +122,10 @@ export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
             const done = store(project).update(tasks => {
                 const found = find(tasks,task);
                 // Its agent may have reported already.
-                if (found.session !== session) give(found,session,{at:now(),by:{kind:"user"}});
+                if (found.session === session) return structuredClone(found);
+                // The user finished it meanwhile, or another session took it.
+                if (found.state !== before.state || found.session !== before.session) throw new TaskError("changed","The task was changed meanwhile.");
+                give(found,session,{at:now(),by:{kind:"user"}});
                 return structuredClone(found);
             });
             changed(project,done);
