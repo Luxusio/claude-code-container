@@ -140,6 +140,10 @@ await sandbox(async ({home,root,env,serve}) => {
             await row(path).getByText("세션 1").waitFor();
             await refused(path,"실행 중인 세션 1개를 먼저 끝내세요.");
         }
+        // Closed by the user, but its program goes on for a moment. Nobody has to end it once more.
+        await server.api("sessionClose",{project,id:first.id});
+        await refused(outside,"방금 닫은 세션이 아직 끝나는 중입니다.");
+        await server.api("sessionReopen",{project,id:first.id});
         await stop(fifth);
         await ask(again);
         await remove.click();

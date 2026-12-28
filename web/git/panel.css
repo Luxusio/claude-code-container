@@ -107,7 +107,7 @@
 .git-review .ui-select{flex:0 1 auto;min-width:0;max-width:220px}
 
 .git-conflict{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:8px}
-.git-sides{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;flex:1 0 130px;min-height:130px}.git-sides mark{background:var(--yellow-soft);color:inherit}
+.git-sides{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;flex:1 0 190px}.git-sides mark{background:var(--yellow-soft);color:inherit}
 .git-sides .side{display:flex;flex-direction:column;min-width:0;min-height:0;gap:4px}.git-sides .side>.ui-button{flex:none}
 .git-sides h4{font-size:var(--size-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .git-sides pre{flex:1;overflow:auto;padding:6px;border-radius:var(--radius);background:var(--bg-code);font:var(--size-small)/18px var(--mono);min-height:70px;max-height:260px}

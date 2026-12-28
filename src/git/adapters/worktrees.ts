@@ -214,6 +214,7 @@ const containerText = ({containers}: Seen) => containers.length ? ["이 사본�
 function wording({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {
     switch (code) {
         case "in-use":
+            if (sessions.length && sessions.every(s => s.closing)) return blocked("sessions","방금 닫은 세션이 아직 끝나는 중입니다. 30초쯤 뒤에 다시 시도하세요.");
             if (sessions.length) return blocked("sessions",`실행 중인 세션 ${sessions.length}개를 먼저 끝내세요.`);
             return blocked(code,"이 폴더나 그 안의 폴더를 쓰는 세션 또는 컨테이너가 있습니다. 먼저 끝내세요.");
         case "operation": return blocked("unfinished","끝나지 않은 " + facts.operation + " 작업이 있습니다.");
