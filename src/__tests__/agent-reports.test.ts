@@ -79,7 +79,7 @@ it("knows who heard the rule for commits after a restart and in a later session 
 
 it("demands no tool of an agent that would stop it with a question", () => {
     const state = {...initial(),decisions:Array.from({length:2},(_,i) => ({id:"d" + i,topic:"x" + i,text:"y",by:"t",at:1}))};
-    const said = [senders,promptContext([{id:"m",from:"ccc",text:"x"}],2),briefing(state,{main:true,keys:[]},true,undefined),briefing(state,{main:false,keys:[]},true,undefined)].join("\n");
+    const said = [senders,promptContext([{id:"m",from:"ccc",text:"x"}],2),briefing(state,{main:true,keys:[],confined:false},true,undefined),briefing(state,{main:false,keys:[],confined:false},true,undefined)].join("\n");
     const demanded = [...new Set(said.match(/\b[a-z]+(?:_[a-z]+)+\b/g))];
     expect(demanded).toEqual(expect.arrayContaining(["read_agent_inbox","report_agent_message","thread_start",askTool]));
     expect(demanded.filter(tool => !unasked.includes(tool))).toEqual([]);

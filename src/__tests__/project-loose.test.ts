@@ -11,7 +11,7 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { createTaskFeature } from "../task/presentation/feature.js";
 
-vi.mock("node:os",async original => ({...await original<typeof import("node:os")>(),homedir:vi.fn()}));
+vi.mock("node:os",async original => { const os = await original<typeof import("node:os")>(); return {...os,homedir:vi.fn(os.homedir)}; });
 
 describe("the folder of a session without a project",() => {
     let home = "", made = 0;
