@@ -152,4 +152,30 @@ export const parts = {
         await t.settle();
         assert.deepEqual((await t.calls("projectOpen")).map(c => c.params.path),["/w/one"]);
     },
+    async "a typed path that is no folder is told where it was typed, without a way to another place"(t) {
+        await t.state({projects:[project("a","가게","/w/a")]});
+        await t.on("folderBrowse",{answer:{path:"/home/kim",parent:"/home",entries:[{name:"가게",repository:false}]}});
+        await t.on("conversationFolders",{answer:{folders:[],unplaced:0,incomplete:false}});
+        await t.relink("a");
+        const path = t.page.getByLabel("폴더의 전체 경로"), trouble = t.page.locator("dialog .folders .ui-notice");
+        await t.page.getByRole("button",{name:"가게",exact:true}).waitFor();
+        for (const [code,text] of [["folder-missing",/이 경로에 폴더가 없습니다/],["folder-invalid",/이 경로는 폴더가 아닙니다/]]) {
+            await t.on("folderBrowse",{failure:{code}});
+            await path.fill("/home/kim/" + code);
+            await trouble.filter({hasText:text}).waitFor();
+            assert.equal(await trouble.getByRole("button").count(),0);
+        }
+    },
+    async "the button that names a long folder shows all of it"(t) {
+        const long = "a".repeat(120);
+        await t.page.setViewportSize({width:380,height:600});
+        await t.state({projects:[project("a","가게","/w/a")]});
+        await t.on("folderBrowse",{answer:{path:"/home/kim",entries:[]}});
+        await t.on("conversationFolders",{answer:{folders:[],unplaced:0,incomplete:false}});
+        await t.relink("a");
+        await t.page.getByLabel("폴더의 전체 경로").fill("/home/kim/" + long);
+        const button = t.page.getByRole("button",{name:long + " 연결"}), [own,around] = [await button.boundingBox(),await t.page.locator("dialog").boundingBox()];
+        assert.ok(own.x >= around.x && own.x + own.width <= around.x + around.width);
+        assert.equal(await button.evaluate(e => e.scrollWidth > e.clientWidth),false);
+    },
 };

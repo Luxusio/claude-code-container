@@ -7,3 +7,5 @@
 .folders li [aria-busy=true]{background:var(--active)}.folders li [aria-busy=true]::after{content:"여는 중…";margin-left:auto;font-size:var(--size-small);color:var(--muted)}.folders li [aria-busy=true] small{display:none}
 .folders .part{padding:8px 9px 2px;color:var(--muted);font-size:var(--size-small)}.folders .part~.part{margin-top:4px}.folders li small.clip{flex:0 1 auto;max-width:60%;direction:ltr}
 .folders li p{padding:8px;color:var(--muted)}.folders>small:empty{display:none}.folders>.ui-button{justify-self:start}
+/* Their button names the folder, however long its name is. */
+:is(.start,form:has(.folders)) .ui-actions .ui-button{max-width:100%;white-space:normal;overflow-wrap:anywhere}

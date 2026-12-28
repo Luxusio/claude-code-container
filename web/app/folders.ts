@@ -20,17 +20,20 @@ const absolute = (path: string) => /^(?:[/\\]|[A-Za-z]:[/\\])/.test(path);
 /** The folder below `path`, written the way the server writes that path. */
 export const below = (path: string, name: string) => path === "\\" ? name : path.replace(/[/\\]$/,"") + (/^[A-Za-z]:|^\\\\/.test(path) ? "\\" : "/") + name;
 
+const fullPath = "/로 시작하는 전체 경로나 ~/로 시작하는 경로를 입력하세요.";
 /** The folder that a typed text names, or why it names none. `home` is known once the first list is there. */
 export function typedFolder(text: string, home?: string): {path: string} | {blocked: string} {
     // Explorer copies a path with quotes around it.
     const typed = text.trim().replace(/^"(.*)"$/,"$1");
     if (!typed) return {blocked:"폴더를 고르세요."};
+    // A path of Windows names nothing on another system.
+    if (home?.startsWith("/") && /^(?:[A-Za-z]:|\\)/.test(typed)) return {blocked:fullPath};
     if (typed === "\\") return {blocked:"드라이브를 고르세요."};
     if (/^[A-Za-z]:$/.test(typed)) return {path:typed.toUpperCase() + "\\"};
     if (absolute(typed)) return {path:typed};
     // The usual way to write a folder on a Mac. The server knows no "~".
     const inside = /^~(?:[/\\]+(.*))?$/.exec(typed);
-    if (!inside) return {blocked:home && /^[A-Za-z]:|^\\\\/.test(home) ? "D:\\작업처럼 드라이브부터 전체 경로를 입력하세요." : "/로 시작하는 전체 경로나 ~/로 시작하는 경로를 입력하세요."};
+    if (!inside) return {blocked:home && /^[A-Za-z]:|^\\\\/.test(home) ? "D:\\작업처럼 드라이브부터 전체 경로를 입력하세요." : fullPath};
     if (home === undefined) return {blocked:"홈 폴더를 확인하지 못했습니다. 전체 경로를 입력하세요."};
     return {path:inside[1] ? below(home,inside[1]) : home};
 }
@@ -41,9 +44,16 @@ function mainOnes(folders: Used[]) {
     return paths.map((path): Used => folders.find(f => f.path === path) ?? {path});
 }
 
-/** Why a folder that the user named could not be used. Nothing says that it was ever there. */
-export const folderFailure = (app: App, error: unknown) =>
-    failure(app,error,(error as {code?: string} | undefined)?.code === "folder-missing" ? {why:"이 경로에 폴더가 없습니다. 경로를 확인하거나 목록에서 고르세요."} : {});
+const unusable: Record<string,string> = {
+    "folder-missing":"이 경로에 폴더가 없습니다. 경로를 확인하거나 목록에서 고르세요.",
+    "folder-invalid":"이 경로는 폴더가 아닙니다. 폴더의 경로를 입력하거나 목록에서 고르세요.",
+};
+/** Why a folder that the user named could not be used. Nothing says that it was ever there, or that it belongs to a project,
+ *  so the way on is another choice here and no other place of the page. */
+export const folderFailure = (app: App, error: unknown) => {
+    const why = unusable[(error as {code?: string} | undefined)?.code ?? ""];
+    return failure(app,error,why ? {why,here:true} : {});
+};
 
 /** Choosing a folder of this computer: walking through the list, or typing the path. The folder that is open is the choice. */
 export function createFolders(app: App, changed: () => void) {

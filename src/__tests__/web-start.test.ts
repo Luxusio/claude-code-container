@@ -94,6 +94,8 @@ describe("a typed folder", () => {
         expect(typedFolder("~\\work","C:\\Users\\kim")).toEqual({path:"C:\\Users\\kim\\work"});
         for (const text of ["","work/shop-api","./x","~other/x"]) expect(typedFolder(text,"/Users/kim"),text).toHaveProperty("blocked");
         expect(typedFolder("~/work")).toHaveProperty("blocked");
+        // No folder of this computer, and no drive to choose either.
+        for (const text of ["C:\\Users\\kim","D:","\\\\nas\\work","\\"]) expect(typedFolder(text,"/home/kim"),text).toEqual({blocked:expect.stringMatching(/^\/로 시작하는/)});
     });
 });
 
