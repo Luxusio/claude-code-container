@@ -9,7 +9,7 @@ const page1={id:"11111111-1111-4111-8111-111111111111",name:"앱",checkouts:[{id
 const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=window.bad=1>",checkouts:[{id:"41111111-1111-4111-8111-111111111111",path:"/work/two",state:"ready"}]};
 (async()=>{
  const {pageStyles}=await import("../lib/page-styles.mjs");
- const {outputFiles}=await build({stdin:{contents:`import "./web/app/tokens.css";import {mount} from "./web/environments/panel";import {RequestError} from "./web/app/contract";window.panel=mount;window.RequestError=RequestError;`,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"iife",target:"es2022",plugins:[pageStyles]});
+ const {outputFiles}=await build({stdin:{contents:`import "./web/ui/tokens/tokens.css";import {mount} from "./web/environments/panel";import {RequestError} from "./web/app/contract";window.panel=mount;window.RequestError=RequestError;`,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"iife",target:"es2022",plugins:[pageStyles]});
  const browser=await chromium.launch({executablePath:process.env.BIN,headless:true});
  try{
   const page=await browser.newPage({viewport:{width:900,height:900}}),errors=[];

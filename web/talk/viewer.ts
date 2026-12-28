@@ -4,7 +4,7 @@ import type { App } from "../app/contract";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
 import { h } from "../ui/element";
-import { openBox } from "../ui/molecules/dialog";
+import { openBox } from "../ui/organisms/dialog";
 import { loading } from "../ui/molecules/empty";
 import "./viewer.css";
 

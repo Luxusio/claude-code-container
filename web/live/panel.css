@@ -16,5 +16,5 @@
 .live-write textarea{flex:1;min-width:80px;max-height:160px;padding:5px 0;border:0;outline:0;box-shadow:none;background:none}
 .live-write>div>textarea.ui-input:focus-visible{outline:0}
 .live-write .live-send{border-radius:50%;background:var(--main);color:var(--on-main)}.live-write .live-send[aria-disabled=true]{background:var(--active);color:var(--muted)}
-.live-chip{display:inline-flex;align-items:center;gap:4px;flex:none;max-width:45%;padding:0 2px 0 10px;border-radius:14px;background:var(--chip);font-size:var(--size-small)}.live-chip[hidden]{display:none}
+.live-chip{display:inline-flex;align-items:center;gap:4px;flex:none;max-width:45%;padding:0 2px 0 10px;border-radius:var(--radius-dialog);background:var(--chip);font-size:var(--size-small)}.live-chip[hidden]{display:none}
 .live-nothing{padding:24px 14px}.live-nothing[hidden]{display:none}

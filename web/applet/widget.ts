@@ -1,5 +1,5 @@
 import "../assistant/panel.css";
-import "../app/work-tokens.css";
+import "../ui/tokens/work-tokens.css";
 import "./applet.css";
 import { RequestError, type App, type Panel } from "../app/contract";
 import { createReading } from "../app/reading";

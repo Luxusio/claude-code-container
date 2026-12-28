@@ -10,7 +10,7 @@ const { join } = require("node:path");
 const { once } = require("node:events");
 
 const harness = `
-import "./web/app/tokens.css";
+import "./web/ui/tokens/tokens.css";
 import { mount } from "./web/automation/panel";
 import { RequestError } from "./web/app/contract";
 const request = async (action, params = {}) => { const r = await fetch("/api",{method:"POST",body:JSON.stringify({action,...params})}); const v = await r.json(); window.calls.push(action); if (!r.ok) throw new RequestError(v.code,v.message,v.details,{kind:v.kind,action,original:v.message}); return v; };

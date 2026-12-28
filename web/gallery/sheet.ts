@@ -1,5 +1,5 @@
-import "../app/tokens.css";
-import "../app/work-tokens.css";
+import "../ui/tokens/tokens.css";
+import "../ui/tokens/work-tokens.css";
 import "../app/app.css";
 import "../app/icons";
 import "./sheet.css";

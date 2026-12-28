@@ -1,5 +1,5 @@
-@import "./tokens.css";
-*{box-sizing:border-box}
+@import "../ui/tokens/tokens.css";
+*{box-sizing:border-box;scrollbar-width:thin}:root{scrollbar-color:var(--scroll) transparent}
 body{margin:0;display:grid;grid-template-columns:252px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100dvh;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font);word-break:keep-all;overflow-wrap:break-word}
 [hidden]{display:none!important}
 button,input,textarea{font:inherit;color:inherit;border:0;background:none;min-width:0}

@@ -42,32 +42,37 @@ Every failure has exactly one kind. The server decides it; the page never guesse
 
 ## 4. Parts
 
-Atomic design, but with domains as the third level (decided by the user on 2026-12-22). Imports go only downwards.
+Atomic design. The user asked on 2026-12-28 for own components everywhere, in atomic layers, after a list of the browser had opened white and unreadable in the dark theme. Until then domains were the third level (2026-12-22); they are now the organisms of a domain. Imports go only downwards, and `src/__tests__/web-parts.test.ts` checks it.
 
 | Layer | Place | Holds | Knows |
 | --- | --- | --- | --- |
-| 1 Atoms | `web/ui/atoms` | button (main, plain, danger, busy, blocked with reason), icon button, input, select, switch, checkbox, choice (one of a few, all in sight), badge, state dot, icon, time | no domain |
-| 2 Molecules | `web/ui/molecules` | field with label, hint and error, notice (one per kind), toast, dialog and confirm, menu, picker (a choice without an outline of its own that opens the menu), tabs, list row, preview of effects, empty state, loading, section, details, table | atoms |
-| 3 Domain parts | `web/<domain>/parts` | how one thing of the domain looks everywhere: its words for states, its colors by token | atoms, molecules, parts folders of other domains without cycles |
-| 4 Panels | `web/<domain>` | arrangement, data, actions | everything below |
+| 0 Design values | `web/ui/tokens` | colors for both themes, sizes of text, radii, height of what is pressed | nothing |
+| 1 Atoms | `web/ui/atoms` | button (main, plain, danger, busy, blocked with reason), icon button, bare button (a line or card pressed as a whole), input, switch, checkbox, choice (one of a few, all in sight), meter, file chooser, tip, badge, state dot, icon, time | design values |
+| 2 Molecules | `web/ui/molecules` | select, picker (a select without a ground of its own), menu, suggestions, time of the day, file field, field with label, hint and error, notice (one per kind), tabs, list row, preview of effects, empty state, loading, section, details, table | atoms |
+| 3 Organisms | `web/ui/organisms` | dialog, confirm, form with its draft, an own box, messages in the corner | molecules |
+| 4 Organisms of a domain | `web/<domain>/parts` | how one thing of the domain looks everywhere: its words for states, its colors by token | everything above, parts folders of other domains without cycles |
+| 5 Screens | `web/<domain>` | arrangement, data, actions | everything above |
 
-- There are no layers for templates or pages.
+- **Nothing on the page is drawn by the browser.** Its controls look different on each system and do not follow the theme. A test refuses outside of `web/ui`: `h("button" | "input" | "select" | "dialog" | "details" | "meter" …)`, `title` on an element, `alert`, `confirm`, `prompt`, and styles for such elements. Lists, bars and pickers of the browser are refused in `web/ui` too. Left on purpose: the window of the system in which files are chosen, and the questions of the desktop app before it closes.
+- `select()` is a button that opens the list of CCC. It is used like the field of the browser: `value`, `disabled`, `name`, the event `change`. `offered` tells what it offers, `alterOption` changes one entry. It is as wide as its longest entry, so a choice moves nothing beside it.
+- `tip` in the properties of `h`, or `setTip`, gives an element words that appear when the pointer rests there. Words that only repeat what stands there appear where the line cuts them off. An icon button has its name as its tip.
+- Page checks choose with `pickFrom` and read with `valueOf` and `offeredBy` of `scripts/real-tests/pick.cjs`.
 - `web/ui/element.ts` is the only element builder.
 - A domain part gets plain data and callbacks. It makes no request, reads no store and imports no panel. It belongs to exactly one domain, and exists only if two or more panels show the same thing.
 - Panels build from these and bring no own button, dialog, notice or form style. CSS of a panel is only for its layout and for what exists once (graph, diff, terminal, grid).
-- Every box above the page is opened with `openBox` (`web/ui/molecules/dialog.ts`). It closes with Escape and with a click beside it, but not with a press that only ends there, the second half of a double click, or while a change is being sent. A dialog in which the user types gives back what was typed if it was left that way.
+- Every box above the page is opened with `openBox` (`web/ui/organisms/dialog.ts`). It closes with Escape and with a click beside it, but not with a press that only ends there, the second half of a double click, or while a change is being sent. A dialog in which the user types gives back what was typed if it was left that way.
 - One thin line, `--edge-field`, marks what is typed in, a secondary button and a card that stands apart or is pressed as a whole (`.ui-group`). They have a plain ground. Sections, lists, rows and boxes inside a box have no line: a section is told apart by its ground (`--bg-group`), with the transparent `--edge`. Both become a strong line for whoever asks the system for more contrast. No group stands in a group. A place has at most one emphasised button (`main`). The user asked for this on 2026-12-23, after a version without any lines looked worse.
 - The state of a thing stands right beside its name, not at the other end of the line.
 - Motion is only in `web/ui/motion.css` (what comes, goes or is pressed) and `glide` in `web/ui/motion.ts` (what changes its place). Only transform and opacity, nothing while the page rests, none for whoever asked for less, and never in a terminal. What leaves is dead at once and gone a moment later (`web/ui/leave.ts`), so a test waits until it is detached.
 - A panel is shown in one piece: its `ready` ends when it has read what it shows. Until then it has its size but is not seen; after 0.4 seconds it says that it reads, and after 3 seconds it is shown as far as it is.
 - A blocked button is flat and grey, never dashed and never louder than its neighbours. It stays focusable and says why with the pointer, the focus or a press. A busy one keeps its width and cannot be pressed twice.
-- Parts use the tokens of `web/app/tokens.css`.
+- Parts use the tokens of `web/ui/tokens/tokens.css`. A size of text or a radius that is a token is not written out.
 - The settings page gives each section its heading, width and margins. A panel shown there brings none; `frameless` in `web/app/settings.ts` lists the ones that still do.
 - `body` keeps Korean words whole (`word-break:keep-all`). A name is shown before a detail: in `row` the detail gets at most 55% of the line. A select outside of a field is at most 260 px wide.
 - A class name is either a part or a state, never both. A part has rules of its own (`.choices-loading`). A state is a common word that is added to a part or to `body` and is styled only there (`.dot.waiting`, `body.waiting`), with the class of the part first. A test refuses a name that is both.
 - A test refuses outside `web/ui`: `document.createElement` (except SVG drawing, frames and the editor libraries), own functions named like a part, color values, and code-to-text tables. Areas that are not migrated yet are on a list in that test, which may only become shorter. The same test checks the direction of imports and that domain parts have no cycles.
 - `web/ui` imports nothing from features. The SDK for extensions stays as it is; extension frames are not styled by these parts.
-- `node scripts/ui-gallery.mjs` shows every part in every state, by layer. It is for development and is not part of the shipped page.
+- `node scripts/ui-gallery.mjs` shows every part in every state, by layer, and `/sheet` one picture of the most used ones. It is for development and is not part of the shipped page.
 
 ## 5. Moving a panel to the shared parts
 

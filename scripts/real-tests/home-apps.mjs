@@ -1,7 +1,7 @@
 // Small apps on 홈: a skill becomes a widget that takes inputs, runs and shows its result where it stands, and one sentence becomes an app that
 // the user sees before it is added. Real server, page and terminal owner in a temporary HOME. The Claude CLI is a stand-in that uses the real tools.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/home-apps.mjs [screenshot folder]
-import { pickFrom } from "./pick.cjs";
+import { pickFrom, valueOf } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -103,7 +103,7 @@ await sandbox(async ({serve,home}) => {
         console.log("PASS it runs where it stands and shows the result in the same place");
 
         await weekly.getByRole("button",{name:"다시",exact:true}).click();
-        assert.equal(await weekly.getByLabel("기간",{exact:true}).inputValue(),"지난주");
+        assert.equal(await valueOf(weekly.getByLabel("기간",{exact:true})),"지난주");
         await weekly.getByRole("button",{name:"보고서 쓰기"}).click();
         await until(async () => (await server.api("automationRuns",{rule:app.rule})).runs.filter(r => r.status === "done").length === 2,"second run");
         await weekly.hover();

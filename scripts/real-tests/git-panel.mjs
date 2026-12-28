@@ -42,7 +42,7 @@ async function api(action, params) {
     return value;
 }
 
-const bundle = async minify => (await build({stdin:{contents:`import "./web/app/tokens.css"; import {mount} from "./web/git/panel"; import {RequestError} from "./web/app/contract"; window.start = (scope) => {
+const bundle = async minify => (await build({stdin:{contents:`import "./web/ui/tokens/tokens.css"; import {mount} from "./web/git/panel"; import {RequestError} from "./web/app/contract"; window.start = (scope) => {
     const root = document.querySelector("#panel"); let after = 0, alive = true; const listeners = new Set(); window.calls = [];
     const request = async (action,params,signal) => { window.calls.push(action); let r, v;
         try { r = await fetch("/api",{method:"POST",body:JSON.stringify({action,...params}),signal}); v = await r.json(); }

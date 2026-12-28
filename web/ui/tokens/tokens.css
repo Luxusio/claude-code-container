@@ -1,4 +1,4 @@
-/* Colors, sizes and radii of the page. The names say what a value is for, not how it looks. The first view carries all of this,
+/* The first layer: colors, sizes and radii of the page. The names say what a value is for, not how it looks. The first view carries all of this,
    so colors that only some panels draw with are in work-tokens.css.
    Each color needs a value in both themes; src/__tests__/web-theme.test.ts checks that and the contrast.
    `.theme-dark` keeps a panel dark that still has colors of its own, see web/app/theme.ts. */
@@ -24,7 +24,7 @@ color-scheme:dark;
 /* `--edge-field` is the one thin line, and only the box in which the user writes to an agent has it. Everything else that is pressed, typed in or
    stands apart has `--ground`, which shows on any other ground too, and `--edge`. Whoever asks the system for more contrast sees both, so that rule must be stronger than the one of the light theme below. */
 --edge:transparent;--edge-field:#ffffff1f;--ground:#ffffff0d;
---bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#89898f;--knob:#fff;
+--bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#89898f;--knob:#fff;--scroll:#ffffff38;
 }
 @media(prefers-contrast:more){:root:root:root,.theme-dark{--edge:var(--border-control);--edge-field:var(--border-field)}}
 .theme-dark{background:var(--bg);color:var(--text)}
@@ -43,5 +43,5 @@ color-scheme:light;
 --folder:#73560f;--claude:#9c421b;--codex:#1b1b1f;--antigravity:#2a57ae;--gemini:#2a53b0;--plugin:#1d6353;--shell:#5a5a63;
 --tab:#fdfdfe;--tab-shown:#fdfdfe;--group:#fbfbfc;--divider:#e6e6ea;
 --backdrop:#0006;--shadow:0 20px 70px #0004;--shadow-small:0 10px 34px #0003;--shadow-side:20px 0 80px #0004;--shadow-thumb:0 1px 3px #0002;
---bg-group:#f4f4f7;--edge-field:#0000001c;--ground:#0000000b;--thumb:#fff;--blue:#1a5abd;--border-control:#7e7e86;--knob:#fff;
+--bg-group:#f4f4f7;--edge-field:#0000001c;--ground:#0000000b;--thumb:#fff;--blue:#1a5abd;--border-control:#7e7e86;--knob:#fff;--scroll:#00000038;
 }

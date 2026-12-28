@@ -1,4 +1,4 @@
-import "../app/work-tokens.css";
+import "../ui/tokens/work-tokens.css";
 import "./tiles.css";
 import "./icons";
 import { addWidget, updateWidget, type DashboardDocument, type WidgetEntry } from "../../src/dashboard/domain/index.js";

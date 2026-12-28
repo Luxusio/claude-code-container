@@ -32,7 +32,7 @@ const project = projects.open(join(home,"app")).project.id;
 const sessions = {start:async input => { starts.push(input); return {id:crypto.randomUUID()}; }};
 const events = createEvents(Date.now,console.error), context = {events,operations:nativeOperations(),services:{}};
 const api = sessionApi({projects,sessions,events,features:[accountFeature()(context)],changed:async () => {}});
-const entry = `import "./web/app/tokens.css";export {mount} from "./web/accounts/panel";export {RequestError} from "./web/app/contract";`;
+const entry = `import "./web/ui/tokens/tokens.css";export {mount} from "./web/accounts/panel";export {RequestError} from "./web/app/contract";`;
 const bundle = await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",target:"es2022",plugins:[pageStyles]});
 const harness = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font)}#root{height:100vh}</style><div id="root"></div><script type="module">
 import {mount,RequestError} from "/panel.js";

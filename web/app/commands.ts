@@ -1,6 +1,6 @@
 import { h, icon, input } from "../ui";
 import { toolIcon } from "../ui/atoms/icon";
-import { box, openBox } from "../ui/molecules/dialog";
+import { box, openBox } from "../ui/organisms/dialog";
 import "./commands.css";
 import type { PanelEntry } from "./contract";
 import { runtimes, sessionState } from "./labels";
