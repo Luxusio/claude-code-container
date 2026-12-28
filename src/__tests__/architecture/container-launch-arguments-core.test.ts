@@ -70,13 +70,14 @@ describe("semantic launch plan", () => {
         ]);
     });
     it("preserves owner overlays and readonly auth before persistent volumes", () => {
-        const f = fixture(); Object.assign(f.options, { deviceLabStateHostDir: "/state", deviceLabOwnerId: "owner", deviceLabOwnerAuthFile: "/native/auth" });
+        const f = fixture(); Object.assign(f.options, { deviceLabStateHostDir: "/state", deviceLabOwnerId: "owner", deviceLabOwnerAuthFile: "/native/auth", containerDevicesHostDir: "/own" });
         const ops = f.app.buildPlan(f.options).operations;
         const start = ops.findIndex(op => op.kind === "bind" && op.source === "/state");
-        expect(ops.slice(start, start + 6)).toEqual([
+        expect(ops.slice(start, start + 7)).toEqual([
             { kind: "bind", source: "/state", destination: "/home/ccc/.ccc/devices", readonly: true },
             { kind: "tmpfs", destination: "/home/ccc/.ccc/devices/owners", mode: 0o711, noexec: true, nosuid: true, nodev: true },
-            { kind: "bind", source: "/native/owner", destination: "/home/ccc/.ccc/devices/owners/owner" },
+            { kind: "bind", source: "/native/owner", destination: "/home/ccc/.ccc/devices/owners/owner", readonly: true },
+            { kind: "bind", source: "/own", destination: "/home/ccc/.ccc/own-devices" },
             { kind: "tmpfs", destination: "/home/ccc/.ccc/devices/broker/auth", mode: 0o711, noexec: true, nosuid: true, nodev: true },
             { kind: "bind", source: "/native/auth", destination: "/auth", readonly: true },
             { kind: "env", key: "CCC_DEVICE_BROKER_AUTH_FILE", value: "/auth" },

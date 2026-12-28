@@ -544,6 +544,12 @@ function fullCredentialMountsJson(
                 Source: join(deviceStateRoot, "owners", deviceLabOwnerId("/home/user/my-project")),
                 Destination: `/home/ccc/.ccc/devices/owners/${deviceLabOwnerId("/home/user/my-project")}`,
                 Type: "bind",
+                RW: false,
+            },
+            {
+                Source: join(dirname(deviceStateRoot), "container-devices", deviceLabOwnerId("/home/user/my-project")),
+                Destination: "/home/ccc/.ccc/own-devices",
+                Type: "bind",
                 RW: true,
             },
             { Source: "", Destination: "/home/ccc/.ccc/devices/broker/auth", Type: "tmpfs", RW: true },

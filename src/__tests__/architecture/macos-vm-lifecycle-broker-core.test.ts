@@ -9,7 +9,7 @@ type MutablePorts = { -readonly [K in keyof BrokerMacosVmLifecyclePorts<Effect>]
 const timestamp = "2026-10-19T00:00:00.000Z";
 const native = (ok = true): BrokerMacosProviderResult => ({ ok, mode: "exec", provider: "tart", resourceMissing: false, receipt: { nativeOnly: "owned diagnostic" } });
 const ip = (address: string | null = "192.0.2.24", ok = true): BrokerMacosIpObservation => ({ ...native(ok), address });
-const device = (): Record<string, unknown> => ({ id: "unit", ownerId: "owner", backend: "macos-vm", provider: "tart", providerInstance: "owned-unit", status: "stopped", ssh: { user: "guest", keyPath: "/owned/key" }, extra: { retained: true } });
+const device = (): Record<string, unknown> => ({ id: "unit", ownerId: "owner", backend: "macos-vm", provider: "tart", providerInstance: "ccc-owner-unit", status: "stopped", ssh: { user: "guest", keyPath: "/owned/key" }, extra: { retained: true } });
 function deferred<T>() {
     let resolve!: (value: T | PromiseLike<T>) => void;
     let reject!: (cause: unknown) => void;
@@ -63,9 +63,32 @@ function fixture(initial: Record<string, unknown> | null = device()) {
 }
 
 function expectPending(value: unknown) {
-    expect(value).toMatchObject({ status: "starting", providerInstance: "owned-unit", lifecycle: { runtimeId: "launch-1", operation: "start", claimedAt: timestamp } });
+    expect(value).toMatchObject({ status: "starting", providerInstance: "ccc-owner-unit", lifecycle: { runtimeId: "launch-1", operation: "start", claimedAt: timestamp } });
     expect(Object.keys((value as { lifecycle: object }).lifecycle).sort()).toEqual(["claimedAt", "operation", "runtimeId"]);
 }
+
+describe("broker macOS VM of somebody else", () => {
+    const foreign = () => ({ ...device(), providerInstance: "my-own-mac" });
+
+    it.each(["device_start", "device_stop"])("runs no %s", async command => {
+        const f = fixture(foreign()), before = f.current();
+        expect(f.input(command).plan!.providerCommand).toMatchObject({ kind: "unavailable", error: "macos-vm-not-owner-scoped" });
+        expect(f.current()).toEqual(before);
+        expect(f.trace).toEqual([]);
+    });
+
+    it("removes the record and leaves the VM", async () => {
+        const f = fixture(foreign());
+        expect(await createBrokerMacosVmLifecycle(f.ports).delete(f.input("device_delete", { force: true }))).toMatchObject({ kind: "completed", success: true });
+        expect(f.trace.filter(step => step.startsWith("execute"))).toEqual([]);
+        expect(f.current()).toBeNull();
+    });
+
+    it("makes none from the VM of another project", () => {
+        const plan = fixture(null).input("device_create", { create: { provider: "tart", image: "ccc-fedcba9876543210-mac" } } as Partial<BrokerMacosLifecycleRequest>).plan;
+        expect(plan!.providerCommand).toMatchObject({ kind: "unavailable", error: "macos-vm-not-owner-scoped" });
+    });
+});
 
 describe("broker macOS SSH target", () => {
     it.each([["user", { sshUser: "-guest" }], ["host", { sshHost: "-host", sshUser: "guest" }]])("refuses creation with an unfit %s, for an image and for a definition alone", async (part, target) => {
@@ -385,7 +408,7 @@ describe("broker macOS guest helper admission", () => {
         const result = await createBrokerMacosVmLifecycle(f.ports).start(f.input("device_start", { waitForBoot: true }));
         expect(result).toMatchObject({ kind: "completed", success: true, recoveryRequired: false,
             device: { status: "running", helper: preparation.helper, ssh: { host: "192.0.2.24", user: "guest", keyPath: "/owned/key" } } });
-        expect(f.trace).toEqual(["publish:reserve-start", "execute:device_start", "probe:owned-unit:default", "install-helper", "publish:start"]);
+        expect(f.trace).toEqual(["publish:reserve-start", "execute:device_start", "probe:ccc-owner-unit:default", "install-helper", "publish:start"]);
         expect(f.publications[1].expected).toEqual(f.publications[0].device);
         expect(f.publications[1].change).toMatchObject({ kind: "start", helper: preparation.helper });
         expect(f.current()).not.toHaveProperty("lifecycle");
@@ -531,13 +554,13 @@ describe("broker macOS canonical stop and finite create effects", () => {
         const f = fixture(null), held = deferred<BrokerMacosProviderResult>();
         let settled = false;
         f.ports.execute = effect => { f.trace.push(`execute:${effect.operation}`); return held.promise; };
-        const pending = createBrokerMacosVmLifecycle(f.ports).create(f.input("device_create", { create: { provider: "tart", image: "base-image", providerInstance: "owned-unit" } })).then(value => { settled = true; return value; });
+        const pending = createBrokerMacosVmLifecycle(f.ports).create(f.input("device_create", { create: { provider: "tart", image: "base-image", providerInstance: "ccc-owner-unit" } })).then(value => { settled = true; return value; });
         void pending.catch(() => undefined);
         try {
             await turn();
             expect(settled).toBe(false); expect(f.claims).toEqual([]); expect(f.current()).toBeNull();
             held.resolve(native());
-            expect(await pending).toMatchObject({ kind: "completed", success: true, device: { status: "stopped", providerInstance: "owned-unit" } });
+            expect(await pending).toMatchObject({ kind: "completed", success: true, device: { status: "stopped", providerInstance: "ccc-owner-unit" } });
             expect(f.trace).toEqual(["execute:create", "claim"]);
         } finally { held.resolve(native()); await pending.catch(() => undefined); }
     });
@@ -606,7 +629,7 @@ describe("broker macOS canonical stop and finite create effects", () => {
     });
 
     it("regression: create compensation observes the remaining parent allowance and preserves cleanup failure", async () => {
-        const f = fixture(null), winner = { ...device(), providerInstance: "winner-unit" };
+        const f = fixture(null), winner = { ...device(), providerInstance: "ccc-owner-winner" };
         let remaining = 630000;
         const cleanupFailure = { ...native(false), receipt: { status: null, cleanup: { ok: false, reason: "process-identity-unconfirmed" } } };
         f.ports.createTimeoutMs = 600000;
@@ -619,7 +642,7 @@ describe("broker macOS canonical stop and finite create effects", () => {
             expect(options.timeoutMs).toBeLessThanOrEqual(4000);
             return cleanupFailure;
         };
-        const result = await createBrokerMacosVmLifecycle(f.ports).create(f.input("device_create", { create: { provider: "tart", image: "base-image", providerInstance: "owned-unit" } }));
+        const result = await createBrokerMacosVmLifecycle(f.ports).create(f.input("device_create", { create: { provider: "tart", image: "base-image", providerInstance: "ccc-owner-unit" } }));
         expect(result).toMatchObject({ kind: "claim-conflict", error: "owner-device-conflict-rollback-failed", rollback: { attempted: true, ok: false, result: cleanupFailure } });
         expect(f.trace).toEqual(["execute:create", "claim", "prepare-delete", "execute:compensate-delete"]);
         expect(f.current()).toBe(winner);
@@ -627,11 +650,11 @@ describe("broker macOS canonical stop and finite create effects", () => {
 
     it("awaits compensation after a successful create loses its definition claim", async () => {
         const f = fixture(null), removal = deferred<BrokerMacosProviderResult>();
-        const winner = { ...device(), providerInstance: "winner-unit" };
+        const winner = { ...device(), providerInstance: "ccc-owner-winner" };
         let settled = false;
         f.ports.claimDefinition = () => { f.trace.push("claim"); f.replace(winner); return { ok: false, error: "owner-device-id-conflict", field: "id", value: "unit", existing: winner }; };
         f.ports.execute = effect => { f.trace.push(`execute:${effect.operation}`); return effect.operation === "compensate-delete" ? removal.promise : native(); };
-        const pending = createBrokerMacosVmLifecycle(f.ports).create(f.input("device_create", { create: { provider: "tart", image: "base-image", providerInstance: "owned-unit" } })).then(value => { settled = true; return value; });
+        const pending = createBrokerMacosVmLifecycle(f.ports).create(f.input("device_create", { create: { provider: "tart", image: "base-image", providerInstance: "ccc-owner-unit" } })).then(value => { settled = true; return value; });
         void pending.catch(() => undefined);
         try {
             await turn();

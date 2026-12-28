@@ -5,6 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cleanupFakeMacosMcpContext, createFakeMacosMcpContext, type FakeMacosMcpContext } from "./helpers/fake-macos-mcp-fixture.js";
 import { handleMacosTool } from "@ccc/device-lab/providers/backends/macos-vm.mjs";
 
+/** Where the VM is is asked before each use of ssh. */
+const loggedCommands = (path: string) => readFileSync(path, "utf-8").replace(/^tart ip .*\n/gm, "");
+
 describe("macOS VM desktop helper and video tools with fake Tart provider", () => {
     let context: FakeMacosMcpContext;
     let homeDir: string;
@@ -101,23 +104,23 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
             provider: "scp",
         });
         expect(readFileSync(downloadTarget, "utf-8")).toBe("fakepng");
-        const transferLog = readFileSync(logPath, "utf-8");
+        const transferLog = loggedCommands(logPath);
         const escapedTempRoot = tmpdir().replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
-        const uploadStagePath = transferLog.match(new RegExp("(" + escapedTempRoot + "[\\\\/]ccc-device-upload-[^\r\n]*[\\\\/]payload) ccc@127\\.0\\.0\\.1:/tmp/mac-upload\\.txt"))?.[1];
-        const downloadStagePath = transferLog.match(new RegExp("ccc@127\\.0\\.0\\.1:/tmp/mac-download\\.txt (" + escapedTempRoot + "[\\\\/]ccc-device-download-[^\r\n]*[\\\\/]payload)"))?.[1];
+        const uploadStagePath = transferLog.match(new RegExp("(" + escapedTempRoot + "[\\\\/]ccc-device-upload-[^\r\n]*[\\\\/]payload) ccc@192\\.0\\.2\\.44:/tmp/mac-upload\\.txt"))?.[1];
+        const downloadStagePath = transferLog.match(new RegExp("ccc@192\\.0\\.2\\.44:/tmp/mac-download\\.txt (" + escapedTempRoot + "[\\\\/]ccc-device-download-[^\r\n]*[\\\\/]payload)"))?.[1];
         expect(uploadStagePath).toBeTruthy();
         expect(downloadStagePath).toBeTruthy();
         expect(existsSync(uploadStagePath || "")).toBe(false);
         expect(existsSync(downloadStagePath || "")).toBe(false);
 
-        const logBeforeRejectedTransfer = readFileSync(logPath, "utf-8");
+        const logBeforeRejectedTransfer = loggedCommands(logPath);
         const rejectedUpload = await handleMacosTool("device_upload", { deviceId, localPath: uploadSource, remotePath: "/tmp/bad file.txt" });
         expect(rejectedUpload?.isError).toBe(true);
         expect((rejectedUpload?.content as Array<{ text?: string }>)[0].text).toContain("upload-remote-path-scp-unsafe-path");
         const rejectedDownload = await handleMacosTool("device_download", { deviceId, remotePath: "/tmp/../escape.txt", localPath: join(homeDir, "bad-mac-download.txt") });
         expect(rejectedDownload?.isError).toBe(true);
         expect((rejectedDownload?.content as Array<{ text?: string }>)[0].text).toContain("download-remote-path-traversal-rejected");
-        expect(readFileSync(logPath, "utf-8")).toBe(logBeforeRejectedTransfer);
+        expect(loggedCommands(logPath)).toBe(logBeforeRejectedTransfer);
 
         const screenshot = await handleMacosTool("device_screenshot", { deviceId });
         expect(screenshot?.isError).not.toBe(true);
@@ -126,8 +129,8 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
             data: Buffer.from("fakepng").toString("base64"),
             mimeType: "image/png",
         });
-        const screenshotLog = readFileSync(logPath, "utf-8");
-        const localScreenshotPath = screenshotLog.match(/ccc@127\.0\.0\.1:\/tmp\/ccc-macos-[0-9a-f-]+-[0-9a-f-]+-screenshot\.png (.+)/)?.[1];
+        const screenshotLog = loggedCommands(logPath);
+        const localScreenshotPath = screenshotLog.match(/ccc@192\.0\.2\.44:\/tmp\/ccc-macos-[0-9a-f-]+-[0-9a-f-]+-screenshot\.png (.+)/)?.[1];
         expect(localScreenshotPath).toMatch(/ccc-macos-screenshot-/);
         expect(existsSync(localScreenshotPath || "")).toBe(false);
 
@@ -166,7 +169,7 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
             modifiers: ["command", "shift"],
         });
 
-        const logBeforeUnsupportedKey = readFileSync(logPath, "utf-8");
+        const logBeforeUnsupportedKey = loggedCommands(logPath);
         const unsupportedKey = await handleMacosTool("device_key", {
             deviceId,
             key: "Hyper+Nope",
@@ -179,7 +182,7 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
         });
         expect(unsupportedModifier?.isError).toBe(true);
         expect((unsupportedModifier?.content as Array<{ text?: string }>)[0].text).toContain("Unsupported macOS key expression");
-        expect(readFileSync(logPath, "utf-8")).toBe(logBeforeUnsupportedKey);
+        expect(loggedCommands(logPath)).toBe(logBeforeUnsupportedKey);
 
         const type = await handleMacosTool("device_type", {
             deviceId,
@@ -307,14 +310,14 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
         expect(duplicateRecordStart?.isError).toBe(true);
         expect((duplicateRecordStart?.content as Array<{ text?: string }>)[0].text).toContain("macOS VM recording already active");
 
-        const logBeforeInvalidRecordStop = readFileSync(logPath, "utf-8");
+        const logBeforeInvalidRecordStop = loggedCommands(logPath);
         const invalidRecordStop = await handleMacosTool("device_record_video_stop", {
             deviceId,
             localPath: join(homeDir, ".env"),
         });
         expect(invalidRecordStop?.isError).toBe(true);
         expect((invalidRecordStop?.content as Array<{ text?: string }>)[0].text).toContain("recording-local-path-secret-looking-file");
-        expect(readFileSync(logPath, "utf-8").slice(logBeforeInvalidRecordStop.length)).toBe("");
+        expect(loggedCommands(logPath).slice(logBeforeInvalidRecordStop.length)).toBe("");
 
         const activeRecordStatus = await handleMacosTool("device_record_video_status", { deviceId });
         expect(activeRecordStatus?.isError).not.toBe(true);
@@ -430,10 +433,10 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
                 expect(existsSync(dirname(staged))).toBe(false);
             });
         }
-        const logBeforePathRefusal = readFileSync(logPath, "utf-8");
+        const logBeforePathRefusal = loggedCommands(logPath);
         const refusedPath = await handleMacosTool("device_download", { deviceId, remotePath: "/tmp/../escape.txt", localPath: join(homeDir, "never-allocated.txt") });
         expect(refusedPath?.isError).toBe(true);
-        expect(readFileSync(logPath, "utf-8")).toBe(logBeforePathRefusal);
+        expect(loggedCommands(logPath)).toBe(logBeforePathRefusal);
         expect(existsSync(join(homeDir, "never-allocated.txt"))).toBe(false);
         const scpExecutable = join(context.binDir, "scp");
         const hiddenScp = join(context.binDir, "scp.unavailable");
@@ -442,16 +445,17 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
             const refusedBridge = await handleMacosTool("device_download", { deviceId, remotePath: "/tmp/mac-download.txt", localPath: join(homeDir, "missing-bridge.txt") });
             expect(refusedBridge?.isError).toBe(true);
             expect((refusedBridge?.content as Array<{ text: string }>)[0].text).toContain("SSH bridge missing prerequisites");
-            expect(readFileSync(logPath, "utf-8")).toBe(logBeforePathRefusal);
+            expect(loggedCommands(logPath)).toBe(logBeforePathRefusal);
             expect(existsSync(join(homeDir, "missing-bridge.txt"))).toBe(false);
         } finally { renameSync(hiddenScp, scpExecutable); }
 
         const stop = await handleMacosTool("device_stop", { deviceId });
         expect(stop?.isError).not.toBe(true);
-        const log = readFileSync(logPath, "utf-8");
-        expect(log).toContain("ssh -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -- ccc@127.0.0.1 whoami");
-        expect(log).toContain("scp -P 2222 -o BatchMode=yes -o StrictHostKeyChecking=no");
-        expect(log).toContain(`ccc-guest-helper.sh ccc@127.0.0.1:/tmp/ccc-${deviceId}-guest-helper.sh`);
+        const log = loggedCommands(logPath);
+        expect(log).toContain("ssh -F none -o IdentityAgent=none -o IdentitiesOnly=yes -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=");
+        expect(log).toContain(" -- ccc@192.0.2.44 whoami\n");
+        expect(log).toContain("scp -F none -o IdentityAgent=none -o IdentitiesOnly=yes -P 2222 -o BatchMode=yes -o StrictHostKeyChecking=no");
+        expect(log).toContain(`ccc-guest-helper.sh ccc@192.0.2.44:/tmp/ccc-${deviceId}-guest-helper.sh`);
         expect(log).toContain(`chmod 700 '/tmp/ccc-${deviceId}-guest-helper.sh'`);
         expect(log).toMatch(/capture_path='\/tmp\/ccc-macos-[0-9a-f-]+-[0-9a-f-]+-screenshot\.png'/);
         expect(log).toContain('screencapture -x -m -t png "$capture_path"');
@@ -469,7 +473,7 @@ describe("macOS VM desktop helper and video tools with fake Tart provider", () =
         expect(log).toContain(`'/tmp/ccc-${deviceId}-guest-helper.sh' accessibility_snapshot '0' '1'`);
         expect(log).toContain("screencapture -v '/tmp/custom-macos-recording.mov'");
         expect(log).toContain("pkill -INT -f");
-        expect(log).toMatch(new RegExp("ccc@127\\.0\\.0\\.1:/tmp/custom-macos-recording\\.mov " + escapedTempRoot + "[\\\\/]ccc-device-download-[^\r\n]*[\\\\/]payload"));
-        expect(log.match(new RegExp("ccc@127\\.0\\.0\\.1:/tmp/fail-once-recording-copy\\.mov " + escapedTempRoot + "[\\\\/]ccc-device-download-[^\r\n]*[\\\\/]payload", "g"))).toHaveLength(2);
+        expect(log).toMatch(new RegExp("ccc@192\\.0\\.2\\.44:/tmp/custom-macos-recording\\.mov " + escapedTempRoot + "[\\\\/]ccc-device-download-[^\r\n]*[\\\\/]payload"));
+        expect(log.match(new RegExp("ccc@192\\.0\\.2\\.44:/tmp/fail-once-recording-copy\\.mov " + escapedTempRoot + "[\\\\/]ccc-device-download-[^\r\n]*[\\\\/]payload", "g"))).toHaveLength(2);
     });
 });

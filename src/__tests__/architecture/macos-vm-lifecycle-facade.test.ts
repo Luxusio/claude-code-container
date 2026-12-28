@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { isolateDeviceLabTestEnvironment } from "../helpers/device-lab-test-environment.js";
 import * as processIdentity from "../../../packages/device-lab/providers/state/process-identity.mjs";
+import { ownerId } from "../../../packages/device-lab/providers/context.mjs";
 
 const commands = vi.hoisted(() => ({ timed: vi.fn(), run: vi.fn(), spawn: vi.fn(), executables: new Map<string, string>() }));
 vi.mock("../../../packages/device-lab/providers/commands.mjs", () => ({
@@ -82,7 +83,7 @@ async function recorderStopFixture() {
     const deviceId: string = payload(await create()).device.id;
     const identity = { pid: 424242, startToken: "recorder-birth", commandHash: "a".repeat(64) };
     const recording = { runtimeId: "owned-recorder", pid: identity.pid, processIdentity: identity, active: false };
-    const restoreRecovery = { candidateProviderInstance: "retained-restore", phase: "prepared" };
+    const restoreRecovery = { candidateProviderInstance: `ccc-${ownerId()}-restore-1`, phase: "prepared" };
     state.updateMacosDevice(deviceId, device => ({ ...device, status: "running", runtime: { runtimeId: "vm-runtime", providerPid: 71 }, recording, restoreRecovery }));
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(new Date("2026-10-17T12:00:00.000Z"));
@@ -110,14 +111,14 @@ describe("macOS SSH target", () => {
         const deviceId: string = payload(await create({ sshHost: "192.0.2.44", sshUser: "guest" })).device.id;
         state.updateMacosDevice(deviceId, device => ({ ...device, status: "running", ssh }));
         commands.executables.set("ssh", "/fixture/ssh"); commands.executables.set("scp", "/fixture/scp");
-        commands.timed.mockClear();
+        commands.timed.mockClear().mockImplementation((_command, args: string[]) => ({ status: 0, stdout: args[0] === "ip" ? "192.0.2.77\n" : "", stderr: "" }));
         return handleMacosTool("device_exec", { deviceId, command: "whoami" });
     };
 
     it("separates the target from the options", async () => {
         await running({ host: "192.0.2.44", user: "guest", port: 22 });
         const args = commands.timed.mock.calls.at(-1)?.[1] as string[];
-        expect(args.slice(-3)).toEqual(["--", "guest@192.0.2.44", "whoami"]);
+        expect(args.slice(-3)).toEqual(["--", "guest@192.0.2.77", "whoami"]);
     });
 
     it.each([{ host: "192.0.2.44", user: "-guest" }, { host: "a b", user: "guest" }])("runs nothing for the stored target %j", async ssh => {
@@ -294,14 +295,14 @@ describe("macOS current native facade", () => {
         expect(commands.timed).not.toHaveBeenCalled();
     });
     it("does not publish stopped state over a successor installed during the provider stop", async () => {
-        const deviceId = payload(await create()).device.id; state.updateMacosDevice(deviceId, device => ({ ...device, status: "running", providerInstance: "owned-unit" }));
+        const deviceId = payload(await create()).device.id; state.updateMacosDevice(deviceId, device => ({ ...device, status: "running", providerInstance: `ccc-${ownerId()}-unit` }));
         const claimedAt = new Date().toISOString();
         commands.timed.mockImplementation(() => {
-            state.updateMacosDevice(deviceId, device => ({ ...device, status: "running", providerInstance: "successor", successorMarker: true, lifecycle: { runtimeId: "successor-runtime", operation: "start", claimedAt } }));
+            state.updateMacosDevice(deviceId, device => ({ ...device, status: "running", providerInstance: `ccc-${ownerId()}-successor`, successorMarker: true, lifecycle: { runtimeId: "successor-runtime", operation: "start", claimedAt } }));
             return { status: 0, stdout: "", stderr: "" };
         });
         expect((await handleMacosTool("device_stop", { deviceId }))?.isError).toBe(true);
-        expect(state.findMacosDevice(deviceId)).toMatchObject({ status: "running", providerInstance: "successor", successorMarker: true, lifecycle: { runtimeId: "successor-runtime", operation: "start", claimedAt } });
+        expect(state.findMacosDevice(deviceId)).toMatchObject({ status: "running", providerInstance: `ccc-${ownerId()}-successor`, successorMarker: true, lifecycle: { runtimeId: "successor-runtime", operation: "start", claimedAt } });
     });
     it("reports clone failure without claiming a device", async () => {
         commands.timed.mockReturnValue({ status: 7, stdout: "", stderr: "clone refused" });
@@ -316,7 +317,7 @@ describe("macOS current native facade", () => {
         const { pending } = await f.begin({ bootTimeoutMs: 60000 });
         expect(payload(await pending).device).toMatchObject({ status: "running", bootReady: true });
         expect(commands.timed.mock.calls.map(([command, args, timeout]) => [command, args[0], timeout])).toEqual([
-            ["/fixture/tart", "ip", 10000], ["/fixture/scp", "-P", 30000], ["/fixture/ssh", "-p", 30000],
+            ["/fixture/tart", "ip", 10000], ["/fixture/scp", "-F", 30000], ["/fixture/ssh", "-F", 30000],
         ]);
         expect(f.child.unref).toHaveBeenCalledTimes(1);
     });
@@ -389,7 +390,7 @@ describe("macOS current native facade", () => {
         vi.stubEnv("CCC_MACOS_VM_HELPER_TIMEOUT_MS", "60000");
         commands.timed.mockReturnValue({ status: 0, stdout: "ready", stderr: "" });
         expect(await waitForMacosGuestHelper(device, Date.now() + 90000)).toMatchObject({ ok: true });
-        expect(commands.timed.mock.calls.map(([command, , timeout]) => [command, timeout])).toEqual([["/fixture/scp", 60000], ["/fixture/ssh", 60000]]);
+        expect(commands.timed.mock.calls.map(([command, , timeout]) => [command, timeout])).toEqual([["/fixture/tart", 10000], ["/fixture/scp", 60000], ["/fixture/ssh", 60000]]);
         expect(commands.spawn).not.toHaveBeenCalled();
     });
 
@@ -513,14 +514,14 @@ describe("macOS current native facade", () => {
         expect(f.read()).toMatchObject({ status: "starting", bootReady: false, runtime: { providerPid: 71 } });
     });
 
-    it.each([false, true])("keeps waitForBoot:false on bounded one-shot provisioning without IP or helper retries: failure=%s", async fails => {
+    it.each([false, true])("keeps waitForBoot:false on bounded one-shot provisioning with one look at the address and without helper retries: failure=%s", async fails => {
         const f = await startNativeFixture();
         commands.timed.mockImplementation(command => command === "/fixture/scp" && fails
             ? { status: 255, stdout: "", stderr: "Connection refused" } : { status: 0, stdout: "ready", stderr: "" });
         const { pending } = await f.begin({ waitForBoot: false });
         if (fails) expect(failurePayload(await pending)).toMatchObject({ error: "macos-helper-scp-failed" });
         else expect(payload(await pending).device).toMatchObject({ status: "running", bootReady: false });
-        expect(commands.timed.mock.calls.map(([command, , timeout]) => [command, timeout])).toEqual(fails ? [["/fixture/scp", 800]] : [["/fixture/scp", 800], ["/fixture/ssh", 800]]);
+        expect(commands.timed.mock.calls.map(([command, , timeout]) => [command, timeout])).toEqual([["/fixture/tart", 800], ["/fixture/scp", 800], ...fails ? [] : [["/fixture/ssh", 800]]]);
         expect(vi.getTimerCount()).toBe(0);
     });
 });

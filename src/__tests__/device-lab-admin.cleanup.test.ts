@@ -394,7 +394,7 @@ describe("device-admin cleanup current policy traces", () => {
             backends: [{ stateKey, name: stateKey }], ...(stateKey === "android-device" ? { hardwareId: "physical" } : {}),
         });
         expect(f.policy.owner("/chosen", 37).results[0].status).toBe("stopped");
-        expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind, ...(stateKey === "windows" ? { ownerId: "owner" } : stateKey.startsWith("android") ? stateKey === "android" ? { emulator: true } : { emulator: false, ownerId: "owner" } : {}), device: record }], 37]]);
+        expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind, ...(["windows", "ios", "macos"].includes(stateKey) ? { ownerId: "owner" } : stateKey.startsWith("android") ? stateKey === "android" ? { emulator: true } : { emulator: false, ownerId: "owner" } : {}), device: record }], 37]]);
         expect(f.rows[`owner/${stateKey}`][0].status).toBe(stateKey === "android-device" ? "detached" : "stopped");
     });
 
@@ -964,15 +964,16 @@ describe("device-lab admin cleanup and stop commands", () => {
 
     it.each([
         ["androidFile", { id: "unit", status: "running", port: 5554, avdName: "avd-emulator-5554" }, "adb", ["-s", "emulator-5554", "emu", "kill"]],
-        ["iosFile", { id: "unit", status: "booted", simulatorName: "fallback simulator" }, "xcrun", ["simctl", "shutdown", "fallback simulator"]],
-        ["iosFile", { id: "unit", status: "booted" }, "xcrun", ["simctl", "shutdown", "unit"]],
-        ["macosFile", { id: "unit", status: "running", provider: "tart", providerInstance: "owned instance" }, "tart", ["stop", "owned instance"]],
-        ["macosFile", { id: "unit", status: "running", provider: "vz", providerInstance: "owned instance" }, "vz", ["stop", "owned instance"]],
-        ["macosFile", { id: "unit", status: "running", provider: "utmctl", providerInstance: "owned instance" }, "utmctl", ["stop", "owned instance"]],
+        ["iosFile", { id: "unit", status: "booted", simulatorName: "ccc-OWNER-fallback simulator" }, "xcrun", ["simctl", "shutdown", "LISTED-1"]],
+        ["iosFile", { id: "unit", status: "booted", udid: "LISTED-1", simulatorName: "ccc-OWNER-fallback simulator" }, "xcrun", ["simctl", "shutdown", "LISTED-1"]],
+        ["macosFile", { id: "unit", status: "running", provider: "tart", providerInstance: "ccc-OWNER-owned instance" }, "tart", ["stop", "ccc-OWNER-owned instance"]],
+        ["macosFile", { id: "unit", status: "running", provider: "vz", providerInstance: "ccc-OWNER-owned instance" }, "vz", ["stop", "ccc-OWNER-owned instance"]],
+        ["macosFile", { id: "unit", status: "running", provider: "utmctl", providerInstance: "ccc-OWNER-owned instance" }, "utmctl", ["stop", "ccc-OWNER-owned instance"]],
     ] as const)("actual cleanup frames %s stops with intact argv", (fileKey, record, tool, args) => {
         const cwd = "/project/admin-cleanup-native-argv";
         const files = cleanupOnly(cwd);
-        writeFileSync(files[fileKey], JSON.stringify({ devices: [record] }));
+        writeFileSync(files[fileKey], JSON.stringify({ devices: [record] }).replace("OWNER", files.owner));
+        fixture.listSimulators([{ udid: "LISTED-1", name: `ccc-${files.owner}-fallback simulator`, state: "Booted" }]);
         const binDir = join(fixture.homeDir, "bin"), logPath = join(fixture.homeDir, "argv.json");
         mkdirSync(binDir, { recursive: true });
         process.env.PATH = binDir;
@@ -981,7 +982,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         const result = cleanupOwnerDevices(cwd, 5_000);
 
         expect(result.results[0].status).toBe("stopped");
-        expect(JSON.parse(readFileSync(logPath, "utf8"))).toEqual(args);
+        expect(JSON.parse(readFileSync(logPath, "utf8"))).toEqual(args.map(value => value.replace("OWNER", files.owner)));
         expect(result.results[0].commands).toEqual([expect.objectContaining({ status: 0 })]);
         expect(fixture.readDevices(files[fileKey])[0].status).toBe("stopped");
     });
@@ -1218,19 +1219,42 @@ describe("device-lab admin cleanup and stop commands", () => {
 
     it.each([
         { name: "another emulator at the port of a closed one", tool: "adb", file: "androidFile", record: { status: "running", serial: "emulator-5554", avdName: "ccc-owned" }, body: "process.exit(9)", stops: [] },
-        { name: "a simulator that is off already", tool: "xcrun", file: "iosFile", record: { status: "booted", udid: "UDID-1" },
-            body: `if (args[1] === "shutdown") process.exit(149); process.stdout.write(JSON.stringify({ devices: { runtime: [{ udid: "UDID-1", state: "Shutdown" }] } }));`, stops: ["simctl shutdown UDID-1"] },
-        { name: "a machine that is off already", tool: "tart", file: "macosFile", record: { status: "running", provider: "tart", providerInstance: "ccc-mac" },
-            body: `if (args[0] === "stop") process.exit(2); process.stdout.write(JSON.stringify([{ Name: "ccc-mac", State: "stopped" }]));`, stops: ["stop ccc-mac"] },
+        { name: "a simulator that is off already", tool: "xcrun", file: "iosFile", record: { status: "booted", udid: "UDID-1", simulatorName: "ccc-OWNER-phone" },
+            body: `if (args[1] === "shutdown") process.exit(149); process.stdout.write(JSON.stringify({ devices: { runtime: [{ udid: "UDID-1", name: "ccc-OWNER-phone", state: "Shutdown" }] } }));`, stops: [] },
+        { name: "a machine that is off already", tool: "tart", file: "macosFile", record: { status: "running", provider: "tart", providerInstance: "ccc-OWNER-mac" },
+            body: `if (args[0] === "stop") process.exit(2); process.stdout.write(JSON.stringify([{ Name: "ccc-OWNER-mac", State: "stopped" }]));`, stops: ["stop ccc-OWNER-mac"] },
     ] as const)("counts $name as stopped", ({ tool, file, record, body, stops }) => {
         const cwd = "/project/admin-cleanup-already-off", files = cleanupOnly(cwd);
-        writeFileSync(files[file], JSON.stringify({ devices: [{ id: "unit", ...record }] }));
+        writeFileSync(files[file], JSON.stringify({ devices: [{ id: "unit", ...record }] }).replace("OWNER", files.owner));
+        fixture.listSimulators(null);
         const binDir = join(fixture.homeDir, "bin");
         mkdirSync(binDir, { recursive: true });
-        fixture.writeNodeTool(binDir, tool, body);
+        fixture.writeNodeTool(binDir, tool, body.replaceAll("OWNER", files.owner));
         const [result] = cleanupOwnerDevices(cwd).results;
         expect(result.status, result.reason).toBe("stopped");
-        expect(result.commands.map(({ command }) => command.split(/ (?=simctl|stop)/).slice(1).join(" "))).toEqual(stops);
+        expect(result.commands.map(({ command }) => command.split(/ (?=simctl|stop)/).slice(1).join(" "))).toEqual(stops.map(value => value.replace("OWNER", files.owner)));
+    });
+
+    it.each([
+        { name: "every simulator of the computer", tool: "xcrun", file: "iosFile", record: { status: "booted", udid: "all", simulatorName: "ccc-OWNER-phone" }, reason: undefined },
+        { name: "a simulator without a name of this project", tool: "xcrun", file: "iosFile", record: { status: "booted", udid: "FOREIGN", simulatorName: "My iPhone" }, reason: "ios-simulator-not-owner-scoped" },
+        { name: "a simulator that has another name than the record says", tool: "xcrun", file: "iosFile", record: { status: "booted", udid: "FOREIGN", simulatorName: "ccc-OWNER-phone" }, reason: "ios-simulator-owner-identity-mismatch" },
+        { name: "a VM of the person", tool: "tart", file: "macosFile", record: { status: "running", provider: "tart", providerInstance: "my-own-mac" }, reason: "macos-vm-not-owner-scoped" },
+        { name: "a VM of another project", tool: "tart", file: "macosFile", record: { status: "running", provider: "tart", providerInstance: "ccc-fedcba9876543210-mac" }, reason: "macos-vm-not-owner-scoped" },
+    ] as const)("never stops $name", ({ tool, file, record, reason }) => {
+        const cwd = "/project/admin-cleanup-not-ours", files = cleanupOnly(cwd);
+        writeFileSync(files[file], JSON.stringify({ devices: [{ id: "unit", ...record }] }).replace("OWNER", files.owner));
+        const before = readFileSync(files[file], "utf8");
+        fixture.listSimulators([{ udid: "FOREIGN", name: "My iPhone", state: "Booted" }]);
+        const binDir = join(fixture.homeDir, "bin"), logPath = join(fixture.homeDir, "not-ours.log");
+        mkdirSync(binDir, { recursive: true });
+        fixture.writeNodeTool(binDir, tool, `appendFileSync(${JSON.stringify(logPath)}, args.join(" ") + "\\n");`);
+        const [result] = cleanupOwnerDevices(cwd).results;
+        expect(existsSync(logPath) ? readFileSync(logPath, "utf8") : "").not.toMatch(/shutdown|stop/);
+        // No simulator has the id "all", so the one of the record is gone.
+        if (!reason) return expect(result).toMatchObject({ status: "stopped", commands: [] });
+        expect(result).toMatchObject({ status: "failed", reason });
+        expect(readFileSync(files[file], "utf8")).toBe(before);
     });
 
     it("does not record an emulator as stopped while it still answers", () => {
@@ -1554,9 +1578,9 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(log).not.toContain("adb -s R5CREAL123 emu kill");
         expect(log).not.toContain("adb -s R5CREAL456 emu kill");
         expect(log).toContain("wsb stop --id 12345678-1234-4234-9234-1234567890ab");
-        expect(log).toContain("tart stop ccc-mac");
+        expect(log).toMatch(/^tart stop ccc-[0-9a-f]+-mac$/m);
         expect(log).not.toContain("IOS-STOPPED");
-        expect(log).not.toContain("ccc-mac-stopped");
+        expect(log).not.toContain("-mac-stopped");
         expect(() => readFileSync(fixture.physicalLeaseLockPath("android-device", "R5CREAL123"), "utf-8")).toThrow();
         expect(() => readFileSync(fixture.physicalLeaseLockPath("android-device", "R5CREAL456"), "utf-8")).toThrow();
         expect(() => readFileSync(fixture.physicalLeaseLockPath("ios-device", "REAL-IOS-UDID"), "utf-8")).toThrow();
@@ -1919,7 +1943,7 @@ describe("device-lab admin cleanup and stop commands", () => {
 
     it("cleans stale process metadata without signaling unverified legacy pids", () => {
         const cwd = "/project/admin-cleanup-stale-metadata-test";
-        const { androidFile, iosFile, windowsFile, macosFile, otherOwnerFile } = fixture.setupFixture(cwd);
+        const { owner, androidFile, iosFile, windowsFile, macosFile, otherOwnerFile } = fixture.setupFixture(cwd);
         const android = fixture.readDevices(androidFile);
         android.push({
             id: "android-stale-recording",
@@ -1959,7 +1983,7 @@ describe("device-lab admin cleanup and stop commands", () => {
             status: "stopped",
             platform: "macos",
             provider: "tart",
-            providerInstance: "ccc-mac-stale",
+            providerInstance: `ccc-${owner}-mac-stale`,
             pid: 70707,
         });
         writeFileSync(macosFile, JSON.stringify({ devices: macos }));
@@ -2013,7 +2037,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(log).toContain("adb -s emulator-5590 shell pkill -2 screenrecord");
         expect(log).not.toContain("adb -s emulator-5590 emu kill");
         expect(log).not.toContain("xcrun simctl shutdown IOS-STALE");
-        expect(log).not.toContain("tart stop ccc-mac-stale");
+        expect(log).not.toMatch(/tart stop .*-mac-stale/);
     });
 
     it("clears volatile metadata without signaling invalid or identity-free pids", () => {
@@ -2155,7 +2179,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(log).not.toContain("adb -s FOREIGN-REAL emu kill");
         expect(log).toContain("xcrun simctl shutdown IOS-UDID");
         expect(log).toContain("wsb stop --id 12345678-1234-4234-9234-1234567890ab");
-        expect(log).toContain("tart stop ccc-mac");
+        expect(log).toMatch(/^tart stop ccc-[0-9a-f]+-mac$/m);
         expect(() => readFileSync(fixture.physicalLeaseLockPath("android-device", "R5CREAL123"), "utf-8")).toThrow();
         expect(() => readFileSync(fixture.physicalLeaseLockPath("android-device", "R5CREAL456"), "utf-8")).toThrow();
         expect(() => readFileSync(fixture.physicalLeaseLockPath("ios-device", "REAL-IOS-UDID"), "utf-8")).toThrow();

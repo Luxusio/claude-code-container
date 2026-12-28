@@ -21,6 +21,8 @@ import { assertOwnerDeviceStateWritable, readOwnerDeviceStateFile } from "@ccc/d
 import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePhysicalLease } from "@ccc/device-lab/device-lab-ownership-state.js";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { reached, sandboxMachineState, simulatorMachineState, tartListArguments, tartMachineState, type MachineState } from "@ccc/device-lab/providers/domain/lifecycle/machine-state.mjs";
+import { instanceOwned } from "@ccc/device-lab/providers/domain/owned-instance.mjs";
+import { resolveOwnedIosSimulator } from "@ccc/device-lab/device-lab/domain/ios-simulator-target.js";
 import { windowsSandboxStopGuidValid } from "@ccc/device-lab/providers/domain/lifecycle/windows-sandbox-stop.mjs";
 import { readAndroidAvdIdentity } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
 import { readDeviceLabStateFile } from "@ccc/device-lab/device-lab-state-file.js";
@@ -229,14 +231,6 @@ function serialForAndroid(device: DeviceRecord): string | null {
     return null;
 }
 
-function simctlTarget(device: DeviceRecord): string | null {
-    for (const key of ["udid", "simulatorName", "name", "id"]) {
-        const value = device[key];
-        if (typeof value === "string" && value) return value;
-    }
-    return null;
-}
-
 function answer(result: CommandResult | null): string | null {
     return result?.status === 0 ? result.stdout ?? "" : null;
 }
@@ -252,14 +246,14 @@ function emulatorAtSerial(adb: string, serial: string, avdName: unknown, timeout
         ? "unknown" : "absent";
 }
 
-function simulatorState(xcrun: string, target: string, timeoutMs: number): MachineState {
+/** The simulator of this computer that a record stands for. simctl also takes words such as "all", so only an id it listed is used. */
+function ownedSimulator(xcrun: string, ownerId: string, device: DeviceRecord, timeoutMs: number) {
     const listed = answer(runCommand(xcrun, ["simctl", "list", "devices", "-j"], timeoutMs));
-    if (listed === null) return "unknown";
-    try {
-        const devices = Object.values((JSON.parse(listed) as { devices: Record<string, { udid?: string; name?: string; state?: string }[]> }).devices).flat();
-        const found = devices.filter(device => device.udid === target || device.name === target);
-        return found.length === 0 ? "absent" : found.length === 1 ? simulatorMachineState(found[0].state) : "unknown";
-    } catch { return "unknown"; }
+    return resolveOwnedIosSimulator(ownerId, device, { stdout: listed ?? "" }, listed !== null);
+}
+
+function simulatorState(simulator: ReturnType<typeof ownedSimulator>): MachineState {
+    return simulator.ok ? simulatorMachineState(simulator.state) : "absent" in simulator && simulator.absent ? "absent" : "unknown";
 }
 
 function sandboxState(wsb: string, sandboxId: string, timeoutMs: number): MachineState {
@@ -321,9 +315,12 @@ function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: nu
             break;
         }
         case "ios-simulator-stop": {
-            const target = simctlTarget(device);
-            if (!target) { failed("device-target-missing"); break; }
-            stop(commandPath("xcrun"), ["simctl", "shutdown", target], tool => simulatorState(tool, target, timeoutMs), machineStopLimit);
+            const xcrun = commandPath("xcrun");
+            if (!xcrun) { failed("provider-tool-missing"); break; }
+            const simulator = ownedSimulator(xcrun, effect.ownerId, device, timeoutMs);
+            if (reached("stop", false, () => simulatorState(simulator))) break;
+            if (!simulator.ok) { failed(simulator.error); break; }
+            stop(xcrun, ["simctl", "shutdown", simulator.target], tool => simulatorState(ownedSimulator(tool, effect.ownerId, device, timeoutMs)), machineStopLimit);
             break;
         }
         case "windows-sandbox-stop": {
@@ -340,6 +337,7 @@ function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: nu
             const provider = typeof device.provider === "string" ? device.provider : null;
             const instance = typeof device.providerInstance === "string" ? device.providerInstance : null;
             if (!provider || !instance || !["tart", "vz", "utmctl"].includes(provider)) { failed("device-target-missing"); break; }
+            if (!instanceOwned(effect.ownerId, instance)) { failed("macos-vm-not-owner-scoped"); break; }
             stop(commandPath(provider), ["stop", instance],
                 tool => provider === "tart" ? tartMachineState(answer(runCommand(tool, tartListArguments(), timeoutMs)), instance) : "unknown", machineStopLimit);
             break;
@@ -470,7 +468,8 @@ function cleanupNotice(result: CleanupDeviceResult): string | null {
     return result.status === "failed" ? `[ccc] ${device} could not be stopped: ${result.reason ?? "device-stop-failed"}. ${stop}` : null;
 }
 export function cleanupOwnerDevices(cwd = process.cwd(), timeoutMs = 5000, profile?: string): { ownerId: string; results: CleanupDeviceResult[] } {
- releaseLocksOfEndedContainers(join(homedir(), ".ccc/devices/owners", deviceLabOwnerId(cwd, profile)));
+ // A container that was made before it had a folder of its own left its locks in the first one.
+ for (const folder of ["devices/owners", "container-devices"]) releaseLocksOfEndedContainers(join(homedir(), ".ccc", folder, deviceLabOwnerId(cwd, profile)));
  const report = createDeviceAdminCleanup(deviceAdminCleanupNativePorts()).owner(cwd, timeoutMs, profile);
  for (const result of report.results) { const notice = cleanupNotice(result); if (notice) console.error(notice); }
  return report;

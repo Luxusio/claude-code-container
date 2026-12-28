@@ -17,7 +17,6 @@ import { androidHostDevices } from "../adapters/mobile-inventory.mjs";
 import { createAndroidDeviceAccess } from "../application/android-device-access.mjs";
 import { createWaitBudget } from "../wait-budget.mjs";
 import { createHash, randomUUID } from "crypto";
-import { homedir } from "os";
 import { join } from "path";
 import { androidDiscovery, appiumDiscovery, performAndroidAppEffect, presentAndroidAppOutcome, androidEnvironmentObservation, presentAndroidEnvironmentOutcome, observeAndroidScreenshot } from "./android.mjs";
 import { deviceShell, run, runBuffer, runWithTimeout } from "../commands.mjs";
@@ -25,7 +24,7 @@ import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult } from "../responses.mjs";
 import { claimAndroidRealDevice, findAndroidRealDevice, readAndroidRealDevices, transitionAndroidRealDevice, updateAndroidRealDevice } from "../state/android-device-state.mjs";
-import { withOwnerDeviceOperation } from "../state/device-store.mjs";
+import { ownerStateDir, withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
 import { waitForProcessExit } from "../adapters/recorded-runtime.mjs";
@@ -238,7 +237,7 @@ function appiumPortForDevice(id) {
 }
 
 function androidRealRecordingDir(device) {
-    return join(homedir(), ".ccc/devices/owners", ownerId(), "android-device", device.id, "recordings");
+    return join(ownerStateDir("android-device"), device.id, "recordings");
 }
 
 function androidRealRecordingLocalPath(device) {

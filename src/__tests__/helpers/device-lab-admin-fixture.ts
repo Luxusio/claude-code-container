@@ -6,11 +6,14 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { deviceLabOwnerId } from "../../device-lab-admin.js";
 
+type Simulator = { udid: string; name: string; state: string };
+
 export function createDeviceLabAdminTestFixture() {
     let restoreEnvironment: (() => void) | undefined;
     let restoreToolRouting: (() => void) | undefined;
     const nodeTools = new Map<string, string>();
     const endedEmulators = new Set<string>();
+    let simulators: Simulator[] | null = null;
     let stubbornEmulators = false;
     const originalPath = process.env.PATH;
     let homeDir: string | null = null;
@@ -24,6 +27,7 @@ export function createDeviceLabAdminTestFixture() {
         restoreEnvironment = isolateDeviceLabTestEnvironment(homeDir);
         process.env.PATH = "/tmp/ccc-device-admin-empty-path";
         const owner = deviceLabOwnerId(cwd, profile);
+        simulators = ["owned", "stopped"].map(name => ({ udid: name === "owned" ? "IOS-UDID" : "IOS-STOPPED", name: `ccc-${owner}-ios-${name}`, state: name === "owned" ? "Booted" : "Shutdown" }));
         const androidDir = join(homeDir, ".ccc/devices/owners", owner, "android");
         const androidDeviceDir = join(homeDir, ".ccc/devices/owners", owner, "android-device");
         const iosDir = join(homeDir, ".ccc/devices/owners", owner, "ios");
@@ -59,8 +63,8 @@ export function createDeviceLabAdminTestFixture() {
         }));
         writeFileSync(iosFile, JSON.stringify({
             devices: [
-                { id: "ios-owned", name: "iPhone", status: "booted", platform: "ios", udid: "IOS-UDID" },
-                { id: "ios-stopped", name: "iPhone Stopped", status: "stopped", platform: "ios", udid: "IOS-STOPPED" },
+                { id: "ios-owned", name: "iPhone", status: "booted", platform: "ios", udid: "IOS-UDID", simulatorName: `ccc-${owner}-ios-owned` },
+                { id: "ios-stopped", name: "iPhone Stopped", status: "stopped", platform: "ios", udid: "IOS-STOPPED", simulatorName: `ccc-${owner}-ios-stopped` },
             ],
         }));
         writeFileSync(iosDeviceFile, JSON.stringify({
@@ -73,8 +77,8 @@ export function createDeviceLabAdminTestFixture() {
         }));
         writeFileSync(macosFile, JSON.stringify({
             devices: [
-                { id: "macos-owned", name: "Mac", status: "running", platform: "macos", provider: "tart", providerInstance: "ccc-mac" },
-                { id: "macos-stopped", name: "Mac Stopped", status: "stopped", platform: "macos", provider: "tart", providerInstance: "ccc-mac-stopped" },
+                { id: "macos-owned", name: "Mac", status: "running", platform: "macos", provider: "tart", providerInstance: `ccc-${owner}-mac` },
+                { id: "macos-stopped", name: "Mac Stopped", status: "stopped", platform: "macos", provider: "tart", providerInstance: `ccc-${owner}-mac-stopped` },
             ],
         }));
         writeFileSync(otherOwnerFile, JSON.stringify({
@@ -132,6 +136,10 @@ export function createDeviceLabAdminTestFixture() {
                     if (endedEmulators.has(args[1])) return { status: 1, signal: null, pid: 0, stdout: "", stderr: "device not found", output: [null, "", ""] };
                     return { status: 0, signal: null, pid: 0, stdout: `avd-${args[1]}\r\nOK\r\n`, stderr: "", output: [null, "", ""] };
                 }
+                if (simulators && command === nodeTools.get("xcrun") && args.join(" ") === "simctl list devices -j") {
+                    const stdout = JSON.stringify({ devices: { runtime: simulators } });
+                    return { status: 0, signal: null, pid: 0, stdout, stderr: "", output: [null, stdout, ""] };
+                }
                 if ([...nodeTools.values()].includes(command)) {
                     const answer = originalSpawn(process.execPath, [command, ...args], options);
                     if (adb && args[2] === "emu" && args[3] === "kill" && answer.status === 0 && !stubbornEmulators) endedEmulators.add(args[1]);
@@ -153,6 +161,7 @@ export function createDeviceLabAdminTestFixture() {
         nodeTools.clear();
         endedEmulators.clear();
         stubbornEmulators = false;
+        simulators = null;
         if (homeDir) rmSync(homeDir, { recursive: true, force: true });
         homeDir = null;
         restoreEnvironment?.();
@@ -173,6 +182,8 @@ export function createDeviceLabAdminTestFixture() {
         setupFixture,
         writeTool,
         writeNodeTool,
+        /** What simctl says about this computer. Without a list the fake tool answers itself. */
+        listSimulators: (listed: Simulator[] | null) => { simulators = listed; },
         /** They take "emu kill" and go on running. */
         keepEmulatorsRunning: () => { stubbornEmulators = true; },
     };

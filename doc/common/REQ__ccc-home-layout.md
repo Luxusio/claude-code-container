@@ -31,7 +31,9 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 ├── repositories/          # repositories that CCC Web cloned
 ├── projects/              # folders of projects that began empty in CCC Web
 ├── sessions/              # folders of sessions without a project, by day
-├── devices/               # device lab state (unchanged)
+├── devices/               # device lab state of the host; a container only reads its project's part
+├── container-devices/     # by owner id: what the container of a project writes about devices itself
+│                          # (mounted at /home/ccc/.ccc/own-devices); nothing on the host acts on it
 └── device-broker-private/ # host-only broker state (unchanged)
 ```
 

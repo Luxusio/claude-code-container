@@ -1,6 +1,7 @@
 import { macosTartSizeArguments } from "../domain/macos-vm-size.mjs";
 import { BOOT_MAXIMUM_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
+import { usableVmKey } from "../adapters/vm-key.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { macosImageProviderRefusal } from "../domain/macos-image-snapshots.mjs";
 import { createMacosImageSnapshots } from "../application/macos-image-snapshots.mjs";
@@ -11,6 +12,7 @@ import { materializeMacosObservationPlan, observationMacosStartArgs } from "../a
 import { createMacosVmLifecycleApplication, waitForMacosGuestHelperReadiness } from "../application/lifecycle/macos-vm-lifecycle.mjs";
 import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshTargetRefusal } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
 import { reached, tartListArguments, tartMachineState } from "../domain/lifecycle/machine-state.mjs";
+import { instanceOfAnotherProject, macosRecordOwned } from "../domain/owned-instance.mjs";
 import { MACOS_WINDOW_JXA } from "./macos-window-focus.mjs";
 import { createDesktopControlTransfer } from "../application/desktop-control-transfer.mjs";
 import { renderDesktopTransferCleanup } from "../adapters/desktop-transfer-result.mjs";
@@ -22,7 +24,7 @@ import { validateGuestPath, validateLocalOutputPath, validateLocalReferencePath 
 import { fail, jsonResult, textResult } from "../responses.mjs";
 import { readScreenshotFile } from "../screenshot-file.mjs";
 import { claimMacosDevice, findMacosDevice, readMacosDevices, transitionMacosDevice, updateMacosDevice } from "../state/macos-state.mjs";
-import { withOwnerDeviceOperation, withOwnerDeviceOperations } from "../state/device-store.mjs";
+import { ownerStateDir, withOwnerDeviceOperation, withOwnerDeviceOperations } from "../state/device-store.mjs";
 import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
@@ -287,7 +289,7 @@ function macosWorkspaceDir(device) {
     if (typeof owner !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(owner)) {
         throw new Error("macos-workspace-owner-id-invalid");
     }
-    return join(homedir(), ".ccc/devices/owners", owner, "macos", device.id);
+    return join(ownerStateDir("macos"), device.id);
 }
 
 function macosToolsDir(device) {
@@ -485,18 +487,39 @@ function macosHostKeyArgs(device) {
     return ["-o", `UserKnownHostsFile=${/\s/.test(file) ? `"${file}"` : file}`, "-o", `HostKeyAlias=${device.id}`];
 }
 
-function sshBaseArgs(device) {
-    const args = [];
-    if (device.ssh?.keyPath) args.push("-i", device.ssh.keyPath);
-    if (device.ssh?.port) args.push("-p", String(device.ssh.port));
+/** The key file for this VM that ssh is given, or no path when ssh may not have the one its record names. */
+function macosKey(device) {
+    return usableVmKey(device.ssh.keyPath, { readable: join(homedir(), ".ssh"), project: process.cwd(),
+        copy: join(homedir(), ".ccc/device-broker-private/vm-keys", `${ownerId()}-${device.id}`) });
+}
+
+function macosKeyRefusal(device) {
+    return !device.ssh?.keyPath || macosKey(device).ok ? null
+        : `ssh cannot use the key file ${device.ssh.keyPath}. It must be a file in the project folder or in ~/.ssh. Clone the VM with another ssh.keyPath, or with ssh.password.`;
+}
+
+/** Neither the configuration nor the agent of the person is used: both reach further than this VM. */
+function macosSshIdentityArgs(device) {
+    const args = ["-F", "none", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes"];
+    if (!device.ssh?.keyPath) return args;
+    const key = macosKey(device);
+    if (!key.ok) throw new Error("macos-vm-key-unusable");
+    return [...args, "-i", key.path];
+}
+
+/** What ssh and scp are given for a VM. They differ only in how they take a port. */
+function sshBaseArgs(device, portFlag = "-p") {
+    const args = macosSshIdentityArgs(device);
+    if (device.ssh?.port) args.push(portFlag, String(device.ssh.port));
     if (device.ssh?.password) args.push("-o", "BatchMode=no", "-o", "PubkeyAuthentication=no");
     else args.push("-o", "BatchMode=yes");
     args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device), "--");
     return args;
 }
 
-export function materializeMacosSshAskpass(device, options = {}) {
-    const askpassPath = join(macosWorkspaceDir(device), "ssh-askpass.sh");
+/** ssh runs this program on the computer, so it is kept where no container looks in. */
+export function materializeMacosSshAskpass(options = {}) {
+    const askpassPath = join(homedir(), ".ccc/device-broker-private", "ssh-askpass.sh");
     return writeMacosExecutableArtifact(
         askpassPath,
         "#!/bin/sh\nprintf '%s\\n' \"$CCC_MACOS_SSH_PASSWORD\"\n",
@@ -507,7 +530,7 @@ export function materializeMacosSshAskpass(device, options = {}) {
 function sshCommandOptions(device) {
     const password = device.ssh?.password;
     if (!password) return {};
-    const askpassPath = materializeMacosSshAskpass(device);
+    const askpassPath = materializeMacosSshAskpass();
     return {
         env: {
             SSH_ASKPASS_REQUIRE: "force",
@@ -647,15 +670,7 @@ async function waitForOwnedRecordingExit(recording, timeoutMs) {
     return false;
 }
 
-function scpBaseArgs(device) {
-    const args = [];
-    if (device.ssh?.keyPath) args.push("-i", device.ssh.keyPath);
-    if (device.ssh?.port) args.push("-P", String(device.ssh.port));
-    if (device.ssh?.password) args.push("-o", "BatchMode=no", "-o", "PubkeyAuthentication=no");
-    else args.push("-o", "BatchMode=yes");
-    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device), "--");
-    return args;
-}
+const scpBaseArgs = device => sshBaseArgs(device, "-P");
 
 // Normalize captures to the same main-display coordinate space used by CGEvent.
 export function macosScreenshotCommand(remotePath) {
@@ -855,17 +870,8 @@ function provisionMacosGuestHelper(device, { deadlineAt, startBudget } = {}) {
     const commandTimeout = () => Math.floor(Math.min(startBudget ? MACOS_HELPER_TIMEOUT_MS : Infinity, macosHelperTimeoutMs(), remainingMs()));
     const timeout = () => ({ ok: false, error: "macos-helper-readiness-timeout", provisioning: { status: "failed", provider: "ssh", updatedAt: new Date().toISOString() } });
     if (exhausted()) return timeout();
-    const target = sshTarget(device);
-    if (!target) {
-        return {
-            ok: true,
-            skipped: true,
-            provisioning: {
-                status: "skipped-missing-ssh",
-                updatedAt: new Date().toISOString(),
-            },
-        };
-    }
+    const skipped = () => ({ ok: true, skipped: true, provisioning: { status: "skipped-missing-ssh", updatedAt: new Date().toISOString() } });
+    if (!sshTarget(device)) return skipped();
     const targetRefusal = macosSshTargetRefusal(device.ssh);
     if (targetRefusal) {
         return {
@@ -877,6 +883,13 @@ function provisionMacosGuestHelper(device, { deadlineAt, startBudget } = {}) {
                 updatedAt: new Date().toISOString(),
             },
         };
+    }
+    // The start that leads here may have just found it.
+    if (device.ssh.hostFound !== true) useMacosAddress(device, commandTimeout());
+    if (exhausted()) return timeout();
+    const target = sshTarget(device);
+    if (!target) {
+        return { ok: false, error: "macos-vm-address-unavailable", provisioning: { status: "failed", provider: "ssh", updatedAt: new Date().toISOString() } };
     }
     const keyPolicy = validateMacosSshKeyPath(device.ssh?.keyPath);
     if (!keyPolicy.ok) {
@@ -894,6 +907,8 @@ function provisionMacosGuestHelper(device, { deadlineAt, startBudget } = {}) {
     if (device.ssh?.keyPath && keyPolicy.path !== device.ssh.keyPath) {
         device.ssh = { ...device.ssh, keyPath: keyPolicy.path };
     }
+    // The VM starts all the same. What needs ssh says why it cannot be done.
+    if (macosKeyRefusal(device)) return skipped();
     const discovery = sshDiscovery();
     if (!discovery.available) {
         return {
@@ -1082,34 +1097,42 @@ async function waitForMacosGuestHelperWithinBudget(budget, provision, delay = sl
     return { ok: false, error: "macos-helper-readiness-timeout", ...(command ? { command } : {}), provisioning: { ...outcome.last?.provisioning, status: "failed", updatedAt: new Date().toISOString() } };
 }
 
-/** A start that did not wait for the boot leaves the address open. */
-function findMacosAddress(device) {
+/** A VM that Tart runs is reached where Tart says it is, whatever address its record names. */
+function useMacosAddress(device, limitMs = Infinity) {
     const { selectedProvider, evidence, providerInstance } = macosNativePlan(macosProviderPlan(device));
-    if (selectedProvider !== "tart" || !evidence.providerCommand || !providerInstance) return;
-    for (const args of [["ip", providerInstance], ["ip", "--resolver=arp", providerInstance]]) {
-        const found = runWithTimeout(evidence.providerCommand, args, Math.min(MACOS_PROVIDER_TIMEOUTS.ip, macosProviderTimeoutMs("ip")));
-        const address = String(found.stdout || "").trim();
-        if (found.status === 0 && address) { device.ssh = { ...device.ssh, host: address, hostFound: true }; return; }
+    // The other two do not say where a VM is.
+    if (selectedProvider === "vz" || selectedProvider === "utmctl") return;
+    let address = null;
+    for (const args of selectedProvider && evidence.providerCommand && providerInstance ? [["ip", providerInstance], ["ip", "--resolver=arp", providerInstance]] : []) {
+        const found = runWithTimeout(evidence.providerCommand, args, Math.min(MACOS_PROVIDER_TIMEOUTS.ip, macosProviderTimeoutMs("ip"), limitMs));
+        address = found.status === 0 && String(found.stdout || "").trim() || null;
+        if (address) break;
     }
+    device.ssh = { ...device.ssh, host: address, hostFound: true };
 }
 
 /** @returns {{target:string, discovery:ReturnType<typeof sshDiscovery>, error?:undefined}|{error:ReturnType<typeof textResult>, target?:undefined, discovery?:undefined}} */
 function sshBridge(device, toolName) {
-    if (device.ssh?.user && !device.ssh.host && device.status === "running") findMacosAddress(device);
-    const target = sshTarget(device);
-    if (!target) return { error: helperRequiredResult(device, toolName) };
+    if (!device.ssh?.user) return { error: helperRequiredResult(device, toolName) };
     const targetRefusal = macosSshTargetRefusal(device.ssh);
     if (targetRefusal) return { error: textResult(false, targetRefusal) };
-    const keyPolicy = validateMacosSshKeyPath(device.ssh?.keyPath);
+    const keyPolicy = validateMacosSshKeyPath(device.ssh.keyPath);
     if (!keyPolicy.ok) return { error: textResult(false, keyPolicy.message) };
-    if (device.ssh?.keyPath && keyPolicy.path !== device.ssh.keyPath) {
+    if (device.ssh.keyPath && keyPolicy.path !== device.ssh.keyPath) {
         device.ssh = { ...device.ssh, keyPath: keyPolicy.path };
     }
+    const keyRefusal = macosKeyRefusal(device);
+    if (keyRefusal) return { error: textResult(false, keyRefusal) };
     const discovery = sshDiscovery();
     if (!discovery.available) {
         return { error: textResult(false, `macOS VM SSH bridge missing prerequisites: ${discovery.missing.join(", ")}`) };
     }
-    return { target, discovery };
+    useMacosAddress(device);
+    const target = sshTarget(device);
+    if (target) return { target, discovery };
+    return { error: device.ssh.hostFound
+        ? textResult(false, `macOS VM ${toolName} found no address for ${device.id}. Tart names one only while the VM runs. Start it with device_start and waitForBoot, then try again.`)
+        : helperRequiredResult(device, toolName) };
 }
 
 /** @param {string|undefined} key */
@@ -1340,6 +1363,16 @@ function macosRecordingResult(outcome) {
     return jsonResult(outcome.value);
 }
 
+/** Asked before anything is done to a VM. */
+function macosOwnerRefusal(args) {
+    const owner = ownerId();
+    const foreign = [args?.deviceId, args?.sourceDeviceId]
+        .find(id => typeof id === "string" && !macosRecordOwned(owner, findMacosDevice(id)));
+    if (foreign) return textResult(false, `Refusing macOS VM operation: the record of ${foreign} names a VM that is not of this project`);
+    return [args?.sourceImage, args?.image].some(image => instanceOfAnotherProject(owner, image))
+        ? textResult(false, "Refusing macOS VM creation from a VM of another project") : null;
+}
+
 async function handleMacosToolUnlocked(name, args, admittedDeviceId) {
     if (admittedDeviceId) {
         const instance = `ccc-${ownerId()}-${admittedDeviceId}`;
@@ -1348,6 +1381,8 @@ async function handleMacosToolUnlocked(name, args, admittedDeviceId) {
             return textResult(false, `Device already exists for this owner: ${admittedDeviceId}`);
         }
     }
+    const refusal = macosOwnerRefusal(args);
+    if (refusal) return refusal;
     if (requiresOwnerDeviceOperation("macos", name)) {
         for (const candidate of [args?.deviceId, args?.sourceDeviceId]) {
             if (typeof candidate !== "string") continue;

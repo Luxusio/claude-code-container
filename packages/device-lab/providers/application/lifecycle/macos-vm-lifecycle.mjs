@@ -480,6 +480,9 @@ export function createMacosVmLifecycleApplication(ports) {
         startedDevice.lastBootCheck = boot;
         if (boot.ready && boot.ip && startedDevice.ssh?.user && addressWasFound(startedDevice)) {
             startedDevice.ssh = { ...startedDevice.ssh, host: boot.ip, hostFound: true };
+        } else if (startedDevice.ssh) {
+            // An address of an earlier start is asked again.
+            startedDevice.ssh = { ...startedDevice.ssh, hostFound: undefined };
         }
         let provision = budget.remainingMs() >= 1
             ? waitForBoot ? await (0, ports.waitGuestHelper)(startedDevice, budget) : (0, ports.provisionHelper)(startedDevice, budget)

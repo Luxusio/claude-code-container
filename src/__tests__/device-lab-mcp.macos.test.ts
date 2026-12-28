@@ -4,6 +4,7 @@ import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ownerId } from "@ccc/device-lab/providers/context.mjs";
 import { cleanupFakeMacosMcpContext, createFakeMacosMcpContext, type FakeMacosMcpContext } from "./helpers/fake-macos-mcp-fixture.js";
 import { handleMacosTool, listMacosDevices } from "@ccc/device-lab/providers/backends/macos-vm.mjs";
 import { withOwnerDeviceOperation } from "@ccc/device-lab/providers/state/device-store.mjs";
@@ -94,7 +95,7 @@ describe("macOS VM backend with fake Tart provider", () => {
             backend: "macos-vm", name: "Unsettled Snapshot Recorder", provider: "tart",
         }));
         const recording = { runtimeId: "unsettled-recorder", pid: 999999, active: true, remotePath: "/tmp/private-recorder.mov" };
-        const restoreRecovery = { candidateProviderInstance: "retained-restore-candidate", phase: "prepared" };
+        const restoreRecovery = { candidateProviderInstance: `ccc-${ownerId()}-retained-restore-candidate`, phase: "prepared" };
         updateMacosDevice(deviceId, device => ({ ...device, status: "running", runtime: { providerPid: 999998 },
             bootReady: true, recording, restoreRecovery }));
         const before = readFileSync(logPath, { encoding: "utf8", flag: "a+" });
@@ -982,8 +983,9 @@ describe("macOS VM backend with fake Tart provider", () => {
         });
         expect(passwordExec?.isError).not.toBe(true);
         const passwordLog = readFileSync(logPath, "utf-8");
-        expect(passwordLog).toContain("scp -P 2222 -o BatchMode=no -o PubkeyAuthentication=no -o StrictHostKeyChecking=no");
-        expect(passwordLog).toContain("ssh -p 2222 -o BatchMode=no -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -- admin@127.0.0.1 whoami");
+        expect(passwordLog).toContain("scp -F none -o IdentityAgent=none -o IdentitiesOnly=yes -P 2222 -o BatchMode=no -o PubkeyAuthentication=no -o StrictHostKeyChecking=no");
+        expect(passwordLog).toContain("ssh -F none -o IdentityAgent=none -o IdentitiesOnly=yes -p 2222 -o BatchMode=no -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o UserKnownHostsFile=");
+        expect(passwordLog).toContain(" -- admin@192.0.2.44 whoami\n");
 
         const imageCreate = await handleMacosTool("device_base_image_create", {
             backend: "macos-vm",
@@ -1529,8 +1531,8 @@ describe("macOS VM backend with fake Tart provider", () => {
         expect(log).toContain(`tart clone ${started.device.providerInstance}-restore-`);
         expect(log).toContain(`tart delete ${snapshotCreated.snapshot.providerInstance}`);
         expect(log).not.toContain("vz clone");
-        expect(log).toContain("scp -P 2222 -o BatchMode=yes -o StrictHostKeyChecking=no");
-        expect(log).toContain(`ccc-guest-helper.sh ccc@127.0.0.1:/tmp/ccc-${createDeviceId}-guest-helper.sh`);
+        expect(log).toContain("scp -F none -o IdentityAgent=none -o IdentitiesOnly=yes -P 2222 -o BatchMode=yes -o StrictHostKeyChecking=no");
+        expect(log).toContain(`ccc-guest-helper.sh ccc@192.0.2.44:/tmp/ccc-${createDeviceId}-guest-helper.sh`);
         expect(log).toContain(`chmod 700 '/tmp/ccc-${createDeviceId}-guest-helper.sh'`);
 
         const startCloneBeforeDelete = await handleMacosTool("device_start", { deviceId: imageCloneDeviceId });

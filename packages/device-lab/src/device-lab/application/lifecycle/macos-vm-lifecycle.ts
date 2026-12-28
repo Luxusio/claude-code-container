@@ -1,5 +1,6 @@
 import { bootLimitMs } from "../../../../providers/domain/operation-limits.mjs";
 import {addressWasFound, reachedAsync, type MachineState} from "../../../../providers/domain/lifecycle/machine-state.mjs";
+import {instanceOfAnotherProject, instanceOwned} from "../../../../providers/domain/owned-instance.mjs";
 import {sshTargetFault} from "../../../../providers/domain/ssh-target.mjs";
 import {brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosSize, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosLifecycleRequest, BrokerMacosLifecycleInput, BrokerMacosLifecycleResponse, BrokerMacosProviderResult, BrokerMacosIpObservation, BrokerMacosPlannedCommand, BrokerMacosRollback , BrokerMacosBoot, BrokerMacosPublication, BrokerMacosHelperPreparation} from "../../domain/lifecycle/macos-vm-lifecycle.js";
@@ -23,13 +24,15 @@ export function planBrokerMacosCreateCommand<Effect>(ownerId: string, parsed: Br
     const fault = sshTargetFault({host: create.sshHost, user: create.sshUser});
     if (fault) return {kind: "unavailable", error: `invalid-macos-vm-ssh-${fault}`, missing: []};
     const image = typeof create.image === "string" && create.image ? create.image : null;
+    if (!instanceOwned(ownerId, brokerMacosInstance(ownerId,parsed,create)) || instanceOfAnotherProject(ownerId, image))
+        return {kind: "unavailable", error: "macos-vm-not-owner-scoped", missing: ["owner-prefixed providerInstance"]};
     // Only a machine made here can be given a size.
     if ((provider !== "tart" || !image) && brokerMacosSize(create)) return {kind: "unavailable", error: "macos-vm-size-needs-tart-image", missing: ["image"]};
     if (provider !== "tart") return {kind: "metadata-only", purpose: "definition-only"};
     if (!image) return {kind: "metadata-only", purpose: "image-unset"};
     return ports.prepareCreate({provider, image, instance: brokerMacosInstance(ownerId,parsed,create)});
 }
-export function planBrokerMacosExistingCommand<Effect>(_ownerId: string, parsed: BrokerMacosLifecycleRequest, device: unknown, ports: Pick<BrokerMacosVmLifecyclePorts<Effect>, "prepareExisting">): BrokerMacosPlannedCommand<Effect> {
+export function planBrokerMacosExistingCommand<Effect>(ownerId: string, parsed: BrokerMacosLifecycleRequest, device: unknown, ports: Pick<BrokerMacosVmLifecyclePorts<Effect>, "prepareExisting">): BrokerMacosPlannedCommand<Effect> {
     const provider = brokerMacosField(device,"provider") === "auto" || !brokerMacosField(device,"provider") ? "tart" : brokerMacosField(device,"provider") || "tart";
     if (!["tart","vz","utmctl"].includes(provider)) return {kind: "unavailable", error: "unsupported-provider-command", missing: ["provider"]};
     const instance = brokerMacosField(device,"providerInstance");
@@ -37,6 +40,9 @@ export function planBrokerMacosExistingCommand<Effect>(_ownerId: string, parsed:
         return {kind: "metadata-only", purpose: "stopped-definition-delete"};
     }
     if (!instance) return {kind: "unavailable", error: "missing-provider-metadata", missing: ["providerInstance"]};
+    // The VM is not ours and stays. Its record can still be removed.
+    if (!instanceOwned(ownerId, instance)) return parsed.command === "device_delete" ? {kind: "metadata-only", purpose: "stopped-definition-delete"}
+        : {kind: "unavailable", error: "macos-vm-not-owner-scoped", missing: ["owner-prefixed providerInstance"]};
     const fault = parsed.command === "device_start" ? sshTargetFault((device as {ssh?: Record<string, unknown> | null} | null)?.ssh) : null;
     if (fault) return {kind: "unavailable", error: `invalid-macos-vm-ssh-${fault}`, missing: []};
     const headless = parsed.command === "device_start" && provider === "tart"
@@ -185,6 +191,8 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
             if (success) {
                 const device = expected && typeof expected === "object" ? {...expected as Record<string, unknown>} : {};
                 const ssh = device.ssh && typeof device.ssh === "object" ? {...device.ssh as Record<string, unknown>} : null;
+                // An address of an earlier start is asked again.
+                if (ssh) delete ssh.hostFound;
                 if (ssh && addressWasFound(expected) && boot?.ok && boot.sshHost) Object.assign(ssh, {host: boot.sshHost, hostFound: true});
                 if (ssh) device.ssh = ssh;
                 if (!(remainingMs() >= 1)) return {kind: "operation-failed", plan, device: expected, execution, success: false, invoked: true, mutatesHost: true, recoveryRequired: true, failure: "start-budget-exhausted", boot};

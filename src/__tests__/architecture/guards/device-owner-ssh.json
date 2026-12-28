@@ -1,0 +1,5 @@
+{
+  "packages/device-lab/providers/backends/macos-vm.mjs": {
+    "ssh-options": 3
+  }
+}
