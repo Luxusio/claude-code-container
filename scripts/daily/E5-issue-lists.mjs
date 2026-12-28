@@ -32,6 +32,7 @@ await task("E5","홈의 이슈 목록 두 개",async t => {
             await page.getByRole("textbox",{name:"토큰"}).fill("wrong");
             await press("저장");
             await page.getByText("토큰이 거부되었습니다").waitFor({timeout:5000});
+            await page.getByText("토큰 거부됨",{exact:true}).waitFor();
             await t.picture(page,"wrong-token");
             await press("토큰 다시 입력");
             await page.getByRole("textbox",{name:"토큰"}).fill("hub-token");

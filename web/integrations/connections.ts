@@ -144,8 +144,14 @@ export function connectionsView(host: Host): View {
         const missing = secrets.filter(s => s.required !== false && !c.common?.includes(s.key));
         return missing.length ? ["wait",missing.map(s => s.title).join(", ") + " 없음"] : ["good",secrets.some(s => c.common?.includes(s.key)) ? "플러그인 값 사용" : "준비됨"];
     }
-    async function test(c: Connection) {
-        const {account} = await host.request<{account?: string}>("integrationConnectionTest",{id:c.id});
+    const stands = (c: Connection) => { const [tone,text] = status(c); return badge(text,tone); };
+    /** `mark` says how the connection stands. A stored token that the service refuses is not good. */
+    async function test(c: Connection, mark: HTMLElement) {
+        mark.replaceChildren(stands(c));
+        const {account} = await host.request<{account?: string}>("integrationConnectionTest",{id:c.id}).catch(error => {
+            if (error instanceof RequestError && error.code === "login") mark.replaceChildren(badge(isAdded(c.kind) ? "로그인 거부됨" : "토큰 거부됨","bad"));
+            throw error;
+        });
         host.say(c.name + ": " + (account ? account + " 계정으로 연결했습니다." : "연결했습니다."));
     }
     async function removeToken(c: Connection, what: string) {
@@ -163,13 +169,13 @@ export function connectionsView(host: Host): View {
     const sure = () => host.confirm({title:"저장하지 않은 변경",text:"쓰던 연결을 저장하지 않았습니다. 버리고 다른 연결을 고칠까요?",action:"버리기",danger:true});
     function item(c: Connection) {
         const place = h("div",{class:"ig-wide ig-problem"}), added = isAdded(c.kind), what = added ? "비밀값" : "토큰";
-        const [tone,text] = status(c), stored = added ? c.saved!.length > 0 : c.token;
-        const check = () => host.act(() => test(c),{place,again:check,login:() => correct()});
+        const mark = h("span",{},stands(c)), stored = added ? c.saved!.length > 0 : c.token;
+        const check = () => host.act(() => test(c,mark),{place,again:check,login:() => correct()});
         const {id,kind,name,baseUrl} = c;
         const correct = async () => { if (touched && !await sure()) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []}); };
         checks.set(id,check);
         return h("div",{class:"ig-item"},
-            h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),badge(text,tone)),
+            h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),mark),
             h("div",{class:"ui-actions"},button("연결 확인",check,{data:{key:"test:" + c.id},blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),
                 button("수정",correct),
                 stored && button(what + " 삭제",() => host.act(() => removeToken(c,what),{place}),{kind:"quiet",data:{key:"clear:" + c.id}}),
