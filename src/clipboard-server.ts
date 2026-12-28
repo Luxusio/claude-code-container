@@ -442,6 +442,12 @@ function darwinHelperBinary(): string | null {
 }
 let persistentDarwin: ChildProcess | null = null;
 
+/** Undefined: this answer does not tell. */
+function darwinHelperFiles(output: string): string[] | undefined {
+    const { files } = JSON.parse(output) as { files?: unknown };
+    return Array.isArray(files) ? files.filter(file => typeof file === "string") : undefined;
+}
+
 /**
  * Parse JSON output from the native macOS clipboard helper.
  * Format matches Windows PowerShell output for consistency.
@@ -1096,24 +1102,29 @@ async function readLinuxTargets({ targets }: LinuxQuestions): Promise<string[]> 
     return (await askLinux(targets))?.toString("utf-8").split("\n").filter(Boolean) ?? [];
 }
 
-async function captureDarwinClipboard(): Promise<Omit<ClipboardSnapshot, "timestamp">> {
+type Captured = { snapshot: Omit<ClipboardSnapshot, "timestamp">; fileReferences: string[] };
+/** A copied file comes before every converted picture, which can be its icon. */
+async function captureDarwinClipboard(): Promise<Captured> {
     const output = await runDarwinCommand();
-    let snapshot: Omit<ClipboardSnapshot, "timestamp">;
+    let snapshot: Captured["snapshot"], fileReferences: string[];
     if (output !== null) {
         const parsed = parseDarwinHelperOutput(output);
         if (!parsed) throw new ClipboardReadError();
         snapshot = parsed;
+        fileReferences = parsed.imagePng ? [] : darwinHelperFiles(output) ?? await readFileReferences("darwin", []);
     } else {
-        const [image, text] = await Promise.all([
+        const [image, text, files] = await Promise.all([
             readHostProgram("osascript", ["-e", 'try\nset d to the clipboard as «class PNGf»\nreturn d\nend try'], { most: 2 * MAX_CLIPBOARD_READ_BYTES + 1024 }), // two digits for each byte
             readHostProgram("pbpaste", [], { env: utf8Environment() }),
+            readFileReferences("darwin", []),
         ]);
         if (image.status !== 0 && !image.large || text.status !== 0) throw new ClipboardReadError();
-        const imagePng = image.stdout.length > 0 ? parseAppleScriptImageData(image.stdout) : null;
+        fileReferences = files;
+        const imagePng = image.stdout.length > 0 && !files.length ? parseAppleScriptImageData(image.stdout) : null;
         const textBytes = text.stdout.length > 0 ? text.stdout : null;
         snapshot = { targets: [...(imagePng ? ["image/png"] : []), ...(textBytes ? ["text/plain"] : [])], text: textBytes, imagePng, imageBmp: null };
     }
-    if (!snapshot.imagePng) {
+    if (!snapshot.imagePng && !fileReferences.length) {
         const converted = await readHostProgram("pngpaste", ["-"]);
         if (converted.status === 0 && converted.stdout.length > 0) {
             const targets = output === null ? ["image/png", ...snapshot.targets.filter(target => target !== "image/png")]
@@ -1121,7 +1132,7 @@ async function captureDarwinClipboard(): Promise<Omit<ClipboardSnapshot, "timest
             snapshot = { ...snapshot, targets, imagePng: converted.stdout };
         }
     }
-    return snapshot;
+    return { snapshot, fileReferences };
 }
 
 async function captureNativeClipboard(plat: ClipboardPlatform): Promise<ClipboardCaptureObservation<Buffer>> {
@@ -1129,24 +1140,20 @@ async function captureNativeClipboard(plat: ClipboardPlatform): Promise<Clipboar
         if (plat === "windows" || plat === "wsl") {
             return { kind: "captured", snapshot: await readAllClipboardWindows(), fileReferences: [] };
         }
-        let snapshot: Omit<ClipboardSnapshot, "timestamp">;
-        if (plat === "darwin") {
-            snapshot = await captureDarwinClipboard();
-        } else {
-            const asked = isLinuxClipboard(plat) ? linuxClipboard[plat] : undefined;
-            const targets = asked ? await readLinuxTargets(asked) : [];
-            const hasImage = targets.some(isSupportedImageTarget);
-            const hasText = targets.some(target => target.includes("text/plain") || target === "STRING" || target === "UTF8_STRING");
-            const text = asked && hasText ? await askLinux(asked.text) : null;
-            const imagePng = asked && hasImage ? await readLinuxImage(asked.as, "png", targets) : null;
-            const imageBmp = asked && hasImage ? await readLinuxImage(asked.as, "bmp", targets) : null;
-            snapshot = {
-                marker: null,
-                targets: targets.filter(target => isSupportedImageTarget(target) ? imagePng !== null || imageBmp !== null
-                    : target.includes("text/plain") || target === "STRING" || target === "UTF8_STRING" ? text !== null : true),
-                text, imagePng, imageBmp,
-            };
-        }
+        if (plat === "darwin") return { kind: "captured", ...await captureDarwinClipboard() };
+        const asked = isLinuxClipboard(plat) ? linuxClipboard[plat] : undefined;
+        const targets = asked ? await readLinuxTargets(asked) : [];
+        const hasImage = targets.some(isSupportedImageTarget);
+        const hasText = targets.some(target => target.includes("text/plain") || target === "STRING" || target === "UTF8_STRING");
+        const text = asked && hasText ? await askLinux(asked.text) : null;
+        const imagePng = asked && hasImage ? await readLinuxImage(asked.as, "png", targets) : null;
+        const imageBmp = asked && hasImage ? await readLinuxImage(asked.as, "bmp", targets) : null;
+        const snapshot: Captured["snapshot"] = {
+            marker: null,
+            targets: targets.filter(target => isSupportedImageTarget(target) ? imagePng !== null || imageBmp !== null
+                : target.includes("text/plain") || target === "STRING" || target === "UTF8_STRING" ? text !== null : true),
+            text, imagePng, imageBmp,
+        };
         const needsFallback = !snapshot.imagePng && !snapshot.imageBmp;
         return {
             kind: "captured", snapshot,
