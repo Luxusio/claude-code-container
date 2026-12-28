@@ -7,6 +7,7 @@ import { ownerStateFile } from "@ccc/device-lab/providers/state/device-store.mjs
 import { readIosDevices } from "@ccc/device-lab/providers/state/ios-state.mjs";
 import { createDeviceObservation } from "@ccc/device-lab/providers/application/device-observation.mjs";
 import type { IosObservationPorts } from "@ccc/device-lab/providers/ports/device-observation.mjs";
+import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
 import { createServer } from "http";
 import type { AddressInfo } from "net";
 import { dirname, join } from "path";
@@ -142,6 +143,15 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
     function iosStatePath() {
         const ownersRoot = join(homeDir, ".ccc", "devices", "owners");
         return join(ownersRoot, readdirSync(ownersRoot)[0], "ios", "devices.json");
+    }
+
+    /** The server stores the end of a recorder at any moment, so this takes the lock of its state. */
+    function storeAppium(deviceId: string, appium: unknown) {
+        const file = iosStatePath();
+        withSharedMutationLock(join(dirname(file), "devices.mutation.lock"), () => {
+            const state = JSON.parse(readFileSync(file, "utf8")) as { devices: Array<Record<string, unknown>> };
+            writeJsonFileAtomically(file, { ...state, devices: state.devices.map(device => device.id === deviceId ? { ...device, appium } : device) });
+        });
     }
 
     function armStateReplacement(statePath: string, successor: Record<string, unknown>, command = "bootstatus") {
@@ -1278,8 +1288,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         const originalAppium = structuredClone(before.appium);
         const forgedAppium = structuredClone(originalAppium);
         forgedAppium.processIdentity.commandHash = "0".repeat(64);
-        before.appium = forgedAppium;
-        writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
+        storeAppium(deviceId, forgedAppium);
         const logBefore = readFileSync(logPath, "utf8");
         const shutdownsBefore = (logBefore.match(/xcrun simctl shutdown CREATED-IOS-UDID/g) || []).length;
         const appiumStopsBefore = (logBefore.match(/appium-server-sigint /g) || []).length;
@@ -1301,12 +1310,10 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         expect((logAfter.match(/xcrun simctl shutdown CREATED-IOS-UDID/g) || []).length).toBe(shutdownsBefore + 1);
         expect((logAfter.match(/appium-server-sigint /g) || []).length).toBe(appiumStopsBefore);
 
-        partial.appium = originalAppium;
-        const recoveredState = JSON.parse(readFileSync(statePath, "utf8")) as { devices: Array<Record<string, any>> };
-        recoveredState.devices = recoveredState.devices.map((device) => device.id === deviceId ? partial : device);
-        writeFileSync(statePath, `${JSON.stringify(recoveredState, null, 2)}\n`);
+        storeAppium(deviceId, originalAppium);
         expect((await client.callTool({ name: "record_video", arguments: { action: "stop", deviceId } })).isError).not.toBe(true);
-        expect((await client.callTool({ name: "stop", arguments: { deviceId } })).isError).not.toBe(true);
+        const stopped = await client.callTool({ name: "stop", arguments: { deviceId } });
+        expect(stopped.isError, JSON.stringify(stopped)).not.toBe(true);
         expect((await client.callTool({
             name: "delete",
             arguments: { deviceId, deleteSimulator: true, confirmDestructive: true },
