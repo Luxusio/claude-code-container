@@ -57,7 +57,8 @@ store.on(() => {
 const message = h("span",{id:"status",class:"clip"}), alert = h("div",{id:"alert",hidden:true});
 message.setAttribute("role","status");
 alert.setAttribute("role","alert");
-let quiet = 0;
+/** What each of the two shows goes by its own clock. */
+const quiet = new Map<HTMLElement,number>();
 const app: App = {
     request:connection.request,
     change:change => changing(change),
@@ -98,18 +99,18 @@ const app: App = {
     },
     // Never moves the focus: the user may be typing or composing somewhere else.
     say(text,kind = "info") {
-        clearTimeout(quiet);
         const target = kind === "error" ? alert : message;
+        clearTimeout(quiet.get(target));
         setText(target,text);
         if (kind === "error") alert.hidden = false;
         const time = kind === "error" ? 12000 : 6000;
         const fade = () => {
             // Nobody has seen it yet.
-            if (document.hidden) return void (quiet = window.setTimeout(fade,time));
+            if (document.hidden) return void quiet.set(target,window.setTimeout(fade,time));
             setText(target,"");
-            alert.hidden = true;
+            if (target === alert) alert.hidden = true;
         };
-        quiet = window.setTimeout(fade,time);
+        quiet.set(target,window.setTimeout(fade,time));
     },
     confirm(question) {
         return ask({...question,back:document.activeElement});
@@ -234,7 +235,7 @@ function drawStart(shown: boolean) {
     if (!shown) return startRoot.replaceChildren();
     load(() => import("./start")).then(m => {
         if (started) m.mountStart(startRoot,app,{open:path => creating().then(c => c.openProject(app,path)),newSession:(project,checkout) => newSession(project,undefined,undefined,checkout)});
-    }).catch(failed);
+    }).catch(error => { started = false; failed(error); }); // the next drawing tries again
 }
 function draw() {
     const view = store.view(), asked = "page" in view ? view.page : undefined;
@@ -265,7 +266,7 @@ function draw() {
     setText(place,at.text);
     setTip(place,at.title);
     setTitle("CCC" + (heading ? " · " + heading : "") + (state?.life === "unknown" ? " · " + state.label : ""));
-    if (page !== undefined && !entry) return store.show({page:"home"});
+    if (page !== undefined && !entry) return store.show({page:"home"},true);
     // Which folder a session works in is known only with its list, so its panels wait for it.
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";
     const usable = !!project && !unread;
@@ -307,13 +308,13 @@ function draw() {
 }
 store.on(draw);
 /** Notices that wait for the user. The list itself belongs to the Inbox. */
-const readAttention = () => void app.request<{attention: number}>("inboxList").then(answer => {
+const readAttention = () => void app.request("inboxList").then(answer => {
     attention = answer.attention;
     sidebar.attention(attention);
     draw();
 }).catch(() => undefined);
 /** An agent that cannot go on without an answer has ended its turn, so its session alone does not show it. */
-const readWaiting = () => void app.request<{tasks: TaskRow[]}>("taskList").then(({tasks}) => {
+const readWaiting = () => void app.request("taskList").then(({tasks}) => {
     sidebar.waiting(tasks.filter(t => t.shown.state === "attention" && t.shown.why !== "ended").map(t => t.project));
 }).catch(() => undefined);
 events.on(["inbox.changed"],readAttention);

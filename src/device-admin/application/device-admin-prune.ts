@@ -8,7 +8,9 @@ export function createDeviceAdminPrune<Backend extends DeviceAdminPruneBackend>(
             const current = ports.readDevices(ownerId, backend.stateKey).find(candidate => candidate.id === expected.id);
             if (!current || !ports.sameRecord(current, expected)) return false;
             if (!deviceAdminPruneEligible(backend, current)) return false;
-            return ports.removeRecord(ownerId, backend, current);
+            if (!ports.removeRecord(ownerId, backend, current)) return false;
+            ports.releaseWindowsClaim(ownerId, backend, current);
+            return true;
         });
     }
     function pruneBackend(ownerId: string, backend: Backend, lines: string[]): number {

@@ -19,7 +19,7 @@ export type BrokerRecordingObserved = BrokerRecordingFacts & {
     recorder?: "unknown";
 };
 export type BrokerRecordingStarted = BrokerRecordingFacts & {kind: "started"; recording: Record<string, unknown>; device: Record<string, unknown> | null; provider: unknown; execution: BrokerRecordingExecution};
-export type BrokerRecordingStopped = BrokerRecordingFacts & {kind: "stopped" | "stopped-with-copy-failure"; error?: "recording-artifact-copy-failed"; recording: Record<string, unknown>; device: Record<string, unknown> | null; provider: string; signal: BrokerRecordingSignal; executions: BrokerRecordingExecution[]};
+export type BrokerRecordingStopped = BrokerRecordingFacts & {kind: "stopped" | "stopped-with-copy-failure"; error?: "recording-artifact-copy-failed"; warning?: "recording-file-missing" | "recording-file-incomplete"; detail?: string; recording: Record<string, unknown>; device: Record<string, unknown> | null; provider: string; signal: BrokerRecordingSignal; executions: BrokerRecordingExecution[]};
 export type BrokerRecordingStatusOutcome = BrokerRecordingObserved | BrokerRecordingRefusal;
 export type BrokerRecordingStartOutcome = BrokerRecordingStarted | BrokerRecordingRefusal;
 export type BrokerRecordingStopOutcome = BrokerRecordingStopped | BrokerRecordingRefusal;
@@ -79,6 +79,13 @@ export function recordingCopyPending(value: unknown): boolean {
         && value.provider === "adb-screenrecord" && typeof value.remotePath === "string" && Boolean(value.remotePath)
         && value.authority === "host-broker" && value.processOwner === "host-broker"
         && value.startedBy === "broker.device.recording.start";
+}
+
+/** A recorder that ended by itself. Its record is kept until somebody was told where the video is. */
+export function recordingEndedUnseen(value: unknown): boolean {
+    return recordingObject(value) && !Array.isArray(value)
+        && value.active === false && typeof value.stoppedAt === "string" && Boolean(value.stoppedAt)
+        && value.provider === "simctl-recordVideo" && typeof value.localPath === "string" && Boolean(value.localPath);
 }
 
 export function recordingSerial(device: Record<string, unknown>): string | null {

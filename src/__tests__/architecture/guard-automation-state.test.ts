@@ -35,6 +35,12 @@ it("lets only one function change the state of a rule",() => hold("automation-st
     find:tree => changes(tree,["enabled","active","draft","versions","reviewed","since","on","by","stopped"]),
 }));
 
+it("lets only one function change what the main agent may do by itself",() => hold("assistant-state",{
+    rule:"What the main agent works on, what got no answer and whether it is stopped changes only in `nextTurns` (src/assistant/domain/turns.ts). Send it an event.",
+    files:sources("src/assistant").filter(file => file !== "src/assistant/domain/turns.ts"),
+    find:tree => changes(tree,["turns","stopped","turn","lost","notice"]),
+}));
+
 it("sees every way to change a field",() => {
     const found = (text: string) => [...changes(parse("x.ts",text),["on"])].map(f => f.symbol);
     for (const text of ["r.on = 1","r.on ??= 1","r['on'] = 1","r!.on++","delete r.on","Object.assign(r,{on:1})","[r.on] = [1]","({a:r.on} = {a:1})","r.on.push(1)","x = {...r,on:1}"]) expect(found(text),text).toEqual(["on"]);

@@ -1,6 +1,6 @@
 import type { Outcome, References, RepositorySummary, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Change, type Scope, type Send } from "../app/contract";
-import { mayBeDone } from "../app/change";
+import { createIntent, mayBeDone } from "../app/change";
 import type { Choices } from "./choices";
 import type { Git } from "./git";
 import { requests } from "./words";
@@ -124,12 +124,13 @@ export class Folder {
         }
     }
     /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
-    private async step({request,seen}: Step, send: Send, at: {checkout: string}) {
-        const requestId = crypto.randomUUID();
-        if (request.kind === "fetch") this.fetching.set(requestId,{checkout:at.checkout,remote:request.remote});
-        this.host.draw();
-        try { return await send<Outcome>("gitRun",{...at,requestId,request,seen}); }
-        finally { this.fetching.delete(requestId); }
+    private step({request,seen}: Step, send: Send, at: {checkout: string}) {
+        return createIntent().run("",async requestId => {
+            if (request.kind === "fetch") this.fetching.set(requestId,{checkout:at.checkout,remote:request.remote});
+            this.host.draw();
+            try { return await send<Outcome>("gitRun",{...at,requestId,request,seen}); }
+            finally { this.fetching.delete(requestId); }
+        });
     }
 
     /** Nothing else can be changed while a change is being prepared. */

@@ -268,7 +268,7 @@ async function recoverTokenScopedReceipts(
     }
     if (receipts.switchIdentity && !receipts.natIdentity) {
         const nats = observation.nats.filter((item) => item.name === natName);
-        if (nats.length === 1) receipts.natIdentity = { instanceId: nats[0]!.instanceId, name: nats[0]!.name };
+        if (nats.length === 1) receipts.natIdentity = { instanceId: nats[0]!.instanceId, name: library.parseHyperVNatName(nats[0]!.name) };
     }
 }
 

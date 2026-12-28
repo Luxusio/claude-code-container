@@ -1,5 +1,7 @@
 import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
+import { processAnswerMs } from "@ccc/device-lab/providers/domain/process-identity.mjs";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsTasklistPath, hiddenWindowsPowerShellArgs } from "@ccc/device-lab/windows-system-powershell.js";
 import { createSessionLockLiveness } from "./session/application/session-lock-liveness.js";
 import type { ProcessStartObservation, SessionLockLiveness } from "./session/domain/session-lock.js";
@@ -38,7 +40,7 @@ function observeWindowsProcessPresence(pid: number): ProcessStartObservation {
     if (!tasklist) return { status: "unknown" };
     const result = spawnSync(tasklist, ["/FO", "CSV", "/NH"], {
         encoding: "utf-8",
-        timeout: 5000,
+        timeout: processAnswerMs("win32"),
         windowsHide: true,
     });
     if (result.error || result.status !== 0 || result.stderr?.trim()) return { status: "unknown" };
@@ -88,7 +90,7 @@ function observeProcessStart(pid: number, fixed?: true): ProcessStartObservation
             ].join("\n");
             const result = spawnSync(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", script]), {
                 encoding: "utf-8",
-                timeout: 5000,
+                timeout: processAnswerMs("win32"),
                 windowsHide: true,
             });
             if (result.error || result.status !== 0 || result.stderr?.trim()) {
@@ -180,14 +182,15 @@ function runProcessStartBatch(unique: number[]): Map<number, ProcessStartObserva
     ].join("\n");
     const result = spawnSync(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", script]), {
         encoding: "utf-8",
-        timeout: 5000,
+        timeout: processAnswerMs("win32"),
         windowsHide: true,
     });
     if (result.error || result.status !== 0 || result.stderr?.trim()) return observations;
     return parseProcessStartObservations(result.stdout ?? "", unique);
 }
 export function processStartToken(pid: number): string | null {
-    const observed = observeProcessStart(pid);
+    // Worded the same for everybody who asks, whatever their language and time zone.
+    const observed = observeProcessStart(pid, true);
     return observed.status === "found" ? observed.token : null;
 }
 
@@ -202,18 +205,8 @@ export function sessionLockLiveness(
         getPlatform: () => process.platform,
         observeProcessStart: (pid, fixed) => fixed ? observeProcessStart(pid, fixed) : observeProcessStart(pid),
         observeLegacyProcess: (pid) => {
-            try {
-                if (process.platform === "linux" && observeProcessStart(pid).status === "missing") {
-                    return "stale";
-                }
-                process.kill(pid, 0);
-                return "active";
-            } catch (error) {
-                const code = (error as { code?: string }).code;
-                if (code === "ESRCH") return "stale";
-                if (code === "EPERM") return "active";
-                return "unknown";
-            }
+            const liveness = probeDeviceRuntimeProcessLiveness(pid);
+            return liveness === "alive" ? "active" : liveness === "exited" ? "stale" : "unknown";
         },
     })(content, observed);
 }

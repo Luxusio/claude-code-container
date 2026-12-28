@@ -34,13 +34,14 @@ const absent = {
 /** `shown`: whether the overview of this project is on screen. A session of the project is shown in the same panel. */
 function overview(app: App, project: Project, shown: () => boolean) {
     const {store} = page();
-    /** `about` is what changes in the project, and `done` how it ended. */
+    /** `about` is what changes in the project, and `done` how it ended. False: it did not, and the user knows. */
     const run = async (about: string, done: string, action: string, params: object) => {
         const of = {project:project.id};
         try {
             await app.change({about,of,shown,done:() => done,run:send => send(action,{...of,...params})});
-            await store.load();
-        } catch (error) { app.failed(error); }
+        } catch (error) { app.failed(error); return false; }
+        await store.load().catch(app.failed);
+        return true;
     };
     const copyOf = (c: Project["checkouts"][number]) => h("div",{class:"checkout"},
         h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),
@@ -67,7 +68,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1;
     const {store} = page();
-    const surface = createSurface(app);
+    const surface = createSurface(app,() => draw());
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);

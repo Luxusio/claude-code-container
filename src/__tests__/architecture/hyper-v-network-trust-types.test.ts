@@ -1,26 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createHyperVNetworkTrust } from "../../../packages/device-lab/src/device-lab/application/hyper-v-network-trust.js";
-import type { HyperVNetworkRelease, HyperVNetworkAllocationResult, HyperVNetworkFabricResult, HyperVNetworkNativeAttempt } from "../../../packages/device-lab/src/device-lab/domain/hyper-v-network-trust.js";
-import type { HyperVNetworkStatePorts, HyperVHostNetworkPorts, HyperVHostEnsureRequest, HyperVHostCleanupRequest, HyperVNetworkPorts, HyperVFabricEffects } from "../../../packages/device-lab/src/device-lab/ports/hyper-v-network-trust.js";
+import type { HyperVNetworkRelease, HyperVNetworkAllocationResult, HyperVNetworkFabricResult } from "../../../packages/device-lab/src/device-lab/domain/hyper-v-network-trust.js";
+import type { HyperVNetworkStatePorts, HyperVHostNetworkPorts, HyperVHostEnsureRequest, HyperVHostCleanupRequest, HyperVNetworkPorts } from "../../../packages/device-lab/src/device-lab/ports/hyper-v-network-trust.js";
 
-type Equal<Left, Right> = (<Value>() => Value extends Left ? 1 : 2) extends
-    (<Value>() => Value extends Right ? 1 : 2) ? true : false;
-const NATIVE_ATTEMPT_IS_SEMANTIC: Equal<HyperVNetworkNativeAttempt,
-    | { privilege: "standard"; timeoutMs: number }
-    | { privilege: "administrator"; timeoutMs: number; terminationGraceMs: number }
-> = true;
 const CLEANUP_REQUIRES_CALLER_DEADLINE: {} extends Pick<HyperVHostCleanupRequest, "deadlineAt"> ? true : false = false;
-
-function nativeAttemptContracts(): void {
-    const standard: HyperVNetworkNativeAttempt = { privilege: "standard", timeoutMs: 120_000 };
-    const administrator: HyperVNetworkNativeAttempt = { privilege: "administrator", timeoutMs: 180_000, terminationGraceMs: 10_000 };
-    // @ts-expect-error An administrator attempt cannot silently lose its termination reserve.
-    const withoutReserve: HyperVNetworkNativeAttempt = { privilege: "administrator", timeoutMs: 180_000 };
-    // @ts-expect-error Process-local policy cannot construct a native Unix deadline.
-    const inwardUnix: HyperVNetworkNativeAttempt = { privilege: "administrator", timeoutMs: 180_000, terminationGraceMs: 10_000, deadlineUnixMs: 1_000_000 };
-    void [standard, administrator, withoutReserve, inwardUnix];
-}
-void nativeAttemptContracts;
 
 function stateContracts(ports: HyperVNetworkStatePorts) {
     const result: HyperVNetworkRelease = createHyperVNetworkTrust(ports).release("owner", "guest", "incarnation");
@@ -61,28 +44,20 @@ function hostContracts(ports: HyperVHostNetworkPorts, request: HyperVHostEnsureR
 }
 void [stateContracts, hostContracts];
 
-function allocationContracts(ports: HyperVNetworkPorts, effects: Extract<HyperVFabricEffects, { kind: "legacy-compatibility" }>): void {
+function allocationContracts(ports: HyperVNetworkPorts): void {
     const application = createHyperVNetworkTrust(ports);
     const allocated: Promise<HyperVNetworkAllocationResult> = application.allocate("owner", "guest", "incarnation", 100000);
     const fabric: Promise<HyperVNetworkFabricResult> = application.ensureFabric(100000);
-    const { cleanup, ...withoutCleanup } = effects;
-    // @ts-expect-error Final allocation release requires its individual native cleanup effect.
-    createHyperVNetworkTrust({ ...ports, hostFabric: withoutCleanup });
-    const { inspectAllocation, ...withoutInspection } = effects;
-    // @ts-expect-error Orphan reconciliation requires native allocation identity observations.
-    createHyperVNetworkTrust({ ...ports, hostFabric: withoutInspection });
-    // @ts-expect-error A native ensure effect returns its settled asynchronous observation.
-    createHyperVNetworkTrust({ ...ports, hostFabric: { ...effects, ensure: () => ({ kind: "completed", observation: null, receipt: {} }) } });
+    // @ts-expect-error A host fabric is either driven by its typed host ports or named unavailable.
+    createHyperVNetworkTrust({ ...ports, hostFabric: { kind: "typed" } });
     // @ts-expect-error Provider admission must be decided before effects, not remain pending.
     createHyperVNetworkTrust({ ...ports, available: async () => true });
-    void [allocated, fabric, cleanup, inspectAllocation];
+    void [allocated, fabric];
 }
 void allocationContracts;
 
-
 describe("Hyper-V network trust typed state consumer", () => {
-    it("keeps native attempts as durations and requires an internal cleanup deadline", () => {
-        expect(NATIVE_ATTEMPT_IS_SEMANTIC).toBe(true);
+    it("requires an internal cleanup deadline", () => {
         expect(CLEANUP_REQUIRES_CALLER_DEADLINE).toBe(false);
     });
 

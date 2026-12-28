@@ -15,6 +15,7 @@ function dataPorts(): { ports: QemuOwnedDataPorts; lab: QemuLab } {
         copyFiles: (_plan, destination) => ({ ok: true, destinationPath: destination, files: 1, bytes: 6 }),
         diskPath: () => ({ ok: true, diskPath: "/lab/disk" }), fileExists: () => true, qemuImgAvailable: () => true, commandTimeoutMs: () => 1000,
         executeSnapshot: () => ({ ok: true, status: 0 }),
+        materializeDisk: () => ({ ok: true }),
     };
     return { ports, lab };
 }
@@ -33,13 +34,31 @@ describe("QEMU owned data", () => {
         expect(publish).toHaveBeenCalledWith(expect.objectContaining({ fileOperations: [expect.objectContaining({ type: "export_artifacts", destinationPath: "/lab/exports/run", files: 1, bytes: 6 })] }));
     });
 
-    it("keeps metadata-only snapshots available when qemu-img is absent", () => {
-        const { ports } = dataPorts(); ports.qemuImgAvailable = () => false;
-        const execute = vi.fn(() => ({ ok: true, status: 0 })); ports.executeSnapshot = execute;
-        const publish = vi.fn(ports.writeLab); ports.writeLab = publish;
-        expect(createQemuOwnedDataApplication(ports).snapshotLab("create", { labId: "lab", snapshotName: "baseline" })).toMatchObject({ ok: true, disk: { diskSnapshot: false, reason: "qemu-img-unavailable" } });
-        expect(execute).not.toHaveBeenCalled();
-        expect(publish).toHaveBeenCalledWith(expect.objectContaining({ snapshots: [expect.objectContaining({ name: "baseline", diskSnapshot: false })] }));
+    it("records no snapshot that was not made", () => {
+        for (const missing of ["qemuImgAvailable", "fileExists"] as const) {
+            const { ports } = dataPorts(); ports[missing] = () => false;
+            const publish = vi.fn(ports.writeLab); ports.writeLab = publish;
+            expect(createQemuOwnedDataApplication(ports).snapshotLab("create", { labId: "lab", snapshotName: "baseline" })).toMatchObject({
+                ok: false, error: missing === "fileExists" ? "disk-image-not-found" : "qemu-img-unavailable", hint: expect.any(String),
+            });
+            expect(publish).not.toHaveBeenCalled();
+        }
+    });
+
+    it("makes the disk of a machine that never started before its snapshot", () => {
+        const { ports, lab } = dataPorts(); lab.image.sourceImage = "/images/base";
+        let made = false; ports.fileExists = () => made; ports.materializeDisk = () => { made = true; return { ok: true }; };
+        const execute = vi.fn(ports.executeSnapshot); ports.executeSnapshot = execute;
+        expect(createQemuOwnedDataApplication(ports).snapshotLab("create", { labId: "lab", snapshotName: "baseline" })).toMatchObject({ ok: true });
+        expect(execute).toHaveBeenCalledOnce();
+    });
+
+    it("deletes an old record without a snapshot, and refuses to restore it", () => {
+        const { ports, lab } = dataPorts(); lab.snapshots = [{ id: "old", name: "old", createdAt: "then", diskSnapshot: false }];
+        ports.executeSnapshot = () => { throw new Error("unexpected disk command"); };
+        const data = createQemuOwnedDataApplication(ports);
+        expect(data.snapshotLab("restore", { labId: "lab", snapshotName: "old" })).toMatchObject({ ok: false, error: "snapshot-without-disk", hint: expect.any(String) });
+        expect(data.snapshotLab("delete", { labId: "lab", snapshotName: "old" })).toMatchObject({ ok: true });
     });
 
     it.each([7, 0])("does not publish successful snapshot metadata after semantic failure with status %s", (status) => {
@@ -49,17 +68,6 @@ describe("QEMU owned data", () => {
         expect(createQemuOwnedDataApplication(ports).snapshotLab("create", { labId: "lab", snapshotName: "baseline" })).toMatchObject({ ok: false, error: "qemu-img-snapshot-failed" });
         expect(execute).toHaveBeenCalledExactlyOnceWith("create", "baseline", "/lab/disk", lab, 1000);
         expect(publish).not.toHaveBeenCalled();
-    });
-
-    it("keeps metadata-only snapshots available when the disk is missing", () => {
-        const { ports } = dataPorts(); ports.fileExists = () => false;
-        const available = vi.fn(ports.qemuImgAvailable); ports.qemuImgAvailable = available;
-        const execute = vi.fn(ports.executeSnapshot); ports.executeSnapshot = execute;
-        const publish = vi.fn(ports.writeLab); ports.writeLab = publish;
-        expect(createQemuOwnedDataApplication(ports).snapshotLab("create", { labId: "lab", snapshotName: "baseline" })).toMatchObject({ ok: true, disk: { diskSnapshot: false, reason: "disk-image-not-found" } });
-        expect(available).not.toHaveBeenCalled();
-        expect(execute).not.toHaveBeenCalled();
-        expect(publish).toHaveBeenCalledWith(expect.objectContaining({ snapshots: [expect.objectContaining({ name: "baseline", diskSnapshot: false })] }));
     });
 
     it("refuses an invalid disk before native availability or execution", () => {

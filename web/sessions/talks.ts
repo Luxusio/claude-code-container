@@ -1,7 +1,9 @@
+import type { Answers } from "../app/answers";
 import type { App } from "../app/contract";
 import { folderName, icon } from "../app/dom";
 import { homeOfFolder, keyOf, placeIn, type Placed as KnownFolder } from "../app/family";
 import { load, page } from "../app/page";
+import { holds } from "../app/search";
 import type { Project } from "../app/store";
 import { iconButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
@@ -14,7 +16,7 @@ import { bare } from "../ui/atoms/bare";
 
 /** `project`: it is connected. `loose`: it stands for no project of the user, for example a folder that an app made for one conversation. */
 export interface TalkFolder extends KnownFolder { checkout?: string; loose?: true; talks: FoundTalk[] }
-interface Answer { folders: TalkFolder[]; unplaced: number; incomplete: boolean }
+type Answer = Answers["conversationFolders"];
 /** A project with all rows below it. */
 export interface Block { path: string; rows: HTMLElement[] }
 interface Placed { folder: TalkFolder; talk: FoundTalk }
@@ -48,6 +50,7 @@ async function connected(app: App, {path,loose,project:own,origin,inner}: Pick<T
         const {id} = await send<Project>("projectOpen",{path:origin});
         return send<Project>("checkoutConnect",{project:id,path});
     }});
+    page().store.put(project);
     await page().store.load();
     return project;
 }
@@ -77,7 +80,7 @@ export function keepOrder() {
  *  CCC connects the folder only when the user goes on in it, because a session needs that. `changed`: there is something else to draw. */
 export function createTalks(app: App, changed: () => void) {
     const open = new Set<string>();
-    let answer: Answer | undefined, failed = false, late = false, busy = false, reading = false, again = false, projects = "";
+    let answer: Answer | undefined, failed = false, late = false, reading = false, again = false, projects = "";
     setTimeout(() => { late = true; if (!answer && !failed) changed(); },patience);
 
     async function read() {
@@ -87,7 +90,7 @@ export function createTalks(app: App, changed: () => void) {
         reading = true;
         again = false;
         try {
-            answer = await app.request<Answer>("conversationFolders");
+            answer = await app.request("conversationFolders");
             failed = false;
         } catch { failed = true; } // the heading says so, and it is read again
         finally { reading = false; }
@@ -95,14 +98,17 @@ export function createTalks(app: App, changed: () => void) {
         if (again) void read();
     }
     onArchive(() => void read());
-    /** One thing at a time, and then the list as it is now. */
-    async function doing(work: () => Promise<unknown>) {
-        if (busy) return;
-        busy = true;
+    // After the server was away, what was read before or failed then says nothing.
+    app.onEvents([],(_events,gap) => { if (gap) void read(); });
+    const busy = new Set<string>();
+    /** Each thing once at a time, and then the list as it is now. Something is opened only after what was pressed before. */
+    async function doing(work: () => Promise<unknown>, what = "open") {
+        if (busy.has(what)) return;
+        busy.add(what);
         try { await work(); } catch (error) { app.failed(error); }
-        finally { busy = false; void read(); }
+        finally { busy.delete(what); void read(); }
     }
-    const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk));
+    const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk),talk.id);
     const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => openTalk(app,folder,talk));
     function talkRow({folder,talk}: Placed, alone = false) {
         const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
@@ -114,7 +120,7 @@ export function createTalks(app: App, changed: () => void) {
     }
     const flip = (key: string) => { if (!open.delete(key)) open.add(key); changed(); };
     const placed = (folders: TalkFolder[]): Placed[] => folders.flatMap(folder => folder.talks.map(talk => ({folder,talk}))).sort((a,b) => b.talk.at - a.talk.at);
-    const matches = (query: string) => ({folder,talk}: Placed) => !query || talkName(talk).toLowerCase().includes(query) || !folder.loose && (folder.path + "\n" + (folder.branch ?? "")).toLowerCase().includes(query);
+    const matches = (query: string) => ({folder,talk}: Placed) => !query || holds(talkName(talk),query) || !folder.loose && holds(folder.path + "\n" + (folder.branch ?? ""),query);
     /** The newest of them, and the others when the user asks. `named`: the search found the project itself. */
     function rows(key: string, folders: TalkFolder[], query: string, {named = false,alone = false} = {}) {
         const all = placed(folders).filter(p => !p.talk.archived && (named || matches(query)(p))), more = "o:" + key, isAll = !!query || open.has(more);
@@ -148,7 +154,7 @@ export function createTalks(app: App, changed: () => void) {
             }
             const names = [...all.filter(p => !p.loose).map(p => p.name),...[...others.keys()].map(folderName)];
             const found = [...others].flatMap(([path,parts]) => {
-                const name = folderName(path), named = !!query && path.toLowerCase().includes(query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
+                const name = folderName(path), named = !!query && holds(path,query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
                 if (!below.length) return [];
                 const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length)), open = () => connected(app,{path});
                 const show = () => void doing(async () => app.select({project:(await open()).id})), create = () => doing(async () => newSession((await open()).id));

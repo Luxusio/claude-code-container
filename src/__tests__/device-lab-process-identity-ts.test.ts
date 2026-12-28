@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as windowsSystem from "@ccc/device-lab/windows-system-powershell.js";
+import { relateStartTokens } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { readProcessIdentity, readProcessIdentityAsync } from "@ccc/device-lab/providers/state/process-identity.mjs";
 import {
     deviceRuntimeProcessIdentityMatches,
@@ -140,7 +141,8 @@ describe("broker device runtime process identity", () => {
         // At the same moment it may be the recorded one, which an administrator started.
         expect(inspectDeviceRuntimeProcessIdentity({ ...record, startToken: listed.startToken.slice(0, -2) + "7Z" }, service).status).toBe("unavailable");
         expect(await readStableProcessStartAsync(process.pid)).toBe(readStableProcessStart(process.pid));
-        expect(await readStableProcessStartAsync(service)).toBe(listed.startToken);
+        // An administrator reads one digit more.
+        expect(relateStartTokens(listed.startToken, await readStableProcessStartAsync(service))).toBe("same");
     });
 
     it.runIf(process.platform === "win32")("hashes the raw Unicode Windows command line identically through both public identity bindings", async () => {
@@ -314,7 +316,7 @@ describe("native process identity remaining allowance", () => {
             startToken: platform === "win32" ? `windows:${windowsStartToken}` : `utc:${psStartToken}`,
             commandHash: expect.stringMatching(/^[a-f0-9]{64}$/),
         }));
-        expect(probeTimeouts(spawn)).toEqual([5000, 5000]);
+        expect(probeTimeouts(spawn)).toEqual(platform === "win32" ? [20_000, 20_000] : [5000, 5000]);
     });
 
     it.each(["win32", "darwin"] as const)("floors a positive fractional probe allowance on %s", (platform) => {
@@ -331,7 +333,7 @@ describe("native process identity remaining allowance", () => {
         const spawn = mockIdentityProbes(platform);
 
         expect(readDeviceRuntimeProcessIdentity(321, { platform, remainingMs: () => 60_000 })).toBeTruthy();
-        expect(probeTimeouts(spawn)).toEqual([5000]);
+        expect(probeTimeouts(spawn)).toEqual([platform === "win32" ? 20_000 : 5000]);
     });
 
     it.runIf(process.platform === "win32").each([

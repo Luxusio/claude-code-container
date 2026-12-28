@@ -1,8 +1,8 @@
-import { createReadStream } from "node:fs";
-import { open, readdir, stat, type FileHandle } from "node:fs/promises";
+import { readdir, stat, type FileHandle } from "node:fs/promises";
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- every supported version has it, and Codex writes no other form
 import { createZstdDecompress } from "node:zlib";
 import { z } from "zod";
+import { openFile, readFile, UnsafeFile } from "@ccc/safe-files";
 import { nameFrom } from "../domain/name.js";
 
 /** A conversation that a CLI keeps in its own files. CCC reads them when somebody asks and stores nothing of them. */
@@ -37,14 +37,19 @@ export async function read(file: FileHandle, from: number, length: number) {
     const buffer = Buffer.alloc(length), {bytesRead} = await file.read(buffer,0,length,from);
     return buffer.subarray(0,bytesRead).toString("utf8");
 }
-export async function reading<T>(path: string, use: (file: FileHandle) => Promise<T>) {
-    const file = await open(path,"r");
+/** Where files are read. `root`: they have to lie below it, because a container can write there. */
+export interface Place { root?: string }
+export async function reading<T>({root}: Place, path: string, use: (file: FileHandle) => Promise<T>) {
+    const file = await openFile(path,root);
     try { return await use(file); } finally { await file.close(); }
 }
+/** More than any of these tools writes into a file that is only useful as a whole. */
+const longestWhole = 128 * 1024 * 1024;
+export const whole = async ({root}: Place, path: string) => (await readFile(path,longestWhole,root)).toString("utf8");
 /** Codex compresses the files that it has not written to for some days. Only the beginning is unpacked: a whole one can have gigabytes. */
-export async function beginning(path: string, length: number) {
-    if (!path.endsWith(".zst")) return reading(path,file => read(file,0,length));
-    const packed = createReadStream(path,{highWaterMark:chunk}), plain = createZstdDecompress(), parts: Buffer[] = [];
+export async function beginning(place: Place, path: string, length: number) {
+    if (!path.endsWith(".zst")) return reading(place,path,file => read(file,0,length));
+    const packed = (await openFile(path,place.root)).createReadStream({highWaterMark:chunk}), plain = createZstdDecompress(), parts: Buffer[] = [];
     packed.on("error",error => plain.destroy(error));
     try {
         let size = 0;
@@ -131,14 +136,16 @@ export function headCache() {
         return head.found;
     };
 }
+/** Told about each file that was not opened, so that the list does not look complete. */
+export type LeftOut = (error: UnsafeFile) => void;
 /** What was removed or cannot be read is left out: the others are there all the same. */
-export async function each<S>(sources: S[], use: (source: S) => Promise<PastConversation | undefined>) {
+export async function each<S>(sources: S[], use: (source: S) => Promise<PastConversation | undefined>, leftOut?: LeftOut) {
     const found: PastConversation[] = [], left = sources.values();
     await Promise.all(Array.from({length:16},async () => {
         for (const source of left) try {
             const one = await use(source);
             if (one) found.push(one);
-        } catch { /* see above */ }
+        } catch (error) { if (error instanceof UnsafeFile) leftOut?.(error); }
     }));
     return found;
 }

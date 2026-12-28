@@ -7,7 +7,7 @@ import { codes, kindOf } from "../failure/domain/index.js";
 const root = join(import.meta.dirname,"../..");
 /** Areas behind the page. The commands of the terminal print their errors themselves. */
 const areas = ["account","agent","automation","board","credentials","dashboard","environment","failure","files","git","inbox","integration","plugin",
-    "project","repository","server","system","talk","task","terminal","web"];
+    "project","repository","server","system","talk","task","terminal","tool","web"];
 const classes = /^(Ccc|Server|Project|Terminal|Agent|Repository|Integration|Plugin|Answered|Automation|Task|Job|Request)Error$/;
 /** Functions that make such an error of the code they get, and where they take it. */
 const makers: Record<string,number> = {refuse:0,refused:0,stop:0,blocked:0,kill:0,gaveUp:0,problem:0,must:2};

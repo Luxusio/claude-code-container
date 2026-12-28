@@ -6,8 +6,8 @@ export interface VersionScanEntry {
 
 export interface VersionFileScanningPorts {
     readonly listDirectoryEntries: (directory: string) => readonly VersionScanEntry[];
-    readonly observeFileByteSize: (file: string) => number;
-    readonly readVersionFileText: (file: string) => string;
+    /** Throws for a file with more than `most` bytes. */
+    readonly readVersionFileText: (file: string, most: number) => string;
     readonly childPath: (directory: string, name: string) => string;
     readonly sourcePath: (baseDirectory: string, file: string) => string;
 }

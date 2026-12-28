@@ -17,6 +17,8 @@ export interface ContainerLaunchOptions<Identity> {
     containerName: string;
     fullPath: string;
     projectMountPath: string;
+    /** The project and `extraMounts` are attached after the start. */
+    foldersLater?: boolean;
     profile?: string;
     credentialMounts: Array<{ hostPath: string; containerPath: string }>;
     gitIdentityMounts?: Array<{ hostPath: string; containerPath: string }>;

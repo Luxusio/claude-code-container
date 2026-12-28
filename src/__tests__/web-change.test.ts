@@ -4,7 +4,7 @@ import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import ts from "typescript";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { createChange, type ChangePorts } from "../../web/app/change.js";
+import { createChange, createIntent, type ChangePorts } from "../../web/app/change.js";
 import { RequestError, type App, type Change, type PanelModule } from "../../web/app/contract.js";
 import { explain } from "../../web/app/errors.js";
 import { createHost } from "../../web/app/host.js";
@@ -133,6 +133,22 @@ describe("a change that outlives its panel", () => {
         answers[0].done(1);
         expect((await write).told).toBe(true);
         expect(say.mock.calls).toEqual([["로그인 저장소: 추가했습니다."]]);
+    });
+});
+
+describe("the id of a wish", () => {
+    it("stays while nobody knows how it went, and goes when the server shows that it has ended", async () => {
+        const intent = createIntent(), ids: string[] = [];
+        const press = (meaning: unknown = "a") => intent.run(meaning,async id => { ids.push(id); throw lost(); }).catch(() => undefined);
+        await press();
+        intent.ended("another one");
+        await press();
+        expect([ids[1] === ids[0],intent.open()]).toEqual([true,true]);
+        intent.ended(ids[0]);
+        expect(intent.open()).toBe(false);
+        await press();
+        await press("b");
+        expect(new Set(ids).size,"another content is another wish").toBe(3);
     });
 });
 

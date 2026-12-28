@@ -1,4 +1,5 @@
 import { beside, filled, needsPlace, ofProject, type Blank, type Prepared } from "../../src/plugin/domain/index.js";
+import { createIntent } from "../app/change";
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
 import { button, field, form, h, input, notice, row, select, type Child, type Option } from "../ui";
@@ -33,12 +34,12 @@ export const preparedList = (items: PreparedAutomation[], open: (item: PreparedA
 /** Something that the automation uses is not there yet. */
 function lacking(item: PreparedAutomation, {app}: PreparedPorts) {
     const [first] = item.missing, install = !first.installed && first.from;
-    const text = "이 자동화는 플러그인 " + item.missing.map(m => m.plugin).join(", ") + "도 있어야 동작합니다. "
+    const getting = createIntent(), text = "이 자동화는 플러그인 " + item.missing.map(m => m.plugin).join(", ") + "도 있어야 동작합니다. "
         + (first.installed ? "설치는 되어 있지만 켜져 있지 않습니다." : install ? "아래 저장소에서 받습니다. 받은 뒤 플러그인 화면에서 내용을 확인하고 켜세요." : "플러그인 화면에서 추가하세요.");
     return form({title:item.title,action:install ? "받기" : "플러그인 열기",body:[h("p",{},text),install && h("code",{class:"auto-code-line"},first.plugin + "\n" + install)],
         async submit() {
             if (install) await app.change({about:"플러그인 " + first.plugin,done:() => "플러그인을 받았습니다. 확인한 뒤 켜세요.",
-                run:send => send("pluginInstallGit",{url:install,requestId:crypto.randomUUID()})});
+                run:send => getting.run(install,requestId => send("pluginInstallGit",{url:install,requestId}))});
             app.open("plugins");
         },
         failed(error) { const shown = explain(error); return shown && notice(shown); }});
@@ -49,7 +50,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
     const {app,projects,names} = ports, {blanks} = item, values: Record<string,string> = {}, place = needsPlace(blanks);
     let project = ports.project ?? (projects.length === 1 ? projects[0].id : undefined), offered: Choices | undefined, connections: Option[] = [];
     let main: (state: {blocked?: string}) => void = () => undefined;
-    const fields = h("div",{class:"ui-stack"}), sent = {key:"",id:""};
+    const fields = h("div",{class:"ui-stack"}), making = createIntent();
     const blocked = () => {
         if (place && !project) return "프로젝트를 고르세요.";
         const empty = blanks.find(b => !b.optional && !values[b.id]?.trim());
@@ -103,10 +104,8 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
         h("p",{class:"ui-quiet"},"꺼진 채로 만들고 열어 보여 줍니다. 내용을 확인한 뒤 켜세요.")],
         opened(change) { main = change; update(); },
         async submit() {
-            const {plugin,id:automation,version,title:name} = item, made = {name,...(project ? {project} : {}),draft:filled(item,values),origin:{plugin,automation,version}}, key = JSON.stringify(made);
-            // The same request again after a lost answer makes no second copy.
-            if (sent.key !== key) Object.assign(sent,{key,id:crypto.randomUUID()});
-            const {value} = await app.change({about:"자동화 ‘" + name + "’",done:() => "만들었습니다. 아직 꺼져 있습니다.",run:send => send<RuleDetail>("automationCreate",{requestId:sent.id,...made})});
+            const {plugin,id:automation,version,title:name} = item, made = {name,...(project ? {project} : {}),draft:filled(item,values),origin:{plugin,automation,version}};
+            const {value} = await app.change({about:"자동화 ‘" + name + "’",done:() => "만들었습니다. 아직 꺼져 있습니다.",run:send => making.run(made,requestId => send<RuleDetail>("automationCreate",{requestId,...made}))});
             ports.made(value.id);
         },
         failed(error) { const shown = explain(error); return shown && notice(shown); }});

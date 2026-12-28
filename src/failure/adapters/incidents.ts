@@ -51,10 +51,10 @@ const closed = (error: unknown) => {
 /** Known causes that reach this place as exceptions of Node.js or of the shared lock. */
 export function foreseen(error: unknown): CccError | undefined {
     if (error instanceof CccError) return error;
-    const {code} = (error ?? {}) as {code?: unknown};
+    const {code,remedy} = (error ?? {}) as {code?: unknown; remedy?: unknown};
     if (disk.has(String(code)) || closed(error))
         return new CccError("disk","CCC could not write to the disk. Check the free space and the permissions.",{cause:error});
-    if (code === "shared-mutation-lock-timeout") return new CccError("busy","Another CCC process still changes this. Try again in a moment.",{cause:error});
+    if (code === "shared-mutation-lock-timeout") return new CccError("busy",typeof remedy === "string" ? remedy : "Another CCC process still changes this. Try again in a moment.",{cause:error});
 }
 export interface Attempt {
     /** Name of the request. Only names that CCC knows, because it is written to the log. */

@@ -90,7 +90,9 @@ export function ensureIdentityImage(baseImageId: string, identity: ContainerIden
         labelsDigest: serializedLabels => createHash("sha256").update(serializedLabels).digest("hex"),
         withIdentityLock: (key, operation) => {
             const lock = join(locksDir(), `identity-${key}.lock`);
-            return withSharedMutationLock(lock, operation, { waitMs: IDENTITY_LOCK_WAIT_MS, reclaimStale: false });
+            // A build may outlive the CCC that started it. It does no harm to the one that follows: the name of the image stands
+            // for its whole content, so both make the same image.
+            return withSharedMutationLock(lock, operation, { waitMs: IDENTITY_LOCK_WAIT_MS });
         },
         inspectImage,
         observeAccount,

@@ -1,3 +1,4 @@
+import { createIntent } from "../app/change";
 import type { App } from "../app/contract";
 import type { List } from "./model";
 import { explain } from "../app/errors";
@@ -21,7 +22,7 @@ interface Source {
 export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string; shipped?: List["shipped"]; add(action: string, params: object): Promise<unknown>; check(): unknown}) {
     /** `sent` is the place whose request runs or ran last. The user may look at another one before it ends. */
     let selected = shipped.length ? "shipped" : "folder", sent = selected, main: (state: {blocked?: string}) => void = () => undefined;
-    const update = () => main({blocked:sources[selected].blocked()});
+    const update = () => main({blocked:sources[selected].blocked()}), getting = createIntent();
     const text = (name: string, placeholder: string) => {
         const control = input({code:true,placeholder,oninput:update});
         control.name = name;
@@ -55,7 +56,8 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
             blocked:() => url.value.trim() ? "" : "저장소 주소를 입력하세요.",
             submit() {
                 const name = ref.value.trim();
-                return add("pluginInstallGit",{url:url.value.trim(),...(name ? {ref:name} : {}),requestId:crypto.randomUUID()});
+                const wanted = {url:url.value.trim(),...(name ? {ref:name} : {})};
+                return getting.run(wanted,requestId => add("pluginInstallGit",{...wanted,requestId}));
             }},
         file:{label:"파일",text:"다른 CCC에서 저장한 .cccplugin 파일을 설치합니다. 파일이 손상됐는지는 확인하지만 누가 만들었는지는 확인하지 못합니다.",
             fields:[field("패키지 파일",file.control,{around:file.root})],

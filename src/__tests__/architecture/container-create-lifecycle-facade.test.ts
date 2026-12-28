@@ -18,6 +18,9 @@ const native = vi.hoisted(() => ({
 }));
 // These facade owners fabricate host metadata. Keep authority at an explicit
 // typed native boundary; real private-file guard qualification has native owners.
+// These containers are made with their folders. How folders are attached later has its own tests.
+vi.mock("../../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
+vi.mock("../../folder-access.js", async original => ({ ...await original<typeof import("../../folder-access.js")>(), allowedFolders: () => [] }));
 vi.mock("../../runtime/adapters/runtime-bind-authority.js", async original => {
     const actual = await original<typeof import("../../runtime/adapters/runtime-bind-authority.js")>();
     const { validateNativeRuntimeInvocation } = await import("../../runtime/adapters/container-runtime-invocation.js");
@@ -104,10 +107,10 @@ vi.mock("../../session.js", () => ({
 // This facade fixture owns fake host paths; bypass only the two startup lock namespaces.
 vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
     ...await original<typeof import("@ccc/device-lab/device-lab-shared-state.js")>(),
-    withSharedMutationLock: (path: string, operation: () => unknown, options: { waitMs: number; reclaimStale?: boolean }) => {
+    withSharedMutationLock: (path: string, operation: () => unknown, options: { waitMs: number }) => {
         if (!/^\/fixture\/home\/\.ccc\/(?:codex-state\.lock|run\/locks\/identity-[a-f0-9]{64}\.lock)$/.test(path.replace(/\\/g, "/"))) throw new Error("unexpected fixture lock IO");
         expect(operation).toBeTypeOf("function");
-        expect(options).toEqual({ waitMs: path.endsWith("codex-state.lock") ? 600_000 : 1_260_000, reclaimStale: false });
+        expect(options).toEqual({ waitMs: path.endsWith("codex-state.lock") ? 600_000 : 1_260_000 });
         return operation();
     },
 }));

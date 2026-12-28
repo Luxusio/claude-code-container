@@ -49,7 +49,7 @@ const schemas = {
     /** Its own CLI does the same, where that has a way. */
     conversationArchive:z.strictObject({runtime:z.enum(talkRuntimes),environment:z.enum(["local","docker"]),profile:z.string().max(64),conversation,archived:z.boolean()}),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
-        runtime:z.union([z.enum(["shell",...talkRuntimes]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),conversation:conversation.optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
+        runtime:z.union([z.enum(["shell",...talkRuntimes]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),conversation:conversation.optional(),copy:z.boolean().optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */

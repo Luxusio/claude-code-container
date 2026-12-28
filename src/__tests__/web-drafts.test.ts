@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createIntent } from "../../web/app/change.js";
+import { createIntent, createStep } from "../../web/app/change.js";
 import { RequestError } from "../../web/app/contract.js";
 import { continued, createTexts } from "../../web/app/drafts.js";
 
@@ -55,4 +55,14 @@ it("does not take the late end of an earlier wish for the end of the present one
     expect(intent.open()).toBe(true);
     void press("b");
     expect(sent[2]).toBe(sent[1]);
+});
+it("gives up an id of which the server says that nobody will ever know", async () => {
+    expect(await ids([["a",() => new RequestError("uncertain","Nobody knows.",undefined,{uncertain:true})],["a"]])).toEqual([0,1]);
+});
+it("goes on with the step that failed, and repeats the ones before only for something else", async () => {
+    const step = createStep<string>(), send = vi.fn(async (id: string) => id);
+    await expect(step("a",() => Promise.reject(refused()))).rejects.toThrow();
+    const made = await step("a",send);
+    expect([await step("a",send),send.mock.calls.length]).toEqual([made,1]);
+    expect(await step("b",send)).not.toBe(made);
 });

@@ -337,6 +337,17 @@ describe("Hyper-V Windows network low-level client", () => {
         await expect(client.getNetNats({ kind: "name", name: natName })).resolves.toEqual([natItem]);
     });
 
+    it("lists NATs of other programs whatever their name and prefix are, and stays strict for its own", async () => {
+        const foreign = [
+            { instanceId: "a", name: "내 NAT 1", internalAddressPrefix: "10.0.0.0/8" },
+            { instanceId: "b", name: "x".repeat(90), internalAddressPrefix: "" },
+        ];
+        const client = createHyperVWindowsNetworkClient(executorUsing((request) => response(request.operation, foreign)));
+        await expect(client.getNetNats({ kind: "all" })).resolves.toEqual([foreign[0], { ...foreign[1], internalAddressPrefix: null }]);
+        const created = createHyperVWindowsNetworkClient(executorUsing((request) => response(request.operation, [foreign[1]])));
+        await expect(created.createNetNat({ name: natName, internalAddressPrefix: cidr })).rejects.toMatchObject({ code: "result-shape-invalid" });
+    });
+
     // A VM adapter with no usable address is still a real adapter, and host-wide inventory
     // has to keep reporting it -- dropping the record would hide an adapter that is holding
     // a switch in use. Absent is the safe representation because no identity comparison can

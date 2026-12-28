@@ -49,7 +49,7 @@ export function createBrokerWindowsSandboxLifecycle<Prepared, Receipt>(ports: Br
         if(collision?.kind==='preexisting')return {kind:'refused',category:'provider-failed',error:'windows-sandbox-runtime-already-present',detail:collision.error,facts:{device,invoked:false,mutatesHost:false}};
         let runtime:{sandboxId?:string;requestedSandboxId?:string;minimized:boolean}={sandboxId:prepared.sandboxId,minimized:prepared.minimized};
         if(parsed.command==='device_start') {
-            const lock=ports.claimSingleton(ownerId,device,prepared.sandboxId);
+            const lock=ports.claimSingleton(ownerId,device,prepared.sandboxId,...ports.platform==='win32'&&baseline?.ok?[baseline.sandboxIds]:[]);
             if(!lock.ok)return {kind:'refused',category:'conflict',error:'windows-sandbox-host-busy',detail:lock.error,lock:lock.lock};
         }
         const auxiliary=parsed.command==='device_stop'||parsed.command==='device_delete'?ports.cleanupAuxiliary(ownerId,parsed,expected):null;
