@@ -2,29 +2,26 @@ import { fileURLToPath } from "node:url";
 import type { RuntimeName } from "../../runtime/domain/container-runtime.js";
 import { createContainerImagePreparation } from "../application/container-image-preparation.js";
 import type { ImageTagOutcome } from "../ports/container-image-preparation.js";
+import { pasteableArgument } from "../../typed-command.js";
 import { runtimeCli } from "../../container-runtime.js";
 import { CLI_VERSION, IMAGE_NAME } from "../../utils.js";
 import { CccError } from "../../failure/domain/index.js";
 
-/** Copyable POSIX-shell or Windows PowerShell command; execution uses argv. */
+/** To copy into a shell; execution uses argv. */
 export function distributionImageBuildCommand(
     runtime: RuntimeName,
     commandPath = fileURLToPath(new URL("../../../scripts/build-distribution-image.mjs", import.meta.url)),
-    platform: string = process.platform,
+    platform = process.platform,
 ): string {
-    const quotedPath = platform === "win32"
-        ? "'" + commandPath.replace(/'/g, "''") + "'"
-        : "'" + commandPath.replace(/'/g, "'\\''") + "'";
-    return `node ${quotedPath} --runtime ${runtime}`;
+    return `node ${pasteableArgument(commandPath, platform)} --runtime ${runtime}`;
 }
 
 export function distributionImageBuildHint(
     runtime: RuntimeName,
     commandPath = fileURLToPath(new URL("../../../scripts/build-distribution-image.mjs", import.meta.url)),
-    platform: string = process.platform,
+    platform = process.platform,
 ): string {
-    const shell = platform === "win32" ? " (PowerShell)" : "";
-    return `You can build locally instead${shell}: ${distributionImageBuildCommand(runtime, commandPath, platform)}`;
+    return `You can build locally instead: ${distributionImageBuildCommand(runtime, commandPath, platform)}`;
 }
 
 export interface NativeContainerImagePreparationHelpers {

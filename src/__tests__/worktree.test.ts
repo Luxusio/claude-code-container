@@ -11670,12 +11670,13 @@ describe("pasteableArgument", () => {
         ["a Windows path without a space", "C:\\dev\\proj", '"C:\\dev\\proj"'],
         ["a UNC path", "\\\\server\\share\\repo", "'\\\\server\\share\\repo'"],
         ["a path with a quote and an expander", "/project/it's$HOME/api", "'/project/it'\\''s$HOME/api'"],
+        ["a path with a mark of the shell history", "/project/new!/api", "'/project/new!/api'"],
         ["a path with a cmd variable", "/project/%USERPROFILE%/api", "/project/%USERPROFILE%/api"],
     ] as const;
 
     // These quoting contracts run on every host, including hosts without a POSIX shell.
     it.each(cases)("quotes %s without changing its text", (_label, value, expected) => {
-        expect(pasteableArgument(value)).toBe(expected);
+        expect(pasteableArgument(value, "linux")).toBe(expected);
     });
 
     it("hands every quoted argument to an available POSIX shell unchanged", (context) => {
@@ -11703,7 +11704,7 @@ describe("pasteableArgument", () => {
         }
         // Scripts travel through stdin: Windows launchers can reparse a quoted -c argument.
         // One shell parses every case, with NUL framing preserving each result exactly.
-        const script = ["set -e", ...cases.map(([, value]) => `printf '%s\\0' ${pasteableArgument(value)}`)].join("\n") + "\n";
+        const script = ["set -e", ...cases.map(([, value]) => `printf '%s\\0' ${pasteableArgument(value, "linux")}`)].join("\n") + "\n";
         const invocation = `${shell.command} ${shell.args.join(" ")}`;
         const ran = spawnSync(shell.command, shell.args, {
             input: script, encoding: "utf-8", stdio: "pipe",
@@ -11719,7 +11720,7 @@ describe("pasteableArgument", () => {
     });
 
     it("does not put an expanding value inside double quotes", () => {
-        expect(pasteableArgument("/project/$(id)/api")).toBe("'/project/$(id)/api'");
+        expect(pasteableArgument("/project/$(id)/api", "linux")).toBe("'/project/$(id)/api'");
     });
 });
 

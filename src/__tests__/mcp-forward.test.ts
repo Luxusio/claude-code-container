@@ -1,7 +1,9 @@
+import { pasteableArgument } from "../typed-command.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { join } from "path";
 
 const defaultCodexConfigSuffix = join(".ccc", "profiles", "default", "codex", "config.toml");
+const wayBack = `sudo chown -R "$(id -un)" ${pasteableArgument(join("/home/testuser", ".ccc", "profiles", "default", "codex"))}`;
 
 vi.mock("../codex-config-lock.js", () => ({ withCodexConfigLock: vi.fn((operation: () => unknown) => operation()) }));
 
@@ -339,7 +341,7 @@ describe("buildMcpConfig", () => {
             return "{}";
         });
 
-        expect(() => buildMcpConfig()).toThrow(`sudo chown -R "$USER:$USER" "${join("/home/testuser", ".ccc", "profiles", "default", "codex")}"`);
+        expect(() => buildMcpConfig()).toThrow(wayBack);
     });
 
     it("throws an actionable error when Codex config cannot be written", () => {
@@ -355,7 +357,7 @@ describe("buildMcpConfig", () => {
         try { buildMcpConfig(); } catch (error) { failure = error; }
         expect(failure).toBeInstanceOf(Error);
         expect((failure as Error).message).toMatch(/^Unable to write Codex config/);
-        expect((failure as Error).message).toContain(`sudo chown -R "$USER:$USER" "${join("/home/testuser", ".ccc", "profiles", "default", "codex")}"`);
+        expect((failure as Error).message).toContain(wayBack);
     });
 
     it("writes Codex TOML arrays in the exact order needed for MCP startup", () => {

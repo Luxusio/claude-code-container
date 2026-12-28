@@ -9,6 +9,7 @@ import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 import { sameFile } from "./file-identity.js";
+import { pasteableArgument } from "./typed-command.js";
 import { DEFAULT_PROFILE_NAME, locksDir, profilesDir } from "./home-layout.js";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 
@@ -148,9 +149,9 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
     const why = (path: string, metadata: BigIntStats, wanted: "file" | "folder") => {
         if (metadata.isSymbolicLink()) return `${path} is a link. Replace it with a real ${wanted}, for example with a copy of what it leads to.`;
         if (wanted === "file" ? !metadata.isFile() : !metadata.isDirectory()) return `${path} is not a ${wanted}. Move it away.`;
-        if (owner !== undefined && metadata.uid !== owner) return `${path} belongs to another user. Give it back to yourself: sudo chown "$(id -un)" '${path}'`;
+        if (owner !== undefined && metadata.uid !== owner) return `${path} belongs to another user. Give it back to yourself: sudo chown "$(id -un)" ${pasteableArgument(path)}`;
         if (wanted === "file" && metadata.nlink !== 1n) return `${path} has a second name elsewhere, and a change would reach both. Replace it with a copy.`;
-        return `Other users can change ${path}. Allow that only to yourself: chmod go-w '${path}'`;
+        return `Other users can change ${path}. Allow that only to yourself: chmod go-w ${pasteableArgument(path)}`;
     };
     const directories: Array<[string, BigIntStats]> = [];
     let current = root;

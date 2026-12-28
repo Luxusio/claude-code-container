@@ -32,6 +32,7 @@ function fixture() {
         initSubmodules: () => { throw new Error("unexpected-submodule-initialization"); },
         create: () => ({ workspacePath: WORKSPACE, created: [], copied: [] }), damage: () => null,
         repairRegistration: () => { throw new Error("unexpected-metadata-repair"); },
+        mark: branch => `<${branch}>`,
         confirm: async () => { throw new Error("unexpected-opening-prompt"); },
         report: (event) => { state.reports.push(event); return undefined; },
     };
@@ -217,7 +218,7 @@ describe("workspace opening policy", () => {
         f.ports.currentBranch = () => "fea/ture";
         f.ports.confirm = async question => { questions.push(question); return answer; };
         f.ports.repairNested = () => { expect(answer, "a refusal changes nothing").toBe(true); return []; };
-        await expect(f.open()).resolves.toMatchObject({ kind: "refused", reason: "other-branch", error: { message: expect.stringContaining("ccc rm @fea/ture") } });
+        await expect(f.open()).resolves.toMatchObject({ kind: "refused", reason: "other-branch", error: { message: expect.stringContaining("ccc <fea/ture> rm") } });
         answer = true;
         await expect(f.open()).resolves.toEqual({ kind: "opened", path: WORKSPACE });
         expect(questions).toEqual(Array(2).fill({ purpose: "other-branch", current: "fea/ture" }));

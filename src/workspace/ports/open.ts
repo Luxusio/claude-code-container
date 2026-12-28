@@ -30,6 +30,8 @@ export interface WorkspaceOpenPorts {
     create(cwd: string, branch: string): WorktreeResult | Promise<WorktreeResult>;
     damage(error: unknown): WorkspaceDamage | null;
     repairRegistration(repair: WorkspaceRegistrationRepair): WorkspaceRegistrationRepaired | Promise<WorkspaceRegistrationRepaired>;
+    /** Names the workspace of a branch in a command that the user types. */
+    mark(branch: string): string;
     confirm(request: WorkspaceOpenConfirmation): Promise<boolean>;
     report(event: WorkspaceOpenEvent): undefined;
 }

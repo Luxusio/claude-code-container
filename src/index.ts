@@ -397,6 +397,7 @@ async function settleWorkspace(workspacePath: string, sourcePath?: string, remov
     return left.some(record => concerns(workspace, record));
 }
 const workspaceOpen = createWorkspaceOpen({
+    mark: branch => workspaceMark(branch),
     settle: async (path, cwd) => { await settleWorkspace(path, cwd); },
     path: (cwd, branch) => getWorkspacePath(cwd, branch),
     projectId: path => getProjectId(path),
@@ -1040,7 +1041,7 @@ export async function main(): Promise<void> {
     if (unknown !== undefined) {
         console.error(`Error: ccc ${command} does not know "${terminalSafeLiteral(unknown)}". Nothing was changed. To see the usage: ccc --help`
             + (command === "shell" ? "\nTo run a command in the container, leave out the word shell, for example: ccc npm install" : "")
-            + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc ${workspaceMark(terminalSafeLiteral(unknown))} rm` : ""));
+            + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc ${workspaceMark(unknown)} rm` : ""));
         process.exit(1);
     }
     let cwd = process.cwd();

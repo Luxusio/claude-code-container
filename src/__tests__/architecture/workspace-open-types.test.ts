@@ -64,7 +64,7 @@ describe("workspace opening typed consumer", () => {
             missingRegistration: () => false, registrationPreflight: unexpected, recoverRegistration: unexpected,
             recoveryError: unexpected, inspectWorkspace: unexpected, assertWorkspace: unexpected, currentBranch: unexpected, repairNested: unexpected,
             broken: unexpected, repairContent: unexpected, submoduleRepos: unexpected, initSubmodules: unexpected,
-            create: unexpected, damage: unexpected, repairRegistration: unexpected, confirm: unexpected, report: unexpected,
+            create: unexpected, damage: unexpected, repairRegistration: unexpected, confirm: unexpected, mark: unexpected, report: unexpected,
         };
         const outcome: WorkspaceOpenOutcome = await createWorkspaceOpen(ports).open("/source", "invalid");
         expect(locked).toBe(false);
