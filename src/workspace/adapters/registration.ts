@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, renameSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import {
@@ -14,7 +14,7 @@ import { currentRef, currentRefArguments, managedHeadIs, worktreeRegistryEntryMa
 import { isBranchMissing, noticeLostCommit } from "./lost-commits.js";
 import {
     assertQuarantinedIdentity, createPrivateQuarantine, deleteRest, type QuarantineLocation, removePrivateQuarantine,
-    rollbackQuarantinedPath, UndeletableRestError,
+    moveAside, rollbackQuarantinedPath, UndeletableRestError,
 } from "./quarantine.js";
 import {
     assertNestedRepositoryIdentity, captureNestedRepositoryIdentity, pinnedNestedRepositoryEnvironment,
@@ -141,7 +141,7 @@ export function removeRegisteredWorktree(
         assertTargetGeneration();
         assertDirectoryIdentity(worktreePath, expectedIdentity);
         assertDirectoryIdentity(dirname(worktreePath), parentIdentity);
-        renameSync(worktreePath, quarantine.path);
+        moveAside(worktreePath, quarantine.path);
         assertSource();
         assertDirectoryIdentity(quarantine.directory, quarantine.directoryIdentity);
         relocateTargetIdentity(quarantine.path);

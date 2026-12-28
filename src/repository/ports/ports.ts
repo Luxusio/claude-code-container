@@ -36,6 +36,8 @@ export interface Git {
     enclosing(path: string): string | undefined;
     /** `except`: names of working trees below it that are looked at on their own. */
     status(path: string, except?: readonly string[]): Promise<Status>;
+    /** Changed files that another program keeps from everyone, so that nobody can tell what is in them. Only Windows has them. */
+    open(path: string): Promise<string[]>;
     /** Submodules without files, as Git leaves them in a new worktree. */
     emptySubmodules(path: string): Promise<number>;
     operation(directory: string): string | undefined;

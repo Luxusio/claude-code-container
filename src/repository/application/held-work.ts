@@ -9,11 +9,12 @@ export interface HeldOptions {
     except?: readonly string[];
 }
 /** The one look at the work in a folder before it is removed. The panels and `ccc @branch rm` both decide on its answer. */
-export async function heldWork(git: Pick<Git,"status" | "leftovers" | "locked" | "operation">, path: string, links: Links, {branch,except}: HeldOptions = {}) {
+export async function heldWork(git: Pick<Git,"status" | "open" | "leftovers" | "locked" | "operation">, path: string, links: Links, {branch,except}: HeldOptions = {}) {
     const status = await git.status(path,except);
     const newBranch = branch !== undefined && status.branch === branch;
     const rest = await git.leftovers(path,newBranch ? branch : undefined,except);
-    const facts: WorkFacts = {locked:git.locked(links.directory),operation:git.operation(links.directory),changes:status.changes + rest.hidden.length,
+    const open = status.changes ? await git.open(path) : [];
+    const facts: WorkFacts = {locked:git.locked(links.directory),operation:git.operation(links.directory),changes:status.changes + rest.hidden.length - open.length,open,
         unpushed:rest.unpushed,submoduleWork:rest.submoduleWork,users:rest.users,unreadable:rest.unreadable,nested:rest.nested};
     return {status,newBranch,rest,facts};
 }
