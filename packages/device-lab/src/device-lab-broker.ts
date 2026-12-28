@@ -1,4 +1,4 @@
-import { deviceNameSlug } from "@ccc/device-lab/providers/domain/device-name.mjs";
+import { deviceNameSlug, newDeviceIdFault } from "@ccc/device-lab/providers/domain/device-name.mjs";
 import { waitForExpectedRuntimeExitSync, waitForExpectedRuntimeExitAsync } from "./device-lab/adapters/process/runtime-exit.js";
 import { recordedFileAnswer, recordedFileQuestion, type RecordedFile } from "../providers/domain/recorded-file.mjs";
 import { isUnfinishedMp4 } from "./device-lab/adapters/unfinished-mp4.js";
@@ -5494,6 +5494,9 @@ function validateCommandParams(params: unknown, admittedDeviceId?: string): Comm
     if (!deviceId || deviceId.length > 128 || /[^a-zA-Z0-9._:-]/.test(deviceId)) {
         return { ok: false, status: 400, error: "invalid-device-id" };
     }
+    // Devices that have such an id already stay usable.
+    const idFault = command === "device_create" ? newDeviceIdFault(deviceId) : null;
+    if (idFault) return { ok: false, status: 400, error: "invalid-device-id", detail: idFault };
     const dryRun = input.dryRun === true;
     return {
         ok: true,

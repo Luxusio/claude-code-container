@@ -27,4 +27,9 @@ describe("broker owner identity claims", () => {
             ok: false, error: "owner-device-identity-conflict", field: "serial", value: "occupied", existing,
         });
     });
+    it("takes an ID that differs only in the case of its letters for the same device folder", () => {
+        const existing = { id: "Work", name: "a" };
+        expect(ownerIdentityConflict([existing], { id: "work" }, ["id"])).toMatchObject({ error: "owner-device-id-conflict", existing });
+        expect(ownerIdentityConflict([existing], { id: "other", name: "A" }, ["id", "name"])).toBeNull();
+    });
 });

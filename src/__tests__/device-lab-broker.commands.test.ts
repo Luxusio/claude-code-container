@@ -327,6 +327,29 @@ describe("device-lab host broker lifecycle commands", () => {
         } finally { await close(server); cleanupOwner(ownerId); }
     });
 
+    it("refuses a new sandbox whose id leads to files of CCC or of another sandbox, and changes nothing", async () => {
+        const cwd = "/project/broker-new-sandbox-ids", ownerId = deviceLabOwnerId(cwd);
+        const stateRoot = writeBrokerDevices(ownerId, "windows", [{ id: "Work", name: "Work", backend: "windows-sandbox", ownerId, status: "stopped" }]);
+        const stateFile = join(stateRoot, "devices.json"), before = readFileSync(stateFile, "utf8"), files = readdirSync(stateRoot);
+        const commandRunner = vi.fn();
+        const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, platform: "win32", providerPaths: { "powershell.exe": "/fake/powershell.exe", "WindowsSandbox.exe": "/fake/WindowsSandbox.exe" }, commandRunner });
+        const baseUrl = await listen(server);
+        const create = async (deviceId: string) => {
+            const response = await fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.command.invoke", params: { backend: "windows-sandbox", command: "device_create", deviceId, name: "new" } }) });
+            return { status: response.status, body: await response.json() };
+        };
+        try {
+            for (const id of ["operations", "devices.json", "a:b"]) {
+                expect(await create(id), id).toMatchObject({ status: 400, body: { ok: false, error: "invalid-device-id", detail: expect.stringContaining("Choose another one") } });
+            }
+            expect(await create("work")).toMatchObject({ status: 409, body: { ok: false } });
+            expect(readFileSync(stateFile, "utf8")).toBe(before);
+            expect(readdirSync(stateRoot).filter(name => name !== "operations")).toEqual(files);
+            expect(commandRunner).not.toHaveBeenCalled();
+        } finally { await close(server); cleanupOwner(ownerId); }
+    });
+
     it.each(["record", "private-root", "network-allocation"] as const)("refuses generated Hyper-V identity collisions with %s before recovery or image preparation", async residue => {
         const cwd = `/project/broker-generated-${residue}-collision`;
         const ownerId = deviceLabOwnerId(cwd), uuid = "11111111-2222-4333-8444-555555555555";
