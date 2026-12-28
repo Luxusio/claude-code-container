@@ -305,6 +305,8 @@ it("public start/stop binds an allocated loopback port and refuses missing origi
     expect(PROXY_PORT).toBe(19999); const server = await startProxy(0); servers.add(server);
     const address = server.address(); if (!address || typeof address === "string") throw new Error("Missing proxy address");
     expect(address.address).toBe("127.0.0.1"); expect(address.port).toBeGreaterThan(0);
-    const client = track(net.createConnection({ host: "127.0.0.1", port: address.port })); await once(client, "close");
+    const client = track(net.createConnection({ host: "127.0.0.1", port: address.port }));
+    // Windows can report the refusal as a reset. It is one either way.
+    client.on("error", () => undefined); await new Promise(done => client.once("close", done));
     expect(stopProxy(server)).toBeUndefined(); expect(server.listening).toBe(false);
 });
