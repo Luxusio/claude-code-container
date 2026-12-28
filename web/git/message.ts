@@ -4,14 +4,10 @@ import type { Choice } from "./choices";
 import { h, notice, type NoticeContent } from "../ui";
 import { RequestError } from "../app/contract";
 
-/** What Git or a hook wrote, for the user to read and copy. */
-export const outputOf = (error: unknown) => {
-    const output = error instanceof RequestError ? (error.details as {output?: unknown} | undefined)?.output : undefined;
-    return typeof output === "string" && output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined;
-};
 interface More {
     /** `state` for what went differently than wanted. */
     kind?: "info" | "state";
+    /** Text for the user to read and copy. */
     output?: string;
     next?: {label: string; run(): unknown};
     /** What was read, if this is said after every reading. It is said once and goes when `done` is called for it. */
@@ -81,7 +77,7 @@ export class Message {
         if (same) return;
         const {next} = shown, repeated = again && (() => this.again?.());
         this.show(shown,{check:repeated ?? this.check,...(repeated ? {again:repeated} : {}),
-            next:next ? {label:next.label,run:() => this.app.open(next.panel,next.scope)} : step},outputOf(error));
+            next:next ? {label:next.label,run:() => this.app.open(next.panel,next.scope)} : step});
         this.about = about;
         this.said.delete(about);
         if (about) this.told.add(about);
