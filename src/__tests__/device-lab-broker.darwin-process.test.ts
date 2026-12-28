@@ -83,7 +83,7 @@ describe("Darwin broker listener process verification", () => {
         expect(actual).toMatchObject({ pid: 12345, commandLine, processIdentity });
         expect(spawn.mock.calls).toEqual([
             ["/usr/sbin/lsof", ["-nP", "-iTCP:17373", "-sTCP:LISTEN", "-Fp"], expect.objectContaining({ timeout: 5000 })],
-            ["/bin/ps", ["-ww", "-p", "12345", "-o", "command="], expect.objectContaining({ timeout: 5000 })],
+            ["/bin/ps", ["-ww", "-p", "12345", "-o", "command="], expect.objectContaining({ timeout: 5000, env: { LC_ALL: "en_US.UTF-8" } })],
         ]);
         expect(read).toHaveBeenCalledWith(12345, { platform: "darwin" });
     });

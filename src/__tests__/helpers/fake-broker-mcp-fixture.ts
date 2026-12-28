@@ -1,3 +1,4 @@
+import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { canonicalWindowsPowerShellPath, windowsStartTokenExpression } from "@ccc/device-lab/windows-system-powershell.js";
 import { chmodSync, writeFileSync } from "fs";
 import { createServer } from "http";
@@ -64,7 +65,7 @@ function processStartToken() {
   if (process.platform === "win32") {
     const executable = ${JSON.stringify(canonicalWindowsPowerShellPath())};
     if (!executable) return null;
-    const script = "$P = Get-Process -Id " + process.pid + "; [Console]::Out.Write(" + ${JSON.stringify(windowsStartTokenExpression("$P"))} + ")";
+    const script = ${JSON.stringify(`${windowsSystemModulesOnly}; `)} + "$P = Get-Process -Id " + process.pid + "; [Console]::Out.Write(" + ${JSON.stringify(windowsStartTokenExpression("$P"))} + ")";
     const result = require("child_process").spawnSync(executable, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 5000, windowsHide: true });
     return result.status === 0 && result.stdout.trim() ? "windows:" + result.stdout.trim() : null;
   }
@@ -197,7 +198,7 @@ function processStartToken() {
   if (process.platform === "win32") {
     const executable = ${JSON.stringify(canonicalWindowsPowerShellPath())};
     if (!executable) return null;
-    const script = "$P = Get-Process -Id " + process.pid + "; [Console]::Out.Write(" + ${JSON.stringify(windowsStartTokenExpression("$P"))} + ")";
+    const script = ${JSON.stringify(`${windowsSystemModulesOnly}; `)} + "$P = Get-Process -Id " + process.pid + "; [Console]::Out.Write(" + ${JSON.stringify(windowsStartTokenExpression("$P"))} + ")";
     const result = require("child_process").spawnSync(executable, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 5000, windowsHide: true });
     return result.status === 0 && result.stdout.trim() ? "windows:" + result.stdout.trim() : null;
   }
