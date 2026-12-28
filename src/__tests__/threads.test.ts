@@ -369,6 +369,15 @@ it("says nothing about old work of an earlier version whose session is gone, and
     done("new1"); await news(t); expect(told).toHaveBeenCalledOnce(); expect(lastNews()).toContain("고쳤습니다");
 });
 
+it("goes on with old work of an earlier version whose session was opened again under another ID", async () => {
+    const t = withMain(); await work1(t); const path = threadStore(project).path(), {content} = JSON.parse(readFileSync(path,"utf8")) as {content: object};
+    const {session: own,at} = threadStore(project).read().notes[0].work!;
+    writeFileSync(path,JSON.stringify({version:1,content:{...content,notes:[{key:own,work:{session:own,at}}]}}));
+    replace(own,"new2"); await news(t);
+    expect(threadStore(project).read().notes).toMatchObject([{work:{session:"new2",moved:now}}]); expect(threadStore(project).read().notes[0].work).not.toHaveProperty("old");
+    done("new2"); await news(t); expect(told).toHaveBeenCalledOnce(); expect(lastNews()).toContain("고쳤습니다");
+});
+
 it("makes room with a thread that the user went on in, and says that its work ended without a report", async () => {
     const t = withMain(); talks.set("main","m"); await work1(t); await news(t);
     byUser.set("new1",now); Object.assign(sessions[1],{activity:{state:"ready",since:now}}); now += 200_000; await news(t); expect(told).not.toHaveBeenCalled();
