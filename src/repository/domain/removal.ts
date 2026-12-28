@@ -54,6 +54,20 @@ export const objections = (facts: RemovalFacts) => checks.filter(([,,applies]) =
 export const workObjections = (facts: WorkFacts) =>
     objections({...facts,unfinished:false,replaced:false,remains:false,broken:false,sessions:0,lastFolder:false});
 
+/** Why a container stays although its folder goes. `unknown`: nobody can tell what became of it. */
+export interface LeftContainer { name: string; why: "used" | "runs" | "work" | "unverified" | "failed" | "unknown" }
+const stays: Record<LeftContainer["why"],(name: string) => string> = {
+    used:name => name + " 컨테이너는 같은 위치에 새 폴더가 생겨 그대로 두었습니다.",
+    runs:name => name + " 컨테이너는 그 사이 다시 실행되어 그대로 두었습니다. 그 안에서 하던 일을 먼저 확인하세요.",
+    work:name => name + " 컨테이너에는 다른 곳에 없는 세션 파일이 있을 수 있어 그대로 두었습니다. 터미널에서 파일을 꺼낸 뒤 필요 없으면 지우세요: docker cp " + name + ":/home/ccc " + name,
+    unverified:name => name + " 컨테이너는 이 폴더의 것인지 확인할 수 없어 그대로 두었습니다.",
+    // Only here nothing is lost by it.
+    failed:name => name + " 컨테이너는 Docker가 지우지 못했습니다. 터미널에서 지울 수 있습니다: docker rm " + name,
+    unknown:name => name + " 컨테이너를 지웠는지 확인하지 못했습니다. 터미널에서 남아 있는지 볼 수 있습니다: docker ps -a",
+};
+/** No panel has words of its own for it, so it is in the language of the page. */
+export const leftText = (left: LeftContainer[]) => left.length ? left.map(({name,why}) => stays[why](name)).join(" ") : undefined;
+
 /** A connected folder below the one to be removed. `recorded` is the path that its project shows, an older one if the folder was
  *  moved. `alone`: its project has no folder outside of the one to be removed. */
 export interface FolderBelow { path: string; recorded: string; project: string; name: string; archived: boolean; alone: boolean }

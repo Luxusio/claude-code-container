@@ -379,14 +379,14 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return undefined;
             if (!left(project)) show("정리하는 중입니다.");
             const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,missing:facts.missing,deletesBranch:facts.branchEnd === "deleted"};
-            const {branch,containers} = await write<{branch?: BranchEnd; containers?: string[]}>(send,"repositoryClean",{project,copy,...seen});
+            const {branch,left:rest} = await write<{branch?: BranchEnd; left?: string}>(send,"repositoryClean",{project,copy,...seen});
             const ends: Record<BranchEnd,string> = {
                 deleted:" 로컬 브랜치도 지웠습니다.",
                 kept:" 브랜치는 남겼습니다.",
                 unknown:" 브랜치가 남았는지는 확인하지 못했습니다. Git 패널에서 확인하세요.",
             };
             return "작업 사본을 정리했습니다." + (branch ? " " + facts.branch + ends[branch] : "")
-                + (containers ? " 멈춘 컨테이너는 지우지 못해 남아 있습니다. 터미널에서 지울 수 있습니다: docker rm " + containers.join(" ") : "");
+                + (rest ? " " + rest : "");
         });
     }
     /** For a copy that cannot be cleaned up, or whose folder the user wants to keep. Asks nothing outside, so it always works. */

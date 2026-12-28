@@ -17,9 +17,9 @@ import { getProjectId } from "../../utils.js";
 import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
 import { createNativeWorkspaceCliContainerRuntime } from "../../workspace/adapters/workspace-cli-container-runtime.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
-import { claimKey, containerPrefix, containerRunning, internal, keeper, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
+import { claimKey, containerPrefix, containerRunning, internal, isThere, keeper, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
 import { untilEnded } from "../application/keeper.js";
-import type { Job, Phase } from "../domain/environment.js";
+import type { Job, Phase, Undeleted } from "../domain/environment.js";
 
 export class JobError extends CccError {}
 type Progress = (phase: Phase) => void;
@@ -168,18 +168,22 @@ export async function replace(job: Job, progress: Progress, ready: () => void) {
 }
 
 /** Deletes these containers of a folder that is gone, as `ccc @branch rm` does. Answers those that stay. */
-export function discard(root: string, names: string[]): string[] {
+export function discard(root: string, names: string[]): Undeleted[] {
     const runtime = createNativeWorkspaceCliContainerRuntime(), own = getContainerName(root);
-    return withProjectFamilyLifecycleLock(getProjectId(root),() => names.filter(name => {
-        try {
-            const found = name === own || name.startsWith(own + "--p--") ? leftWithName(root,name) : undefined;
-            // The user agreed to delete containers that stood still.
-            if (found === undefined || found?.running) throw new Error(found ? "It runs again." : "It could not be verified as one of this folder.");
-            if (found) runtime.remove(found.containerId);
-            return false;
-        } catch (error) {
-            console.error(`[ccc] The container ${name} was not deleted: ${(error as Error).message}`);
-            return true;
-        }
+    /** Why it stays, if it does. */
+    function why(name: string): Undeleted["why"] | undefined {
+        // Somebody made a new folder there, and may have agreed to nothing.
+        if (isThere(root)) return "used";
+        const found = name === own || name.startsWith(own + "--p--") ? leftWithName(root,name) : undefined;
+        if (found === null) return undefined;
+        if (!found) return "unverified";
+        if (found.running) return "runs";
+        try { runtime.remove(found.containerId); }
+        catch (error) { return error instanceof CccError && error.code === "confirm" ? "work" : "failed"; }
+        return undefined;
+    }
+    return withProjectFamilyLifecycleLock(getProjectId(root),() => names.flatMap(name => {
+        const reason = why(name);
+        return reason ? [{name,why:reason}] : [];
     }));
 }

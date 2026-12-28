@@ -7,7 +7,7 @@ import { cccHome } from "../../home-layout.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
-import type { Files, FolderChange, Job, Observation, Operation } from "../domain/environment.js";
+import type { Files, FolderChange, Job, Observation, Operation, Undeleted } from "../domain/environment.js";
 
 const run = promisify(execFile);
 /** How to start the process. Tests that run from TypeScript sources add a loader. */
@@ -20,12 +20,14 @@ const observation: z.ZodType<Observation> = z.object({state:z.enum(["none","stop
     claims:z.array(z.object({key:z.string(),pid:z.int().optional(),tool:z.string().optional(),session:z.string().optional()}))});
 const files: z.ZodType<Files | null> = z.object({total:count,moved:z.boolean(),groups:z.array(z.object({path:z.string(),count}))}).nullable();
 
+const left: z.ZodType<Undeleted[]> = z.array(z.object({name:z.string(),why:z.enum(["used","runs","work","unverified","failed","unknown"])}));
+
 /** The container code of CCC waits synchronously, so it never runs inside the server. */
 export function worker(launcher = defaultLauncher()) {
     const options = () => ({cwd:cccHome(),env:terminalEnvironment(cccHome()),windowsHide:true});
-    async function read<T>(schema: z.ZodType<T>, args: string[]) {
+    async function read<T>(schema: z.ZodType<T>, args: string[], timeout = 90000) {
         await requireHelper("environment");
-        const {stdout} = await run(launcher.command,[...launcher.args,...args],{...options(),timeout:90000,killSignal:"SIGKILL",maxBuffer:4 * 1024 * 1024});
+        const {stdout} = await run(launcher.command,[...launcher.args,...args],{...options(),timeout,killSignal:"SIGKILL",maxBuffer:4 * 1024 * 1024});
         return schema.parse(JSON.parse(stdout));
     }
     const detached = (args: string[], failed: (error: Error) => void) => {
@@ -36,8 +38,8 @@ export function worker(launcher = defaultLauncher()) {
     return {
         observe: (root: string, profile: string, left = false) => read(observation,["observe",root,profile,...(left ? ["left"] : [])]),
         files: async (container: string) => await read(files,["files",container]) ?? undefined,
-        /** Answers the containers that stay. */
-        discard: (root: string, names: string[]) => read(z.array(z.string()),["discard",root,JSON.stringify(names)]),
+        /** Answers the containers that stay. Moving work out of one takes up to ten minutes. */
+        discard: (root: string, names: string[]) => read(left,["discard",root,JSON.stringify(names)],12 * 60000),
         /** How many containers it was changed in. Throws with the reason if one did not take it. */
         async folder(change: FolderChange) {
             const {changed,problem,inUse} = await read(z.object({changed:count.optional(),problem:z.string().optional(),inUse:z.literal(true).optional()}),["folder",JSON.stringify(change)]);

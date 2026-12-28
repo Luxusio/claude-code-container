@@ -1,5 +1,6 @@
 import type { CheckoutState, LeavingFolder } from "../../project/domain/index.js";
 import type { Base, FolderIdentity, GitLink, Records } from "../domain/records.js";
+import type { LeftContainer } from "../domain/removal.js";
 
 export interface Status {
     head?: string;
@@ -142,9 +143,10 @@ export interface Ports {
     outsideUsers(path: string): Promise<number | "unknown">;
     /** Containers that stand still. Without this port nobody looks for them. */
     containers?: {
-        stopped(path: string): Promise<string[]>;
+        /** By path, only of those that have any. */
+        stopped(paths: string[]): Promise<Map<string,string[]>>;
         /** Deletes them after their folder. Answers those that stay. */
-        discard(path: string, names: string[]): Promise<string[]>;
+        discard(path: string, names: string[]): Promise<LeftContainer[]>;
     };
     /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
     beforeRemove?(folder: LeavingFolder): Promise<void>;

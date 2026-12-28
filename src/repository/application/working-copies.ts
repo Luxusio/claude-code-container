@@ -1,4 +1,4 @@
-import { isSame, objections, releaseFirst, RepositoryError, type Copy, type GitLink, type WorkFacts } from "../domain/index.js";
+import { isSame, objections, releaseFirst, RepositoryError, type Copy, type GitLink, type LeftContainer, type WorkFacts } from "../domain/index.js";
 import type { Ports } from "../ports/index.js";
 import { heldWork, type Links } from "./held-work.js";
 
@@ -117,13 +117,13 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
             const users = await outsideUsers(folder);
             if (users === "unknown") containersUnknown = true; else outside += users;
         }
-        /** By the path that the folder had when they were made. */
-        const stopped = new Map<string,string[]>();
-        for (const folder of used) {
-            const names = await containers?.stopped(folder) ?? [];
-            if (names.length) stopped.set(folder,names);
-        }
-        const names = [...stopped.values()].flat();
+        // By the path that the folder had when they were made. Somebody else may have a folder and containers there now.
+        const {copies} = store.read(), copy = copyAt(path), ownIds = new Set(own.connections.map(c => c.id));
+        const isFree = (folder: string) => !places.isAway(folder) && !places.exists(folder) && !all.some(c => c.recorded === folder && !ownIds.has(c.id))
+            && !copies.some(c => c.path === folder && c.id !== copy?.id);
+        const before = own.folders.filter(f => f.path === path).flatMap(f => f.earlier).filter(isFree);
+        const stopped = containersUnknown ? undefined : await containers?.stopped([...new Set([path,...before])]);
+        const names = [...stopped?.values() ?? []].flat();
         const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.lost ?? registered?.lost ?? []].sort();
         return {[looked]:true as const,path,registration:registered !== undefined,
             status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
@@ -271,10 +271,10 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         },
         /** Deletes the folder with its containers, and its branch only with the permission for that.
          *  Answers what became of that branch, and the containers that stay. */
-        async remove({common,path,folder,deletion,containers:stopped}: Removal): Promise<{end?: BranchEnd; containers: string[]}> {
+        async remove({common,path,folder,deletion,containers:stopped}: Removal): Promise<{end?: BranchEnd; containers: LeftContainer[]}> {
             if (folder) await removeFolder(common,path,folder.force,deletion?.at);
-            const left: string[] = [];
-            for (const [place,names] of stopped) left.push(...await containers?.discard(place,names) ?? names);
+            const left: LeftContainer[] = [];
+            for (const [place,names] of stopped) left.push(...await containers!.discard(place,names));
             if (!deletion) return {containers:left};
             // Removing the folder can take minutes, so the other places of the commits are looked up again.
             const now = await checkBranch(common,deletion.name,path,deletion.at);

@@ -296,7 +296,8 @@ function handleWorktreeList(cwd: string, profile?: string): void {
     console.log("\n=== Workspaces ===\n");
 
     // Without an answer of the engine nobody knows about containers.
-    const answers = !lacksContainerRuntime() && isDockerRunning();
+    let answers = false;
+    try { answers = !lacksContainerRuntime() && isDockerRunning(); } catch { /* The one that CCC_RUNTIME names is not there. */ }
     for (const ws of workspaces) {
         const containerName = getContainerName(ws.path, profile);
         let status = "";

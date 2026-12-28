@@ -37,9 +37,11 @@ const belongsTo = (path: string) => {
     const own = getContainerName(path);
     return (name: string) => name === own || name.startsWith(own + "--p--");
 };
-/** Containers of this folder that stand still, for every profile. An engine that does not answer names none. */
-export const stoppedContainers = async (path: string, findEngine = containerEngine) =>
-    names(await listAll(["-a","--filter","status=exited","--filter","status=created"],findEngine)).filter(belongsTo(path)).sort();
+/** Containers of these folders that stand still, for every profile. An engine that does not answer names none. */
+export async function stoppedContainers(paths: string[], findEngine = containerEngine) {
+    const found = names(await listAll(["-a","--filter","status=exited","--filter","status=created"],findEngine)).sort();
+    return new Map(paths.map(path => [path,found.filter(belongsTo(path))] as const).filter(([,own]) => own.length));
+}
 /** Sessions of the ccc command and containers of this folder, for every profile. `unknown`: no session, but the engine does not answer. */
 export async function outsideUsers(path: string, findEngine = containerEngine): Promise<number | "unknown"> {
     const running = await runningContainers(findEngine);
