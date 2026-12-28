@@ -172,25 +172,29 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         attachFolders(id,[at(below,"/project/album")]);
         expect(hasFolders(id,["/project/album"])).toBe(true);
     });
-    it("knows a folder by its name where the engine numbers files in another way",() => {
-        const remote = vi.mocked(isContainerHostRemote).mockReturnValue(true), below = join(photos,"앨범 One".normalize("NFD")), run = vi.mocked(runtimeSpawnSync), ask = run.getMockImplementation()!;
+    it("knows a folder by a file in it where the engine numbers files in another way, and by its name what can hold none",() => {
+        const remote = vi.mocked(isContainerHostRemote).mockReturnValue(true), [below,song] = ["앨범 One","노래 One"].map(name => join(photos,name.normalize("NFD"))), run = vi.mocked(runtimeSpawnSync), ask = run.getMockImplementation()!;
         mkdirSync(below,{recursive:true});
+        writeFileSync(song,"song");
         // The inode of another system.
         let path = (name: string) => name, marks = true;
         const asked: string[] = [];
-        run.mockImplementation((args,options) => ask(args.map(a => a.replace(/^(0|\.\S+) \d+ \d+ ([^]*)$/,(_,how: string,name: string) => {
+        run.mockImplementation((args,options) => ask(args.map(a => a.replace(/^([0p]|\.\S+) \d+ \d+ ([^]*)$/,(_,how: string,name: string) => {
             asked.push(how[0]);
             return (marks ? how : "0") + " 1 1 " + path(name);
         })),options));
-        const attach = (target: string) => { asked.length = 0; attachFolders(id,[at(below,target)]); return asked.join(""); };
+        const attach = (target: string, host = below) => { asked.length = 0; attachFolders(id,[at(host,target)]); return asked.join(""); };
         try {
-            expect(attach("/project/album")).toBe("0");
-            // No name that is known here: a file in the folder decides.
-            path = name => name.replaceAll("One","Two");
-            expect(attach("/project/second")).toBe("0.");
+            // An engine that does not see the folder has an empty one with the same name, so the name proves nothing.
+            expect(attach("/project/album")).toBe("0.");
             expect(readdirSync(below)).toEqual([]);
             marks = false;
             expect(() => { attach("/project/third"); }).toThrow("another folder is in its place");
+            marks = true;
+            expect(attach("/project/song",song)).toBe("0p");
+            expect(inside("cat /project/song").stdout).toBe("song");
+            path = name => name.replaceAll("One","Two");
+            expect(() => { attach("/project/other song",song); }).toThrow("another folder is in its place");
         } finally { run.mockImplementation(ask); remote.mockReset(); }
     });
     it("notices that another folder is at the path now, and attaches that one",() => {

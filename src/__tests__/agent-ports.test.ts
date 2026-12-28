@@ -112,7 +112,8 @@ it("asks a silent owner once, not again for each project", async () => {
     expect(call).toHaveBeenCalledOnce();
 });
 
-it("listens itself on the known port when the owner that was silent turns out to be of an earlier version", async () => {
+// Only Linux asks the owner. The addresses of agents there are files, which Windows has no sockets at.
+local("listens itself on the known port when the owner that was silent turns out to be of an earlier version", async () => {
     vi.stubEnv("HOME",home);
     const free = createServer().listen(0,"127.0.0.1"); await once(free,"listening"); const {port} = free.address() as AddressInfo; free.close(); await once(free,"close");
     let code = "owner-unresponsive";

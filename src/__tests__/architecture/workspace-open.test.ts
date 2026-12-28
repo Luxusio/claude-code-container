@@ -27,7 +27,7 @@ function fixture() {
         recoveryError: createWorkspaceOpenPresentation({ prompt: async () => "n", report: () => undefined, reportError: () => undefined, safeLiteral: text => text, pasteable: text => text }).recoveryError,
         inspectWorkspace: () => { held(); return undefined; },
         assertWorkspace: (_path, _cwd, allowTrackedGitlinks) => { held(); state.finalGuard = allowTrackedGitlinks; return undefined; },
-        currentBranch: () => BRANCH, repairNested: () => [], broken: () => [],
+        mark: branch => `<${branch}>`, currentBranch: () => BRANCH, repairNested: () => [], broken: () => [],
         repairContent: async () => { throw new Error("unexpected-content-repair"); }, submoduleRepos: () => null,
         initSubmodules: () => { throw new Error("unexpected-submodule-initialization"); },
         create: () => ({ workspacePath: WORKSPACE, created: [], copied: [] }), damage: () => null,
@@ -217,7 +217,7 @@ describe("workspace opening policy", () => {
         f.ports.currentBranch = () => "fea/ture";
         f.ports.confirm = async question => { questions.push(question); return answer; };
         f.ports.repairNested = () => { expect(answer, "a refusal changes nothing").toBe(true); return []; };
-        await expect(f.open()).resolves.toMatchObject({ kind: "refused", reason: "other-branch", error: { message: expect.stringContaining("ccc rm @fea/ture") } });
+        await expect(f.open()).resolves.toMatchObject({ kind: "refused", reason: "other-branch", error: { message: expect.stringContaining("ccc rm <fea/ture>") } });
         answer = true;
         await expect(f.open()).resolves.toEqual({ kind: "opened", path: WORKSPACE });
         expect(questions).toEqual(Array(2).fill({ purpose: "other-branch", current: "fea/ture" }));
