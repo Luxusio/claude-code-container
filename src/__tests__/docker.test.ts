@@ -4297,7 +4297,7 @@ describe("docker.ts module exports", () => {
             }, writable);
             mockReplacementRuntime(contract, { identityRunning: writable });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
+            startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => undefined });
             expect(guard).toHaveBeenCalledTimes(asked);
         });
 
