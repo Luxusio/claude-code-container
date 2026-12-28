@@ -58,10 +58,15 @@ export function askedLinks(strays: Stray[]) {
     return strays.every(({to}) => to !== undefined) ? {settings,lines:settings.map(([,shown]) => "링크 " + shown)} : undefined;
 }
 
+/** A value as it stands in a file of settings. Git marks backslashes, and puts a path with some other signs in quotes. */
+const plain = (value: string) => value.trim().replace(/\\(.)|"/g,(_,sign: string | undefined) => sign === undefined ? "" : ({n:"\n",t:"\t",b:"\b"} as Record<string,string>)[sign] ?? sign);
 /** Whether this Git directory says itself that it belongs to the folder: Git writes that for a working copy and for a submodule. */
 function namesBack(path: string, directory: string) {
     try { if (real(resolve(directory,line(join(directory,"gitdir")))) === join(path,".git")) return true; } catch { /* no working copy */ }
-    try { return [...text(join(directory,"config"),1024 * 1024).matchAll(/^\s*worktree\s*=\s*"?(.*?)"?\s*$/gm)].some(([,to]) => real(resolve(directory,to)) === path); } catch { return false; }
+    // With `extensions.worktreeConfig`, as for a sparse checkout, it is in the second file.
+    return ["config","config.worktree"].some(name => {
+        try { return [...text(join(directory,name),1024 * 1024).matchAll(/^\s*worktree\s*=\s*(.*)$/gm)].some(([,value]) => real(resolve(directory,plain(value))) === path); } catch { return false; }
+    });
 }
 /**
  * A `.git` that leads to a Git directory elsewhere, which does not know this folder. Whoever can write in the folder can name any
