@@ -2,6 +2,7 @@ import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { usageProblems, type UsageState } from "../accounts/parts/usage";
+import { createIntent, startedText } from "../app/change";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { runtimes } from "../app/labels";
@@ -21,7 +22,7 @@ export interface Catalog { widgets: CatalogWidget[]; automations: {id: string; t
 type Row = Record<string,string | number | boolean | undefined>;
 interface Alarm { kind: NoticeKind; state: NoticeState; title: string; at: number; attention: boolean }
 interface Quota { provider: string; profile: string; state: UsageState; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number}[] }
-type Answer = {rows?: Row[]; at?: number; warningPercent?: number; checked?: number; failed?: number; notices?: Alarm[];
+type Answer = {rows?: Row[]; /** Of `rows`, when only some of them are there. */ total?: number; at?: number; warningPercent?: number; checked?: number; failed?: number; notices?: Alarm[];
     /** Something has to be set up before there is anything to read. No failure. */
     setup?: {text: string; action?: {label: string; panel: string}}} & Partial<Graph>;
 
@@ -74,15 +75,16 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
     usage:({rows = [],at,warningPercent = 20},app) => rows.length ? [...(rows as unknown as Quota[]).map(r => usageOf(r,warningPercent)),
         ...(at ? [h("p",{class:"ui-quiet dash-foot"},timeText(at) + " 기준")] : []),
         ...(rows.some(r => r.blocked) ? [further(accountsNext.label,() => app.open(accountsNext.panel))] : [])] : list([],"조회할 계정이 없습니다."),
-    changedRepositories:({rows = [],checked = 0,failed = 0},app) => {
+    changedRepositories:({rows = [],total = rows.length,checked = 0,failed = 0},app) => {
         const found = rows.map(r => {
             const folder = r.folder && r.folder !== r.name ? " (" + text(r.folder) + ")" : "";
             const operation = r.operation && (operations[text(r.operation)] ?? text(r.operation));
             return row({title:text(r.name) + folder,detail:joined(r.branch || "분리된 HEAD",operation || "변경 있음"),tone:operation ? "wait" : "off",
                 open:() => app.open("git",{project:text(r.project),checkout:text(r.checkout)})});
         });
+        const others = total > rows.length ? [h("p",{class:"ui-quiet dash-foot"},"변경이 있는 저장소가 " + (total - rows.length) + "개 더 있습니다.")] : [];
         const unknown = failed ? [h("p",{class:"ui-quiet dash-foot"},"작업 사본 " + failed + "개는 확인하지 못했습니다.")] : [];
-        return [...list(found,checked ? "작업 사본 " + checked + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),...unknown];
+        return [...list(found,checked ? "작업 사본 " + checked + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),...others,...unknown];
     },
     automationRuns:({rows = []},app) => list(rows.map(r => runRow({title:text(r.title),status:text(r.state),at:Number(r.at),open:() => app.open("automation")})),
         "실행한 기록이 없습니다."),
@@ -92,7 +94,7 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
 const figures: Record<string,(answer: Answer) => {value: string; caption: string; part?: number} | undefined> = {
     recentSessions:({rows = []}) => ({value:String(rows.length),caption:"최근 세션"}),
     attention:({notices = []}) => ({value:String(notices.filter(n => n.attention).length),caption:"확인할 알림"}),
-    changedRepositories:({rows = []}) => ({value:String(rows.length),caption:"변경이 있는 저장소"}),
+    changedRepositories:({rows = [],total = rows.length}) => ({value:String(total),caption:"변경이 있는 저장소"}),
     usage({rows = []}) {
         const least = (rows as unknown as Quota[]).flatMap(r => r.windows.map(w => ({...w,provider:r.provider}))).sort((a,b) => a.remaining - b.remaining)[0];
         return least && {value:least.remaining + "%",caption:joined(runtimes[least.provider === "agy" ? "antigravity" : least.provider] ?? least.provider,least.label),part:least.remaining / 100};
@@ -125,21 +127,16 @@ function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: 
     const unusable = !id ? "편집에서 실행할 자동화를 고르세요." : !rule ? "이 컴퓨터에 없는 자동화입니다." : rule.enabled ? "" : "꺼져 있는 자동화입니다.";
     // Without a list nobody can tell whether the rule exists, so the server decides.
     const blocked = !sample && (rule || !id || catalog.automations.length > 0) ? unusable : "";
-    let request = "";
-    const state = h("span",{class:"ui-quiet",attrs:{role:"status"}},unusable);
+    const starting = createIntent(), state = h("span",{class:"ui-quiet",attrs:{role:"status"}},unusable);
     async function start() {
+        const again = starting.open();
         state.textContent = "시작하는 중";
-        // Pressing again after a lost response asks for the same run, not for a second one.
-        request ||= crypto.randomUUID();
         try {
-            await app.change({about:"자동화 ‘" + (rule?.title ?? "이름 모름") + "’",done:() => "시작했습니다.",
-                run:send => send("dashboardStart",{automation:id,requestId:request})});
-            state.textContent = "시작했습니다. " + timeText(Date.now());
-            request = "";
+            await app.change({about:"자동화 ‘" + (rule?.title ?? "이름 모름") + "’",done:() => startedText(again),
+                run:send => starting.run("",requestId => send("dashboardStart",{automation:id,requestId}))});
+            state.textContent = again ? startedText(again) : "시작했습니다. " + timeText(Date.now());
         } catch (error) {
-            const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain || error.code === "offline");
-            if (!open) request = "";
-            state.textContent = open ? "시작됐는지 확인하지 못했습니다. 다시 누르면 같은 실행을 요청합니다." : "시작하지 못했습니다.";
+            state.textContent = starting.open() ? "시작됐는지 확인하지 못했습니다. 다시 누르면 같은 실행을 요청합니다." : "시작하지 못했습니다.";
             app.failed(error,{check:() => app.open("automation")});
         }
     }
@@ -189,8 +186,8 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     if (query === "issues") return mountIssues(body,app,entry,catalog);
     let current = scope;
     const problem = h("div"), content = h("div",{class:"dash-content"}), reading = createReading(app);
-    function ask(at: {project?: string}, signal: AbortSignal) {
-        if (query === "attention") return app.request<Answer>("inboxList",at,signal);
+    function ask(at: {project?: string}, signal: AbortSignal): Promise<Answer> {
+        if (query === "attention") return app.request("inboxList",at,signal);
         return app.request<Answer>("dashboardQuery",{query,...at,...(entry.limit ? {limit:entry.limit} : {})},signal);
     }
     reading.reader({place:problem,events:events[query],every:intervals[query],read:ask,

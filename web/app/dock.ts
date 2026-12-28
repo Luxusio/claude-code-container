@@ -207,6 +207,11 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (!before || !sameStructure(now,before)) keepShares();
         edited(before ? chosenSizes(now,before,desktop) : now);
     }
+    /** All groups are there again after one had the whole area. */
+    function regained() {
+        const now = dock.hasMaximizedGroup() || narrow ? undefined : screen();
+        if (now && seen && !sameStructure(now,seen)) noticed(); else if (!narrow) look();
+    }
     function look(now = dock.hasMaximizedGroup() ? seen : screen()) { seen = now; shown = shape(now); }
     reset();
     const arrangement = connectArrangement(app,{
@@ -242,6 +247,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     function resize() {
         if (!active || !root.clientWidth || !root.clientHeight) return;
         const next = root.clientWidth < 680;
+        // One group over the whole area hides what changed in it from the arrangement.
+        if (!narrow && next && dock.hasMaximizedGroup()) { dock.exitMaximizedGroup(); regained(); }
         if (!narrow) noticed();
         if (narrow !== next) {
             const ids = dock.panels.map(p => p.id);
@@ -280,7 +287,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     observer.observe(root);
     document.addEventListener("visibilitychange",sync);
     // The others have their size again. That is not a change of the user, but the window may be another one by now.
-    dock.onDidMaximizedGroupChange(({isMaximized}) => { if (!isMaximized && !changing && !narrow) requestAnimationFrame(() => look()); });
+    // A tab that was opened or closed meanwhile is one.
+    dock.onDidMaximizedGroupChange(({isMaximized}) => { if (!isMaximized && !changing && !narrow) requestAnimationFrame(regained); });
     dock.onDidActivePanelChange(settle);
     dock.onDidLayoutChange(() => {
         if (changing || !active) return;

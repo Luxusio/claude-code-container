@@ -1,4 +1,5 @@
-import { RequestError, type App, type Panel } from "../app/contract";
+import { createIntents, startedText } from "../app/change";
+import type { App, Panel } from "../app/contract";
 import { createReading } from "../app/reading";
 import type { Tell } from "./order";
 import { homes as shared } from "./homes";
@@ -19,29 +20,23 @@ export const startText = (r: RuleSummary) => r.next !== undefined ? timeText(r.n
 
 export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const homes = shared(), problem = h("div"), list = h("div"), reading = createReading(app);
-    /** Requests without a certain answer. Pressing again then asks for the same run, not for a second one. */
-    const requests = new Map<string,string>();
+    const starts = createIntents();
     async function start(r: RuleSummary) {
         // The rule itself asks for the project.
         if (r.needsProject) return app.open("automation",{automation:r.id});
         if (!await app.confirm({title:"직접 시작",text:"‘" + r.name + "’ 자동화를 실제로 실행합니다.",action:"실행"})) return;
-        const requestId = requests.get(r.id) ?? crypto.randomUUID();
-        requests.set(r.id,requestId);
+        const again = starts(r.id).open();
         try {
-            await app.change({about:"자동화 ‘" + r.name + "’",done:() => "시작했습니다.",
-                run:send => send("automationStart",{rule:r.id,requestId})});
-            requests.delete(r.id);
-        } catch (error) {
-            const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain || error.code === "offline");
-            if (!open) requests.delete(r.id);
-            app.failed(error,{check:() => app.open("automation",{automation:r.id})});
-        }
+            await app.change({about:"자동화 ‘" + r.name + "’",done:() => startedText(again),
+                run:send => starts(r.id).run("",requestId => send("automationStart",{rule:r.id,requestId}))});
+        } catch (error) { app.failed(error,{check:() => app.open("automation",{automation:r.id})}); }
     }
     function enabling(r: RuleSummary) {
         const made = toggle("",{checked:r.enabled,async onchange(on) {
             try {
                 await app.change({about:"자동화 ‘" + r.name + "’",done:() => on ? "켰습니다." : "껐습니다.",run:send => found.during(() => send("automationEnable",{rule:r.id,enabled:on}))});
-            } catch (error) { app.failed(error,{check:found.refresh}); void found.refresh(); }
+                return true;
+            } catch (error) { app.failed(error,{check:found.refresh}); return false; }
         }});
         made.querySelector("input")!.ariaLabel = r.name + " 켜기";
         return made;
@@ -51,7 +46,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const found = reading.reader({of:() => homes.key(),place:problem,events:["automation.run","automation.rules","project.*"],every:60000,
         async read(_all,signal) {
             const [{rules},{projects}] = await Promise.all([app.request<{rules: RuleSummary[]}>("automationList",{},signal),
-                app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+                app.request("projectList",{archived:true},signal)]);
             return {rules:activeRules(rules).filter(r => homes.shows(r.project)),names:projects.map(p => [p.id,p.name] as const)};
         },
         draw(now) {

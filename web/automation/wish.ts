@@ -9,10 +9,20 @@ export interface Wish {
     task: string;
     name: string;
     tool?: "claude" | "codex";
+    /** Named as a project. */
     project?: string;
+    /** The name of this project stands in the sentence, but it may as well be an ordinary word there. */
+    mentions?: string;
+    /** The sentence names more times than the start has. */
+    partly?: true;
 }
 const everyDay = [0,1,2,3,4,5,6], letters = "일월화수목금토";
 const weekday = /(?:[일월화수목금토]요일(?:\s*(?:,|·|과|와|하고|이랑)\s*|\s+(?=[일월화수목금토]요일))?)+/;
+const day = `[${letters}]`, ends = "(?:마다|에는|에)?(?=[\\s,\\d]|$)";
+/** `월,수,금`, `월수금`, `월·수요일` and `월~금`. Only next to `매주` or `마다`, because single letters are words too. */
+const shortDays = new RegExp(`(?:^|\\s)(매주\\s*)?((?:${day}\\s*[,·/]\\s*)+${day}|${day}{2,}|(${day})(?:요일)?\\s*(?:~|-|부터)\\s*(${day}))(?:요일)?(?:까지)?${ends}`);
+/** Times that are still there after the start was taken out. */
+const moreTimes = /\d\s*시(?!간)|\d:\d\d|[일월화수목금토]요일|격주|매[달월주]/;
 const moments: Record<string,string> = {아침:"09:00",점심:"12:00",정오:"12:00",저녁:"18:00",밤:"21:00",자정:"00:00"};
 const clockWords = /(?:(오전|오후|새벽|아침|낮|저녁|밤)\s*)?(\d{1,2})(?::(\d{2})|\s*시(?!간)(?:\s*(\d{1,2})\s*분|\s*(반))?)(?:에는|에|마다)?/;
 const momentWords = /(?:^|\s)(아침|점심|정오|저녁|밤|자정)(?:에는|에|마다)?(?=[\s,]|$)/;
@@ -24,7 +34,7 @@ function clock(text: string): Found | undefined {
         const [cut,half,hour,colon,minutes,half30] = told, minute = Number(colon ?? minutes ?? (half30 ? 30 : 0));
         let at = Number(hour);
         if (at === 12 && /오전|새벽|밤/.test(half ?? "")) at = 0;
-        else if (at < 12 && (/오후|저녁|밤/.test(half ?? "") || half === "낮" && at < 6)) at += 12;
+        else if (at < 12 && (/오후|저녁/.test(half ?? "") || half === "밤" && at > 5 || half === "낮" && at < 6)) at += 12;
         if (at > 23 || minute > 59) return undefined;
         return {cut,time:String(at).padStart(2,"0") + ":" + String(minute).padStart(2,"0")};
     }
@@ -32,6 +42,11 @@ function clock(text: string): Found | undefined {
     return word ? {cut:word[0],time:moments[word[1]]} : undefined;
 }
 function days(text: string): {cut: string; days: number[]} | undefined {
+    const short = shortDays.exec(text);
+    if (short && (short[1] || /마다$/.test(short[0]))) {
+        const [cut,,list,first,last] = short, from = letters.indexOf(first), count = (letters.indexOf(last) - from + 7) % 7;
+        return {cut,days:(first ? everyDay.slice(0,count + 1).map(n => (from + n) % 7) : [...new Set([...list].map(l => letters.indexOf(l)).filter(n => n >= 0))]).sort()};
+    }
     const named = weekday.exec(text), week = /매주(?:\s*에)?/.exec(text);
     if (named) {
         const cut = (week ? /매주\s*/.exec(text)![0] : ""), at = text.indexOf(named[0]);
@@ -48,10 +63,20 @@ function days(text: string): {cut: string; days: number[]} | undefined {
     return /(?:아침|점심|저녁|밤)마다/.test(text) ? {cut:"",days:everyDay} : undefined;
 }
 function interval(text: string) {
-    const told = /(?:(\d+)|한|매)\s*(분|시간)\s*(?:마다|간격으로|에 한 번)|매\s*시간/.exec(text);
+    const told = /(?:(?<![\d.])(?:(\d+)|한|매)\s*시간(?:\s*(\d+)\s*분|\s*(반))?|(?<![\d.])(?:(\d+)|매)\s*분)\s*(?:마다|간격으로|에 한 번)|매\s*시간/.exec(text);
     if (!told) return undefined;
-    const every = Number(told[1] ?? 1) * (told[2] === "분" ? 1 : 60);
+    const [,hours,more,half,minutes] = told, every = minutes ? Number(minutes) : /매\s*분/.test(told[0]) ? 1 : Number(hours ?? 1) * 60 + Number(more ?? (half ? 30 : 0));
     return every >= 1 && every <= 1440 ? {cut:told[0],every} : undefined;
+}
+/** The project whose name stands there as a word of its own, also with a particle behind it. The longest name wins, because `shop` is also in `shop-api`. */
+function projectIn(text: string, projects: {id: string; name: string}[]): Pick<Wish,"project" | "mentions"> {
+    const before = "(?<![\\p{L}\\p{N}_./-])", after = "(?:의|에서|에|을|를|은|는|이|가|도|만|와|과|으로|로|이랑|랑|까지|부터)?(?![\\p{L}\\p{N}_/-]|\\.[\\p{L}\\p{N}])";
+    for (const {id,name} of [...projects].filter(p => p.name.length > 1).sort((a,b) => b.name.length - a.name.length)) {
+        const own = name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"), called = "(?:프로젝트|저장소|project|repository|repo)";
+        if (new RegExp(`${before}(?:${own}['"’”]?\\s*${called}|${called}\\s*['"‘“]?${own}${after})`,"iu").test(text)) return {project:id};
+        if (new RegExp(before + own + after,"iu").test(text)) return {mentions:id};
+    }
+    return {};
 }
 /** `내 Jira 이슈가 새로 생기면`: the clause has to name an issue and that it is new. */
 const issueClause = /^.*?(?:jira|지라|이슈|issue).*?(?:생기|생길|배정|할당|들어오|들어올|올라오|올라올|등록|추가)\S*?(?:면|\s*때마다|\s*때)(?=[\s,]|$)[\s,]*/i;
@@ -80,13 +105,12 @@ export function readWish(said: string, projects: {id: string; name: string}[], z
         if (at) cut(at.cut);
         timed({time:at?.time ?? "09:00",days:on.days});
     }
-    const agent = /(?:^|\s)(codex|코덱스|claude|클로드)(?:로|에게|한테|보고)?(?=\s)/i.exec(rest);
+    const agent = /(?:^|\s)(codex|코덱스|claude|클로드)(?:으로|로|에게|한테|보고)(?=[\s,]|$)/i.exec(rest);
     if (agent) cut(agent[0]);
-    const task = tidy(rest.replace(/[ \t]+/g," ")) || text, lower = text.toLowerCase();
-    // The longest name wins, because `shop` is also in `shop-api`.
-    const [named] = projects.filter(p => p.name.length > 1 && lower.includes(p.name.toLowerCase())).sort((a,b) => b.name.length - a.name.length);
-    const tool = /codex|코덱스/i.test(text) ? "codex" : /claude|클로드/i.test(text) ? "claude" : undefined;
-    return {task,name:(issue ? "새 이슈 " : "") + nameOf(task),...(trigger ? {trigger} : {}),...(tool ? {tool} : {}),...(named ? {project:named.id} : {})};
+    const task = tidy(rest.replace(/[ \t]+/g," ")) || text;
+    const tool = agent ? /codex|코덱스/i.test(agent[1]) ? "codex" : "claude" : undefined;
+    const partly = trigger?.type === "schedule" && (moreTimes.test(rest) || /매주\s+[일월화수목금토](?=[\s,]*\d)/.test(text));
+    return {task,name:(issue ? "새 이슈 " : "") + nameOf(task),...(trigger ? {trigger} : {}),...(tool ? {tool} : {}),...projectIn(text,projects),...(partly ? {partly} : {})};
 }
 
 /** `wish`: complete as it is. `said`: a sentence that the user may change before an agent works it out. */

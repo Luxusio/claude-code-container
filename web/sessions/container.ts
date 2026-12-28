@@ -1,3 +1,4 @@
+import { createIntent } from "../app/change";
 import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
 import { repairable, repairLabel, repairs } from "../environments/repair";
@@ -7,7 +8,7 @@ import { checking, containerOf, unusable, type Container, type Ready } from "./p
 import { button, h, leaveDialog } from "../ui";
 import { undecided } from "./start";
 
-interface Preparation { action: string; state: string; phase: string; code?: string }
+interface Preparation { id: string; action: string; state: string; phase: string; code?: string }
 const working: Record<string,string> = {prepare:"컨테이너를 준비하는 중입니다.",stop:"컨테이너를 중지하는 중입니다.",replace:"컨테이너를 교체하는 중입니다."};
 /** Why a start does not go on, if the state below the choice says it already. */
 export const said = new Error("The state of the container says why.");
@@ -21,7 +22,8 @@ export function createContainer(app: App, name: string, target: () => {project: 
     const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
     let asking: AbortController | undefined;
-    let shown = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined, request: string | undefined;
+    let shown = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined;
+    const preparing = createIntent();
     /** A start that waits for the next state that lasts. */
     let waiting: {done(): void; failed(error: Error): void} | undefined;
 
@@ -88,7 +90,6 @@ export function createContainer(app: App, name: string, target: () => {project: 
         } catch (error) {
             // The request may belong to another container by now.
             if (mine !== turn) return;
-            if (!undecided(error)) request = undefined;
             refuse(refusal(error));
         }
     }
@@ -106,20 +107,26 @@ export function createContainer(app: App, name: string, target: () => {project: 
     }
     function prepare() {
         show({state:"working",label:"준비 중",text:working.prepare},instead());
-        // Pressing again after a lost answer repeats the same request.
-        request ??= crypto.randomUUID();
-        const params = {...target(),requestId:request};
+        const params = target();
         // Whoever closes the dialog or chooses another place knows that the preparation goes on, but not that it failed.
         // It is shown here exactly as long as `ask` takes the answer.
         const mine = turn;
         const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => mine === turn,done:() => undefined,
-            run:send => send("environmentPrepare",params)});
-        void ask(asked,() => { request = undefined; follow(); });
+            async run(send) {
+                // An earlier press may have come through without an answer, and its preparation may have ended since then.
+                if (preparing.open()) {
+                    const {operation} = await progress(params);
+                    if (operation && operation.state !== "running") preparing.ended(operation.id);
+                }
+                return preparing.run(params,requestId => send("environmentPrepare",{...params,requestId}));
+            }});
+        void ask(asked,follow);
     }
+    const progress = (at: object) => app.request<{operation: Preparation | null}>("environmentOperation",at);
     /** Reads the saved progress. The work itself goes on without this dialog. */
     function follow() {
         clearTimeout(timer);
-        void ask(app.request<{operation: Preparation | null}>("environmentOperation",target()),({operation}) => {
+        void ask(progress(target()),({operation}) => {
             if (operation?.state === "running") {
                 const phase = phases[operation.phase] ?? operation.phase;
                 const text = (working[operation.action] ?? working.prepare) + " " + phase + ". 이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.";
@@ -143,7 +150,6 @@ export function createContainer(app: App, name: string, target: () => {project: 
             const next = docker ? JSON.stringify(target()) : "";
             if (next === shown) return;
             shown = next;
-            request = undefined;
             leave();
             if (docker) look(); else tell.changed({...checking,label:""});
         },

@@ -1,4 +1,5 @@
 import "./end.css";
+import { createIntent } from "../app/change";
 import { RequestError, type App } from "../app/contract";
 import { explain } from "../app/errors";
 import { form, h, notice } from "../ui";
@@ -37,7 +38,7 @@ function reviewed(purpose: Ending, {sessions,files}: Review): HTMLElement[] {
  *  After a lost answer nobody knows whether it happened, so nothing here repeats it: `check` looks. Tells whether the user agreed. */
 export function confirmEnd(app: App, {signal,purpose,name,shown,send,look,check}: {signal: AbortSignal; purpose: Ending; name: string; shown: Review;
     send(consent: Consent): Promise<unknown>; look(): Promise<Review | undefined>; check(): Promise<void>}): Promise<boolean> {
-    const box = h("div",{class:"env-review"});
+    const box = h("div",{class:"env-review"}), ending = createIntent();
     const label = () => (shown.sessions.length ? "세션을 끝내고 " : "") + containerActions[purpose];
     let main: (state: {label: string}) => void = () => undefined;
     const show = () => { box.replaceChildren(...reviewed(purpose,shown)); main({label:label()}); };
@@ -48,7 +49,8 @@ export function confirmEnd(app: App, {signal,purpose,name,shown,send,look,check}
         opened(set) { main = set; },
         failed(error) { const about = explain(error); return about && notice(about); },
         async submit() {
-            try { await send({container:shown.container.id,accepted:shown.sessions.map(s => s.key),requestId:crypto.randomUUID()}); }
+            const agreed = {container:shown.container.id,accepted:shown.sessions.map(s => s.key)};
+            try { await ending.run(agreed,requestId => send({...agreed,requestId})); }
             catch (error) {
                 if (unsure(error)) return app.failed(error,{check});
                 const now = error instanceof RequestError && error.code === "changed" ? await look() : undefined;

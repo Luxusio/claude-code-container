@@ -95,6 +95,12 @@ function sharedWith({settings: own = {}}: Connection, kind: AddedKind, shared: V
     return {values:Object.fromEntries(Object.entries(shared).filter(([key]) => !withheld.includes(key))),withheld};
 }
 
+/** The secrets that this connection takes from the settings of the plugin. */
+export const commonSecrets = (connection: Connection, kind: AddedKind, shared: Values) => {
+    const {values} = sharedWith(connection,kind,shared);
+    return kind.settings.filter(s => s.type === "secret" && values[s.key]).map(s => s.key);
+};
+
 /** Only a web address, without a login. It is shown as a link and may become part of a start command. */
 function address(value: unknown) {
     try {

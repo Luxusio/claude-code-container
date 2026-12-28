@@ -15,17 +15,18 @@ type Choices = Partial<Pick<Mapping,"runtime" | "profile" | "environment" | "pro
 export function mappingView(host: Host): View & {sample(solution: string[], cycle: string[]): void} {
     const element = h("section"), result = h("div"), sampleList = h("div");
     const problem = h("div",{class:"ig-problem"}), previewProblem = h("div",{class:"ig-problem"});
-    const connected = new Map<string,Repositories>();
+    const connected = new Map<string,Repositories>(), asked = new Set<string>();
     const samples: Sample[] = [{solution:"",cycle:""}];
-    let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "";
+    let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false;
     const dirty = () => draft !== undefined && JSON.stringify(draft) !== saved;
 
     async function repositories(project: string) {
-        if (!project || connected.has(project)) return;
-        connected.set(project,{fork:true,repositories:[]});
+        if (!project || connected.has(project) || asked.has(project)) return;
+        asked.add(project);
         const found = await host.act(() => host.request<Repositories>("integrationRepositories",{project}),{again:() => repositories(project)});
+        asked.delete(project);
         if (!host.alive()) return;
-        if (found) connected.set(project,found); else connected.delete(project);
+        if (found) connected.set(project,found);
         // Drawing asks again for what is missing, so after a failure that waits for the user.
         if (found) draw();
     }
@@ -69,7 +70,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         void repositories(solution.project);
         const projects = withValue([nothing,...host.projects().map(p => ({value:p.id,label:p.name}))],solution.project);
         function add() {
-            solution.repositories.push({repository:"",mode:connected.get(solution.project)?.fork ? "fork" : "shared",bases:[{branch:""}]});
+            solution.repositories.push({repository:"",mode:connected.get(solution.project)?.fork === false ? "shared" : "fork",bases:[{branch:""}]});
             draw();
         }
         return h("div",{class:"ig-card"},h("div",{class:"ig-grid"},
@@ -146,6 +147,12 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             input({value:s.cycle,max:200,placeholder:draft?.cycleField,label:"주기 필드 값",oninput(v) { s.cycle = v; }}),
             button("삭제",() => { samples.splice(samples.indexOf(s),1); drawSamples(); },{kind:"quiet"}))));
     }
+    /** What the server has now, also if somebody else changed it meanwhile. */
+    function takeOver() {
+        saved = JSON.stringify(state!.mapping);
+        draft = JSON.parse(saved) as Mapping;
+        ({revision} = state!);
+    }
     async function save() {
         const wrong = unfinished(draft!);
         if (wrong) return host.wrong(problem,wrong);
@@ -160,6 +167,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     }
     function draw() {
         if (!draft) return;
+        behind = false;
         const m = draft, noWatch = state?.watches.length ? "" : "이슈 탭에서 조건을 먼저 저장하세요.";
         problem.replaceChildren();
         previewProblem.replaceChildren();
@@ -173,7 +181,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             h("h3",{},"기본 실행 방법"),choices(m,false),
             h("h3",{},"솔루션"),...m.solutions.map(solutionCard),
             h("div",{class:"ig-row"},button("솔루션 추가",() => { m.solutions.push({id:crypto.randomUUID(),name:"",match:[],project:"",repositories:[]}); draw(); }),
-                button("매핑 저장",save,{kind:"main"}),button("되돌리기",() => { draft = JSON.parse(saved) as Mapping; draw(); },{kind:"quiet"})),problem,
+                button("매핑 저장",save,{kind:"main"}),button("되돌리기",() => { takeOver(); draw(); },{kind:"quiet"})),problem,
             h("h3",{},"미리보기"),h("p",{class:"ui-quiet"},"저장하기 전의 내용으로 확인합니다. 아무것도 시작하지 않습니다."),sampleList,
             h("div",{class:"ig-row"},button("값 추가",() => { samples.push({solution:"",cycle:""}); drawSamples(); }),button("미리보기",() => preview(false)),
                 button("실제 이슈로 확인",() => preview(true),{blocked:noWatch})),previewProblem,result);
@@ -187,10 +195,12 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             const first = !draft, keep = dirty();
             state = next;
             if (names !== projectNames) connected.clear();
+            behind ||= names !== projectNames || watched;
+            projectNames = names;
             // Unsaved input stays. Saving it then reports that another page was faster.
             const replaced = !keep && next.revision !== revision;
-            if (first || replaced) { saved = JSON.stringify(next.mapping); draft = JSON.parse(saved) as Mapping; revision = next.revision; }
-            if (first || replaced || (names !== projectNames || watched) && !keep) { projectNames = names; draw(); }
+            if (first || replaced) takeOver();
+            if (first || replaced || behind && !keep) draw();
         },
         sample(solution,cycle) {
             samples.splice(0,samples.length,{solution:solution.join(", "),cycle:cycle.join(", ")});

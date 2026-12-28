@@ -12,9 +12,13 @@ export interface Issue { key: string; title: string; status: string; url: string
 export interface Setup { text: string; action?: {label: string; run(): void} }
 interface Listed { connection: string; more: boolean; issues: Issue[] }
 
+/** The ID stays when the connection gets another name. On another computer only the name can tell which one is meant. */
+export const connectionOf = <C extends {id: string; name: string}>(all: C[], {connection,connectionName}: {connection?: unknown; connectionName?: unknown}) =>
+    all.find(c => c.id === connection) ?? all.find(c => c.name === connection) ?? all.find(c => c.name === connectionName);
+
 /** The issues of one list and how the work on them goes. `draw` gets them again whenever something changed, or what is missing to read them. */
 export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, problem: HTMLElement, draw: (now: Listed | {setup: Setup} | undefined) => void) {
-    const settings = (entry.settings ?? {}) as {connection?: unknown; query?: unknown; label?: unknown};
+    const settings = (entry.settings ?? {}) as {connection?: unknown; connectionName?: unknown; query?: unknown; label?: unknown};
     const id = typeof entry.automationId === "string" ? entry.automationId : undefined, rule = catalog.automations.find(a => a.id === id);
     const label = typeof settings.label === "string" && settings.label.trim() || "개발 시작";
     const blocked = !id ? "이 목록의 설정에서 시작할 자동화를 고르세요." : !rule ? "이 컴퓨터에 없는 자동화입니다. 목록의 설정에서 다시 고르세요."
@@ -44,9 +48,9 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
     const source = reading.reader<string,{setup: Setup} | Listed>({of:() => "issues",place:problem,events:["integration.changed"],every:300000,
         async read(_all,signal) {
             const {connections,watches} = await trackers(app,signal), wanted = settings.connection, watch = watches.find(w => connections.some(c => c.id === w.connection));
-            const at = wanted ? connections.find(c => c.id === wanted || c.name === wanted) : connections.find(c => c.id === watch?.connection) ?? connections[0];
+            const at = wanted ? connectionOf(connections,settings) : connections.find(c => c.id === watch?.connection) ?? connections[0];
             const connect = {label:"연동 설정 열기",run:() => app.open("integrations")};
-            if (!at) return {setup:{text:wanted ? "‘" + String(wanted).slice(0,100) + "’ 연결이 이 컴퓨터에 없습니다. 연동 설정에서 연결하세요." : "연동 설정에서 이슈 서비스를 연결하세요.",action:connect}};
+            if (!at) return {setup:{text:wanted ? "‘" + String(settings.connectionName ?? wanted).slice(0,100) + "’ 연결이 이 컴퓨터에 없습니다. 연동 설정에서 연결하세요." : "연동 설정에서 이슈 서비스를 연결하세요.",action:connect}};
             const query = typeof settings.query === "string" && settings.query.trim() || (watches.find(w => w.connection === at.id)?.query ?? "");
             if (!query) return {setup:{text:"이 목록의 설정에서 이슈 조건을 입력하세요."}};
             return app.request<Listed>("boardIssues",{connection:at.id,query,...(entry.limit ? {limit:entry.limit} : {})},signal);

@@ -2,6 +2,7 @@ import "./stage.css";
 import type { WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App, Panel } from "../app/contract";
 import type { Catalog } from "../dashboard/widgets";
+import { kindNames, queryHelp } from "../integrations/model";
 import { mountNotices } from "../inbox/panel";
 import { details, empty, h, iconButton, input, menu } from "../ui";
 import { issueRow, redraw } from "./list";
@@ -50,7 +51,10 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
     let answered = new Set<string>();
     menu(options,() => [{label:"새로 읽기",icon:"refresh",run:() => void refresh()},{label:"목록 설정",icon:"edit",run:() => void edit().catch(e => app.failed(e))}]);
     root.classList.add("board");
-    root.replaceChildren(h("header",{},h("h2",{},typeof entry.title === "string" && entry.title !== "이슈" && entry.title || "내게 배정된 이슈"),finder,options),search,problem,body);
+    const own = typeof entry.title === "string" && entry.title !== "이슈" && entry.title, asksFor = (entry.settings as {query?: unknown} | undefined)?.query;
+    // Only the condition tells whose issues they are.
+    const mine = Object.keys(kindNames).some(kind => queryHelp(kind as keyof typeof kindNames).initial === asksFor);
+    root.replaceChildren(h("header",{},h("h2",{},own || (mine ? "내게 배정된 이슈" : "이슈")),finder,options),search,problem,body);
 
     function draw() {
         if (!known) { needs.hidden = true; return; }

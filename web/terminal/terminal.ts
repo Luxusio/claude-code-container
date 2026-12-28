@@ -8,7 +8,7 @@ import type { App, RequestError } from "../app/contract";
 import { isLetter, windows } from "../app/keys";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
-import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText } from "./input";
+import { automaticAnswer, createInput, droppedPath, leavesText, pastedContent, pastedText } from "./input";
 import { inputProblem, readProblem } from "./texts";
 import { terminalTheme } from "./theme";
 
@@ -67,7 +67,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let asked = 0, asking = false, unsent = false;
     /** The end of the output when this page asked first or had fallen behind. What is before it was printed earlier, for other sizes. */
     let goal = 0, started = false;
-    let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
+    let cursor = 0, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
     /** Stands only until the server has answered or the session is known to be over. */
@@ -105,8 +105,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             return;
         }
         if (status.note) tell({note:undefined});
-        // Enter hands a line over, Ctrl+C and Ctrl+U drop it.
-        unsent = !["\r","\x03","\x15"].includes(data.at(-1)!);
+        unsent = leavesText(unsent,data);
         input.push(data);
     });
     // The question about the cursor. Its answer cannot be told from a key, so it is not even asked.
@@ -167,6 +166,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     }
     async function resize() {
         const lease = input.lease();
+        // The size at the end counts, so it is looked at once more.
+        if (resizing) resized = true;
         if (!shown() || resizing || cursor < goal || !status.owner || status.state !== "running" || lease === undefined) return;
         const size = fitted();
         if (!size) return;
@@ -177,6 +178,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         try { await ports.request("sessionResize",{...holder,...size,lease}); sentSize = key; }
         catch { /* The next read reports who holds the terminal now. */ }
         finally { resizing = false; }
+        if (!resized) return;
+        resized = false;
+        void resize();
     }
     /** No process has a size to keep any more. Empty rows at the end go first, so a note takes no room from the output.
      *  The full screen of a program would lose rows for good; that one stays as it is and can be scrolled. */
