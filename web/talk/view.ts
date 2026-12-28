@@ -15,7 +15,7 @@ import { markdown } from "../assistant/markdown";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { icon } from "../ui/atoms/icon";
 import { setTip } from "../ui/atoms/tip";
-import { textarea } from "../ui/atoms/input";
+import { textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
@@ -88,7 +88,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
     const files = h("div",{class:"talk-files",hidden:true});
-    const field = textarea({rows:1,max:32_000,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = field.value; ready(); void suggest(); }});
+    const field = textarea({rows:1,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = field.value; ready(); void suggest(); }});
     const names = h("div",{class:"talk-names",id:"talk-names",hidden:true,attrs:{role:"listbox","aria-label":"프로젝트 파일"}});
     field.setAttribute("aria-controls","talk-names");
     const chosen = fileInput({multiple:true,onchange:list => { give(list); chosen.value = ""; }}), add = iconButton("attach","파일 첨부",() => chosen.click());
@@ -96,7 +96,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     submit.classList.add("talk-send");
     const tools = h("span",{class:"talk-tools",hidden:true});
     const why = h("span",{class:"ui-quiet"},""), typeThere = button("터미널에서 입력하기",acts.terminal), ways = h("span",{class:"talk-ways"}), closed = h("div",{class:"talk-closed",hidden:true},why,typeThere,ways);
-    const compose = h("div",{class:"talk-compose"},names,files,h("div",{class:"talk-write"},add,field,tools,submit),chosen);
+    const over = h("p",{class:"ui-problem",hidden:true,attrs:{role:"status"}});
+    const compose = h("div",{class:"talk-compose"},names,files,over,h("div",{class:"talk-write"},add,field,tools,submit),chosen);
     const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing"},status,look,stop),acts.above,compose,acts.below,closed));
 
     const hereId = () => opening?.key ?? session?.id ?? "", room = () => rooms.of(hereId());
@@ -133,8 +134,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         catch (error) { app.failed(error); return false; }
     }
     function ready() {
-        const {files:given} = room();
-        setButton(submit,{blocked:given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : field.value.trim() || given.length ? "" : "할 말을 입력하세요."});
+        // The paths of the files go with the words.
+        const {files:given} = room(), long = tooLong(withFiles(field.value.trim(),given.flatMap(f => f.path ? [f.path] : [])),32_000);
+        setText(over,long);
+        over.hidden = !long;
+        setButton(submit,{blocked:given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
     }
     /** Files of the project for what is typed after an `@`. */
     let asked = 0;
