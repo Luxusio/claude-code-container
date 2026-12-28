@@ -6,7 +6,6 @@ import { separateFolder } from "../../account/adapters/profile-settings.js";
 import { ownToolFolder } from "../../home-layout.js";
 import { antigravityLine } from "../domain/antigravity.js";
 import { claudeLine } from "../domain/claude.js";
-import { codexLine } from "../domain/codex.js";
 import { talk, type KeptPlace, type KeptTalk, type Told } from "../domain/entry.js";
 import { codexFiles } from "./codex-files.js";
 import { boundOf, claudeFile, folderOf, isGone } from "./files.js";
@@ -16,7 +15,7 @@ import { isPacked, mostUnpacked, pieces } from "./pieces.js";
 const longest = 8 * 1024 * 1024;
 
 /** `part`: these files count their lines, so an ID is unique only within one. */
-async function follow(path: string, part: number, meaning: (line: unknown, number: number) => Told[], known: ReturnType<typeof talk>, root: string | undefined) {
+async function follow(path: string, part: number, meaning: (line: unknown, number: number, path: string) => Told[], known: ReturnType<typeof talk>, root: string | undefined) {
     const handle = await openFile(path,root), {size} = await handle.stat(), packed = isPacked(path), from = packed ? 0 : Math.max(0,size - longest);
     const text = new TextDecoder();
     let rest = "", number = 0, read = 0, isCut = from > 0;
@@ -27,7 +26,7 @@ async function follow(path: string, part: number, meaning: (line: unknown, numbe
         let value: unknown;
         try { value = JSON.parse(line); } catch { return; }
         // What the agent did in between would only push the words out.
-        for (const told of meaning(value,number)) if ("kind" in told && (told.kind === "user" || told.kind === "wrapped" || told.kind === "answer")) known.take({...told,id:part + ":" + told.id});
+        for (const told of meaning(value,number,path)) if ("kind" in told && (told.kind === "user" || told.kind === "wrapped" || told.kind === "answer")) known.take({...told,id:part + ":" + told.id});
     }
     for await (const piece of pieces(handle,from,size,packed)) {
         const lines = (rest + text.decode(piece,{stream:true})).split("\n");
@@ -41,10 +40,10 @@ async function follow(path: string, part: number, meaning: (line: unknown, numbe
 /** Conversations from before, as far as CCC can read them: what the user and the agent said. Nothing of them is stored or changed. */
 export function keptTalks(now = Date.now) {
     const codex = codexFiles(now);
-    async function filesOf(place: KeptPlace, id: string): Promise<{paths: string[]; meaning: (line: unknown, number: number) => Told[]; root?: string} | undefined> {
+    async function filesOf(place: KeptPlace, id: string): Promise<{paths: string[]; meaning: (line: unknown, number: number, path: string) => Told[]; root?: string} | undefined> {
         const {runtime} = place;
         if (runtime === "claude") { const path = await claudeFile(folderOf({...place,runtime}),id); return path ? {paths:[path],meaning:claudeLine,root:boundOf({...place,runtime})} : undefined; }
-        if (runtime === "codex") return {paths:await codex.of(folderOf({...place,runtime}),id),meaning:codexLine,root:boundOf({...place,runtime})};
+        if (runtime === "codex") { const root = boundOf({...place,runtime}); return {...await codex.all(folderOf({...place,runtime}),id,root),root}; }
         if (runtime !== "antigravity") return undefined;
         const shared = join(homedir(),".gemini"), separate = place.environment === "docker" ? separateFolder(".gemini",place.profile) : undefined;
         // Conversations of containers from the time when these shared the folder of this computer can still be only there.

@@ -1,6 +1,6 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import { saidIn, type TalkEntry } from "../../talk/domain/index.js";
+import { isUnanswered, orderIn, saidIn, type TalkEntry } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
@@ -30,7 +30,7 @@ export const initial = (): State => ({turns:automaticTurns,most:together.usual,n
 
 /** `waiting`: only the user can end it. `resting`: it can go on. */
 export type ThreadState = "waiting" | "working" | "resting" | "done";
-export interface Words { said?: string; answer?: string }
+export interface Words { said?: string; answer?: string; /** Nothing came after what was asked or done last. */ unanswered?: true }
 /** One thread as the page and the main session see it. `id`: its conversation or its session. */
 export interface Thread {
     id: string;
@@ -52,6 +52,8 @@ export interface Thread {
     open?: true;
     /** Its last run ended without an answer. */
     failed?: true;
+    /** Its program ended in the middle of its work, with the computer or by itself. */
+    cut?: true;
     words?: Words;
     /** Where a conversation from before goes on. */
     talk?: {runtime: string; environment: "local" | "docker"; profile: string; checkout?: string};
@@ -65,8 +67,8 @@ const line = (text: string, most: number) => { const one = text.trim().replace(/
 /** What the user asked last and how the last answer ended. Taken from the conversation as it is, so it costs no turn. */
 export function wordsOf(entries: readonly TalkEntry[]): Words {
     const last = (words: (e: TalkEntry) => string | undefined) => { for (let i = entries.length - 1; i >= 0; i--) { const text = words(entries[i]); if (text) return line(text,limits.words); } return undefined; };
-    const said = last(e => { const text = saidIn(e); return text === wakingWords ? undefined : text; }), answer = last(e => e.kind === "answer" ? e.text : undefined);
-    return {...(said ? {said} : {}),...(answer ? {answer} : {})};
+    const said = last(e => { const text = saidIn(e); return text === wakingWords || text === undefined ? undefined : orderIn(text).text; }), answer = last(e => e.kind === "answer" ? e.text : undefined);
+    return {...(said ? {said} : {}),...(answer ? {answer} : {}),...(isUnanswered(entries) ? {unanswered:true} : {})};
 }
 /** What was said, the newest last, as much as fits. `before`: how many of the newest to leave out, for an earlier part. */
 export function pageOf(entries: readonly TalkEntry[], before: number) {
@@ -86,7 +88,7 @@ export function pageOf(entries: readonly TalkEntry[], before: number) {
 const quoted = (text: string) => JSON.stringify(text);
 const states: Record<ThreadState,string> = {waiting:"waits for the user",working:"works now",resting:"can go on",done:"finished"};
 export const inWords = (t: Thread, time: (at: number) => string) => ({id:t.id,title:t.title,tool:t.tool,state:states[t.state],last_active:time(t.at),
-    ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
+    ...(t.byMain ? {started_by:"you"} : {}),...(t.text ? {about:t.text} : {}),...(t.cut ? {interrupted:"its program ended in the middle of the work"} : {}),...(t.steps ? {steps:t.steps.done + "/" + t.steps.all} : {}),
     ...(t.app ? {only_in_its_app:true} : {}),...(t.open ? {open_in_another_program:true} : {}),
     ...(t.words?.said ? {user_said_last:t.words.said} : {}),...(t.words?.answer ? {last_answer:t.words.answer} : {})});
 

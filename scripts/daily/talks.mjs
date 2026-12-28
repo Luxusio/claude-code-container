@@ -1,0 +1,45 @@
+// The talk of B2 and B3: the same steps with the real Claude Code and the real Codex.
+import { strict as assert } from "node:assert";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { task, until } from "./kit.mjs";
+
+export const talk = (id, title, tool) => task(id,title,async t => {
+    const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}}), made = join(project,"made-by-" + tool), isClaude = tool === "claude";
+    if (isClaude) t.settleClaude(project); else t.settleCodex(project);
+    const server = await t.step("ccc agent serve shows an address",() => t.serve(project));
+    const {open} = await t.browser(), page = await open(server.url);
+    const log = page.getByRole("log",{name:"대화"}), field = page.locator(".term").getByLabel("세션에 할 말"), stop = page.getByRole("button",{name:"멈추기"});
+    const say = async text => { await field.click(); await page.keyboard.insertText(text); await page.keyboard.press("Enter"); };
+    const once = async text => { await log.getByText(text,{exact:true}).waitFor(); assert.equal(await log.getByText(text,{exact:true}).count(),1,"once: " + text); };
+    const given = text => t.said[tool].filter(s => (isClaude ? s.text : s) === text).length;
+    await t.step("a new session is ready for words",async () => { await t.session(page,"가게 shop",tool); await field.waitFor(); await t.picture(page,"1-new"); });
+    await t.step("what is said and the answer appear once",async () => { await say("안녕"); await once("안녕"); await once("답: 안녕"); assert.equal(given("안녕"),1); await t.picture(page,"2-answer"); });
+    await t.step("a command asks first and runs after the yes",async () => {
+        await say("명령 하나 실행해 줘");
+        await log.locator("pre").getByText("touch made-by-" + tool).waitFor(); await t.picture(page,"3-question");
+        assert.equal(existsSync(made),false);
+        await log.getByRole("button",{name:"허락",exact:true}).click();
+        await until(() => existsSync(made),"the file of the command");
+        await log.getByRole("button",{name:"허락",exact:true}).waitFor({state:"detached"});
+    });
+    if (isClaude) await t.step("a question with choices is answered with the mouse",async () => {
+        await say("하나 골라 줘");
+        await log.getByRole("button",{name:/운영 서버/}).click(); await log.getByRole("button",{name:"답하기",exact:true}).click();
+        await log.getByText('="운영 서버"').waitFor(); await t.picture(page,"4-choice");
+    });
+    await t.step("work can be stopped, and the talk goes on",async () => {
+        await stop.waitFor({state:"hidden"});
+        await say("오래 걸리는 일"); await until(() => given("오래 걸리는 일") === 1,"the long work"); await stop.click(); await stop.waitFor({state:"hidden"}); await t.picture(page,"5-stopped");
+        await say("이어서 하자"); await once("답: 이어서 하자");
+    });
+    await t.step("what is said during work waits and arrives once",async () => {
+        await say("오래 걸리는 다른 일"); await until(() => given("오래 걸리는 다른 일") === 1,"the long work");
+        await say("그다음 일"); await t.picture(page,"6-waits"); await once("답: 오래 걸리는 다른 일"); await once("답: 그다음 일"); await once("그다음 일"); assert.equal(given("그다음 일"),1);
+    });
+    await t.step("the same talk is in the terminal view, and back",async () => {
+        await page.getByRole("button",{name:"터미널로 보기"}).click(); await t.sees(page,"그다음 일"); await t.picture(page,"7-terminal");
+        await page.getByRole("button",{name:"대화로 보기"}).click(); await once("답: 그다음 일");
+    });
+    await t.step("the server ends with Ctrl+C",() => server.stop());
+});

@@ -39,6 +39,7 @@ import { delegation } from "./delegation.js";
 import { offered, withAutomation } from "./features.js";
 import { nativeOperations } from "./operations.js";
 import { outsideRequests } from "./outside-requests.js";
+import { TerminalError } from "../../terminal/domain/session.js";
 import { sessionClosing } from "./closing.js";
 import { lossesWhileRunning, restoreSessions } from "./restoring.js";
 import { pastTalks } from "./past-talks.js";
@@ -63,7 +64,8 @@ async function become(entry: string, folder?: string) {
     const owner = ownerClient();
     const first = folder === undefined ? undefined : projects.open(folder);
     let closing = false;
-    const report = (error: unknown) => noted("Background work",error);
+    // Work that the end of the server cuts off is no fault, and the next server does it again.
+    const report = (error: unknown) => { if (!(closing && error instanceof TerminalError && error.code === "closing")) noted("Background work",error); };
     removeOldBackups(Date.now(),report);
     removeUnsent(Date.now(),report);
     turnLog(loginLog());
