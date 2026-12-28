@@ -264,6 +264,7 @@ const writers: Record<string,string[]> = {
     "server/composition/user-server.ts":[],
     // Below ~/.ccc/run.
     "container/adapters/attached-folders.ts":[],
+    "container/adapters/container-notes.ts":[],
     "session/adapters/session-claims-store.ts":[],
     "system/composition/server-process.ts":[],
     "terminal/composition/owner-process.ts":[],

@@ -11757,7 +11757,7 @@ export function formatDeviceBrokerStatus(options: DeviceBrokerOptions = {}, verb
     if (wiringIncomplete) {
         lines.push(
             "warning: device-lab container wiring is incomplete; the host-backed device state mount is unavailable from this container.",
-            "remedy: restart or recreate ccc from the host so the project container has /home/ccc/.ccc/devices mounted.",
+            "remedy: on the host, run ccc rm and then ccc. The new project container has /home/ccc/.ccc/devices mounted. What was installed or saved in this one outside of the project is lost then.",
         );
     }
     return `${lines.join("\n")}\n`;

@@ -314,8 +314,8 @@ export function bindMountArgs(
     containerPath: string,
     opts: BindMountArgumentOptions = {},
 ): string[] {
-    const deep = runtimeCli() === "docker" ? tooDeep(hostPath, true) : undefined;
-    if (deep && statSync(hostPath, { throwIfNoEntry: false })?.isDirectory()) throw deep;
+    const deep = tooDeep(hostPath, true);
+    if (deep && runtimeCli() === "docker" && statSync(hostPath, { throwIfNoEntry: false })?.isDirectory()) throw deep;
     const translatedHostPath = opts.sourceNamespace === "daemon"
         ? hostPath
         : translateCurrentContainerPath(hostPath);
