@@ -44,7 +44,13 @@ export interface Copy {
 }
 /** The same directory. The device number of an external volume changes when it is mounted again. */
 export const isSame = (a?: FolderIdentity, b?: FolderIdentity) => a !== undefined && a.inode === b?.inode && a.born === b.born;
-export interface Member { repository: string; head?: string }
+export interface Member {
+    repository: string;
+    /** The latest commit that CCC saw. */
+    head?: string;
+    /** The first commit of its history. */
+    root?: string;
+}
 export interface Records {
     repositories: Repository[];
     copies: Copy[];
@@ -66,12 +72,14 @@ const localName = (common: string) => {
     const last = parts.pop() ?? "repository";
     return last === ".git" ? parts.pop() ?? "repository" : last.replace(/\.git$/,"");
 };
-/** Which repository a connected folder belongs to. Mutates the records. */
-export function assign(records: Records, checkout: string, link: GitLink, id: () => string): Repository | undefined {
+/** Which repository a connected folder belongs to. Mutates the records. `exists` tells whether a path is still there. */
+export function assign(records: Records, checkout: string, link: GitLink, id: () => string, exists: (path: string) => boolean): Repository | undefined {
     const known = records.repositories.find(r => r.id === records.members[checkout]?.repository);
     if (link.kind === "none" || link.kind === "broken") return known;
     let found = records.repositories.find(r => r.common === link.common);
-    if (!found && known?.kind === "folder") {
+    // The repository has moved, unless others still use it where it was. Then this folder was connected to another clone.
+    const isShared = () => records.copies.some(c => c.repository === known?.id) || Object.entries(records.members).some(([other,m]) => other !== checkout && m.repository === known?.id);
+    if (!found && known?.kind === "folder" && !(exists(known.common) && isShared())) {
         known.common = link.common;
         known.name = localName(link.common);
         found = known;

@@ -155,6 +155,9 @@
   "src/folder-access.ts": {
     "fs": 1
   },
+  "src/feature-directory.ts": {
+    "fs": 1
+  },
   "src/git/presentation/feature.ts": {
     "fs": 1
   },
@@ -210,9 +213,6 @@
     "fs": 1
   },
   "src/used-requests.ts": {
-    "fs": 1
-  },
-  "src/worktree.ts": {
     "fs": 1
   },
   "src/wsl-bind-source-proof.ts": {

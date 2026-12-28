@@ -48,7 +48,8 @@ export async function switchBranch({repo,now,around}: Context, {branch}: Of<"swi
     const left = reason ? undefined : await loose(repo,now,target!);
     return plan({head:now.head,branch:now.branch,target:target ?? "gone",sessions:sessionIds(sessions)},{...left?.facts,branch:now.branch,target:short(branch),targetSha:target,
         files:target && now.head ? (await compare(repo,now.head,target)).files : []},() => switchTo(repo,branch),
-    {...reason,...left?.confirm,warnings:[...sessionWarning(sessions),...(outside ? ["실행 중인 컨테이너나 ccc 세션이 이 폴더를 사용합니다."] : []),...carried(now)]});
+    {...reason,...left?.confirm,warnings:[...sessionWarning(sessions),...(outside === "unknown" ? ["Docker가 답하지 않아 이 폴더를 쓰는 컨테이너가 있는지 확인하지 못했습니다."]
+        : outside ? ["실행 중인 컨테이너나 ccc 세션이 이 폴더를 사용합니다."] : []),...carried(now)]});
 }
 export async function createBranch({repo,now,around}: Context, request: Of<"branch-create">): Promise<Plan> {
     const name = await branchName(repo,request.name), ref = "refs/heads/" + name;

@@ -109,10 +109,13 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         const folders = [...new Set([...below.map(c => c.path),...inner])];
         const named = new Set(folders.map(folder => folder.slice(path.length + 1)));
         const {here:sessions,unlocated} = await sessionsIn(path,known,[...own.connections,...checkout ? [checkout] : []]);
-        let outside = 0;
+        let outside = 0, containersUnknown = false;
         // The ccc command and its containers go by the path that a folder had when they started.
         const used = new Set(own.folders.flatMap(f => [f.path,...f.earlier]));
-        if (!missing) for (const folder of used) outside += await outsideUsers(folder);
+        if (!missing) for (const folder of used) {
+            const users = await outsideUsers(folder);
+            if (users === "unknown") containersUnknown = true; else outside += users;
+        }
         const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.lost ?? registered?.lost ?? []].sort();
         return {[looked]:true as const,path,registration:registered !== undefined,
             status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
@@ -128,7 +131,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
             onlyOf:here.find(c => c.only)?.name,
             facts:{...work,missing,unfinished:false,replaced:false,remains:false,broken:false,
                 nested:[...folders,...work.nested.filter(name => !named.has(name))],
-                sessions:sessions.length + outside,lastFolder:here.some(c => c.only)}};
+                sessions:sessions.length + outside,containersUnknown,lastFolder:here.some(c => c.only)}};
     }
     /** Throws while something else of CCC needs this folder. */
     async function checkNeeded(path: string) {
@@ -210,12 +213,13 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         checkNeeded,
         checkBranch,
         removals,
-        /** Sessions of the ccc command and containers that use this folder itself. */
+        /** Sessions of the ccc command and containers that use this folder itself. `unknown`: none is known, but the containers cannot be asked. */
         async outside(path: string) {
             const names = knownAs(path).folders.filter(f => f.path === path).flatMap(f => [path,...f.earlier]);
-            let count = 0;
-            for (const name of new Set(names)) count += await outsideUsers(name);
-            return count;
+            const users: (number | "unknown")[] = [];
+            for (const name of new Set(names)) users.push(await outsideUsers(name));
+            const count = users.reduce<number>((sum,one) => one === "unknown" ? sum : sum + one,0);
+            return count || (users.includes("unknown") ? "unknown" as const : 0);
         },
         /** The only way to a removal. No session starts in this folder or below it while `work` looks at it once more and removes it.
          *  Refused while one is starting, or while something else of CCC needs the folder: a container may run on for a folder

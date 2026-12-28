@@ -1,0 +1,49 @@
+{
+  "src/repository/adapters/git.ts": {
+    "renameSync": 2,
+    "rmSync": 4
+  },
+  "src/repository/adapters/places.ts": {
+    "rename": 1,
+    "renameSync": 1,
+    "rmSync": 1
+  },
+  "src/repository/adapters/safe-git.ts": {
+    "rmSync": 2
+  },
+  "src/workspace/adapters/container-mounts.ts": {
+    "renameSync": 1,
+    "rmdirSync": 1
+  },
+  "src/workspace/adapters/content.ts": {
+    "renameSync": 4,
+    "rmSync": 4,
+    "unlinkSync": 1
+  },
+  "src/workspace/adapters/files.ts": {
+    "renameSync": 1,
+    "rmSync": 1,
+    "rmdirSync": 1,
+    "unlinkSync": 1
+  },
+  "src/workspace/adapters/git-link-files.ts": {
+    "renameSync": 1,
+    "rmSync": 1
+  },
+  "src/workspace/adapters/leftovers.ts": {
+    "renameSync": 3,
+    "rmSync": 7,
+    "rmdirSync": 4
+  },
+  "src/workspace/adapters/registration.ts": {
+    "renameSync": 1
+  },
+  "src/workspace/adapters/stale-registration.ts": {
+    "renameSync": 3,
+    "rmdirSync": 1,
+    "unlinkSync": 1
+  },
+  "src/workspace/adapters/submodules.ts": {
+    "rmSync": 3
+  }
+}

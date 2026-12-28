@@ -94,8 +94,5 @@
   },
   "src/workspace/composition/worktree-lifecycle.ts": {
     "child_process": 1
-  },
-  "src/worktree.ts": {
-    "child_process": 1
   }
 }
