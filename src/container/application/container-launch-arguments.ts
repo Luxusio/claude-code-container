@@ -14,7 +14,9 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
         const tmpfs = (destination: string) => {
             operations.push({ kind: "tmpfs", destination, mode: 0o711, noexec: true, nosuid: true, nodev: true });
         };
-        bind(opts.fullPath, opts.projectMountPath);
+        // Only CCC puts folders there. After a restart it is empty, so nothing starts in a folder that is not attached.
+        if (opts.foldersLater) operations.push({ kind: "tmpfs", destination: "/project", mode: 0o755, noexec: true, nosuid: true, nodev: true });
+        else bind(opts.fullPath, opts.projectMountPath);
         for (const mount of opts.credentialMounts) bind(mount.hostPath, mount.containerPath);
         for (const mount of opts.gitIdentityMounts ?? []) bind(mount.hostPath, mount.containerPath, true);
         if (opts.claudeJsonFile !== null) bind(opts.claudeJsonFile, "/home/ccc/.claude.json");
@@ -34,7 +36,7 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
         bind(opts.codexPackagesVolumeName ?? ports.readCodexPackagesVolumeName(), ports.readCodexPackagesContainerDir());
         if (opts.labRunner?.status === "ready") bind(opts.labRunner.stateVolumeName, opts.labRunner.stateContainerDir);
         if (opts.managerSocket) operations.push({ kind: "socket" });
-        operations.push({ kind: "execution", workdir: opts.projectMountPath, pidsLimit: opts.pidsLimit });
+        operations.push({ kind: "execution", workdir: opts.foldersLater ? "/project" : opts.projectMountPath, pidsLimit: opts.pidsLimit });
         operations.push({ kind: "runtime-extras" });
         if (opts.hostSshDir) {
             bind(opts.hostSshDir, "/home/ccc/.ssh", true);
@@ -57,8 +59,9 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
                 if (opts.labRunner.kvmGroupId !== undefined) operations.push({ kind: "group", id: opts.labRunner.kvmGroupId });
             }
         }
-        for (const mount of opts.extraMounts ?? []) bind(mount.hostPath, mount.containerPath, mount.readonly);
+        if (!opts.foldersLater) for (const mount of opts.extraMounts ?? []) bind(mount.hostPath, mount.containerPath, mount.readonly);
         operations.push({ kind: "management-labels", projectPath: opts.fullPath, profile: opts.profile ?? "", cliVersion: ports.readCliVersion() });
+        if (opts.foldersLater) operations.push({ kind: "label", key: ports.readFoldersLabel(), value: "attached" });
         if (opts.projectMountIdentity) operations.push({ kind: "label", key: ports.readProjectMountIdentityLabel(), value: opts.projectMountIdentity });
         if (opts.identity) {
             for (const [key, value] of ports.identityLabels(opts.identity)) operations.push({ kind: "label", key, value });

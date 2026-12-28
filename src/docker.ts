@@ -43,7 +43,11 @@ import type { ContainerDestructiveLifecycleOptions } from "./container/ports/con
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
-import { ContainerRestartRequiredError, ContainerSocketAccessError, hostSocketAllowed } from "./container-restart-guidance.js";
+import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
+import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
+import type { AttachedFolder } from "./container/domain/attached-folders.js";
+import { allowedFolders, isSameFolder, placeInContainer } from "./folder-access.js";
+import { dockerNote, dockerNoteInstall, hostSocketAllowed, hostSocketUsed } from "./docker-access.js";
 import {
     getProjectId,
     projectPathsEquivalent,
@@ -312,6 +316,8 @@ export interface DockerRunArgsOptions {
     containerName: string;
     fullPath: string;
     projectMountPath: string;
+    /** The project and `extraMounts` are attached after the start. */
+    foldersLater?: boolean;
     profile?: string;
     credentialMounts: Array<{ hostPath: string; containerPath: string }>;
     gitIdentityMounts?: Array<{ hostPath: string; containerPath: string }>;
@@ -375,6 +381,7 @@ function nativeContainerLaunchArguments() {
         identityLabels: (identity) => Object.entries(getIdentityLabels(identity)),
         readCliVersion: () => CLI_VERSION,
         readProjectMountIdentityLabel: () => PROJECT_MOUNT_IDENTITY_LABEL,
+        readFoldersLabel: () => FOLDERS_LABEL,
         readDeviceLabMountIdentityLabel: () => DEVICE_LAB_MOUNT_IDENTITY_LABEL,
         readCodexPackagesVolumeName: () => CODEX_PACKAGES_VOLUME_NAME,
         readCodexPackagesContainerDir: () => CODEX_PACKAGES_CONTAINER_DIR,
@@ -796,7 +803,13 @@ const containerSocketAccess = createContainerSocketAccess({
  * up the group; processes already running keep theirs. Returned failures warn; thrown failures propagate.
  */
 export function ensureContainerManagerSocketAccess(containerName: string): void {
-    if (hostSocketAllowed()) containerSocketAccess.run(containerName);
+    if (hostSocketUsed()) containerSocketAccess.run(containerName);
+}
+
+/** Without the access `docker` in the container says how to get it. A container works without this note too. */
+export function installDockerNote(containerName: string): void {
+    runtimeSpawnSync(["exec", "--user", "root", containerName, "sh", "-c", dockerNoteInstall, "ccc-docker-note", dockerNote],
+        { stdio: "ignore", timeout: SOCKET_ACCESS_TIMEOUT_MS });
 }
 
 /** Test hook: forget that the one-time warning was printed. */
@@ -965,7 +978,8 @@ function inspectManagedProjectContainerIdentity(
         if (!mountIdentityLabelIsWellFormed(labeledIdentity)) {
             return { reason: "project-identity-mismatch" };
         }
-        if (labeledIdentity !== expectedMountIdentity) {
+        // One that gets its folders after the start holds nothing of an earlier folder.
+        if (labeledIdentity !== expectedMountIdentity && labels[FOLDERS_LABEL] !== ATTACHED) {
             const projectMountPath = `/project/${getProjectId(projectPath)}`;
             const projectMount: RequiredContainerMount = {
                 hostPath: projectPath,
@@ -1741,7 +1755,7 @@ function startProjectContainerLocked(
     }
 
     const debug = !!process.env.DEBUG;
-    const managerSocket = hostSocketAllowed();
+    const managerSocket = hostSocketAllowed(fullPath);
     const credentialMounts = getAllCredentialMounts().map((mount) => {
         const hostPath = ensureCredentialHostDir(mount, profile);
         return { hostPath, containerPath: mount.containerDir };
@@ -1762,20 +1776,17 @@ function startProjectContainerLocked(
         presence,
         sourceProof: { kind: "filesystem", identity },
     });
-    const requiredMounts: RequiredContainerMount[] = [
+    const projectBinds = [
         filesystemBind(fullPath, projectMountPath, false, "core", projectMountSourceIdentity),
+        ...preparedExtraMounts.map((mount) => filesystemBind(
+            mount.hostPath, mount.containerPath, mount.readonly ?? false, mount.presence ?? "additive", mount.identity,
+        )),
+    ];
+    const requiredMounts: RequiredContainerMount[] = [
+        ...projectBinds,
         filesystemBind(getClaudeJsonFile(profile), "/home/ccc/.claude.json", false),
         ...credentialMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, false)),
         ...gitIdentityMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, true)),
-        ...preparedExtraMounts.map((mount) => (
-            filesystemBind(
-                mount.hostPath,
-                mount.containerPath,
-                mount.readonly ?? false,
-                mount.presence ?? "additive",
-                mount.identity,
-            )
-        )),
         filesystemBind(deviceLabStateHostDir, "/home/ccc/.ccc/devices", true),
         {
             hostPath: "tmpfs",
@@ -1854,6 +1865,21 @@ function startProjectContainerLocked(
         // may still carry it, which is fine as long as it is exactly this volume.
         presence: labRunner.status === "ready" ? "additive" : "optional",
     });
+    /** A container gets the project and its Git folders after each start. One of an earlier version was made with them and keeps them. */
+    const requiredOf = (later: boolean): RequiredContainerMount[] => !later ? requiredMounts : [
+        { hostPath: "tmpfs", containerPath: "/project", readonly: false, type: "tmpfs", presence: "core" },
+        ...requiredMounts.filter(mount => !projectBinds.includes(mount)),
+    ];
+    let foldersLater = false;
+    const attachAll = (id: string) => {
+        const opened = allowedFolders(fullPath).flatMap((folder): AttachedFolder[] => {
+            if (isSameFolder(folder.path, fullPath)) return [{ host: folder.path, target: placeInContainer(folder.path), ...(folder.readonly ? { readonly: true } : {}) }];
+            console.error(`[ccc] The folder ${folder.path} is not there now or leads to another one, so it is not connected to the container.`);
+            return [];
+        });
+        const own = foldersLater ? projectBinds.map((mount): AttachedFolder => ({ host: mount.hostPath, target: mount.containerPath, ...(mount.readonly ? { readonly: true } : {}) })) : [];
+        if (own.length || opened.length || attachedBefore(id)) attachFolders(id, [...own, ...opened]);
+    };
     let verificationMounts = requiredMounts;
     const assertRequiredFilesystemMountSources = () => {
         for (const mount of verificationMounts) {
@@ -1893,7 +1919,8 @@ function startProjectContainerLocked(
     // Only a previously inspected container can retain the old clipboard mounts.
     // Match sources against CCC's own paths (never a path supplied by inspect).
     // A replacement must satisfy the new contract without either bind.
-    verificationMounts = [...requiredMounts];
+    foldersLater = (previousContainer?.Config as { Labels?: Record<string, unknown> } | undefined)?.Labels?.[FOLDERS_LABEL] === ATTACHED;
+    verificationMounts = [...requiredOf(foldersLater)];
     const previousDestinations = new Set(Array.isArray(previousContainer?.Mounts)
         ? previousContainer.Mounts.map(mount => mount?.Destination) : []);
     if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
@@ -1952,6 +1979,7 @@ function startProjectContainerLocked(
         if (!containerExecIdentityMatches(containerId, identity)) {
             throw new Error("Container UID/GID validation failed; refusing a session that could change host project ownership.");
         }
+        attachAll(containerId);
         return createContainerSessionHandoff({
             assertProjectSources: () => { assertPreparedProjectMountSources(); },
             assertFilesystemSources: () => { assertRequiredFilesystemMountSources(); },
@@ -2041,7 +2069,9 @@ function startProjectContainerLocked(
         throw new Error("Retained recovery target became unavailable; creation and replacement were refused.");
     }
 
-    verificationMounts = requiredMounts;
+    // With Docker access, commands in the container name its folders to the engine, which only knows those it was made with.
+    foldersLater = !managerSocket && canAttachFolders(imageId);
+    verificationMounts = requiredOf(foldersLater);
     let creation: RuntimeBindCreationTicket | undefined;
     return createNativeContainerCreateLifecycle({
         withFamilyLock: withProjectFamilyLifecycleLock,
@@ -2065,7 +2095,7 @@ function startProjectContainerLocked(
             }
             const verification = verifyCreatedContainerMounts(
                 id,
-                requiredMounts,
+                verificationMounts,
                 projectMountIdentity,
                 bindGuard,
             );
@@ -2089,6 +2119,7 @@ function startProjectContainerLocked(
                 containerName,
                 fullPath,
                 projectMountPath,
+                foldersLater,
                 profile,
                 credentialMounts,
                 gitIdentityMounts,

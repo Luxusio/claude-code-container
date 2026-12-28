@@ -7,6 +7,7 @@ export interface ContainerLaunchArgumentPorts<Identity> {
     identityLabels(identity: Identity): Array<[string, string]>;
     readCliVersion(): string;
     readProjectMountIdentityLabel(): string;
+    readFoldersLabel(): string;
     readDeviceLabMountIdentityLabel(): string;
     readCodexPackagesVolumeName(): string;
     readCodexPackagesContainerDir(): string;

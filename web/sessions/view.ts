@@ -68,7 +68,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1;
     const {store} = page();
-    const surface = createSurface(app);
+    const surface = createSurface(app,() => draw());
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);

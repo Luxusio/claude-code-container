@@ -41,6 +41,8 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[], {choice
     });
     list.addEventListener("beforetoggle",event => {
         if ((event as ToggleEvent).newState !== "open") return;
+        // The event that it is open can come after the first picture, which would show the list in the corner of the window.
+        requestAnimationFrame(() => { if (list.matches(":popover-open")) beside(list,opener,{wide:choice}); });
         list.replaceChildren(...items().flatMap(item => [...(item.heading ? [h("strong",{attrs:{role:"presentation"}},item.heading)] : []),h("button",{type:"button",tabIndex:-1,class:[item.danger && "danger",item.apart && "apart"].filter(Boolean).join(" "),...(item.title ? {tip:item.title} : {}),...(item.data ? {data:item.data} : {}),
             attrs:{...roleOf(item),...(item.blocked ? {"aria-disabled":"true"} : {})},onclick() {
             if (item.blocked) return;
