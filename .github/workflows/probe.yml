@@ -1,0 +1,12 @@
+name: probe
+on: { push: { branches: ["claude/probe-windows-process-time"] } }
+permissions: {}
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: node probe.mjs
+        shell: bash

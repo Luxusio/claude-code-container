@@ -1,5 +1,0 @@
-{
-  "src/clipboard-server.ts": {
-    "spawnSync": 1
-  }
-}

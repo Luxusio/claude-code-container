@@ -1,7 +1,0 @@
-.ui-select{display:inline-flex;align-items:center;gap:8px;max-width:260px;min-width:0;min-height:var(--target);padding:5px 9px;border:1px solid var(--edge);border-radius:var(--radius);background:var(--chip);color:var(--text);font:inherit;text-align:left;cursor:pointer}
-.ui-select:is(:hover,[aria-expanded=true]):not(:disabled){background:var(--active)}.ui-select:disabled{color:var(--muted);cursor:default}
-/* As wide as the longest entry. One long name must not push the rest of a bar away. */
-.ui-select>.ui-label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.ui-select>.ui-label:empty:before{content:"\a0"}
-.ui-select>.ui-label:after{content:attr(data-widest);display:block;height:0;overflow:hidden;visibility:hidden}
-.ui-select:after{content:"";flex:none;width:5px;height:5px;margin:-3px 2px 0 1px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;rotate:45deg}
-.ui-select-quiet{background:none;color:var(--text-soft)}.ui-select-quiet:is(:hover,[aria-expanded=true]):not(:disabled){background:var(--hover);color:var(--text-strong)}

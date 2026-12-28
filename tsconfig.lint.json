@@ -1,7 +1,0 @@
-{
-  // The plain JavaScript that runs at the user, so that the linter knows its types.
-  "extends": "./tsconfig.json",
-  "compilerOptions": { "noEmit": true, "rootDir": ".", "allowJs": true, "checkJs": false },
-  "include": ["packages/device-lab/providers/**/*.mjs", "device-lab-mcp/server.mjs", "device-lab-mcp/src/**/*.mjs", "device-lab-mcp/scripts/**/*.mjs", "scripts/install.js", "scripts/install/**/*.mjs"],
-  "exclude": ["**/node_modules", "**/dist"]
-}

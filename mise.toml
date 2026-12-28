@@ -1,4 +1,0 @@
-[tools]
-java = "corretto-21"
-node = "24"
-"npm:oh-my-codex" = "latest"

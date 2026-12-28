@@ -1,8 +1,0 @@
-{
-  "src/inbox/domain/notice.ts": {
-    "state": 1
-  },
-  "src/inbox/presentation/feature.ts": {
-    "revision": 1
-  }
-}
