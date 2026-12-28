@@ -1,4 +1,4 @@
-import { admitMutationLock, mutationBootProvesReboot } from '../domain/shared-mutation-lock.mjs';
+import { admitMutationLock, mutationBootProvesReboot, mutationLockIsLocal, mutationLockRemedy } from '../domain/shared-mutation-lock.mjs';
 /** Local ownership diagnoses blocking waits; it never authorizes file removal.
  * @type {Map<string,Set<string>>} */
 const ownedClaims = new Map();
@@ -51,7 +51,7 @@ export function createSharedMutationLock(ports) {
         return ownPending;
     }
     /** @param {string} token @param {import('../ports/shared-mutation-lock.mjs').LockProcessIdentity|null} identity */
-    function record(token,identity) { return {token,pid:ports.pid(),host:ports.host(),bootId:ports.boot(),createdAt:ports.timestamp(),processIdentityStatus:identity ? 'recorded' : 'unavailable',...(identity ? {processIdentity:identity} : {})}; }
+    function record(token,identity) { return {token,pid:ports.pid(),host:ports.host(),...(ports.machine() ? {machine:ports.machine()} : {}),bootId:ports.boot(),createdAt:ports.timestamp(),processIdentityStatus:identity ? 'recorded' : 'unavailable',...(identity ? {processIdentity:identity} : {})}; }
     /** @param {string} file
      * @returns {{kind:'value',value:import('../ports/shared-mutation-lock.mjs').MutationLockRecord}|{kind:'missing'}|{kind:'malformed'}|{kind:'unavailable'}} */
     function readObservation(file) {
@@ -61,6 +61,13 @@ export function createSharedMutationLock(ports) {
             const lock = admitMutationLock(raw.value);
             return lock ? {kind:'value',value:lock} : {kind:'malformed'};
         } catch { return {kind:'unavailable'}; }
+    }
+    /** @param {import('../ports/shared-mutation-lock.mjs').MutationLockRecord} lock */
+    const isLocal = lock => mutationLockIsLocal(lock,ports.host(),ports.machine(),ports.boot());
+    /** @param {string} file */
+    function timedOut(file) {
+        const observed = readObservation(file);
+        return ports.timeout(file,mutationLockRemedy(file,observed,observed.kind === 'value' && isLocal(observed.value)));
     }
     /** @param {string} file */
     function readLock(file) {
@@ -119,8 +126,9 @@ export function createSharedMutationLock(ports) {
             const age = modified === null ? 0 : Math.max(0,ports.now()-modified);
             return {stale:age >= 100 && age >= Math.min(staleMs,1000)};
         }
-        if (lock.host === ports.host() && lock.bootId && mutationBootProvesReboot(lock.bootId,ports.boot())) return {stale:true};
-        if (lock.host === ports.host() && Number.isInteger(lock.pid)) {
+        if (!isLocal(lock)) return {stale:false};
+        if (lock.bootId && mutationBootProvesReboot(lock.bootId,ports.boot())) return {stale:true};
+        if (Number.isInteger(lock.pid)) {
             if (!ports.alive(lock.pid)) return {stale:true};
             if (lock.processIdentity) {
                 // The look at a process takes a program of its own there, and nothing else goes on meanwhile. A change takes some
@@ -161,10 +169,10 @@ export function createSharedMutationLock(ports) {
             if (options.waitBudget) deadline = Math.min(deadline,now+options.waitBudget.remaining());
             return deadline-now;
         }
-        function check() { if (timed && remaining() <= 0) throw ports.timeout(file); }
+        function check() { if (timed && remaining() <= 0) throw timedOut(file); }
         function pauseMs() {
             const milliseconds = Math.min(10,remaining());
-            if (!(milliseconds > 0)) throw ports.timeout(file);
+            if (!(milliseconds > 0)) throw timedOut(file);
             return milliseconds;
         }
         return {remaining,check,pauseMs,timed,expired:() => remaining() <= 0};
@@ -227,14 +235,14 @@ export function createSharedMutationLock(ports) {
         try { releaseFailure(file,token,fence); } catch (error) { failures.push(error); }
         throwFailures(failures,failures.some(error => ports.errorCode(error) === 'shared-mutation-lock-release-failed') ? 'shared-mutation-lock-release-failed' : undefined);
     }
-    /** @param {string} file @param {string} token @param {number} staleMs @param {boolean} reclaim @param {Fence} fence @param {ReturnType<typeof waitFor>} wait */
-    function admitArchives(file,token,staleMs,reclaim,fence,wait) {
+    /** @param {string} file @param {string} token @param {number} staleMs @param {Fence} fence @param {ReturnType<typeof waitFor>} wait */
+    function admitArchives(file,token,staleMs,fence,wait) {
         wait.check();
         for (const archive of ports.archives(file,fence)) {
             wait.check();
             const observed = readObservation(archive);
             if (observed.kind === 'missing' || observed.kind === 'value' && observed.value.token === token) continue;
-            if (observed.kind === 'unavailable' || !reclaim) return false;
+            if (observed.kind === 'unavailable') return false;
             const lock = observed.kind === 'value' ? observed.value : null;
             if (!stale(archive,lock,staleMs,wait)) return false;
             wait.check();
@@ -304,31 +312,30 @@ export function createSharedMutationLock(ports) {
                     wait.check();
                     const observed = readObservation(file);
                     const existing = observed.kind === 'value' ? observed.value : null;
-                    const reclaim = ports.variant !== 'typescript' || options.reclaimStale !== false;
-                    if (reclaim && existing && stale(file,existing,options.staleMs ?? 30000,wait)) {
+                    if (existing && stale(file,existing,options.staleMs ?? 30000,wait)) {
                         wait.check();
                         if (ports.moveQualified(file,existing.token,'stale',fence)) continue;
                     }
-                    if (reclaim && observed.kind === 'malformed' && stale(file,null,options.staleMs ?? 30000,wait)) {
+                    if (observed.kind === 'malformed' && stale(file,null,options.staleMs ?? 30000,wait)) {
                         wait.check();
                         if (ports.moveMalformed(file,token,fence)) continue;
                     }
-                    if (wait.expired()) throw ports.timeout(file);
+                    if (wait.expired()) throw timedOut(file);
                     wait.check(); ports.pauseSync(wait.pauseMs());
                     continue;
                 }
                 check();
-                const admitted = admitArchives(file,token,options.staleMs ?? 30000,ports.variant !== 'typescript' || options.reclaimStale !== false,fence,wait);
+                const admitted = admitArchives(file,token,options.staleMs ?? 30000,fence,wait);
                 const current = readObservation(file);
                 check();
                 if (current.kind === 'value' && current.value.token === token && admitted) break;
                 if (current.kind !== 'unavailable' && !(current.kind === 'value' && current.value.token === token)) {
                     releaseArchives(file,token,fence);
                     disown(key,token); claimed = false;
-                    if (wait.expired()) throw ports.timeout(file);
+                    if (wait.expired()) throw timedOut(file);
                     continue;
                 }
-                if (wait.expired()) throw ports.timeout(file);
+                if (wait.expired()) throw timedOut(file);
                 wait.check(); ports.pauseSync(wait.pauseMs());
             }
             check(); wait.check(); result = ports.runOwnerContext(key,token,operation);
@@ -392,7 +399,7 @@ export function createSharedMutationLock(ports) {
                         }
                         if (ports.moveMalformed(file,token,fence)) continue;
                     }
-                    if (wait.expired()) throw ports.timeout(file);
+                    if (wait.expired()) throw timedOut(file);
                     wait.check(); await ports.pause(wait.pauseMs());
                     continue;
                 }
@@ -404,10 +411,10 @@ export function createSharedMutationLock(ports) {
                 if (current.kind !== 'unavailable' && !(current.kind === 'value' && current.value.token === token)) {
                     releaseArchives(file,token,fence);
                     disown(key,token); claimed = false;
-                    if (wait.expired()) throw ports.timeout(file);
+                    if (wait.expired()) throw timedOut(file);
                     continue;
                 }
-                if (wait.expired()) throw ports.timeout(file);
+                if (wait.expired()) throw timedOut(file);
                 wait.check(); await ports.pause(wait.pauseMs());
             }
             check(); wait.check(); result = await ports.runOwnerContext(key,token,operation);

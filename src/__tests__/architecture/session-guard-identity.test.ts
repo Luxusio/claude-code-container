@@ -20,7 +20,7 @@ function fixture(variant: "typescript" | "provider") {
         variant, key: value => value, ownerContext: () => [], runOwnerContext: (_key, _token, operation) => operation(),
         capture: () => [], check: () => undefined,
         token: () => (++token).toString(16).padStart(32, "0"), pid: () => identity.pid,
-        host: () => "test-host", boot: () => "test-boot", platform: () => "win32", timestamp: () => new Date(now).toISOString(),
+        host: () => "test-host", machine: () => null, boot: () => "test-boot", platform: () => "win32", timestamp: () => new Date(now).toISOString(),
         now: () => now, monotonic: () => now,
         pauseSync: ms => { now += ms; },
         pause: (milliseconds, signal?: AbortSignal) => {

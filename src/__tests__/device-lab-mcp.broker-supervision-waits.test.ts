@@ -356,7 +356,7 @@ describe("Darwin broker resolver allowance", () => {
     const runtime = {
         ownerId, managedBy: "device-lab-mcp", pid: syntheticPid, host, port,
         command: "/owned/node", args: ["/private/owned/dist/packages/device-lab/dist/broker-entry.js"],
-        startedAt: "2026-10-27T00:00:00.000Z", processStartToken: "ps:Tue Oct 27 00:00:00 2026",
+        startedAt: "2026-10-27T00:00:00.000Z", processStartToken: "utc:Tue Oct 27 00:00:00 2026",
     };
     const status = {
         name: "ccc-device-broker", mode: "host-broker-daemon", port,
@@ -498,7 +498,7 @@ describe("Darwin broker resolver allowance", () => {
 
     it.each([
         { label: "missing status identity", broker: { ...status, process: {} }, admittedRuntime: runtime, reason: "status-identity-unverified" },
-        { label: "runtime generation changed", broker: status, admittedRuntime: { ...runtime, processStartToken: "ps:successor-private-token" }, reason: "runtime-continuity-unverified" },
+        { label: "runtime generation changed", broker: status, admittedRuntime: { ...runtime, processStartToken: "utc:successor-private-token" }, reason: "runtime-continuity-unverified" },
         { label: "missing runtime", broker: status, admittedRuntime: null, reason: "invalid-runtime" },
     ])("retains selected per-call refusal facts for $label without dispatching a native probe", async ({ broker, admittedRuntime, reason }) => {
         const root = fs.mkdtempSync(join(os.tmpdir(), "ccc-broker-generation-refusal-"));
@@ -815,7 +815,7 @@ describe("native owned broker launch", () => {
             const result = await f.ports.launchOwnedBroker(ownerId, launch);
             expect(result.kind).toBe("started");
             expect(f.spawn).toHaveBeenCalledWith(launch.command, launch.args, expect.objectContaining({
-                detached: false, windowsHide: true, stdio: ["ignore", f.descriptor(), f.descriptor()],
+                detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", f.descriptor(), f.descriptor()],
             }));
             expect(() => fs.fstatSync(f.descriptor())).toThrow(expect.objectContaining({ code: "EBADF" }));
             fs.writeFileSync(marker, "the parent has closed its descriptor");

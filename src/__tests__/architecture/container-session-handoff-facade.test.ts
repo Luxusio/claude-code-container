@@ -103,13 +103,13 @@ vi.mock("../../session.js", () => ({
 // No other shared state export or native path is replaced by this lock boundary.
 vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
     ...await original<typeof import("@ccc/device-lab/device-lab-shared-state.js")>(),
-    withSharedMutationLock: (path: string, operation: () => unknown, options: { waitMs: number; reclaimStale?: boolean }) => {
+    withSharedMutationLock: (path: string, operation: () => unknown, options: { waitMs: number }) => {
         const codexState = path === join(native.bindGuard.root, "codex-state.lock");
         const identity = dirname(path) === join(native.bindGuard.root, "run", "locks")
             && /^identity-[a-f0-9]{64}\.lock$/.test(basename(path));
         if (!codexState && !identity) throw new Error("unexpected fixture lock IO");
         expect(operation).toBeTypeOf("function");
-        expect(options).toEqual({ waitMs: codexState ? 600_000 : 1_260_000, reclaimStale: false });
+        expect(options).toEqual({ waitMs: codexState ? 600_000 : 1_260_000 });
         return operation();
     },
 }));
