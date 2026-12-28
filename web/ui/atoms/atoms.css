@@ -22,6 +22,8 @@
 .ui-input:is(textarea){width:100%;max-height:50vh;resize:none;field-sizing:content}
 /* Numbers are typed or changed with the arrow keys. The small arrows of the browser are too small to hit. */
 .ui-input[type=number]{appearance:textfield}.ui-input::-webkit-inner-spin-button{appearance:none;margin:0}
+/* An empty field has nothing to clear, so its words get the room of the mark. */
+input:placeholder-shown::-webkit-search-cancel-button{display:none}
 input::-webkit-search-cancel-button{appearance:none;width:14px;height:14px;margin:0 0 0 6px;background:var(--muted);cursor:pointer;
     clip-path:polygon(20% 12%,50% 42%,80% 12%,88% 20%,58% 50%,88% 80%,80% 88%,50% 58%,20% 88%,12% 80%,42% 50%,12% 20%)}
 .ui-input.code{font-family:var(--mono);font-size:var(--size-small)}

@@ -115,14 +115,14 @@ sandbox(async t => {
     await shot("dark-terminal");
     // Like every other setting it says what it did, and one step leads back.
     const saved = second.locator(".general .saved"), back = saved.getByRole("button",{name:"되돌리기"});
-    await saved.getByText("화면 테마: 시스템 설정 → 어둡게").waitFor();
+    await saved.getByText("화면 테마: 시스템과 같게 → 어둡게").waitFor();
     await back.click();
     assert.deepEqual([await theme(second),await valueOf(choice),await back.isVisible()],["light","system",false]);
-    await saved.getByText("되돌렸습니다. 화면 테마: 시스템 설정").waitFor();
+    await saved.getByText("되돌렸습니다. 화면 테마: 시스템과 같게").waitFor();
     // Two steps in a row are one change. A change in another tab ends it.
     await pickFrom(choice,"light");
     await pickFrom(choice,"dark");
-    await saved.getByText("화면 테마: 시스템 설정 → 어둡게").waitFor();
+    await saved.getByText("화면 테마: 시스템과 같게 → 어둡게").waitFor();
     await page.evaluate(() => { localStorage.setItem("ccc-theme","light"); });
     await t.until(async () => await valueOf(choice) === "light","the setting shows the choice of the other tab");
     assert.equal(await back.isVisible(),false);
@@ -151,7 +151,7 @@ sandbox(async t => {
     const broken = second.locator(".general").getByText("저장된 설정을 읽을 수 없어");
     await broken.waitFor();
     await pickFrom(choice,"system");
-    assert.equal(await said(),"저장했습니다. 화면 테마: 밝게 → 시스템 설정");
+    assert.equal(await said(),"저장했습니다. 화면 테마: 밝게 → 시스템과 같게");
     assert.equal(await refused.count(),0);
     assert.match(await broken.textContent(),/^저장된 설정을 읽을 수 없어/);
     await pickFrom(choice,"dark");
