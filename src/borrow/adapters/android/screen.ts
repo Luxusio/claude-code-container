@@ -1,5 +1,5 @@
 /** One place on the screen of Android. */
-export interface Place { ref: string; kind: string; name: string; id: string; app: string; left: number; top: number; right: number; bottom: number }
+export interface Place { ref: string; kind: string; name: string; id: string; app: string; /** What the field that has the focus holds now, unless it is a password. */ holds?: string; left: number; top: number; right: number; bottom: number }
 
 const entities: Record<string,string> = {amp:"&",lt:"<",gt:">",quot:'"',apos:"'"};
 const plain = (text: string) => text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi,(all,hex?: string,number?: string,name?: string) => hex ? String.fromCodePoint(parseInt(hex,16)) : number ? String.fromCodePoint(Number(number)) : entities[name!] ?? all);
@@ -27,7 +27,7 @@ export function readScreen(xml: string): {app: string; text: string; places: Map
             if (seen && (place || name && !said)) {
                 const kind = (one.at.class ?? "").split(".").at(-1)!, id = (one.at["resource-id"] ?? "").replace(/^.*:id\//,""), ref = "a" + (places.size + 1);
                 const state = ["checked","selected","focused","password"].filter(k => one.at[k] === "true").concat(one.at.enabled === "false" ? ["disabled"] : []);
-                if (place) places.set(ref,{ref,kind,name:name.slice(0,200),id,app:one.at.package ?? "",left:box[0],top:box[1],right:box[2],bottom:box[3]});
+                if (place) places.set(ref,{ref,kind,name:name.slice(0,200),id,app:one.at.package ?? "",...(one.at.focused === "true" && one.at.password !== "true" ? {holds:one.at.text ?? ""} : {}),left:box[0],top:box[1],right:box[2],bottom:box[3]});
                 lines.push("  ".repeat(depth) + "- " + kind + (name ? " " + JSON.stringify(name.slice(0,2000)) : "") + (id ? " #" + id : "") + (state.length ? " (" + state.join(", ") + ")" : "") + (place ? " [ref=" + ref + "]" : ""));
                 walk(one,depth + 1,said || place && one.at.scrollable !== "true");
             } else walk(one,depth,said);

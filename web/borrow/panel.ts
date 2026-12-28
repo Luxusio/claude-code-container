@@ -41,7 +41,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const sessionOf = ({project,session}: {project: string; session: string}) => "‘" + (app.sessionName?.(project,session) ?? "세션") + "’ 세션";
     const visit = ({project,session}: {project: string; session: string}) => button("세션 보기",() => { app.select({project,session}); },{kind:"quiet"});
     function phones({missing,running}: Androids) {
-        if (missing) return [row({title:"아직 쓸 수 없음",detail:texts[missing],stacked:true,href:"https://developer.android.com/studio"})];
+        if (missing) return [row({title:missing === "android-missing" ? "안드로이드 스튜디오 받기" : "가상 기기가 필요합니다",detail:texts[missing],stacked:true,...(missing === "android-missing" ? {href:"https://developer.android.com/studio"} : {})})];
         if (!running.length) return [h("p",{class:"ui-quiet"},"지금 켜져 있는 것이 없습니다.")];
         return running.map(own => row({title:sessionOf(own),tone:own.waits ? "wait" : "good",state:own.waits ? "켜는 중" : "켜짐",detail:own.waits ? "켜는 중" : "쓰는 중",data:{android:own.session},stacked:true,
             actions:[visit(own),button("끄기",() => change("가상 안드로이드 끄기","borrowTurnOff",{session:own.session}).then(() => undefined,app.failed),{data:{key:"borrow-off-" + own.session}})]}));

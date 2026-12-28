@@ -5,7 +5,7 @@ import { quoted, type Link } from "./link.js";
 import { readScreen, type Place } from "./screen.js";
 import { type } from "./typing.js";
 
-const lookMs = 15_000, installMs = 180_000, shellMs = 60_000, mostSaid = 30_000;
+const lookMs = 15_000, typedMs = 5000, installMs = 180_000, shellMs = 60_000, mostSaid = 30_000;
 const keys: Record<string,number> = {enter:66,escape:111,back:4,home:3,tab:61,delete:112,backspace:67,search:84,recents:187,up:19,down:20,left:21,right:22,space:62,volumeup:24,volumedown:25};
 const cut = (text: string) => text.length > mostSaid ? "(the beginning is cut)\n" + text.slice(-mostSaid) : text;
 
@@ -42,6 +42,11 @@ export function leadAndroid(link: Link, close: () => Promise<void>): Device {
                 const [x,y] = middle(ref!);
                 await shell("input tap " + x + " " + y);
                 await type(link,text);
+                // The app takes the text a moment later, and the next step must find it there. Some fields write it in another way, so this does not wait for ever.
+                for (const until = Date.now() + typedMs; Date.now() < until;) {
+                    const field = [...(await read())?.places.values() ?? []].find(p => p.holds !== undefined);
+                    if (field?.holds === text) break;
+                }
                 return;
             }
             case "key": {
