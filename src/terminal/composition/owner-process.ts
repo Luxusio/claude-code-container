@@ -13,7 +13,7 @@ import { terminalSessions, type TerminalSessions } from "../application/sessions
 import { lastingAbsence } from "../domain/absence.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
 import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
-import { ownerStatus } from "../adapters/owner-client.js";
+import { libraryMissing, ownerStatus } from "../adapters/owner-client.js";
 import { heldPorts } from "../adapters/held-ports.js";
 import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
 import { helperFile, journalFile, journalOwner, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
@@ -200,4 +200,7 @@ async function check() {
     process.exit(0);
 }
 
-(process.argv[2] === "check" ? check() : main()).catch(error => { console.error("Terminal owner: " + (error as Error).message); process.exit(1); });
+(process.argv[2] === "check" ? check() : main()).catch(error => {
+    console.error("Terminal owner: " + (error as Error).message);
+    process.exit((error as {code?: string}).code === "owner-library-missing" ? libraryMissing : 1);
+});

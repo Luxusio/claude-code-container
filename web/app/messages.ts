@@ -110,6 +110,7 @@ Object.assign(common,{
     invalid:"요청을 처리하지 못했습니다. 입력한 내용과 현재 상태를 확인하세요.",
     "owner-absent":"이 세션을 실행하던 터미널 프로세스가 없습니다. 세션을 제거하고 새로 여세요. 대화는 도구에 남아 있어 이어갈 수 있습니다.",
     "owner-not-started":"터미널 프로세스를 시작하지 못했습니다. 다시 시도하고, 계속되면 ~/.ccc/server/pty/owner.log에서 원인을 확인하세요.",
+    "owner-library-missing":"터미널 라이브러리 node-pty를 불러올 수 없어 세션을 열지 못했습니다. Linux에서는 CCC를 설치할 때 컴파일되고, npm 12부터는 허용해야 컴파일됩니다. npm install -g --allow-scripts=node-pty claude-code-container로 다시 설치하세요. 소스에서 설치했다면 npm install과 npm run install:global을 다시 실행하세요. 계속되면 Python 3, make, C++ 컴파일러를 설치한 뒤 다시 설치하세요. 자세한 원인은 ~/.ccc/server/pty/owner.log에 있습니다.",
     "terminals-exhausted":"이 컴퓨터에서 열 수 있는 터미널 수를 모두 썼습니다. 다른 프로그램의 터미널이나 쓰지 않는 세션을 닫은 뒤 다시 시도하세요.",
     "owner-unresponsive":"터미널 프로세스가 응답하지 않습니다. 셸은 아직 실행 중일 수 있습니다. 잠시 뒤 다시 시도하세요.",
     "owner-incompatible":"열려 있는 터미널은 이 서버와 연결할 수 없는 다른 버전의 CCC에 속합니다. 그 버전에서 세션을 끝낸 뒤 다시 시도하세요.",
