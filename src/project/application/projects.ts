@@ -3,7 +3,7 @@ import type { Checkout, CheckoutState, FolderIdentity, KnownFolder, Project } fr
 import type { Clock, Drives, ProjectFolders, ProjectStore } from "../ports/store.js";
 
 export function createProjects(store: ProjectStore, folders: ProjectFolders, clock: Clock, drives: Drives) {
-    const stateOf = ({path,identity}: KnownFolder) => drives.isAway(path,identity) ? "away" : checkoutState({path,identity},folders.observe);
+    const stateOf = ({path,identity}: KnownFolder) => drives.isAway(path) ? "away" : checkoutState({path,identity},folders.observe);
     /** What Git said last about each folder. One on a drive that is away stays with its repository. */
     const trees = new Map<string,ReturnType<ProjectFolders["tree"]>>();
     /** Looks at the folder only for who asks for its state, and once. Most callers take one project out of the list, and there can be hundreds. */

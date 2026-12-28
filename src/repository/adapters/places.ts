@@ -31,7 +31,7 @@ async function rename(from: string, to: string) {
 
 export const nativePlaces: Places = {
     exists,
-    isAway:(path, identity) => drives.isAway(path,identity),
+    isAway:path => drives.isAway(path),
     digest,
     canonical:path => nativeFolders.canonical(path).path,
     identity:path => nativeFolders.observe(path),

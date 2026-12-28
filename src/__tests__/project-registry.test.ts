@@ -298,13 +298,66 @@ it("goes by the drive where a folder is now, not by the number that was recorded
         // The network folder was recorded when it had the number that the disk of CCC has today, and another one the number of the stick.
         const gone = {path:"/network/app",identity:{device:"1",inode:"3",born:"1"}}, other = {path:"/share/app",identity:{device:"7",inode:"4",born:"1"}};
         const watch = driveWatch(path => /^\/(network|share)/.test(path) ? new Promise(() => { /* never answers */ }) : Promise.resolve({dev:path.startsWith("/stick") ? 7n : 1n}));
-        const looked = watch.look([own,stick,gone,other]), aways = () => [own,stick,gone,other].map(f => watch.isAway(f.path,f.identity));
+        const looked = watch.look([own,stick,gone,other]), aways = () => [own,stick,gone,other].map(f => watch.isAway(f.path));
         await vi.advanceTimersByTimeAsync(2100);
         await looked;
         expect(aways()).toEqual([false,false,true,true]);
         await watch.look([own,stick,gone,other]);
         expect(aways()).toEqual([false,false,true,true]);
     } finally { vi.useRealTimers(); }
+});
+const placed = (path: string, device: string) => ({path,identity:{device,inode:path,born:"1"}});
+const never = () => new Promise<never>(() => { /* never answers */ });
+it("asks again by itself until a drive is back, and brings back also those whose recorded number was the same", async () => {
+    vi.useFakeTimers();
+    try {
+        let refuses = true;
+        const gone = placed("/network/app","7"), stick = placed("/stick/app","7"), changed = vi.fn();
+        const watch = driveWatch(path => path.startsWith("/network") && refuses ? Promise.reject(Object.assign(new Error("down"),{code:"EHOSTDOWN"})) : Promise.resolve({dev:path.startsWith("/stick") ? 8n : 1n}));
+        watch.onChange(changed);
+        await watch.look([gone,stick]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect([watch.isAway(gone.path),watch.isAway(stick.path)]).toEqual([true,false]);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect([watch.isAway(gone.path),changed.mock.calls.length],"nothing new is told").toEqual([true,1]);
+        refuses = false;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect([watch.isAway(gone.path),changed.mock.calls.length]).toEqual([false,2]);
+        expect(vi.getTimerCount(),"nobody is asked any more").toBe(0);
+    } finally { vi.useRealTimers(); }
+});
+it("leaves threads for others however many drives hang, also the one of CCC", async () => {
+    vi.useFakeTimers();
+    try {
+        let open = 0;
+        const answers: (() => void)[] = [], shares = ["/a/1","/b/1","/c/1","/c/2"].map((path,i) => placed(path,String(20 + i))), own = placed("/home/app","1");
+        const watch = driveWatch(path => {
+            if (!/^\/[abc]\//.test(path)) return Promise.resolve({dev:1n});
+            open++;
+            return new Promise(done => { answers.push(() => { open--; done({dev:BigInt(path.charCodeAt(1))}); }); });
+        });
+        // The folder on the disk of CCC comes last in the list and is still known.
+        const looked = watch.look([...shares,own]);
+        await vi.advanceTimersByTimeAsync(2100);
+        await looked;
+        expect([open,watch.isAway(own.path),...shares.map(f => watch.isAway(f.path))]).toEqual([2,false,true,true,true,true]);
+        await watch.look([...shares,own]);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(open).toBe(2);
+        // Each that answers makes room for the next one.
+        while (answers.length) { answers.shift()!(); await vi.advanceTimersByTimeAsync(0); expect(open).toBeLessThanOrEqual(2); }
+        expect(shares.map(f => watch.isAway(f.path))).toEqual([false,false,false,false]);
+        const other = driveWatch(() => never()), stuck = other.look([own]);
+        await vi.advanceTimersByTimeAsync(6100);
+        await stuck;
+        expect(other.isAway(own.path)).toBe(true);
+    } finally { vi.useRealTimers(); }
+});
+it("asks also for the folders that others name", async () => {
+    const watch = driveWatch(path => path === "/copy" ? Promise.reject(Object.assign(new Error("down"),{code:"EHOSTDOWN"})) : Promise.resolve({dev:1n}));
+    watch.include(() => [{path:"/copy"}]);
+    await watch.look([]);
+    expect(watch.isAway("/copy/src")).toBe(true);
 });
 it("opens a project after only the letter case of its folder was changed", () => {
     const projects = nativeProjects(), path = folder("App"), {id} = projects.open(path).project;
