@@ -1,15 +1,18 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { dirname, join } from "path";
+import { basename, dirname, join } from "path";
+import { overwriteBelow, readBelow, readFileNow } from "@ccc/safe-files";
 import { withCodexConfigLock } from "../../codex-config-lock.js";
 import { getClaudeJsonFile, getCodexConfigFile } from "../../utils.js";
 import { LIVE_WEB_VARIABLE } from "../domain/live-web.js";
 import type { McpConfigRegenerationPorts } from "../ports/mcp-forward.js";
 
+/** More than any CLI writes into its settings, so that a file without an end does not fill the memory. */
+const longest = 256 * 1024 * 1024;
 /** Observe existence now; defer the native read to the application fallback. */
 function readOptionalDocument(file: string): (() => string) | undefined {
     if (!existsSync(file)) return undefined;
-    return () => readFileSync(file, "utf-8");
+    return () => readFileNow(file, longest).toString("utf-8");
 }
 
 export function readHostMcpDocument(): (() => string) | undefined {
@@ -64,15 +67,14 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
             const codexConfigFile = getCodexConfigFile(profile);
             try { mkdirSync(dirname(codexConfigFile), {recursive: true}); }
             catch (error) { throw codexConfigAccessError("create", codexConfigFile, error); }
+            // A container writes in this folder. Through a link of it CCC would read and change a file somewhere else.
             let existingText = "";
-            if (existsSync(codexConfigFile)) {
-                try { existingText = readFileSync(codexConfigFile, "utf-8"); }
-                catch (error) { throw codexConfigAccessError("read", codexConfigFile, error); }
-            }
+            try { existingText = readBelow(dirname(codexConfigFile), basename(codexConfigFile), longest).toString("utf-8"); }
+            catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw codexConfigAccessError("read", codexConfigFile, error); }
             return {binding: codexConfigFile, existingText};
         },
         publishCodexProfile: (file, text) => {
-            try { writeFileSync(file, text, {mode: 0o600, flush: true}); }
+            try { overwriteBelow(dirname(file), basename(file), text, {mode: 0o600, flush: true}); }
             catch (error) { throw codexConfigAccessError("write", file, error); }
             return undefined;
         },

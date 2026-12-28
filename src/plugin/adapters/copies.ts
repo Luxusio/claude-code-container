@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
-import { mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
+import { readBelow, readTree as readFiles, UnsafeFile } from "@ccc/safe-files";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import { checkFiles, checkPath, PluginError, isPrivateFolder, isPrivatePath, limits, listing, formerFile, missingManifest, pluginFile, withoutPrivate, type SourceFile } from "../domain/index.js";
 import type { Copies } from "../ports/index.js";
@@ -16,24 +17,24 @@ export function revisionOf(files: readonly SourceFile[]) {
 /** Reads every regular file. A link could point anywhere and change later, so it is refused. */
 async function readTree(root: string, skip: (path: string, directory: boolean) => boolean): Promise<SourceFile[]> {
     const files: SourceFile[] = [];
-    let total = 0;
-    async function walk(directory: string) {
-        for (const entry of await readdir(directory,{withFileTypes:true})) {
-            const full = join(directory,entry.name), path = relative(root,full).split(sep).join("/");
-            if (skip(path,entry.isDirectory())) continue;
-            if (entry.isDirectory()) { await walk(full); continue; }
-            if (!entry.isFile()) throw new PluginError("package-unsafe","링크나 특수 파일은 사용할 수 없습니다: " + path);
-            const file = await open(full,"r");
-            try {
-                const {size} = await file.stat();
-                total += size;
-                if (files.length >= limits.files || total > limits.bytes) checkFiles([{path,size:Infinity}]);
-                const bytes = await file.readFile();
-                files.push({path:path.normalize("NFC"),bytes});
-            } finally { await file.close(); }
-        }
+    let left = limits.bytes, now = "";
+    const unsafe = () => new PluginError("package-unsafe","링크나 특수 파일은 사용할 수 없습니다: " + now);
+    try {
+        await readFiles(root,"",({path,kind}) => {
+            now = path;
+            if (skip(path,kind === "folder")) return undefined;
+            if (kind === "other") throw unsafe();
+            if (kind === "file" && files.length >= limits.files) checkFiles([{path,size:Infinity}]);
+            return left;
+        },(path,bytes) => {
+            left -= bytes.length;
+            files.push({path:path.normalize("NFC"),bytes});
+        });
+    } catch (error) {
+        if (!(error instanceof UnsafeFile)) throw error;
+        if (error.trouble === "large") checkFiles([{path:now,size:Infinity}]);
+        throw unsafe();
     }
-    await walk(root);
     return files;
 }
 
@@ -157,5 +158,5 @@ export function decodePackage(text: string): Content {
 
 export async function readCopy(plugin: string, revision: string, path: string) {
     checkPath(path);
-    return readFile(join(folder(plugin,revision),...path.split("/")),"utf8");
+    return readBelow(folder(plugin,revision),path,limits.bytes).toString("utf8");
 }
