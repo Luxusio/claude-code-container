@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 
 type Scenario = {name: string; backend: "macos-vm" | "windows-vm" | "linux-vm" | "android-device"; command: "device_start" | "device_stop" | "device_delete" | "device_reboot" | "device_status"; race?: "created" | "runtime" | "incarnation" | "nested" | "secret" | "missing" | "unrelated"; phase?: "provider" | "plan" | "before-cleanup" | "cleanup-commit" | "before-ssh" | "ssh-commit" | "after-ssh" | "physical-release"; cleanup?: boolean; guestFailure?: boolean; auth?: "missing" | "wrong"; writeFault?: boolean; dryRun?: boolean; planOnly?: boolean; detach?: boolean; wallJump?: -1 | 1};
 type StateSnapshot = {bytes: string; dev: string; ino: string; mtime: string; mode: string; nlink: string};
@@ -175,8 +176,8 @@ function rpc(base,owner,token,params){return new Promise((resolve,reject)=>{cons
   if(!executableMetadata.isFile()||executableMetadata.isSymbolicLink()||raw.realpathSync.native(executable)!==raw.realpathSync.native(systemExecutable))throw Error('unadmitted self-identity executable');
   const pid=process.pid;
   const scripts=[
-   "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = "+pid+"' -ErrorAction SilentlyContinue; $H = Get-Process -Id "+pid+" -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { $H.StartTime.ToUniversalTime().ToString('o') } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = $P.CreationDate.ToUniversalTime().ToString('o') } }; [pscustomobject]$R | ConvertTo-Json -Compress }",
-   "$P = Get-Process -Id "+pid+" -ErrorAction SilentlyContinue; if ($P) { $S = try { $P.StartTime.ToUniversalTime().ToString('o') } catch { $null }; if (-not $S) { $C = Get-CimInstance Win32_Process -Filter 'ProcessId = "+pid+"' -ErrorAction SilentlyContinue; if ($C.CreationDate) { $S = $C.CreationDate.ToUniversalTime().ToString('o') } }; [Console]::Out.Write($S) }",
+   ${JSON.stringify(`${windowsSystemModulesOnly}; `)}+"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = "+pid+"' -ErrorAction SilentlyContinue; $H = Get-Process -Id "+pid+" -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { $H.StartTime.ToUniversalTime().ToString('o') } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = $P.CreationDate.ToUniversalTime().ToString('o') } }; [pscustomobject]$R | ConvertTo-Json -Compress }",
+   ${JSON.stringify(`${windowsSystemModulesOnly}; `)}+"$P = Get-Process -Id "+pid+" -ErrorAction SilentlyContinue; if ($P) { $S = try { $P.StartTime.ToUniversalTime().ToString('o') } catch { $null }; if (-not $S) { $C = Get-CimInstance Win32_Process -Filter 'ProcessId = "+pid+"' -ErrorAction SilentlyContinue; if ($C.CreationDate) { $S = $C.CreationDate.ToUniversalTime().ToString('o') } }; [Console]::Out.Write($S) }",
   ];
   if(processIdentity.windowsProcessIdentityScriptForTest(pid)!==scripts[0]||system.windowsStartTokenExpression('$P')!=="$P.StartTime.ToUniversalTime().ToString('o')")throw Error('unadmitted self-identity script');
   ownIdentityProbe={executable,queries:scripts.map(script=>{

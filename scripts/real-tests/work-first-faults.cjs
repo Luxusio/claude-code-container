@@ -74,6 +74,21 @@ sandbox(async t => {
         await row(page,"work").waitFor();
         assert.equal(await valueOf(page.locator(".folders input")),"w");
     });
+    await check("a typed folder stays when the projects cannot be read once",async () => {
+        const page = await opened(), path = page.locator(".folders input");
+        await path.fill(work);
+        await answered(page,"work에서 시작");
+        const stop = await meddle(page,"projectList",refuse);
+        const failed = page.waitForResponse(r => r.request().postDataJSON()?.action === "projectList" && r.status() === 409);
+        // Whoever comes back to the page wants the present state.
+        await t.hidden(page,true);
+        await t.hidden(page,false);
+        await failed;
+        await stop();
+        await page.waitForResponse(r => r.request().postDataJSON()?.action === "projectList" && r.ok());
+        await t.delay(200);
+        assert.equal(await valueOf(path),work);
+    });
     await check("a path below ~ works, and a relative one says why not",async () => {
         const page = await opened(), path = page.locator(".folders input");
         await row(page,"work").waitFor();
@@ -295,6 +310,12 @@ sandbox(async t => {
     await check("no terminal in the command list without a session",async () => {
         await l(".tree .project > button, .tree .project button",{hasText:"shop-api"}).first().click();
         await t.until(() => l('[data-tool="terminal"]').isDisabled(),"the overview");
+        // An app on the live screen gets this key itself.
+        await page.evaluate(() => { const field = document.createElement("textarea"); field.className = "live-keys"; document.body.append(field); field.focus(); });
+        await press("Control+k");
+        await t.delay(300);
+        assert.equal(await l(".commands").count(),0);
+        await page.evaluate(() => document.querySelector("body > .live-keys").remove());
         await press("Control+k");
         await l(".commands input").fill("터미널");
         assert.equal((await found()).some(text => text.includes("도구")),false,"" + await found());

@@ -1,3 +1,4 @@
+import { buildNpmToolInstallScript } from "./npm-tool-script.js";
 // Pure tool metadata and selectors. Catalog state belongs to the caller.
 //
 // Defines tool metadata: binary paths, credential mounts, runtime requirements.
@@ -54,6 +55,12 @@ export interface ToolDefinition {
     installCommand: string;  // shell command to install (e.g. "curl ... | bash" or "npm install -g pkg")
 }
 
+/** The tools that npm installed are updated the same way, one container at a time. Their own commands know nothing of the others that use
+ *  the same folder, and Gemini has none: it takes the word for a question to the AI. */
+function npmUpdate(cmd: string, pkg: string): string[] {
+    return ["sh", "-c", buildNpmToolInstallScript({ cmd, pkg }, "update")];
+}
+
 export function createDefaultToolCatalog(): ToolDefinition[] {
     return [
         {
@@ -79,7 +86,7 @@ export function createDefaultToolCatalog(): ToolDefinition[] {
                 { hostDir: ".gemini", containerDir: "/home/ccc/.gemini" },
             ],
             needsNodeRuntime: false,
-            updateCommand: ["gemini", "update"],
+            updateCommand: npmUpdate("gemini", "@google/gemini-cli"),
             installCommand: "npm install -g @google/gemini-cli",
         },
         {
@@ -98,7 +105,7 @@ export function createDefaultToolCatalog(): ToolDefinition[] {
                 { hostDir: ".agents", containerDir: "/home/ccc/.agents" },
             ],
             needsNodeRuntime: false,
-            updateCommand: ["codex", "update"],
+            updateCommand: npmUpdate("codex", "@openai/codex"),
             installCommand: "npm install -g @openai/codex",
         },
         {
@@ -111,7 +118,7 @@ export function createDefaultToolCatalog(): ToolDefinition[] {
                 { hostDir: ".config/opencode", containerDir: "/home/ccc/.config/opencode" },
             ],
             needsNodeRuntime: false,
-            updateCommand: ["opencode", "upgrade"],
+            updateCommand: npmUpdate("opencode", "opencode-ai"),
             installCommand: "npm install -g opencode-ai",
         },
         {

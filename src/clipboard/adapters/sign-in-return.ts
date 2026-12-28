@@ -69,7 +69,8 @@ export function createSignInReturns(life = limits.life, wait = limits.wait) {
             // A second try of the same CLI takes the place of the first one.
             const earlier = [...open.values()].filter(other => other.port === back.port);
             for (const other of earlier) other.end();
-            if (open.size >= limits.open) return undefined;
+            const withoutPort = async () => await isAnswered(back.port) ? undefined : "unreachable";
+            if (open.size >= limits.open) return withoutPort();
             const id = randomBytes(16).toString("hex"), own: Return = {port:back.port,paths:new Set([back.path]),servers:[],visits:[],end() {
                 if (!open.delete(id)) return;
                 clearTimeout(timer);
@@ -88,7 +89,7 @@ export function createSignInReturns(life = limits.life, wait = limits.wait) {
             let isOpen = await listen(own,"127.0.0.1");
             // The port of the first try is free a moment after its end.
             for (let i = 0; !isOpen && earlier.length && i < 10; i++) { await pause(50); isOpen = await listen(own,"127.0.0.1"); }
-            if (!isOpen) { own.end(); return await isAnswered(back.port) ? undefined : "unreachable"; }
+            if (!isOpen) { own.end(); return withoutPort(); }
             // Browsers try this one first for `localhost`. Not every computer has it.
             await listen(own,"::1");
             return {id};
@@ -124,6 +125,8 @@ export function createSignInReturns(life = limits.life, wait = limits.wait) {
             if (!stays && status < 400) { if (visit.res.writableFinished) own.end(); else visit.res.once("close",() => own.end()); }
             return stays;
         },
+        /** Nobody comes back: the browser was not opened, or whoever asked for it is gone. */
+        end(id: string) { open.get(id)?.end(); },
         close() { for (const own of [...open.values()]) own.end(); },
     };
 }

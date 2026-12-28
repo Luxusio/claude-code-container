@@ -1,5 +1,5 @@
 import { filtersOf, IntegrationError, isStatusKind, issueKey, issueUrl, sameText, validRepository, type Connection, type IntegrationCode, type Issue, type MergeRequest, type ReviewRequest } from "../domain/index.js";
-import { httpClient, maxPages, plain, readable, timeOf, type HttpOptions } from "./http.js";
+import { httpClient, maxPages, plain, readable, timeOf, wherever, type Call, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
 interface RawIssue { description?: unknown; id?: unknown; moved_to_id?: unknown; iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; author?: {username?: unknown} | null; assignees?: {username?: unknown}[] }
@@ -33,6 +33,11 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
         if (!validRepository("gitlab",repository)) throw new IntegrationError("invalid","프로젝트는 그룹/이름 형식입니다.");
         return repository;
     };
+    /** `work` gets the path that the project has now. */
+    const inside = async <T>(repository: string, signal: AbortSignal | undefined, work: (project: string) => Promise<T>) => wherever(at(repository),async () => {
+        const {value} = await call({path:"/projects/{0}",segments:[repository],moved:/^\/projects\/\d+$/,signal});
+        return at(plain((value as RawProject)?.path_with_namespace));
+    },work);
     function merge(repository: string, raw: RawMerge): MergeRequest {
         if (typeof raw?.iid !== "number") throw new IntegrationError("unconfirmed","만든 결과를 읽지 못했습니다.");
         return {id:String(raw.iid),url:baseUrl + "/" + repository + "/-/merge_requests/" + raw.iid,state:raw.state === "merged" ? "merged" : raw.state === "opened" || raw.state === "locked" ? "open" : "closed",
@@ -53,14 +58,17 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
     return {
         me,
         changes:signal => {
-            const path = "/projects/{0}/issues/{1}", segments = (key: string) => { const [project,iid] = issueKey("gitlab",key).split("#"); return [at(project),iid]; };
-            const change = (key: string, body: object) => call({path,segments:segments(key),method:"PUT",body,write:true,signal});
+            const ask = (key: string, more = "", request: Partial<Call> = {}) => {
+                const [project,iid] = issueKey("gitlab",key).split("#");
+                return inside(project,signal,now => call({...request,path:"/projects/{0}/issues/{1}" + more,segments:[now,iid],signal}));
+            };
+            const change = (key: string, body: object) => ask(key,"",{method:"PUT",body,write:true});
             return {
                 /** GitLab knows only open and closed. Any other word becomes a label. */
                 async status(key, wanted) {
                     const word = wanted.trim(), state = isStatusKind(word) ? word === "done" ? "closed" : "opened" : /^(open(ed)?|closed)$/i.test(word) ? word.toLowerCase() === "closed" ? "closed" : "opened" : undefined;
                     if (state === undefined) await change(key,{add_labels:word});
-                    else if (((await call({path,segments:segments(key),signal})).value as RawIssue)?.state !== state) await change(key,{state_event:state === "closed" ? "close" : "reopen"});
+                    else if (((await ask(key)).value as RawIssue)?.state !== state) await change(key,{state_event:state === "closed" ? "close" : "reopen"});
                     return state ?? word;
                 },
                 async assign(key, person) {
@@ -68,10 +76,10 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
                     await change(key,{assignee_ids:[await personOf(login,signal)]});
                     return login;
                 },
-                async text(key) { const text = ((await call({path,segments:segments(key),signal})).value as RawIssue)?.description; return typeof text === "string" ? text : ""; },
-                async comment(key, body) { await call({path:path + "/notes",segments:segments(key),body:{body},write:true,signal}); },
+                async text(key) { const text = ((await ask(key)).value as RawIssue)?.description; return typeof text === "string" ? text : ""; },
+                async comment(key, body) { await ask(key,"/notes",{body:{body},write:true}); },
                 async commented(key, body, since) {
-                    const {id} = await me(signal), {value} = await call({path:path + "/notes",segments:segments(key),query:{sort:"desc",order_by:"created_at",per_page:"100"},signal});
+                    const {id} = await me(signal), {value} = await ask(key,"/notes",{query:{sort:"desc",order_by:"created_at",per_page:"100"}});
                     return list<{author?: {username?: unknown}; body?: unknown; created_at?: unknown}>(value).some(c =>
                         c.author?.username === id && (timeOf(c.created_at).created ?? 0) >= since && typeof c.body === "string" && sameText(c.body,body));
                 },
@@ -127,21 +135,20 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
             });
         },
         mergeRequests:signal => ({
-            async list(repository, source, target) {
-                const {value} = await call({path:"/projects/{0}/merge_requests",segments:[at(repository)],query:{source_branch:source,target_branch:target,state:"all",order_by:"created_at",sort:"desc",per_page:"100"},signal});
-                return list<RawMerge>(value).map(raw => merge(repository,raw)).filter(m => m.source === source && (target === undefined || m.target === target));
-            },
-            async create({repository,source,target,title,body}) {
-                return merge(repository,(await call({path:"/projects/{0}/merge_requests",segments:[at(repository)],body:{source_branch:source,target_branch:target,title,description:body},write:true,signal})).value as RawMerge);
-            },
-            async review(repository, id, people) {
-                const request = {path:"/projects/{0}/merge_requests/{1}",segments:[at(repository),id],signal};
+            list:(repository, source, target) => inside(repository,signal,async now => {
+                const {value} = await call({path:"/projects/{0}/merge_requests",segments:[now],query:{source_branch:source,target_branch:target,state:"all",order_by:"created_at",sort:"desc",per_page:"100"},signal});
+                return list<RawMerge>(value).map(raw => merge(now,raw)).filter(m => m.source === source && (target === undefined || m.target === target));
+            }),
+            create:({repository,source,target,title,body}) => inside(repository,signal,async now =>
+                merge(now,(await call({path:"/projects/{0}/merge_requests",segments:[now],body:{source_branch:source,target_branch:target,title,description:body},write:true,signal})).value as RawMerge)),
+            review:(repository, id, people) => inside(repository,signal,async now => {
+                const request = {path:"/projects/{0}/merge_requests/{1}",segments:[now,id],signal};
                 const wanted = await Promise.all(people.map(p => personOf(p,signal)));
                 // GitLab replaces the whole list, and somebody may have asked others already.
                 const asked = list<{id?: unknown}>(((await call(request)).value as {reviewers?: unknown})?.reviewers).flatMap(r => typeof r?.id === "number" ? [r.id] : []);
                 const reviewer_ids = [...new Set([...asked,...wanted])];
                 if (reviewer_ids.length > asked.length) await call({...request,method:"PUT",body:{reviewer_ids},write:true});
-            },
+            }),
         }),
     };
 }

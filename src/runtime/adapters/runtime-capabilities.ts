@@ -22,6 +22,18 @@ export function createNativeRuntimeCapabilitiesObservations(
 ): RuntimeCapabilitiesObservationPorts {
     const native = (runtime: RuntimeName, args: string[], options: SpawnSyncOptionsWithStringEncoding) =>
         runner ? runner.spawnSync(args, options) : spawnSync(runtime, args, options);
+    /** What an engine is decides how containers are made and whether an old one still fits. One that is slow is asked for long, and
+     *  one that stays silent is nothing that CCC could guess. */
+    const info = (runtime: RuntimeName, format: string) => {
+        const result = native(runtime, ["info", "--format", format], {
+            encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, killSignal: "SIGKILL",
+        });
+        if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+            throw new Error(`${runtime} did not answer within 30 seconds, so nothing was started or changed. `
+                + `Check it with: ${runtime} info. If that hangs, too, restart ${runtime === "docker" ? "Docker" : "Podman"}.`);
+        }
+        return result;
+    };
     return {
         readPlatform: () => process.platform,
         observeVersion: runtime => {
@@ -33,9 +45,7 @@ export function createNativeRuntimeCapabilitiesObservations(
             return match ? match[1] : null;
         },
         observeDockerOperatingSystem: () => {
-            const result = native("docker", ["info", "--format", "{{.OperatingSystem}}"], {
-                encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL",
-            });
+            const result = info("docker", "{{.OperatingSystem}}");
             const operatingSystem = result.status === 0 ? (result.stdout ?? "").trim().toLowerCase() : "";
             if (!operatingSystem) return "unavailable";
             return operatingSystem.includes("docker desktop") ? "desktop" : "other";
@@ -43,21 +53,15 @@ export function createNativeRuntimeCapabilitiesObservations(
         readSelectedDockerEndpoint,
         observePodmanRemote: () => {
             if (runner) return runner.invocation.transport.kind === "podman-remote";
-            const result = native("podman", ["info", "--format", "{{.Host.Remote}}"], {
-                encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL",
-            });
+            const result = info("podman", "{{.Host.Remote}}");
             return result.status === 0 && (result.stdout ?? "").trim().toLowerCase() === "true";
         },
         observeDockerSecurityOptions: () => {
-            const result = native("docker", ["info", "--format", "{{json .SecurityOptions}}"], {
-                encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL",
-            });
+            const result = info("docker", "{{json .SecurityOptions}}");
             return result.status === 0 && decodeDockerRootlessOptions((result.stdout ?? "").trim());
         },
         observePodmanRootless: () => {
-            const result = native("podman", ["info", "--format", "{{.Host.Security.Rootless}}"], {
-                encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL",
-            });
+            const result = info("podman", "{{.Host.Security.Rootless}}");
             if (result.status !== 0) return null;
             const rootless = (result.stdout ?? "").trim().toLowerCase();
             return rootless === "true" ? true : rootless === "false" ? false : null;

@@ -1,7 +1,7 @@
 import { isolateDeviceLabTestEnvironment } from "./helpers/device-lab-test-environment.js";
 import { createServer } from "http";
 import { AddressInfo } from "net";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { withSharedMutationLock } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
 import { join } from "path";
@@ -43,7 +43,7 @@ it.each(["mobile_wait_for_text", "mobile_wait_for_app"])("%s bootstraps once and
     const timers = vi.spyOn(globalThis, "setTimeout");
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
         const url = String(input);
-        if (url.endsWith("/status") || url.endsWith("/session/session")) { time += 1000; return Response.json({ value: {} }); }
+        if (url.endsWith("/status") || url.endsWith("/session/session/timeouts")) { time += 1000; return Response.json({ value: {} }); }
         observations.push(Number(timers.mock.lastCall![1]));
         time += 30;
         return Response.json({ value: observations.length === 2 ? (name.endsWith("text") ? "needle" : { bundleId: "app.target" }) : "unrelated" });
@@ -52,7 +52,7 @@ it.each(["mobile_wait_for_text", "mobile_wait_for_app"])("%s bootstraps once and
     expect((await pending)?.isError).toBe(false);
     expect(observations).toEqual([100, 70]);
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/status"))).toHaveLength(1);
-    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/session/session"))).toHaveLength(1);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/session/session/timeouts"))).toHaveLength(1);
     const guards = vi.mocked(leases.heartbeatPhysicalLease).mock.calls.filter((call) => call[3]?.waitBudget);
     expect(guards).toHaveLength(2);
     expect(guards[0][3].waitBudget).toBe(guards[1][3].waitBudget);
@@ -73,7 +73,7 @@ it.each(["lease", "generation", "attachment"])("stops polling after %s changes w
     expect((await pending)?.isError).toBe(true);
     expect(observations).toBe(1);
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/status"))).toHaveLength(1);
-    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/session/session"))).toHaveLength(1);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/session/session/timeouts"))).toHaveLength(1);
 });
 
 it("does not fetch after the physical lease guard exhausts the shared allowance", async () => {
@@ -91,7 +91,7 @@ it("does not fetch after the physical lease guard exhausts the shared allowance"
     });
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ value: {} }));
     expect((await wait())?.isError).toBe(true);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["http://fixture/status", "http://fixture/session/session"]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["http://fixture/status", "http://fixture/session/session/timeouts"]);
 });
 
 it.each(["headers", "body"])("aborts real stalled Appium %s within observation allowance", async (phase) => {
@@ -110,7 +110,7 @@ it.each(["headers", "body"])("aborts real stalled Appium %s within observation a
     try {
         expect((await wait("mobile_wait_for_text", 100))?.isError).toBe(true);
         expect(performance.now() - started).toBeLessThan(1500);
-        expect(urls).toEqual(["/status", "/session/session", "/session/session/source"]);
+        expect(urls).toEqual(["/status", "/session/session/timeouts", "/session/session/source"]);
     } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 });
 
@@ -136,6 +136,9 @@ it.skipIf(process.platform === "win32")("rejects matching partial output from an
 it.each(["match", "generation", "body"])("simulator text wait preserves one bootstrap with real HTTP: %s", async (behavior) => {
     device.simulatorName = `ccc-${ownerId()}-budget`;
     vi.spyOn(simulatorState, "findIosDevice").mockImplementation(() => device);
+    const driver = join(testHome, ".appium/node_modules/appium-xcuitest-driver");
+    mkdirSync(driver, { recursive: true });
+    writeFileSync(join(driver, "package.json"), "{}");
     vi.spyOn(commands, "commandPath").mockImplementation((name) => `/fixture/${name}`);
     vi.spyOn(commands, "run").mockReturnValue({ status: 0, stdout: JSON.stringify({ devices: { runtime: [{ udid: device.udid, name: device.simulatorName, state: "Booted" }] } }), stderr: "" });
     const urls: string[] = [];
@@ -157,7 +160,7 @@ it.each(["match", "generation", "body"])("simulator text wait preserves one boot
         const response = await simulator.handleIosTool("mobile_wait_for_text", { deviceId: device.id, text: "needle", timeoutMs: 200, intervalMs: 10 });
         expect(response?.isError).toBe(behavior !== "match");
         expect(urls.filter((url) => url === "/status")).toHaveLength(1);
-        expect(urls.filter((url) => url === "/session/session")).toHaveLength(1);
+        expect(urls.filter((url) => url === "/session/session/timeouts")).toHaveLength(1);
         expect(observations).toBe(behavior === "match" ? 2 : 1);
     } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 });

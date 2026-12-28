@@ -5586,10 +5586,10 @@ describe("isValidWorktree", () => {
     it.skipIf(process.platform !== "win32")(
         "creates and recovers ownership through real Windows short and expanded paths", (context) => {
             const expandedParent = realpathSync.native(tmpDir);
-            const short = spawnSync("cmd.exe", ["/d", "/c",
+            const short = spawnSync("cmd.exe", ["/u", "/d", "/c",
                 'for %I in ("%CCC_SHORT_PATH_FIXTURE%") do @echo %~sI',
             ], {
-                encoding: "utf-8", stdio: "pipe", windowsVerbatimArguments: true,
+                encoding: "utf16le", stdio: "pipe", windowsVerbatimArguments: true,
                 env: { ...process.env, CCC_SHORT_PATH_FIXTURE: expandedParent },
             });
             expect(short.status, short.stderr).toBe(0);

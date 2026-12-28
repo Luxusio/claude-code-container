@@ -31,14 +31,18 @@ function parse(diff: DiffResult): Line[] {
     const first = diff.lines.findIndex(l => l.startsWith("@@ "));
     if (first < 0) return diff.lines.map(text => ({type:"note",text,hunk:-1}));
     const rows: Line[] = [];
-    let old = 0, now = 0, n = 0, hunk = -1;
+    let old = 0, now = 0, n = 0, hunk = -1, oldEnd = 0, nowEnd = 0;
     for (const line of diff.lines.slice(first)) {
-        const head = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line), type = line[0];
+        const head = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line), type = line[0];
         if (head) {
             old = Number(head[1]);
-            now = Number(head[2]);
+            now = Number(head[3]);
+            oldEnd = old + Number(head[2] ?? 1);
+            nowEnd = now + Number(head[4] ?? 1);
             rows.push({type:"hunk",text:line,hunk:++hunk});
         }
+        // The head of a second part, for a file that became a link. It is no line of either.
+        else if (type !== "\\" && old >= oldEnd && now >= nowEnd) continue;
         else if (type === "+") rows.push({type,text:line.slice(1),now:now++,n:n++,hunk});
         else if (type === "-") rows.push({type,text:line.slice(1),old:old++,n:n++,hunk});
         else if (type === " ") rows.push({type,text:line.slice(1),old:old++,now:now++,n:n++,hunk});

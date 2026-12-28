@@ -131,4 +131,26 @@ export const parts = {
         await t.page.getByRole("combobox",{name:"계정(프로필)"}).waitFor();
         assert.notEqual(await on.getAttribute("aria-disabled"),"true");
     },
+    async "a word that is also the name of another project starts nothing before the user has said which one"(t) {
+        await begin(t,{scope:{create:true,project:"p"},projects:[{id:"p",name:"가게"},{id:"q",name:"테스트"}],answers:{automationSetup:{session:"s"},automationSetupState:{state:"running"}}});
+        await t.page.getByRole("textbox",{name:"무엇을 자동으로 할까요?"}).fill("매일 9시에 테스트까지 돌려 줘");
+        await t.page.getByRole("button",{name:"만들기",exact:true}).click();
+        await t.page.getByText("어느 프로젝트의 일인가요?").waitFor();
+        assert.equal((await t.calls("automationSetup")).length,0);
+        await t.page.getByRole("button",{name:"계속",exact:true}).click();
+        assert.equal((await t.calls("automationSetup"))[0].params.project,"p","the one that is open is offered first");
+    },
+    async "a list to compare with stays a list when one more word is written into it"(t) {
+        const steps = [{...definition.steps[0],when:[{value:"{{project}}",is:"one-of",to:["bug","feature"]}]}];
+        await begin(t,{read:rule({definition:{...definition,steps}})});
+        await t.on("automationSave",{answer:"=>({...asked,id:'r',revision:4})"});
+        await t.page.getByRole("button",{name:"고급",exact:true}).click();
+        await t.page.getByRole("tab",{name:"화면 편집"}).click();
+        const field = t.page.getByRole("textbox",{name:"기준 값"});
+        assert.equal(await field.inputValue(),"bug, feature");
+        await field.fill("bug, feature, task");
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        const {params} = await t.open("automationSave").catch(async () => (await t.calls("automationSave")).at(-1));
+        assert.deepEqual((params.draft ?? params.definition ?? JSON.parse(params.source)).steps[0].when[0].to,["bug","feature","task"]);
+    },
 };

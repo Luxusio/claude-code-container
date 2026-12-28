@@ -31,12 +31,12 @@ void sandbox(async t => {
     const start = runtime => server.api("sessionStart",{project,environment:"local",runtime,client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
     const ready = () => JSON.parse(execFileSync(process.execPath,[join(process.cwd(),"dist/system/composition/server-process.js"),"check"],
         {encoding:"utf8",env:{HOME:t.home,PATH:"/usr/bin:/bin",SHELL:"/bin/sh"}}).trim().split("\n").pop()).state;
-    const {port} = json(file);
-    assert.equal(json(file).version,1);
+    const {port,version} = json(file);
+    assert(version >= 1);
     assert.equal(ready(),"readable");
     await server.end("SIGTERM");
 
-    const newer = JSON.stringify({...json(file),version:2,sessions:[{phase:"scheduled"}]});
+    const newer = JSON.stringify({...json(file),version:version + 1,sessions:[{phase:"scheduled"}]});
     writeFileSync(file,newer);
     assert.equal(ready(),"newer");
     server = await t.serve(root);

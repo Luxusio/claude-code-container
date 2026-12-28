@@ -115,6 +115,7 @@ export function createPhysicalAttachmentApplication(ports) {
             const inventory = ports.inventory(discovery);
             const hostDevice = inventory.devices.find((device) => device.udid === udid);
             if (!hostDevice) return { kind: "error", message: `iOS device is not visible to xctrace: ${udid}` };
+            if (hostDevice.availability === "unavailable") return { kind: "error", message: `iOS device is offline: ${udid}. Connect it by cable or join the same network, unlock it, and try again` };
             if (connection === "wifi" && hostDevice.connection !== "wifi") {
                 return { kind: "error", message: `iOS Wi-Fi attach requires the device to be paired for network use and visible to xctrace as a network device: ${udid}` };
             }

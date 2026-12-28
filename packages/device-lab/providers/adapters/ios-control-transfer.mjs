@@ -24,7 +24,7 @@ function frameIosControl(command) {
         const text = String(args.text);
         return { path: "/keys", body: { text, value: [...text] } };
     } else if (name === "mobile_key") {
-        const text = String(args.key ?? args.keyCode);
+        const text = String(args.text);
         return { path: "/keys", body: { text, value: [text] } };
     } else if (name === "mobile_home") {
         return { path: "/execute/sync", body: { script: "mobile: pressButton", args: [{ name: "home" }] } };

@@ -114,7 +114,7 @@ describe("pictures", () => {
         put(join(folder,"a.png"),png); put(join(outside,"b.png"),png); link(outside,join(folder,"linked"));
         expect(taskImages.copy(project,[{root:folder}],"a.png")).toMatch(/\.png$/);
         expect(() => taskImages.copy(project,[{root:folder}],"linked/b.png")).toThrow("no such file");
-        truncateSync(put(join(folder,"huge.png"),png),2 ** 40);
+        truncateSync(put(join(folder,"huge.png"),png),windows ? 2 ** 31 : 2 ** 40); // Windows sets the space aside at once
         expect(() => taskImages.copy(project,[{root:folder}],"huge.png")).toThrow("at most");
         if (windows) return;
         pipe(join(folder,"pipe.png"));
@@ -301,6 +301,7 @@ it("says that another program has a file open when Windows does not let it be re
     expect(readFileSync(path,"utf8")).toBe("old");
 });
 
+// macOS counts letters, Linux counts bytes.
 it.skipIf(windows)("says that the name of a new project is too long", () => {
-    expect(() => nativeFolders.named("가".repeat(100))).toThrow(expect.objectContaining({code:"name-invalid"}));
+    expect(() => nativeFolders.named("가".repeat(process.platform === "darwin" ? 300 : 100))).toThrow(expect.objectContaining({code:"name-invalid"}));
 });

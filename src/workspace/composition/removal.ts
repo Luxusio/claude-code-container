@@ -19,7 +19,7 @@ import {
     pinnedNestedRepositoryEnvironment, withSanitizedGitRepositoryEnvironment,
 } from "../adapters/repository-identity.js";
 import { pathContent, relayNestedRemovalError, unmanagedPathRefusal } from "../adapters/repository-notices.js";
-import { scanDirectory, scanUnifiedNestedRepositories } from "../adapters/repository-scan.js";
+import { scanDirectory, scanSourceDirectory, scanUnifiedNestedRepositories } from "../adapters/repository-scan.js";
 import { isNestedTrackedGitlink, trackedGitlinkPaths } from "../adapters/submodules.js";
 import { pasteableArgument, terminalSafe } from "../adapters/terminal-text.js";
 import { getWorkspacePath, validateBranchName } from "../adapters/workspaces.js";
@@ -213,7 +213,7 @@ function ignoredContentRefusal(worktreePath: string): string | null {
 const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
     DirectoryIdentity, DirectoryIdentity, WorktreeRegistrationFence
 >({
-    scanSource: (request) => scanDirectory(request.repositoryPath, { strict: true }),
+    scanSource: (request) => scanSourceDirectory(request.repositoryPath),
     destinationPath: (request, name) => join(request.destinationPath, name),
     // Also a link that leads nowhere.
     pathExists: pathExistsStrict,

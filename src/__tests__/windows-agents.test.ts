@@ -55,7 +55,7 @@ it("gives Claude its hooks without a shell, and Codex a line for every shell of 
     // The folder has a space, which Git Bash cannot start without quotes.
     expect(settings.statusLine.command).toBe("powershell.exe -NoProfile -Command '& $env:CCC_HOOK_STATUS'");
     expect(hooks.env.CCC_HOOK_STATUS).toBe(join(home,".ccc/hooks/1/status.cmd"));
-    const plain = join(root,"Luxus");
+    const plain = "C:\\Users\\Luxus";
     expect(windowsHooks(join(plain,".ccc/hooks/1"),"node.exe",plain).status).toBe("~/.ccc/hooks/1/status.cmd");
     const line = `cmd.exe /d /s /c "%CCC_HOOK_COMMAND% activity"`;
     expect(hooks.env.CCC_HOOK_COMMAND).toBe(`"C:\\CCC app\\node.exe" "${script}"`);

@@ -21,8 +21,14 @@ const weekday = /(?:[일월화수목금토]요일(?:\s*(?:,|·|과|와|하고|�
 const day = `[${letters}]`, ends = "(?:마다|에는|에)?(?=[\\s,\\d]|$)";
 /** `월,수,금`, `월수금`, `월·수요일` and `월~금`. Only next to `매주` or `마다`, because single letters are words too. */
 const shortDays = new RegExp(`(?:^|\\s)(매주\\s*)?((?:${day}\\s*[,·/]\\s*)+${day}|${day}{2,}|(${day})(?:요일)?\\s*(?:~|-|부터)\\s*(${day}))(?:요일)?(?:까지)?${ends}`);
-/** Times that are still there after the start was taken out. */
-const moreTimes = /\d\s*시(?!간)|\d:\d\d|[일월화수목금토]요일|격주|매[달월주]/;
+/** Times that are still there after the start was taken out. A word like `저녁` is one only with a particle: `저녁 메뉴` is a thing. */
+const moreTimes = new RegExp([
+    "\\d\\s*시(?!간)","\\d:\\d\\d",`${day}요일`,"격주|격월|매[달월주년]","\\d\\s*[주달]\\s*(?:마다|간격|에\\s*한)","(?:째|마지막)\\s*주(?=[\\s,]|$)",
+    "(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\\s*시(?:에|부터|까지|마다|와|\\s*반|(?=[\\s,]|$))",
+    "(?:^|[\\s,])(?:새벽|아침|점심|정오|낮|저녁|밤|자정)(?:과|와|하고|이랑|에|에는|에도|마다|부터|까지|으로)(?=[\\s,]|$)",
+    "(?:주말|평일|주중|공휴일|휴일)(?:은|에는|을|를)?\\s*(?:빼|제외|말고)"].join("|"));
+/** Days beside a time that repeats all day long, which has none. */
+const moreDays = /(?:^|\s)(?:평일|주중|주말)(?:마다|에만|에는|에|만)?(?=[\s,]|$)/;
 const moments: Record<string,string> = {아침:"09:00",점심:"12:00",정오:"12:00",저녁:"18:00",밤:"21:00",자정:"00:00"};
 const clockWords = /(?:(오전|오후|새벽|아침|낮|저녁|밤)\s*)?(\d{1,2})(?::(\d{2})|\s*시(?!간)(?:\s*(\d{1,2})\s*분|\s*(반))?)(?:에는|에|마다)?/;
 const momentWords = /(?:^|\s)(아침|점심|정오|저녁|밤|자정)(?:에는|에|마다)?(?=[\s,]|$)/;
@@ -109,7 +115,7 @@ export function readWish(said: string, projects: {id: string; name: string}[], z
     if (agent) cut(agent[0]);
     const task = tidy(rest.replace(/[ \t]+/g," ")) || text;
     const tool = agent ? /codex|코덱스/i.test(agent[1]) ? "codex" : "claude" : undefined;
-    const partly = trigger?.type === "schedule" && (moreTimes.test(rest) || /매주\s+[일월화수목금토](?=[\s,]*\d)/.test(text));
+    const partly = trigger?.type === "schedule" && (moreTimes.test(rest) || !!often && moreDays.test(rest) || /매주\s+[일월화수목금토](?=[\s,]*\d)/.test(text));
     return {task,name:(issue ? "새 이슈 " : "") + nameOf(task),...(trigger ? {trigger} : {}),...(tool ? {tool} : {}),...projectIn(text,projects),...(partly ? {partly} : {})};
 }
 

@@ -131,7 +131,7 @@ it("sends to a folder of this computer only if nothing there runs that the user 
     writeFileSync(join(bare,"hooks/pre-receive"),`#!/bin/sh\necho x >> '${ran}'\n`,{mode:0o755});
     expect(JSON.stringify(await push())).toContain("이 컴퓨터의 폴더로 보내는 원격");
     expect(existsSync(ran)).toBe(false);
-    trust(realpathSync(bare),commandsOf(hooksOf({own:[],user:new Set()},bare,realpathSync(bare),realpathSync(bare))));
+    trust(realpathSync(bare),commandsOf(hooksOf({own:[],user:[]},bare,realpathSync(bare),realpathSync(bare))));
     expect((await push()).status).toBe("done");
     expect(existsSync(ran)).toBe(true);
 });

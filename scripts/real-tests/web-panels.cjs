@@ -47,12 +47,12 @@ sandbox(async t => {
     assert.deepEqual(parts.filter(n => /^(screen|dock|view|editor|surface|terminal|messages|attention|live)/.test(n)),[]);
     await home.context().close();
 
-    // The settings entry stays beside the name of the app while the tree scrolls.
+    // The settings entry stays at the end of the side bar while the tree scrolls.
     const fixed = async () => page.evaluate(() => {
         const tree = document.querySelector(".tree"), extra = document.createElement("div"), button = document.getElementById("settings"), side = document.querySelector("aside").getBoundingClientRect();
         extra.style.height = "2000px"; tree.append(extra);
         const top = button.getBoundingClientRect(); tree.scrollTop = 500;
-        const ok = tree.scrollTop > 0 && button.getBoundingClientRect().top === top.top && top.top - side.top < 12 && side.right - top.right < 20;
+        const ok = tree.scrollTop > 0 && button.getBoundingClientRect().top === top.top && side.bottom - top.bottom < 12 && top.left - side.left < 20;
         extra.remove(); tree.scrollTop = 0; return ok;
     });
     assert(await fixed());
@@ -283,9 +283,11 @@ sandbox(async t => {
     // The same day: 35506, because the colors of the widgets on 홈 stand with all others.
     // 2026-12-28: 41227, because of the conversations of other agents in the list on the left, the threads, the drawn icons and what to do after a failure.
     // The same day: 44446, because the notices choose with the list of CCC, which the browser had drawn before, and every tip is one of CCC.
-    assert(first < 45500,"the first screen grew to " + first);
+    // Later that day: 46735, because the search finds Korean names however they were typed, a late drawing leaves the field alone, and a button stays busy when it is drawn anew.
+    assert(first < 47800,"the first screen grew to " + first);
     assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
     // The conversation with the main agent stands there first, and beside it every list, so they come with the page.
     // 2026-12-28: 90181, 86300 before, because the lists, tips and checkboxes there are drawn by CCC and not by the browser.
-    assert(homeSize < 91500,"the home page grew to " + homeSize);
+    // Later that day: 95230, because of the same, and because a dialog of a task or an app keeps what the user wrote when somebody else changed it meanwhile.
+    assert(homeSize < 97000,"the home page grew to " + homeSize);
 });

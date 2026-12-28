@@ -347,7 +347,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         },
         /** Claims first, so stopping also works from a window that only watches. */
         async stop() {
-            const lease = status.owner && input.lease() !== undefined ? input.lease()! : (await ports.request<{lease: number}>("sessionClaim",holder)).lease;
+            // Another window can have taken the input without this one having heard of it yet.
+            const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
+            input.claimed(lease);
+            tell({owner:true,answered:true,note:undefined});
             await ports.request("sessionStop",{...holder,lease});
         },
         /** What the session list knows, for example after the process that held the terminal died. */

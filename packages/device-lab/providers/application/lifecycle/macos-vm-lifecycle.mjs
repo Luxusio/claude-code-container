@@ -496,6 +496,10 @@ export function createMacosVmLifecycleApplication(ports) {
                 },
             };
         }
+        // Nobody waited for the guest, so it may not answer yet. The helper is then installed by the first use.
+        if (!waitForBoot && !provision.ok && budget.remainingMs() > 0) {
+            provision = { ok: true, provisioning: { ...(provision.provisioning && typeof provision.provisioning === "object" ? provision.provisioning : {}), status: "pending", reason: provision.error } };
+        }
         const completed = macosLifecycleReplacement(persistedStarted, null, {
             provider: plan.selectedProvider,
             providerInstance: plan.providerInstance,

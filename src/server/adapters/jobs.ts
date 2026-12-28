@@ -42,9 +42,13 @@ export async function sessionEnd(owner: OwnerClient, project: string, id: string
 const silence = 10000;
 /** A program turns this on when it reads keys itself. What runs before a CLI, such as the installation of tools, does not. */
 const readsKeys = /\x1b\[\?(?:\d+;)*2004(?:;\d+)*([hl])/g;
-/** Follows a CLI that has its first prompt until it begins. True: it reads keys, is silent and has not begun, so it asks the user something. */
+/** Control sequences, the last one possibly not whole yet. */
+const controls = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|\x1b?$)|\[[0-?]*[ -\/]*(?:[@-~]|$)|[ -\/]*(?:[^\[\] -\/]|$))/g;
+/** Whether something was written that can be read. The sign-in screen of Codex moves a picture of symbols for as long as it is open. */
+export const saysSomething = (output: string) => /[\p{L}\p{N}]/u.test(output.replace(controls,""));
+/** Follows a CLI that has its first prompt until it begins. True: it reads keys, says nothing more and has not begun, so it asks the user something. */
 export async function firstQuestion(owner: OwnerClient, session: {project: string; id: string; client: string}, isStarting: () => boolean, quiet = silence): Promise<boolean> {
-    let after = 0, reads = false, rest = "", since = Date.now();
+    let after = 0, reads = false, rest = "", part = "", since = Date.now();
     while (isStarting()) {
         try {
             const {data,cursor,exited} = await owner.call("read",{...session,after,wait:Math.max(0,Math.min(1000,quiet - (Date.now() - since)))});
@@ -55,8 +59,11 @@ export async function firstQuestion(owner: OwnerClient, session: {project: strin
                 // A sequence can come in two parts.
                 rest = text.slice(-32);
                 after = cursor;
-                since = Date.now();
-            } else if (Date.now() - since >= quiet) {
+                const written = part + data;
+                part = /\x1b(?:[ -\/]*|\[[0-?]*[ -\/]*|\][^\x07\x1b]*\x1b?)$/.exec(written)?.[0].slice(-4096) ?? "";
+                if (saysSomething(written)) since = Date.now();
+            }
+            if (Date.now() - since >= quiet) {
                 if (reads) return isStarting();
                 await pause(1000);
             }

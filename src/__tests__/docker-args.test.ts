@@ -235,10 +235,10 @@ describe("buildDockerRunArgs — GIT_SSH_COMMAND", () => {
         try {
             writeFileSync(join(root, "id_ed25519"), "key");
             // Git runs it in a shell too.
-            const command = envs.GIT_SSH_COMMAND.replaceAll("/tmp/.ssh-copy", root).replace(/^ssh /, "printf '%s\\n' ");
-            const named = spawnSync("sh", ["-c", command], { encoding: "utf-8" }).stdout.split("\n");
+            const command = envs.GIT_SSH_COMMAND.replaceAll("/tmp/.ssh-copy", ".").replace(/^ssh /, "printf '%s\\n' ");
+            const named = spawnSync("sh", ["-c", command], { cwd: root, encoding: "utf-8" }).stdout.split("\n");
             // ssh complains about every key that is named and not there.
-            expect(named.filter(argument => argument.startsWith("IdentityFile="))).toEqual([`IdentityFile=${root}/id_ed25519`]);
+            expect(named.filter(argument => argument.startsWith("IdentityFile="))).toEqual(["IdentityFile=./id_ed25519"]);
         } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

@@ -1,10 +1,10 @@
-import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { readFileNow, UnsafeFile } from "@ccc/safe-files";
 import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
+import { realPath } from "../../real-path.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import { getProjectId } from "../../utils.js";
 import { mayShow, nothingShown, shownLimits, type ShownState } from "../domain/shown.js";
@@ -25,7 +25,7 @@ export class NotShown extends Error {}
 export interface Ground { folders: {root: string; below?: string}[]; container?: PreparedDocker }
 
 const inside = (folder: string, path: string) => { const way = relative(folder,path); return way !== "" && way !== ".." && !way.startsWith(".." + sep) && !isAbsolute(way); };
-const real = (path: string) => { try { return realpathSync(path); } catch { return undefined; } };
+const real = (path: string) => { try { return realPath(path); } catch { return undefined; } };
 /** `root` and `path` are real. A program in a container may swap a folder between them for a link at any moment. */
 function readPlain(root: string, path: string) {
     try { return readFileNow(path,maxFileBytes,root); }

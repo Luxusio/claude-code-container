@@ -1,5 +1,7 @@
 import { operationLimitMs, operationRequestLimitMs, OPERATION_MAXIMUM_MS, OPERATION_REQUEST_MARGIN_MS, OPERATION_USUAL_MS } from "@ccc/device-lab/providers/domain/operation-limits.mjs";
 import { iosSessionPreparationMs } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
+import { iosKeyText } from "@ccc/device-lab/providers/domain/ios-key.mjs";
+import { sourceShowsText } from "@ccc/device-lab/providers/domain/ui-source.mjs";
 import { isSnapshotTool, snapshotInvocationLimits } from "@ccc/device-lab/device-lab/domain/lifecycle/hyper-v-snapshots.js";
 
 /** @typedef {{[key: string]: unknown, backend?: string, deviceId?: string, name?: string, provider?: string, button?: string, key?: string, packageName?: string, bundleId?: string, component?: string, orientation?: string, text?: string, path?: string, url?: string, launchHost?: string, automationName?: string, incarnationId?: string, command?: string, argv?: string[], action?: string, tool?: string, method?: string, x?: number, y?: number, x1?: number, y1?: number, x2?: number, y2?: number, keyCode?: number, latitude?: number, longitude?: number, altitude?: number, durationMs?: number, timeoutMs?: number, rpcTimeoutMs?: number, helperTimeoutMs?: number, bootTimeoutMs?: number, intervalMs?: number, port?: number, brokerPort?: number, devicePort?: number, appiumPort?: number, serverPort?: number, launchTimeoutMs?: number, limit?: number, broker?: boolean, viaBroker?: boolean, implicitBroker?: boolean, autolaunch?: boolean, physical?: boolean, createAvd?: boolean, deleteAvd?: boolean, deleteSimulator?: boolean, waitForBoot?: boolean, dryRun?: boolean, force?: boolean, enabled?: boolean, preserveNetwork?: boolean, detail?: boolean, confirmDestructive?: boolean, hostCandidates?: string[], region?: unknown}} DeviceArguments */
@@ -309,7 +311,7 @@ export function selectBackendCatalog(catalog, backend) {
  * {kind:'long-press',x:number,y:number,durationMs:number} |
  * {kind:'swipe'|'drag',x1:number,y1:number,x2:number,y2:number,durationMs:number} |
  * {kind:'type-text'|'set-clipboard',text:string} |
- * {kind:'send-key',key:string} | {kind:'send-key-code',keyCode:number} |
+ * {kind:'send-key'|'send-key-name',key:string} | {kind:'send-key-code',keyCode:number} |
  * {kind:'set-orientation'|'set-display-rotation',orientation:string} |
  * {kind:'set-automatic-rotation'|'set-airplane-mode-setting'|'announce-airplane-mode',enabled:boolean} |
  * {kind:'open-url',url:string} | {kind:'install-app',path:string} |
@@ -335,8 +337,10 @@ export function selectMobileEffects(name, args, backend) {
     if (name === 'mobile_key') {
         const key = args.key ?? args.keyCode;
         if (key === undefined || key === null || key === '') return {error:'mobile_key requires key or keyCode'};
-        return {effects:[android && Number.isFinite(args.keyCode)
-            ? {kind:'send-key-code',keyCode:Number(args.keyCode)} : {kind:'send-key',key:String(key)}]};
+        if (android) return {effects:[Number.isFinite(args.keyCode) ? {kind:'send-key-code',keyCode:Number(args.keyCode)}
+            : {kind:/^\w{2,}$/.test(String(key)) ? 'send-key-name' : 'send-key',key:String(key)}]};
+        const typed = iosKeyText(key);
+        return "error" in typed ? typed : {effects:[{kind:'send-key',key:typed.text}]};
     }
     if (name === 'mobile_back' || name === 'mobile_home' || name === 'mobile_lock' || name === 'mobile_unlock') {
         return {effects:[{kind:/** @type {'back'|'home'|'lock'|'unlock'} */(name.slice(7))}]};
@@ -395,3 +399,6 @@ export function selectMobileEffects(name, args, backend) {
 export function activeAppMatches(backend, expectedAppId, observation) {
     return backend.startsWith('ios') ? observation.activeAppId === expectedAppId : observation.foreground;
 }
+
+/** Whether the screen that a device describes in XML shows the text. @param {string} source @param {string} text */
+export function screenShows(source, text) { return sourceShowsText(source, text); }

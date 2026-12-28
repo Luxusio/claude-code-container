@@ -89,6 +89,8 @@ export interface SessionPorts {
     plugins?(): PluginService | undefined;
     names?: SessionNames;
     closed?: ClosedSessions;
+    /** Ends a session that the user has closed and that still runs unseen. False: there is none. */
+    makeRoom?(project: string, mode: "pty" | "pipe"): Promise<boolean>;
     later?: LaterArchives;
     restored?: RestoredSessions;
     /** Hears of sessions that nobody holds any more. */
@@ -310,6 +312,11 @@ export function createSessions(ports: SessionPorts) {
             && (request.account === undefined || ports.accounts?.()?.accountOf(id)?.account === request.account);
         if (!isSame) throw new TerminalError("conflict","This request ID already started a different session.");
     }
+    /** The place of a closed session is free for the user, although its program goes on for a moment. */
+    async function withRoom<T>(project: string, mode: "pty" | "pipe", opens: () => Promise<T>): Promise<T> {
+        for (;;) try { return await opens(); }
+            catch (error) { if (!(error instanceof TerminalError) || error.code !== "limit" || !await ports.makeRoom?.(project,mode)) throw error; }
+    }
     async function openOnce(request: StartSession) {
         const earlier = (await terminalsForStart(request.project)).find(s => s.requestId === request.requestId);
         if (earlier) checkRepeated(request,earlier);
@@ -404,6 +411,11 @@ export function createSessions(ports: SessionPorts) {
         };
     }
     return {
+        /** The user has closed it. What cannot be read hides nothing. */
+        isClosed(project: string, session: string) {
+            try { return ports.closed?.of(project).has(session) === true; }
+            catch (error) { ports.report?.(error); return false; }
+        },
         archiveOf,
         archiveLeft,
         decide,
@@ -422,11 +434,11 @@ export function createSessions(ports: SessionPorts) {
             await checkListed(project,session);
             names?.pin(project,session,pinned);
         },
-        startTyped:openTyped,
+        startTyped:(typed: TypedSession, project: string, checkout: string) => withRoom(project,"pty",() => openTyped(typed,project,checkout)),
         /** Safe to repeat with the same request ID, also after a server change. */
         async start(request: StartSession) {
             const {client:_client,cols:_cols,rows:_rows,title:_title,...choice} = request, same = JSON.stringify(choice);
-            const task = pending.get(same) ?? openOnce(request).finally(() => pending.delete(same));
+            const task = pending.get(same) ?? withRoom(request.project,request.prompt?.mode === "job" ? "pipe" : "pty",() => openOnce(request)).finally(() => pending.delete(same));
             pending.set(same,task);
             return task;
         },

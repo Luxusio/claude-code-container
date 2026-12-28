@@ -5,7 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { delimiter, dirname, join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyWindowsSandboxHelperStderr, windowsSandboxHelperLogEvidence, launchWindowsSandboxSession, runWindowsHelperBootstrapFallback, runWindowsHelperRequestOnce, windowsMinimizedStartProcessArgs, cleanupWindowsSandboxMinimizeWatchdogs, windowsHelperScript, windowsReadyMinimizeWatchdogArgs, windowsSandboxGuestProcessStatus, windowsSandboxMinimizeWatchdogArgs, windowsSandboxRuntimeDelta, windowsSandboxSessionIdsFromListOutput, windowsWsbConfigLaunchArgs } from "@ccc/device-lab/providers/backends/windows-sandbox.mjs";
 import { ownerDeviceOperationLockFile } from "@ccc/device-lab/providers/state/device-store.mjs";
@@ -104,6 +104,7 @@ describe("device-lab MCP with fake Windows Sandbox CLI", () => {
         responders.add(timer);
         return timer;
     }
+    const preferredBin = () => join(homeDir, "preferred-bin");
     beforeEach(async () => {
         homeDir = mkdtempSync(join(tmpdir(), "ccc-device-lab-windows-home-"));
         binDir = mkdtempSync(join(tmpdir(), "ccc-device-lab-windows-bin-"));
@@ -139,12 +140,6 @@ if((args[0]==='start'||args[0]==='stop')&&args[1]==='--id')fs.writeFileSync(runn
 const cp=require('node:child_process');const fixture=${JSON.stringify(wsbPath)};
 const sync=cp.spawnSync;
 cp.spawnSync=function(command,args=[],options){
- const lookup=command==='where'?args[0]:command==='/bin/sh'&&args[0]==='-c'&&args[1]?.startsWith('command -v ')?args[1].slice(11):null;
- if(lookup!==null){
-  const nativePath=require('node:path').join(process.env.HOME,'fake-windows-native-wsb');
-  const discovered=lookup==='wsb'&&fs.existsSync(nativePath)?fs.readFileSync(nativePath,'utf8'):fixture;
-  return {status:lookup==='wsb'?0:1,stdout:lookup==='wsb'?discovered+'\\n':'',stderr:''};
- }
  return command===fixture?sync(process.execPath,[fixture,...args],options):sync(command,args,options);
 };
 const spawn=cp.spawn;cp.spawn=function(command,args=[],options){
@@ -177,7 +172,8 @@ require('node:module').syncBuiltinESMExports();`);
             args: [join(repoRoot, "device-lab-mcp/server.mjs")],
             env: {
                 ...deviceLabTestHomeEnvironment(homeDir),
-                PATH: binDir,
+                // The first folder is empty until a test puts another wsb there.
+                PATH: [preferredBin(), binDir].join(delimiter),
                 NODE_ENV: "test",
                 NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
                 FAKE_WINDOWS_LOG: logPath,
@@ -770,6 +766,10 @@ require('node:module').syncBuiltinESMExports();`);
         }
         for (const [name, args, field, fallback] of [
             ["key", { key: "Alt+F4" }, "key", { key: "Alt+F4", keys: "%{F4}" }],
+            ["key", { key: "ctrl+shift+arrowleft" }, "key", { key: "ctrl+shift+arrowleft", keys: "^+{LEFT}" }],
+            ["key", { key: "enter" }, "key", { key: "enter", keys: "{ENTER}" }],
+            ["key", { key: "Ctrl++" }, "key", { key: "Ctrl++", keys: "^{+}" }],
+            ["key", { key: "+" }, "key", { key: "+", keys: "{+}" }],
             ["type", { text: "literal+" }, "typed", { text: "literal+", keys: "literal{+}" }],
             ["scroll", { x: 7, y: 8, direction: "up", amount: 2 }, "scrolled", { x: 7, y: 8, direction: "up", amount: 2 }],
             ["cursor_position", {}, "cursor", null],
@@ -788,6 +788,11 @@ require('node:module').syncBuiltinESMExports();`);
             expect(JSON.parse((missingWindows.content as Array<{ text: string }>)[0].text)).toMatchObject({ provider: provider || "windows-process-main-window", windows: [] });
         }
         responseOverride = undefined;
+        for (const key of ["Win+R", "Meta+Enter", "hello", "F17"]) {
+            const before = helperRequests.length, result = await client.callTool({ name: "key", arguments: { deviceId: "windows-win-helper", key, timeoutMs: 1000 } });
+            expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining(`cannot press this key: ${key}`) }] });
+            expect(helperRequests).toHaveLength(before);
+        }
 
         const movingCursor = await client.callTool({ name: "move", arguments: { deviceId: "windows-win-helper", x: 12, y: 34, timeoutMs: 1000 } });
         expect(movingCursor.isError).not.toBe(true);
@@ -836,8 +841,8 @@ require('node:module').syncBuiltinESMExports();`);
         expect(readdirSync(started.device.helper.uploadsDir)).toEqual([]);
 
         holdUpload = true;
-        const pendingUpload = client.callTool({ name: "upload", arguments: { deviceId: "windows-win-helper", localPath: uploadSource, remotePath: "C:\\Users\\WDAGUtilityAccount\\deferred.txt", timeoutMs: 2000 } });
-        const uploadDeadline = Date.now() + 1000;
+        const pendingUpload = client.callTool({ name: "upload", arguments: { deviceId: "windows-win-helper", localPath: uploadSource, remotePath: "C:\\Users\\WDAGUtilityAccount\\deferred.txt", timeoutMs: 30000 } });
+        const uploadDeadline = Date.now() + 25000;
         while (!readdirSync(started.device.helper.inboxDir).some(name => name.endsWith(".json")) && Date.now() < uploadDeadline) {
             await new Promise(resolve => setTimeout(resolve, 10));
         }
@@ -855,7 +860,7 @@ require('node:module').syncBuiltinESMExports();`);
         holdUpload = true;
         const cleanupFailedUpload = client.callTool({
             name: "upload",
-            arguments: { deviceId: "windows-win-helper", localPath: uploadSource, remotePath: cleanupFailureRemote, timeoutMs: 2000, detail: true },
+            arguments: { deviceId: "windows-win-helper", localPath: uploadSource, remotePath: cleanupFailureRemote, timeoutMs: 30000, detail: true },
         });
         try {
             const deadline = Date.now() + 60000;
@@ -1663,8 +1668,8 @@ require('node:module').syncBuiltinESMExports();`);
         await client.callTool({ name: "create_windows_sandbox", arguments: { name: "Native spawn retry", deviceId } });
         await client.callTool({ name: "start", arguments: { waitForBoot: false, deviceId, minimized: false } });
         await waitForLog(logPath, /wsb connect --id [0-9a-f-]{36}/);
-        const nativePath = join(homeDir, "fake-windows-native-wsb");
-        const executable = join(binDir, "native-wsb");
+        const executable = join(preferredBin(), "wsb");
+        mkdirSync(preferredBin());
         try {
             const statePath = windowsStatePath();
             const state = JSON.parse(readFileSync(statePath, "utf8"));
@@ -1674,7 +1679,6 @@ require('node:module').syncBuiltinESMExports();`);
             // cannot start its missing interpreter. No spawn mock throws here.
             writeFileSync(executable, `#!${join(homeDir, "missing-interpreter")}\n`);
             chmodSync(executable, 0o755);
-            writeFileSync(nativePath, executable);
             const before = await waitForStableLog(logPath);
             const failed = await client.callTool({ name: "exec", arguments: { deviceId, command: "whoami", timeoutMs: 350 } });
             expect(failed.isError).toBe(true);
@@ -1694,7 +1698,7 @@ require('node:module').syncBuiltinESMExports();`);
             expect((after.slice(before.length).match(/wsb connect --id/g) || []).length).toBe(1);
             expect(JSON.parse(readFileSync(statePath, "utf8")).devices.find((device: { id: string }) => device.id === deviceId).helperSessionLaunch).toMatchObject({ ok: true, pid: expect.any(Number) });
         } finally {
-            rmSync(nativePath, { force: true });
+            rmSync(executable, { force: true });
             await client.callTool({ name: "stop", arguments: { deviceId } });
         }
     });

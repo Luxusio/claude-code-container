@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { commandsId, commandsIn } from "../git/adapters/settings.js";
+import { commandsId, commandsIn, ownPrograms, settingsFrom } from "../git/adapters/settings.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
@@ -11,7 +11,7 @@ beforeEach(() => { box = gitSandbox(); f = box.feature(); });
 afterEach(() => box.close());
 
 const push = {kind:"push" as const,remote:"origin",target:"main"}, fetch = {kind:"fetch" as const,remote:"origin"};
-const asked = (own: [string,string][], user: [string,string][] = []) => commandsIn({own,user:new Set(user.map(([key,value]) => key + "\n" + value))});
+const asked = (own: [string,string][], user: [string,string][] = []) => commandsIn({own,user});
 const keys = (own: [string,string][]) => asked(own).map(([key]) => key);
 
 it("sends the login of the user through no proxy that the repository names, before the user agreed", async () => {
@@ -106,4 +106,9 @@ it("names what is asked about without any login, and tells two logins apart", ()
     for (const command of ["!password=ls; $password","!echo password=$(touch x)","!x://a;rm@b","!echo password=`id`","!echo password=x|sh"])
         expect(asked([["credential.helper",command]])[0][1].replace("•••","x")).toBe(command);
     expect(asked([["credential.helper","!password=ls; $password"]])[0][1]).toContain("password=ls");
+});
+
+it("keeps the order of the programs that give a login, and one that comes twice", () => {
+    const listed = [["credential.helper","x"],["credential.https://a.example.helper","y"],["credential.helper",""],["credential.helper","x"]].map(([key,value]) => `global\0${key}\n${value}\0`).join("");
+    expect(ownPrograms(settingsFrom(listed))).toEqual([["credential.helper",""],["credential.helper","x"],["credential.https://a.example.helper","y"],["credential.helper",""],["credential.helper","x"]]);
 });

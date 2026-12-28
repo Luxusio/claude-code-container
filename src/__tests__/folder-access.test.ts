@@ -3,8 +3,9 @@ import { dirname, join, parse } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAsks } from "../agent/application/asks.js";
 import { changesFor, mountedAt } from "../container/domain/attached-folders.js";
-import { allowedFolders, allowFolder, isSameFolder, openableFolder, placeInContainer, takeFolder } from "../folder-access.js";
+import { allowedFolders, allowFolder, forgetFolder, isSameFolder, leavingFolders, openableFolder, placeInContainer, takeFolder } from "../folder-access.js";
 import { folderRequests } from "../environment/presentation/folders.js";
+import { requestStore } from "../environment/adapters/state.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -40,18 +41,25 @@ it("keeps what the user opened, per project", () => {
     expect(allowedFolders(project)).toEqual([{path:photos,at:2,readonly:true}]);
     expect(allowedFolders(photos)).toEqual([]);
     takeFolder(project,photos);
-    expect(allowedFolders(project)).toEqual([]);
+    expect([allowedFolders(project),leavingFolders(project)]).toEqual([[],[{path:photos,at:2,readonly:true}]]);
+    forgetFolder(project,photos);
+    expect(leavingFolders(project)).toEqual([]);
 });
 
 it("attaches outer folders first, takes inner ones away first, and attaches again what an outer one hides", () => {
     const at = (target: string, identity = "1") => ({host:"/h" + target,target,identity}), all = [at("/p/a/git"),at("/p/a")];
-    expect(changesFor(all,[],new Set(["/p"]))).toEqual({gone:[],add:[at("/p/a"),at("/p/a/git")]});
+    const {gone,add} = changesFor(all,[],new Set(["/p"]));
+    // The kernel knows whether something stands there already. What the container said is no proof.
+    expect([gone,add]).toEqual([["/p/a/git","/p/a"],[at("/p/a"),at("/p/a/git")]]);
     expect(changesFor(all,all,new Set(["/p/a","/p/a/git"]))).toEqual({gone:[],add:[]});
     // A restart took them away, whatever was written down.
     expect(changesFor(all,all,new Set()).add).toHaveLength(2);
     const moved = changesFor([at("/p/a/git"),at("/p/a","2")],all,new Set(["/p/a","/p/a/git"]));
     expect([moved.gone,moved.add.map(f => f.target)]).toEqual([["/p/a/git","/p/a"],["/p/a","/p/a/git"]]);
-    expect(changesFor([],[at("/p/b")],new Set(["/p/b"]))).toEqual({gone:["/p/b"],add:[]});
+    for (const said of [["/p/b"],[]]) expect(changesFor([],[at("/p/b")],new Set(said))).toEqual({gone:["/p/b"],add:[]});
+    expect(changesFor([],[],new Set(),["/p/c"])).toEqual({gone:["/p/c"],add:[]});
+    // One below a folder that is taken away goes with it, so it has to come again.
+    expect(changesFor([at("/p/a/git")],all,new Set(["/p/a","/p/a/git"]))).toEqual({gone:["/p/a/git","/p/a"],add:[at("/p/a/git")]});
     expect(changesFor([{...at("/p/b"),readonly:true}],[at("/p/b")],new Set(["/p/b"])).add).toHaveLength(1);
     expect([...mountedAt("1 2 0:1 / /project rw\n3 1 0:2 /x /project/a\\040b rw\n")]).toEqual(["/project","/project/a b"]);
 });
@@ -59,10 +67,10 @@ it("attaches outer folders first, takes inner ones away first, and attaches agai
 /** A session in Docker that asks, and the user who answers. */
 function asking(environment = "docker") {
     const asks = createAsks(Date.now), tell = vi.fn(), change = vi.fn(async (_change: object) => 1 as unknown);
-    const context = {projects:{resolve:() => ({checkout:{path:project}})},sessions:{list:async () => ({sessions:[{id:"s",source:"ccc",refs:{environment,cwdRef:"c"}}]})},
+    const context = {report:vi.fn(),projects:{resolve:() => ({checkout:{path:project}}),list:() => [{id:"p",checkouts:[{path:project,state:"ready"}]}]},sessions:{list:async () => ({sessions:[{id:"s",source:"ccc",state:"running",refs:{environment,cwdRef:"c"}}]})},
         events:{publish:vi.fn()},services:{delegation:{asks:() => asks,registry:() => ({tell})}}} as unknown as FeatureContext;
     let tool: (input: object) => Promise<{content: {text: string}[]}>;
-    const folders = folderRequests(context,change);
+    const folders = folderRequests(context,change,requestStore());
     folders.tools({registerTool:(_name: string, _about: object, run: typeof tool) => { tool = run; }} as never,"p","s");
     return {asks,tell,change,folders,request:async (path: string, more = {}) => JSON.parse((await tool({path,reason:"r",...more})).content[0].text) as {state: string; path?: string}};
 }
@@ -102,4 +110,35 @@ it("asks nothing for a session on this computer or for a whole home folder", asy
     expect((await local.request(photos)).state).toBe("not needed");
     expect((await docker.request(home)).state).toBe("refused");
     expect([local.asks.read("s"),docker.asks.read("s")]).toEqual([[],[]]);
+});
+
+it("keeps a folder on the list that could not be taken back, and tries again later", async () => {
+    const {change,folders} = asking();
+    allowFolder(project,{path:photos,at:1});
+    change.mockRejectedValueOnce(new Error("Docker does not answer"));
+    await expect(folders.close("p",project,photos)).rejects.toThrow("does not answer");
+    expect(allowedFolders(project)).toEqual([]);
+    expect(folders.list(project)).toEqual([{path:photos,at:1,leaving:true}]);
+    await folders.close("p",project,photos);
+    expect(folders.list(project)).toEqual([]);
+
+    allowFolder(project,{path:photos,at:1});
+    takeFolder(project,photos);
+    await asking().folders.resume();
+    await vi.waitFor(() => { expect(folders.list(project)).toEqual([]); });
+});
+
+it("asks again after a restart of the server, until the session knows the decision", async () => {
+    await asking().request(photos);
+    const second = asking();
+    await second.folders.resume();
+    const [ask] = second.asks.read("s");
+    expect(ask).toMatchObject({tool:"folder_request",about:{folder:photos,description:"r"}});
+    expect((await second.request(photos)).state).toBe("asked");
+    expect(second.asks.read("s")).toHaveLength(1);
+    await second.asks.answer("s",ask.id,{allow:true});
+    expect(second.tell).toHaveBeenCalledOnce();
+    const third = asking();
+    await third.folders.resume();
+    expect(third.asks.read("s")).toEqual([]);
 });

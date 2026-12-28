@@ -494,7 +494,7 @@ it("opens no session that the next server would not know", async () => {
         const ask = () => fetch("http://127.0.0.1:" + port + "/open",request);
         expect(() => host.open("claude")).toThrow(code("unavailable"));
         const refused = await ask();
-        expect([refused.status,await refused.text()]).toEqual([400,expect.stringContaining("was not started")]);
+        expect([refused.status,await refused.text()]).toEqual([503,expect.stringContaining("was not started")]);
         expect([host.registry.list(),host.external()]).toEqual([[],[]]);
         broken = false;
         const {id} = await (await ask()).json() as {id: string};

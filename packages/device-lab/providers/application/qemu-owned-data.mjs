@@ -84,12 +84,13 @@ export function createQemuOwnedDataApplication(ports) {
         if (disk && disk.ok === false) return disk.hint ? { ok: false, error: String(disk.error), hint: disk.hint } : { ok: false, error: "qemu-img-snapshot-failed", result: disk };
         const timestamp = ports.clock();
         const nextSnapshots = action === "create"
-            ? [...snapshots, { id: snapshotName, name: snapshotName, createdAt: timestamp, diskSnapshot: disk.diskSnapshot !== false }]
+            // Making the disk has removed the records of an earlier one.
+            ? [...(current.snapshots ?? []), { id: snapshotName, name: snapshotName, createdAt: timestamp, diskSnapshot: disk.diskSnapshot !== false }]
             : snapshots.filter((snapshot) => snapshot.name !== snapshotName || action === "restore");
         const lab = {
             ...current,
             updatedAt: timestamp,
-            activeSnapshot: action === "restore" ? snapshotName : current.activeSnapshot,
+            activeSnapshot: action === "restore" ? snapshotName : action === "delete" && current.activeSnapshot === snapshotName ? null : current.activeSnapshot,
             snapshots: nextSnapshots,
         };
         ports.writeLab(lab);

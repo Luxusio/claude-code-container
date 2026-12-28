@@ -190,6 +190,12 @@ export function relayNestedRemovalError(
     })}`;
 }
 
+export function noticeKeptSubmodules(place: string, kept: string): void {
+    process.stderr.write(`[ccc] NOTE: The old Git data of ${terminalSafe(place)} has submodules, which may hold commits that are nowhere else.\n`
+        + `      ccc keeps it in ${terminalSafe(kept)}. Each folder below "modules" there is a Git repository.\n`
+        + "      Delete it when you have what you need.\n");
+}
+
 export function warnDisplacedWorktreeRegistration(recordedPath: string, quarantine: string): void {
     process.stderr.write(
         `[ccc] NOTE: A worktree registration recorded at ${terminalSafe(recordedPath)}\n`

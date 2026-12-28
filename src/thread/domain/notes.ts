@@ -17,6 +17,8 @@ export interface Work {
     moved?: number;
     /** CCC ended its idle program to make room. That is no news. */
     rested?: true;
+    /** From version 1, which never forgot work. Only what is still open as a thread counts. */
+    old?: true;
 }
 /** What cannot be computed about a thread. Known by its conversation, or by its session until its CLI has told which one that is. */
 export interface Note {
@@ -67,7 +69,7 @@ export const mark = (state: Notes, keys: readonly string[], done: NonNullable<No
 export interface Place { keys: string[]; session: string }
 /** Whether the session that has the work gave way to this one. What the main session knows the end of stays where it was. */
 const isPassed = (work: Work | undefined, {keys,session}: Place, listed: ReadonlySet<string>) =>
-    work !== undefined && work.session !== session && !isOver(work) && (keys.includes(work.session) || !listed.has(work.session));
+    work !== undefined && !work.old && work.session !== session && !isOver(work) && (keys.includes(work.session) || !listed.has(work.session));
 /** Whether the note stands under an old name, or its work in a session that another one took the place of. `listed`: every session there is. */
 export function isBehind(state: Notes, place: Place, listed: ReadonlySet<string>) {
     const {keys} = place, own = noteOf(state,keys);
@@ -91,12 +93,24 @@ export function settle(state: Notes, main: string, reached: (message: string) =>
         delete work.news;
         // An old message that was taken is forgotten some day, one to a session that is gone never arrived.
         if (how === "received" || how === "processed" || how === "failed" || how === undefined && to === main) work.told = meaning;
+        // Its program is gone, so nothing but this can tell it.
+        else if (work.rested) delete work.told;
     }
 }
 export function know(state: Notes, session: string, meaning: string) { const work = workOf(state,session); if (work) work.told = meaning; }
 export function drop(state: Notes, session: string) { for (const n of state.notes) if (n.work?.session === session) delete n.work; }
-/** Its idle program ended. What is still on its way may have to be told again. */
-export function rest(state: Notes, session: string) { const work = workOf(state,session); if (work?.news) work.rested = true; else drop(state,session); }
+/** Its idle program ended. What the main session has not heard of its work is still to be told. */
+export function rest(state: Notes, session: string) { const work = workOf(state,session); if (work && (work.news || !isOver(work))) work.rested = true; else drop(state,session); }
+/** Version 1 kept all work for ever and did not say which of it is over. The schema checks the rest. */
+export function fromFirst(content: unknown) {
+    const {notes} = (content ?? {}) as Partial<Notes>;
+    if (Array.isArray(notes)) for (const n of notes) if (n?.work) n.work.old = true;
+    return content;
+}
+/** Decides about work of version 1 once, by the sessions that are threads now. */
+export function dropGone(state: Notes, threads: ReadonlySet<string>) {
+    for (const n of state.notes) if (n.work?.old) { if (threads.has(n.work.session)) delete n.work.old; else delete n.work; }
+}
 
 /** What the main session heard was an end: a report, or that the thread was seen to stop. */
 const ends = (meaning = "") => /^(?:done|ended|quiet|closed|gone)\|/.test(meaning);

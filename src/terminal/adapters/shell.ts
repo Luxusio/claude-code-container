@@ -1,4 +1,4 @@
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, win32 } from "node:path";
 import { refreshProgramFolders, withoutProgramSearch } from "@ccc/device-lab/program-search.js";
 import type { Command } from "../ports/host.js";
 
@@ -31,10 +31,13 @@ export function terminalEnvironment(cwd: string, source: NodeJS.ProcessEnv = pro
     return env;
 }
 
-export function localShell(cwd: string, source: NodeJS.ProcessEnv = process.env): Command {
-    const windows = process.platform === "win32";
-    const preferred = windows ? source.ComSpec : source.SHELL;
-    const fallback = windows ? join(source.SystemRoot ?? "C:\\Windows","System32","cmd.exe") : "/bin/sh";
-    return {file:preferred && isAbsolute(preferred) ? preferred : fallback, args:windows ? [] : ["-i"], cwd,
-        env:terminalEnvironment(cwd,source), mode:"pty"};
+export function localShell(cwd: string, source: NodeJS.ProcessEnv = process.env, windows = process.platform === "win32"): Command {
+    const env = terminalEnvironment(cwd,source,windows);
+    if (!windows) return {file:source.SHELL && isAbsolute(source.SHELL) ? source.SHELL : "/bin/sh",args:["-i"],cwd,env,mode:"pty"};
+    const system = win32.join(source.SystemRoot ?? "C:\\Windows","System32");
+    const file = source.ComSpec && win32.isAbsolute(source.ComSpec) ? source.ComSpec : win32.join(system,"cmd.exe");
+    // cmd.exe cannot work in a network folder, one of WSL included, and goes to C:\Windows instead. PowerShell can.
+    return cwd.startsWith("\\\\") && win32.basename(file).toLowerCase() === "cmd.exe"
+        ? {file:win32.join(system,"WindowsPowerShell","v1.0","powershell.exe"),args:["-NoLogo"],cwd,env,mode:"pty"}
+        : {file,args:[],cwd,env,mode:"pty"};
 }
