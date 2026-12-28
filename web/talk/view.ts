@@ -1,6 +1,7 @@
 import { mention } from "../../src/talk/domain/find.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
 import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
+import { orderIn } from "../../src/talk/domain/orders.js";
 import { isPicture, nameOf, withFiles, filesIn } from "../../src/talk/domain/files.js";
 import type { App } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
@@ -44,6 +45,16 @@ const waitMs = 15_000;
 const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 /** The server finds its copy by the end of a path. */
 const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
+/** What of a room outlives the page. For what the server has taken, the server answers, unless a session was only just opened for it. */
+function roomOut({draft,files,own}: Room) {
+    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next:_,arrived,left:_left,...o}) => ({...o,sent:o.sent || arrived === true}));
+    return draft.trim() || given.length || said.length ? {draft,files:given,own:said} : undefined;
+}
+function roomIn(value: unknown): Room | undefined {
+    const {draft = "",files = [],own = []} = (value ?? {}) as Partial<{draft: string; files: {name: string; path: string}[]; own: Own[]}>;
+    return {draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
+        own:new Map(own.map(o => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}]))};
+}
 const sizeOf = (bytes: number) => bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + "MB" : Math.max(1,Math.round(bytes / 1024)) + "KB";
 /** A conversation that the user can go on with although no session shows it now: their next words open one. */
 export interface Opening {
@@ -80,10 +91,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             Object.assign(b,{answer:b.answer ?? a.answer,listened:a.listened || b.listened,draft:joinTexts(a.draft,b.draft)});
             return Object.assign(a,b);
         },
+        kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
         // What is on screen has only another name, so nobody is disturbed who is typing.
         moved(from,to) {
             if (opening?.key === from) opening = {...opening,key:to};
-            if (hereId() === to && field.value !== room().draft) field.value = room().draft;
+            if (hereId() !== to) return;
+            if (field.value !== room().draft) field.value = room().draft;
+            if (from === to) { drawFiles(); draw(); }
         }});
     const cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
     const drafts = createDrafts<Pin[]>({fresh:() => [],written:pins => pins.some(p => p.text.trim()),join:(a,b) => [...a,...b]});
@@ -91,7 +105,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
     const files = h("div",{class:"talk-files",hidden:true});
-    const field = textarea({rows:1,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = field.value; ready(); void suggest(); }});
+    const field = textarea({rows:1,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = field.value; rooms.save(); ready(); void suggest(); }});
     const names = h("div",{class:"talk-names",id:"talk-names",hidden:true,attrs:{role:"listbox","aria-label":"프로젝트 파일"}});
     field.setAttribute("aria-controls","talk-names");
     const chosen = fileInput({multiple:true,onchange:list => { give(list); chosen.value = ""; }}), add = iconButton("attach","파일 첨부",() => chosen.click());
@@ -124,6 +138,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
                 for (const own of mine.own.values()) if (own.sent && !left.has(own.id)) mine.own.delete(own.id);
+                rooms.save();
                 pause = 1000;
                 draw();
                 acts.changed();
@@ -171,13 +186,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const word = mention(field.value,field.selectionStart);
         if (word) field.setRangeText("@" + path + " ",word.from,field.selectionStart,"end");
         room().draft = field.value;
+        rooms.save();
         drop();
         ready();
         field.focus();
     }
     /** Without its picture, unless the conversation shows that by now. */
     function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
-    function takeOut(f: Given) { const mine = room(); release(f); mine.files = mine.files.filter(o => o !== f); }
+    function takeOut(f: Given) { const mine = room(); release(f); mine.files = mine.files.filter(o => o !== f); rooms.save(); }
     function drawFiles() {
         const given = room().files;
         files.hidden = !given.length;
@@ -194,6 +210,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             page().connection.file(project,one.name,file,one.stop.signal).then(({path}) => {
                 if (one.stop.signal.aborted) return;
                 one.path = path;
+                rooms.save();
                 if (one.url) pictures.set(keyOf(path),Promise.resolve(one.url));
             },error => { ({text:one.failed = "전달하지 못했습니다.",next:one.next} = explain(error) ?? {}); }).finally(() => { if (room() === mine) drawFiles(); });
         }
@@ -213,6 +230,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     async function say(id: string, text: string, {mine,of,open}: Target) {
         const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {})};
         mine.own.set(id,own);
+        rooms.save();
         draw(room() === mine);
         let failure: ReturnType<typeof explain>;
         try {
@@ -221,6 +239,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 // Read here, because a failure that the page has told elsewhere has no words any more.
                 catch (error) { failure = explain(error); throw error; }
             }});
+            own.arrived = true;
+            rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
             setTimeout(() => { own.sent = true; draw(); },open ? 60_000 : 1500);
@@ -228,6 +248,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const {text:why = "",next} = failure ?? {};
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
             Object.assign(own,{failed:"보내지 못했습니다. " + why,next});
+            rooms.save();
         }
         draw();
     }
@@ -239,6 +260,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (!taken && own.state !== "failed" && (own.state !== "unsure" || mine.answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
         } catch (error) { app.failed(error); return false; }
         mine.own.delete(own.id);
+        rooms.save();
         return true;
     }
     /** What did not arrive. With an id that the server may have, the same is asked for once more, and nothing has to be taken back.
@@ -294,9 +316,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function words(said: string, more = 0) {
         const comments = pinsIn(said);
         if (comments) return [h("div",{class:"talk-given"},...inRow([{path:comments.picture,pins:comments.pins}])),h("ol",{class:"talk-bubble talk-said"},...comments.pins.map(p => h("li",{},p.text)))];
-        const {text,paths} = filesIn(said), seen = inRow(paths.filter(isPicture).map(path => ({path,pins:[]})));
+        const {text:all,paths} = filesIn(said), {text,from} = orderIn(all), seen = inRow(paths.filter(isPicture).map(path => ({path,pins:[]})));
         return [(paths.length > 0 || more > 0) && h("div",{class:"talk-given"},...seen,...paths.filter(p => !isPicture(p)).map(p => file(p)),
-            !paths.length && h("span",{class:"talk-file"},"사진 " + more + "장")),!!text && h("div",{class:"talk-bubble"},text)];
+            !paths.length && h("span",{class:"talk-file"},"사진 " + more + "장")),!!text && h("div",{class:"talk-bubble"},text),from && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},from === "main" ? "메인 대화가 맡긴 일" : "메인 에이전트가 맡긴 일"))];
     }
     function make(part: Part): HTMLElement {
         if (part.kind === "user") return h("div",{class:"talk-own"},...words(part.text,part.files));
@@ -353,7 +375,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
         const waits = session?.activity?.state === "waiting", begins = runs && !now.asks?.length && (waits || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
-        for (const own of pending(mine.own.values(),now)) put("own:" + own.id,own.state + canSay + begins + waits + (own.failed ?? ""),() => {
+        const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => o.left && !isOpen.has(o.id));
+        // It had arrived before the earlier page ended.
+        for (const own of arrived) mine.own.delete(own.id);
+        if (arrived.length) rooms.save();
+        for (const own of open) put("own:" + own.id,own.state + canSay + begins + waits + (own.failed ?? ""),() => {
             const drop = button("지우기",async () => { if (await takeBack(own,target())) draw(); },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target()),{kind:"quiet"});
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]

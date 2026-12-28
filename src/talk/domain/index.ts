@@ -2,3 +2,4 @@
 export type { KeptPlace, KeptTalk, TalkEntry } from "./entry.js";
 export { withFiles } from "./files.js";
 export { saidIn } from "./entry.js";
+export { orderIn } from "./orders.js";

@@ -1,6 +1,6 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import { saidIn, type TalkEntry } from "../../talk/domain/index.js";
+import { orderIn, saidIn, type TalkEntry } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
@@ -65,7 +65,7 @@ const line = (text: string, most: number) => { const one = text.trim().replace(/
 /** What the user asked last and how the last answer ended. Taken from the conversation as it is, so it costs no turn. */
 export function wordsOf(entries: readonly TalkEntry[]): Words {
     const last = (words: (e: TalkEntry) => string | undefined) => { for (let i = entries.length - 1; i >= 0; i--) { const text = words(entries[i]); if (text) return line(text,limits.words); } return undefined; };
-    const said = last(e => { const text = saidIn(e); return text === wakingWords ? undefined : text; }), answer = last(e => e.kind === "answer" ? e.text : undefined);
+    const said = last(e => { const text = saidIn(e); return text === wakingWords || text === undefined ? undefined : orderIn(text).text; }), answer = last(e => e.kind === "answer" ? e.text : undefined);
     return {...(said ? {said} : {}),...(answer ? {answer} : {})};
 }
 /** What was said, the newest last, as much as fits. `before`: how many of the newest to leave out, for an earlier part. */
