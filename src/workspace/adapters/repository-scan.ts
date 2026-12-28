@@ -1,10 +1,10 @@
-import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
 import { observedRealpath, pathExistsStrict, relativePathEscapesRoot } from "./file-identity.js";
 import {
-    gitLinkKind, isBrokenWorktreeLink, primarySourceRepositoryForWorktree, UNREACHABLE_PATH_CODES,
+    gitLinkKind, isBrokenWorktreeLink, isLinkedWorktreeCheckout, primarySourceRepositoryForWorktree, UNREACHABLE_PATH_CODES,
     unreachableRecordedGitPath,
 } from "./git-links.js";
 import { hasGitMetadata } from "./git-queries.js";
@@ -96,12 +96,44 @@ export function scanDirectory(
     return entries;
 }
 
+/** The folder with the data of the repository, if this is another working tree of one. Only what the file says. */
+function repositoryOfWorktree(path: string): string | undefined {
+    if (!isLinkedWorktreeCheckout(path)) return undefined;
+    const recorded = /^gitdir:\s*(.+)$/.exec(readFileSync(join(path, ".git"), "utf-8").trim())?.[1] ?? "";
+    const directory = dirname(dirname(resolve(path, recorded)));
+    return existsSync(directory) ? observedRealpath(directory) : undefined;
+}
+
+const repositoryDataOf = (path: string) => repositoryOfWorktree(path) ?? observedRealpath(join(path, ".git"));
+
+const leftOut = new Set<string>();
+function noticeLeftOut(path: string): void {
+    if (leftOut.has(path)) return;
+    leftOut.add(path);
+    process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} is another working tree of a repository, so a workspace leaves it out.\n`);
+}
+
+/** What a workspace of this folder gets. Another working tree of a repository beside it, such as an own workspace of that one, is no repository of its own. */
+export function scanSourceDirectory(dirPath: string, options: { strict?: boolean } = { strict: true }): WorkspaceEntry[] {
+    const entries = scanDirectory(dirPath, options);
+    const repositories = new Set(entries.filter(({ isGitRepo }) => isGitRepo).map(({ path }) => join(path, ".git"))
+        .filter(path => lstatSync(path).isDirectory()).map(path => observedRealpath(path)));
+    return entries.filter(({ path, isGitRepo }) => {
+        const repository = isGitRepo ? repositoryOfWorktree(path) : undefined;
+        if (repository === undefined || !repositories.has(repository)) return true;
+        noticeLeftOut(path);
+        return false;
+    });
+}
+
 function nestedRepositoryCandidateIsSafe(
     parentRepository: string,
     candidateName: string,
     candidatePath: string,
     strict: boolean,
     allowRegisteredWorktrees: boolean,
+    // Another working tree that Git does not track here is no part of the source, and no reason to refuse.
+    leaveOut: "every" | "own" | "none",
     unreachable?: string[],
 ): boolean {
     try {
@@ -125,6 +157,11 @@ function nestedRepositoryCandidateIsSafe(
         if (gitMetadata.isDirectory()) return true;
         if (!gitMetadata.isFile()) return false;
         const kind = gitLinkKind(join(candidatePath, ".git"));
+        if (kind === "worktree" && (leaveOut === "every"
+            || leaveOut === "own" && repositoryOfWorktree(candidatePath) === repositoryDataOf(parentRepository))) {
+            noticeLeftOut(candidatePath);
+            return false;
+        }
         if (kind === "worktree" && allowRegisteredWorktrees) return true;
         if (kind === "gitlink"
             && trackedSubmoduleGitDirectoryIsOwned(
@@ -311,6 +348,8 @@ export function scanUnifiedNestedRepositories(
                 candidate.path,
                 options.strict === true,
                 options.allowRegisteredWorktrees === true,
+                trackedPathSet.has(candidate.name) ? "none"
+                    : options.allowRegisteredWorktrees ? "own" : "every",
                 options.unreachable,
             )) continue;
             const name = relativePrefix
@@ -346,7 +385,7 @@ export function needsSubmoduleSetup(dirPath: string): string[] | null {
         return null;
     }
 
-    const entries = scanDirectory(resolved, { strict: true });
+    const entries = scanSourceDirectory(resolved);
     const gitRepos = entries.filter((e) => e.isGitRepo);
 
     if (gitRepos.length === 0) {
@@ -363,6 +402,6 @@ export function workspaceRepositoryNames(sourcePath: string): string[] {
         ? scanUnifiedNestedRepositories(source, {
             strict: true, allowRegisteredWorktrees: Boolean(primarySourceRepositoryForWorktree(source)),
         })
-        : scanDirectory(source, { strict: true });
+        : scanSourceDirectory(source);
     return entries.filter(({ isGitRepo }) => isGitRepo).map(({ name }) => name);
 }

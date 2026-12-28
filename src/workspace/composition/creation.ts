@@ -7,7 +7,7 @@ import { isLinkedWorktree, isValidWorktree } from "../adapters/git-links.js";
 import { hasGitMetadata } from "../adapters/git-queries.js";
 import { removeDirectoryByQuarantine, removePathByQuarantine } from "../adapters/quarantine.js";
 import { removeRegisteredWorktree, requireWorktreeRegistrationFence } from "../adapters/registration.js";
-import { scanDirectory, scanUnifiedNestedRepositories } from "../adapters/repository-scan.js";
+import { scanSourceDirectory, scanUnifiedNestedRepositories } from "../adapters/repository-scan.js";
 import { enclosingGitWorkingTree, getWorkspacePath, validateBranchName, warnWorkspaceInsideRepository } from "../adapters/workspaces.js";
 import { workspaceWorktreeAdditionPorts } from "../adapters/worktree-addition.js";
 import { createWorkspaceCreationDispatch } from "../application/dispatch.js";
@@ -48,7 +48,7 @@ const createUnifiedWorkspace = createUnifiedWorkspaceCreation({
 
 const createMultiRepoWorkspace = createMultiWorkspaceCreation({
     ...workspaceWorktreeAdditionPorts,
-    scanSource: (request) => scanDirectory(request.repositoryPath, { strict: true }).filter(canBeCopied),
+    scanSource: (request) => scanSourceDirectory(request.repositoryPath).filter(canBeCopied),
     destinationPath: (request, name) => join(request.destinationPath, name),
     ensureWorkspaceParent: (request) => makeFolderAround(request.destinationPath),
     createWorkspaceExclusive: (request) => {
