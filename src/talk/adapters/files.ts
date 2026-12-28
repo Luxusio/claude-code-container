@@ -34,8 +34,8 @@ export function talkFiles(kept = 12, codex = codexFiles()) {
     async function find(place: TalkPlace, id: string) {
         const folder = folderOf(place), bound = boundOf(place);
         if (place.runtime === "claude") { const path = await claudeFile(folder,id); return path === undefined ? undefined : transcript(path,claudeLine,bound); }
-        // The further files of a long conversation and the compressed ones have other names.
-        const path = (await codex.of(folder,id,patience)).filter(p => p.endsWith("-" + id + ".jsonl")).at(-1);
+        // The further files of a long conversation have other names.
+        const path = (await codex.of(folder,id,patience)).filter(p => p.replace(/\.zst$/,"").endsWith("-" + id + ".jsonl")).at(-1);
         return path === undefined ? undefined : transcript(path,codexLine,bound);
     }
     return {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { request, type Server } from "http";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { EventEmitter } from "events";
@@ -258,10 +258,15 @@ describe("authenticated clipboard text copy (actual HTTP handler)", () => {
         expect((await get("/clipboard/text")).body.toString()).toBe(path);
     });
 
-    it("writes nothing to the clipboard if it cannot note where the text is from", async () => {
-        writeFileSync(join(fixtureHome, ".ccc"), "in the way");
-        expect((await http(await start(), "text").response).status).toBe(500);
-        expect(nativeText.toString()).toBe("old text");
+    it.each(["the folder", "the file"])("copies also when it cannot note on the disk where the text is from: %s", async place => {
+        const path = join(fixtureHome, "picture.png");
+        writeFileSync(path, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]));
+        if (place === "the folder") { mkdirSync(join(fixtureHome, ".ccc")); writeFileSync(join(fixtureHome, ".ccc/run"), "in the way"); }
+        else mkdirSync(join(fixtureHome, ".ccc/run/clipboard.texts"), { recursive: true });
+        const port = await start();
+        for (const text of ["other", path]) expect((await http(port, text).response).status).toBe(204);
+        const image = await http(port, "", { method: "GET", path: "/clipboard/image/png" }).response;
+        expect([nativeText.toString(), image.status]).toEqual([path, 204]);
     });
 
     it.each(["", "\u0085", "\u00a0", "\u200b\r\n", '"'])("gives on Windows no image for the path of a container, with %j behind it", async end => {
