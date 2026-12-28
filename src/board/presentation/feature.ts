@@ -28,8 +28,11 @@ export const createBoardFeature: FeatureFactory = context => {
         return opened.map(o => found.get(key(o.project,o.session)) ?? {...o,asks:false,tasks:[]});
     }
     const starts = createStarts({store:startStore(),now:Date.now,request:requestId,work,
-        start:(rule,request,input) => automations().start(rule,request,input),made:(rule,request) => automations().made(rule,request),run:id => automations().look(id)});
+        start:(rule,request,input) => automations().start(rule,request,input),made:(rule,request) => automations().made(rule,request),run:id => automations().look(id),
+        elsewhere:async items => await services.issues?.working?.(items) ?? new Map(),
+        beginning:() => new ServerError("beginning","연동 화면에서 이 이슈의 세션을 여는 중입니다. 열리면 여기에도 표시됩니다.")});
     services.board = {
+        working:items => starts.working(items),
         async automatic(rule,{connection,key,url},event,start) {
             let item: string;
             // The lists cannot show an issue of a connection that is gone, but the automation goes on.

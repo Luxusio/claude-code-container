@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { createStarter } from "../integration/application/index.js";
-import { emptyMapping, IntegrationError, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type PreparedCheckout } from "../integration/domain/index.js";
+import { emptyMapping, IntegrationError, issueId, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type PreparedCheckout } from "../integration/domain/index.js";
 import type { RecordChange, StartPorts } from "../integration/ports/index.js";
 
 const refused = (code: string, details?: object) => Object.assign(new Error(code),{code,details});
@@ -10,7 +10,7 @@ function world() {
         connections:[{id:"c1",kind:"jira-server",name:"Jira",baseUrl:"https://old"}] as Connection[],
         watches:[{id:"w1",enabled:true,autoStart:true}],issues:new Map<string,Issue>(),
         room:{available:true} as Awaited<ReturnType<StartPorts["capacity"]>>,
-        sessions:[] as {id: string; requestId?: string; state: MainSession}[] | undefined,connected:new Set(["app-1","lib-1"])};
+        sessions:[] as {id: string; requestId?: string; state: MainSession}[] | undefined,connected:new Set(["app-1","lib-1"]),elsewhere:new Set<string>()};
     const mapping: Mapping = {...emptyMapping(),solutions:[{id:"s",name:"TMF",match:["TMF"],project:"p",repositories:[{repository:"app",mode:"fork",bases:[{branch:"develop"}]}]}]};
     let count = 0;
     const get = vi.fn(async (_c: string, key: string) => state.issues.get(key) ?? [...state.issues.values()].find(i => i.key === key)!);
@@ -23,7 +23,7 @@ function world() {
     const continued = vi.fn(async (_plan: unknown, _branch: string) => ({checkouts:[] as PreparedCheckout[],existing:[] as string[]}));
     const starter = createStarter({trackers:{connection:id => state.connections.find(c => c.id === id)!,get},
         records:{read:() => { state.reads++; return structuredClone(state.records); },update(change) { state.writes++; return change(state.records); }},
-        config:() => ({connections:state.connections,mapping,limit:state.limit,watches:state.watches}),sessions:async () => state.sessions,untrusted:() => undefined,connected:(_p,c) => state.connected.has(c),continued,
+        config:() => ({connections:state.connections,mapping,limit:state.limit,watches:state.watches}),sessions:async () => state.sessions,elsewhere:async () => state.elsewhere,untrusted:() => undefined,connected:(_p,c) => state.connected.has(c),continued,
         prepare:prepare as StartPorts["prepare"],open,capacity:async () => state.room,
         describe:e => ({code:(e as {code?: string}).code,message:(e as Error).message,details:(e as {details?: unknown}).details}),
         changed:c => { state.changes.push(...c); },ended:() => state.ended,report:error => { throw error; },now:() => state.now,id:() => "id-" + ++count});
@@ -849,4 +849,27 @@ it("asks once per round for the issues that are worked on", async () => {
     await w.settled();
     expect(w.state.records.map(r => r.state)).toEqual(Array(4).fill("started"));
     expect(w.get.mock.calls.map(c => c[1]).sort()).toEqual(["AB-1","AB-2","AB-3","AB-4"]);
+});
+
+it("leaves an issue alone that a list works on, whether a watch found it, it waited for a place or the user pressed, but not for an automation", async () => {
+    const w = world(), [a,b,c] = [w.issue(1),w.issue(2),w.issue(3)], item = (key: string) => issueId(w.state.connections[0],key);
+    w.state.limit = 1;
+    await w.offer([a,b]);
+    expect(w.record(2)).toMatchObject({state:"waiting",reason:"limit"});
+    w.state.elsewhere = new Set([item("AB-2"),item("AB-3")]);
+    w.state.limit = 3;
+    await w.starter.pump(true);
+    await w.offer([a,b,c]);
+    expect([w.record(2),w.record(3)]).toMatchObject([{state:"dismissed"},{state:"dismissed",text:expect.stringContaining("홈에서 시작한")}]);
+    expect(await w.starter.start("c1","AB-3")).toMatchObject({state:"dismissed"});
+    expect(w.open).toHaveBeenCalledTimes(1);
+    // When that work is over, the watch does not begin again by itself. The user can.
+    w.state.elsewhere = new Set();
+    await w.offer([a,b,c]);
+    expect(w.open).toHaveBeenCalledTimes(1);
+    expect(await w.starter.start("c1","AB-3")).toMatchObject({state:"started"});
+    // It may be a step of that work.
+    w.issue(4);
+    w.state.elsewhere = new Set([item("AB-4")]);
+    expect(await w.starter.start("c1","AB-4","auto")).toMatchObject({state:"started"});
 });

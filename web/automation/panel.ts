@@ -40,6 +40,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** What a new rule can build on. Nothing for what could not be read: then the rule says itself what it lacks. */
     let ground: {tool: string; /** Where the agents of the project usually work. */ environment?: string; connections?: number; solutions?: number} = {tool:"claude"};
     let project = scope.project;
+    /** Where there is one project only, nobody has to choose it. */
+    const only = () => projects.length === 1 ? projects[0].id : undefined;
     /** Grows with everything the user does in `main`. An answer opens another view only if nothing was done since its question. */
     let used = 0;
     let prepared: PreparedAutomation[] = [];
@@ -161,10 +163,16 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             has:need => need === "slack" ? catalog?.triggers.some(t => t.id === "slack/message") ? "ready" : "connect"
                 : !catalog?.triggers.some(t => t.id === "issue.assigned") ? "missing" : ground.connections === 0 ? "connect" : "ready",
             connect:need => app.open(need === "slack" ? "plugins" : "integrations"),
-            said:text => { openSetup(text.trim()); },example:wish => { void make(wish); },
-            empty:() => openWork({name:"새 자동화",project:project ?? (projects.length === 1 ? projects[0].id : undefined),draft:blank()})});
+            said:text => informed(() => { openSetup(text.trim()); }),example:wish => informed(() => { void make(wish); }),
+            empty:() => informed(() => openWork({name:"새 자동화",project:project ?? only(),draft:blank()}))});
         alone({...view,draw() { view.draw(); all(); }});
         view.focus();
+    }
+    /** Whoever answers at once is faster than the first reading, and an answer needs the projects. */
+    function informed(act: () => void) {
+        const asked = asking;
+        if (catalog) act();
+        else void reading.then(() => { if (!disposed && asking === asked) act(); });
     }
     const settingUp = createIntent();
     /** An agent makes the rule. Whoever wants none gets a first version from the words alone. */
@@ -172,7 +180,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         wished = text;
         const wish = readWish(text,projects,zone), {mentions} = wish, isOpen = mentions !== undefined && mentions !== project;
         // A name that may be an ordinary word starts nothing in another project without a question.
-        alone(setupView({text,...(isOpen ? {likely:project ?? mentions} : {}),project:wish.project ?? (isOpen ? undefined : project) ?? (projects.length === 1 ? projects[0].id : undefined),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
+        alone(setupView({text,...(isOpen ? {likely:project ?? mentions} : {}),project:wish.project ?? (isOpen ? undefined : project) ?? only(),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
             {app,starting:settingUp,projects,made(rule) { wished = ""; close(); void open(rule); },again:openStart,back:toList,alone:text => { wished = ""; void make(wish,text); }}));
     }
     /** Something before there is a rule, over the whole width. */
@@ -188,7 +196,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     /** Makes the rule at once and leaves it off. The user reads it and turns it on. */
     async function make({trigger,task,name,tool,project:named,mentions,partly}: Wish, said?: string) {
-        const place = named ?? project ?? mentions ?? (projects.length === 1 ? projects[0].id : undefined), {solutions} = ground, asked = asking;
+        const place = named ?? project ?? mentions ?? only(), {solutions} = ground, asked = asking;
         const standard = place && await app.request("environmentList",{project:place}).catch(() => undefined);
         if (disposed || asking !== asked) return;
         const draft = {...blank(),...(trigger ? {trigger:structuredClone(trigger)} : {}),limit:1,notify:true};
@@ -383,7 +391,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         ground = {environment:ground.environment,tool:page?.defaultTool === "codex" ? "codex" : "claude",...(links ? {connections:links.connections.length,solutions:links.mapping.solutions.length} : {})};
         asking?.draw();
     }
-    async function refresh() {
+    let reading = Promise.resolve();
+    function refresh() { return reading = read(); }
+    async function read() {
         stale = false;
         void loadAccounts();
         void loadGround();

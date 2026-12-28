@@ -19,7 +19,9 @@ export interface Mapping extends Fields { fields?: (Fields & {connection: string
 export interface Plan { solution: string; project: string; repositories: {repository: string; mode: "shared" | "fork"; base?: string}[]; runtime: Runtime; profile: string; environment: Place }
 export type Decision = {state: "ready"; plan: Plan; prompt?: string; explanation: string[]} | {state: "waiting"; problem: string; about: string; explanation: string[]};
 /** `record`: the ID of its record when the list was read. */
-export interface Issue { record?: string; key: string; title: string; url: string; status: string; fields: Record<string,string[]>; decision: Decision }
+/** `elsewhere`: 홈 works on it. */
+export interface Issue { elsewhere?: Elsewhere; record?: string; key: string; title: string; url: string; status: string; fields: Record<string,string[]>; decision: Decision }
+export interface Elsewhere { session?: {project: string; session: string} }
 export interface Found { issues: Issue[]; complete: boolean }
 export interface IssueRecord { id: string; connection: string; key: string; title?: string; origin: "manual" | "auto"; state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left"; at: number;
     reason?: "mapping" | "copy" | "trust" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]; repository?: string}; onlyNew?: boolean; url?: string; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }

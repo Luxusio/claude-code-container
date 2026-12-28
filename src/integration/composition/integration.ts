@@ -218,6 +218,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             } catch { return undefined; }
         },
         connected,untrusted,
+        elsewhere:async issues => issues.length && await services.board?.working?.(issues) || new Set<string>(),
         async continued(plan,branch) {
             const known = (await repositories(plan.project)).repositories;
             const checkouts: PreparedCheckout[] = [], existing: string[] = [];
