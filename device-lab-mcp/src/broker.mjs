@@ -17,6 +17,9 @@ import { DEVICE_BROKER_PROTOCOL_VERSION, isCompatibleBrokerProtocol } from "@ccc
 import { configuredDeviceBrokerPort, deviceBrokerRuntimeFilename } from "@ccc/device-lab/providers/contracts/broker-endpoint.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
+import { probeProcessLiveness, readProcessStartToken, startTokenAgrees } from "@ccc/device-lab/providers/state/process-identity.mjs";
+import { isBrokerServeCommand } from "@ccc/device-lab/providers/domain/broker-command.mjs";
+import { fixedPsEnvironment } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { readDeviceLabStateFile } from "@ccc/device-lab/providers/state/state-file.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken } from "@ccc/device-lab/providers/state/windows-system-powershell.mjs";
 
@@ -113,8 +116,7 @@ const brokerSupervision = createBrokerSupervision({
         hostCandidates: [runtime.host || "127.0.0.1"], port: runtime.port || 17373, timeoutMs,
         verifyBeforeAuthenticatedRequest: () => {
             const current = verifiedBrokerProcess(runtime, Number(runtime.port), statusBroker);
-            return Boolean(current && current.pid === verified?.pid && current.processStartToken
-                && current.processStartToken === (verified?.processStartToken || runtime.processStartToken));
+            return Boolean(current && current.pid === verified?.pid && startTokenAgrees(current.pid, verified?.processStartToken || runtime.processStartToken, current.processStartToken));
         },
     }),
 });
@@ -483,23 +485,9 @@ function removeBrokerRuntime(expected) {
 export const writeBrokerRuntimeForTest = writeBrokerRuntime;
 export const removeBrokerRuntimeForTest = removeBrokerRuntime;
 
+/** Not being able to tell counts as living: only a process that is known to have ended is given up. */
 function pidAlive(pid) {
-    if (!Number.isInteger(pid) || pid <= 0) return false;
-    if (process.platform === "linux") {
-        try {
-            const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-            const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
-            if (state === "Z") return false;
-        } catch {
-            // Missing /proc metadata falls through to the portable signal probe.
-        }
-    }
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch {
-        return false;
-    }
+    return Number.isInteger(pid) && pid > 0 && probeProcessLiveness(pid) !== "exited";
 }
 
 function executableExtensions(executable) {
@@ -957,7 +945,7 @@ async function terminateBrokerProcess(pid, timeoutMs = 3000, expectedStartToken 
         return { ok: false, pid, reason: "process-start-token-unavailable" };
     }
     const currentStartToken = readBrokerProcessStartToken(pid);
-    if (!currentStartToken || currentStartToken !== expectedStartToken) {
+    if (!currentStartToken || !startTokenAgrees(pid, expectedStartToken, currentStartToken)) {
         return {
             ok: false,
             pid,
@@ -976,20 +964,6 @@ async function terminateBrokerProcess(pid, timeoutMs = 3000, expectedStartToken 
     }
     const exited = await waitForProcessExit(pid, timeoutMs);
     return { ok: exited, pid, method: "signal" };
-}
-
-function isBrokerServeCommandLine(commandLine, port, expectedCliPath) {
-    const normalized = String(commandLine || "").replace(/["']/g, " ").replace(/\s+/g, " ").trim();
-    const normalizedPath = (value) => String(value || "").replace(/["']/g, "").replace(/\\/g, "/").toLowerCase();
-    const commandTokens = Array.from(String(commandLine || "").matchAll(/"([^"]*)"|'([^']*)'|([^\s]+)/g), (match) => match[1] ?? match[2] ?? match[3]);
-    const expectedPathVerified = !expectedCliPath || (commandTokens.length > 1
-        && /(?:^|\/)node(?:\.exe)?$/i.test(normalizedPath(commandTokens[0]))
-        && normalizedPath(commandTokens[1]) === normalizedPath(expectedCliPath));
-    return /\bdevices\s+broker\s+serve\b/i.test(normalized)
-        && (/\bccc(?:\.cmd|\.exe)?\b/i.test(normalized) || /\bnode(?:\.exe)?\b.*\bindex\.js\b/i.test(normalized)
-            || Boolean(expectedCliPath && expectedPathVerified && /(?:^|\/)broker-entry\.js$/i.test(normalizedPath(commandTokens[1]))))
-        && new RegExp(`(?:^|\\s)--port(?:=|\\s+)${port}(?:\\s|$)`).test(normalized)
-        && expectedPathVerified;
 }
 
 function discoverLinuxBrokerPortProcess(port) {
@@ -1019,16 +993,9 @@ function discoverLinuxBrokerPortProcess(port) {
                 try { target = readlinkSync(`/proc/${pidText}/fd/${fd}`); } catch { continue; }
                 const match = /^socket:\[(\d+)\]$/.exec(target);
                 if (!match || !inodes.has(match[1])) continue;
-                let commandLine = "";
-                try { commandLine = readFileSync(`/proc/${pidText}/cmdline`, "utf8").replace(/\0/g, " ").trim(); } catch { /* diagnostic only */ }
-                let processStartToken = null;
-                try {
-                    const stat = readFileSync(`/proc/${pidText}/stat`, "utf8");
-                    const close = stat.lastIndexOf(")");
-                    const fields = close >= 0 ? stat.slice(close + 1).trim().split(/\s+/) : [];
-                    processStartToken = fields[19] ? `linux:${fields[19]}` : null;
-                } catch { /* diagnostic only */ }
-                return { pid: Number(pidText), commandLine, processStartToken };
+                let words = [];
+                try { words = readFileSync(`/proc/${pidText}/cmdline`, "utf8").replace(/\0$/, "").split("\0"); } catch { /* diagnostic only */ }
+                return { pid: Number(pidText), commandLine: words.join(" ").trim(), arguments: words, processStartToken: readProcessStartToken(Number(pidText)) };
             }
         }
     } catch {
@@ -1081,7 +1048,7 @@ function discoverCommandBrokerPortProcess(command, args, onObservation) {
         onObservation?.({ stage: "start-token", reason: "budget-exhausted" });
         return null;
     }
-    const started = spawnSync(psExecutable, ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", windowsHide: true, timeout });
+    const started = spawnSync(psExecutable, ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", windowsHide: true, timeout, env: fixedPsEnvironment });
     if (!completedBrokerNativeObservation(started, "start-token", onObservation)) return null;
     const commandLine = String(ps.stdout || "").trim();
     const startedAt = String(started.stdout || "").trim();
@@ -1093,7 +1060,7 @@ function discoverCommandBrokerPortProcess(command, args, onObservation) {
         onObservation?.({ stage: "start-token", reason: "budget-exhausted" });
         return null;
     }
-    return { pid, commandLine, processStartToken: `ps:${startedAt}` };
+    return { pid, commandLine, processStartToken: `utc:${startedAt}` };
 }
 
 export function parseWindowsNetstatListenerForTest(output, port) {
@@ -1168,41 +1135,8 @@ function discoverBrokerPortProcess(port, onObservation) {
 }
 
 function readBrokerProcessStartToken(pid, platform = process.platform) {
-    if (!Number.isInteger(Number(pid)) || Number(pid) <= 0) return null;
-    if (macosCreateTimeoutMs(Infinity) < 1) return null;
-    if (platform === "linux") {
-        try {
-            const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-            const close = stat.lastIndexOf(")");
-            const fields = close >= 0 ? stat.slice(close + 1).trim().split(/\s+/) : [];
-            return fields[19] ? `linux:${fields[19]}` : null;
-        } catch {
-            return null;
-        }
-    }
-    if (platform === "win32") {
-        const powershell = canonicalWindowsPowerShellPath();
-        if (!powershell) return null;
-        const script = `$P = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if ($P) { [Console]::Out.Write($P.StartTime.ToUniversalTime().ToString('o')) }`;
-        const timeout = macosCreateTimeoutMs(1500);
-        if (timeout < 1) return null;
-        const result = spawnSync(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", script]), {
-            encoding: "utf8",
-            windowsHide: true,
-            timeout,
-        });
-        const value = result.status === 0 ? String(result.stdout || "").trim() : "";
-        return value ? `windows:${value}` : null;
-    }
-    const timeout = macosCreateTimeoutMs(1000);
-    if (timeout < 1) return null;
-    const result = spawnSync(platform === "darwin" ? "/bin/ps" : "ps", ["-p", String(pid), "-o", "lstart="], {
-        encoding: "utf8",
-        windowsHide: true,
-        timeout,
-    });
-    const value = completedBrokerNativeObservation(result, "start-token") ? String(result.stdout || "").trim() : "";
-    return value ? `ps:${value}` : null;
+    const remainingMs = () => macosCreateTimeoutMs(platform === "win32" ? 1500 : 1000);
+    return remainingMs() < 1 ? null : readProcessStartToken(Number(pid), { platform, remainingMs });
 }
 
 /** @param {import('./domain/broker-supervision.mjs').BrokerStatus|null} [statusBroker] */
@@ -1242,21 +1176,22 @@ function verifiedBrokerProcess(
         : "";
     const statusStartedAt = typeof statusBroker?.startedAt === "string" ? statusBroker.startedAt : "";
     const runtimeStartedAt = typeof runtime?.startedAt === "string" ? runtime.startedAt : "";
+    const isObservedStart = recorded => startTokenAgrees(pid, recorded, observedStartToken);
     const runtimeContinuity = observedStartToken.length > 0
-        && (observedStartToken === runtimeStartToken
+        && (isObservedStart(runtimeStartToken)
             || (!runtimeStartToken && statusStartedAt.length > 0 && statusStartedAt === runtimeStartedAt));
     const statusProcessVerified = statusBroker?.name === BROKER_NAME
         && statusBroker?.mode === "host-broker-daemon"
         && Number(statusBroker?.port) === port
         && statusPid === pid
         && statusStartToken.length > 0
-        && observedStartToken === statusStartToken
+        && isObservedStart(statusStartToken)
         && statusStartedAt.length > 0;
     if (!statusProcessVerified) {
         onObservation?.({ stage: "identity", reason: "status-identity-unverified" });
         return null;
     }
-    if (isBrokerServeCommandLine(observed.commandLine, port, expectedCliPath)) {
+    if (isBrokerServeCommand(observed, port, expectedCliPath, process.execPath)) {
         if (runtimeContinuity) return { ...observed, source: "port-process-plus-runtime-and-status" };
         onObservation?.({ stage: "identity", reason: "runtime-continuity-unverified" });
         return null;
@@ -1287,8 +1222,8 @@ function verifiedOwnedLegacyBrokerProcess(runtime, port, statusBroker, portProce
     const observed = portProcessResolver(Number(port));
     if (!observed
         || observed.pid !== Number(runtime.pid)
-        || observed.processStartToken !== runtime.processStartToken
-        || !isBrokerServeCommandLine(observed.commandLine, Number(port), runtime.args?.[0])) {
+        || !startTokenAgrees(observed.pid, runtime.processStartToken, observed.processStartToken)
+        || !isBrokerServeCommand(observed, Number(port), runtime.args?.[0], process.execPath)) {
         return null;
     }
     return observed;
@@ -1812,7 +1747,7 @@ async function verifyAuthenticatedBrokerGeneration(host, port, launch, options, 
     if (
         Number(runtime.port) !== Number(port)
         || Number(runtime.pid) !== brokerPid
-        || runtime.processStartToken !== brokerStartToken
+        || !startTokenAgrees(brokerPid, runtime.processStartToken, brokerStartToken)
         || runtime.startedAt !== brokerStartedAt
     ) {
         onObservation?.({ stage: "identity", reason: "runtime-continuity-unverified" });
