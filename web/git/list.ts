@@ -18,8 +18,11 @@ export class VirtualList {
     /** The cursor has to come into view: at the nearest edge or in the middle. */
     private wanted: "near" | "middle" | undefined;
     count = 0;
-    /** The cursor: the line that the keys go on from. */
-    at = 0;
+    private cursor = 0;
+    /** What the lines stand for, where they can change their places. */
+    private keys: readonly string[] = [];
+    /** What the cursor was at is gone, so it only marks where the arrow keys go on. */
+    private gone = false;
     /** The cursor is at something whose line nobody knows yet, so there is nothing the keys could go on from. */
     lost = false;
     constructor(readonly host: HTMLElement, readonly height: number, private readonly render: (i: number) => HTMLElement,
@@ -29,12 +32,35 @@ export class VirtualList {
         host.addEventListener("scroll",this.later,{passive:true});
         this.observer.observe(host);
     }
+    /** The cursor: the line that the keys go on from. */
+    get at() { return this.cursor; }
+    set at(i: number) {
+        this.cursor = i;
+        this.gone = false;
+    }
+    /** The line that a key acts on. */
+    get current() { return this.gone || this.lost ? undefined : this.cursor; }
+    /** The lines stand for something else now. The cursor stays with what it was at. `passes`: goes on to the next line without that,
+     *  because the user moved it away. To be followed by `reset`. */
+    keep(keys: readonly string[], passes: (key: string) => boolean = () => false) {
+        const before = this.keys, key = before[this.cursor];
+        this.keys = keys;
+        if (key === undefined) return;
+        const places = new Map(keys.map((k,i) => [k,i])), same = places.get(key);
+        if (same !== undefined) this.cursor = same;
+        else {
+            const left = (list: readonly string[]) => list.find(k => places.has(k));
+            const near = left(before.slice(this.cursor + 1)) ?? left(before.slice(0,this.cursor).reverse());
+            this.cursor = near === undefined ? 0 : places.get(near)!;
+            this.gone ||= !passes(key);
+        }
+    }
     private readonly later = () => { this.frame ||= requestAnimationFrame(() => { this.frame = 0; this.draw(); }); };
     /** Draws everything in view again, after the data changed. */
     reset(count = this.count, width = this.sizer.style.minWidth) {
         const held = this.sizer.contains(document.activeElement);
         this.count = count;
-        this.at = Math.min(this.at,Math.max(0,count - 1));
+        this.cursor = Math.min(this.cursor,Math.max(0,count - 1));
         this.sizer.style.height = count * this.height + "px";
         this.sizer.style.minWidth = width;
         for (const line of this.rows.values()) line.remove();
@@ -75,14 +101,14 @@ export class VirtualList {
             this.rows.delete(i);
         }
         for (let i = from; i < to; i++) if (!this.rows.has(i)) this.add(i);
-        mark(this.host,"aria-activedescendant",this.lost ? undefined : this.rows.get(this.at)?.id);
+        mark(this.host,"aria-activedescendant",this.current === undefined ? undefined : this.rows.get(this.current)?.id);
         this.seen?.(from,to);
     }
     private add(i: number) {
         const line = this.render(i);
         line.id = this.id + "-" + i;
         line.classList.add("git-row");
-        line.classList.toggle("current",i === this.at && !this.lost);
+        line.classList.toggle("current",i === this.current);
         line.style.top = i * this.height + "px";
         line.style.height = this.height + "px";
         this.rows.set(i,line);
@@ -116,6 +142,7 @@ export class VirtualList {
     /** Back to the start, for other contents. To be followed by `reset`. */
     home() {
         this.at = 0;
+        this.keys = [];
         this.top = 0;
         this.owed = this.left = true;
         this.lost = false;
@@ -130,7 +157,7 @@ export class VirtualList {
     waits(key: string) { return this.lost && Number.isFinite(this.step(key)); }
     /** Where arrow keys, page keys, Home and End lead. Undefined for any other key, and for one that has to wait. */
     target(key: string) {
-        const step = this.step(key);
+        const step = this.gone && key === "ArrowDown" && this.count ? 0 : this.step(key);
         return step === undefined || this.waits(key) ? undefined : Math.max(0,Math.min(this.count - 1,this.at + step));
     }
     dispose() {
