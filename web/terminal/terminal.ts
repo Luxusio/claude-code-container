@@ -205,8 +205,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     root.addEventListener("compositionend",() => { completed = true; setTimeout(() => { completed = false; },0); },true);
     // Text that follows without a key, for example from dictation, is in the field by then too. xterm would also send it by itself, and first.
     root.addEventListener("input",event => { if (completed && (event as InputEvent).inputType === "insertText") event.stopPropagation(); },true);
-    // xterm takes a modifier for the end of the composition, sends the syllable, and sends it again when it really ends. It knows Shift, Ctrl and Alt, but not ⌘.
-    term.attachCustomKeyEventHandler(event => !(event.isComposing && event.key === "Meta") && !edits(event));
+    // xterm takes a modifier for the end of the composition, sends the syllable, and sends it again when it really ends. It knows Shift, Ctrl and Alt, but not ⌘,
+    // nor the keys of a Korean keyboard for the language and for Hanja.
+    term.attachCustomKeyEventHandler(event => !(event.isComposing && ["Meta","HangulMode","HanjaMode"].includes(event.key)) && !edits(event));
     // For any other key xterm sends the syllable at once.
     root.addEventListener("keydown",event => { if (![16,17,18,20,229].includes(event.keyCode)) completed = false; },true);
     // Leaving the terminal completes an open syllable too, but empties the field at once. Put the text back until it was read.

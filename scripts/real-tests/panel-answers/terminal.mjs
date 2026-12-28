@@ -96,4 +96,18 @@ export const parts = {
         await t.settle();
         assert.equal(await typed(),"가1");
     },
+    async "the key for the other language in the middle of a syllable does not write the syllable twice"(t) {
+        await t.on("sessionRead",{answer:once("$ ")});
+        await begin(t,shell("a"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await field(t).focus();
+        const keys = await t.page.context().newCDPSession(t.page);
+        await keys.send("Input.imeSetComposition",{text:"한",selectionStart:1,selectionEnd:1});
+        await t.settle();
+        await keys.send("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"HangulMode",code:"Lang1",windowsVirtualKeyCode:21});
+        await keys.send("Input.insertText",{text:"한"});
+        await t.page.keyboard.type("a");
+        await t.settle();
+        assert.equal((await t.calls("sessionInput")).map(c => c.params.data).join(""),"한a");
+    },
 };
