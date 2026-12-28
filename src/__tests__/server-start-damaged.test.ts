@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -49,3 +50,25 @@ local("ends what the user has closed also if the end is asked for twice",async (
         expect([code,signal,existsSync(state)]).toEqual([0,null,false]);
     } finally { server.kill("SIGKILL"); await gone(server.pid!); }
 },60000);
+
+local("does not promise open pages the way to a server at another port",async () => {
+    mkdirSync(join(home,"app"));
+    const program = fileURLToPath(new URL("../index.ts",import.meta.url)), start = async (...options: string[]) => {
+        let said = "";
+        const server = spawn(process.execPath,["--import",import.meta.resolve("tsx"),program,"agent","serve",...options],{cwd:join(home,"app"),env:{...process.env,HOME:home,CCC_PROFILE:""},stdio:["ignore","pipe","pipe"]});
+        for (const stream of [server.stdout,server.stderr]) stream.on("data",part => { said += part; });
+        try { await vi.waitFor(() => { expect(said).toContain("Open terminals keep running"); },{timeout:30000,interval:100}); }
+        finally { server.kill("SIGTERM"); await gone(server.pid!); }
+        return said;
+    };
+    const first = await start();
+    expect(first).toContain("Pages that are open then reconnect by themselves.");
+    const port = Number(/127\.0\.0\.1:(\d+)/.exec(first)![1]), other = createServer(socket => socket.destroy()).listen(port,"127.0.0.1");
+    await once(other,"listening");
+    try {
+        const second = await start("--port","5000");
+        expect(second).toContain("may need this link");
+        expect(second).not.toContain("reconnect by themselves");
+        expect(second).toContain("Ignored: --port 5000");
+    } finally { other.close(); }
+},90000);
