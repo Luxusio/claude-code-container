@@ -39,11 +39,8 @@ vi.mock("../docker.js", () => ({
 }));
 
 // Mock session.js
-const mockGetActiveSessionsForProject = vi.fn<(...args: unknown[]) => string[]>().mockReturnValue([]);
 const mockObserveActiveSessionsForContainer = vi.fn<(...args: unknown[]) => string[]>().mockReturnValue([]);
 vi.mock("../session.js", () => ({
-    getActiveSessionsForProject: (...args: unknown[]) =>
-        mockGetActiveSessionsForProject(...args),
     observeActiveSessionsForContainer: (...args: unknown[]) =>
         mockObserveActiveSessionsForContainer(...args),
 }));
@@ -87,7 +84,6 @@ describe("runDoctor", () => {
         mockIsContainerRunning.mockReset().mockReturnValue(true);
         mockIsContainerExists.mockReturnValue(true);
         mockGetContainerName.mockReturnValue("ccc-myproject-abc123");
-        mockGetActiveSessionsForProject.mockReset().mockImplementation(() => { throw new Error("Doctor must not prune ownership receipts"); });
         mockObserveActiveSessionsForContainer.mockReset().mockReturnValue([]);
         vi.spyOn(console, "log").mockImplementation(() => {});
         vi.spyOn(console, "error").mockImplementation(() => {});
@@ -177,7 +173,6 @@ describe("runDoctor", () => {
         spawnSyncMock.mockReturnValue(makeResult(0, "ready"));
 
         expect(() => runDoctor("/project/myproject")).toThrow(error);
-        expect(mockGetActiveSessionsForProject).not.toHaveBeenCalled();
         expect(mockUnlinkSync).not.toHaveBeenCalled();
     });
 
@@ -271,7 +266,6 @@ describe("runDoctor", () => {
         expect(logCalls).toContain("Stale locks");
         expect(logCalls).toContain("1 stale lock file(s)");
         expect(mockObserveActiveSessionsForContainer).toHaveBeenCalledExactlyOnceWith("myproject-abc123");
-        expect(mockGetActiveSessionsForProject).not.toHaveBeenCalled();
         expect(mockUnlinkSync).not.toHaveBeenCalled();
     });
 

@@ -301,8 +301,40 @@ it("a connected folder without Git is neither a failure nor a repository without
         const f = box.feature(), plain = join(box.home,"plain");
         mkdirSync(plain); f.projects.connect(f.base.project,plain);
         const {call} = feature(f.services,{projects:f.projects}), changed = () => call("dashboardQuery",{query:"changedRepositories"});
-        expect(await changed()).toEqual({rows:[],checked:1,failed:0});
+        expect(await changed()).toEqual({rows:[],total:0,checked:1,failed:0});
     } finally { box.close(); }
+});
+
+it("one project that cannot be read hides no other, and is named", async () => {
+    const list = ["P","Q"].map(name => ({id:randomUUID(),name,checkouts:[]})), session = {id:"s",source:"ccc",title:"T",state:"running",refs:{runtime:"claude",checkouts:[]}};
+    let broken: string[] = [list[1].id];
+    const {call} = feature({},{projects:{list:() => list},sessions:{list:async (id: string) => {
+        if (broken.includes(id)) throw new Error("damaged");
+        return {sessions:[session]};
+    }}});
+    for (const query of ["recentSessions","running"]) {
+        const answer = await call("dashboardQuery",{query});
+        expect([answer.rows.length,answer.unread]).toEqual([1,["Q"]]);
+    }
+    expect(await call("dashboardQuery",{query:"graph"})).toMatchObject({sessions:[{id:"s"}],unread:["Q"]});
+    broken = list.map(p => p.id);
+    await expect(call("dashboardQuery",{query:"running"})).rejects.toThrow("damaged");
+    broken = [];
+    expect(await call("dashboardQuery",{query:"running"})).not.toHaveProperty("unread");
+});
+
+it("changed working copies come in the order of the project, with their number, and again after a change", async () => {
+    const project = {id:randomUUID(),name:"P",checkouts:["a","b","c"].map(id => ({id,path:"/p/" + id,state:"ready"}))};
+    const dirty = new Set(["a","b","c"]), wait: Record<string,number> = {a:20,b:10,c:0};
+    const summary = vi.fn(async (_project: string, id: string) => { const now = dirty.has(id); await new Promise(done => setTimeout(done,wait[id])); return {dirty:now}; });
+    const {call,events} = feature({git:{summary}} as never,{projects:{list:() => [project]}}), changed = () => call("dashboardQuery",{query:"changedRepositories",limit:2});
+    const first = await changed();
+    expect([first.rows.map((r: {checkout: string}) => r.checkout),first.total]).toEqual([["a","b"],3]);
+    dirty.delete("a");
+    expect((await changed()).total).toBe(3);
+    expect(summary).toHaveBeenCalledTimes(3);
+    events.publish({type:"git.changed",project:project.id});
+    expect((await changed()).rows.map((r: {checkout: string}) => r.checkout)).toEqual(["b","c"]);
 });
 
 it("settings of an unreadable file come with the problem", async () => {

@@ -145,7 +145,7 @@ describe("native version scanner compatibility", () => {
         writeFileSync(join(sub, "go.mod"), "go 1.23");
         writeFileSync(join(root, "rust-toolchain"), "stable");
         vi.resetModules();
-        vi.doMock("fs", () => ({
+        vi.doMock("fs", async original => ({ ...await original<object>(),
             readdirSync: (path: string, options: {
                 withFileTypes: true;
             }) => {
@@ -164,7 +164,7 @@ describe("native version scanner compatibility", () => {
                 return readFileSync(path, encoding);
             }
         }));
-        vi.doMock("path", () => ({
+        vi.doMock("path", async original => ({ ...await original<object>(),
             join: (dir: string, name: string) => {
                 if (boundary === "child" && name === "sub")
                     throw Error("named child fault");

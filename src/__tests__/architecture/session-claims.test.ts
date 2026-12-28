@@ -11,7 +11,7 @@ import type { ProcessStartObservation, SessionLockLiveness } from "../../session
 import { sessionLockOwner } from "../../session/domain/session-lock.js";
 import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../runtime/ports/container-runtime-invocation.js";
 import type { SessionClaimObservationSnapshot } from "../../session/ports/session-claim-observation.js";
-import type { SessionClaimRecoveryScope, SessionClaimsPorts } from "../../session/ports/session-claims.js";
+import type { SessionClaimsPorts } from "../../session/ports/session-claims.js";
 import type { SessionOwnershipReceipt } from "../../session/ports/session-ownership.js";
 
 const current = "project--current.lock";
@@ -176,7 +176,7 @@ function fixture(entries: string[] = [], contents: Record<string, string> = {}) 
     };
     app = createSessionClaims(ports);
     const inGuard = <T>(operation: () => T) => ports.withLifecycleLock("project", operation);
-    const recover = (scope?: SessionClaimRecoveryScope) => inGuard(() => app.recoverPredecessorsInHeldLifecycleLock("project", undefined, scope));
+    const recover = () => inGuard(() => app.recoverPredecessorsInHeldLifecycleLock("project"));
     const dead = (pid: number) => observations.set(pid, { status: "missing" });
     const alive = (pid: number, token: string) => observations.set(pid, { status: "found", token });
     return { app, ports, trace, names, records, receipts, snapshots, writes, removals, cleanups, batches,
@@ -282,7 +282,6 @@ describe("explicit session reservation and observation", () => {
         expect(f.app.getSessionLockClaimsForContainer("project")).toEqual([current, old, "project-a.lock"]);
         expect(f.app.getSessionLockClaimsForProjectFamily("project")).toEqual([current, old, profiled]);
         expect(f.app.hasOtherSessionClaims("project", `/claims/${current}`)).toBe(true);
-        expect(f.app.hasOtherReconciledSessionClaims("project", `/claims/${current}`)).toBe(true);
         expect(f.trace.every(item => item === "list")).toBe(true);
         expect(f.removals).toEqual([]);
     });
@@ -338,12 +337,7 @@ describe("guarded stale session reset", () => {
     it.each(["7", versioned(7), direct(7), monitored(7)])("removes a positively dead %s parent without container effects", content => {
         const f = fixture([old], { [old]: content });
         f.dead(7);
-        const scope: SessionClaimRecoveryScope = {
-            runtimeInvocation: invocation("unix:///ambient-b.sock"),
-            inspectContainer() { throw new Error("stale reset must not inspect or select a container"); },
-            stopContainer() { throw new Error("stale reset must never stop a container"); },
-        };
-        expect(f.recover(scope)).toEqual([]);
+        expect(f.recover()).toEqual([]);
         expect(f.removals).toEqual([`/claims/${old}`]);
         expect(f.cleanups).toEqual([]);
         expect(f.trace.at(-2)).toBe("list");

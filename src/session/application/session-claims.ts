@@ -5,7 +5,7 @@ import type { SessionClaimRuntimeEquality } from "../domain/session-claim-observ
 import { sessionLockOwner, type SessionLockLiveness, type SessionLockOwner } from "../domain/session-lock.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/index.js";
 import type { SessionClaimObservationSnapshot } from "../ports/session-claim-observation.js";
-import type { SessionClaimsPorts, SessionClaimResponsibilityPorts, SessionClaimRecoveryScope } from "../ports/session-claims.js";
+import type { SessionClaimsPorts, SessionClaimResponsibilityPorts } from "../ports/session-claims.js";
 import type { SessionCleanupPeerVetoes, SessionCleanupSettlement } from "../ports/session-cleanup.js";
 import type { SessionOwnershipBinding, SessionOwnershipReceipt } from "../ports/session-ownership.js";
 
@@ -267,8 +267,7 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         settleSnapshot(qualifiedSnapshot(receipt, binding, runtimeInvocation));
     }
 
-    function reconcileSessionClaimsInHeldLifecycleLock(prefix: string, ownPath?: string,
-        _scope?: SessionClaimRecoveryScope): { claims: string[]; error?: Error } {
+    function reconcileSessionClaimsInHeldLifecycleLock(prefix: string, ownPath?: string): { claims: string[]; error?: Error } {
         let failures: CleanupResponsibilityIncomplete[];
         try { failures = pruneStaleClaimsInHeldLifecycleLock(prefix, ownPath); }
         catch (error) { failures = [incomplete("Session process state could not be observed; existing records were preserved.", error)]; }
@@ -281,9 +280,8 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
             new AggregateError(failures, "Stale session reset failed.")) } : { claims };
     }
 
-    function recoverPredecessorsInHeldLifecycleLock(prefix: string, ownPath?: string,
-        scope?: SessionClaimRecoveryScope): string[] {
-        const result = reconcileSessionClaimsInHeldLifecycleLock(prefix, ownPath, scope);
+    function recoverPredecessorsInHeldLifecycleLock(prefix: string, ownPath?: string): string[] {
+        const result = reconcileSessionClaimsInHeldLifecycleLock(prefix, ownPath);
         if (result.error) throw result.error;
         return result.claims;
     }
@@ -311,8 +309,8 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         return path;
     }
 
-    function reconcileForeignClaimsInHeldLifecycleLock(prefix: string, ownPath: string, scope?: SessionClaimRecoveryScope): boolean {
-        return recoverPredecessorsInHeldLifecycleLock(prefix, ownPath, scope).some(name => name !== ports.claimName(ownPath));
+    function reconcileForeignClaimsInHeldLifecycleLock(prefix: string, ownPath: string): boolean {
+        return recoverPredecessorsInHeldLifecycleLock(prefix, ownPath).some(name => name !== ports.claimName(ownPath));
     }
 
     function recreateContainerWithoutInterruptingSessions(prefix: string, ownPath: string, recreate: () => void,
@@ -329,7 +327,6 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         getSessionLockClaimsForProjectFamily, getActiveSessionsForContainer,
         observeActiveSessionsForContainer: getActiveSessionsForContainer, getActiveSessionsForProjectFamily,
         hasOtherActiveSessions, hasOtherSessionClaims,
-        hasOtherReconciledSessionClaims: hasOtherSessionClaims,
         reconcileForeignClaimsInHeldLifecycleLock,
         recreateContainerWithoutInterruptingSessions, recoverPredecessorsInHeldLifecycleLock, reconcileSessionClaimsInHeldLifecycleLock,
         peerVetoesInHeldLifecycleLock, retireOwnedClaimInHeldLifecycleLock,

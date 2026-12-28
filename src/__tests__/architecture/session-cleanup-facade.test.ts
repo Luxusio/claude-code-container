@@ -805,7 +805,7 @@ describe("native session cleanup through the public facade", () => {
         }
     });
 
-    it.each(["SIGINT", "SIGTERM", "SIGHUP"])("runs cleanup before exit(0) for intercepted %s", signal => {
+    it.each([["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const)("runs cleanup before the exit that tells %s", (signal, code) => {
         const previousExitCode = process.exitCode;
         process.exitCode = undefined;
         const once = vi.spyOn(process, "once").mockImplementation(() => process);
@@ -816,7 +816,7 @@ describe("native session cleanup through the public facade", () => {
         const callback = once.mock.calls.find(([registered]) => registered === signal)![1];
         callback();
         expect(order).toEqual(["cleanup", "exit"]);
-        expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+        expect(exit).toHaveBeenCalledExactlyOnceWith(code);
         expect(effects.spawn).toHaveBeenCalledTimes(1); expect(session.getCurrentSession().lockFile).toBeNull();
         process.exitCode = previousExitCode;
     });
@@ -962,6 +962,23 @@ describe("host ownership acquisition through the facade", () => {
         expect(effects.rollback).toHaveBeenCalledTimes(1);
         expect(effects.devices).not.toHaveBeenCalled();
         expect(effects.spawn).not.toHaveBeenCalled();
+    });
+
+    it("clears its state and reports the first error when a failed arming already removed the reservation", async () => {
+        const failure = new Error("guardian did not start");
+        effects.arm.mockImplementationOnce(async (...args: unknown[]) => {
+            const options = args.find(arg => typeof (arg as { rollback?: unknown } | undefined)?.rollback === "function") as
+                { rollback(binding: unknown, receipt: unknown): void };
+            options.rollback(undefined, effects.capture.mock.results[0].value);
+            throw failure;
+        });
+        const inspect = () => ({ known: true, containerId: null, runtime: "docker" as const });
+        await expect(session.acquireHostSessionOwnership(request, inspect)).rejects.toBe(failure);
+        expect(effects.rollback).toHaveBeenCalledTimes(1);
+        expect(session.getCurrentSession()).toEqual(emptyContext);
+        retiredPaths.clear();
+        await expect(session.acquireHostSessionOwnership(request, inspect)).resolves.toMatchObject({ existingId: null });
+        session.cleanupSession();
     });
 
     it("releases real signal registrations across eleven consecutive acquisition and cleanup cycles", async () => {

@@ -1,4 +1,4 @@
-import { isCodexSubcommand, isCodexValueOption } from "../../tooling/domain/tool-registry.js";
+import { isCodexSubcommand, isCodexValueOption } from "../../tooling/domain/index.js";
 
 /** In the environment of every program whose terminal CCC holds. */
 export const heldVariable = "CCC_HELD";

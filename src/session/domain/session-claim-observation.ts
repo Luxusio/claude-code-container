@@ -143,16 +143,3 @@ export function canTransferSessionClaimObligation(from: SessionClaimObservation,
         && target?.generation === to.generation && target.cleanupEnabled && target.containerId === source.containerId
         && sameRuntime(from, to) && from.binding.prefix === to.binding.prefix;
 }
-
-/** Called only for the qualified, positively dead cohort. Differing authorities remain incomplete. */
-export function selectSessionClaimRecoverySurvivor(observations: readonly SessionClaimObservation[],
-    sameRuntime: SessionClaimRuntimeEquality = sameRuntimeDigest): SessionClaimObservation | null {
-    if (!observations.length) return null;
-    const eligible = observations.filter(item => item.registration === "ready" && item.pending === null
-        && item.lastAcknowledged?.generation === item.generation && item.lastAcknowledged.cleanupEnabled
-        && item.lastAcknowledged.containerId !== null
-        && currentSessionClaimAuthority(item)?.containerId === item.lastAcknowledged.containerId);
-    const survivor = [...eligible].sort((a, b) => a.claim.path < b.claim.path ? -1 : a.claim.path > b.claim.path ? 1 : 0)[0];
-    if (!survivor) return null;
-    return observations.every(item => item === survivor || canTransferSessionClaimObligation(item, survivor, sameRuntime)) ? survivor : null;
-}

@@ -7,7 +7,7 @@ import type * as Native from "../../home-layout.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 type PathKeys = "homeDirectory" | "joinHostPath" | "entryExists" | "createDirectory" | "writeMarker";
-type ConfigKeys = "resolveConfigPath" | "resolveHomePath" | "createDirectory" | "fileExists" | "readText" | "processId" | "writeText" | "replaceFile";
+type ConfigKeys = "exclusively" | "resolveConfigPath" | "resolveHomePath" | "createDirectory" | "fileExists" | "readText" | "processId" | "writeText" | "replaceFile";
 type ExactPaths = Assert<Equal<keyof HomePathPorts, PathKeys>>;
 type ExactConfig = Assert<Equal<keyof CccConfigPorts, ConfigKeys>>;
 type CorePaths = ReturnType<typeof createHomeLayoutPaths>;
@@ -148,7 +148,7 @@ void contracts;
 export type HomeContractProofs = [ExactPaths, ExactConfig, CoreEnsure, CoreUpdate, PublicEnsure, PublicUpdate, Read, Mutate];
 describe("home resolution and config synchronous contracts", () => {
     it("keeps the synchronous core read value", () => {
-        const config = createCccConfig({ resolveConfigPath: () => "private", resolveHomePath: () => "private", createDirectory: () => undefined, fileExists: () => false, readText: () => "{}", processId: () => 1, writeText: () => undefined, replaceFile: () => undefined });
+        const config = createCccConfig({ exclusively: (_path, operation) => operation(), resolveConfigPath: () => "private", resolveHomePath: () => "private", createDirectory: () => undefined, fileExists: () => false, readText: () => "{}", processId: () => 1, writeText: () => undefined, replaceFile: () => undefined });
         expect(config.read()).toEqual({}); expect(config.update(() => {})).toBeUndefined();
     });
 });

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +15,7 @@ vi.mock("node:os",async original => ({...await original<typeof import("node:os")
 describe("the folder of a session without a project",() => {
     let home = "", made = 0;
     const file = () => join(home,"state","projects.json");
-    const open = () => createProjects(nativeProjectStore(file()),{...nativeFolders,tree:() => undefined},
+    const open = () => createProjects(nativeProjectStore(file()),{...nativeFolders,tree:() => undefined,discard:rmdirSync},
         {id:() => `00000000-0000-4000-8000-${String(++made).padStart(12,"0")}`,now:() => new Date(2026,11,3,9).getTime()});
     beforeEach(() => {
         home = realpathSync(mkdtempSync(join(tmpdir(),"ccc-loose-")));
@@ -30,6 +30,16 @@ describe("the folder of a session without a project",() => {
         expect(first.id).not.toBe(second.id);
         // Read again from the file, it is still known as such.
         expect(open().list().map(p => p.loose)).toEqual([true,true]);
+    });
+    it("leaves no folder behind when the project cannot be saved, and the next try gets the same name",() => {
+        const projects = open();
+        mkdirSync(dirname(file()),{recursive:true});
+        writeFileSync(file(),"damaged");
+        expect(() => projects.loose()).toThrow();
+        expect(() => projects.create("보고서")).toThrow();
+        rmSync(file());
+        expect(basename(projects.loose().checkouts[0].path)).toBe("2026-12-03");
+        expect(basename(projects.create("보고서").checkouts[0].path)).toBe("보고서");
     });
     it("is offered again as long as nothing was written into it",() => {
         const projects = open(), [first,second,third] = [projects.loose(),projects.loose(),projects.loose()];

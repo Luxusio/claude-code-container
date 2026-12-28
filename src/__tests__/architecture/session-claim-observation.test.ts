@@ -8,7 +8,7 @@ import { getProjectId } from "@ccc/device-lab/project-identity.js";
 import { encodeSessionClaim, sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import {
     canTransferSessionClaimObligation, currentSessionClaimAuthority, decodeSessionClaimObservation,
-    selectSessionClaimRecoverySurvivor, sessionClaimPeerVetoes, type SessionClaimObservation,
+    sessionClaimPeerVetoes, type SessionClaimObservation,
 } from "../../session/domain/session-claim-observation.js";
 import { createSessionClaimsStore } from "../../session/adapters/session-claims-store.js";
 import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
@@ -113,15 +113,6 @@ describe("durable guardian authority", () => {
         })).toBe(false);
     });
 
-    it("selects one stable all-dead obligation survivor without endpoint guesses or transfer cycles", () => {
-        const a = observation("/claims/project--a.lock");
-        const b = observation("/claims/project--b.lock");
-        const c = observation("/claims/project--c.lock");
-        expect(selectSessionClaimRecoverySurvivor([c, b, a])?.claim.path).toBe(a.claim.path);
-        expect(selectSessionClaimRecoverySurvivor([a, c, b])?.claim.path).toBe(a.claim.path);
-        expect(selectSessionClaimRecoverySurvivor([a, { ...b, runtime: { ...b.runtime, digest: "e".repeat(64) } }])).toBeNull();
-    });
-
     it("requires an explicit qualified runtime comparison before transferring different runtime digests", () => {
         const predecessor = observation("/claims/project--b.lock");
         const successor = { ...observation("/claims/project--a.lock"),
@@ -130,10 +121,7 @@ describe("durable guardian authority", () => {
             from === predecessor && to === successor;
 
         expect(canTransferSessionClaimObligation(predecessor, successor)).toBe(false);
-        expect(selectSessionClaimRecoverySurvivor([predecessor, successor])).toBeNull();
         expect(canTransferSessionClaimObligation(predecessor, successor, sameCapturedAuthority)).toBe(true);
-        expect(selectSessionClaimRecoverySurvivor([predecessor, successor], sameCapturedAuthority)).toBe(successor);
-        expect(selectSessionClaimRecoverySurvivor([predecessor, successor], () => false)).toBeNull();
         expect(canTransferSessionClaimObligation(predecessor, { ...successor,
             lastAcknowledged: { ...successor.lastAcknowledged!, cleanupEnabled: false },
         }, sameCapturedAuthority)).toBe(false);
