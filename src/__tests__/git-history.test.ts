@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { CommitDetail, Conflict, DiffResult, GraphPage, Point, References, ReflogEntry } from "../git/domain/model.js";
@@ -256,4 +256,33 @@ it("records the state at a moment of a conversation with submodules, and changes
     expect((await box.feature().api<{points: Point[]}>("gitPointList",{session})).points).toEqual([point]);
     expect(readFileSync(join(box.root,".git/index"))).toEqual(before); expect(box.git("stash","list")).toBe("");
     await f.api("gitPointRemove",{id:point.id}); expect((await f.api<{points: Point[]}>("gitPointList")).points).toEqual([]);
+});
+
+it("switches, merges and shows commits in a clone without the content of old files", async () => {
+    const lines = Array.from({length:30},(_,i) => "line " + i).join("\n") + "\n";
+    box.put("a",lines); box.git("add","."); box.git("commit","-qm","base");
+    box.git("switch","-qc","side"); box.git("mv","a","b"); box.put("b",lines + "more\n"); box.git("commit","-qam","moved");
+    const moved = box.git("rev-parse","HEAD");
+    box.git("switch","-q","main"); box.git("config","uploadpack.allowFilter","true");
+    const all = join(box.home,"all"), part = join(box.home,"part");
+    renameSync(join(box.root,".git"),all);
+    execFileSync("git",["clone","-q","--filter=blob:none","file://" + all,part],{stdio:"pipe"});
+    renameSync(join(part,".git"),join(box.root,".git"));
+    box.git("reset","-q");
+    const detail = await f.api<CommitDetail>("gitCommitDetail",{commit:moved});
+    expect(detail.files.map(file => file.path).sort()).toEqual(["a","b"]);
+    expect((await f.preview({kind:"merge",source:"refs/remotes/origin/side",mode:"ff"})).blocked).toBeUndefined();
+    await f.go({kind:"merge",source:"refs/remotes/origin/side",mode:"ff"});
+    expect([box.git("rev-parse","HEAD"),box.get("b")]).toEqual([moved,lines + "more\n"]);
+});
+
+it("warns that merge commits get lost only if Git does not make them again", async () => {
+    save("a","1"); box.git("branch","base"); box.git("switch","-qc","side"); save("s","1"); box.git("switch","-q","main"); save("m","1"); box.git("merge","-q","--no-edit","side");
+    box.git("switch","-q","base"); save("b","1"); box.git("switch","-q","main");
+    const warnings = async () => (await f.preview({kind:"rebase",onto:"refs/heads/base"})).warnings.filter(text => text.includes("병합 커밋"));
+    expect(await warnings()).toHaveLength(1);
+    box.git("config","rebase.rebaseMerges","true");
+    expect(await warnings()).toEqual([]);
+    await f.go({kind:"rebase",onto:"refs/heads/base"});
+    expect(box.git("rev-list","--merges","--count","HEAD")).toBe("1");
 });

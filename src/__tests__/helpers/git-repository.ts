@@ -28,7 +28,7 @@ export function gitSandbox(name = "app") {
     const get = (name: string) => readFileSync(join(root,name),"utf8");
     git("init","-q");
     /** What is in `.git/hooks` now, as if the user had read and allowed it. */
-    const allowHooks = () => trust(join(root,".git"),commandsOf(hooksOf({own:[],user:new Set()},root,join(root,".git"))));
+    const allowHooks = () => trust(join(root,".git"),commandsOf(hooksOf({own:[],user:[]},root,join(root,".git"))));
     /** A hook that the user has allowed. */
     const hook = (name: string, body: string) => {
         const file = join(root,".git/hooks",name);

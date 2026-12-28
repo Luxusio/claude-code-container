@@ -149,7 +149,9 @@ const fileLimit = 2000;
 /** Files that differ between two commits. Without `from`, everything in `to`. */
 export async function compare(repo: Repository, from: string | undefined, to: string): Promise<{files: FileChange[]; truncated: boolean}> {
     const base = from ?? (await maybe(repo,["hash-object","-t","tree","--stdin"],{input:""}))!;
-    const {out,truncated} = await read(repo,["diff-tree","-r","-z","--name-status","-M","--no-ext-diff","--end-of-options",base,to],{limit:2 * 1024 * 1024});
+    const look = (renames: string, codes: number[]) => read(repo,["diff-tree","-r","-z","--name-status",renames,"--no-ext-diff","--end-of-options",base,to],{limit:2 * 1024 * 1024,codes});
+    // To find a renamed file Git reads the content, and a clone made without it (`--filter=blob:none`) may not have that yet.
+    const first = await look("-M",[0,128]), {out,truncated} = first.code === 128 ? await look("--no-renames",[0]) : first;
     const files = parseNames(out.toString("utf8"));
     return {files:files.slice(0,fileLimit),truncated:truncated || files.length > fileLimit};
 }
