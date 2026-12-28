@@ -3,7 +3,13 @@ import type { SessionClaimObservationSnapshot, SessionClaimObservationStore } fr
 import type { SessionOwnershipReceipt } from "./session-ownership.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/index.js";
 
-export interface LeftContainer { readonly containerId: string; readonly runtimeInvocation: NativeRuntimeInvocation }
+/** What a session was to do at its end and left to others: clean the devices of its project and stop its container. */
+export interface LeftDuty {
+    readonly containerId: string;
+    readonly runtimeInvocation: NativeRuntimeInvocation;
+    readonly projectPath: string;
+    readonly profile?: string;
+}
 
 /** Qualified file effects used only while the caller holds the exact lifecycle guard. */
 export interface SessionClaimResponsibilityPorts {
@@ -17,12 +23,12 @@ export interface SessionClaimResponsibilityPorts {
     /** Removes a record that was never finished and that nobody can be writing any more. */
     retireUnfinishedClaim(name: string): undefined;
     cleanup(snapshot: SessionClaimObservationSnapshot): void;
-    /** The container that a session left running because the only other one was still preparing. Whoever ends last stops it. */
-    leftContainer: {
-        read(prefix: string): LeftContainer | undefined;
-        write(prefix: string, left: LeftContainer): undefined;
-        clear(prefix: string): undefined;
-        stop(left: LeftContainer): undefined;
+    /** One for each container, because the sessions of a project can use several engines. Whoever ends last does them. */
+    leftDuties: {
+        read(prefix: string): readonly LeftDuty[];
+        write(prefix: string, duties: readonly LeftDuty[]): undefined;
+        /** Fails if the container could not be stopped. */
+        settle(duty: LeftDuty): undefined;
     };
 }
 

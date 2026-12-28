@@ -278,6 +278,9 @@ function composeSession(events: SessionEvents) {
                     sessionPublication.retire();
                     if (previous) await previous.release();
                     acquisitionRolledBack = true;
+                    // This session was perhaps the last one. If that fails, the duty stays, and the user hears why the session did not start.
+                    try { sessionClaims.settleLeftDutiesInHeldLifecycleLock(sessionClaimPrefix(request.projectId, request.profile)); }
+                    catch { /* The next one does it. */ }
                 },
             }).run(request, checkCancelled));
             if (acquisitionFailure) throw acquisitionFailure;
@@ -492,7 +495,7 @@ function composeSession(events: SessionEvents) {
             try {
                 sessionCleanup.cleanupSession();
                 const own = prefix();
-                if (own !== undefined) sessionClaims.stopLeftContainer(own);
+                if (own !== undefined) sessionClaims.settleLeftDuties(own);
                 return;
             } catch (error) {
                 if (Date.now() > end || !lockFile || !(error instanceof CleanupResponsibilityIncomplete)) throw error;

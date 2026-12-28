@@ -5,6 +5,7 @@ import { captureNativeSessionOwnership, removeCapturedNativeSessionOwnership } f
 import { CleanupResponsibilityIncomplete } from "../domain/session-claims.js";
 import { sessionLockOwner } from "../domain/session-lock.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
+import type { LeftDuty } from "../ports/session-claims.js";
 import type { SessionOwnershipReceipt } from "../ports/session-ownership.js";
 import type { SessionDeviceCleanupCounts, SessionDeviceCleanupFailure } from "../ports/session-cleanup.js";
 import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
@@ -52,6 +53,15 @@ export function reportNativeSessionDeviceCleanupFailure(failure: SessionDeviceCl
     }
     const { error } = failure;
     console.error(`[ccc] device cleanup failed during session cleanup: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+/** For a session that ended before it could do this. */
+export function settleNativeLeftDuty({ containerId, runtimeInvocation, projectPath, profile }: LeftDuty): undefined {
+    try {
+        const { failed } = cleanupNativeSessionDevices(projectPath, 5000, profile);
+        if (failed) reportNativeSessionDeviceCleanupFailure({ kind: "reported-failures", failedDevices: failed });
+    } catch (error) { reportNativeSessionDeviceCleanupFailure({ kind: "exception", error }); }
+    return stopNativeSessionContainer(() => containerId, runtimeInvocation);
 }
 
 export function stopNativeSessionContainer(readContainerId: () => string | null, runtimeInvocation: NativeRuntimeInvocation): undefined {
