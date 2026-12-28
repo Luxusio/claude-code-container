@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
-import { dropBranch, realBranch, usedBy } from "./branches.js";
+import { awaited, dropBranch, realBranch, usedBy } from "./branches.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
 import { correctMarker, readLink } from "./files.js";
@@ -142,7 +142,7 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
             + [result.branch,result.head!.slice(0,8)].filter(Boolean).join(" ")].filter(Boolean).join(" ");
         return withNote(result,note);
     },!from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : user ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + user.path)
-        : !name && !request.detach ? blocked("invalid","브랜치 이름을 입력하세요.") : {});
+        : name && !existing && awaited(list,ref) ? awaited(list,ref)! : !name && !request.detach ? blocked("invalid","브랜치 이름을 입력하세요.") : {});
 }
 /** Git writes zeros for a branch without a commit. */
 const headOf = ({head}: Pick<Found,"head">) => /^0*$/.test(head) ? undefined : head;

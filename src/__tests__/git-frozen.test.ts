@@ -222,24 +222,71 @@ describe("a hook that uses more than its own folder", () => {
         // Husky and others have theirs in the project.
         const inProject = () => { box.git("config","core.hooksPath","tools/hooks"); return "tools/hooks"; };
 
-        it.each([["the folder of Git",() => ".git/hooks"],["a folder of the project",inProject]])("commits what it writes into a file, and names what it puts in the place of one, from %s", async (_,folder) => {
+        it.each([["the folder of Git",() => ".git/hooks"],["a folder of the project",inProject]])("commits what it writes, and names what it adds to no commit, from %s", async (_,folder) => {
             save("version","1\n"); save("list","1\n");
-            plant("pre-commit",up + "echo 2 > version\necho 2 > next\nmv -f next list\necho made > made\necho t > passing\nrm passing\ngit add version a\n",folder());
+            plant("pre-commit",up + "echo 2 > version\necho 2 > next\nmv -f next list\necho made > made\necho t > passing\nrm passing\ngit add version list a\necho end > last\n",folder());
             await allow();
             box.put("a","2\n"); box.git("add","a");
-            expect((await f.go({kind:"commit",message:"x"})).note).toMatch(/: list, made$/);
-            expect(box.git("show","--format=","--name-only","HEAD").split("\n").sort()).toEqual(["a","version"]);
-            expect([box.git("show","HEAD:version"),box.git("status","--porcelain","--","list").trim(),box.get("list"),box.get("made")]).toEqual(["2","M list","2\n","made\n"]);
+            expect((await f.go({kind:"commit",message:"x"})).note).toMatch(/: last$/);
+            expect(box.git("show","--format=","--name-only","HEAD").split("\n").sort()).toEqual(["a","list","version"]);
+            expect([box.git("show","HEAD:version"),box.git("status","--porcelain","--","list").trim(),box.get("list"),box.get("made")]).toEqual(["2","","2\n","made\n"]);
             expect([lstatSync(join(box.root,"list")).isFile(),top().includes("passing"),left()]).toEqual([true,false,[]]);
+        });
+
+        it("commits what it makes with every usual program, one after another", async () => {
+            for (const name of ["version","log","old","gone"]) save(name,"1\n");
+            save("dist/a","1\n");
+            const edit = (name: string) => `sed 's/1/2/' ${name} > ${name}.tmp && mv -f ${name}.tmp ${name}\n`;
+            plant("pre-commit",up + edit("version") + "git add version\necho 1 >> log\n" + edit("log") + "git add log\necho gen > made\nmkdir -p new/in\necho gen > new/in/x\ngit add made new\n"
+                + "mv old older\necho again > old\nrm gone\ngit add -A old older gone\nrm -rf dist\nmkdir dist\necho b > dist/b\ngit add -A dist\n");
+            await allow();
+            box.put("a","2\n"); box.git("add","a");
+            // What the former `dist` had stays, because `rm` was only shown a link.
+            expect((await f.go({kind:"commit",message:"x"})).note).toMatch(/훅이 새로 만든 폴더.*: dist$/);
+            expect(box.git("show","--no-renames","--format=","--name-status","HEAD").split("\n").sort()).toEqual(["A\tdist/b","A\tmade","A\tnew/in/x","A\tolder","D\tgone","M\ta","M\tlog","M\told","M\tversion"]);
+            expect([box.get("version"),box.get("log"),box.get("old"),box.get("older"),box.git("status","--porcelain"),left()]).toEqual(["2\n","2\n2\n","again\n","1\n","",[]]);
+        });
+
+        it.each([["before Git starts","\ngit add -A data"],["and never starts Git",""]])("keeps the files of a folder that it makes anew %s", async (_,add) => {
+            save("data/known","1\n"); box.put(".gitignore","mine\ndeep\n"); box.git("add",".gitignore"); box.git("commit","-qm","ignore");
+            box.put("data/mine","precious\n"); box.put("data/deep/mine","precious\n");
+            plant("pre-commit",up + "rm -f data 2>/dev/null || true\nmkdir -p data/in\necho x > data/cfg\necho x > data/in/x\nln -s cfg data/link\necho 2 > data/known" + add + "\necho 2 >> data/cfg\n");
+            await allow();
+            box.put("a","2\n"); box.git("add","a");
+            expect((await f.go({kind:"commit",message:"x"})).note).toMatch(/훅이 새로 만든 폴더.*: data$/);
+            expect(["mine","deep/mine","known","cfg","in/x","link"].map(name => box.get("data/" + name))).toEqual(["precious\n","precious\n","2\n","x\n2\n","x\n","x\n2\n"]);
+            expect(lstatSync(join(box.root,"data/link")).isSymbolicLink()).toBe(true);
+            if (add) expect(box.git("show","--format=","--name-only","HEAD").split("\n").sort()).toEqual(["a","data/cfg","data/in/x","data/known","data/link"]);
+            expect(left()).toEqual([]);
+        });
+
+        it("replaces a file that Git has just written, and keeps what somebody writes after that", async () => {
+            save("version","1\n");
+            box.git("switch","-qc","side"); save("version","2\n"); box.git("switch","-q","main");
+            plant("post-checkout",up + "sed 's/2/3/' version > next\nmv -f next version\n");
+            await allow();
+            await f.go(to("side"));
+            expect(box.get("version")).toBe("3\n");
+        });
+
+        it("writes a file through no link, neither one that waits under a new name nor the file itself", async () => {
+            const outside = join(box.home,"outside");
+            writeFileSync(outside,"mine\n"); symlinkSync(outside,join(box.root,"version")); box.git("add","version"); box.git("commit","-qm","link");
+            symlinkSync(outside,join(box.root,"version.ccc-" + process.pid));
+            plant("pre-commit",up + "echo hook > next\nmv -f next version\n");
+            await allow();
+            expect(await commit("2\n")).toBe("done");
+            expect([readFileSync(outside,"utf8"),box.get("version"),lstatSync(join(box.root,"version")).isFile()]).toEqual(["mine\n","hook\n",true]);
         });
 
         it("harms no file next to it when it starts Git many times at once", async () => {
             const own = inProject(), names = ["lib","one","two"];
             for (const name of names) plant(name,"echo " + name + "\n",own);
-            plant("pre-commit",up + "for i in 1 2 3 4 5 6 7 8; do git rev-parse HEAD > /dev/null & done\nwait\n",own);
+            plant("pre-commit",up + "for i in 1 2 3 4 5 6 7 8; do echo $i > made$i; git rev-parse HEAD > /dev/null & done\nwait\ngit add made?\n",own);
             box.git("add","tools"); await allow();
             for (let i = 0; i < 5; i++) expect(await commit("more " + i + "\n")).toBe("done");
             expect(names.map(name => box.get(own + "/" + name))).toEqual(names.map(name => "echo " + name + "\n"));
+            expect([1,2,3,4,5,6,7,8].map(i => box.git("show","HEAD~4:made" + i))).toEqual(["1","2","3","4","5","6","7","8"]);
         });
 
         it("writes through no link that appears meanwhile, and over nothing that somebody else has written", async () => {
