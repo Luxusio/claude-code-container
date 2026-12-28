@@ -12,6 +12,7 @@ export const {
     setSession,
     setSessionCleanupEnabled,
     beginSessionStartupInHeldLifecycleLock,
+    withdrawSessionStartupInHeldLifecycleLock,
     recordSessionOwnStartInHeldLifecycleLock,
     publishSessionReadyInHeldLifecycleLock,
     setSessionContainerId,

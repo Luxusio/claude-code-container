@@ -28,11 +28,8 @@ labs can never start. Every project container still received an empty volume.
    container-QEMU `linux-vm` backend reports `unsupported` with the precise
    reason.
 3. A container created before this change that still mounts the volume keeps it.
-   ccc neither recreates nor refuses that container for it. It is dropped the next
-   time the container is recreated for another reason, and the init-process change
-   (`REQ__container-init-and-socket-access.md`) already recreates every container
-   once. A mount at that path with another volume name, a bind mount, or a
-   read-only mount is still a contract mismatch.
+   It is dropped when the container is made anew, see `REQ__existing-containers.md`.
+   Another folder of the computer at that path is a reason to ask for a new one.
 4. On an unsupported host, container-QEMU `linux-vm` `device_create` and image
    import return `lab-provider-unsupported` and write nothing. They used to write
    lab metadata and image copies that could never be started.
@@ -55,7 +52,7 @@ still requires the existing strict ownership checks before replacing the old
 container; an unconfirmed required migration must preserve that container/data.
 
 A volume cannot be removed while a container mounts it. Remove or recreate the
-project container first (`ccc rm`, or let the one-time recreate happen), then:
+project container first (`ccc rm`), then:
 
 ```
 docker volume rm <container-name>-lab-state

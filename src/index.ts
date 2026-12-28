@@ -37,7 +37,8 @@ import { miseFile } from "./environment/adapters/mise.js";
 import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 
 import { hasAnyActiveSessionsExcept, retireClipboardServerFromPortFile } from "./clipboard-server.js";
-import { DEFAULT_PROFILE_NAME, migrateHomeLayout, normalizeProfile } from "./home-layout.js";
+import { keepFailure } from "./failure/adapters/plain-failure.js";
+import { DEFAULT_PROFILE_NAME, failureLog, migrateHomeLayout, normalizeProfile } from "./home-layout.js";
 import { hasLegacyHomeLayoutContainerMounts } from "./home-layout-container-guard.js";
 import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
 import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
@@ -1332,11 +1333,11 @@ export function runCli(): Promise<void> {
     const place = typedPlace(process.cwd());
     if (place !== process.cwd()) process.chdir(place);
     return main().catch((err) => {
-        try { cleanupSession(); } catch (cleanupError) {
-            // Often the same failure once more.
-            if (!(cleanupError instanceof Error && err instanceof Error && cleanupError.message === err.message)) console.error(`[ccc] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
-        }
-        console.error(formatContainerStartupError(err, Boolean(process.env.DEBUG)));
+        let failed: unknown = err;
+        // What goes wrong while CCC ends the session is no news to the user beside the failure itself.
+        try { cleanupSession(); } catch (cleanupError) { failed = new AggregateError([err, cleanupError], "A command and the end of its session failed", { cause: err }); }
+        console.error(formatContainerStartupError(failed, Boolean(process.env.DEBUG), process.platform,
+            all => keepFailure(failureLog(), `ccc ${process.argv[2] ?? ""}`.trim(), all) ? failureLog() : undefined));
         process.exit(1);
     });
 }

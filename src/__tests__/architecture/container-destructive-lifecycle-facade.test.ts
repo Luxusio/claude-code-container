@@ -173,8 +173,8 @@ describe("native destructive lifecycle composition", () => {
         let failure: unknown;
         try { f.lifecycle[operation]("input"); } catch (error) { failure = error; }
         expect(failure).toBeInstanceOf(Error);
-        expect((failure as Error).message).toContain('2 sessions of "/full/project" are still open, so the container was left as it is.');
-        expect((failure as Error).message).toContain("To end them now, with what runs in them and the devices of this project");
+        expect((failure as Error).message).toContain('2 sessions of "/full/project" are still open in another terminal or on the CCC page, so the container was left as it is.');
+        expect((failure as Error).message).toContain("Exit them and try again, or end them now with everything that runs in them and the devices of this project");
         expect((failure as Error).message).toContain(`ccc --runtime docker ${operation === "stop" ? "stop" : "rm"} --force`);
         expect(f.order).toEqual(["resolve:input", "project:/full/project", "lock:project-id", "unlock"]);
         expect(native.order).toEqual([]); expect(native.runtime).toHaveBeenCalledTimes(1); expect(native.spawn).not.toHaveBeenCalled();
@@ -309,7 +309,7 @@ describe("public Docker destructive facade through actual application and compos
     it.each(["stop", "remove"] as const)("%s preserves raw-claim refusal and explicit force under profile lock", operation => {
         provider(); native.claims.mockReturnValue(["raw-claim"]);
         const execute = operation === "stop" ? stopProjectContainer : removeProjectContainer;
-        expect(() => execute(root, "work")).toThrow(`A session of ${JSON.stringify(resolve(root))} is still open, so the container was left as it is.`);
+        expect(() => execute(root, "work")).toThrow(`A session of ${JSON.stringify(resolve(root))} is still open in another terminal or on the CCC page, so the container was left as it is.`);
         expect(native.spawn).not.toHaveBeenCalled(); expect(native.cleanup).not.toHaveBeenCalled();
         expect(native.lock).toHaveBeenCalledWith(`${getProjectId(root)}--p--work`, expect.any(Function));
         expect(execute(root, "work", { force: true })).toBeUndefined();

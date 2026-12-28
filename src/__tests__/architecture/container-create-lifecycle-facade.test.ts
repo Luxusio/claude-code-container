@@ -128,7 +128,7 @@ vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
 const id = "A".repeat(64);
 const name = "fixture-container";
 const request = { containerName: name, projectMountIdentity: "physical" };
-const createOptions = { encoding: "utf-8", stdio: ["inherit", "pipe", "inherit"], timeout: 600000, killSignal: "SIGKILL" };
+const createOptions = { encoding: "utf-8", stdio: ["inherit", "pipe", "pipe"], timeout: 600000, killSignal: "SIGKILL" };
 const cleanupOptions = { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 30000, killSignal: "SIGKILL" };
 type SuppliedPorts = Parameters<typeof createNativeContainerCreateLifecycle>[0];
 const thrownValues = [["string", "native failure"], ["number", 7], ["boolean", false], ["null", null], ["undefined", undefined]] as const;
@@ -564,16 +564,19 @@ describe("actual creation application through native composition", () => {
         const first = fixture(), second = fixture();
         const firstCause = new Error("first invocation timed out"), secondCause = new Error("second invocation timed out");
         native.spawn.mockReturnValueOnce({ ...result(null), error: firstCause })
-            .mockReturnValueOnce({ ...result(null), error: secondCause }).mockReturnValueOnce(result(1));
+            .mockReturnValueOnce({ ...result(null), error: secondCause }).mockReturnValueOnce(result(1))
+            .mockReturnValueOnce({ ...result(125), stderr: "docker: no space left on device.\n" });
         const firstFailure = thrown(() => first.lifecycle.run(request)) as Error;
         const secondFailure = thrown(() => second.lifecycle.run(request)) as Error;
         const nextFailure = thrown(() => first.lifecycle.run(request)) as Error;
         expect(firstFailure.cause).toBe(firstCause);
         expect(secondFailure.cause).toBe(secondCause);
         expect(nextFailure.message).toBe("Failed to create container");
-        expect(nextFailure.cause).toMatchObject({ message: "Runtime exited with status 1" });
+        expect((nextFailure.cause as Error).message).toMatch(/^(?:docker|podman) ended with status 1$/);
         expect(nextFailure.cause).not.toBe(firstCause);
-        expect(native.spawn).toHaveBeenCalledTimes(3);
+        // The page shows the reason too, so it does not only go to the terminal.
+        expect((thrown(() => second.lifecycle.run(request)) as Error).cause).toMatchObject({ message: "docker: no space left on device." });
+        expect(native.spawn).toHaveBeenCalledTimes(4);
     });
 
     it.each([
@@ -833,12 +836,12 @@ function publicFixture() {
 }
 
 describe("public Docker creation cutover", () => {
-    it.each(["reuse", "restart", "defer"] as const)("prepared %s queues its branch helper set until initialization", branch => {
+    it.each(["reuse", "restart", "old image"] as const)("prepared %s queues its branch helper set until initialization", branch => {
         const state = publicFixture(); state.createResult = result(0, id);
         // Seed an actual valid native contract, then observe the existing branch.
         const seed = docker.prepareProjectContainerStartup();
         seed.start(project, () => {}, { onReady: () => {} });
-        state.existing = true; state.stopped = branch === "restart"; state.outdatedImage = branch === "defer";
+        state.existing = true; state.stopped = branch === "restart"; state.outdatedImage = branch === "old image";
         native.exists.mockImplementation(path => String(path).endsWith(".gitconfig"));
         const originalStat = native.lstat.getMockImplementation()!;
         native.lstat.mockImplementation(path => String(path).endsWith("server.mjs")
@@ -847,7 +850,7 @@ describe("public Docker creation cutover", () => {
         const startup = docker.prepareProjectContainerStartup();
         native.spawn.mockClear();
         const ready = vi.fn();
-        startup.start(project, () => {}, { replacementGuard: () => false, onReady: ready, expectedRunningId: branch === "defer" ? id : undefined });
+        startup.start(project, () => {}, { replacementGuard: () => false, onReady: ready, expectedRunningId: branch === "old image" ? id : undefined });
         const helperCalls = () => native.spawn.mock.calls.filter(call => call[1].includes("ccc-ssh-copy")
             || call[1].includes("ccc-gitconfig-install") || call[1][0] === "cp" && String(call[1][1]).endsWith("server.mjs"));
         expect(ready).toHaveBeenCalledExactlyOnceWith(id, {startedByInvocation: branch === "restart"});
@@ -855,7 +858,7 @@ describe("public Docker creation cutover", () => {
         startup.initialize(id);
         expect(helperCalls().map(call => call[1].includes("ccc-ssh-copy") ? "ssh"
             : call[1].includes("ccc-gitconfig-install") ? "git" : "mcp"))
-            .toEqual(branch === "defer" ? ["ssh", "git"] : ["mcp", "ssh", "git"]);
+            .toEqual(["mcp", "ssh", "git"]);
         expect(native.spawn.mock.calls.filter(call => call[1][0] === "start").map(call => call[1])).toEqual(branch === "restart" ? [["start", id]] : []);
         expect(native.spawn.mock.calls.some(call => call[1][0] === "rm")).toBe(false);
     });

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { dockerInfoAnswer } from "./helpers/docker-info.js";
 import { join } from "node:path";
 import type { SpawnSyncReturns } from "child_process";
 import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation } from "../runtime/ports/container-runtime-invocation.js";
@@ -12,7 +13,7 @@ vi.mock("child_process", async (importOriginal) => {
     const actual = (await importOriginal()) as Record<string, unknown>;
     return { ...actual, spawnSync: (...args: unknown[]) => {
         const argv = args[1] as string[];
-        if (argv.includes("context") || (argv.includes("info") && (argv.at(-1) === "json" || argv.at(-1) === "{{json .}}"))) return metadataMock(...args);
+        if (argv.includes("context") || (argv.includes("info") && argv.at(-1) === "json")) return metadataMock(...args);
         return spawnSyncMock(...args);
     } };
 });
@@ -337,8 +338,7 @@ describe("container-runtime", () => {
                 const args = argv as string[];
                 if (args.at(-1) === "{{json .Mounts}}") return result(0, JSON.stringify([{ Source: args.includes("unix:///fixture/engine-a.sock") ? "/outer/a" : "/outer/b", Destination: "/project" }]));
                 if (args.includes("--version")) return result(0, "Docker version 27.1.1");
-                if (args.at(-1) === "{{.OperatingSystem}}") return result(0, "Ubuntu");
-                if (args.at(-1) === "{{json .SecurityOptions}}") return result(0, "[]");
+                if (args.at(-1) === "{{json .}}") return result(0, dockerInfoAnswer("Ubuntu"));
                 throw Error("unconfigured native probe in concurrent mount fixture");
             });
             let releaseA!: () => void;
@@ -461,9 +461,8 @@ describe("container-runtime", () => {
             process.env.DOCKER_HOST = "unix:///desktop.sock";
             fixtureDockerHost = "ssh://remote@example.test";
             spawnSyncMock
-                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
-                .mockReturnValueOnce(result(0, "Docker Desktop\n"))
-                .mockReturnValue(result(0, "[]"));
+                .mockReturnValueOnce(result(0, dockerInfoAnswer("Docker Desktop")))
+                .mockReturnValue(result(0, "Docker version 27.1.1\n"));
             expect(getRuntimeInfo().dockerDesktop).toBe(false);
             expect(metadataMock).toHaveBeenCalledWith(expect.stringMatching(/docker(?:\.exe)?$/i), ["--config", "/fixture/docker-config", "context", "inspect", "--format", "{{json .}}", "--", "selected-remote"], expect.objectContaining({ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL", maxBuffer: 512 * 1024 }));
         });
@@ -478,9 +477,8 @@ describe("container-runtime", () => {
             process.env.CCC_RUNTIME = "docker";
             fixtureDockerHost = "npipe:////./pipe/dockerDesktopLinuxEngine";
             spawnSyncMock
-                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
-                .mockReturnValueOnce(result(0, "Docker Desktop\n"))
-                .mockReturnValue(result(0, "[]"));
+                .mockReturnValueOnce(result(0, dockerInfoAnswer("Docker Desktop")))
+                .mockReturnValue(result(0, "Docker version 27.1.1\n"));
 
             const info = getRuntimeInfo();
             expect(info.remote).toBe(true);
@@ -493,7 +491,6 @@ describe("container-runtime", () => {
             process.env.CCC_RUNTIME = "docker";
             fixtureDockerHost = "npipe:////./pipe/dockerDesktopLinuxEngine";
             spawnSyncMock
-                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
                 .mockReturnValue(result(1, ""));
 
             expect(() => getRuntimeInfo()).toThrow("Open Docker Desktop and wait until it says that the engine is running, then try again.");
@@ -504,7 +501,6 @@ describe("container-runtime", () => {
             process.env.CCC_RUNTIME = "docker";
             fixtureDockerHost = "npipe:////./pipe/docker_engine";
             spawnSyncMock
-                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
                 .mockReturnValue({ ...result(1, ""), stderr: "permission denied while trying to connect to the docker API" });
 
             expect(() => getRuntimeInfo()).toThrow(/Your user may not use Docker\. .*docker-users/);
@@ -515,9 +511,8 @@ describe("container-runtime", () => {
             process.env.CCC_RUNTIME = "docker";
             process.env.DOCKER_HOST = "npipe:////./pipe/dockerDesktopLinuxEngine";
             spawnSyncMock
-                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
-                .mockReturnValueOnce(result(0, "Windows Server 2025\n"))
-                .mockReturnValue(result(0, "[]"));
+                .mockReturnValueOnce(result(0, dockerInfoAnswer("Windows Server 2025")))
+                .mockReturnValue(result(0, "Docker version 27.1.1\n"));
 
             expect(getRuntimeInfo().dockerDesktop).toBe(false);
             expect(metadataMock).toHaveBeenCalledTimes(1);
@@ -531,9 +526,8 @@ describe("container-runtime", () => {
             if (dockerHost) process.env.DOCKER_HOST = dockerHost;
             if (contextEndpoint) fixtureDockerHost = contextEndpoint;
             spawnSyncMock
-                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
-                .mockReturnValueOnce(result(0, "Docker Desktop\n"));
-            spawnSyncMock.mockReturnValue(result(0, "[]"));
+                .mockReturnValueOnce(result(0, dockerInfoAnswer("Docker Desktop")))
+                .mockReturnValue(result(0, "Docker version 27.1.1\n"));
 
             const info = getRuntimeInfo();
             expect(info.dockerDesktop).toBe(false);
@@ -545,9 +539,8 @@ describe("container-runtime", () => {
             process.env.WSL_DISTRO_NAME = "Ubuntu";
             // mockExistsSync default returns false → loopback0 absent
             spawnSyncMock
-                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
-                .mockReturnValueOnce(result(0, "Ubuntu 24.04 LTS\n"))   // not Docker Desktop
-                .mockReturnValue(result(0, "[]"));
+                .mockReturnValueOnce(result(0, dockerInfoAnswer("Ubuntu 24.04 LTS")))   // not Docker Desktop
+                .mockReturnValue(result(0, "Docker version 27.1.1\n"));
 
             const info = getRuntimeInfo();
             expect(info.remote).toBe(false);
@@ -561,9 +554,8 @@ describe("container-runtime", () => {
             process.env.WSL_DISTRO_NAME = "Ubuntu";
             mockExistsSync.mockImplementation((p: unknown) => p === "/sys/class/net/loopback0");
             spawnSyncMock
-                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
-                .mockReturnValueOnce(result(0, "Ubuntu 24.04 LTS\n"))
-                .mockReturnValue(result(0, "[]"));
+                .mockReturnValueOnce(result(0, dockerInfoAnswer("Ubuntu 24.04 LTS")))
+                .mockReturnValue(result(0, "Docker version 27.1.1\n"));
 
             const info = getRuntimeInfo();
             expect(info.remote).toBe(false);
@@ -631,9 +623,8 @@ describe("container-runtime", () => {
             vi.spyOn(process, "platform", "get").mockReturnValue("linux");
             process.env.CCC_RUNTIME = "docker";
             spawnSyncMock
-                .mockReturnValueOnce(result(0, "Docker version 27.1.1, build abc\n"))
-                .mockReturnValueOnce(result(0, "Docker Engine - Community\n"))
-                .mockReturnValueOnce(result(0, "[\"name=rootless\"]\n"));
+                .mockReturnValueOnce(result(0, dockerInfoAnswer("Docker Engine - Community", { security: ["name=rootless"] })))
+                .mockReturnValue(result(0, "Docker version 27.1.1, build abc\n"));
 
             const info = getRuntimeInfo();
             expect(info.runtime).toBe("docker");
@@ -677,7 +668,7 @@ describe("container-runtime", () => {
 
         it("caches after first resolve; subsequent calls do not spawn", () => {
             process.env.CCC_RUNTIME = "docker";
-            spawnSyncMock.mockReturnValue(result(0, "v1.2.3"));
+            spawnSyncMock.mockReturnValue(result(0, dockerInfoAnswer("Ubuntu", { version: "1.2.3" })));
             const a = getRuntimeInfo();
             const countAfterFirst = spawnSyncMock.mock.calls.length;
             const b = getRuntimeInfo();

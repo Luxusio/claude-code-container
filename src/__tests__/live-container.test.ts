@@ -3,8 +3,14 @@ import { PassThrough } from "node:stream";
 import { beforeEach, expect, it, vi } from "vitest";
 import { listScreens } from "../live/adapters/container.js";
 
-const child = vi.hoisted(() => ({now:undefined as unknown}));
-vi.mock("../container-runtime.js",async original => ({...await original<object>(),bindNativeRuntimeInvocation:() => ({spawn:() => child.now})}));
+const child = vi.hoisted(() => ({now:undefined as unknown,base:"",today:""}));
+function answer(args: string[]) {
+    const one = Object.assign(new EventEmitter(),{stdout:new PassThrough()});
+    one.stdout.end(args[0] === "image" ? child.today : child.base);
+    one.stdout.once("end",() => one.emit("close",0));
+    return one;
+}
+vi.mock("../container-runtime.js",async original => ({...await original<object>(),bindNativeRuntimeInvocation:() => ({spawn:(args: string[]) => args[0] === "exec" ? child.now : answer(args)})}));
 
 let program: EventEmitter & {stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: ReturnType<typeof vi.fn>};
 const running = () => Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill:vi.fn()});
@@ -40,4 +46,10 @@ it.each(["{}",'[{"id":"a"}]','[{"id":7,"kind":"web","title":"","address":"","ses
     const found = list(), refused = expect(found).rejects.toThrow();
     await says(text);
     await refused;
+});
+it.each([["sha256:a\n","sha256:a\n","older-image"],["sha256:a\n","sha256:b\n","older"],["","","older"]])("tells a container that is old from an image that is old: %j %j",async (base,today,reason) => {
+    Object.assign(child,{base,today});
+    const found = list();
+    program.emit("close",44);
+    expect(await found).toBe(reason);
 });

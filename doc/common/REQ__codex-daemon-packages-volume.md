@@ -64,9 +64,8 @@ keeps the mise cache on `ccc-mise-cache`.
 
 ## Rollout
 
-- The volume is an additive required mount. A **stopped** existing container is
-  recreated once on its next start. A **running** container keeps its old
-  layout until it stops; run `ccc stop` and start again to pick it up.
+- An existing container without the volume goes on with its old layout until it
+  is made anew, see `REQ__existing-containers.md`.
 - A container created by this version has a mount that older ccc binaries do not
   expect; an older binary treats it as a mount mismatch. The rollout is
   forward-only.

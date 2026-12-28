@@ -40,7 +40,7 @@ function execFixture() {
             expect(stateHeld).toBe(true); expect(guard).toBe(bindGuard); return selection;
         }),
         clipboardPortFile: () => "/fixture/clipboard.port", clipboardConnection: () => ({}),
-        worktreeMounts: () => [], containerName: () => "fixture-container",
+        assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => "fixture-container",
         containerStatus: () => ({ exists: true, running: true, containerId: "final-id", imageId: "image" }),
         sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: async () => undefined, startCommand: () => "ccc", prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_id: string, operation: () => Promise<T> | T): Promise<T> {
@@ -65,6 +65,7 @@ function execFixture() {
         beginSessionStartupInHeldLifecycleLock: vi.fn(() => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true); readyId = null; cleanupEnabled = false;
         }),
+        withdrawSessionStartupInHeldLifecycleLock: vi.fn(),
         recordSessionOwnStartInHeldLifecycleLock: vi.fn(() => { throw new Error("Reused fixture container must not publish an own start"); }),
         publishSessionReadyInHeldLifecycleLock: vi.fn<ContainerExecPorts<symbol>["publishSessionReadyInHeldLifecycleLock"]>((id, handoff) => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true);

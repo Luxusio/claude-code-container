@@ -94,8 +94,7 @@ const name=d.startProjectContainer(project,ensureDirs,{profile,onReady:id=>ready
 assert.match(ready,/^[a-f0-9]{64}$/); assert.equal(exec(['inspect','--format','{{.Id}}',name]),ready);
 console.log('PASS: pinned startup ID');
 const first=ready;
-// Like the CLI, refuse replacement of running work. A strict daemon socket alias
-// mismatch must continue through the real safe-defer daemon-ID proof, not bypass it.
+// Like the CLI, refuse replacement of running work. Nothing may ask for one here.
 const refuseRunningReplacement=()=>{
  const [observed]=JSON.parse(exec(['inspect',first]));
  const socket=(observed.Mounts||[]).find(mount=>mount.Destination==='/var/run/docker.sock');

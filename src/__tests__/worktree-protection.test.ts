@@ -42,7 +42,7 @@ it("protects the checkout link, both source aliases and compatibility file while
     const access = (containerPath: string) => mounts.find(mount => mount.containerPath === containerPath);
     for (const path of [workspace + "/.git", "/project/source/.git/worktrees", "/project/repos/source/.git/worktrees",
         ...["gitdir", "commondir", ".ccc-container-gitdir"].map(file => "/project/repos/source/.git/worktrees/one/" + file)]) {
-        expect(access(path), path).toMatchObject({ readonly: true, presence: "core" });
+        expect(access(path), path).toMatchObject({ readonly: true });
     }
     expect(access("/project/repos/source/.git/worktrees/one")).toMatchObject({ hostPath: join(root, "repos/source/.git/worktrees/one") });
     expect(access("/project/repos/source/.git/worktrees/one")?.readonly).not.toBe(true);

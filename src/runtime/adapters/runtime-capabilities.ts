@@ -3,17 +3,8 @@ import { existsSync } from "fs";
 import { join } from "path";
 import type { RuntimeCapabilitiesObservationPorts } from "../ports/runtime-capabilities.js";
 import { ContainerEngineUnavailableError, type RuntimeName } from "../domain/container-runtime.js";
+import { dockerInfo, dockerInfoCommand, rememberedDockerInfo, type DockerInfo } from "./docker-info.js";
 import type { BoundNativeRuntimeRunner } from "./container-runtime-invocation.js";
-
-function decodeDockerRootlessOptions(raw: string): boolean {
-    try {
-        const options = JSON.parse(raw) as unknown;
-        return Array.isArray(options)
-            && options.some(option => String(option).toLowerCase().includes("rootless"));
-    } catch {
-        return raw.toLowerCase().includes("rootless");
-    }
-}
 
 /** Native probes normalize transport output before capability policy reads it. */
 export function createNativeRuntimeCapabilitiesObservations(
@@ -34,7 +25,7 @@ export function createNativeRuntimeCapabilitiesObservations(
             throw new ContainerEngineUnavailableError(`${runtime} did not answer within 30 seconds, so nothing was started or changed. `
                 + `Check it with: ${runtime} info. If that hangs, too, restart ${runtime === "docker" ? "Docker" : "Podman"}.`);
         }
-        const answer = result.status === 0 && !result.error ? (result.stdout ?? "").trim() : "";
+        const answer = result.status === 0 && !result.error && (runtime !== "docker" || dockerInfo(result.stdout)) ? (result.stdout ?? "").trim() : "";
         if (!answer) {
             const said = (result.error?.message ?? result.stderr ?? "").trim().split(/\r?\n/)[0].slice(0, 300);
             const remedy = advice(`${result.error?.message ?? ""}\n${result.stderr ?? ""}`)?.replace(/\.$/, "");
@@ -46,9 +37,13 @@ export function createNativeRuntimeCapabilitiesObservations(
         }
         return answer;
     };
+    let asked: DockerInfo | undefined;
+    const docker = (): DockerInfo => asked ??= (runner && rememberedDockerInfo(runner.invocation)) ?? dockerInfo(info("docker", dockerInfoCommand[2]))!;
     return {
         readPlatform: () => process.platform,
         observeVersion: runtime => {
+            const known = runtime === "docker" ? docker().clientVersion : undefined;
+            if (known) return known;
             const result = native(runtime, ["--version"], {
                 encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL",
             });
@@ -57,7 +52,7 @@ export function createNativeRuntimeCapabilitiesObservations(
             return match ? match[1] : null;
         },
         observeDockerOperatingSystem: () => {
-            const system = info("docker", "{{.OperatingSystem}}").toLowerCase();
+            const system = docker().system.toLowerCase();
             return system.includes("docker desktop") ? "desktop" : system.includes("rancher desktop") ? "rancher" : "other";
         },
         readSelectedDockerEndpoint,
@@ -65,7 +60,7 @@ export function createNativeRuntimeCapabilitiesObservations(
             if (runner) return runner.invocation.transport.kind === "podman-remote";
             return info("podman", "{{.Host.Remote}}").toLowerCase() === "true";
         },
-        observeDockerSecurityOptions: () => decodeDockerRootlessOptions(info("docker", "{{json .SecurityOptions}}")),
+        observeDockerSecurityOptions: () => docker().rootless,
         observePodmanRootless: () => {
             const rootless = info("podman", "{{.Host.Security.Rootless}}").toLowerCase();
             return rootless === "true" ? true : rootless === "false" ? false : null;

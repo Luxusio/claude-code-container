@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { _resetRuntimeCacheForTest, _setRuntimeInvocationForTest } from "../container-runtime.js";
 import { ensureIsolatedNetwork } from "../container/adapters/isolated-network.js";
 import { createNativeContainerDestructiveLifecycle } from "../container/composition/container-destructive-lifecycle.js";
@@ -12,10 +12,11 @@ import { CccError } from "../failure/domain/index.js";
 import { nativeRuntimeInvocationFixture } from "./helpers/native-runtime-fixture.js";
 import { namedContainerWait } from "../runtime/domain/container-change-wait.js";
 import { ProjectError } from "../project/domain/registry.js";
+import { CleanupResponsibilityIncomplete } from "../session/domain/session-claims.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { TerminalError } from "../terminal/domain/session.js";
 import { createContainerRuntimeSelector } from "../runtime/application/container-runtime-selection.js";
-import { ContainerRestartRequiredError, ContainerSocketAccessError, formatContainerLifecycleCommandHint, formatContainerStartupError } from "../container-restart-guidance.js";
+import { ContainerRestartRequiredError, formatContainerLifecycleCommandHint, formatContainerStartupError } from "../container-restart-guidance.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -78,18 +79,6 @@ describe("container restart guidance", () => {
         expect(formatContainerStartupError(error, true)).toBe(error);
     });
 
-    it("names the command that removes a container with host Docker access, what is lost, and the way to keep it", () => {
-        const error = new ContainerSocketAccessError("/projects/a b", "docker", "work", "0123456789ab".repeat(5)), message = formatContainerStartupError(error, false, "linux");
-        expect(posixCommand(message)).toBe("(cd '/projects/a b' && CCC_PROFILE='work' ccc --runtime docker rm)");
-        expect(message).toContain("Copy what you need from it first");
-        expect(message).toContain("docker cp 0123456789ab:/path/in/the/container .");
-        // The variable keeps the access and not the container: a later start may recreate it.
-        expect(message).toMatch(/To keep the access .*ccc docker-access on in this folder instead\. Copy the files first in that case too/);
-        expect(message).not.toMatch(/keep this container/);
-        expect(message).not.toContain("--force");
-        expect(formatContainerStartupError(error, true, "linux")).toBe(error);
-    });
-
     it("labels PowerShell and statically preserves literal location, profile presence/value and finally restoration", () => {
         const workspace = "C:\\Work Space\\repo's $env:USERPROFILE";
         const message = String(formatContainerStartupError(new ContainerRestartRequiredError("project path identity changed", workspace, "podman", "work"), false, "win32"));
@@ -148,7 +137,6 @@ describe("container restart guidance", () => {
         expect(text(step(new ContainerSilentError("The container is paused.")))).toBe("[ccc] The container is paused.");
         expect(text(namedContainerWait(Object.assign(new Error("lock x"), { code: "shared-mutation-lock-timeout" }), "x"))).toMatch(/^\[ccc\] Another ccc is still creating/);
         expect(posixCommand(text(step(new ContainerRestartRequiredError("bind mismatch", "/w", "docker"))))).toContain("ccc --runtime docker stop");
-        expect(posixCommand(text(step(new ContainerSocketAccessError("/w", "docker"))))).toContain("ccc --runtime docker rm");
         const full = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
         expect(text(step(full))).toBe("[ccc] CCC could not write to the disk. Check the free space and the permissions.\nContainer setup failed: ENOSPC: no space left on device, write");
     });
@@ -167,12 +155,24 @@ describe("container restart guidance", () => {
         expect(formatContainerStartupError(error)).toBe(`[ccc] ${(error as Error).message}`);
     });
 
-    it("retains original errors in debug mode and for unexpected failures", () => {
+    it("retains original errors in debug mode", () => {
         const expected = new ContainerRestartRequiredError("bind mismatch", "/workspace", "docker");
         expect(formatContainerStartupError(expected, true)).toBe(expected);
-        const unexpected = new Error("unrelated setup failure");
-        expect(formatContainerStartupError(unexpected)).toBe(unexpected);
-        expect(formatContainerStartupError("unknown failure")).toBe("unknown failure");
+    });
+
+    it("tells an unexpected failure in a sentence, says what to do and keeps everything in a file", () => {
+        const refused = new Error("Failed to create container", { cause: new Error("docker: Error response from daemon: no such image.\nSee 'docker run --help'.") });
+        const cleanup = new CleanupResponsibilityIncomplete("No current exact cleanup authority.");
+        const all = new AggregateError([refused, cleanup], "Container command and finalization failed", { cause: refused });
+        const keep = vi.fn(() => "/home/me/.ccc/run/failures.log");
+        expect(formatContainerStartupError(all, false, "linux", keep)).toBe("[ccc] Failed to create container: docker: Error response from daemon: no such image. See 'docker run --help'.\n"
+            + "Run the same command again. If it fails the same way, /home/me/.ccc/run/failures.log says more.");
+        expect(keep).toHaveBeenCalledExactlyOnceWith(all);
+        expect(formatContainerStartupError("unknown failure")).toMatch(/^\[ccc\] unknown failure\nRun the same command again\. .*DEBUG=1/);
+        expect(formatContainerStartupError(cleanup)).toMatch(/^\[ccc\] CCC could not finish ending this session.*ccc stop/);
+        // The first failure decides, also when the end of the session failed as well.
+        expect(formatContainerStartupError(new AggregateError([new CccError("in-use", "Stop it first."), cleanup]))).toBe("[ccc] Stop it first.");
+        expect(keep).toHaveBeenCalledOnce();
     });
 });
 
@@ -226,7 +226,7 @@ describe("explicit lifecycle force guidance", () => {
         }, "win32");
         expect(message).toContain("PowerShell:");
         expect(message).toContain("Push-Location -LiteralPath 'C:\\Work Space\\repo''s $env:USERPROFILE' -ErrorAction Stop");
-        expect(message).toContain("try { $env:CCC_PROFILE = 'work''s $(Get-Date)'; ccc --runtime podman rm --force }");
+        expect(message).toContain("try { $env:CCC_PROFILE = 'work''s $(Get-Date)'; ccc --runtime podman rm --force --yes }");
         expect(message).toContain("finally { if ($cccHadProfile) { $env:CCC_PROFILE = $cccPreviousProfile }");
         expect(message).toContain("Remove-Item Env:CCC_PROFILE -ErrorAction SilentlyContinue }; Pop-Location");
     });
@@ -250,7 +250,7 @@ describe.runIf(process.platform !== "win32")("copyable POSIX force command", () 
         const { result, events } = f.run(command, "caller-profile");
         expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
         expect(events).toEqual([
-            { kind: "ccc", cwd: realpathSync(f.workspace), profile: expectedProfile, argv: ["--runtime", runtime, operation, "--force"] },
+            { kind: "ccc", cwd: realpathSync(f.workspace), profile: expectedProfile, argv: ["--runtime", runtime, operation, "--force", ...(operation === "rm" ? ["--yes"] : [])] },
             { kind: "caller", cwd: realpathSync(f.wrongCwd), profile: "caller-profile", argv: [] },
         ]);
     });
@@ -264,7 +264,7 @@ describe.runIf(process.platform !== "win32")("copyable POSIX force command", () 
         const { result, events } = f.run(command, "caller-profile");
         expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
         expect(events).toEqual([
-            { kind: "ccc", cwd: realpathSync(f.workspace), profile, argv: ["--runtime", "podman", operation, "--force"] },
+            { kind: "ccc", cwd: realpathSync(f.workspace), profile, argv: ["--runtime", "podman", operation, "--force", ...(operation === "rm" ? ["--yes"] : [])] },
             { kind: "caller", cwd: realpathSync(f.wrongCwd), profile: "caller-profile", argv: [] },
         ]);
         for (const directory of [f.root, f.wrongCwd, f.workspace]) {

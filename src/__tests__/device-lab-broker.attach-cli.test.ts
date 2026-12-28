@@ -1028,7 +1028,7 @@ describe("device-lab host broker physical attach and CLI", () => {
         expect(direct).not.toContain("ownerBasisMatches:");
         expect(direct).toContain("deviceStateMounted: false");
         expect(direct).toContain("warning: device-lab container wiring is incomplete");
-        expect(direct).toContain("remedy: restart or recreate ccc from the host");
+        expect(direct).toContain("remedy: on the host, run ccc rm and then ccc");
         expect(direct).toContain(`protocolVersion: ${DEVICE_BROKER_PROTOCOL_VERSION}`);
 
         const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
