@@ -23,7 +23,9 @@ function standing(s: TerminalStatus, session: Session): NoticeContent | undefine
 /** Shows one terminal at a time, with its state and the way to get the input right. */
 /** `sent`: the user has finished the line they were typing. `opened`: they have answered what the CLI asked before it began. `reviews`: to see its hooks first. */
 export function createSurface(app: App, sent: () => void = () => undefined, opened: (session: string, reviews: boolean) => void = () => undefined) {
-    const explained = h("div",{class:"opening",hidden:true,attrs:{"aria-live":"polite"}});
+    const explained = h("div",{class:"opening",hidden:true,attrs:{"aria-live":"polite"},
+        // It names keys for the terminal, so a click on it must not take them away. Its text can still be selected.
+        onclick() { if (getSelection()?.isCollapsed !== false && held()) view!.focus(); }});
     const stage = h("div",{class:"stage"},explained);
     const note = h("div",{class:"note",hidden:true,attrs:{"aria-live":"polite"}});
     const claim: NoticeStep = {label:"여기서 입력하기",data:{action:"claim"},run:take};
