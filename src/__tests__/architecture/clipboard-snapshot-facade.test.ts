@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
+import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 const native = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), read: vi.fn(), stat: vi.fn(), beforeCapture: vi.fn(), exists: vi.fn(), mkdir: vi.fn(), trusted: vi.fn(), platform: "linux", handlers: [] as unknown[], states: [] as unknown[] }));
 vi.mock("child_process", () => ({ spawn: native.spawn, spawnSync: native.spawnSync }));
 vi.mock("os", async actual => ({ ...await actual<typeof import("node:os")>(), platform: () => native.platform }));
 vi.mock("./../../utils.js", () => ({ CLIPBOARD_FILES_CONTAINER_DIR: "/clipboard-files" }));
-vi.mock("./../../home-layout.js", () => ({ clipboardFilesDir: () => "/private/files", clipboardPortFile: () => "/private/port", clipboardStartingLock: () => "/private/lock", helperBinDir: () => "/private/bin", locksDir: () => "/private/locks" }));
+vi.mock("./../../home-layout.js", () => ({ cccHome: () => "/private", clipboardFilesDir: () => "/private/files", clipboardPortFile: () => "/private/port", clipboardStartingLock: () => "/private/lock", helperBinDir: () => "/private/bin", locksDir: () => "/private/locks" }));
 vi.mock("./../../clipboard-startup-lock.js", () => ({ tryAcquireClipboardStartupLock: () => { throw new Error("No native lock"); }, recoverDeadClipboardStartupLock: () => false, releaseClipboardStartupLock: () => { throw new Error("No native release"); } }));
 vi.mock("./../../clipboard-bind-users.js", () => ({ clipboardPortMayHaveBindUsers: () => true }));
 vi.mock("./../../session-lock-liveness.js", () => ({ sessionLockLiveness: () => { throw new Error("No native session probe"); } }));
@@ -87,6 +88,7 @@ describe("Clipboard snapshot actual public facade composition", () => {
         native.read.mockImplementation((path: string) => {
             if (path.endsWith(".js")) return "fixture-policy";
             if (path === "/text.png" || path === "/later-uri.png") return file;
+            if (path === join("/private", "run", "clipboard.texts")) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
             throw new Error("unreadable file");
         });
         native.spawnSync.mockImplementation((_command: string, args: string[]) => {
