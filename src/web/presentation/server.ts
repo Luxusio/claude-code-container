@@ -160,7 +160,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
     viewOrigin = views.origin;
     hosts.push(...origins.map(o => o.slice(7)));
     // An unusual port is kept next to the usual one, which the next server tries first.
-    return {server,views,url:origin + path,origin,port,address:{ports:[...new Set([wanted[0] ?? port,port !== wanted[0] ? port : other ?? port])],key,views:views.port} satisfies PageAddress,serve(value: PageRoutes) { routes = value; },
+    return {server,views,url:origin + path,origin,origins,port,address:{ports:[...new Set([wanted[0] ?? port,port !== wanted[0] ? port : other ?? port])],key,views:views.port} satisfies PageAddress,serve(value: PageRoutes) { routes = value; },
         close:async () => {
             await Promise.all(servers.map(s => new Promise<void>(done => { s.close(() => done()); s.closeAllConnections(); })));
         }};

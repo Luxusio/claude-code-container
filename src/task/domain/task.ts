@@ -152,7 +152,8 @@ export interface Look {
     /** Its program waits for an answer in the terminal. */
     waits(session: string): boolean;
     /** When the user last wrote to it. */
-    prompted(session: string): number | undefined;
+    /** When the user wrote in it last. */
+    wrote(session: string): number | undefined;
     /** Its questions that the user has not answered. */
     questions(session: string): string[];
     /** The session that goes on with an earlier one. */
@@ -173,7 +174,7 @@ export function shownState(task: Task, look: Look | undefined): Shown {
     if (!look) return state === "blocked" ? {state:"attention",why:"blocked"} : {state:"doing",unsure:true};
     const now = look.now(session), runs = look.runs(now);
     // The user wrote to the session after it said so.
-    if (state === "blocked" && !(runs && (look.prompted(now) ?? 0) > (task.log.filter(e => e.what === "blocked").at(-1)?.at ?? task.changed))) return {state:"attention",why:"blocked"};
+    if (state === "blocked" && !(runs && (look.wrote(now) ?? 0) > (task.log.filter(e => e.what === "blocked").at(-1)?.at ?? task.changed))) return {state:"attention",why:"blocked"};
     if (runs === false) return {state:"attention",why:"ended"};
     if (look.questions(now).length) return {state:"attention",why:"question"};
     if (look.waits(now)) return {state:"attention",why:"waiting"};

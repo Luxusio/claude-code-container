@@ -22,6 +22,8 @@ export interface ListedSession {
 export interface PastTalk { id: string; at: number; title?: string; runtime: string; environment: "local" | "docker"; profile: string; checkout?: string; project?: string; folder?: PlacedFolder; app?: true; open?: true; archived?: true }
 interface Reached {
     prompted(id: string): number | undefined;
+    /** When the user wrote in it last. */
+    wrote(id: string): number | undefined;
     askedByUser(id: string): boolean;
     mayLeaveTo(id: string, environment: string): boolean;
     instruct(id: string, text: string, message: string): unknown;
@@ -253,7 +255,7 @@ export function createThreads(ports: Ports) {
     /** The user wrote in the main session since its turns were filled up last. */
     function refill(project: string, state: State) {
         const {main,filled = 0} = state, registry = ports.registry(project);
-        const at = main && registry?.askedByUser(main.session) ? registry.prompted(main.session) ?? 0 : 0;
+        const at = main && registry ? registry.wrote(main.session) ?? 0 : 0;
         if (at <= filled) return state;
         return store(project).update(s => { s.turns = automaticTurns; s.filled = at; return {...s}; });
     }

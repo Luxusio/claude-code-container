@@ -98,7 +98,7 @@ async function become(entry: string, folder?: string) {
     const replaced = new Promise<void>(done => { replace = done; });
     const operations = nativeOperations();
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:hosts.agents,
-        events,operations,services,origin:() => page.origin,viewAddress:page.views.address,report,
+        events,operations,services,origin:() => page.origin,origins:() => page.origins,viewAddress:page.views.address,report,
         async beforeRemove(folder) {
             const at = projects.find(folder.path);
             if (at && sessions.isStarting(at.project.id,at.checkout.id)) throw new ProjectError("in-use","End the sessions in this folder first.");
