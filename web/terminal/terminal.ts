@@ -145,8 +145,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (event.type === "keydown") root.addEventListener("copy",() => { setTimeout(() => term.clearSelection(),0); },{once:true});
         return true;
     }
-    // On a Mac only Option can select while a program takes the mouse. Otherwise it goes on selecting columns.
-    root.addEventListener("mousedown",() => { term.options.macOptionClickForcesSelection = term.modes.mouseTrackingMode !== "none"; },true);
+    // On a Mac only Option can select while a program takes the mouse. Otherwise it goes on selecting columns, and a click moves the cursor
+    // with arrow keys. Such a program would take those for its own.
+    root.addEventListener("mousedown",() => {
+        const taken = term.modes.mouseTrackingMode !== "none";
+        term.options.macOptionClickForcesSelection = taken;
+        term.options.altClickMovesCursor = !taken;
+    },true);
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
@@ -239,7 +244,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     async function read() {
         if (reading || drained || !shown()) return;
         reading = true;
-        let delay = 0;
+        let delay = 0, late = false;
         const mark = input.mark(), own = abort = new AbortController();
         try {
             const doubt = input.doubt();
@@ -252,9 +257,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 return;
             }
             const focused = document.hasFocus();
-            // Ask again at once while it is not known who may type.
+            // Hiding the terminal meanwhile takes this back.
+            late = !following;
+            following = true;
+            // Ask again at once while it is not known who may type. What was printed while nobody looked comes without waiting, or what follows would pass for old too.
             const settled = status.state !== "connecting" && status.connected && (!status.owner || input.lease() !== undefined);
-            const output = await ports.request<Output>("sessionRead",{...holder,after:cursor,wait:focused && settled ? 5000 : 0},own.signal);
+            const output = await ports.request<Output>("sessionRead",{...holder,after:cursor,wait:focused && settled && !late ? 5000 : 0},own.signal);
             if (disposed) return;
             // An answer from before a claim or a failed input says nothing about the input right now.
             const current = mark === input.mark();
@@ -263,11 +271,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             tell({connected:true,trouble:undefined,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
-            if (output.gap || !following) {
+            if (output.gap || late) {
                 replaying = true;
                 if (end !== undefined) goal = end;
             }
-            following = true;
             if (!sizes.length && !status.owner) sized(output);
             if (output.gap) {
                 const lost = output.missing ? output.missing.to - output.missing.from : 0;
@@ -305,8 +312,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (!output.data && !focused) delay = 1000;
             else if (!output.data) delay = 40;
         } catch (error) {
+            if (late || !own.signal.aborted) following = false;
             if (disposed || own.signal.aborted) return;
-            following = false;
             const {code} = error as RequestError;
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
