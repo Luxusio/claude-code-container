@@ -18,8 +18,8 @@ const moved = 4;
  *
  *  Arguments: the process of the container, then steps of three: what, place, mount. A mount is "<id> <device of its files>
  *  <device as in mountinfo> <root>", so it is found again wherever it stands.
- *  "=": take away what stands there for certain. "-": what may stand there. "?": only look whether something still uses this mount,
- *  which was taken away before. "~": a place that the container is meant to have. "rw", "ro": attach /ccc-src/0, 1, … in this order.
+ *  "=": take away what stands there for certain. "-": what may stand there. "?": a mount that was taken
+ *  away before while a program used it. Nothing is done about it, but it is no other folder. "~": a place that the container is meant to have. "rw", "ro": attach /ccc-src/0, 1, … in this order.
  *  Instead of a mount they have "<1 if the engine runs on this system> <device> <inode> <path>" of the folder that CCC saw, and
  *  the path once more in the other spelling of its accents. Another folder is not attached.
  *  Without steps it prints the mounts.
@@ -90,8 +90,8 @@ for my $s (@steps) { my $to=$s->{to};
     print "undone $s->{i}\n" if !$is; die "$to: its place was changed at the same moment\n" }
   print "there $s->{i}\n" }
 
-# What else has it: a copy that a program made for itself, and for one that was taken away before, whoever still uses it.
-my @look=grep { $_->{how} =~ /^[-=?]/ && !$_->{held} } @steps;
+# What else has it: a copy that a program made for itself, and whoever still uses that.
+my @look=grep { $_->{how} =~ /^[-=]/ && !$_->{held} } @steps;
 if (@look) { chdir($proc) or die "proc: $!\n"; my @main=mounts(); my %known=map { $_=>1 } @known;
   my @may=map { $_->{src} } grep { $known{$_->{at}} } @main;
   my $group=sub { open(my $f,"<","$_[0]/cgroup") or return ""; my ($last)=reverse <$f>; chomp $last; return (split /:/,$last,3)[2] };
@@ -102,14 +102,16 @@ if (@look) { chdir($proc) or die "proc: $!\n"; my @main=mounts(); my %known=map 
   # Without the empty folder the kernel drops the copies that stand on it too. Whoever stands in one keeps it.
   $known{$_->{to}} || rmdir $_->{to} for @steps;
   my %left=map { $_->{i}=>$_ } @look;
+  # Other folders are on the same disk. A mount that is known as one of them says nothing about this one.
+  my %folder=map { (split / /)[0]=>1 } map { @{$_->{was} || []},$_->{key} && $_->{how} !~ /^r/ ? $_->{key} : () } @steps;
   for my $p (@all) { last if !%left; open(my $f,"<","$p/mountinfo") or next; my @its=parse(<$f>); my %listed=map { $_->{id}=>1 } @main,@its;
     my @loose;
-    if (grep { $_->{how} eq "?" || $_->{lost} } values %left) { my %dev=map { $_=>1 } map { (split / /)[1] } map { @{$_->{was} || []},$_->{key} || () } values %left;
+    if (grep { $_->{lost} } values %left) { my %dev=map { $_=>1 } map { (split / /)[1] } map { @{$_->{was} || []},$_->{key} || () } values %left;
       for my $link (glob("$p/task/*/cwd $p/task/*/root $p/task/*/fd/* $p/map_files/*")) {
         if (!sysopen(my $h,$link,0x200000)) { die "$link: $!\n" if ($!{EACCES} || $!{EPERM}) && $link !~ /map_files/ }
-        else { my $d=(stat $h)[0]; push @loose,$d if $dev{$d} && !$listed{mountid($h)} } } }
+        else { my $d=(stat $h)[0]; my $id=mountid($h); push @loose,[$d,$id] if $dev{$d} && !$listed{$id} } } }
     for my $s (values %left) { my @keys=(@{$s->{was} || []},$s->{key} || ()); my $used=$copies->(\@its,$s) ? $keys[0] : undef;
-      for my $k (@keys) { $used=$k if ($s->{how} eq "?" || $s->{lost}) && grep { $_ == (split / /,$k)[1] } @loose }
+      for my $k (@keys) { my ($its,$dev)=split / /,$k; $used=$k if $s->{lost} && grep { $_->[0] == $dev && ($_->[1] == $its || !$folder{$_->[1]}) } @loose }
       if ($used) { print "held $s->{i} $used\n"; delete $left{$s->{i}} } } } }
 print "${done}\n";
 `;
@@ -123,7 +125,7 @@ export class FolderAttachError extends Error {
 }
 /** The folder was taken away, but a program that used it before still can. CCC never ends the container for that by itself. */
 export class FolderInUseError extends FolderAttachError {
-    constructor() { super("a program in there still uses it. End that program and try again, or stop the container",undefined,true); this.name = "FolderInUseError"; }
+    constructor() { super("a program in there used it and can still have it. Stop the container to end that",undefined,true); this.name = "FolderInUseError"; }
 }
 /** One step of the helper. */
 interface Step { how: "=" | "-" | "?" | "~" | "rw" | "ro"; target: string; mount?: string; host?: string }
@@ -152,8 +154,8 @@ export function canAttachFolders(image: string): boolean {
 }
 
 const recordFile = (id: string) => join(runDir(),"attached",id + ".json");
-/** `unsure`: places of a change that did not end. Something may stand there. `held`: taken away, but a program in the container still
- *  uses it. `damaged`: the file is there and cannot be read, so what was attached is not known. */
+/** `unsure`: places of a change that did not end. Something may stand there. `held`: taken away while a program in the container
+ *  used it. It stays here until the container has stopped: what a program passed on to another one can be out of sight. `damaged`: the file is there and cannot be read, so what was attached is not known. */
 interface Saved { folders: Recorded[]; unsure: Place[]; held: Required<Place>[]; damaged?: true }
 interface Place { target: string; mount?: string }
 function recorded(id: string, started: string): Saved {
@@ -260,7 +262,7 @@ function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: 
             })],
         unsure:problem === undefined ? [] : [...unsure.filter(u => !taken(u.target)),
             ...numbered.flatMap(s => s.host !== undefined && !ended("there",s.i) && !ended("undone",s.i) ? [{target:s.target,mount:said("tree",s.i)[0]}] : [])],
-        held:[...problem === undefined ? [] : before.held,...numbered.flatMap(s => said("held",s.i).map(mount => ({target:s.target,mount})))],
+        held:[...before.held,...numbered.flatMap(s => said("held",s.i).map(mount => ({target:s.target,mount})))],
     };
     // Keeps the order in which they were asked for.
     after.folders.sort((a,b) => wanted.findIndex(w => w.target === a.target) - wanted.findIndex(w => w.target === b.target));

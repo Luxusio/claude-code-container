@@ -70,7 +70,7 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         ["has a file of it open","exec 7>>/project/photos/file; exec sleep 300"],
         ["has made it its root","mkdir -p /project/photos/bin; exec perl -e 'chroot q(/project/photos); sleep 300'"],
         ["runs a program from it","cp /usr/bin/sleep /project/photos/s && exec /project/photos/s 300"],
-    ])("says that a folder is still in use when a program %s, until that ends",(_title,command) => {
+    ])("keeps a folder as leaving when a program %s, until the container has stopped",(_title,command) => {
         attachFolders(id,[at(photos,"/project/photos"),at(music,"/project/music")]);
         docker("exec","-d",id,"sh","-c",command);
         spawnSync("sleep",["1"]);
@@ -80,9 +80,25 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         expect(inside("ls /project/music/file").status).toBe(0);
         // Another one is not concerned, and the container still runs.
         changeAttached(id,() => [],"/project/music");
+        // It can have handed the folder to another one in a way that nobody sees.
         inside("kill -9 -1");
+        expect(() => { changeAttached(id,() => [],"/project/photos"); }).toThrow(FolderInUseError);
+        docker("restart","-t","0",id);
         changeAttached(id,() => [],"/project/photos");
         expect(saved()).not.toHaveProperty("held");
+    });
+    it("does not take the user of another folder on the same disk for one of this",() => {
+        docker("rm","-f",id);
+        id = docker("run","-d","--privileged","--entrypoint","sleep",image!,"600");
+        attachFolders(id,[at(photos,"/project/photos"),at(music,"/project/music")]);
+        docker("exec","-d",id,"sh","-c","cd /project/photos && exec sleep 300");
+        spawnSync("sleep",["1"]);
+        const others = (before: {host: string}[]) => before.filter(f => f.host !== photos) as never;
+        expect(() => { changeAttached(id,others,"/project/photos"); }).toThrow(FolderInUseError);
+        docker("exec","-d",id,"unshare","-m","sleep","300");
+        spawnSync("sleep",["1"]);
+        changeAttached(id,() => [],"/project/music");
+        expect(saved()).toMatchObject({held:[{target:"/project/photos"}]});
     });
     it("finds the copy that a program made for itself",() => {
         docker("rm","-f",id);
@@ -98,8 +114,6 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         docker("exec","-d",id,"unshare","-m","sh","-c","cd /project/photos && exec sleep 300");
         spawnSync("sleep",["1"]);
         for (let i = 0; i < 2; i++) expect(() => { changeAttached(id,() => [],"/project/photos"); }).toThrow(FolderInUseError);
-        inside("kill -9 -1");
-        changeAttached(id,() => [],"/project/photos");
     });
     it("leaves everything as it is while Docker does not answer",() => {
         attachFolders(id,[at(photos,"/project/photos")]);
