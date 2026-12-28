@@ -1,5 +1,5 @@
 import type { App, Panel, PanelEntry, Scope } from "./contract";
-import { button, details, field, h, input, loading, select, setOptions, toggle } from "../ui";
+import { button, details, field, h, input, loading, select, setOptions, toggle, isSelect, type Select, bare } from "../ui";
 import { setText } from "./dom";
 import { failure } from "./failure";
 import { createHost, type Host } from "./host";
@@ -18,7 +18,7 @@ type Any = Name | "theme";
 
 /** Every change applies at once and can be taken back. */
 function general(root: HTMLElement, app: App): Panel {
-    const inputs = new Map<Name,HTMLInputElement | HTMLSelectElement>();
+    const inputs = new Map<Name,HTMLInputElement | Select>();
     const message = h("span",{attrs:{role:"status"}}), undo = button("되돌리기",takeBack), trouble = h("div",{class:"ui-stack"});
     undo.hidden = true;
     /** The last change. Several steps of one field, for example with its arrows, are one change. */
@@ -52,7 +52,7 @@ function general(root: HTMLElement, app: App): Panel {
     function fill(s: Settings, keep = true) {
         for (const [name,control] of inputs) {
             const value = fields[name].get(s);
-            if (control instanceof HTMLSelectElement) setOptions(control,[...tools,...terminalOnly.filter(o => o.value === value)],String(value));
+            if (isSelect(control)) setOptions(control,[...tools,...terminalOnly.filter(o => o.value === value)],String(value));
             else if (control.type === "checkbox") control.checked = Boolean(value);
             else if (!keep || document.activeElement !== control) {
                 control.value = String(value);
@@ -165,7 +165,7 @@ function general(root: HTMLElement, app: App): Panel {
 export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
     const sections = [{id:"general",title:"일반",load:async () => ({mount:general})} as Pick<PanelEntry,"id" | "title" | "load" | "advanced">,...panels.filter(p => p.entry === "settings")];
     const hosts = new Map<string,{root: HTMLElement; host: Host; told: Scope}>();
-    const buttons = sections.map(s => h("button",{type:"button",data:{section:s.id},onclick:() => store.show({page:s.id === "general" ? "settings" : s.id})},s.title));
+    const buttons = sections.map(s => bare({data:{section:s.id},onclick:() => store.show({page:s.id === "general" ? "settings" : s.id})},s.title));
     const rare = details("고급",buttons.filter((_,i) => sections[i].advanced));
     const nav = h("nav",{class:"sections",ariaLabel:"설정 구역"},...buttons.filter((_,i) => !sections[i].advanced),rare), stage = h("div",{class:"section"});
     root.append(h("div",{class:"settings"},nav,stage));

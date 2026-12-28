@@ -8,6 +8,8 @@ import type { App, PanelEntry, Scope } from "./contract";
 import { h, icon, keepPut } from "./dom";
 import { createHost, type Host } from "./host";
 import "./icons";
+import { setTip } from "../ui/atoms/tip";
+import { bare } from "../ui/atoms/bare";
 
 const sessionPanel: Pick<PanelEntry,"id" | "title" | "load"> = {id:"session",title:"세션",load:() => import("../sessions/view")};
 
@@ -67,7 +69,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         createTabComponent:({id}) => {
             const element = h("div",{class:"dv-default-tab",data:{tab:id}},known.get(id)?.title ?? "");
             if (id !== sessionPanel.id) {
-                const button = h("button",{type:"button",class:"icon",ariaLabel:(known.get(id)?.title ?? "탭") + " 닫기",onclick:event => { event.stopPropagation(); void close(id); }},icon("close"));
+                const button = bare({class:"icon",ariaLabel:(known.get(id)?.title ?? "탭") + " 닫기",onclick:event => { event.stopPropagation(); void close(id); }},icon("close"));
                 // Dockview starts a drag on pointerdown.
                 button.addEventListener("pointerdown",event => event.stopPropagation());
                 element.append(button);
@@ -77,7 +79,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         /** One group over the whole area, for as long as the user looks at it. The arrangement stays as it was. */
         createRightHeaderActionComponent:group => {
             const {api} = group;
-            const toggle = h("button",{type:"button",class:"icon dock-expand",onclick:() => {
+            const toggle = bare({class:"icon dock-expand",onclick:() => {
                 const large = !api.isMaximized();
                 if (large) api.maximize(); else api.exitMaximized();
                 parts.get(group.activePanel?.id ?? "")?.host.enlarged(large);
@@ -85,7 +87,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             const draw = () => {
                 const large = api.isMaximized();
                 toggle.replaceChildren(icon(large ? "shrink" : "expand"));
-                toggle.title = toggle.ariaLabel = large ? "원래 크기로" : "크게 보기";
+                toggle.ariaLabel = large ? "원래 크기로" : "크게 보기";
+                setTip(toggle,toggle.ariaLabel);
                 toggle.hidden = !large && dock.groups.length < 2;
             };
             const stops: {dispose(): void}[] = [];

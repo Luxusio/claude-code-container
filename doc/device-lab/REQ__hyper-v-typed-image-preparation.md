@@ -18,9 +18,11 @@ untouched; the same bytes MAY reuse it after validation.
 The imported preparation path MUST read VHD metadata through the typed
 `Get-VHD` operation. Device Lab MUST accept only the exact staged or published
 path, VHDX format, a non-differencing disk without a parent, and a positive
-virtual size. Dynamic and fixed VHDX types are supported; a fixed VHDX file
-may include format metadata beyond its virtual size. It MUST derive generation from the staged image's GPT or MBR
-partition style, as today, without imposing a catalog generation on an
+virtual size. Dynamic and fixed VHDX types are supported; a VHDX file of
+either type may include format metadata beyond its virtual size, so file and
+virtual size are not compared. The checked staged file itself becomes the base
+image; it is not copied a second time. It MUST derive generation from the
+staged image's GPT or MBR partition style, as today, without imposing a catalog generation on an
 imported image. It MUST mount only a newly staged owner-private file, read-only
 and without a drive letter, through typed `Mount-VHD`. It MUST use typed
 `Dismount-VHD` and confirm detachment before publishing the base image or its
@@ -42,7 +44,9 @@ blindly dismount a pre-existing base or delete an image that may be mounted.
 
 Copy, hash, metadata, partition-style, deadline, and publish failures MUST
 remove only files created by the current attempt. They MUST NOT overwrite or
-remove a pre-existing base or valid manifest. The existing 409 profile
+remove a pre-existing base or valid manifest. Staged copies
+(`.source-<24 hex>.vhdx`) that an interrupted import left MUST be dismounted and
+removed at the next import, under the same preparation lock. The existing 409 profile
 conflict, 422 preparation failure, bounded diagnostic detail, and
 `--source-image` remedy MUST remain actionable without exposing host paths,
 provider input, or raw native output.

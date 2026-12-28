@@ -45,10 +45,11 @@ export const pastSteps: OwnStep[] = [
         const {zone,days = [],from = "00:00",to = "24:00"} = input as {zone: string; days?: number[]; from?: string; to?: string};
         if (!knownZone(zone)) throw new ServerError("invalid","시간대를 찾을 수 없습니다: " + zone.slice(0,100));
         const {year,month,day,hour,minute:min} = zoned(context.event.at,zone), today = new Date(Date.UTC(year,month - 1,day)).getUTCDay();
-        const time = [hour,min].map(n => String(n).padStart(2,"0")).join(":"), overnight = to <= from;
+        const time = [hour,min].map(n => String(n).padStart(2,"0")).join(":"), overnight = to < from;
         // The hours after midnight belong to the day on which the period began.
         const morning = overnight && time < to, started = morning ? (today + 6) % 7 : today;
-        const within = (overnight ? time >= from || morning : time >= from && time < to) && (!days.length || days.includes(started));
+        // The same time twice means just that minute.
+        const within = (from === to ? time === from : overnight ? time >= from || morning : time >= from && time < to) && (!days.length || days.includes(started));
         return {within,weekday:letters[today],time};
     }),
 ];

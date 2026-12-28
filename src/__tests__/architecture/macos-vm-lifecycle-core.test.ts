@@ -15,11 +15,12 @@ function nativeLeaves(initial?:MacosVmDevice){
         read(){trace.push("read");return current?[current]:[];},find(){trace.push("find");return current||null;},
         claim(device){trace.push("claim");current=device;return {ok:true};},
         transition(_id,expected,replacement){trace.push("transition");if(current!==expected)return {matched:false,found:Boolean(current),device:current!};current=replacement||undefined;return {matched:true,found:true,device:current!};},
-        owner:()=>"owner",deviceId:()=>"unit",timestamp:()=>"2026-10-10T12:00:00.000Z",now:()=>1791633600000,monotonicNow:()=>17.25,runtimeId:()=>"claim",claimTtlMs:()=>1000,parseLifecycleClaimedAt:value=>Date.parse(value),
+        owner:()=>"owner",deviceId:()=>"unit",timestamp:()=>"2026-10-10T12:00:00.000Z",monotonicNow:()=>17.25,runtimeId:()=>"claim",
         validateSshKey:()=>({ok:true,path:null}),helperMetadata:()=>({}),
         providerPlan:()=>nativePlan,tartPlan:()=>({plan:nativePlan}),
         cloneInstance(_plan,source,target){return observe(command(null,["clone",source,target]));},
         deleteInstance(_plan,instance){return observe(command(null,["delete",instance]));},
+        instanceState:()=>"unknown",
         stopInstance(value){return observe(command(null,["stop",value.providerInstance]));},
         launchProvider(){trace.push("spawn");return {child,startCommand:plan.startCommand};},async waitProviderStart(value){expect(value).toBe(child);trace.push("wait-start");return null;},
         async waitBoot(){trace.push("boot");return {ready:true,ip:"192.0.2.4"};},
@@ -32,7 +33,6 @@ function nativeLeaves(initial?:MacosVmDevice){
 function startLeaves() {
     const f = nativeLeaves({ id: "unit", status: "stopped", provider: "tart", ssh: { user: "guest" } });
     let elapsed = 17.25, wall = Date.parse("2026-10-10T12:00:00.000Z");
-    f.ports.now = () => wall;
     f.ports.monotonicNow = () => elapsed;
     f.ports.timestamp = () => new Date(wall).toISOString();
     return { ...f, advance: (milliseconds: number) => { elapsed += milliseconds; }, shiftWall: (milliseconds: number) => { wall += milliseconds; } };
@@ -210,17 +210,56 @@ describe("direct macOS captured start allowance", () => {
         expect(f.read()).toMatchObject({ status: "running", bootReady: false, runtime: { providerPid: 71 } });
     });
 
-    it.each([999, 1000, 1001])("keeps ISO claim TTL on wall time at age %s with an unrelated elapsed origin", age => {
+    it.each([0, 999, 1000000])("recovers a claim its command left at age %s, since the caller holds the operation lock", age => {
         const f = startLeaves(), claimedAt = "2026-10-10T12:00:00.000Z";
         f.replace({ id: "unit", status: "starting", lifecycle: { runtimeId: "old", operation: "start", claimedAt } });
-        f.shiftWall(age); f.advance(1000000000);
+        f.shiftWall(age);
         createMacosVmLifecycleApplication(f.ports).recoverStale("unit");
-        if (age < 1000) { expect(f.read()?.lifecycle?.runtimeId).toBe("old"); expect(f.trace).not.toContain("stop ccc-owner-unit"); }
-        else { expect(f.read()?.lifecycle).toBeUndefined(); expect(f.read()).toMatchObject({ status: "stopped", lastLifecycleRecovery: { claimedAt, recoveredAt: new Date(Date.parse(claimedAt) + age).toISOString() } }); }
+        expect(f.trace).toContain("stop ccc-owner-unit");
+        expect(f.read()?.lifecycle).toBeUndefined();
+        expect(f.read()).toMatchObject({ status: "stopped", lastLifecycleRecovery: { claimedAt, recoveredAt: new Date(Date.parse(claimedAt) + age).toISOString() } });
+    });
+
+    it("starts a machine that ended by itself", async () => {
+        const f = startLeaves();
+        f.replace({ ...f.read()!, status: "running", bootReady: true, runtime: { runtimeId: "old", providerPid: 5 } });
+        f.ports.instanceState = () => "stopped";
+        expect(await createMacosVmLifecycleApplication(f.ports).start({ deviceId: "unit" })).toMatchObject({ kind: "completed" });
+        expect(f.trace).toContain("spawn");
+        expect(f.read()).toMatchObject({ status: "running", runtime: { providerPid: 71 } });
+    });
+
+    it("finishes the start of a machine whose boot took too long, without a second launch", async () => {
+        const f = startLeaves(), runtime = { runtimeId: "first", providerPid: 5 };
+        f.replace({ ...f.read()!, status: "starting", bootReady: false, runtime });
+        f.ports.instanceState = () => "running";
+        expect(await createMacosVmLifecycleApplication(f.ports).start({ deviceId: "unit" })).toMatchObject({ kind: "completed" });
+        expect(f.trace).not.toContain("spawn");
+        expect(f.read()).toMatchObject({ status: "running", bootReady: true, runtime, ssh: { host: "192.0.2.4", hostFound: true } });
+    });
+
+    it("refuses to start again when the machine cannot be looked at", async () => {
+        const f = startLeaves();
+        f.replace({ ...f.read()!, status: "running" });
+        expect(await createMacosVmLifecycleApplication(f.ports).start({ deviceId: "unit" })).toMatchObject({ kind: "refused" });
+        expect(f.trace).not.toContain("spawn");
+    });
+
+    it.each([
+        { label: "one a start found", ssh: { user: "guest", host: "192.0.2.9", hostFound: true }, host: null },
+        { label: "one of the user", ssh: { user: "guest", host: "mac.example" }, host: "mac.example" },
+    ])("starts without waiting and keeps $label as it should", async ({ ssh, host }) => {
+        const f = startLeaves(), used: unknown[] = [];
+        f.replace({ ...f.read()!, ssh });
+        f.ports.provisionHelper = device => { used.push(device.ssh?.host); return { ok: true, skipped: true }; };
+        await createMacosVmLifecycleApplication(f.ports).start({ deviceId: "unit", waitForBoot: false });
+        expect(used).toEqual([host]);
+        expect(f.read()?.ssh?.host).toBe(host);
     });
 });
 function imagePorts(f:ReturnType<typeof nativeLeaves>):MacosImageSnapshotsPorts {
     return {...f.ports,snapshotId:()=>"snapshot-before",
+        instanceState:()=>"unknown",
         stopInstance:plan=>f.ports.stopInstance(plan),
         deleteInstance:(plan,instance)=>f.ports.deleteInstance(plan,instance!),
         imageDiagnostic:observation=>observation.detail};
@@ -655,7 +694,25 @@ describe("macOS image and snapshot publication",()=>{
         expect(f.read()).toBe(successor);
     });
 
-    it.each(["prepared","activated"])("resumes a matching %s candidate without replaying its preparation",async phase=>{
+    it.each([
+        {label:"was put in place already",phase:"activated",state:"stopped" as const},
+        {label:"is gone",phase:"prepared",state:"absent" as const},
+    ])("copies the snapshot again before the machine is deleted when the recorded candidate $label",async({phase,state})=>{
+        const f=nativeLeaves({id:"unit",status:"stopped",provider:"tart",providerInstance:"ccc-owner-unit",
+            snapshots:[{id:"snapshot-before",name:"Before",provider:"tart",providerInstance:"owned-snapshot"}],
+            restoreRecovery:{snapshotId:"snapshot-before",snapshotName:"Before",candidateProviderInstance:"old-candidate",phase}});
+        const ports={...imagePorts(f),instanceState:()=>state};
+        const result=await createMacosImageSnapshots(ports,createMacosVmLifecycleApplication(f.ports)).restoreSnapshot({deviceId:"unit",snapshotName:"Before"});
+        const fresh="ccc-owner-unit-restore-snapshot-before-claim";
+        expect(result?.kind).toBe("completed");
+        expect(f.trace.filter(value=>/^(clone|delete) /.test(value))).toEqual([
+            `clone owned-snapshot ${fresh}`,"delete ccc-owner-unit",`clone ${fresh} ccc-owner-unit`,`delete ${fresh}`,"delete old-candidate",
+        ]);
+        expect(f.read()).toMatchObject({restoreRecovery:null,restoredFrom:{id:"snapshot-before"}});
+    });
+
+    it("resumes a matching prepared candidate without replaying its preparation",async()=>{
+        const phase="prepared";
         const candidate="owned-candidate",superseded="older-candidate";
         const recording={runtimeId:"recorder",pid:17};
         const f=nativeLeaves({id:"unit",status:"stopped",provider:"tart",providerInstance:"ccc-owner-unit",recording,
@@ -669,11 +726,8 @@ describe("macOS image and snapshot publication",()=>{
         expect(result?.kind).toBe("completed");
         expect(f.trace.indexOf("confirmed-exit")).toBeGreaterThan(-1);
         expect(f.trace.findIndex(value=>value==="activate"||value.startsWith("delete "))).toBeGreaterThan(f.trace.indexOf("confirmed-exit"));
-        expect(f.trace.filter(value=>value==="activate")).toHaveLength(phase==="prepared"?1:0);
-        expect(f.trace.filter(value=>value.startsWith("delete "))).toEqual(phase==="prepared"
-            ? ["delete ccc-owner-unit",`delete ${candidate}`,`delete ${superseded}`]
-            : [`delete ${candidate}`,`delete ${superseded}`]);
-        if(phase==="activated")expect(result).toMatchObject({kind:"completed",value:{native:null,resumedActivation:true}});
+        expect(f.trace.filter(value=>value==="activate")).toHaveLength(1);
+        expect(f.trace.filter(value=>value.startsWith("delete "))).toEqual(["delete ccc-owner-unit",`delete ${candidate}`,`delete ${superseded}`]);
         expect(f.read()).toMatchObject({status:"stopped",recording:null,restoreRecovery:null,restoredFrom:{id:"snapshot-before",name:"Before"}});
         expect(f.read()).not.toHaveProperty("lifecycle");
     });

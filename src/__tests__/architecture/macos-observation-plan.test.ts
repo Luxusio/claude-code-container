@@ -228,7 +228,7 @@ describe("actual macOS backend native recipe binding", () => {
         const launched = launch(nativePlan, owned);
         expect(launched.startCommand).toEqual({ command, args: ["run", "--with-softnet", ...(headless ? ["--no-graphics"] : []), "ccc-owner-owned"] });
         expect(native.timed).toHaveBeenCalledExactlyOnceWith(command, ["run", "--help"], 5000);
-        expect(native.spawn).toHaveBeenCalledWith(command, (launched.startCommand as { args: string[] }).args, expect.objectContaining({ detached: true, stdio: "ignore", windowsHide: true }));
+        expect(native.spawn).toHaveBeenCalledWith(command, (launched.startCommand as { args: string[] }).args, expect.objectContaining({ detached: true, stdio: ["ignore", "ignore", expect.any(Number)], windowsHide: true }));
     });
 
     it("short-circuits feature detection for explicit softnet:false while preserving headless", () => {

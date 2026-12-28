@@ -4,6 +4,7 @@ import { batchInvocation, quoteBatchArgument } from "./windows-batch.js";
 import { readBrokerOwnerSecret } from "@ccc/device-lab/providers/state/broker-owner-secret.mjs";
 import {planBrokerAndroidCreate, planBrokerAndroidExisting} from "./device-lab/application/lifecycle/android-emulator-lifecycle.js";
 import {planBrokerIosCreateCommand as semanticIosCreate, planBrokerIosExistingCommand as semanticIosExisting} from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
+import { tartListArguments, tartMachineState } from "@ccc/device-lab/providers/domain/lifecycle/machine-state.mjs";
 import { iosExecInputError } from "@ccc/device-lab/providers/domain/ios-observation-access.mjs";
 import {planBrokerMacosCreateCommand as semanticMacosCreate, planBrokerMacosExistingCommand as semanticMacosExisting} from "./device-lab/application/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerAndroidPreparationPorts} from "./device-lab/ports/lifecycle/android-emulator-lifecycle.js";
@@ -86,7 +87,9 @@ import { assertOwnerDeviceStateWritable, ownerDeviceStateErrorCode, readOwnerDev
 import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePhysicalLease, validateWindowsSandboxLock } from "./device-lab-ownership-state.js";
 import { deviceLabProjectEnumerationErrorCode, enumerateDeviceProjectIds } from "./device-lab-project-state.js";
 import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceLabBinaryFile, readDeviceLabBinaryFileWithinRoot, readDeviceLabStateFile, readDeviceLabTextFile, withDeviceLabReadableFile, writeDeviceLabBinaryFile } from "./device-lab-state-file.js";
-import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
+import { isBrokerServeCommand } from "../providers/domain/broker-command.mjs";
+import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts } from "../providers/domain/process-identity.mjs";
+import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, deviceRuntimeStartTokenAgrees, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
 import { copyFileAtomically, withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, canonicalWindowsSystemExecutablePath, canonicalWindowsSystemExecutablePathAsync, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken, terminateWindowsProcessByStartTokenAsync, windowsHandleBoundTerminationScript, windowsStartTokenExpression } from "./windows-system-powershell.js";
 import { assertHyperVOperationDeadline, HyperVOperationDeadlineError, hyperVOperationDeadlineExpired, hyperVRemainingTimeout } from "./device-lab/broker/hyper-v/deadline.js";
@@ -801,6 +804,8 @@ type BrokerSpawn = typeof spawn;
 export type BrokerPortProcess = {
     pid: number;
     commandLine?: string | null;
+    /** Where the system tells them one by one. */
+    arguments?: readonly string[];
     processIdentity?: DeviceRuntimeProcessIdentity | null;
     processStartToken?: string | null;
 };
@@ -1793,9 +1798,10 @@ async function stopIncompatibleHostBroker(
     const initialIdentity = expectedIdentity
         ? inspectDeviceRuntimeProcessIdentity(expectedIdentity, pid, identityOptions)
         : null;
+    const sameStart = (observed: string | null) => deviceRuntimeStartTokenAgrees(pid, expectedStartToken, observed, platform);
     const initialStartToken = expectedStartToken ? readCurrentStartToken(pid) : null;
     if ((initialIdentity && initialIdentity.status !== "match")
-        || (!initialIdentity && (!expectedStartToken || initialStartToken !== expectedStartToken))) {
+        || (!initialIdentity && !sameStart(initialStartToken))) {
         const status = initialIdentity?.status || (initialStartToken ? "mismatch" : "unavailable");
         return {
             stopped: false,
@@ -1816,7 +1822,7 @@ async function stopIncompatibleHostBroker(
             : null;
         const windowsStartToken = expectedStartToken ? readCurrentStartToken(pid) : null;
         if ((windowsIdentity && windowsIdentity.status !== "match")
-            || (!windowsIdentity && windowsStartToken !== expectedStartToken)) {
+            || (!windowsIdentity && !sameStart(windowsStartToken))) {
             const status = windowsIdentity?.status || (windowsStartToken ? "mismatch" : "unavailable");
             return {
                 stopped: false,
@@ -1853,7 +1859,7 @@ async function stopIncompatibleHostBroker(
         const currentStartToken = runtime.managedBy === "ccc-host-port-metadata" && expectedStartToken
             ? readCurrentStartToken(pid) : null;
         const status = currentStartToken
-            ? currentStartToken === expectedStartToken ? "match" as const : "mismatch" as const
+            ? sameStart(currentStartToken) ? "match" as const : "mismatch" as const
             : probeDeviceRuntimeProcessLiveness(pid) === "exited" ? "exited" as const : "unavailable" as const;
         return { status, current: null, currentStartToken };
     };
@@ -1945,6 +1951,8 @@ function hostBrokerRuntimeFromStatus(ownerId: string, port: number, compatibilit
     };
 }
 
+const ownNodeExecutable = process.execPath;
+
 const HOST_BROKER_PROCESS_VERIFICATION_FAILURES = [
     "listener-unavailable", "status-pid-mismatch", "command-or-entry-unverified", "process-start-unavailable",
     "process-generation-mismatch", "runtime-metadata-unverified", "process-identity-unavailable",
@@ -1972,7 +1980,7 @@ function hostBrokerRuntimeFromPortProcess(
     if (!process || !Number.isInteger(process.pid) || process.pid <= 0) return deny("listener-unavailable");
     if (statusRuntime && Number(statusRuntime.pid) !== process.pid) return deny("status-pid-mismatch");
     const commandLine = process.commandLine?.trim() || "";
-    const commandLineVerified = isBrokerServeCommandLine(commandLine, port, expectedCliPath);
+    const commandLineVerified = isBrokerServeCommand(process, port, expectedCliPath, ownNodeExecutable);
     const observedStartToken = process.processStartToken
         || process.processIdentity?.startToken
         || readDeviceRuntimeProcessStartToken(process.pid, { platform });
@@ -1982,6 +1990,7 @@ function hostBrokerRuntimeFromPortProcess(
     const statusStartToken = typeof statusRuntime?.processStartToken === "string"
         ? statusRuntime.processStartToken
         : null;
+    const isObservedStart = (recorded: string | null) => deviceRuntimeStartTokenAgrees(process.pid, recorded, observedStartToken, platform);
     const persistedMetadataMatches = persistedRuntime?.name === DEVICE_BROKER_NAME
         && (persistedRuntime?.managedBy === "ccc-host"
             || (allowParentManagedRuntime && persistedRuntime?.managedBy === "device-lab-mcp"))
@@ -1990,7 +1999,7 @@ function hostBrokerRuntimeFromPortProcess(
     const persistedContinuity = !persistedRuntime
         || (persistedMetadataMatches
             && observedStartToken !== null
-            && (observedStartToken === persistedStartToken
+            && (isObservedStart(persistedStartToken)
                 || (!persistedStartToken
                     && persistedRuntime.managedBy === "ccc-host"
                     && typeof persistedRuntime.startedAt === "string"
@@ -2001,7 +2010,7 @@ function hostBrokerRuntimeFromPortProcess(
         && Number(statusRuntime?.port) === port;
     const statusIdentityVerified = statusMetadataMatches
         && observedStartToken !== null
-        && observedStartToken === statusStartToken;
+        && isObservedStart(statusStartToken);
     const legacyStatusWithoutToken = (!statusRuntime || statusMetadataMatches)
         && !statusStartToken;
     const legacyPersistedCommandContinuity = !persistedRuntime
@@ -2027,8 +2036,8 @@ function hostBrokerRuntimeFromPortProcess(
     if (!commandLineTrusted && !metadataVerified) {
         if (commandLine && !commandLineVerified) return deny("command-or-entry-unverified");
         if (!observedStartToken) return deny("process-start-unavailable");
-        if ((statusMetadataMatches && statusStartToken && observedStartToken !== statusStartToken)
-            || (persistedMetadataMatches && persistedStartToken && observedStartToken !== persistedStartToken)) {
+        if ((statusMetadataMatches && statusStartToken && !isObservedStart(statusStartToken))
+            || (persistedMetadataMatches && persistedStartToken && !isObservedStart(persistedStartToken))) {
             return deny("process-generation-mismatch");
         }
         return deny("runtime-metadata-unverified");
@@ -2050,20 +2059,6 @@ function hostBrokerRuntimeFromPortProcess(
 }
 
 export const hostBrokerRuntimeFromPortProcessForTest = hostBrokerRuntimeFromPortProcess;
-
-function isBrokerServeCommandLine(commandLine: string, port: number, expectedCliPath?: string | readonly string[]): boolean {
-    const normalized = commandLine.replace(/["']/g, " ").replace(/\s+/g, " ").trim();
-    const normalizedPath = (value: string) => value.replace(/["']/g, "").replace(/\\/g, "/").toLowerCase();
-    const commandTokens = Array.from(commandLine.matchAll(/"([^"]*)"|'([^']*)'|([^\s]+)/g), (match) => match[1] ?? match[2] ?? match[3]);
-    const expectedPathVerified = !expectedCliPath || (commandTokens.length > 1
-        && /(?:^|\/)node(?:\.exe)?$/i.test(normalizedPath(commandTokens[0]))
-        && (typeof expectedCliPath === "string" ? [expectedCliPath] : expectedCliPath).some(path => normalizedPath(commandTokens[1]) === normalizedPath(path)));
-    return /\bdevices\s+broker\s+serve\b/i.test(normalized)
-        && (/\bccc(?:\.cmd|\.exe)?\b/i.test(normalized) || /\bnode(?:\.exe)?\b.*\bindex\.js\b/i.test(normalized)
-            || Boolean(expectedCliPath && expectedPathVerified && /(?:^|\/)broker-entry\.js$/i.test(normalizedPath(commandTokens[1]))))
-        && new RegExp(`(?:^|\\s)--port(?:=|\\s+)${port}(?:\\s|$)`).test(normalized)
-        && expectedPathVerified;
-}
 
 function captureBrokerNativeRemainingMs(parentRemainingMs?: () => number): (() => number) | undefined {
     if (!parentRemainingMs) return undefined;
@@ -2121,12 +2116,13 @@ function discoverLinuxBrokerPortProcess(port: number, remainingMs?: () => number
                 const match = /^socket:\[(\d+)\]$/.exec(target);
                 if (!match || !inodes.has(match[1])) continue;
                 const pid = Number(pidText);
-                let commandLine = "";
-                if (!brokerProcessRemainingMs(remainingMs)) return { pid, commandLine };
-                try { commandLine = readFileSync(`/proc/${pidText}/cmdline`, "utf8").replace(/\0/g, " ").trim(); } catch { /* ignore */ }
-                if (!brokerProcessRemainingMs(remainingMs)) return { pid, commandLine };
+                if (!brokerProcessRemainingMs(remainingMs)) return { pid, commandLine: "" };
+                let words: string[] = [];
+                try { words = readFileSync(`/proc/${pidText}/cmdline`, "utf8").replace(/\0$/, "").split("\0"); } catch { /* ignore */ }
+                const commandLine = words.join(" ").trim();
+                if (!brokerProcessRemainingMs(remainingMs)) return { pid, commandLine, arguments: words };
                 const processIdentity = readDeviceRuntimeProcessIdentity(pid, { platform: "linux", ...(remainingMs ? { remainingMs } : {}) });
-                return { pid, commandLine, processIdentity };
+                return { pid, commandLine, arguments: words, processIdentity };
             }
         }
     } catch {
@@ -2308,7 +2304,7 @@ export function verifySpawnedHostBrokerListenerForTest(
         && listener?.pid === pid
         && listenerIdentity
         && deviceRuntimeProcessIdentityMatches(spawnedIdentity, listenerIdentity)
-        && isBrokerServeCommandLine(listener.commandLine?.trim() || "", port, cliPath)
+        && isBrokerServeCommand(listener, port, cliPath, ownNodeExecutable)
         && startTokensVerified,
     );
     const redactedStartTokenVerified = Boolean(
@@ -2407,9 +2403,10 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
         && Number.isInteger(runtime.port)
         ? Number(runtime.port)
         : null;
-    const nativeTokenFamily = process.platform === "linux" ? "linux:"
-        : process.platform === "win32" ? "windows:" : process.platform === "darwin" ? "ps:" : null;
     const nativeToken = typeof runtime?.processStartToken === "string" ? runtime.processStartToken : null;
+    const nativeDarwinToken = nativeToken?.startsWith("ps:") ? "ps:" : "utc:";
+    const nativeTokenFamily = process.platform === "linux" ? "linux:"
+        : process.platform === "win32" ? "windows:" : process.platform === "darwin" ? nativeDarwinToken : null;
     const runtimeIsLocal = runtime?.platform === process.platform
         || ((runtime?.platform === undefined || runtime?.platform === null) && nativeTokenFamily !== null
             && nativeToken !== null && nativeToken.startsWith(nativeTokenFamily)
@@ -2762,7 +2759,7 @@ export async function invokeHostDeviceBrokerOwnerRpc(
     if (!listener
         || listener.pid !== verifiedBrokerPid
         || !verifiedBrokerProcessStartToken
-        || listenerStartToken !== verifiedBrokerProcessStartToken) {
+        || !deviceRuntimeStartTokenAgrees(listener.pid, verifiedBrokerProcessStartToken, listenerStartToken, platform)) {
         return {
             ok: false,
             status: null,
@@ -3653,18 +3650,8 @@ async function sleep(ms: number) {
     await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function processIsAlive(pid: unknown) {
-    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
 async function waitForProcessExit(pid: unknown, timeoutMs = DEVICE_BROKER_RECORDING_STOP_TIMEOUT_MS,
-    exited: () => boolean = () => !processIsAlive(pid)) {
+    exited: () => boolean = () => probeDeviceRuntimeProcessLiveness(pid) === "exited") {
     if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return true;
     const deadline = Date.now() + Math.max(0, timeoutMs);
     while (Date.now() <= deadline) {
@@ -7637,7 +7624,7 @@ function resolveBrokerOwnedIosSimulatorTarget(ownerId: string, device: unknown, 
         ? simulators.filter((candidate) => field(candidate, "udid") === recordedUdid)
         : simulators.filter((candidate) => field(candidate, "name") === simulatorName);
     if (matches.length !== 1) {
-        return { ok: false as const, error: "ios-simulator-owner-identity-unverified", missing: ["exactly one matching host simulator"], matchCount: matches.length, inventory };
+        return { ok: false as const, absent: matches.length === 0 && groups.length > 0, error: "ios-simulator-owner-identity-unverified", missing: ["exactly one matching host simulator"], matchCount: matches.length, inventory };
     }
     const hostName = field(matches[0], "name");
     const hostUdid = field(matches[0], "udid");
@@ -8581,14 +8568,11 @@ function processIdentity(pid, remainingMs) {
             const observed = spawnSync(payload.windowsPowerShellPath, windowsProcessIdentityArgs(pid), { encoding: "utf8", timeout, windowsHide: true });
             return observed.status === 0 ? windowsProcessIdentityFromOutput(pid, observed.stdout, probeTimeout) : null;
         } else {
-            let timeout = probeTimeout();
+            const timeout = probeTimeout();
             if (!timeout) return null;
-            const started = spawnSync("/bin/ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", timeout, windowsHide: true });
-            timeout = probeTimeout();
-            if (!timeout) return null;
-            const command = spawnSync("/bin/ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout, windowsHide: true });
-            startToken = started.status === 0 && started.stdout ? "ps:" + started.stdout.trim() : "";
-            commandLine = command.status === 0 && command.stdout ? command.stdout.trim() : "";
+            const observed = spawnSync("/bin/ps", (${fixedPsArguments.toString()})(pid), { encoding: "utf8", timeout, windowsHide: true, env: ${JSON.stringify(fixedPsEnvironment)} });
+            const facts = observed.status === 0 ? (${parseFixedPsFacts.toString()})(observed.stdout, text => createHash("sha256").update(text).digest("hex")) : null;
+            return facts && probeTimeout() ? { pid, ...facts } : null;
         }
         if (!startToken || !commandLine || !probeTimeout()) return null;
         return { pid, startToken, commandHash: createHash("sha256").update(commandLine).digest("hex") };
@@ -10103,6 +10087,10 @@ function brokerIosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerIos
                 createdUdid: commandSucceeded(receipt) && receipt.mode !== "noop" ? iosSimulatorCreatedUdid(receipt.stdout) : null,
             };
         },
+        observeState: (effect, owner, device, options) => {
+            const observed = resolveBrokerOwnedIosSimulatorTarget(owner, device, normalized, options);
+            return observed.ok && observed.target === effect.command.args?.[2] ? observed.state : null;
+        },
         observeShutdown: (effect, owner, device, options) => {
             const command = effect.command;
             const target = command.args?.[2];
@@ -10295,6 +10283,11 @@ function brokerMacosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerM
             const receipt = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "tart", executable: effect.command.executable, args: resolver === "arp" ? ["ip", "--resolver=arp", instance] : ["ip", instance] }, options);
             return { ...observed(receipt), address: String(receipt.stdout || "").trim() || null };
         },
+        observeMachine: async (effect, instance, options) => {
+            if (effect.command.provider !== "tart") return "unknown";
+            const listed = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "tart", executable: effect.command.executable, args: tartListArguments() }, options);
+            return tartMachineState(nativeLifecycleObservation(listed).ok ? listed.stdout ?? null : null, instance);
+        },
         provisionGuestHelper: (ownerId, expected, device, options) => provisionBrokerMacosGuestHelper(ownerId, expected, device, options, normalized),
         timestamp: () => new Date().toISOString(), runtimeId: randomUUID, now: normalized.hyperVMonotonicNow, sleep,
         claimDefinition: (owner, parsed, device) => claimRepository.claim(owner, parsed.stateKey, device, createOwnerDeviceUniqueFields(parsed), remaining ? () => {assertCleanupDeadline(normalized); return undefined;} : undefined),
@@ -10377,6 +10370,7 @@ function brokerDeviceStatusApplication(normalized: NormalizedBrokerOptions) {
     const observed = (receipt: ProviderCommandResult, hyperV = false) => ({
         mode: receipt.mode, provider: receipt.provider, ok: commandSucceeded(receipt),
         adbState: hyperV ? null : String(receipt.stdout || "").trim().toLowerCase(),
+        simulatorState: receipt.provider === "xcrun" ? /\((Booted|Shutdown|Booting|Shutting Down)\)\s*$/mu.exec(String(receipt.stdout || ""))?.[1] ?? null : null,
         vm: hyperV && commandSucceeded(receipt) ? parseHyperVVmObservation(receipt.stdout || "") : null,
         receipt,
     });

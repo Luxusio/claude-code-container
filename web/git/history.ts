@@ -1,5 +1,5 @@
 import type { GraphPage, GraphRow } from "../../src/git/domain/model";
-import { button, h, input, loading, setButton, tabs } from "../ui";
+import { button, h, input, loading, setButton, tabs, setTip } from "../ui";
 import type { Choice } from "./choices";
 import type { Git } from "./git";
 import { GraphView } from "./graph";
@@ -108,7 +108,7 @@ export class History {
             if (!current()) return;
             this.reading = undefined;
             drawn = true;
-            if (page) this.search.title = page.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "";
+            if (page) setTip(this.search,page.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "");
             this.wait();
         },{again:() => this.reload(),repeat});
         // The user may have chosen another commit meanwhile, whose line was not asked for.

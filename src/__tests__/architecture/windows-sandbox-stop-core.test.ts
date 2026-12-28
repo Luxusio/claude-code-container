@@ -45,7 +45,7 @@ describe("synchronous direct Sandbox stop core", () => {
         expect(f.trace).toContain("watchdog:cancel");
         expect(f.trace).toContain(`runtime:fixture:${guid}:60000`);
         expect(f.singleton()).toBeNull();
-        expect(f.read()).toMatchObject({ status: "stopped", sandboxId: guid, recording: original.recording, minimizeWatchdogLaunch: original.minimizeWatchdogLaunch, helperSessionLaunch: { ok: true, minimizeWatchdogPid: null }, lifecycle: null, singletonClaimId: null });
+        expect(f.read()).toMatchObject({ status: "stopped", sandboxId: guid, recording: null, minimizeWatchdogLaunch: null, helperSessionLaunch: { ok: true, minimizeWatchdogPid: null }, lifecycle: null, singletonClaimId: null });
     });
     it("leaves missing target unhandled without other effects", () => {
         const f = fixture(); f.replace(undefined);
@@ -274,9 +274,33 @@ describe("direct Sandbox lifecycle application", () => {
     });
     it.each(["running", "starting", "stopping", "deleting"])("refuses start and nonforced delete while %s without claims", async status => {
         const f = lifecycleFixture({ id: "sandbox", status, sandboxId: guid });
+        f.ports.listRuntime = () => ({ ok: true, ids: [guid], result: { status: 0 } });
         expect(await f.lifecycle.start({ deviceId: "sandbox" })).toEqual({ kind: "refused", error: `Refusing to start sandbox while status is ${status}` });
         expect(f.lifecycle.delete({ deviceId: "sandbox" })).toEqual({ kind: "refused", error: `Refusing to delete sandbox while status is ${status}` });
         expect(f.effects).toEqual([]); expect(f.trace.some(item => item.startsWith("cas:"))).toBe(false);
+    });
+    it.each(["running", "starting", "stopping", "deleting"])("starts again when the %s Sandbox is gone", async status => {
+        const f = lifecycleFixture({ id: "sandbox", status, sandboxId: guid, minimized: false });
+        expect(await f.lifecycle.start({ deviceId: "sandbox" })).toMatchObject({ kind: "completed", device: { status: "running" } });
+    });
+    it("refuses to start again when the Sandboxes cannot be listed", async () => {
+        const f = lifecycleFixture({ id: "sandbox", status: "running", sandboxId: guid });
+        f.ports.listRuntime = () => ({ ok: false, ids: [], result: { status: 1 } });
+        expect((await f.lifecycle.start({ deviceId: "sandbox" })).kind).toBe("refused");
+        expect(f.effects).toEqual([]);
+    });
+    it.each(["stop", "delete"] as const)("can %s a device whose start ended before anything was launched", operation => {
+        const f = lifecycleFixture({ id: "sandbox", status: "starting" });
+        f.setSingleton(null);
+        expect(f.lifecycle[operation]({ deviceId: "sandbox" }).kind).toBe(operation === "stop" ? "completed" : "deleted");
+        expect(f.effects.filter(effect => effect.startsWith("stop:"))).toEqual([]);
+    });
+    it.each(["helperMetadata", "writeConfig", "readConfig", "resetHelperMarkers"] as const)("leaves a stopped device when %s fails before a launch", async leaf => {
+        const f = lifecycleFixture();
+        f.ports[leaf] = () => { throw new Error("disk full"); };
+        await expect(f.lifecycle.start({ deviceId: "sandbox" })).rejects.toThrow("disk full");
+        expect(f.read()).toMatchObject({ status: "stopped" });
+        expect(f.read()?.lifecycle ?? null).toBeNull();
     });
     it("refuses unavailable start prerequisites before claiming", async () => {
         const f = lifecycleFixture();

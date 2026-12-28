@@ -1,6 +1,7 @@
 import { blockedBy } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
 import { RequestError, type App, type Scope } from "../app/contract";
+import { continued } from "../app/drafts";
 import { ownText, register } from "../app/errors";
 import type { Session } from "../app/store";
 import { startSession, type StartChoice } from "./start";
@@ -55,6 +56,7 @@ export async function resumeSession(app: App, session: Session) {
         const {value:opened,told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
             of:{...placeOf(session),session:session.id},done:value => value && "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
             why:error => whyNot(session,error),run:startSession({...samePlace(session),resumeOf:session.id})});
+        if (opened) continued(session.id,opened.id);
         // Who went on to something else stays there.
         if (opened && !told) app.select({project:opened.project,session:opened.id});
     } catch (error) {

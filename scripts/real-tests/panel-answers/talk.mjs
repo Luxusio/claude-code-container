@@ -1,0 +1,121 @@
+import { strict as assert } from "node:assert";
+
+const project = "p", session = id => ({id,project,source:"ccc",title:id,state:"running",activity:{state:"idle"},createdAt:1,refs:{runtime:"claude",cwdRef:"c"}});
+const answer = more => ({state:"s" + Math.random(),entries:[],listens:true,busy:false,said:[],entered:[],...more});
+/** Two sessions, of which the first is shown. */
+async function begin(t) {
+    await t.state({projects:[{id:project,name:"p",checkouts:[{id:"c"}]}],sessions:[session("a"),session("b")]});
+    await t.talk();
+    await t.talkOf(project,"a");
+    const field = t.page.getByLabel("세션에 할 말"), send = t.page.locator(".talk-send");
+    /** The server's news about the session that is shown. */
+    const hear = async more => { await t.answer((await t.open("talkRead")).number,answer(more)); await t.settle(); };
+    await hear();
+    return {field,send,hear,other:async id => { await t.talkOf(project,id); await t.settle(); },
+        write:async text => { await field.fill(text); await send.click(); return t.open("talkSay"); }};
+}
+const row = (t,text) => t.page.locator(".talk-log > *").filter({hasText:text});
+
+export const parts = {
+    async "what is written stays with its session"(t) {
+        const {field,other,hear} = await begin(t);
+        await field.fill("가에게");
+        await other("b");
+        await hear();
+        assert.equal(await field.inputValue(),"");
+        await field.fill("나에게");
+        await other("a");
+        assert.equal(await field.inputValue(),"가에게");
+        assert.equal(await t.dirty(),true);
+    },
+    async "a message whose answer comes late belongs to the session where it was sent"(t) {
+        const {write,other,hear} = await begin(t), call = await write("고쳐 줘");
+        assert.equal(call.params.session,"a");
+        await other("b");
+        await hear();
+        await t.fail(call.number,{code:"refused",text:"꺼져 있습니다."});
+        await t.settle();
+        assert.equal(await row(t,"고쳐 줘").count(),0);
+        await other("a");
+        await row(t,"보내지 못했습니다").waitFor();
+    },
+    async "a message without an answer is asked for again with the same id, and is there once when the server has it"(t) {
+        const {write,hear} = await begin(t), call = await write("고쳐 줘");
+        await t.fail(call.number,{code:"unconfirmed",kind:"unsure"});
+        await row(t,"고쳐 줘").getByRole("button",{name:"다시 보내기"}).click();
+        const again = await t.open("talkSay");
+        assert.equal(again.params.requestId,call.params.requestId);
+        assert.deepEqual(await t.calls("talkUnsay"),[],"nothing is taken back");
+        await t.fail(again.number,{code:"unconfirmed",kind:"unsure"});
+        await hear({said:[{id:call.params.requestId,text:"고쳐 줘",at:Date.now(),reach:"handed"}]});
+        assert.equal(await row(t,"고쳐 줘").count(),1);
+        assert.equal(await row(t,"보내지 못했습니다").count(),0);
+    },
+    async "a kept message goes out again only after it was taken back, and to its own session"(t) {
+        const {write,hear,other} = await begin(t), call = await write("고쳐 줘"), id = call.params.requestId;
+        await t.answer(call.number,{});
+        await hear({said:[{id,text:"고쳐 줘",at:Date.now(),reach:"kept"}]});
+        const send = () => row(t,"고쳐 줘").getByRole("button",{name:"보내기",exact:true}).click();
+        await send();
+        await t.fail((await t.open("talkUnsay")).number,{text:"지금은 안 됩니다."});
+        await t.settle();
+        assert.equal((await t.calls("talkSay")).length,1,"not twice");
+        assert.equal(await row(t,"고쳐 줘").count(),1,"it is still there");
+        await send();
+        await t.answer((await t.open("talkUnsay")).number,{taken:false});
+        await t.settle();
+        assert.equal((await t.calls("talkSay")).length,1,"its CLI has it by now");
+        await send();
+        const taken = await t.open("talkUnsay");
+        await other("b");
+        await t.answer(taken.number,{taken:true});
+        const again = await t.open("talkSay");
+        assert.deepEqual([again.params.session,again.params.requestId === id],["a",false]);
+    },
+    async "a file that did not arrive holds the message back"(t) {
+        const {field,send} = await begin(t);
+        await t.page.locator('input[type="file"]').setInputFiles({name:"a.txt",mimeType:"text/plain",buffer:Buffer.from("a")});
+        await field.fill("보세요");
+        await t.fail((await t.open("file")).number,{text:"너무 큽니다."});
+        await t.settle();
+        assert.equal(await send.getAttribute("aria-disabled"),"true");
+        await t.page.getByRole("button",{name:"a.txt 빼기"}).click();
+        assert.notEqual(await send.getAttribute("aria-disabled"),"true");
+        assert.equal(await field.inputValue(),"보세요");
+    },
+    async "an answer to a question is sent once, and can be given again when it failed"(t) {
+        const {hear} = await begin(t), ask = {id:"q",tool:"AskUserQuestion",about:{},choices:[{question:"어디에?",options:[{label:"여기"},{label:"저기"}]}]};
+        await hear({asks:[ask]});
+        await t.page.getByLabel("어디에? 직접 쓰기").fill("거기");
+        const send = t.page.locator(".talk-ask").getByRole("button",{name:"답하기",exact:true});
+        await send.click();
+        const first = await t.open("talkAnswer");
+        await send.click({force:true});
+        assert.equal((await t.calls("talkAnswer")).length,1);
+        await t.fail(first.number,{});
+        await t.settle();
+        await send.click();
+        assert.deepEqual((await t.open("talkAnswer")).params.answers,{"어디에?":"거기"});
+    },
+    async "the answer that was begun and the place in the text are there again"(t) {
+        const {hear,other} = await begin(t), entries = Array.from({length:60},(_,i) => ({kind:"user",id:"e" + i,at:i + 1,text:"말 " + i + "\n둘째 줄"}));
+        await hear({entries,asks:[{id:"q",tool:"AskUserQuestion",about:{},choices:[{question:"어디에?",options:[{label:"여기"}]}]}]});
+        await t.page.getByLabel("어디에? 직접 쓰기").fill("거기");
+        const log = t.page.locator(".talk-log");
+        await log.evaluate(e => { e.scrollTop = 200; });
+        await t.settle();
+        await other("b");
+        await hear();
+        await other("a");
+        await t.settle();
+        assert.equal(await log.evaluate(e => e.scrollTop),200);
+        assert.equal(await t.page.getByLabel("어디에? 직접 쓰기").inputValue(),"거기");
+    },
+    async "what was written for a removed session is no reason to ask"(t) {
+        const {field,other} = await begin(t);
+        await field.fill("가에게");
+        await other("b");
+        await t.state({sessions:[session("b")]});
+        assert.equal(await t.dirty(),false);
+    },
+};

@@ -234,7 +234,7 @@ it("waits with the reason while there is no container, login, limit or room, for
 
 it("starts nothing in a preview, and nothing after a run was cancelled before the start", async () => {
     const s = await serve(), find = vi.spyOn(context.services.delegation!,"find"), draft = manual([job({minutes:5}),step("use","transform",{text:"{{steps.job.answer}}"}),job({profile:"work"},"wrong")]);
-    const {steps} = await s.preview(draft,project,{type:"manual",data:{issue:{key:"A-1"}}},[]);
+    const {steps} = await s.preview(draft,project,{type:"manual",data:{issue:{key:"A-1"}}});
     expect(steps.map(x => x.state)).toEqual(["ready","later","invalid"]);
     expect(steps[0].shows).toMatchObject({folder:join(home,"app"),environment:"local",runtime:"codex",minutes:5,prompt:"요약: A-1"});
     expect([find.mock.calls.length,jobs.length,lookup.mock.calls.length]).toEqual([0,0,0]);

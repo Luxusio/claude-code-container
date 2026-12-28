@@ -1,10 +1,11 @@
 import { blockedReasons } from "../../account/domain/index.js";
 import { callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
-import { allSteps, scope, withProfile, type StepDefinition } from "../domain/rule.js";
+import { allSteps, scope, type StepDefinition } from "../domain/rule.js";
 import { admissible, asks, causes, failureOf, isAfter, next, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
 import { holds, resolve } from "../domain/template.js";
 import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/engine.js";
+import { accepted } from "./input.js";
 
 const largest = 262144, maxCalls = 200, maxTries = 3, maxFailed = 100, maxHeard = 200;
 /** How long a wait without a time takes at most before the step looks again. That reads numbers and never calls a model. */
@@ -27,6 +28,8 @@ const output = (value: unknown): Json => {
     if (text.length > largest) throw new AutomationError("too-large","단계 결과가 너무 큽니다.");
     return JSON.parse(text) as Json;
 };
+/** A plugin may give back anything. Undefined: it says nothing about what happened. */
+const outcome = (value: unknown): StepOutcome | undefined => isObject(value) && (!("wait" in value) || isObject(value.wait)) ? value as unknown as StepOutcome : undefined;
 /** Something was written already. Failing or looking it up again would not make its result smaller. */
 function written(value: unknown): {output: Json; note?: string} {
     try { return {output:output(value)}; } catch { /* keep the small parts, such as IDs and addresses */ }
@@ -206,7 +209,10 @@ export function createEngine(ports: EnginePorts) {
         /** What really happened under a request ID. Undefined: nobody can tell. */
         const reality = async (requestId: string) => {
             if (!operation.reconcile) return undefined;
-            for (let tries = 1;; tries++) try { return await interruptible(operation.reconcile(a.input,call(run,path,operation,requestId,signal,a.answer)),signal); }
+            for (let tries = 1;; tries++) try {
+                const found = await interruptible(operation.reconcile(a.input,call(run,path,operation,requestId,signal,a.answer)),signal);
+                return found === "not-done" ? found : outcome(found);
+            }
             catch (error) {
                 if (error instanceof Suspended) throw error;
                 const {code,message,details} = described(error), session = isObject(details) ? details.session : undefined;
@@ -243,7 +249,11 @@ export function createEngine(ports: EnginePorts) {
             const since = events, {requestId,answer} = a;
             const work = (async () => operation.execute(a.input,call(run,path,operation,requestId,signal,answer)))();
             let result: StepOutcome;
-            try { result = await interruptible(work,signal); }
+            try {
+                const given = outcome(await interruptible<unknown>(work,signal));
+                if (!given) throw new AutomationError("output","단계가 결과를 돌려주지 않았습니다: " + a.operation);
+                result = given;
+            }
             catch (error) {
                 if (signal.aborted && operation.cancel) void work.then(() => undefined,() => undefined).then(() => closing ? undefined : takeBack(id,true));
                 // While this server ends, an error may only say that its helpers ended first.
@@ -277,11 +287,9 @@ export function createEngine(ports: EnginePorts) {
         if (after.ended || after.paused) throw new Suspended();
     }
     function checked(run: Run, operation: string, input: unknown): JsonObject {
-        if (!isObject(input)) throw new AutomationError("input","입력은 이름과 값의 묶음이어야 합니다.");
         const info = ports.operation(operation,run.revisions);
         if (!info) throw new AutomationError("step-missing","단계를 찾을 수 없습니다. 플러그인이 켜져 있는지 확인하세요: " + operation);
-        const whole = withProfile(run.definition,input,info), problem = ports.invalid(info.input,whole);
-        if (problem) throw new AutomationError("input",problem);
+        const whole = accepted(run.definition,info,input,ports.invalid);
         if (JSON.stringify(whole).length > largest) throw new AutomationError("too-large","단계 입력이 너무 큽니다.");
         return whole;
     }

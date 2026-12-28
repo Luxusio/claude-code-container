@@ -86,7 +86,7 @@ sandbox(async t => {
     writeFileSync(join(root,"new.ts"),"new\n");
     // A slow repository is asked less often, at most once a minute.
     await count.getByText("2").waitFor({timeout:65000});
-    assert.equal(await l('[data-tool="git"]').getAttribute("title"),"변경: 바뀐 파일 2개");
+    assert.equal(await l('[data-tool="git"]').getAttribute("data-tip"),"변경: 바뀐 파일 2개");
     assert.deepEqual(await l(".tools > .tool .ui-label").allTextContents(),["변경","파일","터미널","더보기"]);
     await l(".tools > button").last().focus();
     await press("Enter");

@@ -14,8 +14,8 @@ and publish a version-3 manifest only after the image has been fully verified.
 The catalog source, expected generation, license acceptance, source cache rules,
 public parameters, response shape, deadline errors, and bounded diagnostics MUST
 remain compatible. Dry runs MUST leave the host unchanged. A valid cached image
-MAY be reused; an unmanaged base without a manifest MUST be preserved and
-reported as a conflict rather than deleted or overwritten. A recognized prior
+MAY be reused; a base without a manifest and without an acquisition record MUST
+be preserved and reported as a conflict rather than deleted or overwritten. A recognized prior
 catalog manifest MAY be removed with its associated base for reacquisition only
 after its profile, source provenance, exact path, size and file hash match.
 Malformed or foreign manifests and their bases MUST remain untouched.
@@ -55,18 +55,20 @@ an earlier phase. A missing, mutated or malformed source or partial MUST stop
 publication. An uncertain convert or resize outcome MUST NOT be accepted as
 success solely because an output file exists.
 
-On failure or timeout, cleanup MUST remove only transaction-owned partial and
-work files, retain a valid bounded Ubuntu source cache, and preserve any
-pre-existing base and manifest. Once finalization may have created a base, a
-lost response or later validation failure MUST retain any unmanifested file for
-guarded recovery; matching bytes or a later path stat do not prove ownership.
-Pre-existing partial or work paths with unknown ownership MUST be preserved and
-reported as a conflict until guarded recovery removes them.
-Artifacts that appear during a failed process phase without a trusted response
-MAY be moved to a unique retained path after file identity is checked. The move
-MUST preserve their bytes and permit a clean retry; retained files MUST NOT be
-silently deleted. If a prior image pair is backed up, an uncertain new base MAY
-be retained in the same way so the prior pair can be restored.
+Before its first file, an acquisition MUST write a record (`.acquisition.json`)
+into the profile root, under the preparation lock and only while no base exists.
+Until the record is removed, the partial, the work directory and a base without
+a manifest belong to that acquisition. On failure or timeout they MUST be
+removed; after a killed broker the next create MUST remove them, before a prior
+pair is restored, and prepare the image again. The record MUST be removed last,
+and MUST stay while a file cannot be removed because a surviving process has it
+open. Create then refuses and says so. Partial and work files, and `.retained`
+files of earlier versions, carry names that only an acquisition uses and are
+removed even without a record. A valid bounded Ubuntu source cache and every
+other file MUST be preserved.
+An image that the owner imported MUST NOT be replaced by the shared image when
+it fails its checks: create and dry run refuse and name the folder and the way
+out.
 No manifest may be published from an uncertain outcome, and a bounded,
 redacted error MUST be returned. Public
 diagnostics MUST NOT expose host paths or raw native output.
@@ -76,7 +78,7 @@ diagnostics MUST NOT expose host paths or raw native output.
 Tests MUST cover both automatic profiles through broker routing, exact typed VHD
 operation order and arguments, Ubuntu convert and conditional resize branches,
 wrong VHD metadata, changed source/partial bytes, malformed or lost mutation
-responses, deadline behavior, existing-base preservation, cleanup ownership and
-no manifest after uncertainty. Static and package tests MUST cover the trusted
+responses, deadline behavior, existing-base preservation, cleanup ownership, a
+broker killed at each stage, and no manifest after uncertainty. Static and package tests MUST cover the trusted
 PowerShell asset. Linux simulation cannot prove native Windows Hyper-V behavior;
 Windows-host acquisition remains a separate parent Goal requirement.

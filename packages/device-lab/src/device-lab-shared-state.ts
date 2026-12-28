@@ -12,10 +12,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
     compareDeviceRuntimeProcess,
     inspectDeviceRuntimeProcessIdentity,
+    probeDeviceRuntimeProcessLiveness,
+    recordedDeviceRuntimeProcessEnded,
     readDeviceRuntimeProcessIdentity,
     readDeviceRuntimeProcessIdentityAsync,
-    withOwnFacts,
-    withOwnFactsAsync,
 } from "./device-lab-process-identity.js";
 import { DeviceLabStateFileError, readDeviceLabBinaryFile, withDeviceLabReadableFile } from "./device-lab-state-file.js";
 
@@ -135,27 +135,7 @@ export function copyFileAtomically(
     return publication.copy(source, destination, options);
 }
 
-function processIsAlive(pid: unknown): boolean {
-    if (!Number.isInteger(pid) || (pid as number) <= 0) return false;
-    if (process.platform === "linux") {
-        try {
-            const stat = readFileSync(`/proc/${pid}/stat`, "utf-8");
-            const close = stat.lastIndexOf(")");
-            const fields = stat.slice(close + 1).trim().split(/\s+/);
-            if (close >= 0 && /^[0-9]+ \(/.test(stat) && Number(stat.slice(0, stat.indexOf(" "))) === pid
-                && (fields[0] === "Z" || fields[0] === "X") && /^[0-9]+$/.test(fields[19] ?? "")
-                && fields.slice(1, 19).every((field) => /^-?[0-9]+$/.test(field))) return false;
-        } catch {
-            // An unavailable stat is not evidence of exit; retain the existing probe.
-        }
-    }
-    try {
-        process.kill(pid as number, 0);
-        return true;
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code !== "ESRCH";
-    }
-}
+const processIsAlive = (pid: number): boolean => Number.isInteger(pid) && pid > 0 && probeDeviceRuntimeProcessLiveness(pid) !== "exited";
 
 function currentBootId(): string {
     try {
@@ -321,9 +301,13 @@ const lockPorts: SharedMutationLockPorts<DirectoryIdentity[]> = {
     readRaw: readRawLock,
     mtime: file => { try { return lstatSync(file).mtimeMs; } catch { return null; } },
     alive: processIsAlive,
-    identitySync: (pid, remainingMs) => withOwnFacts(readDeviceRuntimeProcessIdentity(pid, { remainingMs }), remainingMs),
-    identityAsync: async pid => withOwnFactsAsync(await readDeviceRuntimeProcessIdentityAsync(pid)),
-    observe: (identity, pid, remainingMs) => inspectDeviceRuntimeProcessIdentity(identity, pid, { remainingMs }).status,
+    identitySync: (pid, remainingMs) => readDeviceRuntimeProcessIdentity(pid, { remainingMs }),
+    identityAsync: pid => readDeviceRuntimeProcessIdentityAsync(pid),
+    observe: (identity, pid, remainingMs) => {
+        const observation = inspectDeviceRuntimeProcessIdentity(identity, pid, { remainingMs });
+        // The holder keeps its lock when it only changed its command line.
+        return observation.status === "mismatch" && !recordedDeviceRuntimeProcessEnded(identity, observation) ? "match" : observation.status;
+    },
     compare: compareDeviceRuntimeProcess,
     moveQualified: (file, token, suffix, fence) => moveIfTokenMatches(file, token, suffix, () => assertStateDirectoriesUnchanged(fence)),
     moveMalformed: (file, token, fence) => moveMalformedLock(file, token, () => assertStateDirectoriesUnchanged(fence)),
