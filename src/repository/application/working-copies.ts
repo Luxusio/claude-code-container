@@ -119,7 +119,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         }
         // By the path that the folder had when they were made. Somebody else may have a folder and containers there now.
         const {copies} = store.read(), copy = copyAt(path), ownIds = new Set(own.connections.map(c => c.id));
-        const isFree = (folder: string) => !places.exists(folder) && !all.some(c => c.recorded === folder && !ownIds.has(c.id))
+        const isFree = (folder: string) => !places.isAway(folder) && !places.exists(folder) && !all.some(c => c.recorded === folder && !ownIds.has(c.id))
             && !copies.some(c => c.path === folder && c.id !== copy?.id);
         const before = own.folders.filter(f => f.path === path).flatMap(f => f.earlier).filter(isFree);
         const stopped = containersUnknown ? undefined : await containers?.stopped([...new Set([path,...before])]);

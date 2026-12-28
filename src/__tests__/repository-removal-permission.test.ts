@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { nativeGit } from "../repository/adapters/git.js";
 import { nativePlaces } from "../repository/adapters/places.js";
 import { nativeStore } from "../repository/adapters/store.js";
@@ -106,9 +106,12 @@ it("leaves the containers of whoever is at an earlier place of a moved copy now"
     nativeStore().update(records => { records.copies.push(record(copy) as never); });
     await folders.look(now,{links:link});
     nativeStore().update(records => { records.copies.pop(); });
+    // Its drive does not answer, so nobody can say what is there.
+    const away = vi.spyOn(nativePlaces,"isAway").mockImplementation(path => path === copy);
+    try { await folders.look(now,{links:link}); } finally { away.mockRestore(); }
     repository("copy");
     await folders.look(now,{links:link});
-    expect(asked).toEqual([[now,copy],[now],[now]]);
+    expect(asked).toEqual([[now,copy],[now],[now],[now]]);
 });
 it("names the command that deletes a container only where nothing is lost by it", () => {
     const text = (why: LeftContainer["why"]) => leftText([{name:"ccc-a",why}])!;
