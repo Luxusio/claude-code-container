@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { task, until } from "./kit.mjs";
+import { task, until, windows } from "./kit.mjs";
 
 /** What a finger cannot reach or hit: beyond the edge, or smaller than 24 px with the room around it that also counts. */
 const missed = () => {
@@ -42,6 +42,7 @@ await task("F5","휴대폰 크기 화면",async t => {
         await page.locator('.sections [data-section="environments"]').tap();
         await page.locator('[data-key="standard-environment"]').tap();
         await page.getByText("이 컴퓨터",{exact:true}).locator("visible=true").first().tap();
+        await page.getByText("컨테이너 없이 내 계정 권한으로").waitFor();
         await fits("environments");
     });
     await t.step("a new Claude session",async () => {
@@ -71,8 +72,8 @@ await task("F5","휴대폰 크기 화면",async t => {
         await page.locator("[data-tool=terminal]:visible").tap();
         await page.getByRole("button",{name:"새 셸"}).tap();
         await page.locator('[data-panel="terminal"] .xterm-screen').tap();
-        await page.keyboard.type("echo $((40+2))px\r");
-        await t.sees(page,"42px",'[data-panel="terminal"]',15000);
+        await page.keyboard.type(windows ? "echo %OS%px\r" : "echo $((40+2))px\r");
+        await t.sees(page,windows ? "Windows_NTpx" : "42px",'[data-panel="terminal"]',15000);
         await fits("shell");
     });
     await t.also("a panel closes with a finger",async () => { await page.getByRole("button",{name:"파일 닫기"}).tap(); await page.getByRole("button",{name:"파일 닫기"}).waitFor({state:"detached"}); });

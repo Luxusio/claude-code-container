@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, w
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attachFolders } from "../container/adapters/attached-folders.js";
-import { foldersOfContainers, hasEarlierContainers } from "../folders-of-containers.js";
+import { earlierContainers, foldersOfContainers, hasEarlierContainers } from "../folders-of-containers.js";
 import { beginContainerFolders, hadContainer, recordContainerFolders, recordEarlierContainers } from "../container-folders.js";
+import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const engine = vi.hoisted(() => ({spawn:vi.fn()}));
@@ -82,8 +83,11 @@ it.skipIf(process.platform === "win32")("asks the engine which folders its conta
     const mounts = [{Type:"bind",Source:"/srv/work",RW:true},{Type:"bind",Source:"/srv/read",RW:false},{Type:"volume",Source:"/var/lib/x",RW:true}];
     docker(`case "$*" in *"ps -aq"*) echo abc;; *) echo '${JSON.stringify([{Config:{Labels:{"ccc.project.path":"/srv/project"}},Mounts:mounts}])}';; esac\n`);
     expect(await foldersOfContainers()).toEqual(["/srv/work","/srv/project"]);
+    const labels = {"ccc.project.path":"/srv/project"}, made = [labels,{...labels,"ccc.profile":"work"},{...labels,"ccc.tools":"own"}].map(Labels => ({Config:{Labels},Mounts:[]}));
+    docker(`case "$*" in *"ps -aq"*) echo abc;; *) echo '${JSON.stringify(made)}';; esac\n`);
+    expect(await earlierContainers()).toEqual(["default","work"].map(profile => ({project:getProjectId("/srv/project"),profile})));
     docker("exit 1\n");
-    expect(await foldersOfContainers()).toBeUndefined();
+    expect([await foldersOfContainers(),await earlierContainers()]).toEqual([undefined,undefined]);
 });
 
 it("knows whether a container is left that shares the folders of the other tools with this computer", () => {

@@ -8,6 +8,7 @@ import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } fr
 import { connectionProblem } from "../../git/domain/connection.js";
 import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
+import { drives } from "../../project/adapters/drives.js";
 import type { Git, Status } from "../ports/index.js";
 import { movedBack, tryMove } from "./moving.js";
 import { clone, correctMarker, explain, line, linked, named, output, readLink, real, run, slashes, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
@@ -480,6 +481,8 @@ export const nativeGit: Git = {
             await read(["worktree","add","--quiet","--no-checkout",path,branch]);
             correctMarker(path,common);
         });
+        // A look meanwhile may have noted it as never asked.
+        drives.answered({path});
     },
     async complete(directory) {
         // The Git process of an ended server may still be writing files here.

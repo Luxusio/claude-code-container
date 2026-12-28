@@ -334,7 +334,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
     }
     async function permit() {
-        const own = draft(), meant = own.permit;
+        const own = drafts.hold(key()), meant = own().permit;
         const create: Create = {enabled:boxOf(allowed).checked,depth:Number(depth.control.value),children:Number(count.control.value),
             runtimes:chosen(tools),environments:chosen(spots)};
         const view = conversation.value();
@@ -348,7 +348,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!saved) return;
         if (saved.value.reduced && !saved.told) app.say(lessSaved);
         // What was changed meanwhile is not saved.
-        if (own.permit === meant) own.permit = undefined;
+        if (own().permit === meant) own().permit = undefined;
         if (id === key()) draw();
     }
     const unwatch = [

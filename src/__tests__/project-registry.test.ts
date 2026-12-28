@@ -336,16 +336,16 @@ it("leaves threads for others however many drives hang, also the one of CCC", as
             open++;
             return new Promise(done => { answers.push(() => { open--; done({dev:BigInt(path.charCodeAt(1))}); }); });
         });
-        // The folder on the disk of CCC comes last in the list and is still known. Two others were not asked, so nobody touches them.
+        // The folder on the disk of CCC comes last in the list and is still known. The third question goes to the third drive, and nobody touches the folder that was not asked.
         const looked = watch.look([...shares,own]);
-        await vi.advanceTimersByTimeAsync(2100);
+        await vi.advanceTimersByTimeAsync(4100);
         await looked;
-        expect([open,watch.isAway(own.path),...shares.map(f => watch.isAway(f.path))]).toEqual([2,false,true,true,true,true]);
+        expect([open,watch.isAway(own.path),...shares.map(f => watch.isAway(f.path))]).toEqual([3,false,true,true,true,true]);
         await watch.look([...shares,own]);
         await vi.advanceTimersByTimeAsync(60_000);
-        expect(open).toBe(2);
+        expect(open).toBe(3);
         // Each that answers makes room for the next one.
-        while (answers.length) { answers.shift()!(); await vi.advanceTimersByTimeAsync(0); expect(open).toBeLessThanOrEqual(2); }
+        while (answers.length) { answers.shift()!(); await vi.advanceTimersByTimeAsync(0); expect(open).toBeLessThanOrEqual(3); }
         expect(shares.map(f => watch.isPending(f.path))).toEqual([false,false,false,false]);
         expect(shares.map(f => watch.isAway(f.path))).toEqual([false,false,false,false]);
         const other = driveWatch(() => never()), stuck = other.look([own]);
@@ -410,7 +410,7 @@ it("touches no folder that was not asked yet, also when another look comes befor
         looks.push(projects.look());
         await vi.advanceTimersByTimeAsync(0);
         expect(states()).toEqual(["away","away","away","away"]);
-        await vi.advanceTimersByTimeAsync(1500);
+        await vi.advanceTimersByTimeAsync(2500);
         await Promise.all(looks);
         expect([states(),projects.located(["/disk"]).map(p => p.checkouts[0].state)]).toEqual([["away","away","away","away"],["away","away","away","away"]]);
         for (const {id,checkouts:[folder]} of all) {
@@ -434,13 +434,13 @@ it("asks first for what is on no drive in doubt, and says when a folder can be u
         expect([asked.slice(1),watch.isAway("/stick/1")]).toEqual([["/nas/1","/stick/1","/nas/2"],false]);
         await vi.advanceTimersByTimeAsync(2500);
         await looked;
-        // Both questions hang. A copy that comes now waits until one of them gives up, and the first look after that takes it before all others.
+        // Both questions hang. One that comes now is asked all the same, and another folder of the NAS waits until one of them gives up.
         const copy = placed("/usb/1","9");
         await watch.look([...folders,copy]);
-        expect(watch.isAway(copy.path)).toBe(true);
+        expect([watch.isAway(copy.path),asked.at(-1)]).toEqual([false,copy.path]);
         changed.mockClear();
         await vi.advanceTimersByTimeAsync(17_600);
-        expect([watch.isAway(copy.path),asked.at(-1)]).toEqual([false,"/nas/3"]);
+        expect(asked.at(-1)).toBe("/nas/3");
         await vi.advanceTimersByTimeAsync(2100);
         expect(changed).toHaveBeenCalled();
         // One that the user opens needs no question.
@@ -448,6 +448,21 @@ it("asks first for what is on no drive in doubt, and says when a folder can be u
         watch.answered(other);
         void watch.look([...folders,copy,other]);
         expect(watch.isAway(other.path)).toBe(false);
+    } finally { vi.useRealTimers(); }
+});
+it("asks a healthy drive that was never asked although two others never answer", async () => {
+    vi.useFakeTimers();
+    try {
+        const {projects,all,watch,states} = onDrives(["a","b","D"],path => path === "/a" || path === "/b" ? never() : Promise.resolve({dev:path === "/D" ? 4n : 1n}));
+        const looked = projects.look();
+        await vi.advanceTimersByTimeAsync(2100);
+        await looked;
+        expect(states()).toEqual(["away","away","ready"]);
+        expect(projects.resolve(all[2].id)).toBeDefined();
+        // Also a copy that is only planned.
+        watch.include(() => [{path:"/copy"}]);
+        await projects.look();
+        expect(watch.isAway("/copy")).toBe(false);
     } finally { vi.useRealTimers(); }
 });
 it("still says where a healthy folder is while its drive is asked again", async () => {
@@ -471,7 +486,7 @@ it("asks also for the folders that others name", async () => {
     const watch = driveWatch(path => path === "/copy" ? Promise.reject(Object.assign(new Error("down"),{code:"EHOSTDOWN"})) : Promise.resolve({dev:1n}));
     watch.include(() => [{path:"/copy"}]);
     await watch.look([]);
-    expect(watch.isAway("/copy/src")).toBe(true);
+    expect(watch.isAway("/copy" + sep + "src")).toBe(true);
 });
 it("opens a project after only the letter case of its folder was changed", () => {
     const projects = nativeProjects(), path = folder("App"), {id} = projects.open(path).project;
