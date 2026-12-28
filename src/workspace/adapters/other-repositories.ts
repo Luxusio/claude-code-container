@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { readLink } from "../../git/adapters/files.js";
 import { hostGit } from "../../git/adapters/host-git.js";
@@ -61,33 +61,59 @@ function read(directory: string, ...args: string[]): string[] {
     return result.stdout.split("\n").filter(Boolean);
 }
 
-/** The commits that somebody made in this repository, by its logs. Undefined if there is no log. */
-function madeIn(directory: string): Set<string> | undefined {
+/** What somebody did in this repository, by its logs. */
+function logged(directory: string) {
     const registrations = join(directory, "worktrees");
     const logs = [directory, ...(existsSync(registrations) ? readdirSync(registrations).map(name => join(registrations, name)) : [])]
         .map(place => join(place, "logs", "HEAD")).filter(existsSync);
-    return logs.length === 0 ? undefined : new Set(logs.flatMap(log => readFileSync(log, "utf-8").split("\n")).flatMap(line => {
-        const [, commit, action] = /^\S+ (\S+) .*?\t(\w*)/.exec(line) ?? [];
-        return commit && !["checkout", "clone", "fetch", "pull", "reset"].includes(action) ? [commit] : [];
-    }));
+    const entries = logs.flatMap(log => readFileSync(log, "utf-8").split("\n")).flatMap(line => {
+        const [, commit, at, action] = /^\S+ (\S+) .*> (\d+) \S+\t(\w*)/.exec(line) ?? [];
+        return commit ? [{ commit, at: Number(at), action }] : [];
+    });
+    return {
+        any: logs.length > 0, made: new Set(entries.filter(({ action }) => !["checkout", "clone", "fetch", "pull", "reset"].includes(action)).map(({ commit }) => commit)),
+        // Git writes this file once. In a copy it is younger than the first entry of the log.
+        since: [join(directory, "description")].filter(existsSync).map(file => statSync(file).mtimeMs / 1000).concat(entries.map(({ at }) => at)).reduce((first, at) => Math.min(first, at), Infinity),
+    };
+}
+
+/** All stashes. `refs/stash` itself holds only the newest one. */
+const stashes = (directory: string) => read(directory, "for-each-ref", "refs/stash").length > 0 ? read(directory, "rev-list", "-g", "refs/stash") : [];
+
+/** What the last fetch brought. Without a branch for it nothing else in the repository says where it is from. */
+function fetched(directory: string): string[] {
+    const heads = join(directory, "FETCH_HEAD");
+    return existsSync(heads) ? readFileSync(heads, "utf-8").split("\n").flatMap(line => /^([0-9a-f]{40,64})\t/.exec(line)?.[1] ?? []).slice(0, 500) : [];
 }
 
 /** The names and commits that nothing else has: no remote branch, and not the same repository in the source. */
 function onlyIn({ directory, counterpart }: Store): Map<string, string> {
-    const beyond = ["--not", "--remotes", "--"], all = read(directory, "rev-list", "--all", ...beyond);
+    const beyond = ["--not", "--remotes", ...fetched(directory), "--"], stashed = stashes(directory);
+    const all = [...read(directory, "rev-list", "--ignore-missing", "--all", "--format=%H %ct %ce", ...beyond).filter(row => !row.startsWith("commit ")), ...stashed]
+        .map(row => row.split(" "));
     if (all.length === 0) return new Map();
-    const kept = new Set(counterpart ? read(counterpart, "rev-list", "--all", "--") : []);
-    let lost = new Set(all.filter(commit => !kept.has(commit)));
+    const kept = new Set(counterpart ? [...read(counterpart, "rev-list", "--all", "--"), ...stashes(counterpart)] : []);
+    let lost = new Set(all.map(([commit]) => commit).filter(commit => !kept.has(commit)));
     if (lost.size > 0 && read(directory, "remote").length > 0) {
+        const { any, made, since } = logged(directory), own = new Set([...made, ...stashed]);
+        const settings = read(directory, "config", "--list");
+        // In a mirror every branch is one of the remote.
+        const mirror = settings.some(line => /^remote\..*\.fetch=.*:refs\/(?:heads\/.*|\*)$/.test(line));
+        if (!mirror) {
+            for (const commit of read(directory, "rev-list", "--ignore-missing", "--branches", "--glob=refs/stas[h]", ...beyond)) own.add(commit);
+            // The log of a working tree goes with it. The user may have made there what is younger than this repository.
+            const user = process.env.GIT_COMMITTER_EMAIL ?? settings.filter(line => line.startsWith("user.email=")).at(-1)?.slice("user.email=".length);
+            for (const [commit, at, by] of all) if (by && by === user && Number(at) > since) own.add(commit);
+        }
         // Tags and the commit of a submodule are often on no branch any more. They were fetched, unless they were made here.
-        const branches = new Set(read(directory, "rev-list", "--branches", "--glob=refs/stas[h]", ...beyond)), made = madeIn(directory);
-        lost = new Set([...lost].filter(commit => branches.has(commit) || !made || made.has(commit)));
+        lost = new Set([...lost].filter(commit => own.has(commit) || !any && !mirror));
     }
     const names = new Map<string, string>();
     for (const row of read(directory, "for-each-ref", "--format=%(refname:short) %(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)")) {
         const [name, commit] = row.split(" ");
         if (lost.has(commit)) names.set(commit, name);
     }
+    for (const [i, commit] of stashed.entries()) if (lost.has(commit)) names.set(commit, `stash@{${i}}`);
     for (const row of read(directory, "worktree", "list", "--porcelain")) {
         const commit = /^HEAD (.+)$/.exec(row)?.[1];
         if (commit && lost.has(commit) && !names.has(commit)) names.set(commit, "HEAD");
@@ -120,6 +146,7 @@ export function commitsOnlyHere(sourcePath: string, workspacePath: string): stri
                 : checkout ? "Push them to keep them." : `Move ${terminalSafe(path)} elsewhere to keep them, or push them.`;
             return [`${start}holds commits that ccc finds nowhere else (${shown}), so it does not delete them, also not with -f. ${way}${end}`];
         } catch (error) {
+            if (isTracked(directory)) return [];
             return [`${start}Git cannot read this repository, so ccc does not know what would be lost, and does not delete it, also not with -f: `
                 + `${terminalSafe((error as Error).message)}${checkout ? "" : ` Move ${terminalSafe(path)} elsewhere to keep it.`}${end}`];
         }

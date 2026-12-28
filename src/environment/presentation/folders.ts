@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Decision } from "../../agent/application/asks.js";
+import { answerTo } from "../../agent/domain/index.js";
 import { allowedFolders, allowFolder, forgetFolder, isSameFolder, leavingFolders, openableFolder, placeInContainer, takeFolder } from "../../folder-access.js";
+import { isElsewhere } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { FolderRequestStore } from "../adapters/state.js";
@@ -12,6 +14,7 @@ const refusals = {
     "not-absolute":"Give the full path as the user's computer has it, for example C:\\Users\\name\\photos or /home/name/photos.",
     missing:"There is no such folder on the user's computer. Ask the user where it is.",
     "too-wide":"That is a whole drive or home folder. Ask for the one folder that you need.",
+    elsewhere:"That folder is on another computer. Ask the user to put what you need into a folder of this one.",
     settings:"The settings of CCC are never opened.",
     own:"That is in the project, which you have already.",
 };
@@ -28,21 +31,36 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
         return true;
     });
     const changed = (project: string) => { events.publish({type:"environment.chosen",project}); };
-    async function open(root: string, path: string, readonly: boolean) {
+    async function open(project: string, root: string, path: string, readonly: boolean) {
         if (!isSameFolder({path},root)) throw new ServerError("folder-not-attached","The folder is gone or leads to another one.");
         // Attached first: a folder that the container does not have must not count as opened.
-        await change({root,path,open:true,...(readonly ? {readonly} : {})});
+        try { await change({root,path,open:true,...(readonly ? {readonly} : {})}); }
+        catch (error) {
+            // Some containers of the project may have it already.
+            const before = allowedFolders(root).find(f => f.path === path);
+            if (!before) allowFolder(root,{path,at:Date.now()});
+            await (before ? change({root,path,open:true,...(before.readonly ? {readonly:true} : {})}) : close(project,root,path)).catch(report);
+            throw error;
+        }
         allowFolder(root,{path,at:Date.now(),...(readonly ? {readonly:true} : {})});
+    }
+    /** Throws while a program in a container still uses it. The folder stays on the list as `leaving` then. */
+    async function close(project: string, root: string, path: string) {
+        takeFolder(root,path);
+        changed(project);
+        await change({root,path,open:false});
+        forgetFolder(root,path);
+        changed(project);
     }
     /** Shows the card. The request is kept until the session knows the decision, because the server may end before that. */
     function ask(asks: Asks, root: string, {id,project,session,path,reason,readonly}: FolderRequest) {
         const at = placeInContainer(path);
         asks.ask(session,{id,tool:"folder_request",about:{description:reason,folder:path,...(readonly ? {access:onlyRead} : {})}},async ({allow,answers}: Decision) => {
             const reads = readonly || answers?.access === onlyRead;
-            if (allow) await open(root,path,reads);
+            if (allow) await open(project,root,path,reads);
             services.delegation?.registry(project)?.tell(session,allow
                 ? `The user opened the folder ${path} for you. In this container it is ${at}${reads ? ", read only" : ". What you change there is changed in the original"}.`
-                : `The user did not open the folder ${path}. Do not ask for it again. Go on without it, or say what you cannot do.`,id);
+                : `The user did not open the folder ${path}. Do not ask for it again. Go on without it, or say what you cannot do.`,answerTo(id));
             forget(id);
             changed(project);
         });
@@ -52,7 +70,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
         const own = (await sessions.list(project)).sessions.find(s => s.id === session);
         if (own?.source !== "ccc") return {state:"refused",why:"CCC does not know this session."};
         if (own.refs.environment !== "docker") return {state:"not needed",why:"You run on the user's computer itself and can open the path directly."};
-        const asks = services.delegation?.asks(project), root = projects.resolve(project,own.refs.cwdRef).checkout.path, found = openableFolder(wanted,root);
+        const asks = services.delegation?.asks(project), root = projects.resolve(project,own.refs.cwdRef).checkout.path, found = isElsewhere(wanted,root) ? {refused:"elsewhere" as const} : openableFolder(wanted,root);
         if (!asks) return {state:"refused",why:"CCC cannot ask the user now. Try again later."};
         if ("refused" in found) return {state:"refused",why:refusals[found.refused]};
         const {path} = found, at = placeInContainer(path), before = allowedFolders(root).find(f => f.path === path && isSameFolder(f,root));
@@ -83,14 +101,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
         },
         /** `leaving`: the user took it back, but a container may still have it. */
         list:(root: string) => [...allowedFolders(root),...leavingFolders(root).map(f => ({...f,leaving:true as const}))].map(({mark:_mark,project:_project,...f}) => f),
-        /** Throws while a program in a container still uses it. The folder stays on the list as `leaving` then. */
-        async close(project: string, root: string, path: string) {
-            takeFolder(root,path);
-            changed(project);
-            await change({root,path,open:false});
-            forgetFolder(root,path);
-            changed(project);
-        },
+        close,
         /** After a start of the server: asks again what nobody has answered, and takes away what could not be taken away before. */
         async resume() {
             for (const wish of store.read()) try {

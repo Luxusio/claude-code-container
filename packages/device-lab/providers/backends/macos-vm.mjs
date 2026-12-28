@@ -1,6 +1,7 @@
 import { macosTartSizeArguments } from "../domain/macos-vm-size.mjs";
 import { BOOT_MAXIMUM_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
+import { sameOpenedFile, statOfOpened, statOfPath } from "../adapters/state/file-identity.mjs";
 import { usableVmKey } from "../adapters/vm-key.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { macosImageProviderRefusal } from "../domain/macos-image-snapshots.mjs";
@@ -37,7 +38,6 @@ import {
     constants as fsConstants,
     existsSync,
     fchmodSync,
-    fstatSync,
     lstatSync,
     mkdirSync,
     mkdtempSync,
@@ -359,14 +359,10 @@ function writeMacosExecutableArtifact(path, value, options = {}) {
                 offset += count;
             }
             try { fchmodSync(descriptor, 0o700); } catch { /* best effort on non-POSIX filesystems */ }
-            const opened = fstatSync(descriptor);
-            const current = lstatSync(temporaryPath);
+            const opened = statOfOpened(descriptor);
+            const current = statOfPath(temporaryPath);
             ensureMacosDirectory(directory);
-            if (!opened.isFile() || !current.isFile() || current.isSymbolicLink()
-                || opened.nlink !== 1 || current.nlink !== 1
-                || opened.size !== content.length || current.size !== content.length
-                || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-                || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) {
+            if (!sameOpenedFile(opened, current, content.length)) {
                 throw new Error("macos-artifact-file-invalid");
             }
             closeSync(descriptor);
@@ -374,11 +370,8 @@ function writeMacosExecutableArtifact(path, value, options = {}) {
             ensureMacosDirectory(directory);
             renameSync(temporaryPath, path);
             renamed = true;
-            const installed = lstatSync(path);
-            if (!installed.isFile() || installed.isSymbolicLink() || installed.nlink !== 1
-                || installed.size !== content.length
-                || (opened.dev !== 0 && installed.dev !== 0 && opened.dev !== installed.dev)
-                || (opened.ino !== 0 && installed.ino !== 0 && opened.ino !== installed.ino)) {
+            const installed = statOfPath(path);
+            if (!sameOpenedFile(opened, installed, content.length)) {
                 throw new Error("macos-artifact-install-invalid");
             }
             return path;

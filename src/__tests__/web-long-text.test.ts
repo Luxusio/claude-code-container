@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { App } from "../../web/app/contract.js";
+import { createChange } from "../../web/app/change.js";
+import { RequestError, type App } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import { mountAssistant } from "../../web/assistant/panel.js";
 import { runDetail } from "../../web/automation/runs.js";
@@ -90,6 +91,38 @@ it("says that a text is too long for a session instead of cutting it", async () 
     labelled(root,"보내기").press();
     await settle();
     expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5));
+    talk.dispose();
+});
+
+const opened = (more: object) => ({key:"k",project:"p",placeholder:"",empty:"",entries:[],say:async () => undefined,...more});
+it("keeps what is being written in sight when nothing can be said any more", () => {
+    const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), box = () => root.querySelector(".talk-compose")!.hidden, say = vi.fn(async () => undefined);
+    talk.setVisible(true);
+    talk.show(undefined,true,false,opened({say}));
+    type(labelled(root,"세션에 할 말"),"반쯤 쓴 글");
+    talk.show(undefined,true,false,opened({say,cannot:"닫혔습니다."}));
+    expect([box(),labelled(root,"세션에 할 말").value,talk.written("k")]).toEqual([false,"반쯤 쓴 글",true]);
+    labelled(root,"보내기").press();
+    expect(say).not.toHaveBeenCalled();
+    type(labelled(root,"세션에 할 말"),"");
+    talk.show(undefined,true,false,opened({say,cannot:"닫혔습니다."}));
+    expect(box()).toBe(true);
+    talk.dispose();
+});
+
+it("says at the message why it was not sent, and nowhere else while the user looks at it", async () => {
+    const failed = vi.fn(), refuse = async () => { throw new RequestError("limit","자리가 없습니다."); };
+    const change = createChange({allow:async () => false,failed,say() {},send:refuse as never,tell() {},projectName:() => undefined});
+    // As the host of a panel that shows the project and not this session.
+    const own = {...app().app,request:() => new Promise(() => undefined),change:((c: object) => change({shown:() => false,...c} as never)) as App["change"]} as App;
+    const talk = createTalk(own,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true);
+    talk.show({id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never,true,false,opened({say:refuse}));
+    type(labelled(root,"세션에 할 말"),"안녕");
+    labelled(root,"보내기").press();
+    await settle();
+    expect(root.textContent).toContain("보내지 못했습니다. 자리가 없습니다.");
+    expect(failed).not.toHaveBeenCalled();
     talk.dispose();
 });
 

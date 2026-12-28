@@ -4,8 +4,17 @@ import type { Schema } from "./schema.js";
 import type { Answer, Wait } from "./run.js";
 
 export type Result = {output: Json; stop?: string} | {wait: Omit<Wait,"id">};
-const text: Schema = {type:"string",minLength:1,maxLength:4000};
+/** It may carry the answer of an agent, so a long one is shortened when it is asked. */
+const text: Schema = {type:"string",minLength:1}, longestQuestion = 4000;
 const choice: Schema = {type:"object",properties:{id:{type:"string",title:"구분값",minLength:1,maxLength:60},label:{type:"string",title:"표시할 글",minLength:1,maxLength:200}},required:["id","label"],additionalProperties:false};
+
+/** The text as it is, or its beginning and its end with a note between them. `where`: a sentence about where all of it is. */
+export function fitted(text: string, most: number, where = "") {
+    if (text.length <= most) return text;
+    const note = "\n\n… (너무 길어 가운데를 줄였습니다." + where + ") …\n\n", half = Math.floor((most - note.length) / 2);
+    return text.slice(0,half).replace(/[\ud800-\udbff]$/,"") + note + text.slice(-half).replace(/^[\udc00-\udfff]/,"");
+}
+const asked = (question: unknown) => fitted(String(question),longestQuestion," 전체 글은 이 실행의 기록에 있습니다.");
 
 /** Steps of the engine itself. They touch nothing outside the run. */
 export const controls: OperationInfo[] = [
@@ -34,10 +43,10 @@ export function control(id: string, input: JsonObject, context: {startedAt: numb
             const until = startedAt + Math.round(Number(input.minutes) * 60000);
             return now >= until ? {output:{until}} : {wait:{reason:"time",key:"delay",until}};
         }
-        case "ask": return answer ? {output:{...answer}} : {wait:{reason:"answer",key:"ask",question:String(input.question),
+        case "ask": return answer ? {output:{...answer}} : {wait:{reason:"answer",key:"ask",question:asked(input.question),
             ...(Array.isArray(input.choices) && input.choices.length ? {choices:input.choices as unknown as Wait["choices"]} : {})}};
         case "approve":
-            if (!answer) return {wait:{reason:"approval",key:"approve",question:String(input.question),choices:approval}};
+            if (!answer) return {wait:{reason:"approval",key:"approve",question:asked(input.question),choices:approval}};
             return answer.choice === "approve" ? {output:{approved:true}} : {output:{approved:false},stop:"승인이 거절되어 끝냈습니다."};
     }
     throw new AutomationError("step-missing","단계를 찾을 수 없습니다: " + id);

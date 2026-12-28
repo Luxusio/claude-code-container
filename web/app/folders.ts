@@ -41,6 +41,10 @@ function mainOnes(folders: Used[]) {
     return paths.map((path): Used => folders.find(f => f.path === path) ?? {path});
 }
 
+/** Why a folder that the user named could not be used. Nothing says that it was ever there. */
+export const folderFailure = (app: App, error: unknown) =>
+    failure(app,error,(error as {code?: string} | undefined)?.code === "folder-missing" ? {why:"이 경로에 폴더가 없습니다. 경로를 확인하거나 목록에서 고르세요."} : {});
+
 /** Choosing a folder of this computer: walking through the list, or typing the path. The folder that is open is the choice. */
 export function createFolders(app: App, changed: () => void) {
     const path = input({code:true,placeholder:"폴더를 고르거나 전체 경로를 입력하세요",label:"폴더의 전체 경로"});
@@ -54,6 +58,8 @@ export function createFolders(app: App, changed: () => void) {
     path.setAttribute("aria-describedby",wrong.id);
     const above = (folder?: Listing) => setButton(up,{blocked:folder?.parent === undefined ? "위에 다른 폴더가 없습니다." : ""});
     above();
+    /** The notice says why the choice was refused. Until there is another choice, that counts more than whether the folder can be read. */
+    let refusal = false;
     let shown: Listing | undefined, home: string | undefined, turn = 0, typing = 0;
     /** The path as the user left it, until a folder that was clicked has been read. */
     let kept = "";
@@ -89,8 +95,12 @@ export function createFolders(app: App, changed: () => void) {
         for (const b of buttons()) b.removeAttribute("aria-busy");
         row?.setAttribute("aria-busy","true");
     }
+    function clear() {
+        refusal = false;
+        trouble.replaceChildren();
+    }
     function failed(error: unknown) {
-        trouble.replaceChildren(failure(app,error) ?? "");
+        if (!refusal) trouble.replaceChildren(folderFailure(app,error) ?? "");
         wait();
         if (shown) return;
         // Without a first list there is nothing to click, so offer it again, also by itself once the server is back.
@@ -108,7 +118,7 @@ export function createFolders(app: App, changed: () => void) {
         const mine = ++turn;
         wait(row);
         again.hidden = true;
-        trouble.replaceChildren();
+        if (chosen || !refusal) clear();
         if (chosen && to !== undefined) choose(to);
         try {
             const [next,before] = await Promise.all([app.request<Listing>("folderBrowse",to === undefined ? {} : {path:to}),to === undefined
@@ -146,8 +156,8 @@ export function createFolders(app: App, changed: () => void) {
         if (shown) {
             turn++;
             wait();
-            trouble.replaceChildren();
         }
+        if (shown || refusal) clear();
         follow();
     });
     list.addEventListener("keydown",event => {
@@ -159,6 +169,12 @@ export function createFolders(app: App, changed: () => void) {
     void go(undefined);
     return {
         root:h("div",{class:"folders"},h("div",{class:"where"},up,path),wrong,list,note,trouble,again),
+        /** Says why what the user started with the choice did not work. */
+        refused(error: unknown) {
+            const shown = folderFailure(app,error);
+            refusal = !!shown;
+            if (shown) trouble.replaceChildren(shown);
+        },
         /** The chosen folder and its name for a button, or why there is none. */
         choice() {
             const typed = typedFolder(path.value,home);

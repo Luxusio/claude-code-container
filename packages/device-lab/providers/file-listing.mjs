@@ -1,6 +1,7 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, realpathSync } from "node:fs";
+import { closeSync, constants, lstatSync, openSync, opendirSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { jsonResult } from "./responses.mjs";
+import { sameFile, statOfOpened, statOfPath } from "./adapters/state/file-identity.mjs";
 
 export const LIST_FILES_DEFAULT_LIMIT = 100;
 export const LIST_FILES_MAX_LIMIT = 500;
@@ -84,12 +85,12 @@ export function listContainedDirectory(containerRoot, requestedPath, limit = LIS
     if (subpath === ".." || subpath.startsWith(`..${sep}`) || resolve(root, subpath) !== path) throw new Error("list-files-container-escape");
     const components = [root];
     for (const part of subpath.split(sep).filter(Boolean)) components.push(join(components.at(-1), part));
-    const identities = components.map(component => ({ path: component, stat: lstatSync(component) }));
+    const identities = components.map(component => ({ path: component, stat: statOfPath(component) }));
     const assertBound = () => {
         if (realpathSync(containerRoot) !== root) throw new Error("list-files-container-changed");
         for (const item of identities) {
-            const now = lstatSync(item.path);
-            if (!now.isDirectory() || now.isSymbolicLink() || now.dev !== item.stat.dev || now.ino !== item.stat.ino) throw new Error("list-files-container-changed");
+            const now = statOfPath(item.path);
+            if (!now.isDirectory() || now.isSymbolicLink() || !sameFile(now, item.stat)) throw new Error("list-files-container-changed");
         }
         if (realpathSync(path) !== path) throw new Error("list-files-container-escape");
     };
@@ -97,8 +98,8 @@ export function listContainedDirectory(containerRoot, requestedPath, limit = LIS
     const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     let directory;
     try {
-        const bound = fstatSync(fd), expected = identities.at(-1).stat;
-        if (bound.dev !== expected.dev || bound.ino !== expected.ino) throw new Error("list-files-container-changed");
+        const bound = statOfOpened(fd), expected = identities.at(-1).stat;
+        if (!sameFile(bound, expected)) throw new Error("list-files-container-changed");
         const anchor = process.platform === "linux" ? `/proc/self/fd/${fd}` : path;
         directory = opendirSync(anchor);
         assertBound();

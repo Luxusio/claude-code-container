@@ -87,3 +87,12 @@ it("calls an address moved only when CCC does not listen there any more", async 
     origins = ["http://127.0.0.1:2"];
     expect(s.webhook.address(id)).toMatchObject({before:"http://127.0.0.1:1/hooks/automation/" + id});
 });
+
+it("answers the ping of a new webhook of GitHub and starts nothing for it", async () => {
+    const {id,secret} = listening(), content = Buffer.from('{"zen":"x","hook_id":1}'), headers = {"x-github-delivery":randomUUID(),"x-hub-signature-256":signature(secret,content)};
+    expect(await send(id,{...headers,"x-github-event":"ping","x-hub-signature-256":signature(none,content)},content)).toBe(401);
+    expect(await send(id,{...headers,"x-github-event":"ping"},content)).toBe(200);
+    expect(runs()).toBe(0);
+    expect(await send(id,{...headers,"x-github-event":"issues"},content)).toBe(202);
+    expect(runs()).toBe(1);
+});

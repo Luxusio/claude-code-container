@@ -218,6 +218,8 @@ describe("runtime capability native facade", () => {
     });
     it.each([false, true])("preserves WSL kernel observation, mirrored=%s", mirrored => {
         vi.stubEnv("WSL_DISTRO_NAME", "Ubuntu"); native.exists.mockReturnValue(mirrored);
+        const implementation = native.spawn.getMockImplementation()!;
+        native.spawn.mockImplementation((command: string, args: string[]) => args.at(-1) === "{{.OperatingSystem}}" ? result(0, "Rancher Desktop WSL Distribution") : implementation(command, args));
         expect(runtime.getRuntimeInfo().remote).toBe(!mirrored); expect(native.exists).toHaveBeenCalledExactlyOnceWith("/sys/class/net/loopback0");
     });
 

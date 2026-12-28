@@ -47,6 +47,7 @@ import type { ImageTagOutcome } from "./container/ports/container-image-preparat
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
+import { sameFile } from "./file-identity.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
@@ -95,7 +96,7 @@ import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
 import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
 import { separateFolder } from "./account/adapters/profile-settings.js";
-import { toolBind } from "./credentials/adapters/tool-folders.js";
+import { copyToolSettings, earlierToolBind, forgetShared, noteShared, toolBind } from "./credentials/adapters/tool-folders.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 import { gitSshCommand } from "./credentials/adapters/ssh-material.js";
@@ -125,7 +126,6 @@ import {
     normalizedHostPath,
     projectPathIdentityMatches,
     proveStoppedContainerProjectBindSource,
-    sameFileIdentity,
     type BindMountSourceIdentity,
     type InspectedContainerMount,
     type RequiredContainerMount,
@@ -190,7 +190,7 @@ type PreparedDeviceLabMountSources = {
 function sourceIdentity(
     path: string,
     kind: MountSourceIdentity["kind"],
-    stat: { dev?: number | bigint; ino?: number | bigint },
+    stat: { dev?: bigint; ino?: bigint },
 ): MountSourceIdentity {
     if (stat.dev === undefined || stat.ino === undefined) {
         throw new Error(`filesystem identity is unavailable for mount source: ${path}`);
@@ -220,7 +220,7 @@ function assertStableDirectory(path: string, label: string): MountSourceIdentity
         throw new Error(`${label} must not traverse symbolic links: ${path}`);
     }
     const after = lstatSync(path, { bigint: true });
-    if (after.isSymbolicLink() || !after.isDirectory() || !sameFileIdentity(before, after)) {
+    if (after.isSymbolicLink() || !after.isDirectory() || !sameFile(before, after)) {
         throw new Error(`${label} changed while it was being validated: ${path}`);
     }
     return sourceIdentity(canonical, "directory", after);
@@ -259,7 +259,7 @@ function stableRegularFile(path: string, label: string): MountSourceIdentity | u
         const opened = fstatSync(fd, { bigint: true });
         const after = lstatSync(path, { bigint: true });
         if (!opened.isFile() || after.isSymbolicLink() || !after.isFile()
-            || !sameFileIdentity(before, opened) || !sameFileIdentity(opened, after)) {
+            || !sameFile(before, opened) || !sameFile(opened, after)) {
             throw new Error(`${label} changed while it was being validated: ${path}`);
         }
         identity = sourceIdentity(canonical, "file", opened);
@@ -1964,10 +1964,11 @@ function startProjectContainerLocked(
     if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
         throw new ContainerSocketAccessError(fullPath, cli, profile);
     }
+    const sourceAt = (containerPath: string) => (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
+        ?.find(mount => mount?.Destination === containerPath)?.Source;
     // Nor is the other agent path that a container was made with, as long as it can start with it.
     const agentIndex = verificationMounts.findIndex(mount => mount.containerPath === "/tmp/ssh-agent.sock");
-    const agentPath = (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
-        ?.find(mount => mount?.Destination === "/tmp/ssh-agent.sock")?.Source;
+    const agentPath = sourceAt("/tmp/ssh-agent.sock");
     const agentPlace = typeof agentPath !== "string" ? undefined
         : earlierAgentPlace(agentPath, previousContainer!, runtimeInfo.dockerDesktop, ownPaths);
     // Docker Desktop keeps its own copy of such a mount, so only a start can tell whether it is still there.
@@ -1975,6 +1976,16 @@ function startProjectContainerLocked(
     const alreadyRunning = (previousContainer?.State as { Running?: boolean } | undefined)?.Running === true;
     // While it runs, the link says which agent it was started with.
     if (!alreadyRunning) pointAgent();
+    // One that an earlier version made goes on with the folders of the tools that it shares with this computer, and gets nothing else.
+    const sharedTools = credentialMounts.flatMap(mount => {
+        const earlier = earlierToolBind(mount, sourceAt(mount.containerPath), profile);
+        return earlier === mount ? [] : [earlier];
+    });
+    for (const { hostPath, containerPath } of sharedTools) {
+        verificationMounts[verificationMounts.findIndex(mount => mount.containerPath === containerPath)] = filesystemBind(hostPath, containerPath, false);
+    }
+    if (sharedTools.length) recordContainerFolders(sharedTools.map(mount => mount.hostPath));
+    else if (previousContainer) copyToolSettings(credentialMounts, containerName, profile);
     let takeStandInAway: (() => void) | undefined;
     let agentNote: string | undefined;
     if (agentPlace && presentAgent) {
@@ -2140,12 +2151,16 @@ function startProjectContainerLocked(
             managedProjectPath: fullPath,
             initiallyRunningContainerId,
             replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
-            assertReplacementApproved,
+            assertReplacementApproved: replacement => { assertReplacementApproved?.(sharedTools.length ? { ...replacement, sharedTools: true } : replacement); },
             onRecreate,
         });
     } finally { takeStandInAway?.(); }
     if (existingLifecycle.kind === "joined") {
         if (agentNote) console.error(`[ccc] ${agentNote}`);
+        if (sharedTools.length && noteShared(containerName, profile)) {
+            console.error("[ccc] This container goes on using this computer's sign-ins and conversations of Gemini, Antigravity and OpenCode. A new container has its own, "
+                + "so you sign in there once. To make it anew: `ccc rm`, then `ccc`. What was installed or saved in it outside of the project is lost then.");
+        }
         return containerName;
     }
     if (existingContainerId !== undefined) {
@@ -2182,7 +2197,10 @@ function startProjectContainerLocked(
                 projectMountIdentity,
                 bindGuard,
             );
-            if (verification.kind === "verified") publishStarted(id);
+            if (verification.kind === "verified") {
+                forgetShared(containerName, profile);
+                publishStarted(id);
+            }
             return verification;
         },
         syncMcp: (id) => { queueHelper(id, syncManagedMcpBundles); },
@@ -2194,6 +2212,7 @@ function startProjectContainerLocked(
         prepareRunArgs: () => {
             beforeMutation();
             pointAgent();
+            copyToolSettings(credentialMounts, containerName, profile);
             // CCC_DISABLE_PROXY is the escape hatch when the runtime-detect
             // heuristics get it wrong (exotic VPN/networking setups, mirrored
             // mode we failed to recognize, etc). Without the proxy only the host

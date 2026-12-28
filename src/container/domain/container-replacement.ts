@@ -1,5 +1,6 @@
 /** What a start would replace. */
-export interface ContainerReplacement { containerId: string; running: boolean; reason: string }
+/** `sharedTools`: it has the folders of Gemini, Antigravity and OpenCode of this computer, which the new one does not get. */
+export interface ContainerReplacement { containerId: string; running: boolean; reason: string; sharedTools?: true }
 
 /** Raised before anything changes, so that the user can be asked without holding up other terminals at the locks. */
 export class ContainerReplacementUnapprovedError extends Error {
@@ -20,20 +21,20 @@ export class ContainerReplacementDeclinedError extends Error {
 /** A place in a container of an earlier CCC says little to the user as "unexpected mount". */
 const told = (reason: string) => reason.replace(/^unexpected mount (?=\/)/, "it still has a folder that CCC no longer shares, ");
 
-export const replacementQuestion = ({ containerId, reason }: ContainerReplacement): string =>
+export const replacementQuestion = ({ containerId, running, reason, sharedTools }: ContainerReplacement): string =>
     `CCC has to make the container of this project anew (${containerId.slice(0, 12)}: ${told(reason)}).\n`
+    + (running ? "  It is running. What still runs in it ends.\n" : "")
     + "  Lost: programs installed with apt and their data, /tmp, and most files in /home/ccc.\n"
-    + "  Kept: the project, sign-ins and conversations of Claude and Codex, ~/.ssh, and tools installed with mise.\n"
-    + "  If Gemini, Antigravity or OpenCode used the sign-in of this computer until now, sign in once more in the new container.\n"
+    + `  Kept: the project, ${sharedTools ? "sign-ins and conversations of Claude and Codex" : "AI logins and conversations"}, ~/.ssh, and tools installed with mise.\n`
+    + (sharedTools ? "  Gemini, Antigravity and OpenCode: you sign in once in the new one. Earlier OpenCode conversations can only be read then.\n" : "")
     + "Make it anew? [y/N] ";
 
-export function replacementDeclined({ containerId, running, reason }: ContainerReplacement, asked: boolean, runtime: string): string {
+export function replacementDeclined({ containerId, reason }: ContainerReplacement, asked: boolean, runtime: string): string {
     const id = containerId.slice(0, 12);
     return [
         asked ? "The container was left as it is. Nothing was removed."
             : `The container of this project has to be made anew (${told(reason)}), and files in it would be lost. Nobody could be asked here, so nothing was removed.`,
         `To copy files out of it: ${runtime} cp ${id}:/path/in/the/container .`,
-        ...running ? [] : [`To go on with the old one, if CCC can still use it: ${runtime} start ${id}, then the same command again.`],
-        `To make it anew: run ccc in ${asked ? "this folder again" : "a terminal in this folder"} and answer y.`,
+        `To make it anew: run the same command ${asked ? "again" : "in a terminal"} and answer y.`,
     ].join("\n");
 }

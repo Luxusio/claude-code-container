@@ -134,8 +134,8 @@ describe("native destructive lifecycle composition", () => {
         native.runtime.mockReturnValueOnce("docker").mockReturnValueOnce("podman");
         const f = fixture(); expect(f.lifecycle.remove("input")).toBeUndefined();
         expect(native.spawn.mock.calls).toEqual([
-            ["docker", ["stop", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }],
-            ["docker", ["rm", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }],
+            ["docker", ["stop", id], { stdio: ["ignore", "ignore", "inherit"], timeout: 120000, killSignal: "SIGKILL", windowsHide: true }],
+            ["docker", ["rm", id], { stdio: ["ignore", "ignore", "inherit"], timeout: 120000, killSignal: "SIGKILL", windowsHide: true }],
         ]);
         expect(native.runtime).toHaveBeenCalledTimes(1);
         expect(native.order).toEqual([fixtureStopping, "log:Container stopped", fixtureRemoving, "log:Container removed"]);
@@ -173,10 +173,8 @@ describe("native destructive lifecycle composition", () => {
         let failure: unknown;
         try { f.lifecycle[operation]("input"); } catch (error) { failure = error; }
         expect(failure).toBeInstanceOf(Error);
-        expect((failure as Error).message).toContain('Container for workspace "/full/project" has 2 remaining session ownership claim(s) after reconciliation; active or unobservable sessions and incomplete cleanup records are preserved.');
-        expect((failure as Error).message).toContain("Remaining records are not necessarily active sessions");
-        expect((failure as Error).message).toContain("--force can interrupt active sessions and clean this project's devices");
-        expect((failure as Error).message).toContain("uncertain predecessor records remain unresolved");
+        expect((failure as Error).message).toContain('2 sessions of "/full/project" are still open, so the container was left as it is.');
+        expect((failure as Error).message).toContain("To end them now, with what runs in them and the devices of this project");
         expect((failure as Error).message).toContain(`ccc --runtime docker ${operation === "stop" ? "stop" : "rm"} --force`);
         expect(f.order).toEqual(["resolve:input", "project:/full/project", "lock:project-id", "unlock"]);
         expect(native.order).toEqual([]); expect(native.runtime).toHaveBeenCalledTimes(1); expect(native.spawn).not.toHaveBeenCalled();
@@ -264,7 +262,7 @@ describe("native destructive lifecycle composition", () => {
     it("propagates presentation failure after stop without removal or rollback", () => {
         vi.mocked(console.log).mockImplementation(message => { if (message === "Container stopped") throw new Error("log-failed"); });
         const f = fixture(); expect(() => f.lifecycle.remove("input")).toThrow("log-failed");
-        expect(native.spawn.mock.calls).toEqual([["docker", ["stop", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }]]);
+        expect(native.spawn.mock.calls).toEqual([["docker", ["stop", id], { stdio: ["ignore", "ignore", "inherit"], timeout: 120000, killSignal: "SIGKILL", windowsHide: true }]]);
     });
 });
 
@@ -303,15 +301,15 @@ describe("public Docker destructive facade through actual application and compos
         ]);
         expect(native.cleanup).toHaveBeenCalledExactlyOnceWith(resolve(root), 5000, undefined);
         expect(native.spawn.mock.calls.filter(call => ["stop", "rm"].includes(call[1][0]))).toEqual([
-            ["docker", ["stop", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }],
-            ...(operation === "remove" ? [["docker", ["rm", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }]] : []),
+            ["docker", ["stop", id], { stdio: ["ignore", "ignore", "inherit"], timeout: 120000, killSignal: "SIGKILL", windowsHide: true }],
+            ...(operation === "remove" ? [["docker", ["rm", id], { stdio: ["ignore", "ignore", "inherit"], timeout: 120000, killSignal: "SIGKILL", windowsHide: true }]] : []),
         ]);
     });
 
     it.each(["stop", "remove"] as const)("%s preserves raw-claim refusal and explicit force under profile lock", operation => {
         provider(); native.claims.mockReturnValue(["raw-claim"]);
         const execute = operation === "stop" ? stopProjectContainer : removeProjectContainer;
-        expect(() => execute(root, "work")).toThrow(`Container for workspace ${JSON.stringify(resolve(root))} has 1 remaining session ownership claim(s) after reconciliation; active or unobservable sessions and incomplete cleanup records are preserved.`);
+        expect(() => execute(root, "work")).toThrow(`A session of ${JSON.stringify(resolve(root))} is still open, so the container was left as it is.`);
         expect(native.spawn).not.toHaveBeenCalled(); expect(native.cleanup).not.toHaveBeenCalled();
         expect(native.lock).toHaveBeenCalledWith(`${getProjectId(root)}--p--work`, expect.any(Function));
         expect(execute(root, "work", { force: true })).toBeUndefined();
@@ -320,7 +318,7 @@ describe("public Docker destructive facade through actual application and compos
 
     it("passes selected project and profile into claim reconciliation before administrative veto", () => {
         provider(); native.claims.mockReturnValue(["remaining-record"]);
-        expect(() => stopProjectContainer(root, "work")).toThrow(/remaining session ownership claim/);
+        expect(() => stopProjectContainer(root, "work")).toThrow(/is still open/);
         expect(native.claims).toHaveBeenCalledExactlyOnceWith(`${getProjectId(root)}--p--work`, {
             projectPath: resolve(root), profile: "work",
         });
@@ -368,7 +366,7 @@ describe("public Docker destructive facade through actual application and compos
         expect(removeProjectContainer(root)).toBeUndefined();
         expect(console.error).toHaveBeenCalledExactlyOnceWith("[ccc] device cleanup unavailable before container stop");
         expect(console.log).not.toHaveBeenCalledWith("Container stopped");
-        expect(native.spawn.mock.calls.filter(call => ["stop", "rm"].includes(call[1][0]))).toEqual([["docker", ["rm", id], { stdio: "inherit", timeout: 120000, killSignal: "SIGKILL", windowsHide: true }]]);
+        expect(native.spawn.mock.calls.filter(call => ["stop", "rm"].includes(call[1][0]))).toEqual([["docker", ["rm", id], { stdio: ["ignore", "ignore", "inherit"], timeout: 120000, killSignal: "SIGKILL", windowsHide: true }]]);
     });
 });
 
@@ -397,7 +395,7 @@ cp.spawnSync = (command, argv, options) => {
   if (args[0] === 'inspect') return {status:0,stdout:'true\\n'}; // It is still there and runs.
   assert.ok(args[0] === 'stop' || args[0] === 'rm');
   assert.deepEqual(args, [args[0],id]);
-  assert.equal(options.shell,false); assert.equal(options.stdio,'inherit');
+  assert.equal(options.shell,false); assert.deepEqual(options.stdio,['ignore','ignore','inherit']);
   assert.equal(options.timeout,120000); assert.equal(options.killSignal,'SIGKILL');
   calls.push(args);
   return args[0] === refusal ? {status:0,signal:'SIGTERM'} : {status:0,signal:null,error:undefined};

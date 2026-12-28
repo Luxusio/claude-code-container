@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createContainerExec } from "../../container/application/container-exec.js";
 import { createNativeContainerDestructiveLifecycle } from "../../container/composition/container-destructive-lifecycle.js";
-import { createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
+import { assertProjectFolder, createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
 import { ensureDirs } from "../../container/composition/host-directories.js";
 import type { ContainerExecPorts } from "../../container/ports/container-exec.js";
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
@@ -155,6 +155,7 @@ export async function stop(job: Job, progress: Progress) {
 
 export async function replace(job: Job, progress: Progress, ready: () => void) {
     // A missing image must be found before the old container is gone.
+    assertProjectFolder(job.root);
     progress("image");
     prepareProjectContainerStartup();
     progress("removing");

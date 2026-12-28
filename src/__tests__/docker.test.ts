@@ -106,7 +106,14 @@ vi.mock("../wsl-bind-source-proof.js", () => ({
 }));
 // These tests replace the whole file system, so no profile state can be read.
 vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
-vi.mock("../credentials/adapters/tool-folders.js", () => ({ toolBind: (mount: { containerDir: string }, hostPath: string) => ({ hostPath, containerPath: mount.containerDir }), forgetToolFolders: () => undefined }));
+const toolFolders = vi.hoisted(() => ({ own: undefined as string | undefined, copyToolSettings: vi.fn(), forgetShared: vi.fn(), noteShared: vi.fn(() => true) }));
+vi.mock("../credentials/adapters/tool-folders.js", () => ({
+    toolBind: ({ hostDir, containerDir }: { hostDir: string; containerDir: string }, hostPath: string) =>
+        ({ hostPath: hostDir === ".gemini" && toolFolders.own || hostPath, containerPath: containerDir, shared: hostPath }),
+    earlierToolBind: (bind: { hostPath: string; containerPath: string; shared: string }, source: unknown) => source !== undefined && source !== bind.hostPath && bind.hostPath === toolFolders.own
+        ? { hostPath: bind.shared, containerPath: bind.containerPath } : bind,
+    copyToolSettings: toolFolders.copyToolSettings, forgetShared: toolFolders.forgetShared, noteShared: toolFolders.noteShared,
+}));
 vi.mock("../lab-state-ownership.js", () => ({
     prepareLabStateOwnership: (...args: unknown[]) => mockPrepareLabStateOwnership(...args),
 }));
@@ -4254,6 +4261,28 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
+        it.each([
+            ["is as it was made", () => undefined, false],
+            ["can only read it", (value: ReturnType<typeof JSON.parse>) => { value.Mounts.find((mount: { Destination: string }) => mount.Destination === "/home/ccc/.gemini").RW = false; }, true],
+            ["has another folder", (value: ReturnType<typeof JSON.parse>) => { value.Mounts.find((mount: { Destination: string }) => mount.Destination === "/home/ccc/.gemini").Source = "/foreign/.gemini"; }, true],
+        ] as const)("goes on with a container that shares a tool folder of this computer only if it %s", (_name, change, asks) => {
+            const contract = makeDriftedRunningContract(change, !asks);
+            toolFolders.own = join(homedir(), ".ccc/tools/default/home/.gemini");
+            toolFolders.copyToolSettings.mockClear(); toolFolders.noteShared.mockClear();
+            mockReplacementRuntime(contract, { identityRunning: !asks });
+            const approve = vi.fn(), guard = vi.fn((replace: () => void) => { replace(); return true; }), said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            try { startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: approve }); } finally { toolFolders.own = undefined; }
+            expect(guard).toHaveBeenCalledTimes(asks ? 1 : 0);
+            // The user is told that the sign-ins do not come along.
+            expect(approve.mock.calls).toEqual(asks ? [[expect.objectContaining({ sharedTools: true })]] : []);
+            // Nothing is copied for one that keeps the shared folder, so that this is not used up before it is made anew.
+            expect(toolFolders.copyToolSettings).toHaveBeenCalledTimes(asks ? 1 : 0);
+            expect(toolFolders.noteShared).toHaveBeenCalledTimes(asks ? 0 : 1);
+            expect(said.mock.calls.flat().filter(line => String(line).includes("To make it anew: `ccc rm`, then `ccc`."))).toHaveLength(asks ? 0 : 1);
+            const run = spawnSyncMock.mock.calls.map(call => call[1] as string[]).find(args => args[0] === "run");
+            expect(run?.some(arg => arg.includes("/.ccc/tools/default/home/.gemini:"))).toBe(asks ? true : undefined);
+        });
+
         it("replaces a stopped image only through the guard and retains old provenance for state migration", () => {
             const previousImage = `sha256:${"3".repeat(64)}`;
             const contract = makeDriftedRunningContract(value => { value.Image = previousImage; }, false);
@@ -4886,7 +4915,7 @@ describe("docker.ts module exports", () => {
             const ready = vi.fn();
 
             expect(startProjectContainer(projectPath, ensureDirs, { onReady: ready })).toBe(getContainerName(projectPath));
-            expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: ["ignore", 2, 2], timeout: 30000, killSignal: "SIGKILL", windowsHide: true });
+            expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: ["ignore", "ignore", 2], timeout: 30000, killSignal: "SIGKILL", windowsHide: true });
             expect(stoppedExecAttempts).toBe(0);
             if (source === "/run/host-services/docker.proxy.sock") {
                 const startIndex = spawnSyncMock.mock.calls.findIndex(call => (call[1] as string[])[0] === "start");
@@ -7882,9 +7911,9 @@ describe("docker.ts module exports", () => {
             try { stopProjectContainer(projectPath); } catch (error) { failure = error; }
             expect(failure).toBeInstanceOf(Error);
             expect((failure as Error).message).toBe(
-                `Container for workspace ${JSON.stringify(resolve(projectPath))} has 1 remaining session ownership claim(s) after reconciliation; active or unobservable sessions and incomplete cleanup records are preserved.\n`
-                + "Remaining records are not necessarily active sessions. --force can interrupt active sessions and clean this project's devices; uncertain predecessor records remain unresolved.\n"
-                + `To explicitly force this operation, run in a POSIX shell:\n\`\`\`\n(cd '${resolve(projectPath).replace(/'/g, "'\\''")}' && CCC_PROFILE='default' ccc --runtime docker stop --force)\n\`\`\``,
+                `A session of ${JSON.stringify(resolve(projectPath))} is still open, so the container was left as it is.\n`
+                + "Look for it in other terminals and on the CCC page. A session goes on there when its terminal window was closed.\n"
+                + `Exit it and try again. To end it now, with what runs in it and the devices of this project, run in a POSIX shell:\n\`\`\`\n(cd '${resolve(projectPath).replace(/'/g, "'\\''")}' && CCC_PROFILE='default' ccc --runtime docker stop --force)\n\`\`\``,
             );
             expect(spawnSyncMock).not.toHaveBeenCalled();
 
