@@ -21,6 +21,7 @@ vi.mock("../mcp/adapters/claude-document.js", async () => {
     const fs = await import("fs");
     return {
         longestDocument: 1024,
+        textOf: (file: string) => fs.readFileSync(file, "utf-8"),
         withClaudeDocument: (_file: string, operation: () => unknown) => operation(),
         readClaudeDocument: (file: string) => fs.readFileSync(file, "utf-8"),
         writeClaudeDocument: (file: string, text: string) => fs.writeFileSync(file, text),
