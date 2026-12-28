@@ -37,7 +37,13 @@ export async function openApp(t, project) {
     return t.app = {pid,page,context,url:page.url(),
         gone:() => until(() => !alive(pid),"the app ends",30000),
         /** The user closes the window. What works goes on without it. */
-        async stop() { pressX(); await delay(1500); if (alive(pid) && t.owner() && alive(t.owner().identity.pid)) await answer("실행 중인 세션이","계속 실행하고 종료",["Return"]); await t.app.gone(); }};
+        async stop() {
+            pressX();
+            await delay(3000);
+            // Nothing is asked if no session goes on.
+            if (alive(pid)) await answer("실행 중인 세션이","계속 실행하고 종료",["Return"]).catch(error => { if (alive(pid)) throw error; });
+            await t.app.gone();
+        }};
 }
 
 const run = (command, ...args) => spawnSync(command,args.map(String),{encoding:"utf8",timeout:90000,windowsHide:true});

@@ -1,7 +1,7 @@
 // What the tasks with the Git panel share.
 
-/** Opens a project and all of Git with the mouse. */
-export async function gitOf(page, name) {
+/** The Git panel of a page, wherever it stands. */
+export function gitIn(page) {
     const panel = page.locator('[data-panel="git"]'), sheet = page.locator(".git-sheet");
     const git = {
         panel, sheet,
@@ -33,6 +33,11 @@ export async function gitOf(page, name) {
             await panel.getByRole("button",{name:"스테이징한 변경이 없습니다."}).waitFor();
         },
     };
+    return git;
+}
+/** Opens a project and all of Git with the mouse. */
+export async function gitOf(page, name) {
+    const git = gitIn(page), {panel} = git;
     await page.locator(".tree .project").filter({hasText:name}).first().click();
     await page.locator('[data-tool="git"]').filter({visible:true}).click();
     await panel.getByRole("button",{name:"Git 전체 보기"}).click();

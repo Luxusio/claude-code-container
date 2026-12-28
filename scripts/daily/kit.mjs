@@ -60,7 +60,7 @@ function ownedBy(home, ...folders) {
     if (windows) return running(home,...folders);
     const named = running(home), has = text => new RegExp("(^|[\\s\\0])HOME=" + RegExp.escape(home) + "($|[\\s\\0])").test(text);
     const others = process.platform === "linux"
-        ? readdirSync("/proc").filter(name => /^\d+$/.test(name)).filter(pid => { try { return has(readFileSync(`/proc/${pid}/environ`,"utf8")); } catch { return false; } }).map(pid => ({pid:Number(pid),command:""}))
+        ? readdirSync("/proc").filter(name => /^\d+$/.test(name)).filter(pid => { try { return has(readFileSync(`/proc/${pid}/environ`,"utf8")); } catch { return false; } }).map(pid => { let command = ""; try { command = readFileSync(`/proc/${pid}/cmdline`,"utf8").replaceAll("\0"," "); } catch { /* ended meanwhile */ } return {pid:Number(pid),command}; })
         : execFileSync("ps",["-axEwwo","pid=,command="],{encoding:"utf8",maxBuffer:32 * 1024 * 1024}).split("\n").filter(has).map(line => ({pid:parseInt(line),command:line}));
     return [...named,...others.filter(o => o.pid !== process.pid && !named.some(n => n.pid === o.pid))];
 }
