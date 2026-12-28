@@ -92,7 +92,9 @@ Object.assign(common,{
     "tool-file-broken":({why}: Record<string,unknown>) => "이 파일은 실행되지 않습니다. 다른 파일을 고르거나 도구를 다시 설치하세요." + (typeof why === "string" ? "\n" + why : ""),
     "runtime-missing":({tool}: Record<string,unknown>) => lacking(tool),
     "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 맡고 있습니다. 그 서버를 종료한 뒤 다시 시도하세요.",
-    limit:"열린 터미널이 너무 많습니다. 사용하지 않는 세션을 먼저 종료하세요.",
+    limit:({running,resting}: Record<string,unknown>) => typeof running !== "number" ? "열린 터미널이 너무 많습니다. 사용하지 않는 세션을 먼저 종료하세요."
+        : "이 프로젝트에서 세션과 셸 " + running + "개가 실행 중이라 더 열 수 없습니다. 쓰지 않는 것을 먼저 종료하세요."
+            + (Array.isArray(resting) && resting.length ? " 지금 쉬고 있는 세션: " + resting.map(title => "‘" + String(title) + "’").join(", ") : ""),
     "history-full":"세션 기록이 가득 찼고, 자동으로 제거할 수 있는 끝난 세션이 없습니다. 확인되지 않은 세션이나 필요 없는 보관한 세션을 제거한 뒤 다시 시도하세요. 보관한 세션은 설정의 보관한 대화에 있습니다.",
     "request-used":"이미 처리한 요청이고 그 결과는 더 이상 보관하지 않습니다. 이번에는 아무것도 하지 않았습니다. 현재 상태를 확인한 뒤 필요하면 새로 시작하세요.",
     conflict:"같은 요청이 다른 내용으로 이미 처리되었습니다. 현재 상태를 확인한 뒤 필요하면 새로 시작하세요.",
