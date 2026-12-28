@@ -81,7 +81,8 @@ function buildImage(baseTag: string, name: string, identity: ContainerIdentity, 
         "USER ccc",
         "",
     ].join("\n");
-    checked(["build", "--pull=false", "-t", name, "-"], dockerfile);
+    // Nothing is loaded, and a rootless Podman has a network for a build only where the system allows it.
+    checked(["build", "--pull=false", "--network", "none", "-t", name, "-"], dockerfile);
     return undefined;
 }
 

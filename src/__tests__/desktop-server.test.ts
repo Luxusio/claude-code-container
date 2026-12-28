@@ -1,5 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -66,6 +68,22 @@ describe.skipIf(process.platform === "win32")("on this computer",() => {
         server.giveUp();
         expect(await found).toMatchObject({message:"CCC 서버를 시작하지 못했습니다."});
         expect(alive(started)).toBe(false);
+    });
+    it.each([["newer","reachable","newer"],["newer","incompatible","newer"],["readable","incompatible","sessions"],["unreadable","reachable","failed"]])("keeps the server that runs when its data are %s and its terminals %s, and says why",async (data,owner,why) => {
+        const program = join(home,"server.cjs"), kept = vi.fn();
+        writeFileSync(program,`console.log(JSON.stringify({state:${JSON.stringify(data)},owner:${JSON.stringify(owner)}}));`);
+        const running = createServer((_ask,answer) => answer.end(JSON.stringify({id:"here",origins:[]})));
+        await new Promise<void>(done => running.listen(0,"127.0.0.1",done));
+        try {
+            const {port} = running.address() as AddressInfo;
+            mkdirSync(state(),{recursive:true});
+            writeFileSync(join(state(),"server.json"),JSON.stringify({id:"here",port,key:"k",url:`http://127.0.0.1:${port}/` + "a".repeat(48),release:"1.0.0",build:"a",identity:{pid:process.pid}}));
+            writeFileSync(join(home,"note"),"here");
+            const {userServer} = await import("../../desktop/src/server.js");
+            const server = userServer({programs:async () => ({node:process.execPath,server:program}),release:"1.0.0",build:"b",mayReplace:async () => true,kept,log:join(home,"log"),note:join(home,"note")});
+            expect(await server.find(async () => ({...process.env}) as Record<string,string>)).toMatchObject({id:"here"});
+            expect(kept.mock.calls).toEqual([["1.0.0",why]]);
+        } finally { running.close(); }
     });
     it("never ends one that has answered, because later it is the parent of its successors",async () => {
         const {server} = await app(true), {identity:{pid},origins} = await server.find(async () => ({...process.env}) as Record<string,string>);

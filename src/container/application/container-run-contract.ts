@@ -25,7 +25,7 @@ export function createContainerRunContract(
     options: ContainerRunContractOptions,
     ports: ContainerRunContractPorts,
 ): ContainerRunContract {
-    const { containerId, identity, labRunner, brokerAuthContainerPath } = options;
+    const { containerId, identity, labRunner, brokerAuthContainerPath, needsHostNetwork } = options;
 
     function matches(desiredImageId: string, phase: "preflight" | "live"): boolean | null {
         const inspected = ports.inspect();
@@ -73,6 +73,8 @@ export function createContainerRunContract(
             const observedId = inspected.containerId();
             if (observedId === null) return failContract("bind mount identities could not be verified");
             if (observedId !== containerId) return failContract("container identity changed during contract inspection");
+            // Before the parts of the lab, which change with the engine, too, but do not say what the user misses.
+            if (needsHostNetwork && host.ownNetwork) return failContract("it was made with a network of its own, from which sessions cannot reach CCC on this computer");
             const mounts = inspected.verifyMounts(phase === "preflight" && state === "stopped"
                 ? "stopped-preflight" : "strict");
             if (mounts.kind === "retryable") {
@@ -98,8 +100,6 @@ export function createContainerRunContract(
             if (env.labStatus !== labRunner.status) return failContract(`CCC_LAB_RUNNER_STATUS is ${env.labStatus || "unset"}, expected ${labRunner.status}`);
             if (env.labStateDirectory !== labRunner.stateContainerDir) return failContract(`CCC_LAB_STATE_DIR is ${env.labStateDirectory || "unset"}, expected ${labRunner.stateContainerDir}`);
             if (env.labNetworkMode !== labRunner.networkMode) return failContract(`CCC_LAB_NET_MODE is ${env.labNetworkMode || "unset"}, expected ${labRunner.networkMode}`);
-            if (labRunner.unsupportedReason && env.unsupportedReason !== labRunner.unsupportedReason) return failContract("unsupported reason changed");
-            if (!labRunner.unsupportedReason && env.unsupportedReason !== undefined) return failContract("stale unsupported reason env");
             if (labRunner.status === "ready") {
                 if (!host.kvmReferencePresent()) return failContract("missing /dev/kvm device");
                 if (!labRunner.kvmDevicePath) return failContract("unexpected VM device set");

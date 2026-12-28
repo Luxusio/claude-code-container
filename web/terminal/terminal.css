@@ -13,4 +13,5 @@
 .term .term-screen .xterm{flex:none;margin-bottom:auto}
 .term .term-screen .xterm .xterm-viewport{background:none}
 .term .term-screen .xterm-helper-textarea{min-height:0}
+.term .opening{position:absolute;left:18px;right:18px;z-index:1;max-width:560px}
 .term .note{flex:none;background:var(--bg-bar)}

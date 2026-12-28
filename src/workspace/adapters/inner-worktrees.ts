@@ -26,7 +26,7 @@ function unlinked(path: string, below: string, repositories: ReadonlyMap<string,
     for (const [common, beside] of repositories) {
         const directory = join(common, "worktrees", name);
         let marker: string;
-        try { marker = managementGitdirBackpointer(join(directory, "gitdir")); } catch { continue; }
+        try { marker = managementGitdirBackpointer(join(directory, "gitdir"), path); } catch { continue; }
         if (marker.replaceAll("\\", "/").endsWith(end)) return { path, common, beside, registered: dirname(marker), directory };
         copied ||= existsSync(marker);
     }

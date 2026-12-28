@@ -4,7 +4,7 @@
 // Env: SHOTS (folder for pictures), ONLY (a part of the names).
 const { pickFrom } = require("./pick.cjs");
 const assert = require("node:assert/strict");
-const { chmodSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 
@@ -131,6 +131,16 @@ sandbox(async t => {
             await t.delay(500);
             assert.doesNotMatch(disk("a.txt"),/junk/);
             assert.equal(await toasts.count(),0);
+        },
+        "a file that was deleted unseen is not given up without a question": async () => {
+            await open("a.txt");
+            rmSync(at("a.txt"));
+            await choose("b.txt");
+            await dialog.getByText("파일이 디스크에 없습니다",{exact:false}).waitFor();
+            await dialog.getByRole("button",{name:"취소"}).click();
+            await editor.locator('[data-action="recreate"]').click();
+            await t.until(() => existsSync(at("a.txt")),"the file is there again");
+            assert.equal(disk("a.txt"),"a.txt\n");
         },
         "a save goes on and is told after the editor was closed": async () => {
             await open("a.txt");

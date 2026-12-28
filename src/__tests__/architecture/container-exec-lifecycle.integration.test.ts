@@ -81,7 +81,7 @@ const replacementGuard=operation=>{
 };
 const log=console.log;console.log=()=>{};
 let result,failure;
-try{result=lifecycle.run({containerName:'fixture',managedProjectPath:project,initiallyRunningContainerId:id,replacementGuard,
+try{result=lifecycle.run({containerName:'fixture',managedProjectPath:project,initiallyRunningContainerId:id,replacementGuard,assertReplacementApproved(){},
  onRecreate(){callbacks++;}});}catch(error){failure=error;}finally{console.log=log;}
 if(scenario==='sole'){assert.equal(failure,undefined);assert.deepEqual(result,{kind:'continue-to-create'});
  assert.deepEqual(effects,['intent','stop','retained-state','rm']);assert.equal(callbacks,1);}
@@ -469,7 +469,7 @@ Object.assign(ports,{
        reportContractMatch:unexpected,reportRestart:unexpected,reportRecreation:unexpected,
        reportDeferred:unexpected,throwUnsafeDefer:unexpected,finish:unexpected,
      });
-     assert.deepEqual(lifecycle.run({containerName:'fixture-project',initiallyRunningContainerId:args[2].expectedRunningId,replacementGuard:args[2].replacementGuard}),{kind:'continue-to-create'});
+     assert.deepEqual(lifecycle.run({containerName:'fixture-project',initiallyRunningContainerId:args[2].expectedRunningId,replacementGuard:args[2].replacementGuard,assertReplacementApproved:args[2].assertReplacementApproved}),{kind:'continue-to-create'});
      runtime.runtimeSpawnSync(['run','--name','unexpected-retry-target'],{encoding:'utf8',timeout:1});
      throw new Error('retry creation dispatched without its previous target');
    }

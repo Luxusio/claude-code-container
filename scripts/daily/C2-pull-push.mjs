@@ -194,15 +194,26 @@ await task("C2","받기와 올리기",async t => {
         await says("커밋 1개를 origin/main에 보냈습니다.");
         assert.equal(there(),here());
     });
+    await t.step("a push to a working folder on this computer changes its files",async () => {
+        const shown = join(t.home,"보여 주는 폴더");
+        t.git(t.home,"clone","-q",remote,shown);
+        t.git(shown,"config","receive.denyCurrentBranch","updateInstead");
+        git("remote","set-url","origin",shown);
+        saves("메뉴.md","# 메뉴\n\n빙수\n","빙수 추가");
+        await press("Push");
+        await says("보여 주는 폴더",sheet);
+        await agree("Push");
+        await says("origin/main에 보냈습니다.");
+        assert.deepEqual([readFileSync(join(shown,"메뉴.md"),"utf8"),t.git(shown,"status","--porcelain")],["# 메뉴\n\n빙수\n",""]);
+        git("remote","set-url","origin",remote);
+    });
     await t.step("a folder without a remote says how to connect one, and sees it at once",async () => {
         await page.getByLabel("프로젝트 만들기").click();
         await page.locator("dialog [data-action=add-folder]").click();
         await page.locator("dialog input[name=path]").fill(alone);
         await page.locator("dialog [data-action=use-folder]").click();
         await page.locator("dialog button[type=submit]").click();
-        await sheet.getByRole("heading",{name:"메모에 새 세션"}).waitFor();
-        await page.keyboard.press("Escape");
-        await closed();
+        await page.getByPlaceholder("메모에 말하기").waitFor();
         if (!await tool("Push").isVisible()) await page.locator('[data-tool="git"]').click();
         for (const name of ["Fetch","Pull","Push"]) {
             // A person can press what is blocked, and reads why.
