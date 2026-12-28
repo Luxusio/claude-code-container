@@ -140,9 +140,14 @@ await task("G3","주변이 잘못될 때",async t => {
         await until(() => t.git(project,"log","-1","--format=%s") === "자리가 생긴 커밋","the commit"); await look("room-commit",1500);
         assert.equal(t.git(project,"status","--short"),""); t.git(project,"fsck");
         // Everything that was written before is still in the conversation.
-        await page.getByText("가게 shop").first().click(); await page.getByRole("button",{name:/전에/}).first().click();
+        await page.getByText("가게 shop").first().click(); await page.getByText(/^스레드 \d+$/).first().click(); await look("room-threads",800); await page.getByText("전에",{exact:true}).first().click();
         await log.getByText("답: 전에").waitFor(); await look("room-talk",1000);
-        await page.getByRole("button",{name:"다시 보내기"}).click(); await log.getByText("답: 가득 찬 동안").waitFor(); await look("room-sent");
+        const again = page.getByRole("button",{name:"다시 보내기"});
+        if (!await again.count()) {
+            t.note("what could not be sent is only shown where the session was open, not where the project lists it as a thread");
+            for (let i = 0; i < 8 && !await again.count(); i++) { await page.goBack(); await delay(700); }
+        }
+        await look("room-back"); await again.click(); await log.getByText("답: 가득 찬 동안").waitFor(); await look("room-sent");
     });
     await part("the port is taken when the server starts again",async () => {
         const {port} = new URL(server.url);
