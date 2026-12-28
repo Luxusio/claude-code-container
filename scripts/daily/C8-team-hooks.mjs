@@ -1,4 +1,4 @@
-// C4: ordinary repositories of a team, with husky and lint-staged as npm installs them, other hooks, filters like Git LFS, signatures and a submodule.
+// C8 (more of C4): ordinary repositories of a team, with husky and lint-staged as npm installs them, other hooks, filters like Git LFS, signatures and a submodule.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +14,7 @@ const ticket = `if ! grep -qE '^(SHOP-[0-9]+|Merge) ' "$1"; then
 fi
 `;
 
-await task("C4","훅과 서명이 있는 저장소",async t => {
+await task("C8","팀 저장소의 훅, 서명, LFS, 서브모듈",async t => {
     const put = (root, name, text) => { mkdirSync(dirname(join(root,name)),{recursive:true}); writeFileSync(join(root,name),text); };
     const read = (root, name) => readFileSync(join(root,name),"utf8").replaceAll("\r\n","\n"), program = (root, name, text) => { put(root,name,text); chmodSync(join(root,name),0o755); };
     t.git(t.home,"config","--global","protocol.file.allow","always");
@@ -184,7 +184,7 @@ await task("C4","훅과 서명이 있는 저장소",async t => {
         await op.getByText("확인 필요").waitFor({state:"hidden"}); await quiet();
         if (!signs) return;
         own("config","--global","user.signingkey",join(t.home,".ssh/none.pub")); put(design,"메모.md","2\n"); await row("메모.md").waitFor(); await stage("메모.md"); await save("서명 없이");
-        await panel.getByText("커밋하지 못했습니다. 메시지는 그대로").waitFor(); await inView("none.pub"); await shot("no-key"); assert.equal(own("log","-1","--format=%s"),"메모"); assert.equal(await message.inputValue(),"서명 없이");
+        await notice.getByText("메시지는 그대로 남아 있습니다").waitFor(); await inView("none.pub"); await shot("no-key"); assert.equal(own("log","-1","--format=%s"),"메모"); assert.equal(await message.inputValue(),"서명 없이");
     });
     await t.step("the server ends with Ctrl+C",() => server.stop());
 });
