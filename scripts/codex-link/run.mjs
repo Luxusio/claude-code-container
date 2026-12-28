@@ -148,7 +148,7 @@ async function connect(address, linked) {
             if (!busy) turn = undefined;
             wake();
         },
-        "turn/started":({threadId,turn:t}) => { if (threadId === thread) { turns++; busy = true; turn = t.id; } },
+        "turn/started":({threadId,turn:t}) => { if (threadId === thread) { turns++; starting = false; busy = true; turn = t.id; } },
         "turn/completed":({threadId,turn:t}) => { if (threadId === thread && !starting && (turn === undefined || turn === t.id)) { turns++; busy = false; turn = undefined; wake(); } },
         "serverRequest/resolved":({requestId}) => { open.get(requestId)?.abort(); },
     };

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { CccError } from "../../failure/domain/index.js";
 import { insteadOfGit } from "../../process/adapters/git-places.js";
 import { awayText, isOwnDirectory } from "./files.js";
@@ -163,7 +163,8 @@ export const hostGit = ((command: string, args: string[], options: GitOptions = 
 
 /** Before a command that is nothing without Git. Otherwise its first question would fail with the words of the system. */
 export function requireGit(): void {
-    const { error, status, stderr } = startProgram("git", ["--version"], { encoding: "utf-8", stdio: ["ignore", "ignore", "pipe"], timeout: 15_000, killSignal: "SIGKILL" });
+    // The question is about the program, so it is asked where no repository can be: the folder of the user may be one that Git must not enter.
+    const { error, status, stderr } = startProgram("git", ["--version"], { cwd: dirname(process.execPath), encoding: "utf-8", stdio: ["ignore", "ignore", "pipe"], timeout: 15_000, killSignal: "SIGKILL" });
     if (error && missing(error)) throw new CccError("git-missing", "Workspaces need Git, which was not found on PATH. Nothing was changed. Install it from https://git-scm.com/downloads, then run the same command again.");
     if (!error && status === 0) return;
     const said = (stderr ?? "").trim().split(/\r?\n/)[0].slice(0, 300) || error?.message;
