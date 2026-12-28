@@ -162,7 +162,7 @@ describe("App.request", () => {
         const home = mkdtempSync(join(tmpdir(),"ccc-kinds-"));
         vi.stubEnv("HOME",home);
         vi.stubEnv("USERPROFILE",home);
-        const [{features},{createPageFeature},{createFileFeature},{requestKinds}] = await Promise.all([import("../server/composition/features.js"),
+        const [{features},{createPageFeature},{createFileFeature},{requestKinds}] = await Promise.all([import("../features.js"),
             import("../web/presentation/feature.js"),import("../files/presentation/feature.js"),import("../server/presentation/api.js")]);
         const nothing: unknown = new Proxy(() => undefined,{apply:() => nothing,
             get:(_target,key) => key === Symbol.toPrimitive ? () => "" : key === "then" ? undefined : nothing});

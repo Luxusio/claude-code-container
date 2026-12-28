@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, openSync, closeSync, readlinkSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 import { featureDirectory } from "../../feature-directory.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Running } from "../ports/index.js";
@@ -35,7 +36,7 @@ function isHeld(id: string) {
     // A link to `<computer>-<process>`. One of a process that is gone is only a leftover.
     let owner: string;
     try { owner = readlinkSync(join(root,"SingletonLock")); } catch { return false; }
-    try { process.kill(Number(owner.slice(owner.lastIndexOf("-") + 1)),0); return true; } catch (error) { return (error as {code?: string}).code === "EPERM"; }
+    return probeDeviceRuntimeProcessLiveness(Number(owner.slice(owner.lastIndexOf("-") + 1))) !== "exited";
 }
 
 const signingIn = new Map<string,ChildProcess>();

@@ -35,7 +35,7 @@ import { pastedImage } from "../../web/presentation/images.js";
 import { startPage } from "../../web/presentation/server.js";
 import { agentHosts } from "./agent-hosts.js";
 import { delegation } from "./delegation.js";
-import { offered, withAutomation } from "./features.js";
+import { offered, withAutomation } from "../../features.js";
 import { nativeOperations } from "./operations.js";
 import { outsideRequests } from "./outside-requests.js";
 import { sessionClosing } from "./closing.js";

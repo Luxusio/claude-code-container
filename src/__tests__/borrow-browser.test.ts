@@ -17,15 +17,18 @@ const page = (cookie = "") => `<!doctype html><title>가게</title><h1>${cookie.
 <select aria-label="크기" name="size"><option>작게</option><option>크게</option></select><button>주문</button></form>
 <button onclick="if(confirm('정말 지울까요?'))document.title='지움'">지우기</button><a href="/two" target="_blank">새 창</a><div style="height:3000px"></div><button onclick="document.title='아래'">맨 아래</button>
 <script>console.error("망가짐");fetch("/missing?token=abc")</script>`;
-let home: string, server: Server, site: string, orders: string[], open: Running[];
+let home: string, server: Server, site: string, orders: string[], visits: string[], open: Running[];
 beforeEach(async () => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
+    vi.stubEnv("USERPROFILE",home);
     vi.stubEnv("DISPLAY","");
     vi.stubEnv("WAYLAND_DISPLAY","");
     orders = [];
+    visits = [];
     open = [];
     server = createServer((req,res) => {
+        visits.push(req.url ?? "");
         if (req.url === "/order") { let body = ""; req.on("data",d => { body += d; }).on("end",() => { orders.push(decodeURIComponent(body)); res.setHeader("Content-Type","text/html; charset=utf-8"); res.end("<title>주문됨</title><p>주문했습니다</p>"); }); return; }
         if (req.url?.startsWith("/missing")) return void res.writeHead(404).end();
         // A cookie that Chrome forgets with its window.
@@ -120,4 +123,21 @@ it.skipIf(!installed)("keeps the sign-in for the next time, opens no port, and n
     await again.close();
     chrome.remove("one");
     expect(readdirSync(join(folder,".."))).toEqual([]);
+});
+
+// The window needs a screen. On Linux the page check borrow-page.mjs has one.
+it.skipIf(!installed || process.platform === "linux")("closes the window in which the user signed in, and has that sign-in afterwards", async () => {
+    const closed = vi.fn();
+    await chrome.signIn("one",site + "/in",closed);
+    expect(await chrome.inUse("one")).toBe(true);
+    await vi.waitFor(() => { expect(visits).toContain("/in"); },30_000);
+    // Chrome writes a new cookie down only when it closes.
+    await chrome.finish("one");
+    expect([closed.mock.calls.length,await chrome.inUse("one")]).toEqual([1,false]);
+    const browser = await start();
+    expect(await chrome.inUse("one")).toBe(true);
+    await browser.open(site + "/");
+    expect((await browser.see()).text).toContain("홍길동 님");
+    await browser.close();
+    chrome.remove("one");
 });

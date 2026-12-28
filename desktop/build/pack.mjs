@@ -16,6 +16,9 @@ const places = program => ({name:"places",setup(b) {
     });
 }});
 
+/** Stays a package beside the programs: it looks for its own files there, and is read only when a session borrows a browser. */
+const external = ["playwright-core"];
+
 /** Puts each program of an installation of CCC into one file, at the same place. The other files stay, because some are started or read by their path. */
 export async function pack(folder) {
     const root = resolve(folder), dist = join(root,"dist"), made = [];
@@ -24,7 +27,7 @@ export async function pack(folder) {
         const program = join(dist,name);
         if (!existsSync(program)) throw new Error("This program of CCC is gone: " + name);
         const {outputFiles:[file]} = await build({entryPoints:[program],outfile:program,allowOverwrite:true,write:false,bundle:true,platform:"node",format:"esm",target:"node24",
-            legalComments:"inline",logLevel:"error",plugins:[places(program)],
+            external,legalComments:"inline",logLevel:"error",plugins:[places(program)],
             // Packages of the old kind ask for the parts of Node.js this way.
             banner:{js:`import { createRequire as requireOf } from "node:module"; const require = requireOf(import.meta.url);`}});
         made.push([program,file.contents]);

@@ -10,15 +10,6 @@
     "server": 1,
     "terminal": 1
   },
-  "applet": {
-    "agent": 1,
-    "server": 1
-  },
-  "assistant": {
-    "board": 1,
-    "server": 1,
-    "talk": 1
-  },
   "automation": {
     "account": 1,
     "agent": 1,
@@ -63,19 +54,6 @@
     "dashboard": 1,
     "server": 1
   },
-  "inbox": {
-    "agent": 1,
-    "server": 1
-  },
-  "integration": {
-    "account": 1,
-    "automation": 1,
-    "git": 1,
-    "server": 1
-  },
-  "live": {
-    "server": 1
-  },
   "plugin": {
     "git": 1,
     "server": 1,
@@ -94,27 +72,18 @@
   "server": {
     "account": 1,
     "agent": 1,
-    "applet": 1,
-    "assistant": 1,
     "automation": 1,
     "board": 1,
     "credentials": 1,
-    "dashboard": 1,
     "environment": 1,
     "files": 1,
     "git": 1,
     "home": 1,
-    "inbox": 1,
-    "integration": 1,
-    "live": 1,
     "plugin": 1,
     "project": 1,
-    "repository": 1,
     "system": 1,
     "talk": 1,
-    "task": 1,
     "terminal": 1,
-    "thread": 1,
     "tool": 1,
     "web": 1
   },
@@ -131,18 +100,8 @@
     "project": 1,
     "server": 1
   },
-  "task": {
-    "server": 1
-  },
   "terminal": {
     "project": 1
-  },
-  "thread": {
-    "agent": 1,
-    "board": 1,
-    "project": 1,
-    "server": 1,
-    "talk": 1
   },
   "tool": {
     "agent": 1,
