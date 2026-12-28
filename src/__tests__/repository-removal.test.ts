@@ -276,6 +276,18 @@ it("does not delete a branch after the user was told that it stays", async () =>
     expect(rest()).toEqual(nothing);
 });
 
+it("keeps a copy on the list whose folder went away after the user agreed to delete it", async () => {
+    const feature = client(), {project,copy,job,rest} = await made(feature), before = rest(), away = job.path + "-away";
+    const {head,contents,missing} = await feature.repositories.inspect(project,copy);
+    const clean = async () => feature.repositories.clean({requestId:id(),project,copy,head,contents,missing,deletesBranch:true});
+    renameSync(job.path,away);
+    await expect(clean()).rejects.toMatchObject({code:"changed"});
+    renameSync(away,job.path);
+    expect(rest()).toEqual(before);
+    await clean();
+    expect(rest()).toEqual(nothing);
+});
+
 it("leaves the branch alone after a complete removal in the Git panel, and a whole copy as it was", async () => {
     const feature = client(), {work,job,copy,codes} = await made(feature), panel = gitPanel(feature);
     breaking("exit 1");

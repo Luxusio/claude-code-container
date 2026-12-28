@@ -37,8 +37,13 @@ describe("runtime capability policy from semantic observations", () => {
         ports.readWslDistributionName = () => { throw Error("unused WSL"); };
         expect(collect()).toMatchObject({ dockerDesktop: true, remote: true, flavor: "docker-desktop" });
     });
-    it.each([false, true])("preserves WSL mirrored networking=%s", mirrored => {
-        const { ports, collect } = fixture(); ports.readWslDistributionName = () => "Ubuntu"; ports.observeWslMirroredLoopback = () => mirrored;
+    it("shares the network of an engine that was installed in the same WSL distribution", () => {
+        const { ports, collect } = fixture(); ports.readWslDistributionName = () => "Ubuntu";
+        expect(collect()).toMatchObject({ remote: false, flavor: "docker-native" });
+        ports.readSelectedDockerEndpoint = () => "tcp://127.0.0.1:2375"; expect(collect().remote).toBe(true);
+    });
+    it.each([false, true])("preserves WSL mirrored networking=%s of an engine elsewhere", mirrored => {
+        const { ports, collect } = fixture(); ports.observeDockerOperatingSystem = () => "rancher"; ports.readWslDistributionName = () => "Ubuntu"; ports.observeWslMirroredLoopback = () => mirrored;
         expect(collect().remote).toBe(!mirrored);
         ports.readWslDistributionName = () => ""; ports.observeWslMirroredLoopback = () => { throw Error("unused loopback"); };
         expect(collect().remote).toBe(false);

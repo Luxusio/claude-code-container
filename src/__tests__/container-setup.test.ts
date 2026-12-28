@@ -445,10 +445,12 @@ describe("container-setup.ts module", () => {
             expect(spawnSyncMock).toHaveBeenCalledTimes(1);
         });
 
-        it("installs uv only after an absent result and rejects install failure", () => {
+        it("installs uv only after an absent result, and goes on if that fails", () => {
             spawnSyncMock.mockReturnValueOnce(makeResult(1));
             spawnSyncMock.mockReturnValueOnce(makeResult(1));
-            expect(() => ensureUvAvailable(container)).toThrow("Container uv installation failed");
+            const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            ensureUvAvailable(container);
+            expect(said).toHaveBeenCalledWith(expect.stringContaining("uv could not be installed"));
             expect(spawnSyncMock).toHaveBeenCalledTimes(2);
         });
     });

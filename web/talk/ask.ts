@@ -4,7 +4,7 @@ import { button, setButton } from "../ui/atoms/button";
 import { input } from "../ui/atoms/input";
 import { marked } from "../ui/atoms/marked";
 import { h } from "../ui/element";
-import { verbOf } from "./model";
+import { commands, verbOf } from "./model";
 import { actCard, lendCard } from "../borrow/parts/card";
 import { bare } from "../ui/atoms/bare";
 
@@ -38,7 +38,7 @@ export function askCard(ask: Ask, acts: Acts) {
         for (const one of deciding) setButton(one,{busy:false});
     }
     if (!ask.choices) deciding.push(button("허락",() => { void decide(true); },{kind:"main"}),button("거절",() => { void decide(false); }));
-    const runs = ask.tool === "Bash", about = [!runs && verbOf(ask.tool),!runs && ask.tool.startsWith("mcp__") && ask.tool,ask.about.description].filter(Boolean).join(" · ");
+    const runs = commands.test(ask.tool), about = [!runs && verbOf(ask.tool),!runs && ask.tool.startsWith("mcp__") && ask.tool,ask.about.description].filter(Boolean).join(" · ");
     if (!ask.choices) return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("div",{class:"talk-why"},h("strong",{},runs ? "이 명령을 실행할까요?" : "허락할까요?"),!!about && h("p",{class:"ui-quiet"},about)),...given(ask.about),
         ask.cut && h("p",{class:"ui-quiet"},"여기 보이는 것이 전부가 아닙니다. 전체 내용은 터미널에서 확인하세요."),
         h("div",{class:"ui-row"},...deciding,more));

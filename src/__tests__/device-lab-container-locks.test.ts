@@ -55,7 +55,7 @@ describe("locks that a container left behind", () => {
         expect(releaseLocksOfEndedContainers(owner, runs)).toEqual(files.slice(0, 2));
         expect(files.map(file => existsSync(file))).toEqual([false, false, true, true, true, true]);
         expect(readdirSync(operations)).toHaveLength(4);
-        expect(runs.mock.calls.map(([name]) => name)).toEqual(["ccc-gone-a1b2", "ccc-live-c3d4", "ccc-silent-e5f6"]);
+        expect(runs.mock.calls.map(([name]) => name).sort()).toEqual(["ccc-gone-a1b2", "ccc-live-c3d4", "ccc-silent-e5f6"]);
     });
 
     it.runIf(process.platform !== "win32")("are read without waiting for a pipe, following a link or taking in a huge file", { timeout: 10_000 }, () => {

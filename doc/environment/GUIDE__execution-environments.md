@@ -24,7 +24,7 @@ The dialog for a new session starts with this choice. Before the user chooses an
 | `environmentReview` | What stopping or replacing ends: sessions of the page and of terminals, and files that a replacement loses. |
 | `environmentPrepare` | Creates or starts the container and keeps it running. |
 | `environmentStop`, `environmentReplace` | Need the reviewed container ID and session keys. New sessions or another container give `changed`. |
-| `environmentLeft`, `environmentStopLeft` | Containers of folders that were disconnected, moved or deleted, if they run or CCC cannot find out whether they do, and stopping one of them. |
+| `environmentLeft`, `environmentStopLeft` | Containers of folders that were disconnected, moved or deleted, or whose project is archived, if they run or CCC cannot find out whether they do, and stopping one of them. |
 
 The writes answer at once with an operation ID. `environment.changed` reports the end. The panel asks before stopping or replacing in a dialog that stays open and shows the new state after `changed`.
 

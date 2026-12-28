@@ -13,6 +13,13 @@ export const RETIRED_MCP_SERVERS = new Set([
     "/opt/ccc/dist/lab-mcp/server.mjs",
 ]);
 
+/** Whether an entry has the form that the CLIs and CCC can read. Somebody may have written it by hand. */
+export function isServer(value: unknown): value is McpServerConfig {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const {command, args, url} = value as Record<string, unknown>, textOrNone = (part: unknown) => part === undefined || typeof part === "string";
+    return textOrNone(command) && textOrNone(url) && (args === undefined || Array.isArray(args) && args.every(arg => typeof arg === "string"));
+}
+
 function usesRetiredServer(server: McpServerConfig): boolean {
     return (typeof server.command === "string" && RETIRED_MCP_SERVERS.has(server.command))
         || (Array.isArray(server.args) && server.args.some((arg) => RETIRED_MCP_SERVERS.has(arg)));
@@ -72,10 +79,14 @@ export function selectHostMcpServers(parsed: unknown): Record<string, McpServerC
     return {};
 }
 
-export function forwardHostMcpServers(mcpServers: Record<string, McpServerConfig>, hostServers: Record<string, McpServerConfig>, own = false, skipped?: (name: string, command: string) => void): string[] {
+export function forwardHostMcpServers(mcpServers: Record<string, McpServerConfig>, hostServers: Record<string, McpServerConfig>, own = false, skipped?: (name: string, command?: string) => void): string[] {
     const forwarded: string[] = [];
     for (const [name, server] of Object.entries(hostServers)) {
         if (managedServers.includes(name)) continue;
+        if (!isServer(server)) {
+            skipped?.(name);
+            continue;
+        }
         if (usesRetiredServer(server)) continue;
         // What a profile holds itself is not changed.
         const usable = own ? server : commandForLinux(server);

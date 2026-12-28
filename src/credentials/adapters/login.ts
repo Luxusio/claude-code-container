@@ -25,9 +25,9 @@ export const shownEmail = (value: unknown): {email?: string} => typeof value ===
 const isFile = (path: string) => lstatSync(path,{throwIfNoEntry:false})?.isFile() ?? false;
 const hasContent = (path: string) => { const found = lstatSync(path,{throwIfNoEntry:false}); return found?.isFile() === true && found.size > 0; };
 type ByPlace = Exclude<Tool, "claude">;
-/** Codex and Antigravity do not say whose login it is. This one is of the CLI on this computer, or in the ~/.gemini that profiles share. */
-export const sharedIdentity = (tool: ByPlace, place: "computer" | "home") => digest(tool + " login of " + place);
-/** The login that only this profile has. Its name can be the same as one of the places above. */
+/** Codex and Antigravity do not say whose login it is, so its place stands for it. This one is of the CLI on this computer. */
+const computerIdentity = digest("codex login of computer");
+/** The login of this profile. Its name can be the one of the place above, or "home", which stood for a folder that profiles shared. */
 export const profileIdentity = (tool: ByPlace, profile: string) => digest(tool + " login of " + (profile === "computer" || profile === "home" ? "profile " : "") + profile);
 
 /** Of the logins that only this profile has. */
@@ -66,7 +66,7 @@ export function codexSettings(profile: string): string | undefined {
 /** When the login at this place was last written, by a sign-in or a renewal. Undefined for a place without one. */
 export function codexLoginAt(identity: string, profiles: readonly string[]): number | undefined {
     const profile = profiles.find(name => profileIdentity("codex",name) === identity);
-    const folder = profile !== undefined ? profileCodexDir(profile) : sharedIdentity("codex","computer") === identity ? join(homedir(),".codex") : undefined;
+    const folder = profile !== undefined ? profileCodexDir(profile) : computerIdentity === identity ? join(homedir(),".codex") : undefined;
     const found = folder === undefined ? undefined : lstatSync(join(folder,"auth.json"),{throwIfNoEntry:false});
     // Whole milliseconds, like the times that it is compared with.
     return found && Math.floor(found.mtimeMs);
@@ -82,5 +82,5 @@ const redirected = {claude:/^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE
 export function computerLogin(tool: Tool, home = homedir(), env: NodeJS.ProcessEnv = process.env): OwnLogin | undefined {
     if (tool === "agy" || Object.keys(env).some(name => env[name] && redirected[tool].test(name))) return undefined;
     if (tool === "claude") return recordOf(() => JSON.parse(readFileSync(join(home,".claude.json"),"utf8")));
-    return isFile(join(home,".codex/auth.json")) ? {stable:true,identity:sharedIdentity("codex","computer")} : undefined;
+    return isFile(join(home,".codex/auth.json")) ? {stable:true,identity:computerIdentity} : undefined;
 }

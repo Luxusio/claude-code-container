@@ -16,9 +16,13 @@ export function withoutProgramSearch<T extends NodeJS.ProcessEnv>(env: T): T {
     return env;
 }
 
-/** The folders of PATH on Windows. Quoted ones may contain semicolons. One that is not absolute depends on the current folder and is left out. */
+/** What stands in PATH on Windows. Quoted folders may contain semicolons. */
+export function windowsPathEntries(path: string): string[] {
+    return [...path.matchAll(/(?:"([^"]*)"?|'([^']*)'?|([^;]+))(?:;|$)/g)].map(([,double,single,plain]) => (double ?? single ?? plain).trim());
+}
+/** The folders of PATH on Windows. One that is not absolute depends on the current folder and is left out. */
 export function windowsProgramFolders(path: string): string[] {
-    return [...path.matchAll(/(?:"([^"]*)"?|'([^']*)'?|([^;]+))(?:;|$)/g)].map(([,double,single,plain]) => (double ?? single ?? plain).trim())
+    return windowsPathEntries(path)
         .filter(folder => /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(folder)).map(folder => win32.normalize(folder));
 }
 

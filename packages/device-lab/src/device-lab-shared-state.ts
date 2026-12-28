@@ -6,7 +6,8 @@ import { createSharedMutationLock } from "../providers/application/shared-mutati
 import type { StateFilePublicationPorts } from "../providers/ports/state-file-publication.mjs";
 import type { LockReadObservation, SharedMutationLockPorts } from "../providers/ports/shared-mutation-lock.mjs";
 import { chmodSync, closeSync, constants as fsConstants, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "fs";
-import type { Stats } from "fs";
+import type { BigIntStats, Stats } from "fs";
+import { sameDirectory, statOfPath } from "@ccc/device-lab/providers/adapters/state/file-identity.mjs";
 import { hostname, uptime } from "os";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -23,19 +24,7 @@ import { DeviceLabStateFileError, readDeviceLabBinaryFile, withDeviceLabReadable
 const SHARED_MUTATION_LOCK_FILE_LIMIT_BYTES = 16 * 1024;
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 
-type DirectoryIdentity = { path: string; stats: Stats | null };
-
-function sameDirectory(left: Stats, right: Stats): boolean {
-    if (!left.isDirectory() || !right.isDirectory() || left.isSymbolicLink() || right.isSymbolicLink()) return false;
-    const leftHasFileId = left.dev !== 0 && left.ino !== 0;
-    const rightHasFileId = right.dev !== 0 && right.ino !== 0;
-    if (leftHasFileId || rightHasFileId) {
-        return leftHasFileId && rightHasFileId && left.dev === right.dev && left.ino === right.ino;
-    }
-    const leftHasBirthtime = Number.isFinite(left.birthtimeMs) && left.birthtimeMs > 0;
-    const rightHasBirthtime = Number.isFinite(right.birthtimeMs) && right.birthtimeMs > 0;
-    return leftHasBirthtime && rightHasBirthtime && left.birthtimeMs === right.birthtimeMs;
-}
+type DirectoryIdentity = { path: string; stats: BigIntStats | null };
 
 function managedDirectoryComponents(file: string): string[] {
     const absolute = isAbsolute(file) ? resolve(file) : resolve(process.cwd(), file);
@@ -73,9 +62,9 @@ export function secureStateParentDirectory(file: string, options: { create?: boo
     const identities: DirectoryIdentity[] = [];
     for (const path of managedDirectoryComponents(file)) {
         assertStateDirectoriesUnchanged(identities);
-        let stats: Stats | null;
+        let stats: BigIntStats | null;
         try {
-            stats = lstatSync(path);
+            stats = statOfPath(path);
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
             if (options.create === false) {
@@ -87,7 +76,7 @@ export function secureStateParentDirectory(file: string, options: { create?: boo
             } catch (mkdirError) {
                 if ((mkdirError as NodeJS.ErrnoException).code !== "EEXIST") throw mkdirError;
             }
-            stats = lstatSync(path);
+            stats = statOfPath(path);
         }
         if (!stats.isDirectory() || stats.isSymbolicLink()) throw invalidStateDirectory(path);
         identities.push({ path, stats });
@@ -97,9 +86,9 @@ export function secureStateParentDirectory(file: string, options: { create?: boo
 
 export function assertStateDirectoriesUnchanged(identities: DirectoryIdentity[]): void {
     for (const identity of identities) {
-        let current: Stats | null;
+        let current: BigIntStats | null;
         try {
-            current = lstatSync(identity.path);
+            current = statOfPath(identity.path);
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT" && identity.stats === null) continue;
             throw invalidStateDirectory(`${identity.path}: ${(error as NodeJS.ErrnoException).code || "missing"}`);
