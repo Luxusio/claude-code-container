@@ -14,11 +14,20 @@ export interface EngineConnection {
 
 /** The causes that have a remedy of their own on every surface. */
 export type EngineCause = "forbidden" | "remote" | "colima";
-const remoteHost = (address: string) => /^(?:tcp|ssh|https?):\/\//i.test(address) && URL.canParse(address) ? new URL(address).host : "";
+/** Empty for an engine of this computer, which can also listen on a port. */
+function remoteHost(address: string): string {
+    if (!/^(?:tcp|ssh|https?):\/\//i.test(address) || !URL.canParse(address)) return "";
+    const {host, hostname} = new URL(address);
+    return /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/i.test(hostname) ? "" : host;
+}
+const refuses = (said: string) => /permission denied while trying to connect|pipe\/[^\n]*access is denied/i.test(said);
+/** Colima has one folder for each profile. */
+const colimaProfile = (address: string) => /\/(?:\.colima|\.config\/colima)\/([^/]+)\/docker\.sock$/.exec(address)?.[1];
 export function engineCause(said: string, {runtime, address, machine}: Pick<EngineConnection, "runtime" | "address" | "machine">): EngineCause | undefined {
-    if (runtime === "docker" && /permission denied while trying to connect|pipe\/[^\n]*access is denied/i.test(said)) return "forbidden";
+    // First, because the other computer can be the one that refuses.
     if (!machine && remoteHost(address ?? "")) return "remote";
-    return runtime === "docker" && /\/\.colima\//.test(address ?? "") ? "colima" : undefined;
+    if (runtime !== "docker") return undefined;
+    return refuses(said) ? "forbidden" : colimaProfile(address ?? "") ? "colima" : undefined;
 }
 
 const starts: Array<[RegExp, string]> = [
@@ -34,16 +43,20 @@ export function engineAdvice(said: string, engine: EngineConnection): string | u
     if (cause === "forbidden") {
         return "Your user may not use Docker. " + (platform === "win32"
             ? "Add it to the group docker-users in Computer Management, then sign out of Windows and in again."
+            : platform === "darwin" ? "Its socket belongs to whoever started Docker. Quit Docker Desktop or Colima there, and start it as your own user."
             : "On Linux, sudo usermod -aG docker \"$USER\" allows it from the next time you sign in. Whoever may use Docker can do on this computer what root can.");
     }
     if (engine.machine) return "Start the machine of Podman with: podman machine start.";
     if (cause === "remote") {
         const back = engine.chosenBy ? `Remove ${engine.chosenBy} from your environment`
             : runtime === "docker" ? "Run: docker context use default" : "Choose another one with: podman system connection default <name>";
-        return `${name} is set to use the computer ${remoteHost(address)}${engine.chosenBy ? ` (${engine.chosenBy})` : ""}, which does not answer. `
-            + `Check that it is on, that you can reach it and that ${name} runs there. ${back} to use another ${name}.`;
+        return `${name} is set to use the computer ${remoteHost(address)}${engine.chosenBy ? ` (${engine.chosenBy})` : ""}, which ${refuses(said) ? "refuses your user. "
+            + `Whoever looks after it can allow your user there to use ${name}.` : `does not answer. Check that it is on, that you can reach it and that ${name} runs there.`} ${back} to use another ${name}.`;
     }
-    if (cause === "colima") return "Docker is set to use Colima. Start it with: colima start.";
+    if (cause === "colima") {
+        const profile = colimaProfile(address)!;
+        return `Docker is set to use Colima. Start it with: colima start${profile === "default" ? "" : " " + (/^[\w.-]+$/.test(profile) ? profile : "<profile>")}.`;
+    }
     if (runtime !== "docker") return undefined;
     const start = starts.find(([place]) => place.test(address))?.[1];
     if (start) return start;

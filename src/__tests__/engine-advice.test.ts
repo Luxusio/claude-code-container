@@ -11,6 +11,9 @@ describe("advice for an engine that does not answer", () => {
         ["another computer from a variable", "", { address: "tcp://build.test:2376", chosenBy: "DOCKER_HOST" }, /computer build\.test:2376 \(DOCKER_HOST\).*Remove DOCKER_HOST/],
         ["another computer from a context", "", { address: "ssh://build.test" }, /computer build\.test,.*docker context use default/],
         ["Colima", "", { platform: "darwin", address: "unix:///Users/a/.colima/default/docker.sock" }, /colima start/],
+        ["another profile of Colima", "", { platform: "darwin", address: "unix:///Users/a/.config/colima/work/docker.sock" }, /colima start work/],
+        ["another computer that refuses the user", refused, { address: "ssh://build.test" }, /build\.test, which refuses your user.*allow your user there/],
+        ["a user without the right on a Mac", refused, { platform: "darwin" }, /start it as your own user/],
         ["Docker of the user", "", { address: "unix:///run/user/1000/docker.sock" }, /systemctl --user start docker/],
         ["WSL", "", { wsl: true }, /Docker Desktop on Windows/],
         ["the machine of Podman", "", { runtime: "podman", machine: true, address: "ssh://core@127.0.0.1:5000/run/podman.sock" }, /podman machine start/],
@@ -25,6 +28,7 @@ describe("advice for an engine that does not answer", () => {
     it("leaves everything else to the usual advice", () => {
         expect(engineAdvice("Cannot connect to the Docker daemon", docker)).toBeUndefined();
         expect(engineAdvice("", { ...docker, address: "tcp://" })).toBeUndefined();
+        for (const host of ["localhost", "127.0.0.1", "[::1]"]) expect(engineAdvice("", { ...docker, address: `tcp://${host}:2375` })).toBeUndefined();
         expect(engineAdvice("", { ...docker, runtime: "podman", address: null })).toBeUndefined();
     });
 });
