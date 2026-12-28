@@ -18,7 +18,7 @@ export async function until(check, what, timeout = 15000) {
 const shell = `
 import { RequestError } from "./web/app/contract";
 import { explain } from "./web/app/errors";
-import "./web/app/tokens.css";
+import "./web/ui/tokens/tokens.css";
 window.RequestError = RequestError;
 const load = {dashboard:() => import("./web/dashboard/panel"),graph:() => import("./web/graph/panel"),inbox:() => import("./web/inbox/panel"),settings:() => import("./web/dashboard/review")};
 const calls = window.calls = []; const handlers = new Set(); window.said = []; window.opened = []; window.answerConfirm = true; window.intercept = undefined;

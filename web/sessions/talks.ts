@@ -10,6 +10,7 @@ import type { FoundTalk } from "./past";
 import { toolIcon } from "../ui/atoms/icon";
 import { indented, placeMark } from "./parts/session";
 import { openElsewhere, shortAgo, talkName, toolName } from "./parts/state";
+import { bare } from "../ui/atoms/bare";
 
 /** `project`: it is connected. `loose`: it stands for no project of the user, for example a folder that an app made for one conversation. */
 export interface TalkFolder extends KnownFolder { checkout?: string; loose?: true; talks: FoundTalk[] }
@@ -27,7 +28,7 @@ const patience = 3000;
 
 /** A line that opens or closes a part of the list. It ends with an arrow and begins below the names, so it does not look like a folder. */
 export function foldLine(key: string, label: string, shown: boolean, press: () => void) {
-    const button = h("button",{type:"button",class:"fold",data:{key},onclick:press},h("span",{},label),icon("open"));
+    const button = bare({class:"fold",data:{key},onclick:press},h("span",{},label),icon("open"));
     button.setAttribute("aria-expanded",String(shown));
     return button;
 }
@@ -105,7 +106,7 @@ export function createTalks(app: App, changed: () => void) {
     const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => openTalk(app,folder,talk));
     function talkRow({folder,talk}: Placed, alone = false) {
         const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
-        const line = h("button",{type:"button",class:"session talk",title:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
+        const line = bare({class:"session talk",tip:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
             toolIcon(talk.runtime),h("span",{class:"clip name"},name),placeMark(placeIn(folder)),
             talk.open ? h("small",{},openElsewhere(talk.runtime)) : h("small",{data:{since:String(talk.at)}},shortAgo(talk.at)));
         return contextMenu(h("div",{class:"session-row"},indented(line,0,alone ? -14 : 0),iconButton(talk.archived ? "undo" : "archive",talk.archived ? "보관 해제" : "보관",() => archive(talk),{data:{key:"a:" + talk.id}})),
@@ -151,7 +152,7 @@ export function createTalks(app: App, changed: () => void) {
                 if (!below.length) return [];
                 const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length)), open = () => connected(app,{path});
                 const show = () => void doing(async () => app.select({project:(await open()).id})), create = () => doing(async () => newSession((await open()).id));
-                return [{path,rows:[contextMenu(h("div",{class:"project"},h("button",{type:"button",title:path,data:{key:"f:" + path},onclick:show},
+                return [{path,rows:[contextMenu(h("div",{class:"project"},bare({tip:path,data:{key:"f:" + path},onclick:show},
                     icon("folder"),h("span",{class:"clip"},name),twice && h("small",{class:"clip"},twice)),
                     iconButton("plus",name + "에 새 스레드",create,{data:{key:"n:" + path}})),
                     async () => (await load(() => import("./menu"))).folderMenu(app,path,{open:show,create:() => void create()})),...(query ? below : [])]}];
@@ -160,7 +161,7 @@ export function createTalks(app: App, changed: () => void) {
             return {blocks:isAll ? found : found.slice(0,first),...(!query && left > 0 ? {more:foldLine("o:folders",isAll ? "프로젝트 접기" : "프로젝트 " + left + "개 더 보기",isAll,() => flip("folders"))} : {})};
         },
         /** Some are missing. */
-        warning:() => (failed || !!answer?.incomplete) && h("small",{class:"warn",title:"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다."},"일부 대화 못 읽음"),
+        warning:() => (failed || !!answer?.incomplete) && h("small",{class:"warn",tip:"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다."},"일부 대화 못 읽음"),
         /** Only a search shows them here. The settings list them all. */
         archived:(query: string): HTMLElement[] => query ? placed(folders()).filter(p => p.talk.archived && matches(query)(p)).map(p => talkRow(p,true)) : [],
     };

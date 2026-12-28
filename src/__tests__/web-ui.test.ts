@@ -37,7 +37,7 @@ it("runs once however often a busy button is pressed, and is usable again after 
 
 it("names an icon button and changes only what is asked for", () => {
     const made = iconButton("close","닫기",undefined,{blocked:"저장 중"}), element = inPage(made);
-    expect([element.getAttribute("aria-label"),made.title]).toEqual(["닫기","닫기"]);
+    expect([element.getAttribute("aria-label"),made.dataset.tip]).toEqual(["닫기","닫기"]);
     setButton(made,{busy:true});
     expect(element.getAttribute("aria-disabled")).toBe("true");
 });

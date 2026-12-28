@@ -46,7 +46,7 @@ sandbox(async t => {
             if (["sessionRead","sessionSeen","terminalAttach"].includes(action)) return answer({});
             return route.continue();
         });
-        const page = await t.page(context,server.url), key = name => page.locator(`[data-key="${name}"]`), menu = page.locator('main>header [title="사이드바"]');
+        const page = await t.page(context,server.url), key = name => page.locator(`[data-key="${name}"]`), menu = page.locator('main>header [data-tip="사이드바"]');
         const side = async () => { if (width <= 830 && !await page.evaluate(() => document.body.classList.contains("menu"))) await menu.click(); };
         const fits = async what => assert.deepEqual(await page.evaluate(() => {
             const wide = document.documentElement.scrollWidth > innerWidth ? ["page"] : [];

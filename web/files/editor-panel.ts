@@ -3,7 +3,7 @@ import { RequestError, type PanelModule, type Scope, type Send } from "../app/co
 import { explain, type Explained } from "../app/errors";
 import { shortcut } from "../app/keys";
 import { load, page } from "../app/page";
-import { button, empty, h, loading, notice, setButton, type NoticeContent, type NoticeStep } from "../ui";
+import { button, empty, h, loading, notice, setButton, type NoticeContent, type NoticeStep, setTip } from "../ui";
 import { copyName } from "./copies";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
@@ -116,10 +116,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         buffer.hidden = !d;
         setButton(save,{busy:d?.saving !== undefined,blocked:!d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
         name.textContent = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
-        name.title = d?.target.path ?? "";
+        setTip(name,d?.target.path);
         copy.hidden = !own;
         copy.textContent = own?.label ?? "";
-        copy.title = own?.path ?? "";
+        setTip(copy,own?.path);
         tell(d);
     }
     const address = ({project,checkout,path}: FileTarget) => ({project,checkout,path});

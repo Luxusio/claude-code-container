@@ -1,0 +1,58 @@
+import { expect, it, vi } from "vitest";
+import { createIntent } from "../../web/app/change.js";
+import { RequestError } from "../../web/app/contract.js";
+import { continued, createTexts } from "../../web/app/drafts.js";
+
+it("keeps a draft with its thing, and joins two when both turn out to be one thing", () => {
+    const moved = vi.fn(), drafts = createTexts(moved);
+    drafts.set("a","for a");
+    expect([drafts.known("b"),drafts.of("b"),drafts.written()]).toEqual([undefined,"",true]);
+    drafts.move("a","c");
+    expect([drafts.known("a"),drafts.known("c")]).toEqual([undefined,"for a"]);
+    drafts.set("d","for d");
+    drafts.move("c","d");
+    expect(drafts.known("d")).toBe("for a\n\nfor d");
+    drafts.move("nobody","d");
+    expect(moved.mock.calls).toEqual([["a","c"],["c","d"]]);
+    expect(drafts.written(id => id !== "d")).toBe(false);
+    drafts.forget("d");
+    expect(drafts.written()).toBe(false);
+    drafts.end();
+});
+it("takes the drafts of every open panel along when another session goes on, and of no closed one", () => {
+    const here = createTexts(), there = createTexts(), gone = createTexts();
+    for (const drafts of [here,there,gone]) drafts.set("old","words");
+    gone.end();
+    continued("old","new");
+    expect([here,there,gone].map(d => d.known("new"))).toEqual(["words","words",undefined]);
+    here.end();
+    there.end();
+});
+
+const lost = () => new RequestError("unconfirmed","",undefined,{kind:"unsure"}), offline = () => new RequestError("offline",""), refused = () => new RequestError("refused","");
+/** Asks for each of these in turn, and answers the numbers of the ids that were sent. */
+async function ids(asks: [meaning: unknown, end?: () => Error][]) {
+    const intent = createIntent(), seen: string[] = [];
+    for (const [meaning,end] of asks) await intent.run(meaning,id => { seen.push(id); return end ? Promise.reject(end()) : Promise.resolve(); }).catch(() => undefined);
+    return seen.map(id => seen.indexOf(id));
+}
+it("asks with the same id again only while nobody knows whether it was done", async () => {
+    expect(await ids([["a",lost],["a"],["a"]])).toEqual([0,0,2]);
+    expect(await ids([["a",refused],["a"]])).toEqual([0,1]);
+    expect(await ids([["a",lost],["b"],["a"]])).toEqual([0,1,2]);
+    // Nothing arrived. That says nothing about the attempt before.
+    expect(await ids([["a",offline],["a"]])).toEqual([0,1]);
+    expect(await ids([["a",lost],["a",offline],["a"]])).toEqual([0,0,0]);
+});
+it("does not take the late end of an earlier wish for the end of the present one", async () => {
+    const intent = createIntent(), ends: (() => void)[] = [], sent: string[] = [];
+    const press = (meaning: string) => intent.run(meaning,id => { sent.push(id); return new Promise<void>((done,failed) => { ends.push(meaning === "a" ? done : () => { failed(lost()); }); }); }).catch(() => undefined);
+    const first = press("a"), second = press("b");
+    ends[1]();
+    await second;
+    ends[0]();
+    await first;
+    expect(intent.open()).toBe(true);
+    void press("b");
+    expect(sent[2]).toBe(sent[1]);
+});
