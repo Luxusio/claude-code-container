@@ -290,11 +290,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function lookedFirst(rule: Rule, events: Incoming[]) {
         // One that is too large starts nothing, and `begin` tells that.
         const wouldStart = (e: Incoming) => !runs.read(rules.runOf(rule.id,e.id)) && rules.matches(e,() => [],() => 0,rule.id).matched.length > 0;
-        const found = events.filter(wouldStart).map(e => e.id);
+        const found = events.filter(wouldStart).map(e => e.id), open = new Set(found);
         let start: string[] = [];
         const now = changeBefore(rule.id,known => { const result = looked(known,found); start = result.start; return result.next; }), wanted = new Set(start);
         askBefore(rule,now);
-        return events.filter(e => wanted.has(e.id));
+        // The others start nothing, but they still count as events that the rule has seen.
+        return events.filter(e => wanted.has(e.id) || !open.has(e.id));
     }
     /** False: nobody waits for this answer any more. */
     function answerBefore(id: string, all: boolean) {

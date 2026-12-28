@@ -3,6 +3,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AutomationTrigger } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { pastEvents } from "../automation/adapters/past-events.js";
 import { sessionStore } from "../automation/adapters/state.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
@@ -346,6 +347,15 @@ it.each(["all","new"])("asks once before it starts more than that, also through 
     await last.open();
     await taken(last);
     expect([runsOf(last,rule).length,question()]).toEqual([choice === "all" ? 42 : 2,[]]);
+});
+
+it("remembers what was there before also where the conditions do not hold", async () => {
+    const s = create();
+    service(many(40));
+    await s.open();
+    const rule = enable(s,{...draft("fake/issues",{query:"x"}),when:[{value:"{{key}}",is:"exists"}]});
+    await taken(s);
+    expect([question(),runsOf(s,rule),pastEvents.read(rule).length]).toEqual([[],[],40]);
 });
 
 it("takes the question back when the rule is turned off, and asks again when it is on", async () => {
