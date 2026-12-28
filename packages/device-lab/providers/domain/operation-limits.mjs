@@ -16,6 +16,8 @@ export const OPERATION_REQUEST_MARGIN_MS = 30 * SECOND;
 export const BOOT_MAXIMUM_MS = 20 * MINUTE;
 const BOOT_MINIMUM_MS = SECOND;
 
+/** One command that makes, starts, turns off, resizes or deletes a virtual machine, sandbox or simulator. */
+export const MACHINE_COMMAND_MS = MINUTE;
 export const ANDROID_STOP_CONFIRMATION_MS = 30 * SECOND;
 /** A command of up to 120 seconds, and looking whether the machine is off. */
 export const HYPER_V_STOP_LIMIT_MS = 150 * SECOND;
@@ -67,8 +69,11 @@ export function bootLimitMs(backend, requestedMs) {
 }
 
 /** Turning a device off, from ending what runs on it to seeing that it is off.
- * @param {string} stateKey @param {number} commandTimeoutMs */
-export function deviceStopLimitMs(stateKey, commandTimeoutMs) {
+ * @param {string} stateKey @param {number} commandTimeoutMs @param {number} [machineCommandMs] */
+export function deviceStopLimitMs(stateKey, commandTimeoutMs, machineCommandMs = MACHINE_COMMAND_MS) {
+    if (stateKey === "ios") return machineCommandMs;
+    // Afterwards the machine is looked at.
+    if (stateKey === "macos" || stateKey === "windows") return machineCommandMs + commandTimeoutMs;
     if (stateKey === "windows-vm" || stateKey === "linux-vm") return HYPER_V_STOP_LIMIT_MS;
     return stateKey === "android" ? 2 * commandTimeoutMs + ANDROID_STOP_CONFIRMATION_MS : commandTimeoutMs;
 }
