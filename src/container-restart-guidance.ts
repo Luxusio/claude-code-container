@@ -49,7 +49,8 @@ export function formatContainerLifecycleCommandHint(request: {
     workspacePath: string;
     runtime: RuntimeName;
     profile?: string;
-    operation: "stop" | "rm";
+    /** Without one, the command starts CCC. */
+    operation?: "stop" | "rm";
     force?: true;
 }, platform = process.platform): string {
     const quote = (value: string) => `'${value.replace(
@@ -58,7 +59,7 @@ export function formatContainerLifecycleCommandHint(request: {
     )}'`;
     const profile = quote(request.profile || DEFAULT_PROFILE_NAME);
     const workspace = quote(request.workspacePath);
-    const invocation = `ccc --runtime ${request.runtime} ${request.operation}${request.force === true ? " --force" : ""}`;
+    const invocation = `ccc --runtime ${request.runtime}${request.operation ? ` ${request.operation}` : ""}${request.force === true ? " --force" : ""}`;
     const command = platform === "win32"
         ? "& { $cccHadProfile = Test-Path Env:CCC_PROFILE; $cccPreviousProfile = $env:CCC_PROFILE; "
             + `Push-Location -LiteralPath ${workspace} -ErrorAction Stop; `

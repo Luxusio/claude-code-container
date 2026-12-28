@@ -387,7 +387,7 @@ describe("runDoctor", () => {
         const logCalls = (console.log as ReturnType<typeof vi.fn>).mock.calls
             .map((c) => c[0] as string).join("\n");
         expect(logCalls).toContain("Not found");
-        expect(logCalls).toContain("docker build");
+        expect(logCalls).toMatch(/build it locally: node .*build-distribution-image\.mjs.* --runtime docker/);
     });
 
     it("shows active session count when sessions exist", () => {

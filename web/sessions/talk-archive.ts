@@ -1,6 +1,6 @@
 import type { App, Scope } from "../app/contract";
 import { register } from "../app/errors";
-import { archiveTold } from "./archive-told";
+import { archiveOver, archiveTold } from "./archive-told";
 import type { FoundTalk } from "./past";
 import { talkName, toolName } from "./parts/state";
 import { archiveChanged } from "./talks";
@@ -9,10 +9,12 @@ register("conversationArchive",{
     "conversation-gone":"이 대화의 기록이 이미 없습니다. 더 할 일은 없습니다.",
     "conversation-open":"이 대화는 다른 곳에서 열려 있습니다. 먼저 종료한 뒤 보관하세요.",
 });
-export const inApp = (runtime: string) => toolName(runtime) + " 앱에서 이어가세요. 앱에서 한 대화는 CCC에서 열 수 없습니다.";
+/** Why nothing in CCC goes on with it. Undefined: something does. */
+export const whyNotHere = ({id,runtime,app,unopenable}: FoundTalk) => app ? toolName(runtime) + " 앱에서 이어가세요. 앱에서 한 대화는 CCC에서 열 수 없습니다."
+    : unopenable ? "업데이트 전에 컨테이너에서 한 대화라서 지금 컨테이너의 " + toolName(runtime) + "에는 없습니다. 이어서 할 일은 새 대화에서 시작하세요. 기록은 이 컴퓨터에 그대로 있고, 터미널에서 opencode export " + id + " 명령으로 꺼낼 수 있습니다." : undefined;
 /** Nothing was opened, and the user hears why. */
-export async function showInApp(app: App, {runtime}: FoundTalk) {
-    await app.confirm({title:toolName(runtime) + " 앱의 대화입니다",text:inApp(runtime),action:"확인"});
+export async function showWhyNot(app: App, talk: FoundTalk) {
+    await app.confirm({title:talk.app ? toolName(talk.runtime) + " 앱의 대화입니다" : "이어갈 수 없는 대화입니다",text:whyNotHere(talk)!,action:"확인"});
     return true;
 }
 /** What to say about a conversation after it was archived or brought back. */
@@ -29,7 +31,8 @@ export async function archiveTalk(app: App, talk: FoundTalk, scope: Scope = {}, 
             done:({inTool}) => archiveWords(archived,inTool,toolName(runtime)),
             run:send => send<{inTool: boolean}>("conversationArchive",{runtime,environment,profile,conversation:id,archived})});
         archiveChanged();
-        if (!told) archiveTold(app,"‘" + talkName(talk) + "’ 대화" + (archived ? "를 " : "의 ") + archiveWords(archived,value.inTool,toolName(runtime)),
+        if (told) archiveOver();
+        else archiveTold(app,"‘" + talkName(talk) + "’ 대화" + (archived ? "를 " : "의 ") + archiveWords(archived,value.inTool,toolName(runtime)),
             archived ? {undo:() => archiveTalk(app,{...talk,archived:true},scope,open)} : {open});
         return true;
     } catch (error) { app.failed(error,{scope}); return false; }

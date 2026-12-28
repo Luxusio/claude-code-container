@@ -57,6 +57,8 @@ function belongs(path: string): Pick<TalkFolder,"origin" | "tree" | "branch" | "
     return outer && !sameSpelling(outer.root,realHome()) ? {origin:outer.root,inner:true} : {};
 }
 const isInside = (cwd: string) => /^\/project\/[^/]+-[0-9a-f]{12}(?:\/|$)/.test(cwd);
+/** OpenCode in a container has a database of its own since then. It neither opens nor archives what is in the one of this computer. */
+const left = ({archives,...talk}: PastConversation): PastConversation => isInside(talk.cwd) ? {...talk,unopenable:true} : {...talk,...(archives ? {archives} : {})};
 const shown = 200;
 const inContainer = (path: string) => "/project/" + getProjectId(path);
 /** Those that are archived take no room from the others. */
@@ -106,7 +108,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         const local = {runtime,environment:"local" as const,profile:"default"}, inside = (profile: string) => ({runtime,environment:"docker" as const,profile});
         const found = await Promise.all([
             ...listed.map(profile => files[runtime](ownToolFolder(place,profile)).then(found => kept(look,found.filter(talk => isInside(talk.cwd)),() => inside(profile)))),
-            files[runtime](sharedFolders[runtime]()).then(found => kept(look,found,cwd => isInside(cwd) ? inside(others) : local)),
+            files[runtime](sharedFolders[runtime]()).then(found => kept(look,runtime === "opencode" ? found.map(left) : found,cwd => isInside(cwd) ? inside(others) : local)),
             ...own.map(({profile,folder}) => files[runtime](folder).then(found => kept(look,found,() => inside(profile)))),
         ]);
         // A profile began with copies of what this computer had. The one with which somebody went on counts.

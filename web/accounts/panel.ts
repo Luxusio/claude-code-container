@@ -7,6 +7,7 @@ import { setText } from "../app/dom";
 import { page as screen } from "../app/page";
 import { looseFolder } from "../app/loose";
 import { createContainer, said } from "../sessions/container";
+import { choose } from "../talk/choice";
 import { createReading } from "../app/reading";
 import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table,
     type Child, type Field, type MenuItem } from "../ui";
@@ -172,7 +173,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!here) await prepared.ready(project,profile);
             const params = {project:project.id,...(here ? {environment:"local"} : {environment:"docker",profile,signIn:true}),runtime,client:screen().terminal.client,cols:100,rows:30};
             const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
-                done:() => "로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",run:send => starting.run(params,requestId => send<{id: string}>("sessionStart",{...params,requestId}))});
+                done:() => "로그인할 세션을 열었습니다. 프로젝트의 스레드 목록에서 고르세요.",run:send => starting.run(params,requestId => send<{id: string}>("sessionStart",{...params,requestId}))});
+            // The user signs in in the terminal. The conversation would show nothing of it.
+            choose(id,"terminal");
             // Who went on to something else stays there.
             if (!told) app.select({project:project.id,session:id});
         };
