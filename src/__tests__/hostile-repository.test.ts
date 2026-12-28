@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as extensionSource from "../plugin/adapters/git-source.js";
 import type { References, Request, Worktree } from "../git/domain/model.js";
 import { schemas } from "../git/presentation/schemas.js";
+import { closed } from "../git/adapters/links.js";
 import { ask, change as changeWith } from "../git/adapters/process.js";
 import * as checkouts from "../integration/adapters/checkout.js";
 import * as talkNames from "../talk/adapters/find.js";
@@ -217,7 +218,7 @@ async function changeEverything() {
         const {value:look} = await quietly("preview " + request.kind,f.preview(request));
         expect(look?.blocked,request.kind).toBeUndefined();
         const answer = await f.run({...request,...(look!.confirm ? {[look!.confirm.field]:true} : {})} as Request,look!.ids);
-        // The page names the hooks in `.git/hooks`, and the user starts them with the change. Everything else needs an answer of its own.
+        // The user has allowed the hooks in `.git/hooks`. Everything else needs an answer of its own.
         expect(ran().filter(name => !name.startsWith("own-")),"run " + request.kind).toEqual([]);
         done.set(request.kind,request);
         return answer;
@@ -299,8 +300,11 @@ it("starts none of its programs for any request of the page before the user has 
     plant(silent());
     change();
     ran();
-    expect((await quietly("gitStatus",f.status())).value!.untrusted).toBeUndefined();
+    const asks = (await quietly("gitStatus",f.status())).value!.untrusted!;
+    // Only the hooks, which then run with the changes.
+    expect(asks.commands.filter(command => !/^훅(이 쓰는 파일)? /.test(command))).toEqual([]);
     await lookAtEverything();
+    await quietly("gitTrust",f.api("gitTrust",{id:asks.id}));
     const requests = await changeEverything();
     expect([...requests.keys()].sort()).toEqual(kinds());
 
@@ -425,6 +429,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
             locked:() => nativeGit.locked(directory),
             leftovers:() => nativeGit.leftovers(box.root,"main"),
             foreign:() => nativeGit.foreign(box.root,main),
+            firstCommit:() => nativeGit.firstCommit(box.root),
             preparing:() => nativeGit.preparing(directory),
             contains:() => nativeGit.contains(box.root,main),
             clone:() => nativeGit.clone(server,join(box.home,"--clone of it")),
@@ -481,7 +486,8 @@ it("starts none of its programs for any single use of Git by repositories, integ
             },
         },
     };
-    expect(Object.keys(repositoryGit)).toEqual(["nativeGit"]);
+    // `fill` uses the other one.
+    expect(Object.keys(repositoryGit)).toEqual(["handOver","nativeGit"]);
     const present = {worktrees:fromWorktrees(),nativeGit:Object.keys(nativeGit),checkouts:Object.keys(checkouts),talkNames:Object.keys(talkNames),extensionSource:Object.keys(extensionSource)};
     for (const [area,names] of Object.entries(present)) {
         expect(Object.keys(uses[area]).sort(),area).toEqual(names.sort());
@@ -519,7 +525,7 @@ it("starts no alias in the place of a program for a made-up kind of address",asy
     expect(await started()).toEqual(["alias"]);
     try { worktrees.createWorkspace(box.root,"task"); } catch { /* one file cannot be written */ }
     expect(await started(),"create").toEqual([]);
-    await changeWith(box.root,["fetch","origin"]);
+    await changeWith(box.root,["fetch","origin"],{closed:closed({commonDir:join(box.root,".git"),gitDir:join(box.root,".git")},({path}) => new Error(path))});
     expect(await started(),"fetch").toEqual([]);
     await ask(["ls-remote","--","origin"],{cwd:box.root,env:{GIT_ALLOW_PROTOCOL:undefined}});
     expect(await started(),"ls-remote").toEqual([]);

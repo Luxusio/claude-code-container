@@ -1,12 +1,11 @@
-import { access } from "node:fs/promises";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
-import { blocked, branchName, plan, refused, type Context, type Of, type Plan } from "./plan.js";
+import { blocked, branchName, follow, plan, refused, type Context, type Of, type Plan } from "./plan.js";
+import { objection, receiverAt, receiving } from "./receivers.js";
 import { commitOf, digest, isAncestor, type Repository } from "./repository.js";
-import { maybe, read, redact, text, write } from "./run.js";
+import { maybe, read, redact, text, write, writeWithout } from "./run.js";
 
 const names = async (repo: Repository) => (await text(repo,["remote"])).split("\n").filter(Boolean);
 async function known(repo: Repository, remote: string) {
@@ -19,11 +18,15 @@ async function pushAddress(repo: Repository, remote: string) {
     if (list.length !== 1) throw new ServerError("several-addresses","push 주소가 여러 개인 원격입니다. 터미널에서 push하세요.");
     return list[0];
 }
-/** Asks the remote itself. The local copy of its branches may be old. Empty: the branch does not exist there. */
+/** Asks the remote itself, and passes its words on if it does not answer. */
+async function askRemote(repo: Repository, options: string[], address: string, what: string) {
+    const {out,err,code} = await read(repo,["ls-remote",...options,"--",address,what],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
+    if (code !== 0) throw refused("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.",{output:err.trim(),timedOut:false});
+    return out.toString("utf8");
+}
+/** The local copy of its branches may be old. Empty: the branch does not exist there. */
 async function remoteCommit(repo: Repository, address: string, target: string) {
-    const {out,code} = await read(repo,["ls-remote","--",address,"refs/heads/" + target],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
-    if (code !== 0) throw new ServerError("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.");
-    return out.toString("utf8").split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
+    return (await askRemote(repo,[],address,"refs/heads/" + target)).split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
 }
 
 /** Where a branch goes that nobody is asked about, and the branch it will be merged into. The remote says itself which one that is. */
@@ -31,9 +34,7 @@ export async function destination(repo: Repository, branch: string): Promise<{re
     const all = await names(repo), own = await maybe(repo,["config","--get","branch." + branch + ".remote"]);
     const remote = own && all.includes(own) ? own : all.length === 1 ? all[0] : all.includes("origin") ? "origin" : undefined;
     if (!remote) throw new ServerError("no-remote",all.length ? "원격이 여러 개라 올릴 곳을 정할 수 없습니다." : "이 저장소에는 원격이 없습니다.");
-    const {out,code} = await read(repo,["ls-remote","--symref","--",await pushAddress(repo,remote),"HEAD"],{timeout:60000,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
-    if (code !== 0) throw new ServerError("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.");
-    const base = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(out.toString("utf8"))?.[1];
+    const base = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(await askRemote(repo,["--symref"],await pushAddress(repo,remote),"HEAD"))?.[1];
     if (!base) throw new ServerError("no-branch","원격의 기본 브랜치를 알 수 없습니다.");
     return {remote,base};
 }
@@ -49,10 +50,7 @@ export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Prom
     });
 }
 /** A check of the user that must not be left out in silence, such as the upload of large files by Git LFS. */
-async function checksPush(repo: Repository) {
-    const folder = await maybe(repo,["rev-parse","--path-format=absolute","--git-path","hooks"]);
-    return folder !== undefined && access(join(folder,"pre-push")).then(() => true,() => false);
-}
+const checksPush = ({hooks}: Repository) => hooks.list.some(({name}) => name === "pre-push");
 export async function push({repo,now}: Context, request: Of<"push">): Promise<Plan> {
     const remote = await known(repo,request.remote), target = await branchName(repo,request.target), address = await pushAddress(repo,remote);
     const there = await remoteCommit(repo,address,target), here = now.head;
@@ -60,8 +58,13 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
     const ahead = present && here !== "" && await isAncestor(repo,there,here);
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
     const reason = !now.branch || !here ? blocked("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.") : there === here ? blocked("up-to-date","원격에 이미 이 커밋이 있습니다.")
-        : request.unattended && await checksPush(repo) ? blocked("not-permitted","이 저장소에는 push 전에 실행되는 프로그램(pre-push 훅)이 있습니다. 자동화는 이 프로그램을 실행하지 않으므로 직접 push하세요.")
+        : request.unattended && checksPush(repo) ? blocked("not-permitted","이 저장소에는 push 전에 실행되는 프로그램(pre-push 훅)이 있습니다. 자동화는 이 프로그램을 실행하지 않으므로 직접 push하세요.")
         : there && !present ? blocked("fetch-first","원격에 아직 받지 않은 커밋이 있습니다. 먼저 Pull로 받아 합친 뒤 다시 Push하세요.") : {};
+    // A program that the user has allowed or set up for the other side stands for itself.
+    const {own,user} = repo.settings, receivepack = "remote." + remote + ".receivepack";
+    const isOwn = own.some(([key]) => key === receivepack) || [...user].some(entry => entry.startsWith(receivepack + "\n"));
+    const receiver = "blocked" in reason || isOwn ? undefined : await receiverAt(address,repo.cwd), stop = receiver && objection(receiver,!!request.unattended);
+    if (stop) return stop;
     // The panel shows no submodule, so it sends none. The check of the user for commits that are missing there stays.
     const recurse = await maybe(repo,["config","--get","push.recurseSubmodules"]);
     const submodules = !recurse || /^(no|false|off|0)$/i.test(recurse) ? "no" : "check";
@@ -69,8 +72,9 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         commits:sent?.commits,commitCount:sent?.total,lost:lost?.commits,remoteUrl:redact(address)},async (): Promise<Outcome> => {
         const ref = "refs/heads/" + target;
         // The remote takes the update only while its branch is still where the user saw it.
-        const written = await write(repo,["push","--porcelain","--no-follow-tags","--recurse-submodules=" + submodules,
-            "--force-with-lease=" + ref + ":" + there,"--",remote,here + ":" + ref],request.unattended ? {config:["core.hooksPath=/dev/null"]} : {});
+        const other = receiver && receiving(receiver);
+        const written = await (request.unattended ? writeWithout : write)(repo,["push","--porcelain","--no-follow-tags","--recurse-submodules=" + submodules,
+            "--force-with-lease=" + ref + ":" + there,...(other ? [other.option] : []),"--",remote,here + ":" + ref]).finally(() => other?.done());
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
             // A refusal of the remote, or something on this computer that stopped the push before anything was sent.
@@ -90,11 +94,8 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
                 throw refused("push-refused","push가 거절되었습니다. " + since,written);
             }
         }
-        if (request.upstream) {
-            await write(repo,["config","--replace-all","branch." + now.branch + ".remote",remote]);
-            await write(repo,["config","--replace-all","branch." + now.branch + ".merge",ref]);
-        }
-        return {state:"done",head:here,branch:target,...(written.code === 0 ? {} : {note:"answer-lost"})};
+        const note = request.upstream ? await follow(repo,now.branch,remote,ref) : undefined;
+        return {state:"done",head:here,branch:target,...(written.code === 0 ? note ? {note} : {} : {note:note ? "연결이 끊겼지만 원격에 반영된 것을 확인했습니다. " + note : "answer-lost"})};
     },{...reason,...(lost ? {confirm:{field:"rewrite",message:`원격 ${remote}/${target}의 이력을 다시 씁니다. 원격에만 있는 커밋 ${lost.total}개가 그 브랜치에서 사라집니다.`}} : {})});
 }
 /** After a lost answer: does the remote have the commit? Sends nothing. */

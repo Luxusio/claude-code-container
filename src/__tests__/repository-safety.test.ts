@@ -4,6 +4,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nativeProjects } from "../project/composition/native.js";
 import { nativeGit } from "../repository/adapters/git.js";
+import { movedBack, tryMove } from "../repository/adapters/moving.js";
 import { readLink, view, withPrivateSettings } from "../repository/adapters/safe-git.js";
 import { parseRemote } from "../repository/domain/index.js";
 import { nativeRepositories } from "../repository/presentation/feature.js";
@@ -372,11 +373,11 @@ describe("what Git passes on to a new worktree", () => {
     });
     it("is never a file elsewhere on this computer that a session linked there", async context => {
         writeFileSync(at("secret"),"[user]\n\tname = secret\n");
-        for (const name of ["config.worktree","info/sparse-checkout"]) {
+        for (const [name,refused] of [["config.worktree","not-permitted"],["info/sparse-checkout","git-failed"]]) {
             const work = repository("work-" + name.length), {projects,repositories} = client(), p = projects.open(work).project.id;
             git(work,"config","extensions.worktreeConfig","true");mkdirSync(join(work,".git/info"),{recursive:true});
             fileSymlinkOrSkip(context,at("secret"),join(work,".git",name));
-            expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe("git-failed");
+            expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe(refused);
             expect([existsSync(work + "--job"),git(work,"branch","--format=%(refname:short)")],name).toEqual([false,"main"]);
         }
     });
@@ -812,4 +813,31 @@ it("knows a copy on a volume that was mounted again with another device number",
     expect(await codes(repositories,p,copy)).toEqual([]);
     expect(await remove(repositories,p,copy)).toEqual({removed:job.path,branch:"deleted"});
     expect(projects.list()[0].checkouts).toHaveLength(1);
+});
+
+it("does not take a number in the address for the answer of the server", async () => {
+    vi.stubEnv("no_proxy","127.0.0.1"); vi.stubEnv("NO_PROXY","127.0.0.1");
+    try {
+        const {projects,repositories} = client(), p = project(projects,"p");
+        expect((await refusal(add(repositories,p,"http://127.0.0.1:1/team403/access-denied-401.git"))).code).toBe("remote-unreachable");
+    } finally { vi.unstubAllEnvs(); }
+});
+
+describe("the try whether a folder is in use", () => {
+    it("goes on until the folder has its name back, and names the other one if that is not possible", async () => {
+        mkdirSync(at("copy"));
+        let busy = 3;
+        const rename = (from: string, to: string) => { if (basename(from).startsWith(".ccc-removing-") && busy-- > 0) throw new Error("EPERM"); renameSync(from,to); };
+        await tryMove(at("copy"),rename);
+        expect(existsSync(at("copy"))).toBe(true);
+        busy = Infinity;
+        const error = await refusal(tryMove(at("copy"),rename)), [aside] = readdirSync(home).filter(name => name.startsWith(".ccc-removing-"));
+        expect(error).toMatchObject({code:"files-open",message:expect.stringContaining(at(aside)),details:{left:[at(aside)]}});
+    });
+    it("finds a copy again whose server ended in between, and no other folder", () => {
+        repository("app");
+        git(at("app"),"worktree","add","-q","-b","x",at("copy")); git(at("app"),"worktree","add","-q","-b","y",at("second"));
+        renameSync(at("second"),at(".ccc-removing-2")); renameSync(at("copy"),at(".ccc-removing-1")); mkdirSync(at(".ccc-removing-0"));
+        expect([movedBack(at("copy")),existsSync(join(at("copy"),".git")),existsSync(at(".ccc-removing-2")),movedBack(at("copy2"))]).toEqual([true,true,true,false]);
+    });
 });

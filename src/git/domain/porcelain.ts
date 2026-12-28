@@ -9,8 +9,8 @@ export interface Entry {
     hashes: string[];
 }
 export interface ParsedStatus { head: string; branch: string; detached: boolean; upstream?: string; ahead?: number; behind?: number; entries: Entry[]; truncated: boolean;
-    /** Changes of tracked files whose name cannot be passed back. */
-    unlisted: number }
+    /** Changes whose name cannot be passed back. The new files among them. */
+    unlisted: number; unlistedNew: number }
 
 const fields = (text: string, count: number) => {
     const parts: string[] = [];
@@ -27,7 +27,7 @@ const fields = (text: string, count: number) => {
 export function parseStatus2(raw: string, cut: boolean): ParsedStatus {
     const records = raw.split("\0");
     records.pop();
-    const status: ParsedStatus = {head:"",branch:"",detached:false,entries:[],truncated:cut,unlisted:0};
+    const status: ParsedStatus = {head:"",branch:"",detached:false,entries:[],truncated:cut,unlisted:0,unlistedNew:0};
     for (let i = 0; i < records.length; i++) {
         const record = records[i], type = record[0];
         if (type === "#") {
@@ -51,8 +51,10 @@ export function parseStatus2(raw: string, cut: boolean): ParsedStatus {
             const f = fields(record.slice(2),9);
             if (f) entry = {code:f[0],path:f[9],submodule:f[1][0] === "S",modes:f.slice(2,6),hashes:f.slice(6,9)};
         }
-        // Names that are not UTF-8 cannot be passed back exactly. A nested repository is not a file.
-        if (!entry || !entry.path || entry.path.includes("\ufffd") || entry.path.endsWith("/")) { status.truncated = true; if (type !== "?") status.unlisted++; continue; }
+        // A nested repository is no change of this one.
+        if (type === "?" && entry?.path.endsWith("/")) continue;
+        // Names that are not UTF-8 cannot be passed back exactly.
+        if (!entry || !entry.path || entry.path.includes("\ufffd") || entry.path.endsWith("/")) { status.unlisted++; if (type === "?") status.unlistedNew++; continue; }
         status.entries.push(entry);
     }
     return status;

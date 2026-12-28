@@ -27,6 +27,11 @@ async function until(check, what, timeout = 70000) {
 }
 
 let server;
+/** As if the user had read and allowed the hooks. */
+async function allowGit(project) {
+    const {untrusted} = await api("gitStatus",{project});
+    if (untrusted) await api("gitTrust",{project,id:untrusted.id});
+}
 async function serve(cwd) {
     const child = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd,env,stdio:["ignore","pipe","pipe"]});
     let text = "";
@@ -150,7 +155,7 @@ const steps = {
 
         // The answer of a commit is lost because the server dies while a hook runs. Git goes on, nobody commits again.
         const hold = join(home,"hold"), begun = join(home,"begun"); writeFileSync(hold,"");
-        put("late.txt","x"); git("add","late.txt"); writeFileSync(join(root,".git/hooks/pre-commit"),`#!/bin/sh\n: > ${begun}\nwhile [ -e ${hold} ]; do sleep .1; done\n`); chmodSync(join(root,".git/hooks/pre-commit"),0o755);
+        put("late.txt","x"); git("add","late.txt"); writeFileSync(join(root,".git/hooks/pre-commit"),`#!/bin/sh\n: > ${begun}\nwhile [ -e ${hold} ]; do sleep .1; done\n`); chmodSync(join(root,".git/hooks/pre-commit"),0o755); await allowGit(project);
         const count = Number(git("rev-list","--count","HEAD")), requestId = randomUUID(), request = {kind:"commit",message:"늦은 커밋"};
         const {ids} = await api("gitPreview",{project,request}), sent = api("gitRun",{project,request,requestId,seen:ids}).catch(() => "lost");
         await until(() => existsSync(begun),"the hook runs"); await end("SIGKILL"); assert.equal(await sent,"lost"); await serve(root);
@@ -252,7 +257,7 @@ const steps = {
         console.log("  typed resolution asked about and kept for copying");
 
         git("switch","-qc","long",first); for (let i = 1; i <= 5; i++) { put("s" + i,"x"); git("add","."); git("commit","-qm","s" + i); }
-        writeFileSync(join(root,".git/hooks/post-commit"),"#!/bin/sh\nsleep 1\n"); writeFileSync(join(root,".git/hooks/post-checkout"),"#!/bin/sh\nsleep 5\n"); for (const h of ["post-commit","post-checkout"]) chmodSync(join(root,".git/hooks",h),0o755);
+        writeFileSync(join(root,".git/hooks/post-commit"),"#!/bin/sh\nsleep 1\n"); writeFileSync(join(root,".git/hooks/post-checkout"),"#!/bin/sh\nsleep 5\n"); for (const h of ["post-commit","post-checkout"]) chmodSync(join(root,".git/hooks",h),0o755); await allowGit(project);
         const request = {kind:"rebase",onto:"refs/heads/main"}, {ids} = await api("gitPreview",{project,request}), sent = api("gitRun",{project,request,requestId:randomUUID(),seen:ids}).catch(() => "lost");
         await delay(2000); await end("SIGKILL"); assert.equal(await sent,"lost"); await serve(root); assert.equal((await api("gitStatus",{project})).running,true);
         for (const kind of ["continue","skip","abort"]) assert.equal((await api("gitPreview",{project,request:{kind}})).blocked.code,"running");
@@ -262,7 +267,7 @@ const steps = {
         console.log("  server killed during a rebase: nothing offered until the surviving Git ended, history right");
 
         const proof = join(home,"guard/ran"); git("config","filter.x.clean","touch " + proof + "; cat"); writeFileSync(join(root,".git/info/attributes"),"* filter=x\n"); put("a.txt","neu\n");
-        await page.getByText("확인 필요").waitFor(); await delay(3500); assert(!existsSync(proof),"polling runs nothing"); await shot("untrusted"); await text("설정 보기…").click(); await page.locator(".git-op").waitFor({state:"hidden"}); await until(() => existsSync(proof),"allowed");
+        await page.getByText("확인 필요").waitFor(); await delay(3500); assert(!existsSync(proof),"polling runs nothing"); await shot("untrusted"); await text("내용 보기…").click(); await page.locator(".git-op").waitFor({state:"hidden"}); await until(() => existsSync(proof),"allowed");
         console.log("  a command in the configuration of the repository ran only after it was allowed");
         await end("SIGTERM");
     },

@@ -4,13 +4,13 @@ import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import { expect, it } from "vitest";
 import { ask, ruleOf } from "../../git/adapters/process.js";
-import { maybe, read, text, write, writeWithout, type Place, type Trusted } from "../../git/adapters/run.js";
+import { maybe, read, text, write, writeWithout, type Place, type Source, type Trusted } from "../../git/adapters/run.js";
 import { run } from "../../repository/adapters/safe-git.js";
 import type { createRepositories } from "../../repository/application/repositories.js";
 import type { Removal, Seen, WorkingCopies } from "../../repository/application/working-copies.js";
 
 /** Never called: `npx tsc -p tsconfig.architecture.json` checks it. */
-function contract(cwd: string, place: Place, trusted: Trusted) {
+function contract(cwd: string, place: Place, source: Source, trusted: Trusted) {
     const unchecked = {cwd}, names: string[] = [];
     void read(unchecked,["worktree","list","--porcelain"]);
     void text(unchecked,["remote"]);
@@ -18,7 +18,7 @@ function contract(cwd: string, place: Place, trusted: Trusted) {
     void run(["rev-parse","HEAD"],cwd);
     void read(place,["log",...names]);
     void write(trusted,["worktree","add",...names]);
-    void writeWithout(place,["reset","--hard"]);
+    void writeWithout(source,["reset","--hard"]);
 
     // @ts-expect-error The hook post-checkout of the repository would run.
     void read(unchecked,["worktree","add","/x"]);

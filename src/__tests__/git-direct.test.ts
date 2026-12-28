@@ -124,10 +124,7 @@ it("keeps the first lane for the present branch, and shows every stash as one li
 
 it("does not hide that a hook runs for a commit", async () => {
     save("a","1\n");
-    const hooks = join(box.root,".git/hooks");
-    mkdirSync(hooks,{recursive:true});
-    writeFileSync(join(hooks,"pre-commit"),"#!/bin/sh\nexit 0\n");
-    chmodSync(join(hooks,"pre-commit"),0o755);
+    box.hook("pre-commit","exit 0\n");
     box.put("a","2\n");
     await f.stage(await f.rows("a"));
     expect((await f.preview({kind:"commit",message:"x"})).facts.hooks).toEqual(["pre-commit"]);

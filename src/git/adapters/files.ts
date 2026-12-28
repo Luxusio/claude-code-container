@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { lstat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { realPath } from "../../project/adapters/folders.js";
 import { RepositoryError, type GitLink } from "../../repository/domain/index.js";
 
@@ -51,6 +51,25 @@ export function readLink(path: string): GitLink {
         const back = real(resolve(directory,line(join(directory,"gitdir"))));
         return back && back === real(marker) ? {kind:"worktree",common,directory} : {kind:"broken",reason:"path-mismatch"};
     } catch { return {kind:"broken",reason:"path-mismatch"}; }
+}
+
+/** Text out of a repository for the user to read. A hidden sign must not push a part out of sight or change the order. */
+export const clear = (value: string) => value.replace(/[\p{Cc}\p{Cf}]/gu,sign => sign === "\n" || sign === "\t" ? sign : "\\u" + sign.codePointAt(0)!.toString(16).padStart(4,"0"));
+/** Whether `path` is this folder or lies in it. */
+export function within(folder: string, path: string) {
+    const way = relative(folder,path);
+    return way !== ".." && !way.startsWith(".." + sep) && !isAbsolute(way);
+}
+/** Whether a Git directory may name `common` as the shared one. Git also believes a main one that names any other folder. */
+export const isOwnDirectory = (directory: string, common: string) => directory === common || dirname(directory) === real(join(common,"worktrees"));
+/** Git before 2.48 writes the place of private settings into the folder of a new working copy. This puts in the real one. */
+export function correctMarker(path: string, common: string) {
+    const marker = join(path,".git"), target = resolve(path,line(marker).replace(/^gitdir: /,"")), directory = real(join(common,"worktrees",basename(target)));
+    if (!directory || directory === target) return;
+    // Git hides this file on Windows, and there a hidden file can be written but not created anew.
+    const text = Buffer.from("gitdir: " + directory + "\n");
+    writeFileSync(marker,text,{flag:"r+"});
+    truncateSync(marker,text.length);
 }
 
 /** The links of a working tree, checked in both directions. */

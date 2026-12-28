@@ -1,7 +1,10 @@
 {
   "src/repository/adapters/git.ts": {
-    "renameSync": 2,
     "rmSync": 4
+  },
+  "src/repository/adapters/moving.ts": {
+    "rename": 2,
+    "renameSync": 1
   },
   "src/repository/adapters/places.ts": {
     "rename": 1,

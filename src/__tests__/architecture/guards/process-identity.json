@@ -14,9 +14,6 @@
   "scripts/durability/exclusive-real-provider-run.self-test.mjs": {
     "startToken ===": 1
   },
-  "src/git/adapters/settings.ts": {
-    "kill(pid,0)": 1
-  },
   "src/session/adapters/session-claim-observation.ts": {
     "startToken ===": 1
   }

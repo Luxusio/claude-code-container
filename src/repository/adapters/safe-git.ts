@@ -2,11 +2,12 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { devNull } from "node:os";
 import { join } from "node:path";
 import { text } from "../../git/adapters/files.js";
-import { ask, change, missing, type Args } from "../../git/adapters/process.js";
-import { allowedFilters, fillPlace, temporaryPlace, writeSettings, type Setting } from "../../git/adapters/settings.js";
+import { closed, type Closed } from "../../git/adapters/links.js";
+import { ask, change, missing, ruleOf, type Args } from "../../git/adapters/process.js";
+import { allowedFilters, fillPlace, noteAdded, temporaryPlace, writeSettings, type Setting } from "../../git/adapters/settings.js";
 import { RepositoryError } from "../domain/index.js";
 
-export { line, linked, readLink, real, text } from "../../git/adapters/files.js";
+export { correctMarker, line, linked, readLink, real, text } from "../../git/adapters/files.js";
 export { temporaryPlace } from "../../git/adapters/settings.js";
 
 // Hooks are programs. Pruning would drop registrations of folders that are only temporarily away.
@@ -37,14 +38,22 @@ async function start(args: Args, cwd: string, timeout = 60000, env: NodeJS.Proce
     if (stopped) throw new RepositoryError("git-failed",stopped === "size" ? "Git answered with too much data." : "Git did not finish in time.");
     return {code,out:out.toString("utf8"),err};
 }
-/** With the real settings of a folder, which nobody has checked. Never asks anything. */
-export const run = (args: Args<"safe" | "note">, cwd: string, env?: NodeJS.ProcessEnv) => start(args,cwd,undefined,env);
+/** Directly before a change in an existing repository. */
+const look = (common: string, directory = common) => closed({commonDir:common,gitDir:directory},({path,to}) => new RepositoryError("not-permitted",to === undefined
+    ? "Git cannot safely write in the Git folder of this repository. Nothing was changed. Delete this or put a real file in its place: " + path
+    : "Git would change files outside of this repository through a link in its Git folder. Nothing was changed. "
+        + "Make a change in the Git panel to read and allow the link, or delete it: " + path + " → " + to,{path}));
+/** With the real settings of a folder, which nobody has checked. Never asks anything. A note goes to the repository in GIT_DIR, or else to a file of CCC. */
+export async function run(args: Args<"safe" | "note">, cwd: string, env?: NodeJS.ProcessEnv) {
+    if (ruleOf(args).kind === "note" && env?.GIT_DIR) look(env.GIT_DIR);
+    return start(args,cwd,undefined,env);
+}
 /** Makes a new repository, which has no settings of its own yet. Git uses the logins this computer already has, or fails. */
 export const clone = (options: string[], cwd: string, timeout: number, env: NodeJS.ProcessEnv) => start(["clone",...options],cwd,timeout,env);
 /** A change that goes on when this server ends. A later one finds it through the lock of the repository. */
-async function lasting(args: Args, cwd: string, timeout: number, env: NodeJS.ProcessEnv, removes?: string): Promise<Result> {
+async function lasting(args: Args, cwd: string, timeout: number, env: NodeJS.ProcessEnv, closed: Closed, removes?: string): Promise<Result> {
     const all = {LC_ALL:"C",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...quiet,...env};
-    const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all,removes}).catch(notStarted);
+    const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all,removes,closed}).catch(notStarted);
     if (timedOut) throw new RepositoryError("unconfirmed","Git did not finish in time. A part of this may have been done. Check the current state.");
     return {code,out:"",err:output};
 }
@@ -113,7 +122,13 @@ export interface View {
 export const view = <T>(link: {directory: string; common: string}, path: string | undefined, work: (view: View) => Promise<T>, remote?: string) =>
     withPrivateSettings(link,path,({env,filters}) => {
         const cwd = path ?? link.common;
-        const runner: Runner = (args,timeout,extra,input) => start(args,cwd,timeout,{...env,...extra},input);
+        const runner: Runner = async (args,timeout,extra,input) => {
+            if (ruleOf(args).kind === "change") {
+                look(link.common,link.directory);
+                noteAdded(env.GIT_COMMON_DIR!,args,link.common);
+            }
+            return start(args,cwd,timeout,{...env,...extra},input);
+        };
         return work({run:runner,read:async (args,input) => output(await runner(args,undefined,undefined,input)),filters,
-            lasting:(args,timeout = 60000,removes) => lasting(args,cwd,timeout,env,removes)});
+            lasting:async (args,timeout = 60000,removes) => lasting(args,cwd,timeout,env,look(link.common,link.directory),removes)});
     },remote);
