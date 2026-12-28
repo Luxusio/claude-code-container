@@ -1,10 +1,10 @@
 import "./files.css";
 import { RequestError, type PanelModule, type Scope, type Send } from "../app/contract";
-import { explain, type Explained } from "../app/errors";
+import { explain, placeOfNext, type Explained, type Next } from "../app/errors";
 import { folderLabel, showFolder } from "../app/folder";
 import { hasKeys, isLetter, shortcut } from "../app/keys";
 import { load, page } from "../app/page";
-import { button, empty, h, loading, notice, setButton, type NoticeContent, type NoticeStep, setTip } from "../ui";
+import { button, empty, h, loading, notice, setButton, type Child, type NoticeContent, type NoticeStep, setTip } from "../ui";
 import { copyName } from "./copies";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
@@ -15,6 +15,8 @@ const same = (a: Scope, b: Scope) => a.project === b.project && a.checkout === b
 interface Content { revision: string; mode: number; text?: string }
 interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; mode: number; bom: string; newline: "\n" | "\r\n";
     saved: string; message: string;
+    /** What stands there while there is nothing to tell. */
+    idle: string;
     /** The texts of all saves since the page and the disk last agreed. The disk may have any of them, also of a save that seemed to fail. */
     sent: Set<string>;
     /** What the user saves now. It is not on the disk yet, so the page takes over nothing from others meanwhile.
@@ -29,21 +31,36 @@ interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revi
     /** What the disk has instead of the version that was read: another revision, or no file at all (null). */
     outside?: string | null;
     /** Why the text could not be saved. */
-    refused?: NoticeContent;
+    refused?: Why;
+    /** The code of that. */
+    reason?: string;
     /** Why the disk could not be compared. Gone as soon as that works again. */
     unread?: Explained }
-interface Problem extends NoticeContent { steps?: NoticeStep[]; again?(): unknown; check?(): unknown }
+type Why = Omit<Explained,"title"> & {title?: string};
+interface Problem extends Why { steps?: NoticeStep[]; again?(): unknown; check?(): unknown }
 const place = (s: Scope | FileTarget) => s.project + "/" + s.checkout;
 const watchMs = 4000;
+const saves = (event: KeyboardEvent) => (event.metaKey || event.ctrlKey) && isLetter(event,"s");
+/** The focus is on nothing that the user sees. */
+function nowhere() {
+    const at = document.activeElement;
+    return !at || at === document.body || !at.checkVisibility();
+}
 const nothingToSave = "저장할 변경이 없습니다.", decideFirst = "아래에서 어느 내용을 남길지 먼저 고르세요.";
 const unknown = {kind:"unsure",title:"저장됐는지 확인하지 못했습니다",text:"파일을 열어 내용을 확인하세요."} satisfies NoticeContent;
-const stillMissing: NoticeContent = {kind:"state",text:"이 위치에 만들지 못했습니다. 상위 폴더 자리에 다른 파일이나 링크가 있는지 확인하세요."};
+const stillMissing: Why = {kind:"state",text:"이 위치에 만들지 못했습니다. 상위 폴더 자리에 다른 파일이나 링크가 있는지 확인하세요."};
+
+/** The folder gives way first, so the name of the file stays readable. */
+function pathLine(path: string): Child[] {
+    const cut = path.lastIndexOf("/") + 1;
+    return [cut > 0 && h("span",{class:"folder"},path.slice(0,cut)),h("span",{class:"own"},path.slice(cut))];
+}
 
 /** One open file per checkout. An unsaved text stays with its checkout while the user works elsewhere. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, timer = 0, wanted = 0;
     const documents = new Map<string,Document>();
-    const name = h("strong",{class:"ui-clip"}), copy = h("small",{class:"ui-quiet ui-clip"});
+    const name = h("strong",{class:"file-path"}), copy = h("small",{class:"ui-quiet ui-clip"});
     const save = button("저장",() => { void store(); },{kind:"main",data:{action:"save"}});
     const bar = h("div",{class:"file-bar"},name,copy,save), buffer = h("div",{class:"buffer"});
     const none = empty("파일 목록에서 파일을 고르면 여기에서 편집할 수 있습니다.",{title:"열린 파일이 없습니다",
@@ -52,12 +69,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const coming = loading("파일을 여는 중","text");
     /** Why the file that the user chose last does not open. It stands where they look for it, until they choose another one. */
     const refusal = h("div",{class:"file-status",hidden:true,attrs:{"aria-live":"polite"}});
-    let told = "";
+    let told = "", titled = "";
+    /** Where the user can do something about a failure. */
+    const stepTo = (next?: Next): NoticeStep[] => next ? [{label:next.label,run:() => app.open(next.panel,placeOfNext(next))}] : [];
     function refuse(target?: FileTarget, error?: unknown) {
         const why = target && explain(error), {project = "",checkout = "",path = ""} = target ?? {};
         refusal.hidden = !why;
         refusal.replaceChildren(...(why ? [notice({...why,title:"‘" + path.split("/").at(-1) + "’ 파일을 여기서 열지 못했습니다"},
-            {again:() => open(target!),close:() => { refuse(); },next:{label:folderLabel,run:() => showFolder(app,project,checkout)}},{strip:true})] : []));
+            {again:() => open(target!),close:() => { refuse(); },next:[...stepTo(why.next),{label:folderLabel,run:() => showFolder(app,project,checkout)}]},{strip:true})] : []));
         draw();
     }
     /** The user chose this file last, and its content has not arrived. */
@@ -121,7 +140,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         told = now;
         const focused = status.contains(document.activeElement);
         status.hidden = !problems.length && !text;
-        status.replaceChildren(...problems.map(({again,check,steps,...content}) => notice(content,{again,check,next:steps},{strip:true})));
+        status.replaceChildren(...problems.map(({again,check,steps = [],next,...content}) => notice(content,{again,check,next:[...stepTo(next),...steps]},{strip:true})));
         if (!problems.length) status.append(h("p",{class:"ui-quiet"},text));
         if (focused) d?.editor.focus();
     }
@@ -135,7 +154,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         coming.hidden = !arriving;
         buffer.hidden = !d;
         setButton(save,{busy:d?.saving !== undefined,blocked:!d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
-        name.textContent = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
+        const title = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
+        if (title !== titled) {
+            titled = title;
+            name.replaceChildren(...(d ? [dirty(d) && h("span",{class:"mark"},"● "),...pathLine(d.target.path)] : [title]).filter(c => !!c) as (Node | string)[]);
+        }
         setTip(name,d?.target.path);
         copy.hidden = !own;
         copy.textContent = own?.label ?? "";
@@ -182,7 +205,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             taken();
             return true;
         };
-        const show = () => { taken(); scope = {...target.from,checkout:target.checkout}; draw(); };
+        const show = () => {
+            taken();
+            scope = {...target.from,checkout:target.checkout};
+            draw();
+            // In a narrow window the editor takes the place of the list, and the focus of the list is gone with it. A phone would open its keyboard.
+            if (hasKeys() && nowhere()) current()?.editor.focus();
+        };
         if (documents.get(key)?.target.path === target.path) return show();
         opening = target;
         draw();
@@ -196,9 +225,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (late()) return;
             const saving = before?.saving !== undefined;
             if (before && unsettled(before)) {
-                const text = before.target.path + (saving ? "을(를) 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. "
+                const {path} = before.target;
+                const text = saving ? path + " 파일을 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. "
                     + "저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 다른 파일을 열까요?"
-                    : before.outside === null ? " 파일이 디스크에 없습니다. 다른 파일을 열면 여기에 있는 내용도 되찾을 수 없습니다. 이 내용을 남기려면 취소하고 ‘다시 만들기’를 누르세요."
+                    : path + (before.outside === null ? " 파일이 디스크에 없습니다. 다른 파일을 열면 여기에 있는 내용도 되찾을 수 없습니다. 이 내용을 남기려면 취소하고 ‘다시 만들기’를 누르세요."
                         : "의 변경을 버리고 다른 파일을 열까요?");
                 before.asked = true;
                 const sure = await app.confirm({title:before.outside === null ? "디스크에 없는 파일입니다" : "저장하지 않은 변경이 있습니다",text,
@@ -211,11 +241,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (before) discard(before);
             const element = h("div",{class:"document"});
             buffer.append(element);
+            const idle = next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8" + (hasKeys() ? " · " + shortcut("S") + "로 저장" : "");
             const made: Document = {target,root:element,revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,
                 sent:new Set(),turn:0,
-                message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8" + (hasKeys() ? " · " + shortcut("S") + "로 저장" : ""),
+                message:idle,idle,
                 editor:module.edit(element,target.path,next.text,() => {
-                    made.message = dirty(made) ? "저장하지 않은 변경" : "";
+                    made.message = dirty(made) ? "저장하지 않은 변경" : idle;
                     if (!dirty(made)) made.refused = undefined;
                     draw();
                 })};
@@ -272,6 +303,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const {code} = error as RequestError;
             const seen = ["changed","file-missing","file-unreadable"].includes(code);
             d.refused = seen ? undefined : explain(error);
+            d.reason = code;
             if (seen) await check(d,decided,send);
         }
     }
@@ -311,6 +343,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             // It is there. What was known about its content is not certain any more.
             if (code === "file-unreadable") d.outside = d.refused = undefined;
             d.unread = explain(error);
+            // The same keeps the disk from being read. It is over as soon as that works again, and no longer.
+            if (d.reason === code) d.refused = undefined;
             draw();
         }
     }
@@ -339,8 +373,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** Only while there is still no such file. Otherwise the user has to compare again. */
     async function recreate() { if (current()?.outside === null) await store(null); }
     root.addEventListener("keydown",event => {
-        if ((event.metaKey || event.ctrlKey) && isLetter(event,"s")) { event.preventDefault(); void store(); }
+        if (saves(event)) { event.preventDefault(); void store(); }
     });
+    /** The browser would save the page instead. That is no wish of somebody who chose a file or clicked beside the text. */
+    function saveBeside(event: KeyboardEvent) {
+        if (!visible || event.defaultPrevented || !current() || !saves(event) || document.querySelector("dialog[open]")) return;
+        if (!nowhere() && !(event.target as Element).closest(".files")) return;
+        event.preventDefault();
+        void store();
+    }
+    const closed = new AbortController();
+    document.addEventListener("keydown",saveBeside,{signal:closed.signal});
     const off = onOpen(target => void open(target));
     draw();
     return {
@@ -355,6 +398,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         dirty: () => [...documents.values()].some(unsettled),
         dispose() {
             off();
+            closed.abort();
             // What still loads or looks at the disk ends here. Only a save goes on.
             visible = false;
             wanted++;

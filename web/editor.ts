@@ -50,7 +50,7 @@ const surface = EditorView.theme({
     ".cm-panels.cm-panels-top":{borderBottom:"1px solid var(--border)"},
     ".cm-panels.cm-panels-bottom":{borderTop:"1px solid var(--border)"},
     ".cm-textfield":{backgroundColor:"var(--bg-field)",border:"1px solid var(--border-field)",fontSize:"var(--size-small)"},
-    ".cm-panel.cm-search label":{fontSize:"var(--size-small)"},
+    ".cm-panel.cm-search label":{display:"inline-flex",alignItems:"center",fontSize:"var(--size-small)"},
     // Buttons of the page are `flex`, which would give each one a line of its own.
     ".cm-button":{display:"inline-flex",fontSize:"var(--size-small)",backgroundImage:"none",border:"1px solid var(--border-control)",
         "&:active":{backgroundImage:"none",backgroundColor:"var(--active)"}},

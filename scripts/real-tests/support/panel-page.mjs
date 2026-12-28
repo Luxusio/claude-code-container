@@ -15,6 +15,7 @@ import { mountPluginView } from "./web/plugins/view";
 import { connectFolder, createSession } from "./web/sessions/create";
 import { contextMenu } from "./web/ui/context";
 import { panels } from "./web/app/panels";
+import { workspacePanels } from "./web/app/workspace";
 import { openTerminal } from "./web/terminal/terminal";
 import { createTalk } from "./web/talk/view";
 import { createStore } from "./web/app/store";
@@ -62,7 +63,16 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     answer(number,value) { const call = calls.find(c => c.number === number); call.open = false; call.done(value); },
     fail(number,how) { const call = calls.find(c => c.number === number); call.open = false; call.failed(how); },
     tell(type,event = {}) { for (const {types,handle} of [...listeners]) if (types.some(t => t === type || t.endsWith("*") && type.startsWith(t.slice(0,-1)))) handle([{sequence:1,at:Date.now(),type,...event}],false); },
-    async panel(id,scope) { host = createHost(panels.find(p => p.id === id),root,app,scope); host.setVisible(true); await host.ready; },
+    async panel(id,scope) { host = createHost([...panels,...workspacePanels].find(p => p.id === id),root,app,scope); host.setVisible(true); await host.ready; },
+    /** Another panel below the first, for two that work together. */
+    async beside(id,scope) {
+        const area = h("div"), other = createHost([...panels,...workspacePanels].find(p => p.id === id),area,app,scope);
+        root.style.bottom = "50%";
+        area.style.cssText = "position:fixed;inset:50% 0 0";
+        document.body.append(area);
+        other.setVisible(true);
+        await other.ready;
+    },
     /** The menu of the page above the panel asks for this. */
     edit:() => homes().edit(),
     /** What the plus button beside its name offers. */
@@ -128,7 +138,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","beside","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */

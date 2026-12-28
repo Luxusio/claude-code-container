@@ -1,0 +1,124 @@
+import { strict as assert } from "node:assert";
+
+const at = {project:"p",checkout:"c"};
+/** The disk has one text for every file. It is its own revision, and is left out for a page that knows it. */
+const reads = {answer:"=>({mode:420,revision:globalThis.disk ??= 'one\\n',...(asked.known === globalThis.disk ? {} : {text:globalThis.disk})})"};
+const writes = {answer:"=>({revision:globalThis.disk = asked.text})"};
+const away = {code:"folder-missing",text:"The folder is away."};
+const list = names => ({entries:names.map(name => ({name,kind:"file"})),truncated:false});
+/** The list and the editor beside each other, as the page has them. */
+async function begin(t, names = ["a.txt","b.txt","c.txt"]) {
+    await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/home/me/shop"}]}],scope:at});
+    await t.on("fileList",{answer:list(names)});
+    await t.on("fileRead",reads);
+    await t.on("fileWrite",writes);
+    await t.panel("editor",at);
+    await t.beside("files",at);
+    await t.settle();
+}
+const row = (t, path) => t.page.locator(`.file-list [data-path="${path}"]`), status = t => t.page.locator(".editor .file-status:last-child"), text = t => t.page.locator(".cm-content");
+async function open(t, path) {
+    await row(t,path).click();
+    await t.page.locator(".editor .file-bar strong").getByText(path).waitFor();
+    await text(t).waitFor();
+}
+const focused = t => t.page.evaluate(() => document.activeElement.dataset.path ?? document.activeElement.className);
+/** The next look at the disk, which the editor takes by itself. */
+const looks = async t => { await t.visible(false); await t.visible(true); await t.settle(); };
+
+export const parts = {
+    async "the line below the text stays when an edit is taken back"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        const before = await status(t).innerText(), height = () => t.page.locator(".editor .buffer").evaluate(e => e.offsetHeight), high = await height();
+        await text(t).click();
+        await t.page.keyboard.type("x");
+        assert.equal(await status(t).innerText(),"저장하지 않은 변경");
+        await t.page.keyboard.press("Backspace");
+        assert.deepEqual([await status(t).innerText(),await height()],[before,high]);
+    },
+    async "a long path keeps the name of the file in sight"(t) {
+        const path = "a-very-long-folder-name/".repeat(12) + "마지막.txt";
+        await begin(t,[path]);
+        await open(t,path);
+        const name = t.page.locator(".editor .file-bar strong"), [outer,inner] = [await name.boundingBox(),await name.getByText("마지막.txt",{exact:true}).boundingBox()];
+        assert.ok(inner.x + inner.width <= outer.x + outer.width + 1,"the name ends inside the line");
+        assert.equal(await name.textContent(),path);
+    },
+    async "Ctrl+S saves the file also from the list and from beside the text"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("x");
+        await row(t,"a.txt").focus();
+        await t.page.keyboard.press("Control+s");
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+        await text(t).click();
+        await t.page.keyboard.type("y");
+        await status(t).click();
+        assert.equal(await t.page.evaluate(() => document.activeElement === document.body),true);
+        await t.page.keyboard.press("Control+s");
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+        assert.equal((await t.calls("fileWrite")).length,2);
+        // Not while the editor is out of sight.
+        await t.visible(false);
+        await t.page.evaluate(() => document.activeElement.blur());
+        const kept = await t.page.evaluate(() => { const e = new KeyboardEvent("keydown",{key:"s",ctrlKey:true,bubbles:true,cancelable:true}); document.body.dispatchEvent(e); return e.defaultPrevented; });
+        assert.equal(kept,false);
+    },
+    async "the text has the focus when the list that had it gave way to the editor"(t) {
+        await begin(t);
+        await t.on("fileRead",{held:true});
+        await row(t,"a.txt").click();
+        await t.page.locator(".files").evaluate(e => { e.style.display = "none"; });
+        await t.answer((await t.open("fileRead")).number,{mode:0o644,revision:"1",text:"one\n"});
+        await text(t).waitFor();
+        await t.settle();
+        assert.match(await focused(t),/cm-content/);
+        await t.page.locator(".files").evaluate(e => { e.style.display = ""; });
+        await t.on("fileRead",reads);
+        await open(t,"b.txt");
+        assert.equal(await focused(t),"b.txt","in a wide window it stays in the list");
+    },
+    async "a folder that is away leads to where it can be connected, in the list and in the editor"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await t.on("fileList",{failure:away});
+        await t.on("fileRead",{failure:away});
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
+        await t.page.locator(".file-problem").getByRole("button",{name:"저장소 열기"}).click();
+        await looks(t);
+        await status(t).getByRole("button",{name:"저장소 열기"}).click();
+        await row(t,"b.txt").click();
+        await t.page.locator(".editor .file-status").first().getByRole("button",{name:"저장소 열기"}).click();
+        assert.deepEqual((await t.opened()).filter(([panel]) => panel === "repositories").map(([,scope]) => scope),[at,at,at]);
+    },
+    async "why a save was refused goes away with the reason"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("x");
+        for (const action of ["fileWrite","fileRead"]) await t.on(action,{failure:away});
+        await t.page.keyboard.press("Control+s");
+        await status(t).getByText("폴더를 찾을 수 없습니다").waitFor();
+        await looks(t);
+        await status(t).getByText("폴더를 찾을 수 없습니다").waitFor();
+        await t.on("fileRead",reads);
+        await looks(t);
+        assert.equal(await status(t).innerText(),"저장하지 않은 변경");
+        // The disk says nothing about the right to write, so that reason stays.
+        await t.on("fileWrite",{failure:{code:"file-readonly",text:"This file is write-protected."}});
+        await t.page.locator("[data-action=save]").click();
+        await looks(t);
+        await status(t).getByText("쓰기가 금지된 파일입니다").waitFor();
+    },
+    async "the focus stays at its place in the list when another program deletes that file"(t) {
+        await begin(t);
+        const without = async (...names) => { await t.on("fileList",{answer:list(names)}); await t.page.getByRole("button",{name:"파일 목록 새로고침"}).evaluate(b => { b.click(); }); await t.settle(); };
+        await row(t,"b.txt").focus();
+        await without("a.txt","c.txt");
+        assert.equal(await focused(t),"c.txt");
+        await without("a.txt");
+        assert.equal(await focused(t),"a.txt");
+    },
+};
