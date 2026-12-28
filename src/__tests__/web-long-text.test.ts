@@ -100,7 +100,7 @@ it("says that the program ended before it answered, and where the reason is", as
     const terminal = vi.fn(), its = opened({key:"other",say:async () => "first"}), talk = createTalk(app().app,{terminal,changed() {}}), root = inPage(talk.root), at = (state: string) => talk.show({id:"first",project:"p",state,refs:{runtime:"claude"}} as never,true,false,its);
     talk.setVisible(true); talk.show(undefined,true,false,its);
     type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
-    at("running"); expect(root.textContent).toContain("보내는 중");
+    at("running"); expect(root.textContent).toContain("대화를 시작하는 중입니다");
     at("exited"); expect(root.textContent).toContain("답하기 전에 프로그램이 끝났습니다");
     [...root.querySelectorAll("button")].find(b => b.textContent.includes("까닭 보기"))!.press(); expect(terminal).toHaveBeenCalled(); talk.dispose();
 });

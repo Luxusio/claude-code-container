@@ -15,6 +15,7 @@ export class StandInElement extends EventTarget {
         this.children = [];
         this.append(...nodes);
     }
+    before(...nodes: StandInElement[]) { for (const n of nodes) this.parent?.insertBefore(n,this); }
     after(...nodes: StandInElement[]) {
         if (!this.parent) return;
         for (const n of nodes) n.parent = this.parent;

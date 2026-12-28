@@ -9,12 +9,13 @@ import { delay, task, until } from "./kit.mjs";
 /** What a dev server does: says where it is, shows a changed file by itself, and tells its terminal about presses. */
 const dev = `import { createServer } from "node:http";
 import { readFileSync, statSync } from "node:fs";
-const [port, host] = process.argv.slice(2), page = () => readFileSync("index.html", "utf8");
-const reload = "<script>let v;setInterval(async()=>{const n=await(await fetch('/version')).text();if(v&&v!==n)location.reload();v=n},200)</script>";
+const [port, host] = process.argv.slice(2), page = () => readFileSync("index.html", "utf8"), version = () => String(statSync("index.html").mtimeMs);
+// The page brings its own version along: the file can change before the page asks for the first time.
+const reload = () => "<script>const v='" + version() + "';setInterval(async()=>{if(await(await fetch('/version')).text()!==v)location.reload()},200)</script>";
 createServer((q, r) => {
-  if (q.url === "/version") return r.end(String(statSync("index.html").mtimeMs));
+  if (q.url === "/version") return r.end(version());
   if (q.method === "POST") { console.log("주문 " + q.url.slice(1)); return r.end(); }
-  r.setHeader("Content-Type", "text/html; charset=utf-8"); r.end(page() + reload);
+  r.setHeader("Content-Type", "text/html; charset=utf-8"); r.end(page() + reload());
 }).listen(Number(port), host, () => console.log("\\n  준비됨\\n\\n  Local:   http://localhost:" + port + "/\\n"));
 `;
 const html = name => `<!doctype html><meta charset="utf-8"><title>${name}</title><body style="font:20px sans-serif;padding:32px"><h1>${name}</h1>
