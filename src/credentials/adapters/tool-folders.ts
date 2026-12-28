@@ -9,7 +9,8 @@ import { CONTAINER_ENV_VALUE } from "../../utils.js";
 import type { CredentialMount } from "../../tooling/domain/index.js";
 import { isOwnState, isLeftOut, toolFolders, type ToolFolder } from "../domain/tool-folders.js";
 
-export interface ToolBind { hostPath: string; containerPath: string }
+/** `shared`: the folder of this computer, which containers of earlier versions have in that place. */
+export interface ToolBind { hostPath: string; containerPath: string; shared?: string }
 
 export const forgetToolFolders = (profile: string) => { rmSync(ownToolsDir(profile),{recursive:true,force:true}); };
 
@@ -137,5 +138,23 @@ export function toolBind({hostDir,containerDir}: CredentialMount, hostPath: stri
         const {settings,talks} = bring(hostPath,own,folder,before), after: Copied = {settings,...(isLast || !talks ? {} : {talks})};
         if (JSON.stringify(after) !== JSON.stringify(before)) writeJsonFileAtomically(record,after);
     }
-    return {hostPath:own,containerPath:containerDir};
+    return {hostPath:own,containerPath:containerDir,shared:hostPath};
+}
+
+const noteOf = (project: string, profile?: string) => join(ownToolsDir(profile),"shared",project);
+/** The container of this project goes on with the folders of the computer. Returns whether that is new. */
+export function noteSharedTools(project: string, profile?: string): boolean {
+    const note = noteOf(project,profile);
+    if (stateOf(note)) return false;
+    mkdirSync(join(note,".."),{recursive:true,mode:0o700});
+    writeFileSync(note,"",{mode:0o600});
+    return true;
+}
+/** That container is gone. */
+export const forgetSharedTools = (project: string, profile?: string) => { rmSync(noteOf(project,profile),{force:true}); };
+/** Whether the container of this project, or any one of the profile, goes on with the folders of the computer. */
+export function hasSharedTools(profile?: string, project?: string): boolean {
+    if (project !== undefined) return !!stateOf(noteOf(project,profile));
+    const notes = noteOf(".",profile);
+    return !!stateOf(notes) && readdirSync(notes).length > 0;
 }

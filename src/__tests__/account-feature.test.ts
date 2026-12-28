@@ -9,6 +9,7 @@ import { nativeAccountPorts } from "../account/composition/native.js";
 import type { AccountPorts } from "../account/ports/index.js";
 import { accountFeature } from "../account/presentation/feature.js";
 import { loginIdentity } from "../credentials/adapters/login.js";
+import { forgetSharedTools, noteSharedTools } from "../credentials/adapters/tool-folders.js";
 import { resolveCredentialHostPath } from "../docker.js";
 import { buildMcpConfig } from "../mcp-forward.js";
 import { createProfile, removeProfile } from "../profile.js";
@@ -335,6 +336,15 @@ it("leaves one profile the account of the login that profiles shared earlier, fo
     logins.antigravityInside("one");
     expect((await list()).accounts[0].blocked).toBeUndefined();
     expect(await assign({runtime:"antigravity",profile:"one",account:id})).toBeDefined();
+});
+
+it("finds the login that a container of an earlier version shares with this computer, only while there is such a one", async () => {
+    createProfile("one"); logins.antigravity();
+    const change = {change:connect("x","antigravity","one")};
+    noteSharedTools("app-1","one");
+    expect((await request("accountPreview",change)).status).toBe(200);
+    forgetSharedTools("app-1","one");
+    expect(await request("accountPreview",change)).toMatchObject({body:{code:"account-login"}});
 });
 
 it("keeps the connections of profiles whose folders are missing for a while", async () => {

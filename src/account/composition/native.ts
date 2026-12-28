@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import { earlierLogins, returnEarlierLogin } from "../../credentials/adapters/earlier-login.js";
 import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, codexLoginAt, codexSettings, computerLogin, profileIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
+import { hasSharedTools } from "../../credentials/adapters/tool-folders.js";
 import { hasOtherModelProvider } from "../../mcp/domain/mcp-managed-toml.js";
 import { createProfile, listProfiles, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -26,7 +29,10 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
             if (!login) dropUsage(profileIdentity("codex",profile));
             return login;
         }
-        return antigravityLogin(separateFolder(".gemini",profile) ?? ownToolFolder(".gemini",profile),profileIdentity("agy",profile));
+        const identity = profileIdentity("agy",profile), separate = separateFolder(".gemini",profile);
+        // A container of an earlier version goes on with the login of this computer.
+        return antigravityLogin(separate ?? ownToolFolder(".gemini",profile),identity)
+            ?? (separate === undefined && hasSharedTools(profile) ? antigravityLogin(join(homedir(),".gemini"),identity) : undefined);
     }
     /** What was told about this login. The one that Codex has now can be of another account than the one before at the same place. */
     function reported(identity: string) {

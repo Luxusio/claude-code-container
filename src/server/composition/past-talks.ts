@@ -5,6 +5,7 @@ import { openConversations } from "../../agent/adapters/past-open.js";
 import { pastConversations, type PastConversation } from "../../agent/adapters/past.js";
 import { talkRuntimes, type TalkRuntime } from "../../agent/domain/index.js";
 import { around, treeOf, treesOf } from "../../git/adapters/origins.js";
+import { hasSharedTools } from "../../credentials/adapters/tool-folders.js";
 import { ownToolFolder, profileClaudeDir, profileCodexDir } from "../../home-layout.js";
 import type { Projects } from "../../project/application/projects.js";
 import { realPath, realPathAsync, sameSpelling } from "../../real-path.js";
@@ -57,8 +58,10 @@ function belongs(path: string): Pick<TalkFolder,"origin" | "tree" | "branch" | "
     return outer && !sameSpelling(outer.root,realHome()) ? {origin:outer.root,inner:true} : {};
 }
 const isInside = (cwd: string) => /^\/project\/[^/]+-[0-9a-f]{12}(?:\/|$)/.test(cwd);
-/** OpenCode in a container has a database of its own since then. It neither opens nor archives what is in the one of this computer. */
-const left = ({archives,...talk}: PastConversation): PastConversation => isInside(talk.cwd) ? {...talk,unopenable:true} : {...talk,...(archives ? {archives} : {})};
+/** The project of a conversation in a container, as its container is named. */
+const projectOf = (cwd: string) => cwd.split("/")[2];
+/** OpenCode in a container has a database of its own since then. Only a container of an earlier version opens or archives what is in the one of this computer. */
+const left = ({archives,...talk}: PastConversation): PastConversation => ({...talk,unopenable:true});
 const shown = 200;
 const inContainer = (path: string) => "/project/" + getProjectId(path);
 /** Those that are archived take no room from the others. */
@@ -105,10 +108,12 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         });
         const listed = all.filter(profile => !own.some(o => o.profile === profile)), place = runtime === "opencode" ? ".local/share/opencode" : ".gemini";
         const others = all.find(p => !own.some(o => o.profile === p)) ?? "default";
+        const sharedBy = (cwd: string) => listed.find(profile => hasSharedTools(profile,projectOf(cwd)));
         const local = {runtime,environment:"local" as const,profile:"default"}, inside = (profile: string) => ({runtime,environment:"docker" as const,profile});
         const found = await Promise.all([
             ...listed.map(profile => files[runtime](ownToolFolder(place,profile)).then(found => kept(look,found.filter(talk => isInside(talk.cwd)),() => inside(profile)))),
-            files[runtime](sharedFolders[runtime]()).then(found => kept(look,runtime === "opencode" ? found.map(left) : found,cwd => isInside(cwd) ? inside(others) : local)),
+            files[runtime](sharedFolders[runtime]()).then(found => kept(look,runtime === "opencode" ? found.map(talk => isInside(talk.cwd) && !sharedBy(talk.cwd) ? left(talk) : talk) : found,
+                cwd => isInside(cwd) ? inside(sharedBy(cwd) ?? others) : local)),
             ...own.map(({profile,folder}) => files[runtime](folder).then(found => kept(look,found,() => inside(profile)))),
         ]);
         // A profile began with copies of what this computer had. The one with which somebody went on counts.

@@ -106,7 +106,12 @@ vi.mock("../wsl-bind-source-proof.js", () => ({
 }));
 // These tests replace the whole file system, so no profile state can be read.
 vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
-vi.mock("../credentials/adapters/tool-folders.js", () => ({ toolBind: (mount: { containerDir: string }, hostPath: string) => ({ hostPath, containerPath: mount.containerDir }), forgetToolFolders: () => undefined }));
+const toolFolders = vi.hoisted(() => ({ own: undefined as string | undefined, noteSharedTools: vi.fn(() => true), forgetSharedTools: vi.fn() }));
+vi.mock("../credentials/adapters/tool-folders.js", () => ({
+    toolBind: ({ hostDir, containerDir }: { hostDir: string; containerDir: string }, hostPath: string) => hostDir === ".gemini" && toolFolders.own
+        ? { hostPath: toolFolders.own, containerPath: containerDir, shared: hostPath } : { hostPath, containerPath: containerDir },
+    noteSharedTools: toolFolders.noteSharedTools, forgetSharedTools: toolFolders.forgetSharedTools,
+}));
 vi.mock("../lab-state-ownership.js", () => ({
     prepareLabStateOwnership: (...args: unknown[]) => mockPrepareLabStateOwnership(...args),
 }));
@@ -4262,6 +4267,27 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow(message);
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
+        });
+
+        it.each([
+            ["is as it was made", () => undefined, false],
+            ["can only read it", (value: ReturnType<typeof JSON.parse>) => { value.Mounts.find((mount: { Destination: string }) => mount.Destination === "/home/ccc/.gemini").RW = false; }, true],
+            ["does not say that it has its own", (value: ReturnType<typeof JSON.parse>) => { value.Config.Labels["ccc.tools"] = "own"; }, true],
+            ["has another folder", (value: ReturnType<typeof JSON.parse>) => { value.Mounts.find((mount: { Destination: string }) => mount.Destination === "/home/ccc/.gemini").Source = "/foreign/.gemini"; }, true],
+        ] as const)("goes on with a container that shares a tool folder of this computer only if it %s", (_name, change, asks) => {
+            const contract = makeDriftedRunningContract(change, !asks);
+            toolFolders.own = join(homedir(), ".ccc/tools/default/home/.gemini");
+            toolFolders.noteSharedTools.mockClear(); toolFolders.forgetSharedTools.mockClear();
+            mockReplacementRuntime(contract, { identityRunning: !asks });
+            const approve = vi.fn(), guard = vi.fn((replace: () => void) => { replace(); return true; }), said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            try { startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: approve }); } finally { toolFolders.own = undefined; }
+            expect(guard).toHaveBeenCalledTimes(asks ? 1 : 0);
+            expect(approve).toHaveBeenCalledTimes(asks ? 1 : 0);
+            expect(toolFolders.noteSharedTools).toHaveBeenCalledTimes(asks ? 0 : 1);
+            expect(toolFolders.forgetSharedTools).toHaveBeenCalledTimes(asks ? 1 : 0);
+            expect(said.mock.calls.flat().filter(line => String(line).includes("To make it anew: `ccc rm`, then `ccc`."))).toHaveLength(asks ? 0 : 1);
+            const run = spawnSyncMock.mock.calls.map(call => call[1] as string[]).find(args => args[0] === "run");
+            expect(run?.some(arg => arg.includes("/.ccc/tools/default/home/.gemini:"))).toBe(asks ? true : undefined);
         });
 
         it("replaces a stopped image only through the guard and retains old provenance for state migration", () => {

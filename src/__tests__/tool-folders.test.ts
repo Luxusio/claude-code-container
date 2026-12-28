@@ -22,7 +22,7 @@ const own = (hostDir: string, ...rest: string[]) => join(ownToolFolder(hostDir),
 it("gives a container one folder per tool, whatever this computer has, and no login of it", () => {
     vi.spyOn(console,"error").mockImplementation(() => undefined);
     const folders = [".gemini",".local/share/opencode",".config/opencode",".agents",".omx"];
-    const mounted = () => folders.map(folder => start(folder)), always = folders.map(folder => ({hostPath:own(folder),containerPath:"/home/ccc/" + folder}));
+    const mounted = () => folders.map(folder => start(folder)), always = folders.map(folder => ({hostPath:own(folder),containerPath:"/home/ccc/" + folder,shared:at(folder)}));
     expect(mounted()).toEqual(always);
     const logins = [".gemini/oauth_creds.json",".gemini/google_accounts.json",".gemini/mcp-oauth-tokens.json",".gemini/antigravity-cli/antigravity-oauth-token",".local/share/opencode/auth.json",".local/share/opencode/opencode.db"];
     for (const login of logins) put(login,"stand-in");

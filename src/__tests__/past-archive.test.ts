@@ -11,6 +11,7 @@ import { laterArchives } from "../server/adapters/closed.js";
 import { pastTalks } from "../server/composition/past-talks.js";
 import { createSessions, type Sessions, type StartSession } from "../server/composition/sessions.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
+import { noteSharedTools } from "../credentials/adapters/tool-folders.js";
 import { ownToolFolder } from "../home-layout.js";
 import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -324,6 +325,11 @@ it("lists what OpenCode in a container kept on this computer before, but neither
     await expect(start({runtime:"opencode",environment:"docker",profile:"default",conversation:"ses_before"})).rejects.toMatchObject({code:"unsupported"});
     expect(await sessions.archiveTalk({runtime:"opencode",environment:"docker",profile:"default"},"ses_before",true)).toEqual({inTool:false});
     expect([open,asked]).toEqual([[],[]]);
+    // The container of an earlier version is still in use.
+    noteSharedTools(getProjectId(root));
+    expect((await list()).map(t => [t.id,t.unopenable]).sort()).toEqual([["ses_before",undefined],["ses_now",undefined]]);
+    await start({runtime:"opencode",environment:"docker",profile:"default",conversation:"ses_before"});
+    expect(open[0].args.slice(-2)).toEqual(["--session","ses_before"]);
 });
 
 it("runs the command of the CLI itself", async () => {

@@ -29,13 +29,12 @@ export const replacementQuestion = ({ containerId, running, reason }: ContainerR
     + "Make it anew? [y/N] ";
 
 /** `command` starts CCC for exactly this container, with the shell it is for. */
-export function replacementDeclined({ containerId, running, reason }: ContainerReplacement, asked: boolean, runtime: string, command: string): string {
+export function replacementDeclined({ containerId, reason }: ContainerReplacement, asked: boolean, runtime: string, command: string): string {
     const id = containerId.slice(0, 12);
     return [
         asked ? "The container was left as it is. Nothing was removed."
             : `The container of this project has to be made anew (${told(reason)}), and files in it would be lost. Nobody could be asked here, so nothing was removed.`,
         `To copy files out of it: ${runtime} cp ${id}:/path/in/the/container .`,
-        ...running ? [] : [`To go on with the old one, if CCC can still use it: ${runtime} start ${id}, then the same command again.`],
         `To make it anew, answer y after this command in ${command}`,
     ].join("\n");
 }
