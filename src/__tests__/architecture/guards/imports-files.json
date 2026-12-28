@@ -152,10 +152,10 @@
   "src/doctor.ts": {
     "fs": 1
   },
-  "src/folder-access.ts": {
+  "src/feature-directory.ts": {
     "fs": 1
   },
-  "src/feature-directory.ts": {
+  "src/folder-access.ts": {
     "fs": 1
   },
   "src/git/presentation/feature.ts": {
