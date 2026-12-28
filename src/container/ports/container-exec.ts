@@ -4,6 +4,8 @@ import type { SessionAcquisitionRequest, SessionAcquisitionInspection, SessionAc
 import type { ClipboardSelection } from "../../clipboard/domain/index.js";
 import type { RuntimeBindGuard } from "../../runtime/ports/index.js";
 
+import type { ContainerReplacement } from "../domain/container-replacement.js";
+
 export interface ContainerExecOptions {
     /** The user named the profile for this CLI. Keys of the host environment would replace its login. */
     routed?: boolean;
@@ -29,6 +31,8 @@ export interface ContainerExecReadinessPorts {
 }
 export interface ContainerExecReplacementPorts {
     claims(prefix: string, currentLockFile: string): string[];
+    /** Without sessions that only wait. This is enough while the container is stopped. */
+    holdingClaims(prefix: string, currentLockFile: string): string[];
     status(name: string): ContainerExecStatus;
     lockName(path: string): string;
 }
@@ -103,6 +107,8 @@ export interface ContainerStartOptions {
     /** Asked immediately before an existing container is replaced, which loses the files in it. Answers whether that happened.
      *  The caller holds the lifecycle lock and refuses while another live or indeterminate CCC session owns the container. */
     replacementGuard: (recreate: () => void) => boolean;
+    /** Called right before the first change of a replacement. Throws unless the user agreed to it. */
+    assertReplacementApproved: (replacement: ContainerReplacement) => void;
     /** Receives the pinned ID and whether this start began it, under its lock. */
     onReady(id: string, handoff: { startedByInvocation: boolean }): void;
     /** ID of a container that was observed running before this start. */
@@ -119,7 +125,10 @@ export interface ContainerLifecyclePorts {
     containerName(path: string, profile?: string): string;
     containerStatus(name: string): ContainerExecStatus;
     sessionClaims(prefix: string, currentLockFile: string): string[];
+    holdingClaims(prefix: string, currentLockFile: string): string[];
     lockName(path: string): string;
+    /** Asks whether the files of a container may be lost. `undefined`: nobody can answer here. */
+    askReplacement(replacement: ContainerReplacement): Promise<boolean | undefined>;
     /** Answers the port of the device broker for this session, unless it is the one that every container knows. */
     prepareDeviceBroker(path: string, profile?: string): Promise<number | undefined>;
     prepareContainer(restriction?: { existingContainerId: string } | { joinedContainerId?: string }): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void };
