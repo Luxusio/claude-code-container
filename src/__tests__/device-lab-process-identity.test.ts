@@ -863,7 +863,7 @@ describe("device runtime process identity", () => {
             const result = await terminateOwnedRuntimeProcessTree(savedRuntime, "Appium", {
                 platform: "win32", timeoutMs: 0, now: clock.now,
                 readIdentity: () => { clock.advance(9500); return savedIdentity; },
-                taskkill: () => { clock.advance(11_000); return nativeOutput("taskkill completed late"); }, probeLiveness,
+                taskkill: () => { clock.advance(21_000); return nativeOutput("taskkill completed late"); }, probeLiveness,
             });
             expect(result).toEqual({ exited: false, signaled: true, method: "taskkill-tree", status: 0, error: "taskkill completed late" });
             expect(probeLiveness).not.toHaveBeenCalled();

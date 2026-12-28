@@ -100,7 +100,7 @@ import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceL
 import { isBrokerServeCommand } from "../providers/domain/broker-command.mjs";
 import { macosTartSizeArguments } from "../providers/domain/macos-vm-size.mjs";
 import { isAndroidWifiSerial } from "../providers/domain/android-wireless.mjs";
-import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts } from "../providers/domain/process-identity.mjs";
+import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts, processAnswerMs } from "../providers/domain/process-identity.mjs";
 import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, deviceRuntimeStartTokenAgrees, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
 import { copyFileAtomically, withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, canonicalWindowsSystemExecutablePath, canonicalWindowsSystemExecutablePathAsync, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken, terminateWindowsProcessByStartTokenAsync, windowsHandleBoundTerminationScript, windowsStartTokenExpression } from "./windows-system-powershell.js";
@@ -2197,7 +2197,7 @@ function discoverWindowsBrokerPortProcess(port: number, remainingMs?: () => numb
     if (!listener) return null;
     const powershell = canonicalWindowsPowerShellPath();
     const script = windowsBrokerPortProcessProbeScript(listener.pid);
-    const timeout = Math.min(10000, brokerProcessRemainingMs(remainingMs));
+    const timeout = Math.min(processAnswerMs("win32"), brokerProcessRemainingMs(remainingMs));
     if (!timeout) return listener;
     const result = powershell ? spawnSync(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]), {
         encoding: "utf8",
@@ -6195,7 +6195,7 @@ async function discoverWindowsBrokerPortProcessAsync(port: number, parentRemaini
     const listener = netstat.status === 0 ? parseWindowsBrokerNetstatListenerForTest(netstat.stdout || "", port) : null;
     if (!listener) return null;
     const powershell = await canonicalWindowsPowerShellPathAsync();
-    const timeout = Math.min(10000, brokerProcessRemainingMs(remainingMs));
+    const timeout = Math.min(processAnswerMs("win32"), brokerProcessRemainingMs(remainingMs));
     if (!timeout) return listener;
     const result = powershell ? await defaultProviderCommandRunnerAsync({
         mode: "exec", provider: "process-inventory", executable: powershell,
@@ -8614,7 +8614,7 @@ function windowsProcessIdentityFromOutput(pid, output, remainingMs) {
 }
 
 function readInitialWindowsProcessIdentity(pid, complete) {
-    const timeout = Math.min(5000, completionRemainingMs());
+    const timeout = Math.min(${processAnswerMs("win32")}, completionRemainingMs());
     if (!commandRemainingMs() || !timeout || typeof payload.windowsPowerShellPath !== "string" || !payload.windowsPowerShellPath) {
         complete(null);
         return;
