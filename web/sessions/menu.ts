@@ -3,7 +3,7 @@ import { folderLabel, showFolder } from "../app/folder";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
 import type { MenuItem } from "../ui";
-import { archiveTold } from "./archive-told";
+import { archiveOver, archiveTold } from "./archive-told";
 import { forkBlocked, forkSession } from "./fork";
 import { renameProject, renameSession } from "./name";
 import { closes, closeSession, reopens, reopenSession, stopLabel, stopSession } from "./stop";
@@ -24,7 +24,8 @@ export async function complete(app: App, s: Session, completed: boolean) {
     const done = ({conversation}: Done) => (completed ? "보관했습니다." + (s.state === "running" ? " 프로그램은 계속 실행됩니다." : "") : "보관을 해제했습니다.") + (conversation ? more[conversation] : "");
     try {
         const {value,told} = await app.change<Done>({about:"‘" + s.title + "’ 세션",of,done,run:send => send<Done>("sessionComplete",{project:s.project,id:s.id,completed})});
-        if (!told) archiveTold(app,"‘" + s.title + "’ 세션" + (completed ? "을 " : "의 ") + done(value),completed ? {undo:() => complete(app,s,false)} : {open:() => app.select({project:s.project,session:s.id})});
+        if (told) archiveOver();
+        else archiveTold(app,"‘" + s.title + "’ 세션" + (completed ? "을 " : "의 ") + done(value),completed ? {undo:() => complete(app,s,false)} : {open:() => app.select({project:s.project,session:s.id})});
     } catch (error) { app.failed(error); }
     await page().store.loadSessions(s.project);
 }

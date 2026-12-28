@@ -53,7 +53,7 @@ export async function reopenSession(app: App, session: Session) {
         await page().store.loadSessions(project);
         app.select({project,session:id});
     } catch (error) {
-        const why = (error as {code?: string}).code === "exited" ? "그사이 종료되었습니다. 왼쪽의 지난 세션에서 출력을 볼 수 있습니다." : undefined;
+        const why = (error as {code?: string}).code === "exited" ? "그사이 종료되었습니다. 왼쪽에서 이름을 검색하면 지난 세션에 나옵니다." : undefined;
         app.failed(error,{why});
         await page().store.loadSessions(project);
     }
@@ -64,7 +64,7 @@ export async function closeSession(app: App, session: Session) {
     const along = shells.length ? "터미널 도구의 셸 " + shells.length + "개" : "";
     const busy = [session,...shells].find(s => s.state === "running" && ["working","waiting","ready"].includes(sessionState(s).mark));
     if (busy) {
-        const text = (busy === session ? "지금" : "셸 ‘" + busy.title + "’의") + " 상태는 ‘" + sessionState(busy).label + "’입니다. 닫으면 30초 뒤에 프로그램이 끝나고, 그 전에는 되살릴 수 있습니다. 출력은 왼쪽의 지난 세션에 남습니다." + (along ? " " + along + "도 함께 닫습니다." : "") + goesOn(session);
+        const text = (busy === session ? "지금" : "셸 ‘" + busy.title + "’의") + " 상태는 ‘" + sessionState(busy).label + "’입니다. 닫으면 30초 뒤에 프로그램이 끝나고, 그 전에는 되살릴 수 있습니다. 그 뒤에는 왼쪽에서 이름을 검색하면 지난 세션에 나옵니다." + (along ? " " + along + "도 함께 닫습니다." : "") + goesOn(session);
         if (!await app.confirm({title:"세션을 닫을까요?",text,action:"닫기",danger:true})) return false;
     }
     try {

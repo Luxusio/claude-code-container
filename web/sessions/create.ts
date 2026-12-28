@@ -149,7 +149,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     const {session,asked} = choice?.started() ?? {};
     if (accepted && session) return app.select({project:project.id,session:session.id});
     // Closing the dialog does not take back a request that is on its way.
-    asked?.then(s => app.say("취소하기 전에 " + s.title + " 세션이 시작되었습니다. 왼쪽 목록에서 열거나 종료하세요.","error"),error => {
+    asked?.then(s => app.say("취소하기 전에 " + s.title + " 세션이 시작되었습니다. 프로젝트의 스레드 목록에서 열거나 종료하세요.","error"),error => {
         if (!undecided(error)) return;
         app.failed(error,{check:() => store.loadSessions(project.id)});
         void store.loadSessions(project.id);

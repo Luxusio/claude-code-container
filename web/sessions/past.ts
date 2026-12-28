@@ -31,7 +31,7 @@ export async function continueTalk(app: App, project: Project, talk: Talk) {
     const why = (error: unknown) => error instanceof RequestError && error.kind !== "defect" ? ownText(error,"past") : undefined;
     try {
         const {value:opened,told} = await app.change({about:"‘" + (talk.title ?? toolName(runtime)) + "’ 대화 이어가기",of:scope,why,
-            done:value => value && "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
+            done:value => value && "새 세션에서 열었습니다. 프로젝트의 스레드 목록에서 고르세요.",
             run:startSession({project:project.id,checkout,environment,runtime,profile,conversation:talk.id})});
         if (opened && !told) app.select({project:opened.project,session:opened.id});
         return true;
