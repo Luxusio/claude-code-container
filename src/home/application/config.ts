@@ -13,12 +13,17 @@ export function createCccConfig(ports: CccConfigPorts) {
     }
 
     /**
-     * Read-modify-write config.json atomically. An unparseable file is never
+     * Read-modify-write config.json atomically, one after another for every caller. An unparseable file is never
      * overwritten: the update throws and the file stays as it is.
      */
     function update(mutate: (config: Record<string, unknown>) => void): undefined {
         const file = ports.resolveConfigPath();
         ports.createDirectory(ports.resolveHomePath(), { recursive: true, mode: 0o700 });
+        ports.exclusively(file, () => change(file, mutate));
+        return undefined;
+    }
+
+    function change(file: string, mutate: (config: Record<string, unknown>) => void): void {
         let config: Record<string, unknown> = {};
         if (ports.fileExists(file)) {
             let parsed: unknown;
@@ -36,7 +41,6 @@ export function createCccConfig(ports: CccConfigPorts) {
         const temp = `${file}.${ports.processId()}.tmp`;
         ports.writeText(temp, JSON.stringify(config, null, 2), { mode: 0o600 });
         ports.replaceFile(temp, file);
-        return undefined;
     }
 
     return { read, update };

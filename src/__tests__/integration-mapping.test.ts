@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, targetBranch, type Connection, type Mapping } from "../integration/domain/index.js";
+import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, hostOf, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, targetBranch, type Connection, type Mapping } from "../integration/domain/index.js";
 import { work } from "./helpers/limits.js";
 
 const mapping: Mapping = {...emptyMapping(),prompt:"/talos:develop {{issue.key}}",solutions:[
@@ -57,6 +57,15 @@ it("recognizes git remotes of a configured service only", () => {
         expect(repositoryAt(lab,remote),remote).toBe("group/sub/app");
     for (const remote of ["https://git.example/scm/group/app","https://git.example:8443/other/group/app","git@other.example:group/app","/local/group/app","git@git.example:../app"]) expect(repositoryAt(lab,remote),remote).toBeUndefined();
     expect(repositoryAt({...lab,kind:"github",baseUrl:"https://github.com"},"git@github.com:team/app.git")).toBe("team/app");
+});
+it("knows a server by its other SSH name", () => {
+    const hub: Connection = {id:"1",kind:"github",name:"GitHub",baseUrl:"https://github.com"};
+    expect(repositoryAt(hub,"ssh://git@ssh.github.com:443/team/app.git")).toBe("team/app");
+    expect(repositoryAt(hub,"git@github-work:team/app.git")).toBeUndefined();
+    expect([hostOf("git@github-work:team/app.git"),hostOf("https://me@h.example:8/a/b"),hostOf("/local/app")]).toEqual(["github-work","h.example",undefined]);
+});
+it("names a branch that Git takes for every repository", () => {
+    expect(["team/app#1","org/.github#12","a.lock/b..c.#3"].map(key => issueBranch(key))).toEqual(["feature/team/app-1","feature/org/_github-12","feature/a_lock/b_.c.-3"]);
 });
 it("takes long hostile text in linear time", () => {
     const lab: Connection = {id:"1",kind:"gitlab",name:"x",baseUrl:"https://h"};

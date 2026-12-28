@@ -68,7 +68,8 @@ export function delegation(ports: DelegationPorts) {
 
     async function parentPlace(project: string, parent: string) {
         const kept = coordinators.get(project)?.agents.registry.place(parent);
-        if (kept) return kept;
+        // An agent in the user's own terminal names only where it was opened. Its children use the defaults of the project.
+        if (kept) return kept.checkouts ? kept : {environment:kept.environment};
         // A shell, or an agent of an earlier version.
         const refs = (await ports.sessions().list(project)).sessions.find(s => s.id === parent)?.refs;
         if (refs && "cwdRef" in refs) return {...placeOf(refs),environment:refs.environment};

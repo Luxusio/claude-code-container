@@ -14,10 +14,11 @@
 //      docker logs.
 
 import { createLocalhostProxyVerifier } from "./network/application/localhost-proxy-setup.js";
-import { PROXY_PORT } from "./localhost-proxy.js";
 import { runtimeCli, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, isContainerHostRemote } from "./container-runtime.js";
 import { detectHostNetworkReach } from "./network-reach.js";
 
+/** Where the entrypoint starts the proxy (`proxyPort` in scripts/localhost-proxy). */
+const PROXY_PORT = 19999;
 const STEP_TIMEOUT_MS = 5_000;
 
 function proxyListenerPresent(containerName: string): boolean {

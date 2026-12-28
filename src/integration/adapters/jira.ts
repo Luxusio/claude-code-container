@@ -8,6 +8,19 @@ const always = ["summary","status","assignee","reporter","created","fixVersions"
 const categories: Record<StatusKind,string> = {open:"new",progress:"indeterminate",done:"done"};
 interface RawStatus { name?: unknown; statusCategory?: {key?: unknown} }
 interface RawPerson { accountId?: unknown; name?: unknown; key?: unknown }
+interface RawNode { type?: unknown; text?: unknown; content?: unknown; attrs?: {text?: unknown; url?: unknown; shortName?: unknown} }
+/** These hold words. Every other part of a document that holds something holds parts like these. */
+const lines: ReadonlySet<unknown> = new Set(["paragraph","heading","codeBlock","taskItem","decisionItem","caption","blockCard","embedCard"]);
+/** The text of a description or comment. Jira Cloud answers with a document. */
+function said(body: unknown): string {
+    if (typeof body === "string") return body;
+    function read({type,text,content,attrs}: RawNode): string {
+        if (type === "hardBreak") return "\n";
+        const own = Array.isArray(content) ? (content as (RawNode | null)[]).map(node => read(node ?? {})).join("") : [text,attrs?.text,attrs?.url,attrs?.shortName].find(t => typeof t === "string") as string | undefined ?? "";
+        return lines.has(type) ? own + "\n" : own;
+    }
+    return read((body ?? {}) as RawNode).replace(/\n$/,"");
+}
 const fieldsMs = 10 * 60000;
 
 export function jira(connection: Connection, token: () => string, options?: HttpOptions): Service & Required<Pick<Service,"me">> {
@@ -41,11 +54,6 @@ export function jira(connection: Connection, token: () => string, options?: Http
     /** Jira Cloud wants a document instead of text. */
     const written = (body: string) => !cloud ? body : {type:"doc",version:1,content:body.split("\n").map(line => ({type:"paragraph",
         content:line.split(/(https?:\/\/[^\s<>"']+)/).filter(Boolean).map(text => ({type:"text",text,...(/^https?:\/\//.test(text) && URL.canParse(text) ? {marks:[{type:"link",attrs:{href:text}}]} : {})}))}))};
-    function said(body: unknown): string {
-        if (typeof body === "string") return body;
-        const {text,content,type} = (body ?? {}) as {text?: unknown; content?: unknown; type?: unknown};
-        return typeof text === "string" ? text : Array.isArray(content) ? content.map(said).join(type === "doc" ? "\n" : "") : "";
-    }
     const asked = (ids: Map<string,string[]>) => [...new Set([...always,...[...ids.values()].flat()])];
     async function me(signal?: AbortSignal) {
         const {value} = await call({path:api + "/myself",signal});

@@ -4778,6 +4778,252 @@
     "type": "object"
    },
    "type": "array"
+  },
+  "2": {
+   "items": {
+    "properties": {
+     "account": {
+      "enum": [
+       "login",
+       "changed",
+       "limit"
+      ],
+      "type": "string"
+     },
+     "at": {
+      "type": "number"
+     },
+     "bases": {
+      "properties": {
+       "base": {
+        "type": "string"
+       },
+       "choices": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "repository": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "base",
+       "choices"
+      ],
+      "type": "object"
+     },
+     "checkouts": {
+      "items": {
+       "properties": {
+        "base": {
+         "type": "string"
+        },
+        "branch": {
+         "type": "string"
+        },
+        "checkout": {
+         "type": "string"
+        },
+        "repository": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "repository",
+        "checkout"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "choice": {
+      "enum": [
+       "keep",
+       "new"
+      ],
+      "type": "string"
+     },
+     "connection": {
+      "format": "uuid",
+      "type": "string"
+     },
+     "copy": {
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "type": "integer"
+     },
+     "earlier": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "existing": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "id": {
+      "type": "string"
+     },
+     "key": {
+      "type": "string"
+     },
+     "onlyNew": {
+      "type": "boolean"
+     },
+     "origin": {
+      "enum": [
+       "manual",
+       "auto"
+      ],
+      "type": "string"
+     },
+     "plan": {
+      "properties": {
+       "environment": {
+        "enum": [
+         "local",
+         "docker"
+        ],
+        "type": "string"
+       },
+       "profile": {
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+        "type": "string"
+       },
+       "project": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "repositories": {
+        "items": {
+         "properties": {
+          "base": {
+           "type": "string"
+          },
+          "mode": {
+           "enum": [
+            "shared",
+            "fork"
+           ],
+           "type": "string"
+          },
+          "repository": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "repository",
+          "mode"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "runtime": {
+        "enum": [
+         "shell",
+         "claude",
+         "codex",
+         "antigravity"
+        ],
+        "type": "string"
+       },
+       "solution": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "solution",
+       "project",
+       "runtime",
+       "profile",
+       "environment",
+       "repositories"
+      ],
+      "type": "object"
+     },
+     "prepareId": {
+      "format": "uuid",
+      "type": "string"
+     },
+     "reason": {
+      "enum": [
+       "mapping",
+       "copy",
+       "trust",
+       "limit",
+       "account",
+       "environment",
+       "service",
+       "unconfirmed"
+      ],
+      "type": "string"
+     },
+     "repair": {
+      "enum": [
+       "login",
+       "setup"
+      ],
+      "type": "string"
+     },
+     "service": {
+      "type": "string"
+     },
+     "session": {
+      "format": "uuid",
+      "type": "string"
+     },
+     "startId": {
+      "format": "uuid",
+      "type": "string"
+     },
+     "state": {
+      "enum": [
+       "waiting",
+       "starting",
+       "started",
+       "failed",
+       "dismissed",
+       "left"
+      ],
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "until": {
+      "type": "number"
+     },
+     "url": {
+      "type": "string"
+     },
+     "watch": {
+      "format": "uuid",
+      "type": "string"
+     },
+     "withdrawn": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "connection",
+     "key",
+     "origin",
+     "state",
+     "at"
+    ],
+    "type": "object"
+   },
+   "type": "array"
   }
  },
  "integration/rooms.json": {
@@ -6859,6 +7105,31 @@
     "version",
     "sessions"
    ],
+   "type": "object"
+  }
+ },
+ "sessions/archive-later.json": {
+  "1": {
+   "additionalProperties": {
+    "properties": {
+     "at": {
+      "type": "number"
+     },
+     "project": {
+      "format": "uuid",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project",
+     "at"
+    ],
+    "type": "object"
+   },
+   "propertyNames": {
+    "format": "uuid",
+    "type": "string"
+   },
    "type": "object"
   }
  },

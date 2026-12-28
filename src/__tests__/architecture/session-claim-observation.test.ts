@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-    chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+    chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, readdirSync, utimesSync
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { getProjectId } from "@ccc/device-lab/project-identity.js";
 import { encodeSessionClaim, sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import {
     canTransferSessionClaimObligation, currentSessionClaimAuthority, decodeSessionClaimObservation,
-    selectSessionClaimRecoverySurvivor, sessionClaimPeerVetoes, type SessionClaimObservation,
+    sessionClaimPeerVetoes, type SessionClaimObservation,
 } from "../../session/domain/session-claim-observation.js";
 import { createSessionClaimsStore } from "../../session/adapters/session-claims-store.js";
 import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
@@ -106,20 +106,15 @@ describe("durable guardian authority", () => {
             lastAcknowledged: { ...successor.lastAcknowledged!, cleanupEnabled: false },
         })).toBe(false);
         expect(canTransferSessionClaimObligation(predecessor, { ...successor,
+            lastAcknowledged: { ...successor.lastAcknowledged!, cleanupEnabled: false },
+        }, undefined, true)).toBe(true);
+        expect(canTransferSessionClaimObligation(predecessor, successor, undefined, true)).toBe(false);
+        expect(canTransferSessionClaimObligation(predecessor, { ...successor,
             runtime: { ...successor.runtime, digest: "e".repeat(64) },
         })).toBe(false);
         expect(canTransferSessionClaimObligation(predecessor, { ...successor,
             lastAcknowledged: { ...successor.lastAcknowledged!, containerId: otherId },
         })).toBe(false);
-    });
-
-    it("selects one stable all-dead obligation survivor without endpoint guesses or transfer cycles", () => {
-        const a = observation("/claims/project--a.lock");
-        const b = observation("/claims/project--b.lock");
-        const c = observation("/claims/project--c.lock");
-        expect(selectSessionClaimRecoverySurvivor([c, b, a])?.claim.path).toBe(a.claim.path);
-        expect(selectSessionClaimRecoverySurvivor([a, c, b])?.claim.path).toBe(a.claim.path);
-        expect(selectSessionClaimRecoverySurvivor([a, { ...b, runtime: { ...b.runtime, digest: "e".repeat(64) } }])).toBeNull();
     });
 
     it("requires an explicit qualified runtime comparison before transferring different runtime digests", () => {
@@ -130,10 +125,7 @@ describe("durable guardian authority", () => {
             from === predecessor && to === successor;
 
         expect(canTransferSessionClaimObligation(predecessor, successor)).toBe(false);
-        expect(selectSessionClaimRecoverySurvivor([predecessor, successor])).toBeNull();
         expect(canTransferSessionClaimObligation(predecessor, successor, sameCapturedAuthority)).toBe(true);
-        expect(selectSessionClaimRecoverySurvivor([predecessor, successor], sameCapturedAuthority)).toBe(successor);
-        expect(selectSessionClaimRecoverySurvivor([predecessor, successor], () => false)).toBeNull();
         expect(canTransferSessionClaimObligation(predecessor, { ...successor,
             lastAcknowledged: { ...successor.lastAcknowledged!, cleanupEnabled: false },
         }, sameCapturedAuthority)).toBe(false);
@@ -189,6 +181,39 @@ describe("private native guardian evidence store", () => {
             expect(existsSync(sidecar)).toBe(kind === "oversized" || kind === "nonregular");
             expect(readFileSync(sibling, "utf8")).toBe("untouched");
         });
+
+    it("writes a record under its name only when it is whole, and never over another one", () => {
+        const claims = createSessionClaimsStore({ directory: () => root, platform: () => process.platform });
+        const path = join(root, "project--new.lock"), content = encodeSessionClaim(process.pid, "start", "direct");
+        claims.writeClaim(path, content);
+        expect(readFileSync(path, "utf8")).toBe(content);
+        if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+        expect(() => claims.writeClaim(path, "other")).toThrow(/EEXIST/);
+        expect(readFileSync(path, "utf8")).toBe(content);
+        expect(readdirSync(root)).toEqual(["project--new.lock"]);
+    });
+
+    it("removes a record that stayed unfinished for a minute", () => {
+        const claims = createSessionClaimsStore({ directory: () => root, platform: () => process.platform });
+        const old = new Date(Date.now() - 120_000);
+        for (const [name, content] of [["empty", ""], ["whole", "4242"], ["young", ""]]) {
+            const path = join(root, `project--${name}.lock`);
+            writeFileSync(path, content, { mode: 0o600 });
+            if (name !== "young") utimesSync(path, old, old);
+            claims.retireUnfinishedClaim(`project--${name}.lock`);
+        }
+        expect(readdirSync(root).sort()).toEqual(["project--whole.lock", "project--young.lock"]);
+    });
+
+    it("remembers a container that was left running until it is cleared", () => {
+        const { leftContainer } = createSessionClaimsStore({ directory: () => root, platform: () => process.platform });
+        const left = { containerId: fullId, runtimeInvocation: fixture().begin().runtimeInvocation };
+        expect(leftContainer.read("project")).toBeUndefined();
+        leftContainer.write("project", left);
+        expect(leftContainer.read("project")).toEqual(left);
+        leftContainer.clear("project"); leftContainer.clear("project");
+        expect(leftContainer.read("project")).toBeUndefined();
+    });
 
     it("refuses a stale current receipt instead of removing a same-byte main successor", () => {
         const f = fixture();

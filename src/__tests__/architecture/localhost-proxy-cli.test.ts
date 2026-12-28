@@ -18,7 +18,7 @@ vi.mock("../../utils.js", async original => ({
     ...await original<typeof import("../../utils.js")>(),
     get DATA_DIR() { return join(f.home, ".ccc"); },
     collectForwardedEnv: () => ({ forwarded: [], skippedDueToLimit: [], totalBytes: 0 }),
-    writeOwnedEnvFile: () => ({ path: "/fixture/exec.env", dispose: () => f.events.push("unlink") }),
+    writeOwnedEnvFile: () => ({ path: "/fixture/exec.env", skipped: [], dispose: () => f.events.push("unlink") }),
 }));
 vi.mock("../../container-command.js", async original => ({ ...await original<typeof import("../../container-command.js")>(), runContainerCommand: f.command }));
 vi.mock("../../docker.js", async original => ({

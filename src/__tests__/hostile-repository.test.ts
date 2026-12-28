@@ -15,10 +15,15 @@ import * as repositoryGit from "../repository/adapters/git.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { nativeOperations } from "../server/composition/operations.js";
+import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";
 import { gitServer } from "./helpers/git-http.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 import * as worktrees from "../worktree.js";
+
+// The thread that asks Docker is built code. This computer has none for these tests.
+vi.mock("../server/adapters/containers.js",async original => ({...await original<typeof import("../server/adapters/containers.js")>(),
+    containerEngine:async () => { throw new ServerError("engine-missing","Docker is not installed."); }}));
 
 const {nativeGit} = repositoryGit;
 
@@ -522,8 +527,9 @@ it("knows every file that starts Git or uses the part that does",() => {
     const all = files(), having = (pattern: RegExp) => all.filter(({text}) => pattern.test(text)).map(({path}) => path).sort();
     // The page reaches only a part of `worktree.ts`, which is compared above. The rest is for `ccc` in a terminal, in a folder that the user opened there.
     expect(having(/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|startProgram|runner)\(\s*(?:hostProgram\()?["'`]git\b/))
-        // The one in `credentials` reads only the settings of the computer, in the home folder.
-        .toEqual(["credentials/adapters/system-line-ends.ts","git/adapters/host-git.ts","git/adapters/process.ts"]);
+        // Those in `credentials` only run `git config`, which starts nothing of a repository. One reads the settings of the computer in the home folder.
+        // The other asks who commits in a project and takes no answer of the repository itself. host-git-config.test.ts compares that.
+        .toEqual(["credentials/adapters/host-git-config.ts","credentials/adapters/system-line-ends.ts","git/adapters/host-git.ts","git/adapters/process.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting. The workspaces of `ccc` in a terminal use no other part than `host-git.js`.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/).filter(path => !path.startsWith("workspace/")))
         .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts",

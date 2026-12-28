@@ -13,7 +13,7 @@ and raw write/pipe/destroy faults keep their existing contracts.
 Behavioral coverage belongs to the existing core and native Socket owners, with
 strict contracts for real sockets and narrow structural streams. The genuine
 unchanged emitted baseline reproduced late forwarding after close. The
-[requirement](../network/REQ__localhost-proxy-client-lifetime.md) and
+requirement, removed since together with the TypeScript proxy, and
 [routing guide](../network/GUIDE__localhost-proxy.md) define the intended contract.
 
 ## Known ceiling

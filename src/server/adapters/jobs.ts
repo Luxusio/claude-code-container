@@ -6,6 +6,8 @@ import { Hold } from "../../terminal/application/hold.js";
 import { TerminalError, type LaterReferences } from "../../terminal/domain/session.js";
 import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 
+/** How often a reading of finished output may fail in a row. */
+const rereads = 20;
 const missing = "No confirmed final provider output. Check the CLI login and project setup.";
 class Uncertain extends Error {
     constructor() { super("CCC cannot tell whether this job was started. Check for changes before you run it again."); }
@@ -67,14 +69,20 @@ export async function firstQuestion(owner: OwnerClient, session: {project: strin
 }
 
 /** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
-export function delegatedJobs(owner: OwnerClient, project: string, client: string, report?: (error: unknown) => void) {
+export function delegatedJobs(owner: OwnerClient, project: string, client: string, report?: (error: unknown) => void, again = 1000) {
     async function output(id: string) {
         let text = "";
-        for (let after = 0;;) {
-            const part = await owner.call("read",{project,id,client,after,wait:0});
-            text += part.data;
-            after = part.cursor;
-            if (part.exited) return text;
+        for (let after = 0, failed = 0;;) {
+            try {
+                const part = await owner.call("read",{project,id,client,after,wait:0});
+                [after,failed] = [part.cursor,0];
+                text += part.data;
+                if (part.exited) return text;
+            } catch (error) {
+                // Reading again repeats nothing. The output is still there, unless nobody has the session any more.
+                if (["closing","owner-absent","not-found"].includes(String(code(error))) || ++failed === rereads) throw error;
+                await pause(again);
+            }
         }
     }
     /** Undefined: still open, or this server is closing. */
@@ -86,10 +94,21 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         if (cancelled) {
             const confirmed = await cancelled;
             if (confirmed === undefined) return;
-            return confirmed ? finish(false,missing) : finish(undefined,"CCC could not confirm that this job ended. Check its session.");
+            if (confirmed) return finish(false,missing);
+            if (!end.known) return finish(undefined,"CCC could not confirm that this job ended. Check its session.");
+            // Nobody could stop it, and it has ended by itself.
         }
         if (!end.known) return finish(undefined,"CCC lost track of this job. Check its changes before running it again.");
-        const result = end.exitCode === 0 ? await output(id).then(text => finalText(provider,text),() => undefined) : undefined;
+        if (end.exitCode !== 0) return finish(false,missing);
+        let text: string;
+        try { text = await output(id); }
+        catch (error) {
+            // The next server reads it.
+            if (code(error) === "closing") return;
+            return finish(undefined,"This job ended without an error, but CCC could not read its answer. Check its changes before running it again.");
+        }
+        let result: string | undefined;
+        try { result = finalText(provider,text); } catch { /* it is no answer */ }
         finish(result !== undefined,result ?? missing);
     }
     /** Ends the process. Throws if its end is not confirmed. */
@@ -112,7 +131,10 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
     function handle(id: string, ready: Promise<unknown>): Handle {
         let outcome: Promise<boolean | undefined> | undefined;
         return {cancelled:() => outcome, cancel() {
-            outcome ??= ready.then(() => stop(id)).then(() => true,error => code(error) === "closing" ? undefined : false);
+            if (outcome) return;
+            const own = outcome = ready.then(() => stop(id)).then(() => true,error => code(error) === "closing" ? undefined : false);
+            // It still runs, so the user can ask for it again.
+            void own.then(stopped => { if (stopped === false && outcome === own) outcome = undefined; });
         }};
     }
     return {

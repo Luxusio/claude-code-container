@@ -40,10 +40,10 @@ it("reads the folders that people type on Windows", () => {
     expect(below("\\","D:\\")).toBe("D:\\");
 });
 
-it.runIf(windows)("shows the drives above a drive", () => {
-    const top = browseFolders([],"C:\\");
+it.runIf(windows)("shows the drives above a drive", async () => {
+    const top = await browseFolders([],"C:\\");
     expect(top.parent).toBe("\\");
-    expect(browseFolders([],top.parent)).toMatchObject({path:"\\",entries:expect.arrayContaining([{name:"C:\\",repository:false}])});
+    expect(await browseFolders([],top.parent)).toMatchObject({path:"\\",entries:expect.arrayContaining([{name:"C:\\",repository:false}])});
 });
 
 it("names the search path of plugins the same everywhere", () => {

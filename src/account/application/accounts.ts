@@ -62,7 +62,7 @@ export function createAccounts(ports: AccountPorts) {
     function blockedAt(runtime: Runtime, profile: string, account?: Account): Blocked | undefined {
         const login = logins.find(runtime,profile);
         // Nobody confirmed that Antigravity always keeps its login where CCC looks, so its CLI says itself what is missing.
-        if (!login && !account && runtime === "antigravity") return undefined;
+        if (!login && !account && (runtime === "antigravity" || logins.needsNone(runtime,profile))) return undefined;
         if (!login || (account && !login.stable)) return {reason:"login"};
         if (account && login.identity !== account.identity) return {reason:"changed"};
         return limitOf(usage.known(runtime,login.identity));
@@ -159,10 +159,11 @@ export function createAccounts(ports: AccountPorts) {
         const stale = () => refuse("changed","Something changed since the preview. Check it again.",{effects:now.effects});
         if (now.stamp !== stamp) throw stale();
         const before = JSON.stringify(state), id = ports.id();
-        // Before the state is locked, because this also drops what is left of an earlier profile of that name.
+        // Before the state is locked, because this also drops what is left of an earlier profile of that name. From here on nothing refuses:
+        // a new profile without its record would share the settings of the home folder. Nothing else in the state matters to it.
         if (change.kind === "create") profiles.create(change.profile);
         connections.update(saved => {
-            if (JSON.stringify(existing(oneEach(saved),profiles.list())) !== before) throw stale();
+            if (change.kind !== "create" && JSON.stringify(existing(oneEach(saved),profiles.list())) !== before) throw stale();
             if (change.kind === "separate" && change.separate) profiles.dropHomeServers(change.profile);
             // A profile without a folder keeps its connections here. The folder can be on a disk that is not connected, and only
             // removing the profile says that it is gone.
@@ -190,6 +191,8 @@ export function createAccounts(ports: AccountPorts) {
         if (runtime !== "claude") return;
         // The conversation decides, not the session. Without a report only the account of the session is known.
         const talk = lastTalk(resumeOf), identity = talk ? talk.identity : earlier?.identity;
+        // Nobody signed in, then or now, so there is no account to mix up. An API key, for example.
+        if (!account && identity === undefined && !logins.find(runtime,profile)) return;
         if (identity === undefined && (account || talk)) throw refuse("conversation-account","CCC does not know which account began this conversation.");
         if (account && account.identity !== identity) throw refuse("unknown-account","The account of this conversation is no longer connected to the profile.");
         if (!account && talk && claudeAccount(runtime,profile) !== identity) throw refuse("other-account","This profile now uses another login than this conversation, or CCC cannot tell.");
@@ -199,7 +202,11 @@ export function createAccounts(ports: AccountPorts) {
     function assign(request: AssignRequest): Assignment | undefined {
         const {session,profile,runtime} = request, env = {CCC_PROFILE:profile};
         // Which account this will be is not known before the user signed in.
-        if (request.signIn) return {account:"",label:"",env,failed() {}};
+        if (request.signIn) {
+            const place = logins.placeOf(runtime,profile);
+            if (place) usage.forget(place);
+            return {account:"",label:"",env,failed() {}};
+        }
         const account = accountOf(connected(),profile,runtime);
         checkConversation(request,account);
         if (request.account !== undefined && request.account !== account?.id) throw refuse("unknown-account","This account is not connected to the profile.");

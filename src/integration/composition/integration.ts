@@ -8,11 +8,11 @@ import { assignments, createMergeCreation, createRoom, createStarter, follow, ty
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
 import { addedKinds, addedService, commonSecrets, declared, placeValues, readSettings, withValues, type AddedKind } from "../adapters/contributed.js";
-import { serviceAddress, type HttpOptions } from "../adapters/http.js";
+import { plain, serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { trustText } from "../../automation/domain/index.js";
 import { recordStore, roomStore, secretStore, settingsStore } from "../adapters/store.js";
-import { checkMapping, decide, fieldsOf, IntegrationError, isPlugin, issueKey, repairOf, repositoryAt, sameHost, sameRepository,
+import { checkMapping, decide, fieldsOf, hostOf, IntegrationError, isPlugin, issueKey, repairOf, repositoryAt, sameHost, sameRepository, serviceOf,
     type BuiltinKind, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout,
     type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
@@ -38,6 +38,8 @@ export interface IntegrationOptions extends HttpOptions {
 }
 const mostReviews = 20;
 const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
+/** The host tells why a connection that exists was not found, for example an alias in the settings of SSH. */
+const missingFor = (host: string | undefined) => host === undefined ? missing : missing + " 원격 주소의 서버 이름은 " + plain(host,100) + "입니다. 연결의 주소와 같아야 합니다.";
 
 /** What is watched. The page names a connection by its ID, a rule also by its name or not at all. */
 export interface IssueWatch { connection(): Connection; /** In the language of the service. */ query: string | ((at: Connection) => string); everySeconds: number }
@@ -261,8 +263,11 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     }
     const rooms = roomStore(), room = createRoom({read:() => rooms.read(),update:change => rooms.update(change),
         async state({connection:at,repository,id,source,target}) {
+            // Nobody can answer for a connection that was removed, or for a repository that is gone.
+            if (!settings.read().connections.some(c => c.id === at)) return "gone";
             try { return (await forge(connection(at)).list(repository,source,target)).find(m => m.id === id)?.state ?? "gone"; }
             catch (error) {
+                if (error instanceof IntegrationError && error.code === "not-found") return "gone";
                 if (!(error instanceof IntegrationError)) report(error);
                 return undefined;
             }
@@ -371,7 +376,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
 
     /** The configured service that hosts this folder, with the branch that is checked out. A connection that cannot be used now is not a missing one.
      *  `off`: none was found, but one is turned off or gives no answer, and nobody knows whether it hosts the folder. */
-    async function hosted(project: string, checkout: string): Promise<{branch?: string; connection?: Connection; repository?: string; off?: IntegrationError}> {
+    async function hosted(project: string, checkout: string): Promise<{branch?: string; connection?: Connection; repository?: string; /** The server of a remote without a connection. */ host?: string; off?: IntegrationError}> {
         const {remote,branch} = await describeCheckout(projects.resolve(project,checkout).cwd), all = settings.read().connections;
         for (const c of all) {
             const repository = remote && secrets.has(c) ? repositoryAt(c,remote) : undefined;
@@ -392,7 +397,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         // At the same computer as the repository, so it is most likely the one.
         const sure = silent.find(({c}) => c.baseUrl.split(" ").some(a => sameHost(a,remote!)));
         if (sure) throw sure.error;
-        return {branch,...(silent.length ? {off:silent[0].error} : {})};
+        return {branch,host:remote && hostOf(remote),...(silent.length ? {off:silent[0].error} : {})};
     }
     /** What waits for the review of the user, everywhere. Contacts each service once, and a few times more for what its list leaves out. */
     async function reviews(): Promise<{connection: string; name: string; failed?: string; reviews: WaitingReview[]}[]> {
@@ -450,7 +455,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,reviews,starter,watchIssues,mergeRequest,forge,
         creation,beforeLook,room,askReviewers,ruleOf:(run: string) => services.automations?.look?.(run)?.rule,
         config:() => settings.read(),
-        assignments,report,now:Date.now,
+        assignments,report,now:() => Date.now(),
         decide:(issue: Issue, connection: string) => decide(settings.read().mapping,issue,connection),
         async state() {
             const {connections,watches,limit,mapping,revision} = settings.read(), kinds = addedKinds(services.contributions);
@@ -488,10 +493,15 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return shownConnection(next);
         },
         async removeConnection(id: string) {
-            await starter.forget(connection(id),() => settings.update(s => {
+            const removed = connection(id), heir = settings.read().connections.find(c => c.id !== id && serviceOf(c) === serviceOf(removed));
+            await starter.forget(removed,() => settings.update(s => {
                 s.connections = s.connections.filter(c => c.id !== id);
                 s.watches = s.watches.filter(w => w.connection !== id);
             }));
+            // Another connection to the same service goes on with the merge requests that wait for a review.
+            if (heir && rooms.read().some(p => p.made.some(m => m.connection === id))) rooms.update(places => {
+                for (const {made} of places) for (const m of made) if (m.connection === id) m.connection = heir.id;
+            });
             secrets.remove(id);
             renew(id);
             watchAll();
@@ -550,9 +560,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return Promise.all((record.checkouts ?? []).map(async c => {
                 const base = {checkout:c.checkout,target:c.base};
                 try {
-                    const {branch,connection:at,repository,off} = await hosted(record.plan!.project,c.checkout);
+                    const {branch,connection:at,repository,host,off} = await hosted(record.plan!.project,c.checkout);
                     const source = branch ?? c.branch;
-                    if (!at || !repository) return {...base,source,note:off?.message ?? missing};
+                    if (!at || !repository) return {...base,source,note:off?.message ?? missingFor(host)};
                     if (!source) return {...base,repository,note:"브랜치에 있지 않습니다."};
                     if (source === c.base) return {...base,source,repository,note:"기준 브랜치에서 작업 중이라 병합 요청이 없습니다."};
                     return {...base,source,repository,connection:at.id,service:at.name,kind:at.kind,requests:await forge(at).list(repository,source)};
@@ -564,8 +574,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (!record.checkouts?.some(c => c.checkout === input.checkout)) throw new IntegrationError("not-found","이 이슈의 작업 폴더가 아닙니다.");
             const {requestId,repository,source,target,title,body} = input;
             return mergeRequest({requestId,by:"page"},connection(input.connection),{repository,source,target,title,body},async () => {
-                const {branch,connection:at,repository:now,off} = await hosted(record.plan!.project,input.checkout);
-                if (!at) throw off ?? new IntegrationError("not-configured",missing);
+                const {branch,connection:at,repository:now,host,off} = await hosted(record.plan!.project,input.checkout);
+                if (!at) throw off ?? new IntegrationError("not-configured",missingFor(host));
                 if (branch !== source) throw new IntegrationError("changed","작업 폴더의 브랜치가 바뀌었습니다. 다시 확인하세요.");
                 // Whoever works in the folder can change its remote. Only the repository that the user saw is used.
                 if (at.id !== input.connection || now !== repository) throw new IntegrationError("changed","작업 폴더의 원격 저장소가 " + now + "(으)로 바뀌었습니다. 다시 확인하세요.");
@@ -574,8 +584,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         /** The repository of a folder at its service, and the branch that is checked out. */
         async placeOf(project: string | undefined, checkout: string): Promise<{connection: Connection; repository: string; branch: string}> {
             if (project === undefined) throw new IntegrationError("refused","프로젝트가 있는 실행에서만 작업 폴더를 쓸 수 있습니다.");
-            const {connection:at,repository,branch,off} = await hosted(project,checkout);
-            if (!at || !repository) throw off ?? new IntegrationError("not-configured",missing);
+            const {connection:at,repository,branch,host,off} = await hosted(project,checkout);
+            if (!at || !repository) throw off ?? new IntegrationError("refused",missingFor(host));
             if (!branch) throw new IntegrationError("refused","브랜치에 있지 않습니다.");
             return {connection:at,repository,branch};
         },
@@ -586,9 +596,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (!record?.checkouts?.length) throw new IntegrationError("not-found",key + "로 시작한 작업이 없습니다.");
             return Promise.all(record.checkouts.map(async ({checkout,base:target}) => {
                 try {
-                    const {branch:source,connection:at,repository,off} = await hosted(record.plan!.project,checkout);
+                    const {branch:source,connection:at,repository,host,off} = await hosted(record.plan!.project,checkout);
                     if (!at && off) return {checkout,note:missing + " " + off.message,off};
-                    const note = !at ? missing : !source ? "브랜치에 있지 않습니다." : !target ? "매핑에 대상 브랜치가 없습니다."
+                    const note = !at ? missingFor(host) : !source ? "브랜치에 있지 않습니다." : !target ? "매핑에 대상 브랜치가 없습니다."
                         : source === target ? "기준 브랜치에서 작업 중입니다." : undefined;
                     return note === undefined ? {checkout,connection:at!,repository:repository!,source:source!,target:target!} : {checkout,note};
                 } catch (error) {

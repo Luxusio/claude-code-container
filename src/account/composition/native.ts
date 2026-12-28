@@ -3,10 +3,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import { earlierLogins, returnEarlierLogin } from "../../credentials/adapters/earlier-login.js";
-import { antigravityLogin, claudeLogin, codexLogin, computerLogin, placeIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
+import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, computerLogin, placeIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
 import { createProfile, listProfiles, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { forgetProfile } from "../adapters/forget.js";
+import { dropUsage, forgetProfile } from "../adapters/forget.js";
 import { dropHomeMcpServers, homeMcpServers, isSeparate, mcpServersOf, separateFolder } from "../adapters/profile-settings.js";
 import { bindingStore, connectionStore, conversationStore, reportedUsageStore } from "../adapters/store.js";
 import type { Runtime } from "../domain/index.js";
@@ -23,7 +23,11 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
     function loginOf(runtime: Runtime, profile?: string): OwnLogin | undefined {
         if (profile === undefined) return computerLogin(runtimeFacts[runtime].tool);
         if (runtime === "claude") return claudeLogin(profile);
-        if (runtime === "codex") return codexLogin(profile);
+        if (runtime === "codex") {
+            const login = codexLogin(profile);
+            if (!login) dropUsage(placeIdentity("codex",profile));
+            return login;
+        }
         return antigravityLogin(separateFolder(".gemini",profile) ?? join(homedir(),".gemini"),antigravityPlace(profile));
     }
     return {
@@ -35,6 +39,7 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
                 const login = loginOf(runtime,profile), email = login && (login.email ?? shownEmail(reportedUsageStore.read()[login.identity]?.email).email);
                 return login && {...login,...(email === undefined ? {} : {email})};
             },
+            needsNone:(runtime,profile) => runtime === "claude" && claudeWithoutLogin(profile),
             placeOf(runtime,profile) {
                 if (runtime === "claude") return undefined;
                 return runtime === "codex" ? placeIdentity("codex",profile) : placeIdentity("agy",antigravityPlace(profile));
@@ -61,6 +66,7 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
                 });
                 return true;
             },
+            forget:dropUsage,
         },
         digest:value => createHash("sha256").update(value).digest("hex"),
         id:randomUUID,now:() => Date.now(),changed,

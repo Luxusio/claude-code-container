@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { readFile } from "@ccc/safe-files";
-import { readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 
 /** What Claude writes about each of its processes while it runs. */
 const running = z.object({pid:z.int().positive(),sessionId:z.uuid(),procStart:z.string().min(1)});
@@ -19,10 +19,6 @@ async function filesIn(folder: string, ending: string) {
     try { return (await readdir(folder)).filter(name => name.endsWith(ending)); }
     catch { return []; } // that CLI keeps none
 }
-const exists = (pid: number) => {
-    try { process.kill(pid,0); return true; }
-    catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
-};
 
 /** Which conversations their own CLI has open right now, outside of CCC too. Only what the CLI itself records counts, and only where that can be
  *  checked: on Windows. Elsewhere nothing is said, which does not mean that nobody has it open. */
@@ -32,13 +28,13 @@ export function openConversations(platform: NodeJS.Platform = process.platform) 
     async function claudeRuns(path: string) {
         try {
             const {pid,sessionId,procStart} = running.parse(JSON.parse((await readFile(path,longest)).toString("utf8")));
-            if (!exists(pid)) return undefined;
+            if (probeDeviceRuntimeProcessLiveness(pid) === "exited") return undefined;
             const key = pid + " " + procStart, asked = starts.get(key) ?? readStableProcessStartAsync(pid);
             starts.set(key,asked);
             const start = await asked;
             if (start === null) starts.delete(key);
-            // Another process can have the number of one that has ended.
-            return windowsTicks(start) === procStart ? sessionId : undefined;
+            // Another process can have the number of one that has ended. Of some processes Windows tells the start without the last digit.
+            return windowsTicks(start)?.slice(0,-1) === procStart.slice(0,-1) ? sessionId : undefined;
         } catch { return undefined; } // it has just ended, or another version writes something else
     }
     /** Codex keeps the file of a conversation locked while it can write to it. Windows refuses to read a locked file. */

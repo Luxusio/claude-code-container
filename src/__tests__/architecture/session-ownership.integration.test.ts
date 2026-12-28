@@ -8,7 +8,7 @@ import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { constants, hostname, tmpdir } from "node:os";
 import { readDeviceRuntimeProcessIdentityAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { getProjectId } from "../../utils.js";
 import { basename, dirname, join } from "node:path";
@@ -1024,7 +1024,7 @@ export async function load(url, context, nextLoad) {
         candidate.child.send({ event: "resume-inspection" });
         await eventually(() => candidate.child.exitCode !== null || candidate.child.signalCode !== null, "interrupted acquisition settles and exits");
         expect(candidate.child.signalCode, candidate.output).toBeNull();
-        expect(candidate.child.exitCode, candidate.output).toBe(0);
+        expect(candidate.child.exitCode, candidate.output).toBe(128 + constants.signals[signal]);
         expect(existsSync(inspected.lock)).toBe(false);
         expect(existsSync(guard)).toBe(false);
         expect(existsSync(predecessor.ready.lock)).toBe(true);

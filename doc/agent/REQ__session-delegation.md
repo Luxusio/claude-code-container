@@ -219,6 +219,9 @@ Other parts of CCC, such as a rule, start work without a parent through
 A terminal of `ccc agent open` tells the server when it ends, also when its window
 is closed. If it could not, for example after SIGKILL, the server notices within
 seconds that nobody listens and the process is gone, and closes the session.
+It also tells in which connected folder it was opened, so the page and the check
+before a folder is removed show it there. A client of an earlier version does not
+tell it. Its place counts as unknown.
 
 The coordinator is loopback-only. There is no Agent Card or remote A2A
 discovery. Stopping the host CLI is not proof that all detached grandchildren in

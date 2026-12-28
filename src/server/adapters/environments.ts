@@ -1,12 +1,15 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { worker } from "../../environment/adapters/worker.js";
 import { locksDir } from "../../home-layout.js";
 import { noted } from "../../failure/adapters/incidents.js";
 import { withContainerLifecycleLockAsync } from "../../session.js";
+import { createSessionClaimsStore } from "../../session/adapters/session-claims-store.js";
 import { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import { getProjectId } from "../../utils.js";
 import { readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
+
+const claims = createSessionClaimsStore({directory:locksDir,platform:() => process.platform});
 
 /** Another ccc command stops the container once no session claims it. The claim
  *  names the docker client, so it goes stale by itself when that process ends.
@@ -14,12 +17,12 @@ import { readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-
 export async function claimContainer(root: string, profile: string | undefined, pid: number, session: string) {
     const prefix = sessionClaimPrefix(getProjectId(root),profile);
     return withContainerLifecycleLockAsync(prefix,async () => {
-        mkdirSync(locksDir(),{recursive:true,mode:0o700});
+        claims.ensureDirectory();
         const claim = join(locksDir(),sessionClaimName(prefix,session));
         if (existsSync(claim)) return;
         // Read back by src/session-lock-liveness.ts in any locale and time zone.
         const started = await readStableProcessStartAsync(pid);
-        writeFileSync(claim,encodeSessionClaim(pid,started),{mode:0o600,flag:"wx"});
+        claims.writeClaim(claim,encodeSessionClaim(pid,started));
         return {started};
     },5000);
 }
