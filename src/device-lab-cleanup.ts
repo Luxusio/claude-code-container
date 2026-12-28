@@ -276,7 +276,7 @@ function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: nu
             withSharedMutationLock(windowsSandboxMutationLockFile(), () => {
                 const current = readWindowsSandboxLockStateFile(windowsSandboxLockFile());
                 if (!windowsSandboxClaimMatchesOwnerDevice(effect.ownerId, device, current)) return failed("windows-sandbox-claim-mismatch");
-                stop(commandPath("wsb"), ["stop", "--id", sandboxId], tool => sandboxState(tool, sandboxId, timeoutMs));
+                stop(commandPath("wsb"), ["stop", "--id", sandboxId], tool => sandboxState(tool, sandboxId, timeoutMs), machineStopLimit);
             });
             break;
         }

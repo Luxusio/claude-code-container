@@ -20,6 +20,7 @@ import {
 async function createFakeAppiumServer(sessionId = "MCP-BROKER-SESSION-1") {
     const requests: Array<{ method: string; url: string; body: unknown }> = [];
     let sourceOfScreen = "<App><Text>Welcome</Text></App>";
+    let refusesPicture = false;
     let activeAppBody: unknown = { value: { bundleId: "com.example.Test", name: "Test" } };
     let appStateBody: unknown = { value: 4 };
     const server = createServer((req, res) => {
@@ -28,7 +29,8 @@ async function createFakeAppiumServer(sessionId = "MCP-BROKER-SESSION-1") {
         req.on("end", () => {
             const body = raw ? JSON.parse(raw) : null;
             requests.push({ method: req.method || "GET", url: req.url || "/", body });
-            res.writeHead(200, { "content-type": "application/json" });
+            const refused = refusesPicture && req.url === `/session/${sessionId}/screenshot`;
+            res.writeHead(refused ? 500 : 200, { "content-type": "application/json" });
             if (req.method === "GET" && req.url === "/status") return res.end(JSON.stringify({ value: { ready: true } }));
             if (req.method === "POST" && req.url === "/session") return res.end(JSON.stringify({ value: { sessionId } }));
             if (req.method === "GET" && req.url === `/session/${sessionId}`) return res.end(JSON.stringify({ value: { sessionId } }));
@@ -44,6 +46,7 @@ async function createFakeAppiumServer(sessionId = "MCP-BROKER-SESSION-1") {
                 return res.end(JSON.stringify({ value: (body as { script?: string } | null)?.script === "mobile: deviceScreenInfo" ? fakeIosScreenInfo : null }));
             }
             if (req.method === "POST" && req.url === `/session/${sessionId}/appium/device/press_keycode`) return res.end(JSON.stringify({ value: null }));
+            if (refused) return res.end(JSON.stringify({ value: { message: "unable to capture screen" } }));
             if (req.method === "GET" && req.url === `/session/${sessionId}/screenshot`) return res.end(JSON.stringify({ value: fakeIosScreenshot }));
             if (req.method === "POST" && req.url === `/session/${sessionId}/url`) return res.end(JSON.stringify({ value: null }));
             if (req.method === "POST" && req.url === `/session/${sessionId}/appium/device/install_app`) return res.end(JSON.stringify({ value: null }));
@@ -63,6 +66,7 @@ async function createFakeAppiumServer(sessionId = "MCP-BROKER-SESSION-1") {
     return {
         port: address.port,
         requests,
+        refusePicture: (refuses: boolean) => { refusesPicture = refuses; },
         setSource: (source: string) => { sourceOfScreen = source; },
         setActiveAppBody: (body: unknown) => { activeAppBody = body; },
         setAppStateBody: (body: unknown) => { appStateBody = body; },
@@ -445,6 +449,11 @@ describe("device-lab MCP broker Appium routing", () => {
                 timeoutMs: 5000,
                 rpcTimeoutMs: 750,
             };
+            fakeAppium.refusePicture(true);
+            const locked = await client.callTool({ name: "ui", arguments: baseArgs });
+            expect(locked.isError, JSON.stringify(locked)).not.toBe(true);
+            expect(JSON.stringify(locked.content)).toContain('x=\\\\\\"30');
+            fakeAppium.refusePicture(false);
             const dump = await client.callTool({
                 name: "ui",
                 arguments: { ...baseArgs, detail: true },
