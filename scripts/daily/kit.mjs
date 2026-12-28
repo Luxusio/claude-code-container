@@ -3,6 +3,7 @@
 //   DAILY_TOOLS  folder whose node_modules holds playwright-core, @anthropic-ai/claude-code and @openai/codex
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
+//   DAILY_APP    1: with the packed app instead of a server in a terminal and a browser, see packed-app.mjs
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -71,7 +72,8 @@ export async function task(id, title, run, options = {}) {
     mkdirSync(join(home,".codex"));
     writeFileSync(join(home,".codex/config.toml"),codex.settings(models.codex.port,"/nowhere"));
     const closing = [], terminals = new Set(), browsers = new Set(), pages = new Set();
-    let count = 0, at;
+    /** `own`: where else programs of CCC run from. */
+    let count = 0, at, own = [];
     const picture = async (page, name) => { const file = join(shots,`${id}-${process.platform}-${name}.png`); await page.screenshot({path:file}).catch(() => undefined); return file; };
     const failed = async (name, error) => {
         const text = hide(error.stack ?? error);
@@ -176,6 +178,11 @@ export async function task(id, title, run, options = {}) {
         },
         /** `ccc agent serve` in a terminal, as the guide says. Gives the terminal and the printed address. */
         async serve(cwd = home, more) {
+            if (process.env.DAILY_APP === "1") {
+                const app = await import("./packed-app.mjs");
+                own = [app.inside()];
+                return app.openApp(t,cwd);
+            }
             const terminal = t.terminal(cwd,{cols:220,...more});
             terminal.enter("ccc agent serve");
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
@@ -188,21 +195,31 @@ export async function task(id, title, run, options = {}) {
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
         /** A browser of the user, with a new profile. What goes wrong inside the page fails the task at its end. */
         /** `visible`: a real window, which has the clipboard of this computer. On Linux it needs a display (xvfb-run). */
-        async browser({width = 1360,height = 900,phone = false,visible = false} = {}) {
+        async browser({width = 1360,height = 900,phone = false,visible = false,other = false} = {}) {
+            // The first one is the window of the app. `other`: a browser beside it.
+            if (t.app && !other) return {context:t.app.context,open:async () => {
+                // The screen of a computer on GitHub is so small that the list of threads closes.
+                await t.app.page.setViewportSize({width,height});
+                return t.app.page;
+            }};
             const browser = await chromium.launch({headless:!visible,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
             browsers.add(browser);
             const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",timezoneId:"Asia/Seoul",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
             context.setDefaultTimeout(20000);
             return {browser,context,async open(url) {
                 const page = await context.newPage();
-                pages.add(page);
-                page.on("pageerror",error => t.problems.push(hide(error.stack)));
-                page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
+                t.watch(page);
                 await page.goto(url);
                 return page;
             }};
         },
         problems: [],
+        /** What goes wrong inside this page fails the task at its end. */
+        watch(page) {
+            pages.add(page);
+            page.on("pageerror",error => t.problems.push(hide(error.stack)));
+            page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_INTERNET|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
+        },
         /** How the checks of the page get around in it. */
         moves:require("../real-tests/page-moves.cjs"),
         picture: (page, name) => picture(page,name),
@@ -227,8 +244,8 @@ export async function task(id, title, run, options = {}) {
             writeFileSync(join(home,".codex/config.toml"),text + folders.map(f => `[projects.${JSON.stringify(f)}]\ntrust_level = "trusted"\n`).join(""));
         },
         /** The power goes off: everything of CCC ends at once, in no order. */
-        async crash() { for (const {pid} of running(home,prefix)) kill(pid); for (const terminal of [...terminals]) terminal.close(); await until(() => !running(home).length,"everything ended"); },
-        running:() => running(home,prefix),
+        async crash() { for (const {pid} of running(home,prefix,...own)) kill(pid); for (const terminal of [...terminals]) terminal.close(); await until(() => !running(home,...own).length,"everything ended"); },
+        running:() => running(home,prefix,...own),
         /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */
         after(work) { cleaning.push(work); },
     };
@@ -240,7 +257,7 @@ export async function task(id, title, run, options = {}) {
     for (const browser of browsers) await browser.close().catch(() => undefined);
     for (const terminal of [...terminals]) terminal.close();
     for (const pid of [t.server()?.identity?.pid ?? t.server()?.pid,t.owner()?.identity?.pid]) if (pid && alive(pid)) kill(pid);
-    for (const {pid} of running(home)) kill(pid);
+    for (const {pid} of running(home,...own)) kill(pid);
     for (const model of Object.values(models)) model.close();
     // node-pty reads the last output of a window for a second.
     if (windows) await Promise.race([Promise.all(closing).then(() => delay(1500)),delay(10000)]);

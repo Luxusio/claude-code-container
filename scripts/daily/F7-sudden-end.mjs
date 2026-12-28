@@ -23,8 +23,13 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
     await until(() => !alive(pidOf()),"the server is gone");
     await delay(4000);
     await t.picture(page,"server-gone");
-    server.terminal.close();
-    server = await t.step("ccc agent serve starts again",() => t.serve(project));
+    if (t.app) await t.step("the app offers to start it again",async () => {
+        const {answer, look} = await import("./packed-app.mjs");
+        await delay(6000); look("F7-question");
+        await answer("CCC 서버가 꺼졌습니다","서버 시작",["Return"]);
+        await until(() => alive(pidOf()),"another server");
+    });
+    else { server.terminal.close(); server = await t.step("ccc agent serve starts again",() => t.serve(project)); }
     await t.also("the open page comes back by itself, with the words that were typed",async () => {
         await answered(page,"오래 걸리는 첫 일",20000);
         await t.picture(page,"server-back");
@@ -36,9 +41,11 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
 
     // Everything ends at once.
     await say(page,"오래 걸리는 둘째 일");
-    await delay(1500);
+    await field(page).click(); await page.keyboard.insertText("전기가 나가기 전에 쓴 글");
+    // Chromium writes what a page keeps after up to 5 seconds.
+    await delay(6000);
     await t.crash();
-    await page.close();
+    if (!t.app) await page.close();
     server = await t.step("after the power is back ccc agent serve starts at once",async () => { const from = Date.now(), s = await t.serve(project); assert(Date.now() - from < 10000,"took " + (Date.now() - from) + " ms"); return s; });
     const later = await open(server.url);
     await t.step("the session is found by clicking, with the talk so far",async () => {
@@ -50,6 +57,11 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
         await answered(later,"서버가 돌아온 뒤");
         await text(later,"오래 걸리는 둘째 일").first().waitFor();
         await t.picture(later,"talk-after");
+    });
+    await t.also("the words that were typed before are there",async () => {
+        const kept = await field(later).inputValue();
+        await field(later).fill("");
+        assert.equal(kept,"전기가 나가기 전에 쓴 글");
     });
     await t.step("the talk goes on, and nothing is sent twice",async () => {
         await say(later,"전기가 돌아온 뒤");

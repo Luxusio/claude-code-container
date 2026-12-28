@@ -25,10 +25,6 @@ function Front($window) {
 }
 function Click($window, $element) {
     Front $window
-    Start-Sleep -Milliseconds 300
-}
-function Click($window, $element) {
-    Front $window
     $r = $element.Current.BoundingRectangle
     [void][Native.Mouse]::SetCursorPos([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height / 2))
     Start-Sleep -Milliseconds 100
