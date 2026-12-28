@@ -1,5 +1,6 @@
 import type { Said } from "../../src/agent/application/said.js";
 import { isApart, type Reach } from "../../src/agent/domain/reach.js";
+import type { Next } from "../app/errors";
 import type { Ask } from "../../src/agent/application/asks.js";
 import { wakingWords } from "../../src/agent/domain/message.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
@@ -36,7 +37,7 @@ export function summary(steps: readonly Step[]) {
 }
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
-export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true }
+export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next }
 /** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
 export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries">): (Own & {state: Reach | "sending" | "failed"})[] {
     // The conversation can have it before its CLI says so.

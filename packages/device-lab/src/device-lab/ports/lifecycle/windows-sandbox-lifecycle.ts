@@ -57,6 +57,9 @@ export interface BrokerWindowsSandboxLifecyclePorts<Prepared, Receipt> {
     timestampBefore(milliseconds: number): string;
     sleep(milliseconds: number): NativeEffect<void>;
     readonly platform: string;
+    /** For a command that only looks. */
     readonly commandTimeoutMs: number;
+    /** For a command that starts or turns off the sandbox. */
+    readonly machineTimeoutMs: number;
     readonly outputLimit: number;
 }

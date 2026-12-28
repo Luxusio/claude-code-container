@@ -158,7 +158,7 @@ export interface ContainerProvisioningPorts {
     syncClipboard(id: string): void;
     ensureSocketAccess(id: string): void;
     isRestartRequired(error: unknown): boolean;
-    attachClipboardImage(path: string, command: string[], options: { enabled: boolean; clipboardUrl?: string; clipboardToken?: string }): Promise<{ args: string[] }>;
+    attachClipboardImage(path: string, command: string[], options: { enabled: boolean; clipboardUrl?: string; clipboardToken?: string; target: string }): Promise<{ args: string[] }>;
     /** `false`: it was interrupted. A tool that could not be installed is only reported. */
     installProjectTools(target: string, workdir: string): boolean | void;
     startClipboardBridge(target: string, connection: ContainerExecClipboardConnection, readiness?: { required: boolean }): void;

@@ -42,7 +42,7 @@ function fixture() {
         },
         now: () => clock,
         timestampBefore: () => "2026-10-10T00:00:00.000Z", sleep: milliseconds => { clock += milliseconds; return undefined; },
-        platform: "win32", commandTimeoutMs: 2300, outputLimit: 32768,
+        platform: "win32", commandTimeoutMs: 2300, machineTimeoutMs: 60000, outputLimit: 32768,
     };
     function input(command: "device_start" | "device_stop" | "device_delete"): BrokerWindowsSandboxInput<Prepared> {
         const parsed = { ok: true as const, backend: "windows-sandbox", stateKey: "windows", deviceId: "sandbox", command, force: false, dryRun: false, minimized: false };
@@ -63,6 +63,13 @@ describe("broker Windows Sandbox lifecycle application", () => {
         expect(await f.app.delete(f.input("device_delete"))).toMatchObject({ kind: "completed", success: true });
         expect(f.read()).toBeNull();
         expect(f.effects).toContain("remove-artifacts");
+    });
+    it("gives the commands that start and turn off the sandbox a minute", async () => {
+        const f = fixture(), limits: number[] = [];
+        const app = createBrokerWindowsSandboxLifecycle({ ...f.ports, run: (handle, options) => { limits.push(options.timeoutMs); return f.ports.run(handle, options); } });
+        await app.start(f.input("device_start"));
+        await app.stop(f.input("device_stop"));
+        expect(limits).toEqual([60000, 60000]);
     });
     it.each([
         { command: "device_stop" as const, ids: [], ok: true, kind: "completed" },

@@ -1,3 +1,4 @@
+import { onlyWords } from "../slash-words.js";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +24,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
-const start = (state = assistantState(automaticTurns)) => createAssistant({log:conversationLog(report),state,now:() => ++now,dayOf:at => String(Math.floor(at / 86400000)),id:randomUUID,changed() {},report,codeOf:e => (e as {code: string}).code,
+const start = (state = assistantState(automaticTurns)) => createAssistant({log:conversationLog(report),state,now:() => ++now,dayOf:at => String(Math.floor(at / 86400000)),id:randomUUID,changed() {},report,onlyWords,codeOf:e => (e as {code: string}).code,
     ask:asked,answered:closed,made:() => made,work:async places => places.map(p => ({begun:begun,...(work.get(p.session) ?? {...p,runs:true,asks:false,tasks:[]})})),later() {},
     engine:{
         async open(earlier) {

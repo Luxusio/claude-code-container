@@ -179,9 +179,12 @@ document.body.append(sidebar.root,h("main",{},header,
 const pageScopes = new Map<string,Scope>();
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
-let dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
+let chosen = 0, dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
+/** In a narrow window the side bar covers what the user has just chosen. */
+const uncover = () => { document.body.classList.remove("menu"); };
 function openTool(id: string, scope?: Scope) {
     if ("page" in store.view()) return;
+    uncover();
     if (dock) dock.open(id,scope && {...store.scope(),...scope}); else pending.push([id,scope]);
 }
 function loadDock() {
@@ -238,6 +241,8 @@ function drawStart(shown: boolean) {
     }).catch(error => { started = false; failed(error); }); // the next drawing tries again
 }
 function draw() {
+    if (chosen !== store.visits()) uncover();
+    chosen = store.visits();
     const view = store.view(), asked = "page" in view ? view.page : undefined;
     const known = store.known(), empty = known && store.projects().every(p => p.archived || p.loose && store.known(p.id) && !store.sessions(p.id).length), fresh = store.isFresh();
     // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
@@ -354,9 +359,9 @@ document.addEventListener("keydown",event => {
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
     }
-    if (event.key === "Escape" && !typing && !event.isComposing) document.body.classList.remove("menu");
+    if (event.key === "Escape" && !typing && !event.isComposing) uncover();
 },true);
-document.querySelector(".content")!.addEventListener("pointerdown",() => document.body.classList.remove("menu"));
+document.querySelector(".content")!.addEventListener("pointerdown",uncover);
 window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
 
 draw();

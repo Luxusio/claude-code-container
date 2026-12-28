@@ -669,7 +669,7 @@ describe("container exec semantic workflow", () => {
         expect(f.ports.validateClipboard).toHaveBeenCalledOnce();
         expect(vi.mocked(f.ports.startContainer).mock.calls[0][2].clipboardPortFile).toBeUndefined();
         expect(f.ports.clipboardConnection).toHaveBeenCalledWith(null);
-        expect(f.ports.attachClipboardImage).toHaveBeenCalledWith("/project/repo", ["codex"], {enabled: true, clipboardUrl: undefined, clipboardToken: undefined});
+        expect(f.ports.attachClipboardImage).toHaveBeenCalledWith("/project/repo", ["codex"], {enabled: true, clipboardUrl: undefined, clipboardToken: undefined, target: "final-id"});
         const intent = vi.mocked(f.ports.prepareCommand).mock.calls[0][0];
         expect(intent.environment.some(([key]) => key === "CCC_CLIPBOARD_URL" || key === "CCC_CLIPBOARD_TOKEN")).toBe(false);
     });
@@ -691,7 +691,7 @@ describe("container exec semantic workflow", () => {
         await f.exec("/repo", ["codex"]);
         const connection = {url: "http://127.0.0.1:4321", token: "current-token"};
         expect(f.ports.startClipboardBridge).toHaveBeenCalledWith("final-id", connection, {required: true});
-        expect(f.ports.attachClipboardImage).toHaveBeenCalledWith("/project/repo", ["codex"], {enabled: true, clipboardUrl: connection.url, clipboardToken: connection.token});
+        expect(f.ports.attachClipboardImage).toHaveBeenCalledWith("/project/repo", ["codex"], {enabled: true, clipboardUrl: connection.url, clipboardToken: connection.token, target: "final-id"});
         expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment).toEqual(expect.arrayContaining([
             ["CCC_CLIPBOARD_URL", connection.url], ["CCC_CLIPBOARD_TOKEN", connection.token],
         ]));
@@ -735,7 +735,7 @@ describe("container exec semantic workflow", () => {
         expect(f.ports.recordSessionOwnStartInHeldLifecycleLock).not.toHaveBeenCalled();
         if (tool === "codex") {
             expect(f.ports.attachClipboardImage).toHaveBeenCalledExactlyOnceWith("/project/repo", [tool],
-                {enabled: true, clipboardUrl: connection.hostUrl, clipboardToken: connection.token});
+                {enabled: true, clipboardUrl: connection.hostUrl, clipboardToken: connection.token, target: "final-id"});
             expect(f.events.indexOf("attach")).toBeLessThan(f.events.indexOf("bridge-ready"));
         } else expect(f.ports.attachClipboardImage).not.toHaveBeenCalled();
         const environment = vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment;

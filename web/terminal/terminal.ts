@@ -64,6 +64,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     /** The note that the last input is being checked. */
     let checking: NoticeContent | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
+    /** What the session list said last. */
+    let listed: State | undefined;
     let asked = 0, asking = false, unsent: Line = false;
     /** The end of the output when this page asked first or had fallen behind. What is before it was printed earlier, for other sizes. */
     let goal = 0, started = false;
@@ -294,7 +296,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
                 const note: NoticeContent | undefined = code === "owner-absent" && !cursor ? {kind:"info",text:outputGone + "."} : undefined;
-                tell({state:code === "not-found" ? "gone" : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {})});
+                tell({state:code === "not-found" ? "gone" : listed && listed !== "running" ? listed : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {})});
                 // What became of the last input says more than the missing output.
                 input.revoke(input.mark());
                 ports.ended();
@@ -355,6 +357,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         },
         /** What the session list knows, for example after the process that held the terminal died. */
         known(state: State) {
+            listed = state;
             // A session that has ended never runs again, and a removed one never comes back. So the list is older than the read.
             const older = drained && (state === "running" || status.state === "gone");
             if (older) return;

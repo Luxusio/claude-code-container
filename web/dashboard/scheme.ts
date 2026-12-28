@@ -59,7 +59,7 @@ export function createScheme(titles: ReadonlyMap<string,string>, change?: (next:
     function draw(node: LayoutNode, at: number[], size: number): HTMLElement {
         let element: HTMLElement;
         if ("tabs" in node) element = h("div",{class:"dash-group",data:{path:at.join(".")},attrs:{role:"group","aria-label":"탭 묶음"}},...(node.tabs as string[]).map(id => {
-            const chip = bare({class:"dash-chip" + (titles.has(id) ? "" : " missing"),data:{panel:id},disabled:!change,tip:titles.has(id) ? "" : "이 컴퓨터에 없는 패널입니다. 자리는 보관합니다.",
+            const chip = bare({class:"dash-chip" + (titles.has(id) ? "" : " missing"),data:{panel:id,key:"panel:" + id},disabled:!change,tip:titles.has(id) ? "" : "이 컴퓨터에 없는 패널입니다. 자리는 보관합니다.",
                 attrs:{"aria-description":"화살표로 다른 묶음에 이동, Shift와 화살표로 화면 나누기, Delete로 빼기"}},title(id));
             chip.addEventListener("pointerdown",event => follow(event,id));
             chip.addEventListener("keydown",event => keys(event,id));

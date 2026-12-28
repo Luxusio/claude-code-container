@@ -1,3 +1,4 @@
+import { sameDeviceFolder } from "../../../providers/domain/device-name.mjs";
 import type { AndroidPreviewAllocation, LifecyclePreviewRequest } from "../domain/broker-observation-command-plan.js";
 import type { AndroidPreviewPortAllocationPorts, LifecyclePreviewPorts } from "../ports/broker-observation.js";
 
@@ -31,7 +32,7 @@ export function createLifecyclePreview<Parsed extends LifecyclePreviewRequest, C
         catch (error) { return { kind: "state-failed" as const, error }; }
         const device = devices.find(candidate => candidate && typeof candidate === "object" && (candidate as { id?: unknown }).id === parsed.deviceId);
         if (parsed.command === "device_create") {
-            if (device) {
+            if (devices.some(candidate => sameDeviceFolder((candidate as { id?: unknown } | null)?.id, parsed.deviceId))) {
                 return { kind: "already-exists" as const };
             }
             let effectiveParsed = parsed;

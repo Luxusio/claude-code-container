@@ -7,6 +7,8 @@ const restored = z.record(z.uuid(),z.object({project:z.uuid(),at:z.number(),/** 
     /** A running server saw that it was lost, so the computer had not stopped by then. */ seen:z.boolean().optional()}));
 /** A session that just started may be missing in a list that was read before. */
 const settled = 60000;
+/** So long a computer can take to stop after the first terminals are gone. */
+const stopping = 5 * 60000;
 
 /** Sessions that the user closed. They stay in this file until the terminal owner forgets them. */
 export function closedSessions() {
@@ -53,6 +55,11 @@ export function restoredSessions() {
         lost(project: string, sessions: string[], at: number) {
             const known = store.read(), added = sessions.filter(id => !Object.hasOwn(known,id));
             if (added.length) store.update(list => { for (const id of added) list[id] ??= {project,at,seen:true}; });
+        },
+        /** This server still runs some minutes after such a loss, so the computer did not stop. A restart much later brings nothing back. */
+        stayed(at: number) {
+            const old = (r: {seen?: boolean; at: number}) => r.seen === true && at - r.at > stopping;
+            if (Object.values(store.read()).some(old)) store.update(list => { for (const r of Object.values(list)) if (old(r)) delete r.seen; });
         },
         /** Its attempt was not made. The next server makes it. */
         untried(session: string) { store.update(list => { if (list[session] && !list[session].by) delete list[session]; }); },
