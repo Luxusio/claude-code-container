@@ -218,6 +218,15 @@ it("learns the account of a conversation at a later prompt, unless another sessi
     await expect(start({runtime:"claude",resumeOf:lost.id})).rejects.toMatchObject({code:"conversation-account"});
 });
 
+it("continues a conversation that never had a login, and only while there still is none", async () => {
+    const first = await start({runtime:"claude"}), talk = randomUUID();
+    says(first.id,talk,"claude"); end(first.id);
+    end((await start({runtime:"claude",resumeOf:first.id})).id);
+    expect(open.at(-1)!.args.slice(-2)).toEqual(["--resume",talk]);
+    logins.claudeProfile("work","A");
+    await expect(start({runtime:"claude",resumeOf:first.id})).rejects.toMatchObject({code:"conversation-account"});
+});
+
 it("does not open the last Antigravity conversation while another session could have it open", async () => {
     const [a,b] = [await local("antigravity"),await local("antigravity")];
     end(a.id);
