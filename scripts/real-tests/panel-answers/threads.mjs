@@ -96,4 +96,54 @@ export const parts = {
         await t.page.locator(".thread-main").getByLabel("둘? 직접 쓰기").waitFor();
         assert.deepEqual([await field.inputValue(),await field.evaluate(e => e === document.activeElement)],["아니",true]);
     },
+    async "the focus, an open menu and a click that has begun stay in the list while threads change"(t) {
+        const {news} = await begin(t,read([thread("a"),thread("b")])), row = id => t.page.locator(`.thread-list .thread-row:has([data-thread="${id}"])`);
+        const active = () => t.page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.className), menu = t.page.locator(".thread-list .ui-menu:popover-open");
+        const works = n => read([thread("b",{state:"working",runs:true,text:"일 " + n}),thread("a",{title:"이름 " + n})]);
+        await row("a").getByRole("button",{name:/더보기/}).click();
+        await news(works(1));
+        assert.equal(await menu.isVisible(),true,"the menu is still open");
+        await t.page.keyboard.press("Escape");
+        await news(works(2));
+        assert.equal(await active(),"이름 2 더보기");
+        const {x,y,height} = await row("a").locator("[data-thread]").boundingBox();
+        await t.page.mouse.move(x + 60,y + height / 2);
+        await t.page.mouse.down();
+        await news(works(3));
+        await t.page.mouse.up();
+        await t.page.locator(".thread-open strong",{hasText:"이름 3"}).waitFor();
+        await t.page.getByRole("button",{name:"스레드 목록"}).click();
+        assert.match(await active(),/^이름 3, /,"back in the list the thread has the focus that was open");
+        await news(read([thread("a",{title:"끝",state:"done"}),thread("b")]));
+        const done = t.page.locator('[data-action="done-threads"]');
+        assert.equal(await done.evaluate(e => e === document.activeElement),true,"the folded group has it when the thread goes in there");
+        await done.press("Enter");
+        assert.equal(await done.evaluate(e => e === document.activeElement),true);
+        await row("a").waitFor();
+    },
+    async "the focus stays with a decision and with the settings of the main conversation while news come"(t) {
+        const decision = id => ({id,topic:"주제 " + id,text:"내용",by:"a",at:1}), {news} = await begin(t,read([],{decisions:[decision("1"),decision("2")]}));
+        const active = () => t.page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.textContent);
+        await t.page.getByRole("tab",{name:"결정 사항"}).click();
+        await t.page.getByRole("button",{name:/주제 1/}).focus();
+        await news(read([thread("a")],{decisions:[decision("3"),decision("1"),decision("2")]}));
+        assert.equal(await active(),"‘주제 1’ 결정 지우기");
+        await t.page.getByRole("tab",{name:"정보"}).click();
+        const goesOn = t.page.getByRole("switch",{name:/스스로 이어서/});
+        await t.on("threadRead",{answer:read([],{stopped:true})});
+        await t.on("threadStop",{answer:null});
+        await goesOn.press("Space");
+        await t.settle();
+        await t.page.waitForTimeout(300);
+        assert.deepEqual(await goesOn.evaluate(e => [e.checked,e === document.activeElement]),[false,true]);
+    },
+    async "on a narrow screen the focus goes to the other side with the user"(t) {
+        await t.page.setViewportSize({width:380,height:600});
+        await begin(t,read([thread("a")]));
+        const active = () => t.page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.textContent);
+        await t.page.getByRole("button",{name:/^스레드 1/}).press("Enter");
+        assert.equal(await active(),"메인 대화 보기");
+        await t.page.keyboard.press("Enter");
+        assert.equal(await active(),"스레드 1");
+    },
 };

@@ -1,7 +1,7 @@
 import { family, homeId } from "../../src/project/domain/home.js";
 import { talkRuntimes } from "../../src/agent/domain/conversation.js";
 import { RequestError, type App, type Send } from "../app/contract";
-import { keepPut } from "../app/dom";
+import { arrange, keepPut, setText } from "../app/dom";
 import { placeIn, placeOfCheckout } from "../app/family";
 import { placeMark } from "../sessions/parts/session";
 import { register } from "../app/errors";
@@ -20,12 +20,13 @@ import { complete, sessionMenu } from "../sessions/menu";
 import { answerAsk, askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
 import { createTalk, type Opening } from "../talk/view";
-import { bare, button, empty, h, iconButton, menu, select, time, type MenuItem } from "../ui";
+import { bare, button, empty, h, iconButton, menu, select, setButton, time, type MenuItem } from "../ui";
 import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
 import { toolIcon } from "../ui/atoms/icon";
+import { setTip } from "../ui/atoms/tip";
 import { tabs } from "../ui/molecules/tabs";
-import { groups, isElsewhere, lineOf, isAsked, madeBy, stateWords, talksHere, terminalsOf, wordOf, type Read, type ShownThread, type State } from "./model";
+import { groups, isElsewhere, lineOf, isAsked, madeBy, stateWords, talksHere, terminalsOf, wordOf, type Read, type ShownThread } from "./model";
 import "./view.css";
 
 register("threadSay",{
@@ -41,7 +42,7 @@ interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** On 
 /** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
 export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
     const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>(), copies = new Map<string,ReturnType<typeof startSession>>(), /** Sessions that are a copy. Their tool writes nothing before the first words. */ copied = new Set<string>();
-    let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", listed = "", focusMain = false, pastMain: string | undefined;
+    let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", drawnSettings = "", focusMain = false, pastMain: string | undefined;
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
     const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
     /** The project itself, and those that were made for other working trees of its repository. */
@@ -64,14 +65,16 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const beside = createTalk(app,{below:askedNote,terminal:() => inTerminal(current()?.session),changed() { /* as above */ }});
     const names: Record<Tool,string> = {claude:"Claude",codex:"Codex"};
     const tool = select((["claude","codex"] as const).map(t => ({value:t,label:names[t],logo:t})),{quiet:true,label:"메인 대화의 AI",onchange(value) { place().tool = value as Tool; draw(); }});
-    const toSide = button("스레드",() => { place().side = true; draw(); },{kind:"quiet",data:{action:"threads"}});
+    /** On a narrow screen the button of the other side takes the place of the one that was pressed. */
+    const turn = (side: boolean) => { place().side = side; draw(); [...root.querySelectorAll<HTMLElement>(".thread-narrow button")].find(b => b.checkVisibility())?.focus(); };
+    const toSide = button("스레드",() => { turn(true); },{kind:"quiet",data:{action:"threads"}});
     const failedPlace = h("div",{hidden:true});
     const main = h("section",{class:"thread-main",ariaLabel:"메인 대화"},h("div",{class:"thread-narrow"},toSide),talk.root);
 
 
     const list = h("div",{class:"thread-list"}), decisions = h("div",{class:"thread-list",hidden:true}), folder = h("div",{class:"thread-about",hidden:true}), panel = h("div",{class:"thread-panel"},failedPlace,list,decisions,folder);
     const choice = tabs("프로젝트",[{id:"threads",label:"스레드"},{id:"decisions",label:"결정 사항"},{id:"about",label:"정보"}],{panel,onselect(id) { place().tab = id as Tab; draw(); }});
-    const back = () => iconButton("messages","메인 대화 보기",() => { place().side = false; draw(); },{data:{action:"main"}});
+    const back = () => iconButton("messages","메인 대화 보기",() => { turn(false); },{data:{action:"main"}});
     const overview = h("div",{class:"thread-overview"},h("header",{},choice.root,button("새 스레드",() => page().newSession(project!.id),{icon:"plus",kind:"quiet",data:{action:"new-session"}}),h("span",{class:"thread-narrow"},back())),panel);
     // Its menu stays open while the words before it change.
     const headMore = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}}), head = h("header",{class:"thread-head"},headMore,h("span",{class:"thread-narrow"},back()));
@@ -168,7 +171,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
 
     function threadCard(title: string, how: "started" | "sent", thread?: ShownThread) {
         return bare({class:"thread-card",disabled:!thread,data:thread ? {thread:thread.id} : {},onclick:() => thread && show(thread)},
-            thread && toolIcon(thread.tool),h("b",{class:"clip"},title),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + wordOf(thread) : "시작함"));
+            thread ? toolIcon(thread.tool) : h("i"),h("b",{class:"clip"},title),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + wordOf(thread) : "시작함"));
     }
     /** Goes on in the program itself. */
     function openThere(thread: ShownThread) {
@@ -215,50 +218,107 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             ...more,
         ];
     }
-    function threadRow(thread: ShownThread) {
-        const {state} = thread, line = lineOf(thread), title = thread.title || toolName(thread.tool) + " 대화", more = iconButton("more",title + " 더보기",undefined,{data:{action:"thread-more"}});
-        const at = placeOf(thread), row = contextMenu(h("div",{class:"thread-row",data:{state}},
-            bare({class:"thread-main-button",tip:[toolName(thread.tool),title,line,at?.tip].filter(Boolean).join("\n"),data:{thread:thread.id},ariaLabel:[title,at?.text,toolName(thread.tool),wordOf(thread),line].filter(Boolean).join(", "),onclick:() => show(thread)},
-                toolIcon(thread.tool),h("span",{class:"thread-name"},h("b",{class:"clip"},title),placeMark(at)),
-                state === "waiting" || state === "working" ? h("i",{class:"dot " + state,attrs:{"aria-hidden":"true"}}) : h("small",{},shortAgo(thread.at)),
-                h("small",{class:"clip thread-line"},line + (thread.steps && state === "working" ? " · " + thread.steps.done + "/" + thread.steps.all : ""))),more),() => actions(thread));
+    /** A row stays the same element while its thread changes, and with it the focus, an open menu and a click that has begun. */
+    interface Row<T> { element: HTMLElement; set(next: T): void }
+    function threadRow(thread: ShownThread): Row<ShownThread> {
+        let own = "";
+        const title = h("b",{class:"clip"}), name = h("span",{class:"thread-name"},title), line = h("small",{class:"clip thread-line"}), more = iconButton("more","더보기",undefined,{data:{action:"thread-more"}});
+        const mark = toolIcon(thread.tool), open = bare({class:"thread-main-button",onclick:() => show(thread)});
+        const element = contextMenu(h("div",{class:"thread-row"},open,more),() => actions(thread));
         menu(more,() => actions(thread));
-        return row;
+        return {element,set(next) {
+            thread = next;
+            const {state} = next, words = lineOf(next), called = next.title || toolName(next.tool) + " 대화", place = placeOf(next), ago = shortAgo(next.at), now = JSON.stringify([next.id,state,wordOf(next),words,called,place?.text,place?.tip,ago,next.steps]);
+            if (now === own) return;
+            own = now;
+            element.dataset.state = state;
+            open.dataset.thread = next.id;
+            setTip(open,[toolName(next.tool),called,words,place?.tip].filter(Boolean).join("\n"));
+            open.ariaLabel = [called,place?.text,toolName(next.tool),wordOf(next),words].filter(Boolean).join(", ");
+            setButton(more,{label:called + " 더보기"});
+            setText(title,called);
+            // The title stays where it is, because a click ends where it began.
+            arrange(name,[title,...[placeMark(place)].filter(m => m !== undefined)]);
+            const at = state === "waiting" || state === "working" ? h("i",{class:"dot " + state,attrs:{"aria-hidden":"true"}}) : h("small",{},ago);
+            arrange(open,[mark,name,at,line]);
+            setText(line,words + (next.steps && state === "working" ? " · " + next.steps.done + "/" + next.steps.all : ""));
+        }};
     }
     const terminals = () => all().flatMap(p => terminalsOf(store.sessions(p),read?.threads ?? []));
-    const terminalRow = (s: Session) => contextMenu(h("div",{class:"thread-row"},bare({class:"thread-main-button",data:{thread:s.id},onclick:() => { app.select({project:s.project,session:s.id}); }},
-        toolIcon(s.refs.runtime),h("b",{class:"clip"},nameOf(s).name),h("small",{},s.source === "external" ? "다른 터미널" : sessionState(s).label))),() => sessionMenu(app,s));
+    function terminalRow(s: Session): Row<Session> {
+        const name = h("b",{class:"clip"}), state = h("small");
+        return {element:contextMenu(h("div",{class:"thread-row"},bare({class:"thread-main-button",data:{thread:s.id},onclick:() => { app.select({project:s.project,session:s.id}); }},toolIcon(s.refs.runtime),name,state)),() => sessionMenu(app,s)),
+            set(next) { s = next; setText(name,nameOf(s).name); setText(state,s.source === "external" ? "다른 터미널" : sessionState(s).label); }};
+    }
+    const threadRows = new Map<string,Row<ShownThread>>(), terminalRows = new Map<string,Row<Session>>(), decisionCards = new Map<string,{key: string; element: HTMLElement}>();
+    const headings = new Map<string,HTMLElement>(), heading = (of: keyof typeof stateWords | "terminal") => {
+        const known = headings.get(of) ?? h("h2",{},of === "terminal" ? "터미널" : stateWords[of]);
+        headings.set(of,known);
+        return known;
+    };
+    const doneThreads = button("",() => { place().done = !place().done; draw(); },{kind:"quiet",data:{action:"done-threads"}});
+    const loading = h("div",{class:"ui-loading",attrs:{role:"status"}},h("div",{class:"ui-skeleton",data:{shape:"rows"},attrs:{"aria-hidden":"true"}},...Array.from({length:4},() => h("i"))),h("p",{},"스레드를 불러오는 중"));
+    const noThread = empty("아직 스레드가 없습니다. 메인 대화에서 할 일을 말하거나 새 스레드를 시작하세요."), noDecision = empty("대화에서 정한 것이 여기에 모입니다. 다른 스레드도 읽고 따릅니다.");
+    const lacksSome = h("p",{class:"ui-quiet thread-missing"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다."), hasOlder = h("p",{class:"ui-quiet thread-missing"},olderWords);
+    const chosenTab = () => choice.root.querySelector<HTMLElement>('[aria-selected="true"]');
+    /** Of something that takes the focus: itself, or the first button in it. */
+    const reachable = (e: Element | undefined | null) => e?.matches("button") ? e as HTMLElement : e?.querySelector<HTMLElement>("button");
+    /** Puts these in the list. If what had the focus is gone, what stands in its place now gets it, or the tab above. */
+    function put(into: HTMLElement, wanted: HTMLElement[]) {
+        const focused = into.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, at = focused ? [...into.children].findIndex(e => e.contains(focused)) : -1;
+        arrange(into,wanted);
+        if (!focused || document.activeElement === focused) return;
+        const next = [...wanted.slice(at),...wanted.slice(0,at).reverse()].map(reachable).find(e => e);
+        (focused.isConnected ? focused : next ?? chosenTab())?.focus();
+    }
+    /** Every one that is listed now, in the row that it had. */
+    function rowsOf<T extends {id: string}>(all: T[], known: Map<string,Row<T>>, make: (one: T) => Row<T>, before: (one: T) => string | undefined = () => undefined) {
+        const own = all.map(one => {
+            const earlier = before(one), row = known.get(one.id) ?? (earlier === undefined ? undefined : known.get(earlier)) ?? make(one);
+            row.set(one);
+            return [one.id,row] as const;
+        });
+        known.clear();
+        for (const [id,row] of own) known.set(id,row);
+        return new Map(own);
+    }
     function drawList() {
-        const {done} = place(), others = project ? terminals() : [], now = JSON.stringify([project?.id,done,others,read?.threads.map(t => placeOf(t)?.text),read?.incomplete,read?.older,read?.threads.map(({asks:_asks,...t}) => ({...t,at:shortAgo(t.at)}))]);
-        if (now === listed) return;
-        listed = now;
-        const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".thread-list [data-thread]")?.dataset.thread;
-        if (!read) return void list.replaceChildren(threads.failure() ? "" : h("div",{class:"ui-loading",attrs:{role:"status"}},h("div",{class:"ui-skeleton",data:{shape:"rows"},attrs:{"aria-hidden":"true"}},...Array.from({length:4},() => h("i"))),h("p",{},"스레드를 불러오는 중")));
-        list.replaceChildren(...(read.threads.length ? groups(read.threads).flatMap(({state,threads:own}) => {
-            const isFolded = state === "done" && !done;
-            const heading = state === "done" ? Object.assign(button(stateWords.done + " " + own.length,() => { place().done = !done; draw(); },{kind:"quiet",data:{action:"done-threads"}}),{ariaExpanded:String(!isFolded)}) : h("h2",{},stateWords[state]);
-            return [heading,...(isFolded ? [] : own.map(threadRow))];
-        }) : [empty("아직 스레드가 없습니다. 메인 대화에서 할 일을 말하거나 새 스레드를 시작하세요.")]),...(others.length ? [h("h2",{},"터미널"),...others.map(terminalRow)] : []),...(read.incomplete ? [h("p",{class:"ui-quiet thread-missing"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),...(read.older ? [h("p",{class:"ui-quiet thread-missing"},olderWords)] : []));
-        if (focused) list.querySelector<HTMLElement>(`[data-thread="${CSS.escape(focused)}"]`)?.focus();
+        if (!read) return void put(list,threads.failure() ? [] : [loading]);
+        const {done} = place(), rows = rowsOf(read.threads,threadRows,threadRow,t => t.session), others = rowsOf(project ? terminals() : [],terminalRows,terminalRow);
+        put(list,[...(read.threads.length ? groups(read.threads).flatMap(({state,threads:own}) => {
+            if (state !== "done") return [heading(state),...own.map(t => rows.get(t.id)!.element)];
+            setButton(doneThreads,{label:stateWords.done + " " + own.length});
+            doneThreads.ariaExpanded = String(done);
+            return [doneThreads,...(done ? own.map(t => rows.get(t.id)!.element) : [])];
+        }) : [noThread]),...(others.size ? [heading("terminal"),...[...others.values()].map(r => r.element)] : []),...(read.incomplete ? [lacksSome] : []),...(read.older ? [hasOlder] : [])]);
+    }
+    function decisionCard(d: Read["decisions"][number]) {
+        return h("article",{class:"thread-decision"},h("div",{},h("b",{},d.topic),h("p",{},d.text),h("small",{class:"ui-quiet"},d.thread ? d.thread + " · " : "",time(d.at))),iconButton("close","‘" + d.topic + "’ 결정 지우기",async () => {
+            if (await app.confirm({title:"이 결정을 지울까요?",text:"다른 스레드가 더는 이 결정을 따르지 않습니다. 이미 읽은 스레드에는 직접 말해 주세요.",action:"지우기"})) await change("결정 지우기","threadForget",{decision:d.id});
+        }));
     }
     function drawDecisions() {
-        decisions.replaceChildren(...(read?.decisions.length ? read.decisions.map(d => h("article",{class:"thread-decision"},h("div",{},h("b",{},d.topic),h("p",{},d.text),
-            h("small",{class:"ui-quiet"},d.thread ? d.thread + " · " : "",time(d.at))),iconButton("close","‘" + d.topic + "’ 결정 지우기",async () => {
-            if (await app.confirm({title:"이 결정을 지울까요?",text:"다른 스레드가 더는 이 결정을 따르지 않습니다. 이미 읽은 스레드에는 직접 말해 주세요.",action:"지우기"})) await change("결정 지우기","threadForget",{decision:d.id});
-        }))) : [empty("대화에서 정한 것이 여기에 모입니다. 다른 스레드도 읽고 따릅니다.")]));
+        const all = read?.decisions ?? [];
+        for (const d of all) { const key = JSON.stringify(d); if (decisionCards.get(d.id)?.key !== key) decisionCards.set(d.id,{key,element:decisionCard(d)}); }
+        for (const id of decisionCards.keys()) if (!all.some(d => d.id === id)) decisionCards.delete(id);
+        put(decisions,all.length ? all.map(d => decisionCards.get(d.id)!.element) : [noDecision]);
     }
+    const most = select(Array.from({length:8},(_,i) => ({value:String(i + 1),label:i + 1 + "개"})),{value:"3",label:"메인 대화가 동시에 맡기는 스레드",async onchange(value) {
+        // The old number stays until another one is saved.
+        if (!await change("스레드 수","threadLimit",{most:Number(value)})) most.value = String(read?.most ?? 3);
+    }});
+    const goesOn = toggle("스레드가 끝나면 스스로 이어서 일하기",{checked:true,onchange:on => change("스스로 이어서 일하기","threadStop",{stopped:!on})}), goesOnBox = goesOn.querySelector("input")!;
+    const mainSettings = h("div",{class:"overview"},h("h2",{},"메인 대화"),h("label",{class:"thread-setting"},h("span",{},"동시에 맡기는 스레드"),most),goesOn,
+        h("p",{class:"ui-quiet"},"내가 말하지 않아도 이어서 일하는 것은 20번까지입니다. 메인 대화에 말하면 다시 20번이 됩니다."));
     function drawAbout() {
         if (!project) return;
-        const now = JSON.stringify([project,read?.most,read?.stopped]);
+        // Only what is new is set, so a choice that is on its way stays in sight.
+        const {most:number = 3,stopped = false} = read ?? {}, settings = JSON.stringify([project.id,number,stopped]);
+        if (settings !== drawnSettings) { drawnSettings = settings; most.value = String(number); goesOnBox.checked = !stopped; }
+        const now = JSON.stringify(project);
         if (now === drawnAbout) return;
         drawnAbout = now;
-        const most = select(Array.from({length:8},(_,i) => ({value:String(i + 1),label:i + 1 + "개"})),{value:String(read?.most ?? 3),label:"메인 대화가 동시에 맡기는 스레드",async onchange(value) {
-            // The old number stays until another one is saved.
-            if (!await change("스레드 수","threadLimit",{most:Number(value)})) most.value = String(read?.most ?? 3);
-        }});
-        folder.replaceChildren(about(project),h("div",{class:"overview"},h("h2",{},"메인 대화"),h("label",{class:"thread-setting"},h("span",{},"동시에 맡기는 스레드"),most),
-            toggle("스레드가 끝나면 스스로 이어서 일하기",{checked:!read?.stopped,onchange:on => change("스스로 이어서 일하기","threadStop",{stopped:!on})}),
-            h("p",{class:"ui-quiet"},"내가 말하지 않아도 이어서 일하는 것은 20번까지입니다. 메인 대화에 말하면 다시 20번이 됩니다.")));
+        put(folder,[about(project),mainSettings]);
     }
     /** What threads ask, so that the user need not look for them. */
     function drawAsks() {
@@ -310,8 +370,11 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const isGone = !listed && !!read && !!known && beside.written("thread " + known.id), thread = listed ?? (isGone ? known : undefined);
         // It is still being read, or it left the list.
         const isOpen = place().thread !== undefined && (!!thread || !read);
+        const left = !isOpen && !open.hidden && open.contains(document.activeElement);
         overview.hidden = isOpen;
         open.hidden = !isOpen;
+        // Back to where the user came from.
+        if (left) (place().tab === "threads" && [...list.querySelectorAll<HTMLElement>("[data-thread]")].find(e => e.dataset.thread === at.seen?.id) || chosenTab())?.focus();
         if (!isOpen) delete place().thread;
         if (!thread) return void beside.show(undefined,false);
         const own = isAsked(thread) || !talksHere(thread) || isGone ? undefined : sessionOf(thread.session), leave = () => { delete place().thread; draw(); };
@@ -358,7 +421,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             // One that was made for another working tree has no page of its own.
             const home = next && store.project(homeId(next.id,store.projects())) || next, other = home?.id !== project?.id;
             project = home;
-            if (other) { read = undefined; listed = drawnAbout = ""; reading.moved(); life.setScope({}); }
+            if (other) { read = undefined; drawnAbout = ""; reading.moved(); life.setScope({}); }
             focusMain ||= chosen;
             draw();
         },
