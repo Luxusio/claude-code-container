@@ -277,7 +277,7 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         const readinessDeadline = ports.monotonicNow() + DEVICE_BROKER_APPIUM_READY_TIMEOUT_MS;
         const readinessRemainingMs = () => readinessDeadline - ports.monotonicNow();
         const readiness = await waitForAppiumServerReady(serverUrl, readinessRemainingMs);
-        const capabilities = readiness.ok ? appiumCapabilities(parsed.backend, device) : {};
+        const capabilities = readiness.ok ? appiumCapabilities(parsed.backend, device, serverUrl) : {};
         if (!readiness.ok || readinessRemainingMs() <= 0) {
             readiness.ok = false;
             const signal = await terminateBrokerOwnedAppiumAndWait(appium);

@@ -42,6 +42,7 @@ const windows: Win = {
     disposeUpload: unexpected,
     click: unexpected,
     doubleClick: unexpected,
+    supportsKey: unexpected,
     key: unexpected,
     type: unexpected,
     scroll: unexpected,

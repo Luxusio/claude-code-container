@@ -18,8 +18,11 @@ export const register: Register = (on) => {
   let prompts = 0
 
   /** Tells CCC how turns ended, the oldest first. What it did not take is told again before the next message is asked for. False: CCC is away. */
-  function tellEnds(send: (data: object) => Promise<{ status: number }>): Promise<boolean> {
-    return telling ??= (async () => {
+  async function tellEnds(send: (data: object) => Promise<{ status: number }>): Promise<boolean> {
+    // One at a time. The next one starts anew, whatever became of this.
+    if (telling) return telling
+    if (!ends.length) return true
+    const own = telling = (async () => {
       try {
         for (let first = ends[0]; first; first = ends[0]) {
           const { status } = await send(first)
@@ -28,8 +31,9 @@ export const register: Register = (on) => {
           if (ends[0] === first) ends.shift()
         }
         return true
-      } catch { return false } finally { telling = undefined }
+      } catch { return false }
     })()
+    try { return await own } finally { telling = undefined }
   }
 
   on('session.start', async ($, e, next) => {
@@ -41,6 +45,11 @@ export const register: Register = (on) => {
     const ask = (path: string, data: object, timeoutMs = 5000) => $.http.fetch(url + '/link/' + path, {
       method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: JSON.stringify(data), timeoutMs,
     })
+    /** No turn begins with it, so a stop that came meanwhile has nothing left to stop. */
+    function dropped(ids: string[]) {
+      isBusy = isEntering = isStopped = false
+      return ask('refused', { ids })
+    }
     function follow(order: Order) {
       if (order.op === 'stop') {
         if (turn === undefined) {
@@ -58,10 +67,9 @@ export const register: Register = (on) => {
       $.prompt.submit({ text, ...(asUser ? { asUser: true as const } : {}) }).then(
         async (entered) => {
           if (entered.drop === undefined) return ask('entered', { ids })
-          isBusy = isEntering = false
-          return ask('refused', { ids })
+          return dropped(ids)
         },
-        async () => { isBusy = isEntering = false; return ask('refused', { ids }) },
+        () => dropped(ids),
       ).catch(() => undefined)
     }
     $.clock.every(300, async () => {

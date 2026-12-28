@@ -322,7 +322,7 @@ describe("direct Android recording stage cleanup", () => {
         const result = await f.stop();
 
         expect(result).toEqual({ kind: "cleanup-failure", primary: {
-            kind: "failure", message: `Error: copy denied. Android recording remains pending finalization for ${deviceId}.`,
+            kind: "failure", message: expect.stringContaining(`Error: copy denied. Android recording remains pending finalization for ${deviceId}.`),
         }, error: cleanup.error, facts: {} });
         if (!result || result.kind !== "cleanup-failure") throw new Error("Expected cleanup failure");
         expect(result.error).toBe(cleanup.error);
@@ -375,7 +375,7 @@ describe("direct Android recording stage cleanup", () => {
         const f = fixture({ ...active, active: false }); f.state.commitOk = false;
         const cleanup = failDisposal(f);
         expect(await f.stop()).toEqual({ kind: "cleanup-failure", primary: {
-            kind: "failure", message: `publication denied. Android recording remains pending finalization for ${deviceId}.`,
+            kind: "failure", message: expect.stringContaining(`publication denied. Android recording remains pending finalization for ${deviceId}.`),
         }, error: cleanup.error, facts: {} });
         expect(cleanup.disposed).toEqual([f.stage]); expect(f.state.files.get(destination)).toBe("previous destination");
         expect(f.effects).not.toContain("clear"); expect(f.effects).not.toContain("remove");

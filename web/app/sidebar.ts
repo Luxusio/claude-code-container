@@ -30,11 +30,11 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     const badge = h("span",{class:"count",hidden:true});
     pages.find(b => b.dataset.key === "v:home")?.append(badge);
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트"});
-    const settings = bare({id:"settings",data:{key:"v:settings"},tip:"계정 및 설정",ariaLabel:"계정 및 설정",onclick:() => go({page:"settings"})},icon("account"));
-    const account = h("div",{class:"account-nav"},settings);
+    const settings = bare({id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),h("span",{class:"clip"},"계정 및 설정"));
+    const notices = h("div",{class:"notices"});
     const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
-    const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",account),h("label",{class:"filter"},icon("search"),search,h("kbd",{},shortcut("K"))),
-        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree);
+    const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",notices),h("label",{class:"filter"},icon("search"),search,h("kbd",{},shortcut("K"))),
+        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree,settings);
     const open = new Set<string>(), talks = createTalks(app,() => draw());
     const ordered = keepOrder();
     let drawn = "", asking = new Set<string>();
@@ -225,5 +225,5 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         asking = new Set(projects);
         draw();
     }
-    return {root,waiting:waits,/** Stands beside the name of the app. */ account,attention,find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
+    return {root,waiting:waits,/** Stands beside the name of the app. */ notices,attention,find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
 }

@@ -1,3 +1,4 @@
+import { sourceShowsText } from "../domain/ui-source.mjs";
 import { iosAccessErrorMessage, iosAccessErrorCode, iosAccessUnsupported, iosExecInputError } from "../domain/ios-observation-access.mjs";
 
 /** @template {import('../ports/ios-observation-access.mjs').IosAccessDevice} Device
@@ -342,7 +343,7 @@ export function createIosObservationAccess(ports) {
                     observed = true;
                     if (textWait) {
                         lastSource = String(("source" in response ? response.source : undefined) || "");
-                        if (args.text && lastSource.includes(args.text)) return ports.jsonResult({ found: true, text: args.text, source: lastSource, provider: "appium-xcuitest", ...(physical ? { physical: true } : {}) });
+                        if (args.text && sourceShowsText(lastSource, String(args.text))) return ports.jsonResult({ found: true, text: args.text, source: lastSource, provider: "appium-xcuitest", ...(physical ? { physical: true } : {}) });
                     } else {
                         lastApp = "activeApp" in response ? response.activeApp : null;
                         if (args.bundleId && "bundleIds" in response && response.bundleIds.includes(args.bundleId)) return ports.jsonResult({ found: true, bundleId: args.bundleId, activeApp: lastApp, provider: "appium-xcuitest", physical: true });

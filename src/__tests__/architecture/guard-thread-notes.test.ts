@@ -6,7 +6,7 @@ import { hold, sources } from "./guard.js";
 it("lets only one file change what is noted about threads",() => hold("thread-notes",{
     rule:"What was given to a thread and what the main session heard of it changes only in src/thread/domain/notes.ts. Use one of its functions.",
     files:sources("src/thread").filter(file => file !== "src/thread/domain/notes.ts"),
-    find:tree => changes(tree,["notes","byMain","request","work","order","before","told","news","moved","rested"]),
+    find:tree => changes(tree,["notes","byMain","request","work","order","before","told","news","moved","rested","old"]),
 }));
 
 it("lets only one file change the state of a message",() => hold("message-state",{

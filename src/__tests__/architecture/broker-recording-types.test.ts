@@ -22,7 +22,7 @@ function recordingCapabilityContracts(ports: BrokerRecordingPorts, request: Brok
         recording: { active: false, runtimeId: "runtime", stoppedAt: "2026-10-13T00:00:00.000Z", artifactCopyPending: true, artifactCopied: true },
     };
     ports.stopAndroidRecording(context, "emulator-5580");
-    ports.pullAndroidRecording(context, "emulator-5580", "/sdcard/video.mp4", "/private/video.mp4");
+    ports.pullAndroidRecording(context, "emulator-5580", "/sdcard/video.mp4", "/private/video.mp4", 1000);
     ports.removeAndroidRecording(context, "emulator-5580", "/sdcard/video.mp4");
     ports.publish("owner", "android", "pixel", context.recording, null, context.target);
     // @ts-expect-error Publication requires the captured device identity as well as the recording.

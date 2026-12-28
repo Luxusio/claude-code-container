@@ -682,7 +682,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         else expect(stopAllProjectDevices(2_345).ok).toBe(true);
 
         expect(JSON.parse(readFileSync(f.logFile, "utf8"))).toEqual(["stop", "--id", f.record.sandboxId]);
-        const timeouts = spawnCalls.mock.calls.filter(([command]) => command === join(f.binDir, "wsb.mjs")).map(([, , options]) => options?.timeout);
+        const timeouts = spawnCalls.mock.calls.filter(([command]) => command === fixture.nodeToolPath(f.binDir, "wsb")).map(([, , options]) => options?.timeout);
         expect(timeouts).toEqual([action === "single" ? 5_000 : 2_345]);
         expect(fixture.readDevices(f.windowsFile)[0]).toEqual({ ...f.record, status: "stopped", pid: null, appium: null, recording: null, updatedAt: expect.any(String) });
         expect(existsSync(f.claimFile)).toBe(false);

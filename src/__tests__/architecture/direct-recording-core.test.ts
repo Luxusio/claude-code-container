@@ -162,7 +162,7 @@ describe("direct recording generation and artifact outcomes", () => {
         const application = createDirectRecordingApplication(ports);
 
         expect(await application.request("device_record_video_stop", { deviceId: id })).toEqual({
-            kind: "failure", message: `Error: native transfer denied. Android recording remains pending finalization for ${id}.`,
+            kind: "failure", message: expect.stringContaining(`Error: native transfer denied. Android recording remains pending finalization for ${id}. Stop it again`),
         });
         expect(effects).toContain("signal");
         expect(effects.indexOf("observe-guest")).toBeLessThan(effects.indexOf("claim"));
@@ -184,6 +184,49 @@ describe("direct recording generation and artifact outcomes", () => {
         expect(state.files.get(destination)).toBe("known video bytes");
         expect(state.files.has(remote)).toBe(false);
         expect(state.files.has(stage.stagedPath)).toBe(false);
+    });
+
+    it.each([false, true])("goes on without a video that cannot be fetched when it is told to, but not past a refusal (changed=%s)", async changed => {
+        const previous = { active: false, runtimeId: "previous-runtime", remotePath: remote, localPath: destination };
+        const { state, common, stage } = repository(previous);
+        state.files.set(remote, "known video bytes");
+        const ports: AndroidRecordingPorts = {
+            ...common, ...processLeaves, ...settledGuest, kind: "android-emulator",
+            target: device => ({ kind: "ready", device, target: { kind: "adb", executable: "/allocated/adb", prefix: ["-s", "emulator-5582"] } }),
+            observeGuest: () => ({ status: "absent" }), recordedFile: () => ({ state: "present", bytes: 17 }),
+            createStage: () => ({ ok: true, stage }),
+            copyRecording() {
+                if (changed) state.device.recording = { active: true, runtimeId: "successor" };
+                return { ok: false, detail: "native transfer denied", output: {} };
+            },
+            commitStage: unexpected, fallbackStop: unexpected, removeRecording: unexpected,
+            disposeStage(staged) { staged.cleanup(); return undefined; },
+        };
+        const outcome = await createDirectRecordingApplication(ports).request("device_record_video_stop", { deviceId: id, force: true });
+        if (changed) {
+            expect(outcome).toMatchObject({ kind: "failure", message: expect.stringContaining("successor state and remote artifact were preserved") });
+            expect(state.device.recording).toMatchObject({ runtimeId: "successor" });
+        } else {
+            expect(outcome).toMatchObject({ kind: "success", value: { stopped: true, warning: "recording-file-left-on-device", detail: expect.stringContaining(remote), recording: { active: false, localPath: null } } });
+            expect(state.device.recording).toBeNull();
+        }
+        expect(state.files.get(remote)).toBe("known video bytes");
+        expect(state.files.get(destination)).toBe("previous destination");
+    });
+
+    it("gives every recording a file of its own on the device", async () => {
+        const names: string[] = [];
+        for (const timestamp of ["2026-12-28T07:00:00.000Z", "2026-12-28T07:00:01.000Z"]) {
+            const { common } = repository(null);
+            const ports: AndroidRecordingPorts = {
+                ...common, ...processLeaves, ...settledGuest, kind: "android-emulator", timestamp: () => timestamp,
+                target: device => ({ kind: "ready", device, target: { kind: "adb", executable: "/allocated/adb", prefix: [] } }),
+                fallbackStop: unexpected, copyRecording: unexpected, removeRecording: unexpected,
+                spawnRecorder(_target, paths) { names.push(paths.remotePath); throw new Error("no recorder"); },
+            };
+            await expect(createDirectRecordingApplication(ports).request("device_record_video_start", { deviceId: id })).rejects.toThrow("no recorder");
+        }
+        expect(names).toEqual([`/sdcard/ccc-${id}-recording-20261228070000000.mp4`, `/sdcard/ccc-${id}-recording-20261228070001000.mp4`]);
     });
 
     it("keeps a legacy Simulator source and destination when populating its finalization stage fails", async () => {
@@ -660,7 +703,7 @@ describe("direct recording native copy observations", () => {
             ]) {
                 receipt = { status: failed.status, stdout: failed.stdout, stderr: failed.stderr };
                 expect(await application.request("device_record_video_stop", { deviceId: id, helperTimeoutMs: 1245 })).toEqual({
-                    kind: "failure", message: `Error: ${failed.detail}. ${label} recording remains pending finalization for ${id}.`,
+                    kind: "failure", message: expect.stringContaining(`Error: ${failed.detail}. ${label} recording remains pending finalization for ${id}. Stop it again`),
                 });
                 expect(state.device.recording).toMatchObject({ active: false, recorderRuntimeId: "previous-runtime", remotePath: remote, localPath: output });
                 expect(readFileSync(output, "utf8")).toBe("previous destination");

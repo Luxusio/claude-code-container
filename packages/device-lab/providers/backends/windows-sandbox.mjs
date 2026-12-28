@@ -1236,45 +1236,32 @@ function windowsSandboxLifecyclePorts() {
 
 export function listWindowsDevices() { return deviceObservation.owned(); }
 
-/** @param {string} key */
+/** @type {Record<string,string>} */
+const SEND_KEYS_NAMES = {
+    enter: "{ENTER}", return: "{ENTER}", escape: "{ESC}", esc: "{ESC}", tab: "{TAB}", backspace: "{BACKSPACE}",
+    delete: "{DELETE}", del: "{DELETE}", insert: "{INSERT}", space: " ", capslock: "{CAPSLOCK}",
+    arrowup: "{UP}", up: "{UP}", arrowdown: "{DOWN}", down: "{DOWN}", arrowleft: "{LEFT}", left: "{LEFT}", arrowright: "{RIGHT}", right: "{RIGHT}",
+    pageup: "{PGUP}", pagedown: "{PGDN}", home: "{HOME}", end: "{END}",
+    ...Object.fromEntries(Array.from({ length: 16 }, (_, index) => [`f${index + 1}`, `{F${index + 1}}`])),
+};
+/** @type {Record<string,string>} */
+const SEND_KEYS_MODIFIERS = { control: "^", ctrl: "^", alt: "%", shift: "+" };
+
+/** The key in the words of SendKeys, or null for one that it cannot press, such as the Windows key.
+ * @param {string} key @returns {string|null} */
 function windowsSendKeysExpression(key) {
-    const value = String(key || "");
-    /** @type {Record<string,string>} */
-    const aliases = {
-        Enter: "{ENTER}",
-        Return: "{ENTER}",
-        Escape: "{ESC}",
-        Esc: "{ESC}",
-        Tab: "{TAB}",
-        Backspace: "{BACKSPACE}",
-        Delete: "{DELETE}",
-        Del: "{DELETE}",
-        Insert: "{INSERT}",
-        Space: " ",
-        ArrowUp: "{UP}",
-        Up: "{UP}",
-        ArrowDown: "{DOWN}",
-        Down: "{DOWN}",
-        ArrowLeft: "{LEFT}",
-        Left: "{LEFT}",
-        ArrowRight: "{RIGHT}",
-        Right: "{RIGHT}",
-        PageUp: "{PGUP}",
-        PageDown: "{PGDN}",
-        Home: "{HOME}",
-        End: "{END}",
-    };
-    for (let index = 1; index <= 24; index += 1) aliases[`F${index}`] = `{F${index}}`;
-    const parts = value.split("+").map((part) => part.trim()).filter(Boolean);
-    if (parts.length <= 1) return aliases[value] || value;
-    const keyPart = parts[parts.length - 1];
-    const base = aliases[keyPart] || (keyPart.length === 1 ? keyPart.toLowerCase() : keyPart);
-    const modifiers = parts.slice(0, -1).map((part) => part.toLowerCase());
-    let prefix = "";
-    if (modifiers.some((part) => part === "control" || part === "ctrl")) prefix += "^";
-    if (modifiers.includes("alt")) prefix += "%";
-    if (modifiers.includes("shift")) prefix += "+";
-    return `${prefix}${base}`;
+    const value = String(key || "").trim() || (key === " " ? " " : "");
+    // Written for SendKeys already.
+    if (/^[+^%]*\{[A-Z]+\d*\}$|^[+^%]+[A-Za-z0-9]$/.test(value)) return value;
+    // The last plus of "Ctrl++" is the key.
+    const [, before, last] = /^(?:(.*)\+)?\s*(\+|[^+]+)$/s.exec(value) ?? [];
+    if (!last) return null;
+    const modifiers = (before ?? "").split("+").map(part => part.trim().toLowerCase()).filter(Boolean);
+    if (modifiers.some(name => !Object.hasOwn(SEND_KEYS_MODIFIERS, name))) return null;
+    const name = last.toLowerCase(), base = Object.hasOwn(SEND_KEYS_NAMES, name) ? SEND_KEYS_NAMES[name]
+        : [...last].length === 1 ? windowsSendKeysLiteralText(modifiers.length ? name : last) : null;
+    if (base === null) return null;
+    return ["^", "%", "+"].filter(sign => modifiers.some(name => SEND_KEYS_MODIFIERS[name] === sign)).join("") + base;
 }
 
 /** @param {string} text */
@@ -1317,7 +1304,8 @@ const windowsDesktopPorts = {
     disposeUpload: path => { rmSync(path, { force: true }); },
     click: (device, x, y, button, timeoutMs) => windowsControlRequest(device, {type:"click",x,y,button}, timeoutMs),
     doubleClick: (device, x, y, button, timeoutMs) => windowsControlRequest(device, {type:"double_click",x,y,button}, timeoutMs),
-    key: (device, key, timeoutMs) => windowsControlRequest(device, {type:"key",key,keys:windowsSendKeysExpression(key)}, timeoutMs),
+    supportsKey: key => windowsSendKeysExpression(key) !== null,
+    key: (device, key, timeoutMs) => windowsControlRequest(device, {type:"key",key,keys:windowsSendKeysExpression(key) ?? ""}, timeoutMs),
     type: (device, text, timeoutMs) => windowsControlRequest(device, {type:"type",text,keys:windowsSendKeysLiteralText(text)}, timeoutMs),
     scroll: (device, x, y, direction, amount, timeoutMs) => windowsControlRequest(device, {type:"scroll",x,y,direction,amount}, timeoutMs),
     drag: (device, args, timeoutMs) => windowsControlRequest(device, {type:"drag",...args}, timeoutMs),

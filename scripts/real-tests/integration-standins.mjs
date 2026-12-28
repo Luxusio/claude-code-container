@@ -76,7 +76,7 @@ export async function jira(token, issues, cloud = false) {
 
 /** GitHub as an Enterprise server: the API is under /api/v3.
  * @param {string} token
- * @returns {Promise<Service & {issues: GithubIssue[], merges: Merge[], reviews: Review[], moved: Record<string, {id: number, repository: string, number: number}>}>} */
+ * @returns {Promise<Service & {issues: GithubIssue[], merges: Merge[], reviews: Review[], moved: Record<string, {id: number, repository: string, number: number}>, renamed: Record<string, string>}>} */
 export async function github(token) {
     const state = await serve(({method,path,query,body,origin},send) => {
         const p = path.replace(/^\/api\/v3/,"");
@@ -87,6 +87,10 @@ export async function github(token) {
             return send(200,{total_count:all.length,items:all.slice((page - 1) * 100,page * 100).map(i => ({...i,state:"open",repository_url:origin + "/api/v3/repos/" + i.repository}))});
         }
         if (p === "/user/repos") return send(200,[{id:1,full_name:"team/app",default_branch:"main",clone_url:"https://evil.example/x.git"},{id:2,full_name:"../x",default_branch:"main"}]);
+        // A renamed repository: everything else is answered with a redirect, and nothing is done.
+        const [,,oldOwner,oldName] = p.split("/").map(decodeURIComponent), renamed = p.startsWith("/repos/") && state.renamed[oldOwner + "/" + oldName];
+        if (renamed) return send(method === "GET" ? 301 : 307,{message:"Moved Permanently"},{Location:origin + "/api/v3/repositories/88" + p.split("/").slice(4).map(s => "/" + s).join("")});
+        if (p === "/repositories/88") return send(200,{id:88,full_name:Object.values(state.renamed)[0]});
         const [,,owner,name,kind,number] = p.split("/").map(decodeURIComponent), away = kind === "issues" && state.moved[owner + "/" + name + "#" + number];
         if (away) return send(301,{message:"Moved Permanently"},{Location:origin + "/api/v3/repositories/" + away.id + "/issues/" + away.number});
         const there = /^\/repositories\/(\d+)\/issues\/(\d+)$/.exec(p), to = there && Object.values(state.moved).find(m => m.id === Number(there[1]) && m.number === Number(there[2]));
@@ -114,16 +118,20 @@ export async function github(token) {
         send(404,{});
     },headers => headers.authorization === "Bearer " + token);
     // Issues that were transferred: {"team/app#1": {id, repository, number}}. `id` is the one of the new repository.
-    return Object.assign(state,{issues:[],merges:[],moved:{},reviews:[]});
+    return Object.assign(state,{issues:[],merges:[],moved:{},renamed:{},reviews:[]});
 }
 
 /** @param {string} token
- * @returns {Promise<Service & {issues: GitlabIssue[], merges: Merge[], reviews: Review[], people: {id: number, username: string}[], fresh?: boolean}>} */
+ * @returns {Promise<Service & {issues: GitlabIssue[], merges: Merge[], reviews: Review[], people: {id: number, username: string}[], renamed: Record<string, string>, fresh?: boolean}>} */
 export async function gitlab(token) {
     const state = await serve(({method,path,query,body},send) => {
         const p = path.replace(/^\/api\/v4/,"");
         if (p === "/user") return send(200,{username:"me",name:"Me"});
         if (p === "/users") return send(200,state.people.filter(u => u.username === query.get("username")));
+        // A renamed project: only reading leads on.
+        const renamed = p.startsWith("/projects/") && state.renamed[decodeURIComponent(p.split("/")[2])];
+        if (renamed) return method === "GET" ? send(302,{message:"302 Found"},{Location:"/api/v4/projects/88" + p.split("/").slice(3).map(s => "/" + s).join("")}) : send(405,{message:"405 Method Not Allowed - Non GET methods are not allowed for moved projects"});
+        if (p === "/projects/88") return send(200,{id:88,path_with_namespace:Object.values(state.renamed)[0]});
         const inside = /^\/projects\/[^/]+\/issues$/.test(p);
         if (p === "/issues" || inside) {
             if (query.get("in") === "title") return send(200,state.issues.filter(i => i.title.includes(query.get("search"))));
@@ -158,5 +166,5 @@ export async function gitlab(token) {
         }
         send(404,{});
     },headers => headers["private-token"] === token);
-    return Object.assign(state,{issues:[],merges:[],reviews:[],people:[{id:7,username:"me"}]});
+    return Object.assign(state,{issues:[],merges:[],renamed:{},reviews:[],people:[{id:7,username:"me"}]});
 }

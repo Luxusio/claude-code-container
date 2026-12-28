@@ -1,5 +1,5 @@
 import { IntegrationError, isStatusKind, issueKey, issueUrl, sameText, validRepository, type Connection, type Issue, type MergeRequest, type ReviewRequest } from "../domain/index.js";
-import { httpClient, plain, readable, timeOf, type HttpOptions } from "./http.js";
+import { httpClient, plain, readable, timeOf, wherever, type Call, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
 interface RawIssue { body?: unknown; number?: unknown; title?: unknown; state?: unknown; repository_url?: unknown; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; comments?: unknown; assignees?: {login?: unknown}[]; user?: {login?: unknown} | null; pull_request?: unknown }
@@ -23,6 +23,11 @@ export function github(connection: Connection, token: () => string, options?: Ht
         if (!validRepository("github",repository)) throw new IntegrationError("invalid","저장소는 소유자/이름 형식입니다.");
         return repository.split("/");
     };
+    /** `work` gets the owner and the name that the repository has now. */
+    const inside = <T>(repository: string, signal: AbortSignal | undefined, work: (at: string[], repository: string) => Promise<T>) => wherever(repository,async () => {
+        const {value} = await call({path:"/repos/{0}/{1}",segments:at(repository),moved:/^\/repositories\/\d+$/,signal});
+        return at(plain((value as RawRepository)?.full_name)).join("/");
+    },now => work(at(now),now));
     function pull(repository: string, raw: RawPull): MergeRequest {
         if (typeof raw?.number !== "number") throw new IntegrationError("unconfirmed","만든 결과를 읽지 못했습니다.");
         return {id:String(raw.number),url:baseUrl + "/" + repository + "/pull/" + raw.number,state:raw.merged_at ? "merged" : raw.state === "open" ? "open" : "closed",
@@ -36,30 +41,33 @@ export function github(connection: Connection, token: () => string, options?: Ht
     return {
         me,
         changes:signal => {
-            const path = "/repos/{0}/{1}/issues/{2}", segments = (key: string) => { const [repository,number] = issueKey("github",key).split("#"); return [...at(repository),number]; };
-            const read = async (key: string) => (await call({path,segments:segments(key),signal})).value as RawIssue;
+            const ask = (key: string, more = "", request: Partial<Call> = {}) => {
+                const [repository,number] = issueKey("github",key).split("#");
+                return inside(repository,signal,at => call({...request,path:"/repos/{0}/{1}/issues/{2}" + more,segments:[...at,number],signal}));
+            };
+            const read = async (key: string) => (await ask(key)).value as RawIssue;
             return {
                 /** GitHub knows only open and closed. Any other word becomes a label. */
                 async status(key, wanted) {
                     const word = wanted.trim(), state = isStatusKind(word) ? word === "done" ? "closed" : "open" : /^(open|closed)$/i.test(word) ? word.toLowerCase() : undefined;
-                    if (state === undefined) await call({path:path + "/labels",segments:segments(key),body:{labels:[word]},write:true,signal});
-                    else if ((await read(key)).state !== state) await call({path,segments:segments(key),method:"PATCH",body:{state},write:true,signal});
+                    if (state === undefined) await ask(key,"/labels",{body:{labels:[word]},write:true});
+                    else if ((await read(key)).state !== state) await ask(key,"",{method:"PATCH",body:{state},write:true});
                     return state ?? word;
                 },
                 async assign(key, person) {
                     const login = person?.trim() || (await me(signal)).id;
-                    const {value} = await call({path:path + "/assignees",segments:segments(key),body:{assignees:[login]},write:true,signal});
+                    const {value} = await ask(key,"/assignees",{body:{assignees:[login]},write:true});
                     // GitHub leaves out whoever may not be assigned, without a word.
                     if (!list<{login?: unknown}>((value as RawIssue)?.assignees).some(a => String(a?.login).toLowerCase() === login.toLowerCase()))
                         throw new IntegrationError("refused","GitHub에서 이 이슈의 담당자가 될 수 없는 사람입니다: " + plain(login,100));
                     return login;
                 },
                 async text(key) { const text = (await read(key)).body; return typeof text === "string" ? text : ""; },
-                async comment(key, body) { await call({path:path + "/comments",segments:segments(key),body:{body},write:true,signal}); },
+                async comment(key, body) { await ask(key,"/comments",{body:{body},write:true}); },
                 async commented(key, body, since) {
                     const {id} = await me(signal);
                     for (let page = 1; page <= 10; page++) {
-                        const {value} = await call({path:path + "/comments",segments:segments(key),query:{since:new Date(since).toISOString(),per_page:"100",page:String(page)},signal});
+                        const {value} = await ask(key,"/comments",{query:{since:new Date(since).toISOString(),per_page:"100",page:String(page)}});
                         const all = list<{user?: {login?: unknown}; body?: unknown; created_at?: unknown}>(value);
                         if (all.some(c => c.user?.login === id && (timeOf(c.created_at).created ?? 0) >= since && typeof c.body === "string" && sameText(c.body,body))) return true;
                         if (all.length < 100) break;
@@ -107,19 +115,15 @@ export function github(connection: Connection, token: () => string, options?: Ht
             });
         },
         mergeRequests:signal => ({
-            async list(repository, source, target) {
-                const [owner,name] = at(repository);
-                const {value} = await call({path:"/repos/{0}/{1}/pulls",segments:[owner,name],query:{head:owner + ":" + source,base:target,state:"all",sort:"created",direction:"desc",per_page:"100"},signal});
+            list:(repository, source, target) => inside(repository,signal,async (at,now) => {
+                const {value} = await call({path:"/repos/{0}/{1}/pulls",segments:at,query:{head:at[0] + ":" + source,base:target,state:"all",sort:"created",direction:"desc",per_page:"100"},signal});
                 // Some servers ignore a filter they do not understand.
-                return list<RawPull>(value).map(raw => pull(repository,raw)).filter(p => p.source === source && (target === undefined || p.target === target));
-            },
-            async create({repository,source,target,title,body}) {
-                const [owner,name] = at(repository);
-                return pull(repository,(await call({path:"/repos/{0}/{1}/pulls",segments:[owner,name],body:{title,body,head:source,base:target},write:true,signal})).value as RawPull);
-            },
+                return list<RawPull>(value).map(raw => pull(now,raw)).filter(p => p.source === source && (target === undefined || p.target === target));
+            }),
+            create:({repository,source,target,title,body}) => inside(repository,signal,async (at,now) =>
+                pull(now,(await call({path:"/repos/{0}/{1}/pulls",segments:at,body:{title,body,head:source,base:target},write:true,signal})).value as RawPull)),
             async review(repository, id, people) {
-                const [owner,name] = at(repository);
-                await call({path:"/repos/{0}/{1}/pulls/{2}/requested_reviewers",segments:[owner,name,id],body:{reviewers:people},write:true,signal});
+                await inside(repository,signal,at => call({path:"/repos/{0}/{1}/pulls/{2}/requested_reviewers",segments:[...at,id],body:{reviewers:people},write:true,signal}));
             },
         }),
     };

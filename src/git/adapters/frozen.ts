@@ -5,8 +5,8 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Args } from "./process.js";
 import { plantHooks } from "./hook-tree.js";
 import { alsoInside, apart, contentWith, noHooks, quoted, slashes, starter, type Hooks } from "./hooks.js";
-import { fillPlace, noteAdded, ownPrograms, temporaryPlace, visible, writeSettings, type Setting, type Settings } from "./settings.js";
-import { bringBack, goesOn, holdState, withCommands } from "./stopped.js";
+import { fillPlace, noteAdded, noteProcess, ownPrograms, temporaryPlace, visible, writeSettings, type Setting, type Settings } from "./settings.js";
+import { bringBack, goesOn, holdState, keepApart, MovedOn, withCommands } from "./stopped.js";
 
 /** A repository as somebody has looked at it. What a change runs comes from here and is never read again. */
 export interface Seen { cwd: string; gitDir: string; commonDir: string; settings: Settings; hooks: Hooks;
@@ -106,12 +106,18 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
         noteAdded(place,args,commonDir);
         return {place,env:{GIT_DIR:state ?? gitDir,GIT_COMMON_DIR:real ? commonDir : place,GIT_WORK_TREE:cwd,...alsoInside(folder)},isReal:real,
             // A later server leaves this folder alone while Git still runs.
-            started:pid => { try { writeFileSync(join(place,"pid"),String(pid)); } catch { /* The disk is full. Git runs in any case. */ } },
+            started:pid => { try { noteProcess(place,pid); } catch { /* The disk is full. Git runs in any case. */ } },
             said:words => state ? withCommands(place,words) : words,
             done() {
-                try { bringBack(place); }
+                try { bringBack(place,true); }
                 // The folder stays, so that a later server can do it.
-                catch (error) { throw new ServerError("unconfirmed","Git은 끝났지만 결과를 .git 폴더에 옮기지 못했습니다. 디스크 공간과 폴더 권한을 확인한 뒤 CCC를 다시 시작하면 이어서 옮깁니다: " + gitDir,undefined,{cause:error}); }
+                catch (error) {
+                    if (error instanceof MovedOn) {
+                        keepApart(place);
+                        throw new ServerError("unconfirmed","Git이 실행되는 동안 다른 프로그램이 이 저장소의 HEAD를 바꿔서 결과를 적용하지 않았습니다. 현재 상태를 확인하세요.",undefined,{cause:error});
+                    }
+                    throw new ServerError("unconfirmed","Git은 끝났지만 결과를 .git 폴더에 옮기지 못했습니다. 디스크 공간과 폴더 권한을 확인한 뒤 CCC를 다시 시작하면 이어서 옮깁니다: " + gitDir,undefined,{cause:error});
+                }
                 try { planted?.keep(); }
                 catch (error) { throw new ServerError("unconfirmed","Git은 끝났지만 훅이 자기 폴더에서 바꾼 파일을 제자리에 옮기지 못했습니다. 훅 폴더의 권한과 디스크 공간을 확인하세요.",undefined,{cause:error}); }
                 finally { clear(); }

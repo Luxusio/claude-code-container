@@ -78,7 +78,7 @@ try {
     pass("a merge that stops at a conflict is told and taken back");
 
     // --- the saved preference decides how the inbox starts
-    const settings = await api("settingsRead"); await api("settingsSave",{change:{inbox:{...settings.inbox,showRead:true}},expected:settings});
+    const settings = await api("settingsRead"); await api("settingsApply",{general:{change:{inbox:{...settings.inbox,showRead:true}},expected:settings},documents:[]});
     await open("inbox",{project}); await page.waitForFunction(() => document.querySelector(".ui-select").value === "all");
     pass("the preference for read notices is used");
 

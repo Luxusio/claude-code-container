@@ -19,10 +19,12 @@ import { spawn } from "child_process";
 import { once } from "node:events";
 import { performance } from "node:perf_hooks";
 import { createHash, randomUUID } from "crypto";
-import { closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, unlinkSync, writeSync } from "fs";
+import { closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync, writeSync } from "fs";
 import { homedir } from "os";
 import { isAbsolute, join, relative, resolve, sep } from "path";
-import { commandPath, deviceShell, localBinPath, quoteBatchArgument, run, runBuffer, runWithInput, runWithTimeout } from "../commands.mjs";
+import { androidSdkFolders } from "@ccc/device-lab/program-search.js";
+import { windowsScriptBytes } from "@ccc/device-lab/windows-script.js";
+import { androidDoubleTap, androidTypeText, commandPath, deviceShell, localBinPath, quoteBatchArgument, run, runBuffer, runWithInput, runWithTimeout } from "../commands.mjs";
 import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult } from "../responses.mjs";
@@ -32,7 +34,7 @@ import { readAndroidAvdIdentity } from "../state/android-avd-identity.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath } from "../state/windows-system-powershell.mjs";
 import { claimAndroidDevice, findAndroidDevice, mutateAndroidDevices, readAndroidDevices, transitionAndroidDevice, updateAndroidDevice } from "../state/android-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
-import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
+import { forgetDeviceCreation, noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
 import { terminateRecordedRuntimeTree, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
@@ -77,61 +79,6 @@ function presentRecordingOutcome(outcome) {
 const ANDROID_SCREENSHOT_TIMEOUT_MS = 30_000;
 const ANDROID_SCREENSHOT_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 
-function androidSdkCandidates() {
-    const candidates = [];
-    for (const key of ["ANDROID_HOME", "ANDROID_SDK_ROOT"]) {
-        if (process.env[key]) candidates.push(process.env[key]);
-    }
-    candidates.push(
-        process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Android", "Sdk") : null,
-        process.env.APPDATA ? join(process.env.APPDATA, "Android", "Sdk") : null,
-        join(homedir(), "AppData", "Local", "Android", "Sdk"),
-        join(homedir(), "Android/Sdk"),
-        join(homedir(), "Library/Android/sdk"),
-        "/opt/android-sdk",
-        "/usr/local/android-sdk",
-    );
-    return candidates.filter(Boolean);
-}
-
-function findAndroidTool(name) {
-    const fromPath = commandPath(name);
-    if (fromPath) return fromPath;
-
-    for (const sdk of androidSdkCandidates()) {
-        const subdirs = androidToolSubdirs(sdk, name);
-        for (const subdir of subdirs) {
-            for (const executable of androidExecutableNames(name)) {
-                const candidate = join(sdk, subdir, executable);
-                if (existsSync(candidate)) return candidate;
-            }
-        }
-    }
-    return null;
-}
-
-function androidExecutableNames(name) {
-    if (/\.(exe|bat|cmd)$/i.test(name)) return [name];
-    return process.platform === "win32" ? [name, `${name}.exe`, `${name}.bat`, `${name}.cmd`] : [name];
-}
-
-function androidToolSubdirs(sdk, name) {
-    if (name === "emulator") return ["emulator"];
-    if (name === "avdmanager") {
-        const cmdlineToolSubdirs = [];
-        const cmdlineTools = join(sdk, "cmdline-tools");
-        try {
-            for (const entry of readdirSync(cmdlineTools, { withFileTypes: true })) {
-                if (entry.isDirectory()) cmdlineToolSubdirs.push(`cmdline-tools/${entry.name}/bin`);
-            }
-        } catch {
-            /* ignore absent SDK command-line tools directory */
-        }
-        return ["cmdline-tools/latest/bin", ...cmdlineToolSubdirs, "cmdline-tools/bin", "tools/bin"];
-    }
-    return ["platform-tools"];
-}
-
 export function androidDiscovery() { return deviceObservation.discovery(); }
 
 function androidEmulatorHeadlessArgs(device, args = {}) {
@@ -159,7 +106,7 @@ export function androidScreenshotResult(result) {
     return presentAndroidAccessOutcome(observeAndroidScreenshot(result));
 }
 
-export function appiumDiscovery(android = { adb: findAndroidTool("adb") }) {
+export function appiumDiscovery(android = { adb: commandPath("adb") }) {
     const appium = localBinPath("appium") || commandPath("appium");
     const missing = [];
     if (!appium) missing.push("appium");
@@ -168,15 +115,6 @@ export function appiumDiscovery(android = { adb: findAndroidTool("adb") }) {
 }
 
 export function androidBackend(discovery = androidDiscovery()) { return deviceObservation.backend(discovery); }
-
-function appiumBackendStatus(android) {
-    const discovery = appiumDiscovery(android);
-    return {
-        available: discovery.available,
-        missing: discovery.missing,
-        tools: { appium: discovery.appium, adb: discovery.adb },
-    };
-}
 
 function androidDeviceId(name) {
     return `android-${slug(name)}`;
@@ -405,7 +343,7 @@ export function androidWindowsHiddenLauncherScript(executable, args) {
 export function materializeAndroidWindowsHiddenLauncher(device, executable, args, options = {}) {
     const launcherDir = androidLauncherDir(device);
     ensureAndroidLauncherDirectory(launcherDir);
-    const content = Buffer.from(androidWindowsHiddenLauncherScript(executable, args), "utf8");
+    const content = windowsScriptBytes(androidWindowsHiddenLauncherScript(executable, args));
     const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
     for (let attempt = 0; attempt < 8; attempt += 1) {
         const randomId = options.randomId?.() ?? randomUUID().replace(/-/g, "");
@@ -523,17 +461,6 @@ function runAdbDeviceCommand(device, adb, args, options = {}) {
     return r.status === 0
         ? { ok: true, stdout: r.stdout, stderr: r.stderr, status: r.status }
         : { ok: false, result: r };
-}
-
-function adbJsonResult(device, adb, args, payload, options = {}) {
-    const r = runAdbDeviceCommand(device, adb, args, options);
-    return r.ok ? jsonResult({ ...payload, stdout: r.stdout, stderr: r.stderr, status: r.status }) : fail(r.result);
-}
-
-function adbTargetResult(target) {
-    if (target.unknown) return undefined;
-    if (target.error) return textResult(false, target.error);
-    return null;
 }
 
 function backendHintAllows(args, backend) {
@@ -816,8 +743,9 @@ const androidControlTransferPorts = {
         return { kind: "ready", target };
     },
     tap: (target, point) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "tap", String(point.x), String(point.y)]))),
+    doubleTap: (target, point) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, androidDoubleTap(point)))),
     swipe: (target, swipe) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "swipe", String(swipe.x1), String(swipe.y1), String(swipe.x2), String(swipe.y2), String(swipe.durationMs)]))),
-    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, deviceShell("input", "text", String(text).replace(/\s/g, "%s"))))),
+    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, androidTypeText(String(text))))),
     key: (target, key) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(key)]))),
     navigate: (target, navigation) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(androidNavigationKey(navigation))]))),
     disableAutoRotation: target => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "settings", "put", "system", "accelerometer_rotation", "0"]))),
@@ -868,8 +796,8 @@ export function performAndroidAppEffect(adb, prefix, effect) {
     const command = effect.kind === "install"
         ? runWithTimeout(adb, args, operationLimitMs(effect.helperTimeoutMs, TRANSFER_USUAL_MS))
         : run(adb, args);
-    const launch = effect.kind === "launch-component" || effect.kind === "launch-package";
-    const launchFailed = launch && /(?:no activities found to run|monkey aborted|error:\s*(?:activity|unable to resolve intent)|activity class .* does not exist)/i.test(`${command.stdout || ""}\n${command.stderr || ""}`);
+    const launch = effect.kind === "launch-component" || effect.kind === "launch-package" || effect.kind === "open-url";
+    const launchFailed = launch && /(?:no activities found to run|monkey aborted|error:\s*(?:activity|unable to resolve intent)|unable to resolve intent|activity class .* does not exist)/i.test(`${command.stdout || ""}\n${command.stderr || ""}`);
     return { kind: command.status === 0 && !launchFailed ? "succeeded" : "failed", command };
 }
 
@@ -946,7 +874,9 @@ function presentAndroidAccessOutcome(outcome) {
 /** @param {import('../ports/mobile-environment.mjs').EnvironmentCommandReceipt} command
  * @returns {import('../ports/mobile-environment.mjs').EnvironmentCommandObservation} */
 export function androidEnvironmentObservation(command) {
-    return { kind: command.status === 0 ? "succeeded" : "failed", command };
+    // Many devices have no shell command for a service, such as the clipboard. They only say so, with the status of a success.
+    const missing = /^No shell command implementation\.?\s*$/m.test(`${command.stdout || ""}\n${command.stderr || ""}`);
+    return { kind: command.status === 0 && !missing ? "succeeded" : "failed", command };
 }
 
 /** @type {import('../ports/mobile-environment.mjs').AndroidEmulatorEnvironmentPorts<Extract<ReturnType<typeof ensureAdbDevice>,{device:unknown}>>} */
@@ -1038,6 +968,7 @@ async function handleAndroidToolUnlocked(name, args) {
         }
 
         case "device_delete": {
+            forgetDeviceCreation("android", args.deviceId);
             return presentAndroidLifecycleOutcome(await androidEmulatorLifecycle.delete(args));
         }
 
@@ -1189,4 +1120,4 @@ const deviceObservation = createDeviceObservation({ kind: "android-emulator", ow
         "mobile_toggle_airplane_mode", "mobile_set_clipboard",
         "mobile_get_clipboard", "mobile_wait_for_text", "mobile_wait_for_app",
         "mobile_screenshot",
-    ], executable: name => findAndroidTool(name), records: () => readAndroidDevices(), hostAvds: emulator => androidHostAvds(run(emulator, ["-list-avds"])), creationFacts: facts => androidCreationChoices(facts, androidSdkCandidates()) });
+    ], executable: name => commandPath(name), records: () => readAndroidDevices(), hostAvds: emulator => androidHostAvds(run(emulator, ["-list-avds"])), creationFacts: facts => androidCreationChoices(facts, androidSdkFolders()) });

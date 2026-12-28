@@ -3,7 +3,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { creationNote, simulatorOfCreation, type CreationNote } from "@ccc/device-lab/providers/domain/lifecycle/unfinished-creation.mjs";
-import { forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
+import { forgetCreationsOf, forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 
 let directory = "";
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "ccc-creations-")); });
@@ -65,6 +65,17 @@ describe("notes of creations", () => {
         expect(readdirSync(directory)).toEqual([]);
     });
 
+    it("does not remove a machine that was kept when its record was deleted", async () => {
+        for (const record of [{ id: "phone" }, { id: "other", avdName: "ccc-a-phone" }, { id: "other", simulatorName: "ccc-a-phone" }]) {
+            noteCreation(directory, "phone", made("ccc-a-phone"));
+            noteCreation(directory, "tablet", made("ccc-a-tablet"));
+            forgetCreationsOf(directory, record);
+            const { remove, done } = settle();
+            await done;
+            expect(remove.mock.calls.map(([note]) => note.deviceId)).toEqual(["tablet"]);
+        }
+    });
+
     it("passes over files that are no notes", async () => {
         writeFileSync(join(directory, "x.creating.json"), "{\"deviceId\":1}");
         writeFileSync(join(directory, "y.creating.json"), "half");
@@ -77,11 +88,17 @@ describe("notes of creations", () => {
 
 describe("the simulator of an interrupted creation", () => {
     const note = (facts: Partial<CreationNote["made"]>): CreationNote => ({ deviceId: "phone", made: { name: "ccc-a-phone", nameWasFree: false, ...facts } });
-    const listed = (...udids: string[]) => udids.map(udid => ({ name: "ccc-a-phone", udid }));
+    const listed = (...udids: string[]) => udids.map(udid => ({ name: "ccc-a-phone", udid, state: "Shutdown" }));
 
     it("is the one that was not there before", () => {
         expect(simulatorOfCreation(note({ before: ["KEPT"] }), listed("KEPT", "NEW"), [])).toEqual({ kind: "made", udid: "NEW" });
         expect(simulatorOfCreation(note({ before: ["KEPT"] }), listed("KEPT"), [])).toEqual({ kind: "absent" });
+    });
+
+    it("stays while it runs, or is still being made", () => {
+        for (const state of ["Booted", "Booting", "Creating", undefined]) {
+            expect(simulatorOfCreation(note({ before: [] }), [{ name: "ccc-a-phone", udid: "NEW", state }], [])).toEqual({ kind: "unknown" });
+        }
     });
 
     it("is not guessed", () => {

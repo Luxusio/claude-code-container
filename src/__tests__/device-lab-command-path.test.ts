@@ -1,10 +1,9 @@
 import { spawnSync } from "child_process";
 import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { delimiter, join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-    DEVICE_COMMAND_DISCOVERY_TIMEOUT_MS,
     DEVICE_COMMAND_MAX_BUFFER_BYTES,
     DEVICE_COMMAND_MAX_BUFFER_LIMIT_BYTES,
     DEVICE_COMMAND_MAX_TIMEOUT_MS,
@@ -56,14 +55,20 @@ describe("device-lab commandPath", () => {
             stdout: "C:\\Tools\\wsb.exe\r\nC:\\Other\\wsb.exe\r\n",
         } as ReturnType<typeof spawnSync>);
 
-        expect(mcpCommandPath("wsb")).toBe("C:\\Tools\\wsb.exe");
         expect(realTestCommandPath("wsb")).toBe("C:\\Tools\\wsb.exe");
-        expect(spawnSyncMock.mock.calls[0][2]).toEqual(expect.objectContaining({
-            maxBuffer: 1024 * 1024,
-            timeout: DEVICE_COMMAND_DISCOVERY_TIMEOUT_MS,
-            windowsHide: true,
-        }));
-        expect(spawnSyncMock.mock.calls[1][2]).toEqual(expect.objectContaining({ windowsHide: true }));
+        expect(spawnSyncMock.mock.calls[0][2]).toEqual(expect.objectContaining({ windowsHide: true }));
+    });
+
+    it("asks no other program where a tool is", () => {
+        tempRoot = join(tmpdir(), `ccc-command-path-${Date.now()}`);
+        const folder = join(tempRoot, "adb folder"), tools = join(tempRoot, "도구"), adb = process.platform === "win32" ? "adb.exe" : "adb";
+        mkdirSync(join(folder, adb), { recursive: true });
+        mkdirSync(tools);
+        writeFileSync(join(tools, adb), "", { mode: 0o755 });
+        // A folder with the name of the program is not the program.
+        vi.stubEnv("PATH", [folder, tools].join(delimiter));
+        expect(mcpCommandPath("adb")).toBe(join(tools, adb));
+        expect(spawnSyncMock).not.toHaveBeenCalled();
     });
 
     it("hides direct MCP helper command windows", () => {
