@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BoundNativeSpawnSync } from "../container-runtime.js";
@@ -54,6 +54,22 @@ inContainer("keeps what was set in the container at the next start, and still fo
     start();
     expect(["user.name","user.email","alias.st"].map(value)).toEqual(["Myself","inside@example.org","status"]);
     expect(warned).toEqual([]);
+});
+
+// As in a real container: the script runs as root, and the home belongs to somebody else. Nobody but root can try it.
+it.skipIf(process.getuid?.() !== 0)("brings the settings as root into the home of the user, and remembers what it brought", () => {
+    for (const path of [home,inside(""),inside("home")]) chmodSync(path,0o755);
+    for (const path of ["home/ccc","home/ccc/.gitconfig"]) chownSync(inside(path),1000,1000);
+    host("[user]\n\tname = Me\n");
+    start();
+    host("[user]\n\tname = Myself\n");
+    start();
+    expect(warned).toEqual([]);
+    const {uid,gid} = statSync(inside("home/ccc/.gitconfig"));
+    expect([uid,gid]).toEqual([1000,1000]);
+    expect(own()).toContain("name = Myself");
+    expect(readFileSync(inside("usr/local/lib/ccc/host-gitconfig"),"utf8")).toContain("name = Myself");
+    expect(readdirSync(inside("home/ccc"))).toEqual([".gitconfig"]);
 });
 
 inContainer("shows programs that ask only for the settings of the user the ones of the computer", () => {
@@ -242,11 +258,11 @@ inContainer("takes the settings from where a link leads", () => {
 
 inContainer("brings the settings in as the root of a container, who becomes its user for the file and must come back", () => {
     // Whoever is not root must not set the groups.
-    change = script => script.replace("home = os.stat(os.path.dirname(own))",`now = [0]
+    change = script => script.replace("home = os.stat(os.path.dirname(own))",`acting = [0]
 def only_root(*_):
-    if now[0]: raise PermissionError("only root may do this")
-os.geteuid, os.setgroups, os.setegid = lambda: now[0], only_root, only_root
-os.seteuid = lambda user: now.__setitem__(0, user)
+    if acting[0]: raise PermissionError("only root may do this")
+os.geteuid, os.setgroups, os.setegid = lambda: acting[0], only_root, only_root
+os.seteuid = lambda user: acting.__setitem__(0, user)
 class home: st_uid = st_gid = 1000`);
     for (const name of ["Me","Me","Myself"]) {
         host(`[user]\n\tname = ${name}\n`);
