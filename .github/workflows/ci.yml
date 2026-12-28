@@ -1,21 +1,16 @@
 name: CI
 on:
   push:
-    branches: [claude/try-clipboard]
+    branches: ["claude/try-clipboard"]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   clipboard:
-    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-15-intel] } }
-    runs-on: ${{ matrix.os }}
-    env: { NODE_OPTIONS: --max-old-space-size=5000 }
-    timeout-minutes: 30
+    runs-on: macos-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: npm ci
-      - run: npm run build
-      - run: |
-          for i in 1 2 3 4 5 6; do npx vitest run src/__tests__/clipboard-real.integration.test.ts || true; done
-      - run: npx vitest run src/__tests__/clipboard-real.integration.test.ts src/__tests__/clipboard-native-helper.integration.test.ts src/__tests__/clipboard-image-server.test.ts
+      - uses: actions/checkout@v5
+      - run: node diag.mjs
