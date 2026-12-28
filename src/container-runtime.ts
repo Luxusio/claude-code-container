@@ -191,12 +191,12 @@ function publishNativeRuntime(): void {
     _cachedInfo = info;
 }
 
-/** Ordinary native composition captures before inspection or session reservation. */
+/** Ordinary native composition captures before inspection or session reservation. Which program and engine these are is known also
+ *  while the engine is off: commands then fail by themselves. */
 export function getRuntimeInvocation(): NativeRuntimeInvocation {
     const scoped = currentNativeRuntimeInvocation();
     if (scoped) return scoped;
-    if (!_cachedInvocation) publishNativeRuntime();
-    return _cachedInvocation!;
+    return _cachedInvocation ??= captureNativeRuntimeInvocation(resolveRuntime());
 }
 
 /** Read already captured authority without native discovery or capability probes. */
@@ -235,7 +235,7 @@ export function getRuntimeInfo(): RuntimeInfo {
  * Runtime-name compatibility accessor. Native execution uses runtimeSpawnSync/runtimeSpawn.
  */
 export function runtimeCli(): RuntimeName {
-    return getRuntimeInfo().runtime;
+    return currentNativeRuntimeInvocation()?.runtime ?? _cachedInfo?.runtime ?? getRuntimeInvocation().runtime;
 }
 
 /**

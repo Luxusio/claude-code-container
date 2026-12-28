@@ -10,8 +10,9 @@ export function createDoctor(ports: DoctorPorts): (request: DoctorRequest) => Do
             checks.push({ kind: "runtime-unknown", status: "error", reason: error instanceof Error ? error.message : String(error) });
             return { ok: false, checks };
         }
-        if (!ports.daemonRunning()) {
-            checks.push({ kind: "runtime", status: "error", info, version: null });
+        const trouble = ports.engineTrouble();
+        if (trouble) {
+            checks.push({ kind: "runtime", status: "error", info, ...trouble });
             return { ok: false, checks };
         }
 

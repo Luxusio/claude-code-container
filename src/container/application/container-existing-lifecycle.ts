@@ -31,6 +31,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             if (request.initiallyRunningContainerId === pinnedContainerId || initialIdentity.running) return;
             const currentIdentity = ports.identity(pinnedContainerId);
             if (!currentIdentity || currentIdentity.containerId !== pinnedContainerId || currentIdentity.running) return;
+            request.assertReplacementApproved?.({ containerId: pinnedContainerId, running: false, reason });
             // Ordinary removal retains the stopped-path fence against an external start.
             ports.reportRecreation(reason);
             ports.remove(pinnedContainerId);
@@ -53,6 +54,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             ports.assertProjectSources();
             ports.assertDeviceSources();
             ports.assertFilesystemSources();
+            request.assertReplacementApproved?.({ containerId: expectedContainerId, running: true, reason });
             ports.reportRecreation(reason);
             ports.stop(expectedContainerId);
             const stopped = ports.managedIdentity(expectedContainerId, managedProjectPath);
@@ -71,7 +73,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
     function run(request: ContainerExistingLifecycleRequest): ContainerExistingLifecycleResult {
         const {
             containerName, debug, managedProjectPath, initiallyRunningContainerId,
-            replacementGuard, onRecreate,
+            replacementGuard, assertReplacementApproved, onRecreate,
         } = request;
         const listedContainer = ports.listContainer(containerName);
         let lifecycleContainerId = listedContainer.containerId;
@@ -85,7 +87,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
         };
         const replaceCurrent = (reason: string, expectedContainerId: string) => replace({
             containerName, reason, expectedContainerId, managedProjectPath,
-            initiallyRunningContainerId, replacementGuard, onRecreate: markRecreated,
+            initiallyRunningContainerId, replacementGuard, assertReplacementApproved, onRecreate: markRecreated,
         });
 
         if (!listedContainer.known) {
@@ -136,7 +138,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
                         if (deferred !== false || !repairRunningContract({
                             containerName, reason: contractMismatchReason,
                             expectedContainerId: listedContainer.containerId, managedProjectPath,
-                            initiallyRunningContainerId, replacementGuard, onRecreate: markRecreated,
+                            initiallyRunningContainerId, replacementGuard, assertReplacementApproved, onRecreate: markRecreated,
                         })) ports.throwUnsafeDefer(unsafeDeferReason);
                     } else {
                         if (!ports.isRunning(containerName)) {

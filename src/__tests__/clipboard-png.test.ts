@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -40,5 +40,25 @@ describe.skipIf(process.platform === "win32")("a picture for programs in the con
             writeFileSync(broken, bytes);
             expect(await run("ccc-clipboard-png", [broken])).toEqual(bytes);
         }
+    });
+    it("says when the given time was too short, and prints the picture as it is", () => {
+        const slow = join(folder, "slow");
+        writeFileSync(slow, Object.values(otherFormats)[0]);
+        const result = spawnSync(join(shims, "ccc-clipboard-png"), [slow], { env: { ...process.env, TMPDIR: folder, CCC_CLIPBOARD_PNG_SECONDS: "0.001" } });
+        expect(result.status).toBe(75);
+        expect(result.stdout).toEqual(Object.values(otherFormats)[0]);
+    });
+    it("is converted in the next round when the first round of a session has no time for it", () => {
+        writeFileSync(join(folder, "converter"), '#!/bin/sh\necho "$CCC_CLIPBOARD_PNG_SECONDS" >&2\n[ "$CCC_CLIPBOARD_PNG_SECONDS" = 25 ] && { echo converted; exit 0; }\necho raw; exit 75\n', { mode: 0o755 });
+        const result = spawnSync("bash", ["-c", `source "$1"
+            BRIDGE_PNG=$2/converter bridge_tmp=$2 bridge_png_sig=
+            bridge_http_get() { echo raw > "$2"; http_status=200; http_marker=; }
+            bridge_read_local() { return 1; }
+            bridge_selection_owner_absent() { return 1; }
+            bridge_apply_host() { cat "$host_file"; }
+            clipboard_x11_sync_init
+            for round in 1 2 3; do clipboard_x11_sync_cycle || echo "failed $round"; done`, "bash", resolve("scripts/ccc-x11-bridge"), folder], { encoding: "utf8", env: { ...process.env, TMPDIR: folder } });
+        expect(result.stdout).toBe("raw\nconverted\n");
+        expect(result.stderr).toBe("7\n25\n");
     });
 });

@@ -401,8 +401,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                     // What was there before the user turned the rule on is not new.
                     const from = meant();
                     if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
-                    // It was heard before the user changed the rule, and did not start it then.
-                    if (trigger.plugin.revision && event.at !== undefined && event.at < from.since && heardBefore(id,incoming.id,from.since)) return;
+                    // It was heard before the user changed the rule, and did not start it then. A rule that is on goes on being on with a new version.
+                    const changed = Math.max(from.since,activeVersion(from)!.at);
+                    if (trigger.plugin.revision && event.at !== undefined && event.at < changed && heardBefore(id,incoming.id,changed)) return;
                     const {asked,declined} = beforeOf(id);
                     if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,{there,backlog:false,since},failed);
                 });

@@ -31,8 +31,12 @@ export class Stashes {
         const all = folder.status?.changes ?? [], staged = all.filter(r => r.layer === "staged"), others = staged.filter(r => !paths.has(r.path));
         /** What had to leave the stage only for this, as it is since then. */
         let away = new Map<string,string>();
-        // Git would put these aside as well. A file with two parts would lose the border between them, so there Git says why it stops.
-        if (others.length && !others.some(r => all.some(other => other.path === r.path && other !== r))) {
+        // Git would put these aside as well. A file with two parts would lose the border between them, and one that Git ignores its place in the list,
+        // so there Git says why it stops.
+        const free = !others.some(r => all.some(other => other.path === r.path && other !== r));
+        const fixed = free && await folder.onlyStaged(others).catch(error => { git.failed(error); return undefined; });
+        if (fixed === undefined || !here()) return;
+        if (others.length && fixed && !fixed.size) {
             if (!await git.runAll([{request:{kind:"unstage",files:others.map(r => r.id)},seen:Object.fromEntries(others.map(r => [r.id,r.seen]))}]) || !here()) return;
             const names = new Set(others.flatMap(r => r.from ? [r.path,r.from] : [r.path]));
             away = new Map(folder.status?.changes.filter(r => names.has(r.path) && r.layer !== "staged").map(r => [r.id,r.seen]));
