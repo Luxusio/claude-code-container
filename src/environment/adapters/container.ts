@@ -110,7 +110,7 @@ export function dockerProblem(said: string): EngineProblem {
 export function engineProblem(failure: unknown): EngineProblem {
     if (failure instanceof ContainerEngineUnavailableError && failure.lostContext) return "engine-context-missing";
     let runtime: string;
-    try { runtime = resolveRuntime(); } catch { return "engine-missing"; }
+    try { runtime = resolveRuntime(); } catch { return dockerProblem(""); }
     return runtime === "docker" ? dockerProblem("") : "engine-unsupported";
 }
 

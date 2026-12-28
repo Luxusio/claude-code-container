@@ -49,7 +49,7 @@ export async function read(...[place,args,{codes = [0],env,config = [],...option
     const {cwd} = place, seen = "view" in place && !ruleOf(args).real ? place.view : undefined;
     const {code,out,err,stopped} = await ask(args,
         {...options,cwd,config:["core.quotePath=false",...config],env:{GIT_LITERAL_PATHSPECS:"1",GIT_CEILING_DIRECTORIES:dirname(cwd),...seen,...env}})
-        .catch(error => { throw missing(error) ? new ServerError("git-missing","Git을 설치한 뒤 CCC를 다시 시작하세요.") : error; });
+        .catch(error => { throw missing(error) ? new ServerError("git-missing","Git is not installed on this computer. Install it, then try again.") : error; });
     if (stopped === "time") throw new ServerError("git-slow","Git 응답이 너무 늦습니다. 다시 시도하세요.");
     const truncated = stopped === "size";
     if (!truncated && !codes.includes(code ?? -1)) throw new ServerError("git-failed","Git이 저장소를 읽지 못했습니다.");
