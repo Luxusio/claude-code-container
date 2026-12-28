@@ -24,7 +24,7 @@ color-scheme:dark;
 /* `--edge-field` is the one thin line, and only the box in which the user writes to an agent has it. Everything else that is pressed, typed in or
    stands apart has `--ground`, which shows on any other ground too, and `--edge`. Whoever asks the system for more contrast sees both, so that rule must be stronger than the one of the light theme below. */
 --edge:transparent;--edge-field:#ffffff1f;--ground:#ffffff0d;
---bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#86868e;--knob:#fff;
+--bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#89898f;--knob:#fff;
 }
 @media(prefers-contrast:more){:root:root:root,.theme-dark{--edge:var(--border-control);--edge-field:var(--border-field)}}
 .theme-dark{background:var(--bg);color:var(--text)}
