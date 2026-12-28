@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { forgetProfile } from "../account/adapters/forget.js";
 import { connectionStore } from "../account/adapters/store.js";
 import { nativeAccountPorts } from "../account/composition/native.js";
 import type { AccountPorts } from "../account/ports/index.js";
@@ -232,6 +233,59 @@ it("a new profile inherits nothing from a removed one of the same name", async (
     await apply({kind:"create",profile:"work"});
     expect(await profileOf("work")).toMatchObject({accounts:[],separate:true});
     expect(await assign()).toBeUndefined();
+});
+
+it("creates a separate profile also where one was removed that had nothing set any more", async () => {
+    const account = await office();
+    await apply({kind:"disconnect",profile:"work",account});
+    // As `ccc profile rm` of an earlier CCC left it.
+    removeProfile("work");
+    expect(await apply({kind:"create",profile:"work"})).toContain("folder-created");
+    expect(await profileOf("work")).toMatchObject({separate:true,connected:[]});
+    forgetProfile("work");
+    expect(connectionStore.read().profiles).toEqual([]);
+});
+
+it("forgets what Codex told once its login goes, a sign-in begins or the profile is removed", async () => {
+    createProfile("work"); logins.codex("work");
+    const told = () => { service.reported!({profile:"work",runtime:"codex"},[{label:"주간",remaining:0,reset:Date.now() + hour}],"old@example.com"); };
+    const free = {available:true};
+    told();
+    expect(await service.capacity("work","codex")).toMatchObject({reason:"limit"});
+    logins.noCodex("work");
+    expect(await service.capacity("work","codex")).toMatchObject({reason:"login"});
+    logins.codex("work");
+    expect(await service.capacity("work","codex")).toEqual(free);
+    told();
+    await assign({signIn:true});
+    expect(await service.capacity("work","codex")).toEqual(free);
+    expect((await list()).logins[0].email).toBeUndefined();
+    told();
+    forgetProfile("work");
+    expect(await service.capacity("work","codex")).toEqual(free);
+});
+
+it("does not wait for a login of Claude where the settings of the profile give it a key", async () => {
+    createProfile("work");
+    expect(await service.capacity("work","claude")).toEqual({available:false,reason:"login"});
+    writeFileSync(join(home,".ccc/profiles/work/claude/settings.json"),JSON.stringify({env:{ANTHROPIC_API_KEY:"stand-in"}}),{mode:0o600});
+    expect(await service.capacity("work","claude")).toEqual({available:true});
+    // A login that the user connected still counts.
+    logins.claudeProfile("work","A");
+    await apply(connect("office","claude"));
+    rmSync(join(home,".ccc/profiles/work/claude/.credentials.json"));
+    expect(await service.capacity("work","claude")).toEqual({available:false,reason:"login"});
+});
+
+it("leaves the account of a shared login with the profile that keeps it", async () => {
+    createProfile("one"); createProfile("two"); logins.antigravity();
+    await apply(connect("google","antigravity","one")); await apply(connect("google","antigravity","two"));
+    const [{id}] = (await list()).accounts;
+    await apply({kind:"separate",profile:"one",separate:true});
+    const {accounts} = await list();
+    expect(accounts).toMatchObject([{id,alias:"google",places:["two"]}]);
+    expect(accounts[0].blocked).toBeUndefined();
+    expect(await assign({runtime:"antigravity",profile:"two",account:id})).toBeDefined();
 });
 
 it("keeps the connections of profiles whose folders are missing for a while", async () => {

@@ -1,4 +1,7 @@
 {
+  "src/git/adapters/host-git.ts": {
+    "spawnSync": 1
+  },
   "src/git/adapters/lock.ts": {
     "readStableProcessStart": 2
   },

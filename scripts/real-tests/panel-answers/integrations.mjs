@@ -116,9 +116,59 @@ export const parts = {
     },
     async "a secret that the settings of the plugin have is not missing in the connection"(t) {
         const kinds = [{kind:"kit/forge",title:"Forge",tracker:true,provider:false,settings:[{key:"token",title:"토큰",type:"secret"}]}], own = more => connection({kind:"kit/forge",saved:[],...more});
-        const {tab} = await begin(t,state({kinds,connections:[own({common:["token"]}),own({id:"k",name:"다른 곳",common:[]})]}));
+        const {tab,news} = await begin(t,state({kinds,connections:[own({common:["token"]}),own({id:"k",name:"다른 곳",common:[]})]}));
         await tab("연결");
         await t.page.getByText("플러그인 값 사용").waitFor();
         await t.page.getByText("토큰 없음").waitFor();
+        await news(state({kinds:[{...kinds[0],settings:[{...kinds[0].settings[0],required:false}]}],connections:[own({common:[]})]}));
+        await t.page.getByText("준비됨").waitFor();
+    },
+    async "why a connection could not be saved is not said in the form of another one"(t) {
+        const {tab} = await begin(t,state({connections:[connection(),connection({id:"k",name:"다른 Jira"})]})), edit = name => t.page.locator(".ig-item",{hasText:name}).getByRole("button",{name:"수정"}).click();
+        await tab("연결");
+        await edit("회사 Jira");
+        await t.on("integrationConnectionSave",{held:true});
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        await edit("다른 Jira");
+        const name = t.page.getByRole("textbox",{name:"이름"});
+        await name.focus();
+        await t.fail((await t.open("integrationConnectionSave")).number,{code:"invalid",kind:"input",details:{field:"baseUrl"}});
+        await t.settle();
+        assert.ok(await name.evaluate(e => e === document.activeElement));
+        assert.equal(await t.page.locator('.ig-card [aria-invalid="true"]').count(),0);
+        assert.equal(await t.page.locator(".ig-card .ui-notice").count(),0);
+    },
+    async "what is typed in a mapping stays when the repositories come late, and they are drawn afterwards"(t) {
+        const {tab} = await begin(t);
+        await t.on("integrationRepositories",{held:true});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"새 이름",checkouts:[]}]}});
+        await tab("솔루션 매핑");
+        await t.tell("project.changed");
+        await t.settle();
+        const values = t.page.getByRole("textbox",{name:/ 값$/}).first();
+        await values.focus();
+        await t.page.keyboard.press("End");
+        await t.page.keyboard.type(", 2");
+        await t.answer((await t.open("integrationRepositories")).number,{fork:false,repositories:[{id:"g",name:"shop",checkouts:["c"]}]});
+        await t.settle();
+        await t.page.keyboard.type(".*, ");
+        assert.equal(await values.inputValue(),"1.*, 2.*, ");
+        await values.evaluate(e => { e.dataset.old = ""; e.blur(); });
+        await t.settle();
+        assert.equal(await t.page.locator("[data-old]").count(),0,"drawn once the user has left");
+    },
+    async "a condition that is being saved is not saved a second time by a form that was drawn anew"(t) {
+        const {press} = await begin(t);
+        await t.on("integrationWatchSave",{held:true});
+        await t.page.getByRole("combobox",{name:"조건"}).click();
+        await t.page.getByRole("option",{name:"새 조건"}).click();
+        await press("새 조건 저장");
+        await t.page.getByText("새 이슈 감시").click();
+        await t.settle();
+        await press("새 조건 저장");
+        assert.equal((await t.calls("integrationWatchSave")).length,1);
+        await t.answer((await t.open("integrationWatchSave")).number,watch("new"));
+        await t.settle();
+        assert.equal(await t.page.locator('.ig-card [aria-busy="true"]').count(),0);
     },
 };

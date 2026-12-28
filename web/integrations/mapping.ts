@@ -1,5 +1,5 @@
 import { runtimes } from "../app/labels";
-import { badge, button, details, field, h, input, select, type Option } from "../ui";
+import { badge, button, details, field, h, input, lateDrawing, select, type Option } from "../ui";
 import { fieldsOf, withValue, type Decision, type Found, type Mapping, type Place, type Project,
     type Repositories, type RepositoryRule, type Solution, type State } from "./model";
 import type { Host, View } from "./panel";
@@ -18,6 +18,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     const connected = new Map<string,Repositories>(), asked = new Set<string>();
     const samples: Sample[] = [{solution:"",cycle:""}];
     let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false;
+    const {now:draw,late:drawLater} = lateDrawing(element,make);
     const dirty = () => draft !== undefined && JSON.stringify(draft) !== saved;
 
     async function repositories(project: string) {
@@ -28,7 +29,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         if (!host.alive()) return;
         if (found) connected.set(project,found);
         // Drawing asks again for what is missing, so after a failure that waits for the user.
-        if (found) draw();
+        if (found) drawLater();
     }
     const project = (id: string): Project | undefined => host.projects().find(p => p.id === id);
     const repositoryName = (projectId: string, id: string) => connected.get(projectId)?.repositories.find(r => r.id === id)?.name ?? "알 수 없는 저장소";
@@ -165,7 +166,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         revision = answer.revision;
         await host.reload();
     }
-    function draw() {
+    function make() {
         if (!draft) return;
         behind = false;
         const m = draft, noWatch = state?.watches.length ? "" : "이슈 탭에서 조건을 먼저 저장하세요.";
@@ -181,10 +182,10 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             h("h3",{},"기본 실행 방법"),choices(m,false),
             h("h3",{},"솔루션"),...m.solutions.map(solutionCard),
             h("div",{class:"ig-row"},button("솔루션 추가",() => { m.solutions.push({id:crypto.randomUUID(),name:"",match:[],project:"",repositories:[]}); draw(); }),
-                button("매핑 저장",save,{kind:"main"}),button("되돌리기",() => { takeOver(); draw(); },{kind:"quiet"})),problem,
+                button("매핑 저장",save,{kind:"main",data:{key:"save-mapping"}}),button("되돌리기",() => { takeOver(); draw(); },{kind:"quiet"})),problem,
             h("h3",{},"미리보기"),h("p",{class:"ui-quiet"},"저장하기 전의 내용으로 확인합니다. 아무것도 시작하지 않습니다."),sampleList,
-            h("div",{class:"ig-row"},button("값 추가",() => { samples.push({solution:"",cycle:""}); drawSamples(); }),button("미리보기",() => preview(false)),
-                button("실제 이슈로 확인",() => preview(true),{blocked:noWatch})),previewProblem,result);
+            h("div",{class:"ig-row"},button("값 추가",() => { samples.push({solution:"",cycle:""}); drawSamples(); }),button("미리보기",() => preview(false),{data:{key:"preview-values"}}),
+                button("실제 이슈로 확인",() => preview(true),{blocked:noWatch,data:{key:"preview-issues"}})),previewProblem,result);
         if (scroller) scroller.scrollTop = top;
     }
     return {
@@ -200,7 +201,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             // Unsaved input stays. Saving it then reports that another page was faster.
             const replaced = !keep && next.revision !== revision;
             if (first || replaced) takeOver();
-            if (first || replaced || behind && !keep) draw();
+            if (first || replaced || behind && !keep) drawLater();
         },
         sample(solution,cycle) {
             samples.splice(0,samples.length,{solution:solution.join(", "),cycle:cycle.join(", ")});

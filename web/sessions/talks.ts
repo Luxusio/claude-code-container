@@ -109,7 +109,8 @@ export function createTalks(app: App, changed: () => void) {
         finally { busy.delete(what); void read(); }
     }
     const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk),talk.id);
-    const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => openTalk(app,folder,talk));
+    const opened = new Set<string>();
+    const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => { opened.add("t:" + talk.id); return openTalk(app,folder,talk); });
     function talkRow({folder,talk}: Placed, alone = false) {
         const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
         const line = bare({class:"session talk",tip:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
@@ -141,6 +142,8 @@ export function createTalks(app: App, changed: () => void) {
         },
         read,
         every,
+        /** Whether the user went on in the conversation of this row, so that a session stands in its place. */
+        opened:(key: string) => opened.has(key),
         /** Below the sessions of a project, also those in other working trees of its repository. */
         of:(project: Project, all: Project[], query: string, named: boolean) => rows(project.id,folders().filter(f => !f.loose && keyOf(homeOfFolder(f,all)) === "p:" + project.id),query,{named}),
         /** Those that began without a project. */

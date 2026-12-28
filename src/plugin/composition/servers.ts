@@ -16,6 +16,8 @@ export interface Enabled {
     revision: string;
     /** Settings for its servers. */
     env?: Readonly<Record<string,string>>;
+    /** Those of them that must not appear in messages. */
+    secrets?(): readonly string[];
     /** Before a server starts: whether the copy is still what the user confirmed. */
     verify?(): Promise<unknown>;
 }
@@ -37,8 +39,10 @@ interface Connection extends Enabled { name: string; server: string }
 /** Runs each server once per space and connects sessions to it. */
 export function createServers({enabled,space,data,report,changed,failed}: Ports) {
     /** By space, plugin and server. `version` is the copy with its settings. */
-    const running = new Map<string,{plugin: string; version: string; server: RunningServer}>();
+    const running = new Map<string,{plugin: string; revision: string; version: string; server: RunningServer}>();
     const ending = new Map<string,Promise<unknown>>();
+    /** Conflicts that a card shows already. Every request looks for the servers, and a card is told only once. */
+    const told = new Set<string>();
     const versionOf = ({revision,env = {}}: Enabled) => revision + "\n" + JSON.stringify(env);
     function end(key: string) {
         const known = running.get(key);
@@ -51,21 +55,24 @@ export function createServers({enabled,space,data,report,changed,failed}: Ports)
         const all = enabled(project).flatMap(e => Object.keys(e.plugin.servers).map(server => ({...e,server,name:connectionName(e.plugin.name,server)})));
         // Names that two plugins give their servers alike. The first plugin keeps it, and the other one says so on its card. No session waits for that.
         return all.filter((c,i) => {
-            const first = all.findIndex(o => o.name === c.name) === i;
-            if (!first) failed?.(c.plugin.name,c.revision,new PluginError("conflict","다른 플러그인이 같은 서버 이름을 먼저 쓰고 있어 이 서버를 켜지 않았습니다: " + c.name));
+            const first = all.findIndex(o => o.name === c.name) === i, conflict = JSON.stringify([c.plugin.name,c.revision,c.name]);
+            if (!first && !told.has(conflict)) {
+                told.add(conflict);
+                failed?.(c.plugin.name,c.revision,new PluginError("conflict","다른 플러그인이 같은 서버 이름을 먼저 쓰고 있어 이 서버를 켜지 않았습니다: " + c.name));
+            }
             return first;
         });
     }
     function runningServer(project: string, connection: Connection) {
-        const {plugin,root,revision,server,env,verify} = connection, owner = space(project), version = versionOf(connection);
+        const {plugin,root,revision,server,env,secrets,verify} = connection, owner = space(project), version = versionOf(connection);
         if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(owner)) throw new PluginError("invalid","공간 이름을 확인하세요.");
         const key = JSON.stringify([owner,plugin.name,server]);
         const known = running.get(key);
         if (known?.version === version) return known.server;
         end(key);
-        const place = {root,data:join(data(),owner,plugin.name),env,prepare:() => Promise.all([ending.get(key),verify?.()])};
+        const place = {root,data:join(data(),owner,plugin.name),env,secrets,prepare:() => Promise.all([ending.get(key),verify?.()])};
         const started = pluginServer(plugin.servers[server],place,{report,changed:uri => changed?.(plugin.name,uri),failed:error => failed?.(plugin.name,revision,error)});
-        running.set(key,{plugin:plugin.name,version,server:started});
+        running.set(key,{plugin:plugin.name,revision,version,server:started});
         return started;
     }
     return {
@@ -97,9 +104,13 @@ export function createServers({enabled,space,data,report,changed,failed}: Ports)
             if (!found || server === undefined) throw new PluginError("plugin-stopped","이 프로젝트에서 플러그인의 서버가 꺼져 있습니다.");
             return callOwnTool(found.plugin,runningServer(project,{...found,server,name}),project,tool,input,signal);
         },
-        /** Ends the servers of this plugin that are not the ones `now` names. Resolves once they are gone. */
-        async settle(name: string, now?: Enabled) {
-            for (const [key,{plugin,version}] of [...running]) if (plugin === name && (!now || version !== versionOf(now))) end(key);
+        /** What the servers of this version printed as errors. */
+        output:(name: string, revision: string) => [...running.values()].filter(r => r.plugin === name && r.revision === revision).map(r => r.server.output()).filter(Boolean).join("\n"),
+        /** Ends the servers of this plugin that are not the ones `now` names, or whose space has none of its `projects`. Resolves once they are gone. */
+        async settle(name: string, now?: Enabled, projects: "all" | readonly string[] = "all") {
+            told.clear();
+            const owners = projects === "all" ? undefined : new Set(projects.map(space));
+            for (const [key,{plugin,version}] of [...running]) if (plugin === name && (!now || version !== versionOf(now) || owners && !owners.has((JSON.parse(key) as string[])[0]))) end(key);
             await Promise.all([...ending].filter(([key]) => (JSON.parse(key) as string[])[1] === name).map(([,gone]) => gone));
         },
         async stop() {

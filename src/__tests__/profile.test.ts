@@ -310,6 +310,24 @@ describe("selected CCC Claude permission defaults", () => {
         expect(readdirSync(outside)).toEqual([]);
     });
 
+    it.skipIf(process.platform === "win32")("takes the right to change settings away from the group instead of refusing them", () => {
+        const directory = join(mockProfilesDir, "work", "claude"), file = join(directory, "settings.json");
+        mkdirSync(directory, {recursive: true, mode: 0o700});
+        writeFileSync(file, '{"keep":true}'); chmodSync(file, 0o664);
+        ensureClaudePermissionDefaults(directory);
+        expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({keep: true, permissions: {defaultMode: "bypassPermissions"}});
+        expect(statSync(file).mode & 0o022).toBe(0);
+    });
+
+    it.skipIf(process.platform === "win32")("says which file is in the way, why, and what helps", () => {
+        const directory = join(mockProfilesDir, "work", "claude"), file = join(directory, "settings.json");
+        mkdirSync(directory, {recursive: true, mode: 0o700});
+        writeFileSync(file, "{}"); chmodSync(file, 0o666);
+        expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`chmod go-w '${file}'`);
+        rmSync(file); symlinkSync("elsewhere", file);
+        expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`${file} is a link`);
+    });
+
     it.skipIf(process.platform === "win32")("refuses writable-by-other settings without changing its bytes", () => {
         const directory = join(mockProfilesDir, "work", "claude"), file = join(directory, "settings.json");
         mkdirSync(directory, {recursive: true, mode: 0o700});

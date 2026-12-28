@@ -62,6 +62,18 @@ it.each([["engine-missing",true],["engine-unavailable",true],["engine-unsupporte
     container.end();
 });
 
+it("still knows the request of a container whose answer was lost after another one was prepared", async () => {
+    const form = await preparing();
+    form.sent[0].refuse("unconfirmed");
+    await settle();
+    await form.choose("b");
+    form.sent[1].refuse("engine-unavailable");
+    await settle();
+    await form.choose("a");
+    expect(form.sent).toHaveLength(3);
+    expect(form.sent[2].requestId).toBe(form.sent[0].requestId);
+    expect(form.sent[2].requestId).not.toBe(form.sent[1].requestId);
+});
 it("repeats the request of a container whose answer was lost, also when an earlier container was refused meanwhile", async () => {
     const form = await preparing();
     await form.choose("b");

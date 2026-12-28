@@ -3,7 +3,7 @@ import { isAbsolute, join, relative } from "node:path";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
 import { openConversations } from "../../agent/adapters/past-open.js";
 import { pastConversations, type PastConversation } from "../../agent/adapters/past.js";
-import { talkRuntimes, type TalkRuntime } from "../../agent/domain/conversation.js";
+import { talkRuntimes, type TalkRuntime } from "../../agent/domain/index.js";
 import { around, treeOf, treesOf } from "../../git/adapters/origins.js";
 import { profileClaudeDir, profileCodexDir } from "../../home-layout.js";
 import type { Projects } from "../../project/application/projects.js";

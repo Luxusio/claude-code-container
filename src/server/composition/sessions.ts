@@ -22,7 +22,7 @@ import { agentProfile, isTool, oneFolder, prepareAgent, profileId, toolCommand, 
 import { typedCommand, typedReferences } from "./typed-session.js";
 import { conversations, forks, type Resumed } from "./conversations.js";
 import { folderHolds } from "./folder-holds.js";
-import { talkRuntimes, type TalkRuntime } from "../../agent/domain/conversation.js";
+import { talkRuntimes, type TalkRuntime } from "../../agent/domain/index.js";
 import type { Kept, PastTalks, TalkPlace } from "./past-talks.js";
 import { sessionList, type ElsewherePort } from "./session-list.js";
 import { placeOf, referencesOf, refuseArchived, resolveFolders } from "./session-place.js";

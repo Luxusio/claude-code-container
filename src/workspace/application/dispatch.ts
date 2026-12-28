@@ -22,10 +22,10 @@ export function createWorkspaceRemovalDispatch<Identity, Content, Result>(ports:
         const resolved = ports.resolveSource(sourcePath);
         const wsPath = ports.workspacePath(resolved, branch);
         if (!ports.destinationExists(wsPath)) return { kind: "missing", destinationPath: wsPath };
-        ports.assertRequestedBranch(wsPath, branch, resolved);
+        ports.assertRequestedBranch(wsPath, branch, resolved, opts?.force === true);
         if (opts?.force !== true) {
             const unreachable: string[] = [];
-            ports.observeUnreachableRepositories(wsPath, unreachable);
+            ports.observeUnreachableRepositories(wsPath, unreachable, resolved);
             if (unreachable.length > 0) {
                 return { kind: "unmanaged", paths: unreachable.map(path => ({ path, content: ports.observePathContent(path) })) };
             }

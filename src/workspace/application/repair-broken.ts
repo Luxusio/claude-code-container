@@ -165,6 +165,8 @@ export function createBrokenWorkspaceRepair<A extends WorkspaceRepairAuthority>(
                         sourceRepo.path,
                         staleRegistrationPath,
                         staleRegistrationFence,
+                        false,
+                        destPath,
                     ),
                 );
                 operationGuard();
@@ -206,7 +208,7 @@ export function createBrokenWorkspaceRepair<A extends WorkspaceRepairAuthority>(
             ports.requireWorktreeRegistrationFence(registrationFence, destPath);
             let preservedContentMerge: PreservedContentMerge | null = null;
             if (backup && backupIdentity) {
-                preservedContentMerge = ports.createPreservedContentMerge(destPath);
+                preservedContentMerge = ports.createPreservedContentMerge(destPath, backup);
                 operationGuard();
                 if (!ports.isValidWorktree(destPath, sourceRepo.path)) {
                     throw new Error("Created worktree ownership could not be verified.");
@@ -235,6 +237,7 @@ export function createBrokenWorkspaceRepair<A extends WorkspaceRepairAuthority>(
                         staleRegistrationPath,
                         quarantinedStaleRegistration.location.path,
                     );
+                    ports.keepRegistration(quarantinedStaleRegistration);
                 } else {
                     ports.commitQuarantinedMissingWorktreeRegistration(quarantinedStaleRegistration);
                     quarantinedStaleRegistration = null;
@@ -248,6 +251,7 @@ export function createBrokenWorkspaceRepair<A extends WorkspaceRepairAuthority>(
                     ?? (ports.defaultRemoveMergedBackup());
                 operationGuard();
                 ports.assertQuarantinedIdentity(backup.path, backupIdentity, "directory");
+                ports.startDeleting(backup);
                 ports.unlinkMergeDependencyLinks(preservedContentMerge);
                 ports.assertQuarantinedIdentity(backup.path, backupIdentity, "directory");
                 removeMergedBackup(backup.path);

@@ -1,7 +1,7 @@
 import { qemuCommandTimeout } from "../domain/qemu-image-disk-target.mjs";
 import { publicLab } from "../domain/qemu-lifecycle.mjs";
 import { normalizeGuestTransferPolicy as normalizePolicy, withGuestTransferOperation, skippedFiles } from "../domain/qemu-guest-transfer.mjs";
-import { ownedDataPath, snapshotName as parseSnapshotName } from "../domain/qemu-owned-data.mjs";
+import { ownedDataPath, earlierSnapshotName, snapshotName as parseSnapshotName } from "../domain/qemu-owned-data.mjs";
 /** @typedef {import('../ports/qemu-owned-data.mjs').QemuOwnedDataArguments} Args */
 /** @typedef {import('../domain/qemu-owned-data.mjs').QemuOwnedLab} Lab */
 /** @param {import('../ports/qemu-owned-data.mjs').QemuOwnedDataPorts} ports */
@@ -59,7 +59,10 @@ export function createQemuOwnedDataApplication(ports) {
         const selectedById = (action === "restore" || action === "delete") && args.snapshotId !== undefined;
         const selected = selectedById ? snapshots.find((snapshot) => snapshot.id === args.snapshotId) : undefined;
         if (selectedById && !selected) return { ok: false, error: "snapshot-not-found", snapshotId: args.snapshotId };
-        const snapshotName = selected ? selected.name : parseSnapshotName(args.snapshotName);
+        const parsedName = selected ? selected.name : parseSnapshotName(args.snapshotName);
+        const earlier = action === "create" || snapshots.some((snapshot) => snapshot.name === parsedName) ? undefined
+            : snapshots.find((snapshot) => snapshot.name === earlierSnapshotName(args.snapshotName));
+        const snapshotName = earlier ? earlier.name : parsedName;
         if (!snapshotName || (selected && parseSnapshotName(snapshotName) !== snapshotName)) return { ok: false, error: "invalid-snapshot-name" };
         const existingIndex = snapshots.findIndex((snapshot) => snapshot.name === snapshotName);
         if (action === "create" && existingIndex >= 0) return { ok: false, error: "snapshot-already-exists", snapshotName };

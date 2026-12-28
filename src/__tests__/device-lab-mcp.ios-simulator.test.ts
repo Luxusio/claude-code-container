@@ -614,14 +614,21 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
             arguments: { action: "stop", deviceId: ownedDeviceId },
         });
         expect(rejectedRecordStop.isError).toBe(true);
-        expect((rejectedRecordStop.content as Array<{ text?: string }>)[0].text).toContain("recording-local-path-stage-file-too-small");
+        expect((rejectedRecordStop.content as Array<{ text?: string }>)[0].text).toContain("ended without a video");
         expect(readFileSync(customRecordingPath, "utf8")).toBe("original");
-        const pendingRecordStatus = await client.callTool({
+        const lostRecordStatus = await client.callTool({
             name: "record_video",
             arguments: { action: "status", deviceId: ownedDeviceId },
         });
-        expect(parseToolJson(pendingRecordStatus).recording).toEqual(expect.objectContaining({ active: false }));
-        writeFileSync(recordStartPayload.recording.stagingPath, "fakevideo");
+        expect(parseToolJson(lostRecordStatus).recording).toBeNull();
+        const secondRecordStart = await client.callTool({
+            name: "record_video",
+            arguments: { action: "start", deviceId: ownedDeviceId, localPath: customRecordingPath },
+        });
+        expect(secondRecordStart.isError, JSON.stringify(secondRecordStart)).not.toBe(true);
+        const secondStagingPath = parseToolJson(secondRecordStart).recording.stagingPath;
+        await recorderWrote(secondStagingPath);
+        writeFileSync(secondStagingPath, "fakevideo");
         const recordStop = await client.callTool({
             name: "record_video",
             arguments: { action: "stop", deviceId: ownedDeviceId },
@@ -992,7 +999,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         expect(log).toContain("xcrun simctl erase CREATED-IOS-UDID");
         expect(log).toContain("xcrun simctl io CREATED-IOS-UDID screenshot ");
         const recordingStagePaths = [...log.matchAll(/xcrun simctl io CREATED-IOS-UDID recordVideo (\S+)/g)].map((match) => match[1]);
-        expect(recordingStagePaths).toHaveLength(5);
+        expect(recordingStagePaths).toHaveLength(6);
         expect(recordingStagePaths.every((path) => path.includes("/.recording-stage-") && path.endsWith("/payload"))).toBe(true);
         expect(recordingStagePaths.every((path) => !existsSync(path))).toBe(true);
         expect(log).toContain("xcrun simctl delete CREATED-IOS-UDID");

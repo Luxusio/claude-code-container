@@ -3,7 +3,7 @@ import { hold, imported, sources } from "./guard.js";
 
 /** Those that open, make, change or delete a file. To look for a name or for what stands there is no danger. */
 const touching = /^(readFile|writeFile|appendFile|open|openAsBlob|createReadStream|createWriteStream|copyFile|cp|rename|rm|rmdir|unlink|truncate|link|symlink|mkdir|chmod|chown|promises|\*$)/;
-const single = ["src/inbox/adapters/conflicts.ts","src/task/adapters/images.ts","src/mcp/adapters/mcp-forward.ts","src/plugin/adapters/copies.ts","src/plugin/adapters/skill-copies.ts","src/codex-clipboard-image.ts",
+const single = ["src/inbox/adapters/conflicts.ts","src/task/adapters/images.ts","src/mcp/adapters/mcp-forward.ts","src/mcp/adapters/claude-document.ts","src/plugin/adapters/copies.ts","src/plugin/adapters/skill-copies.ts","src/codex-clipboard-image.ts",
     "src/scanner.ts","src/tooling/adapters/mise-config.ts"];
 
 it("opens the files that a container can write only with @ccc/safe-files",() => {

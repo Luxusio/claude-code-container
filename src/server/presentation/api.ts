@@ -12,7 +12,7 @@ import { change } from "../../git/adapters/process.js";
 import type { Events } from "../application/events.js";
 import type { SessionClosing } from "../composition/closing.js";
 import type { Sessions } from "../composition/sessions.js";
-import { conversationId, talkRuntimes } from "../../agent/domain/conversation.js";
+import { conversationId, talkRuntimes } from "../../agent/domain/index.js";
 import { nobodyCanTell, type Operations } from "../application/operations.js";
 import { askBeforeDisconnect, typed, type Feature } from "./feature.js";
 

@@ -1,6 +1,6 @@
 import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
-import { processAnswerMs } from "@ccc/device-lab/providers/domain/process-identity.mjs";
+import { parseLinuxProcessStat, processAnswerMs } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsTasklistPath, hiddenWindowsPowerShellArgs } from "@ccc/device-lab/windows-system-powershell.js";
 import { createSessionLockLiveness } from "./session/application/session-lock-liveness.js";
@@ -66,10 +66,11 @@ function observeProcessStart(pid: number, fixed?: true): ProcessStartObservation
                 || !fields.slice(1, 19).every((field) => /^-?[0-9]+$/.test(field))) {
                 return { status: "unknown" };
             }
-            if (fields[0] === "Z" || fields[0] === "X") return { status: "missing" };
+            if (parseLinuxProcessStat(stat, pid)?.ended) return { status: "missing" };
             return { status: "found", token: `linux:${fields[19]}` };
         } catch (error) {
-            return (error as NodeJS.ErrnoException).code === "ENOENT"
+            // A system can hide the programs of other users there. Only the number itself tells whether somebody has it.
+            return (error as NodeJS.ErrnoException).code === "ENOENT" && probeDeviceRuntimeProcessLiveness(pid) === "exited"
                 ? { status: "missing" }
                 : { status: "unknown" };
         }

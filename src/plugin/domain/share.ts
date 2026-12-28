@@ -11,8 +11,8 @@ export interface Offers {
 }
 /** A value of a rule that somebody else may want to choose differently. */
 export interface Candidate {
-    /** Where it stands, for example `steps.2.input.channel`. All places with the same value and meaning. */
-    at: string[];
+    /** Where it stands, for example `["steps","2","input","channel"]`. All places with the same value and meaning. A name may contain dots. */
+    at: string[][];
     title: string;
     value: string;
     type: string;
@@ -20,7 +20,7 @@ export interface Candidate {
     always: boolean;
     optional?: true;
 }
-/** What stands at a place of a document, such as `steps.2.input`. */
+/** What stands at a place of a document, such as `["steps","2","input"]`. */
 export const at = (value: unknown, path: string[]) => path.reduce<unknown>((v,key) => Array.isArray(v) ? v[Number(key)] : isObject(v) ? v[key] : undefined,value);
 const isConstant = (value: unknown): value is string => typeof value === "string" && !!value.trim() && !value.includes("{{");
 
@@ -29,9 +29,9 @@ export function candidates(definition: Data, {operations,triggers}: Offers): Can
     const found: Candidate[] = [];
     function add(path: string[], value: unknown, title: string, type: string, always: boolean, optional = false) {
         if (!isConstant(value)) return;
-        const same = found.find(c => c.type === type && c.value === value), place = path.join(".");
-        if (same) same.at.push(place);
-        else found.push({at:[place],title:title.replace(/\s*\([^()]*\)$/,""),value,type,always,...(optional ? {optional:true} : {})});
+        const same = found.find(c => c.type === type && c.value === value);
+        if (same) same.at.push(path);
+        else found.push({at:[path],title:title.replace(/\s*\([^()]*\)$/,""),value,type,always,...(optional ? {optional:true} : {})});
     }
     const trigger = definition.trigger as {type: string; settings: Data};
     for (const {key,title,type,choicesFrom,address} of triggers.find(t => t.id === trigger.type)?.settings ?? []) {
@@ -57,13 +57,13 @@ export function candidates(definition: Data, {operations,triggers}: Offers): Can
 export function blanked(definition: Data, chosen: readonly Candidate[]): Pick<Prepared,"blanks" | "definition"> {
     const next = structuredClone(definition), blanks: Blank[] = [];
     for (const {at:places,title,type,optional} of chosen) {
-        const [last] = places[0].split(".").slice(-1), base = /^[A-Za-z][A-Za-z0-9_-]*$/.test(last) && last !== "value" ? last.slice(0,30) : type.split("/").pop()!.slice(0,30);
+        const last = places[0].at(-1)!, base = /^[A-Za-z][A-Za-z0-9_-]*$/.test(last) && last !== "value" ? last.slice(0,30) : type.split("/").pop()!.slice(0,30);
         let id = base;
         for (let n = 2; blanks.some(b => b.id === id); n++) id = base + n;
         blanks.push({id,title,type,...(optional ? {optional} : {})});
         for (const place of places) {
-            const path = place.split("."), key = path.pop()!, holder = at(next,path) as Data;
-            holder[key] = "{{blank." + id + "}}";
+            const holder = at(next,place.slice(0,-1)) as Data;
+            holder[place.at(-1)!] = "{{blank." + id + "}}";
         }
     }
     return {blanks,definition:next};
@@ -100,8 +100,10 @@ export interface Share { name: string; title: string; description?: string; auto
 /** The files of a plugin with one automation. People who have no CCC find in the README what it is. */
 export function packaged({name,title,description,automation,needs}: Share): SourceFile[] {
     const json = (value: unknown) => JSON.stringify(value,null,2) + "\n", path = "automations/" + name + ".json", used = pluginsOf(automation);
+    // The author may write several lines. The format allows one.
+    const line = description?.replace(/\s+/g," ").trim();
     const files: Record<string,string> = {
-        [pluginFile]:json({$schema:"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",name,version:"1.0.0",...(description ? {description} : {}),
+        [pluginFile]:json({$schema:"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",name,version:"1.0.0",...(line ? {description:line} : {}),
             extensions:{[vendor]:{api:pluginApi,title,automations:[path],...(used.length ? {needs:used.map(plugin => needs.find(n => n.plugin === plugin) ?? {plugin})} : {})}}}),
         [path]:json({id:name,...automation}),
         "README.md":["# " + title,...(description ? [description] : []),"CCC의 **플러그인 → 플러그인 추가**에서 이 저장소의 주소를 넣으면 설치됩니다. 설치만으로는 시작하지 않습니다. **자동화 → 새 자동화**의 준비된 자동화에서 고르고 빈칸을 채운 뒤 켜세요.",
