@@ -65,7 +65,7 @@ export const createThreadFeature: FeatureFactory = context => {
     services.threads = {
         tools(server,own,session) {
             const project = home(own);
-            if (hasMain(project)) registerThreadTools(server,threads,project,session,{main:threads.isMain(project,session),kept:path => family(project,known()).flatMap(id => keptFile(id,path)?.path ?? [])[0]});
+            if (hasMain(project)) registerThreadTools(server,threads,project,session,{main:threads.isMain(project,session),asked:id => registry(own)?.askedByUser(id) ?? false,kept:path => family(project,known()).flatMap(id => keptFile(id,path)?.path ?? [])[0]});
         },
         briefing:(project,session,first) => threads.briefing(home(project),session,first),
         wakes:(project,session,waiting) => threads.wakes(home(project),session,waiting),

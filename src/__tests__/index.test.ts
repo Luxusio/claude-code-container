@@ -3,7 +3,7 @@ import { canonicalProjectPath, projectPathsEquivalent, projectIdentityPath, hash
 import { getContainerName, isContainerImageOutdated } from '../docker.js'
 import { MISE_VOLUME_NAME, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, EXCLUDE_ENV_KEYS } from '../utils.js'
 import { runWorktreeLifecycleOperation } from '../workspace/composition/worktree-lifecycle.js'
-import { main, parseArgs, workspaceRemovalFailureNote, informationalCommand, resolveExecTools, maybeAttachCodexClipboardImageForCommand, buildToolInvocation, replaceStoppedContainerWithoutInterruptingSessions, stoppedContainerReplacementBlockReason, containerReplacementBlockReason, withWorkspaceRemovalLifecycleLock, removeWorkspaceContainerByIdentity, removeManagedWorkspaceContainerByIdentity, removeWorkspaceContainers, listWorkspaceContainerNames, prepareWorkspaceContainerRemovalPlan, removePreparedWorkspaceContainers, createWorktreeSessionLock, workspaceRemovalCompleted, workspaceRemovalAdvice, removeWorkspaceThenContainers, RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE, INITIALLY_RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE, containerUpdateDeferredMessage, CONTAINER_SETUP_RESTART_MESSAGE, ensureSetupContainerAvailable, ensureToolsForSetupContainer, withContainerSetupReadiness, strandedBranchNotice } from '../index.js'
+import { main, parseArgs, workspaceRemovalFailureNote, informationalCommand, unknownArgument, resolveExecTools, maybeAttachCodexClipboardImageForCommand, buildToolInvocation, replaceStoppedContainerWithoutInterruptingSessions, stoppedContainerReplacementBlockReason, containerReplacementBlockReason, withWorkspaceRemovalLifecycleLock, removeWorkspaceContainerByIdentity, removeManagedWorkspaceContainerByIdentity, removeWorkspaceContainers, listWorkspaceContainerNames, prepareWorkspaceContainerRemovalPlan, removePreparedWorkspaceContainers, createWorktreeSessionLock, workspaceRemovalCompleted, workspaceRemovalAdvice, removeWorkspaceThenContainers, RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE, INITIALLY_RUNNING_CONTAINER_UPDATE_DEFERRED_MESSAGE, containerUpdateDeferredMessage, CONTAINER_SETUP_RESTART_MESSAGE, ensureSetupContainerAvailable, ensureToolsForSetupContainer, withContainerSetupReadiness, strandedBranchNotice } from '../index.js'
 import { getToolByName } from '../tool-registry.js'
 import { labsCli } from '../lab-runner-admin.js'
 
@@ -1090,6 +1090,9 @@ describe('informationalCommand', () => {
     [['--env', 'CI=true', '--help'], 'help'],
     [['--runtime', 'docker', '--version'], 'version'],
     [['@feature', '--env', 'CI=true', '--help'], 'help'],
+    [['rm', '--help'], 'help'],
+    [['@feature', 'rm', '-h'], 'help'],
+    [['clean', '--all', '--help'], 'help'],
   ] as const)('recognizes %j without preparing a workspace', (args, expected) => {
     expect(informationalCommand([...args])).toBe(expected)
   })
@@ -1097,6 +1100,15 @@ describe('informationalCommand', () => {
   it('does not intercept tool-specific flags', () => {
     expect(informationalCommand(['claude', '--version'])).toBeNull()
     expect(informationalCommand(['npm', '--help'])).toBeNull()
+    expect(informationalCommand(['labs', 'run', 'npm', '--help'])).toBeNull()
+  })
+
+  it('names what a deleting command does not know', () => {
+    expect(unknownArgument(['rm', 'feature'])).toBe('feature')
+    expect(unknownArgument(['stop', '--al'])).toBe('--al')
+    expect(unknownArgument(['clean', '--dryrun'])).toBe('--dryrun')
+    expect(unknownArgument(['profile', 'rm', 'work', 'home'])).toBe('home')
+    for (const known of [['rm', '-f'], ['stop', '--force'], ['clean', '--volumes', '--all', '--dry-run', '--yes'], ['profile', 'rm', 'work'], ['npm', 'x']]) expect(unknownArgument(known)).toBeUndefined()
   })
 })
 

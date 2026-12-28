@@ -715,6 +715,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** Not for the work of an automation. */
         mayAutomate(id: string) { const s = lookup(id,id); return !s.assigned || s.origin === "user"; },
+        /** Whether the user lets this session work in another environment than its own. */
+        mayLeaveTo: (id: string, environment: string) => { const s = find(id); return s !== undefined && permission(s).environments.includes(environment); },
         /** The present turn began with words of the user. */
         askedByUser: (id: string) => find(id)?.turn === "user",
         /** The session that a request with this ID started. */

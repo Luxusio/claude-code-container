@@ -35,6 +35,8 @@ function environment(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 /** Neither a question nor a change needs these, so the program that a repository names there never runs. Also for worktree.ts. */
 export const neverStarted = ["core.fsmonitor=false","protocol.ext.allow=never"];
+/** With the user's submodule.recurse Git would also reset the files inside of submodules, which no preview shows. */
+export const withoutSubmodules = "submodule.recurse=false";
 const never = [...neverStarted,...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
 const settings = (list: string[]) => list.flatMap(setting => ["-c",setting]);
 

@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { terminalEnvironment } from "../../tooling/domain/terminal-environment.js";
 import { basename, resolve } from "path";
 import type { ContainerExecPorts, ContainerExecReport, ContainerExecReadinessPorts, ContainerExecReplacementPorts, ContainerExecReplacementReason } from "../ports/container-exec.js";
-import { runContainerCommand } from "../../container-command.js";
+import { finishScript, runContainerCommand, sessionMarker } from "../../container-command.js";
 import { deviceBrokerSharing } from "../../device-broker-sharing.js";
 import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE } from "../../utils.js";
 import { ensureExecClipboard, validateClipboardSelection } from "../../clipboard-server.js";
@@ -266,8 +267,10 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             return { ok: false, status: result.status, reason: result.reason, ...(result.cause === undefined ? {} : { cause: result.cause }) };
         },
         launchCommand(prepared, interaction) {
+            const session = randomUUID();
             return runContainerCommand(prepared.runtime,
-                [...prepared.prefix, ...(interaction.terminal ? ["-it", ...prepared.terminalEnvironment] : []), prepared.target, ...prepared.command], interaction.interactive, prepared.runner);
+                [...prepared.prefix, ...(interaction.terminal ? ["-it", ...prepared.terminalEnvironment] : []), "-e", `${sessionMarker}=${session}`, prepared.target, ...prepared.command],
+                interaction.interactive, prepared.runner, ["exec", prepared.target, "/bin/sh", "-c", finishScript, "ccc", session]);
         },
         disposeCommand: prepared => prepared.dispose(),
         reportConversationFiles(target, projectId) {
