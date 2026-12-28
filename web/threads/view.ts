@@ -1,7 +1,6 @@
 import { family, homeId } from "../../src/project/domain/home.js";
 import { talkRuntimes } from "../../src/agent/domain/conversation.js";
-import { isRepairable } from "../../src/environment/domain/engine-causes.js";
-import type { App, Send } from "../app/contract";
+import { RequestError, type App, type Send } from "../app/contract";
 import { keepPut } from "../app/dom";
 import { placeIn, placeOfCheckout } from "../app/family";
 import { placeMark } from "../sessions/parts/session";
@@ -15,6 +14,7 @@ import type { FoundTalk } from "../sessions/past";
 import { nameOf, sessionState, shortAgo, toolName } from "../sessions/parts/state";
 import { archiveTalk } from "../sessions/talk-archive";
 import { olderWords, onArchive, openTalk } from "../sessions/talks";
+import { lacksContainer } from "../sessions/place";
 import { startSession, undecided } from "../sessions/start";
 import { complete, sessionMenu } from "../sessions/menu";
 import { answerAsk, askCard } from "../talk/ask";
@@ -120,13 +120,15 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const {createContainer} = await import("../sessions/container");
         return new Promise<boolean>((done,failed) => {
             let tried = false;
+            const looks = h("p",{class:"ui-quiet",attrs:{role:"status"}},"컨테이너를 확인하는 중입니다.");
             const box = h("div",{class:"thread-prepare"}), end = (run: () => void) => { container.end(); box.remove(); run(); };
-            const container = createContainer(app,of.name,() => place,() => place,{changed({state}) {
+            const container = createContainer(app,of.name,() => place,() => place,{after:"준비되면 보냅니다.",changed({state}) {
+                looks.hidden = state !== "checking";
                 if (tried && state === "ready") end(() => { done(false); });
                 // They have asked for another look, and it would only have to be prepared.
                 else if (tried && state === "prepare") go();
             },local:() => { end(() => { done(true); }); }});
-            box.append(h("p",{class:"ui-quiet"},"컨테이너가 준비되면 보냅니다."),container.root,button("보내지 않기",() => { end(() => { failed(new Error("컨테이너를 준비하지 않았습니다.")); }); },{kind:"quiet"}));
+            box.append(looks,container.root,button("보내지 않기",() => { end(() => { failed(new RequestError("aborted","The user did not want to send it.")); }); },{kind:"quiet"}));
             box.dataset.fixed = String(!canMove);
             box.dataset.project = shownFor;
             preparing.append(box);
@@ -146,7 +148,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const {session,project:opened} = await run().catch(async (error: unknown) => {
             const {code} = error as {code?: string};
             // Without Docker nothing can be prepared, but the same place says so and offers this computer.
-            if (code !== "environment-not-ready" && !isRepairable(code)) throw error;
+            if (!lacksContainer(code)) throw error;
             // The folder of the thread may only be connected now.
             if (params.thread !== undefined) await Promise.all([store.load(),threads.refresh()]);
             const thread = params.thread === undefined ? undefined : read?.threads.find(t => t.id === params.thread), own = store.project(thread?.project ?? of);
@@ -294,7 +296,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         // What is said from now on is not in there.
         if (read?.main?.session !== undefined && pastMain !== undefined) { readAt.delete(pastMain); pastMain = undefined; } else if (talkOf) pastMain = talkOf.id;
         talk.show(sessionOf(read?.main?.session),true,focus,{key,project:of.id,placeholder:of.name + "에 말하기",tools:tool,
-            empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 오른쪽에서 그대로 이어갈 수 있습니다." : ""),
+            empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
             ...(read && !read.main ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),tool:now,say:(id,text,send,by = now) => say(send,of.id,{tool:by as Tool},id,text)});
     }
     function drawThread(focus: boolean) {
