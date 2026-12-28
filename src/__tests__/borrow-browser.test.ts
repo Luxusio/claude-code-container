@@ -1,8 +1,9 @@
 // A real browser and a real page. Skipped where no Chrome is installed.
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chrome, program } from "../borrow/adapters/chrome.js";
@@ -19,7 +20,11 @@ const page = (cookie = "") => `<!doctype html><title>가게</title><h1>${cookie.
 <script>console.error("망가짐");fetch("/missing?token=abc")</script>`;
 let home: string, server: Server, site: string, orders: string[], visits: string[], open: Running[];
 beforeEach(async () => {
+    // Chrome asks Windows and macOS for folders of the user, which have to be there in the other home too.
+    const real = homedir();
     home = temporaryHome();
+    if (process.platform === "win32") mkdirSync(join(home,"AppData","Local"),{recursive:true});
+    if (process.platform === "darwin") { mkdirSync(join(home,"Library")); symlinkSync(join(real,"Library","Keychains"),join(home,"Library","Keychains")); }
     vi.stubEnv("HOME",home);
     vi.stubEnv("USERPROFILE",home);
     vi.stubEnv("DISPLAY","");
@@ -47,7 +52,7 @@ afterEach(async () => {
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true,maxRetries:5});
 });
-const start = async (gone = vi.fn()) => { const own = await chrome.start("one",gone); open.push(own); return own; };
+const start = async (gone = vi.fn()) => { const own = await chrome.start("one",() => true,gone); open.push(own); return own; };
 const refOf = ({text}: View, name: string) => new RegExp('"' + name + '"[^\\n]*\\[ref=(\\w+)\\]').exec(text)![1];
 
 it.skipIf(!installed)("shows a page without passwords and tokens, and does exactly what was agreed", async () => {
@@ -58,7 +63,7 @@ it.skipIf(!installed)("shows a page without passwords and tokens, and does exact
     expect(view.text).toContain("홍길동 님");
     expect(view.text).not.toContain("geheim");
     expect(view.picture!.length).toBeGreaterThan(1000);
-    expect(browser.log().join("\n")).toMatch(/error: 망가짐[^]*404: GET \S+\/missing$/m);
+    expect(browser.log().join("\n")).toMatch(/error: 망가짐[^]*404: GET \S+\/missing\?token=…$/m);
     const plan = await browser.plan([{do:"type",ref:refOf(view,"메모"),text:"안녕 & 잘 가"},{do:"choose",ref:refOf(view,"크기"),text:"크게"},{do:"tap",ref:refOf(view,"주문")}]);
     expect(plan.steps.map(s => [s.do,s.name,s.text])).toEqual([["type","메모","안녕 & 잘 가"],["choose","크기","크게"],["tap","주문",undefined]]);
     expect(plan.pictures).toHaveLength(1);

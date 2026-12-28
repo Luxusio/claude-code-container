@@ -1,14 +1,16 @@
 import { complete, isLooking, siteOf, wrongIn, type Step } from "../domain/index.js";
-import { Unfit, type Holder, type LoanPorts, type Running, type View } from "../ports/index.js";
+import { Elsewhere, Unfit, type Holder, type LoanPorts, type Running, type View } from "../ports/index.js";
 
 /** What the tool answers. `picture` goes beside the text. */
-export interface Answer { state: string; [more: string]: unknown; picture?: Buffer }
-interface Loan extends Holder { browser: string; name: string; sites: Set<string>; running?: Running; /** The card that the user has not answered. */ card?: string; pictures: Buffer[]; over?: true; /** One thing after the other: a page has one state. */ turn: Promise<unknown> }
+export interface Answer { state: string; [more: string]: unknown; picture?: Buffer; /** JPEG if nothing is said. */ pictureType?: string }
+interface Loan extends Holder { browser: string; name: string; /** What the user agreed to open. */ opened: Set<string>; running?: Running; /** The card that the user has not answered. */ card?: string; pictures: Buffer[]; over?: true; /** One thing after the other: a page has one state. */ turn: Promise<unknown> }
 
 const refused = (why: string): Answer => ({state:"refused",why});
 const nothing = refused("You have no browser. Get one with device_borrow.");
 const asked: Answer = {state:"asked",next:"The user decides on a card in CCC. Go on with something else, or end your turn. CCC tells you the decision. Do not ask again."};
 const shown = ({picture,...view}: View, state: string, more: object = {}): Answer => ({state,...more,...view,...(picture ? {picture} : {})});
+/** Of a place without an agreement the agent learns only where it is. */
+const elsewhere = ({message,place,tabs}: Elsewhere): Answer => ({state:"elsewhere",site:place,why:message,next:"To look at it, call device_borrow with the address " + place + "/ and the user decides. The page stays as it is meanwhile. To go back, open an earlier address with device_borrow" + (tabs ? " or see another tab" : "") + ".",...(tabs ? {tabs} : {})});
 const words = (error: unknown) => error instanceof Error ? error.message.split("\n")[0] : String(error);
 
 /** Signed-in browsers that agents have now. This lives as long as the server: when it ends, the browsers end too and nobody has one. */
@@ -33,18 +35,21 @@ export function createLoans(ports: LoanPorts) {
         const id = ports.id(), left = new AbortController();
         let give: ((answer: Answer) => void) | undefined;
         const quick = new Promise<Answer>(done => { give = done; });
-        const deliver = (answer: Answer) => {
+        const deliver = (answer: Answer, agreed: boolean) => {
             left.abort();
             if (give) return give(answer);
-            // What a page says goes only into the answer of a tool, never into a message of CCC.
-            const {state,why,done} = answer;
-            ports.tell(loan,(state === "done" || state === "open" ? "The user agreed, and it is done. Look at the page with borrowed_see." : "Not done: " + String(why ?? state) + (done ? " Steps that were carried out: " + String(done) + "." : "")),id);
+            // A message counts as words of CCC. What a page says is never in it, also not what went wrong there.
+            const {state,done} = answer;
+            ports.tell(loan,!agreed ? "The user said no. Do not ask for the same again. Go on without it, or say what you cannot do."
+                : loan.over ? "The user agreed, but the browser did not start. You can ask for it again later."
+                : state === "stopped" ? "The user agreed, but CCC stopped after " + String(done) + " of the steps. Look at the page with borrowed_see."
+                : state === "refused" ? "The user agreed, but it did not work. Look at the page with borrowed_see." : "The user agreed, and it is done. Look at the page with borrowed_see.",id);
         };
         loan.card = id;
         const canAsk = ports.ask(loan,id,tool,{browser:loan.name,...about,...(loan.local ? {local:"yes"} : {})},(allow,keep) => {
             loan.card = undefined;
             loan.pictures = [];
-            void (async () => allow ? yes(keep) : no())().catch((error: unknown) => refused(words(error))).then(deliver).catch(ports.report);
+            void (async () => allow ? yes(keep) : no())().catch((error: unknown) => refused(words(error))).then(answer => { deliver(answer,allow); }).catch(ports.report);
         });
         if (!canAsk) { loan.card = undefined; return refused("CCC cannot ask the user now. Try again later."); }
         ports.changed(loan.project);
@@ -58,12 +63,20 @@ export function createLoans(ports: LoanPorts) {
         loan.turn = next;
         return next;
     };
-    /** Opens the page in the browser, which starts now if it does not run. */
-    const enter = (loan: Loan, address: string) => inTurn(loan,async () => {
+    /** What the user agreed to open: in this loan, or for the project for good. */
+    const agreedTo = (loan: Pick<Loan,"browser" | "project" | "opened">) => [...loan.opened,...ports.browsers().find(b => b.id === loan.browser)?.agreed.filter(a => a.project === loan.project).map(a => a.address) ?? []];
+    const isAgreed = (loan: Parameters<typeof agreedTo>[0], site: string) => agreedTo(loan).some(a => siteOf(a) === site);
+    /** What the browser shows, as far as the user agreed to it. */
+    const look = async (loan: Loan, state: string, more: object = {}, tab?: number): Promise<Answer> => {
+        try { return shown(await loan.running!.see(tab),state,more); }
+        catch (error) { if (error instanceof Elsewhere) return elsewhere(error); throw error; }
+    };
+    /** Opens the page in the browser, which starts now if it does not run. `stay`: it is there already. */
+    const enter = (loan: Loan, address: string, stay = false) => inTurn(loan,async () => {
         if (loan.over) return refused("The browser was given back.");
         if (!loan.running) {
             try {
-                const running = await ports.start(loan.browser,() => { void end(loan,"The browser that you had was closed, so you have it no more. Ask for it again if you need it."); });
+                const running = await ports.start(loan.browser,site => isAgreed(loan,site),() => { void end(loan,"The browser that you had was closed, so you have it no more. Ask for it again if you need it."); });
                 if (loan.over as unknown) { await running.close(); return refused("The browser was given back."); }
                 loan.running = running;
             } catch (error) {
@@ -72,15 +85,15 @@ export function createLoans(ports: LoanPorts) {
             }
             ports.changed(loan.project);
         }
-        try { await loan.running.open(address); }
+        try { if (!stay) await loan.running.open(address); }
         catch (error) { return refused("The page did not open: " + words(error)); }
-        return shown(await loan.running.see(),"open",{browser:loan.name});
+        return look(loan,"open",{browser:loan.name});
     });
 
     async function borrow(holder: Holder, {browser,address,reason}: {browser?: string; address: string; reason: string}, signal: AbortSignal): Promise<Answer> {
         const full = complete(address), site = siteOf(full), all = ports.browsers();
         if (!site) return refused("Only addresses of web pages, with http or https and without a user name.");
-        if (!all.length) return {...refused("The user has set up no browser."),next:"Tell the user: in the settings of CCC, under 빌려줄 브라우저, they add one and sign in once."};
+        if (!all.length) return {...refused("The user has set up no browser."),next:"Tell the user: in the settings of CCC, under 빌려줄 기기, they add one and sign in once."};
         const own = of(holder.session), named = browser === undefined ? undefined : all.find(b => b.name === browser);
         if (browser !== undefined && !named) return {...refused("There is no browser of this name."),browsers:all.map(b => b.name)};
         if (own && named && named.id !== own.browser) return refused("You have " + own.name + ". Give it back first with borrowed_return.");
@@ -89,7 +102,7 @@ export function createLoans(ports: LoanPorts) {
         const chosen = all.find(b => b.id === (own?.browser ?? named?.id ?? all[0].id))!;
         if (!own && loans.has(chosen.id)) return {state:"in use",why:"Another session has it. Try again when it is done, or ask the user."};
         // Taken before anything is waited for, so that no second one gets it meanwhile.
-        const loan: Loan = own ?? {...holder,browser:chosen.id,name:chosen.name,sites:new Set(),pictures:[],turn:Promise.resolve()};
+        const loan: Loan = own ?? {...holder,browser:chosen.id,name:chosen.name,opened:new Set(),pictures:[],turn:Promise.resolve()};
         if (!own) {
             loans.set(chosen.id,loan);
             if (await ports.inUse(chosen.id).catch(() => false)) {
@@ -99,11 +112,15 @@ export function createLoans(ports: LoanPorts) {
             ports.note({session:holder.session,project:holder.project,browser:chosen.id});
             ports.changed(holder.project);
         }
-        if (loan.sites.has(site) || chosen.agreed.some(a => a.project === holder.project && a.site === site)) { loan.sites.add(site); return enter(loan,full); }
-        const answer = await ask(loan,"device_borrow",{address:full,site,reason,...(own ? {more:"yes"} : {})},async keep => {
-            loan.sites.add(site);
-            if (keep) ports.agree(loan.browser,holder.project,site);
-            return enter(loan,full);
+        const exact = new URL(full).href, isKnown = isAgreed(loan,site);
+        // Also an address can do something, so each one is agreed to and not only its site.
+        if (agreedTo(loan).includes(exact)) { loan.opened.add(exact); return enter(loan,full); }
+        const answer = await ask(loan,"device_borrow",{address:full,site,reason,...(isKnown ? {more:"page"} : own ? {more:"site"} : {})},async keep => {
+            // A sign-in leads through other sites, and loading them anew would lose the way.
+            const stay = !isKnown && exact === site + "/" && !!loan.running?.shows(site);
+            loan.opened.add(exact);
+            if (keep) ports.agree(loan.browser,holder.project,exact);
+            return enter(loan,full,stay);
         },() => {
             if (!loan.running) void end(loan);
             return refused("The user said no. Do not ask for it again. Go on without it, or say what you cannot do.");
@@ -117,8 +134,7 @@ export function createLoans(ports: LoanPorts) {
         if (!loan.running) return asked;
         // Another tab would leave the place that the user looks at on the card.
         if (loan.card && tab !== undefined) return asked;
-        const {running} = loan;
-        return inTurn(loan,async () => shown(await running.see(tab),"open")).catch((error: unknown) => refused(words(error)));
+        return inTurn(loan,() => look(loan,"open",{},tab)).catch((error: unknown) => refused(words(error)));
     }
     async function act(session: string, steps: Step[], reason: string, signal: AbortSignal): Promise<Answer> {
         const loan = of(session), wrong = wrongIn(steps);
@@ -128,8 +144,8 @@ export function createLoans(ports: LoanPorts) {
         const {running} = loan;
         /** What the page shows afterwards. The steps are done, also if nobody can look. */
         const carry = (plan: Awaited<ReturnType<Running["plan"]>>) => inTurn(loan,async () => {
-            const {done,stopped} = await plan.run(), {picture:_picture,...view} = shown(await running.see().catch(() => ({address:"",title:"",text:"The page cannot be read now. Use borrowed_see."})),stopped ? "stopped" : "done",{done,...(stopped ? {why:stopped} : {})});
-            return view as Answer;
+            const {done,stopped} = await plan.run(), {picture:_picture,...view} = await look(loan,"done").catch((): Answer => ({state:"done",text:"The page cannot be read now. Use borrowed_see."}));
+            return {...view,state:stopped ? "stopped" : "done",done,...(stopped ? {why:stopped} : {})};
         });
         try {
             const plan = await inTurn(loan,() => running.plan(steps));
@@ -139,12 +155,13 @@ export function createLoans(ports: LoanPorts) {
             return await ask(loan,"borrowed_act",{address:plan.address,reason,steps:JSON.stringify(plan.steps),pictures:String(plan.pictures.length),size:plan.size.width + "/" + plan.size.height},() => carry(plan),
                 () => refused("The user said no to this. Do not ask for the same again. Go on without it, or ask the user what they want."),signal);
         } catch (error) {
+            if (error instanceof Elsewhere) return elsewhere(error);
             if (!(error instanceof Unfit) && !loan.over) ports.report(error);
             return refused(words(error));
         }
     }
     return {
-        borrow,see,act,
+        borrow,see,act,has:(session: string) => of(session) !== undefined,
         log(session: string): Answer { const loan = of(session); return loan ? {state:"open",log:loan.running?.log() ?? []} : nothing; },
         async giveBack(session: string): Promise<Answer> {
             const loan = of(session);

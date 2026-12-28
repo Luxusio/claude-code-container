@@ -16,13 +16,13 @@ function setUp({browsers = [structuredClone(one)],inUse = false,startFails = fal
         open:async address => { opened.push(address); },
         see:async tab => ({address:opened.at(-1) ?? "",title:"",text:"tab " + (tab ?? 0),picture:Buffer.from("p")}),
         plan:async steps => ({steps:steps.map(({do:action,text}) => ({do:action,text})),pictures:[Buffer.from("card")],size:{width:2,height:1},address:opened.at(-1)!,run:async () => { done.push(steps); return {done:steps.length}; }}),
-        log:() => ["error: x"],close:async () => { closed++; },
+        shows:() => false,log:() => ["error: x"],close:async () => { closed++; },
     };
     const ports: LoanPorts = {
         browsers:() => browsers,
-        agree:(browser,project,site) => { browsers.find(b => b.id === browser)!.agreed.push({project,site}); },
+        agree:(browser,project,address) => { browsers.find(b => b.id === browser)!.agreed.push({project,address}); },
         inUse:async () => inUse,
-        start:async (_browser,ended) => { gone = ended; if (startFails) throw new Error("no window"); return running; },
+        start:async (_browser,_may,ended) => { gone = ended; if (startFails) throw new Error("no window"); return running; },
         ask(of,id,tool,about,decided) { cards.push({id,session:of.session,tool,about,decided}); return true; },
         withdraw(_of,id) { const at = cards.findIndex(c => c.id === id); if (at >= 0) cards.splice(at,1); },
         tell({session},text) { told.push({session,text}); },
@@ -38,22 +38,26 @@ function setUp({browsers = [structuredClone(one)],inUse = false,startFails = fal
 }
 const tap: Step[] = [{do:"tap",ref:"e1"}];
 
-it("opens nothing before the user agrees, and then only the site they agreed to", async () => {
+it("opens nothing before the user agrees, and then only the address they agreed to", async () => {
     const {loans,card,opened} = setUp(), first = loans.borrow(holder("s1"),wish,never), asked = await card();
     expect(asked).toMatchObject({tool:"device_borrow",about:{address:wish.address,site:"https://shop.example",reason:"보려고"}});
     expect(opened).toEqual([]);
     asked.decided(true,false);
     expect(await first).toMatchObject({state:"open",address:wish.address});
-    expect(await loans.borrow(holder("s1"),{...wish,address:"https://shop.example/two"},never)).toMatchObject({state:"open"});
+    const two = loans.borrow(holder("s1"),{...wish,address:"https://shop.example/two"},never), page = await card();
+    expect(page.about.more).toBe("page");
+    page.decided(true,false);
+    expect(await two).toMatchObject({state:"open"});
+    expect(await loans.borrow(holder("s1"),wish,never)).toMatchObject({state:"open"});
     const other = loans.borrow(holder("s1"),{...wish,address:"https://bank.example/"},never), second = await card();
-    expect(second.about).toMatchObject({site:"https://bank.example",more:"yes"});
+    expect(second.about).toMatchObject({site:"https://bank.example",more:"site"});
     second.decided(false,false);
     expect(await other).toMatchObject({state:"refused"});
-    expect(opened).toEqual([wish.address,"https://shop.example/two"]);
+    expect(opened).toEqual([wish.address,"https://shop.example/two",wish.address]);
     // The no was about the other site.
     expect(await loans.see("s1")).toMatchObject({state:"open"});
 });
-it("remembers a yes for the project and the site, not for others", async () => {
+it("remembers a yes for the project and the address, not for others", async () => {
     const {loans,card,cards} = setUp(), first = loans.borrow(holder("s1"),wish,never);
     (await card()).decided(true,true);
     await first;
@@ -128,7 +132,7 @@ it("takes everything away at once when the user takes the browser back or closes
     expect(told.at(-1)!.text).toContain("was closed");
 });
 it("says what is missing: no browser, several, a window for signing in, one that does not start", async () => {
-    expect(await setUp({browsers:[]}).loans.borrow(holder("s1"),wish,never)).toMatchObject({state:"refused",next:expect.stringContaining("빌려줄 브라우저")});
+    expect(await setUp({browsers:[]}).loans.borrow(holder("s1"),wish,never)).toMatchObject({state:"refused",next:expect.stringContaining("빌려줄 기기")});
     const two = setUp({browsers:[structuredClone(one),{...structuredClone(one),id:"b2",name:"둘째"}]});
     expect(await two.loans.borrow(holder("s1"),wish,never)).toMatchObject({state:"choose"});
     void two.loans.borrow(holder("s1"),{...wish,browser:"둘째"},never);

@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path";
 import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 import { featureDirectory } from "../../feature-directory.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import type { Running } from "../ports/index.js";
+import type { May, Running } from "../ports/index.js";
 import { lead } from "./browser.js";
 
 /** Chrome first, because most sites are made for it. Every Windows has Edge. */
@@ -59,7 +59,11 @@ export const chrome = {
     /** Closes the window as the user would, so that Chrome writes down who is signed in. */
     async finish(id: string) {
         const child = signingIn.get(id);
-        if (!child?.pid) return;
+        if (!child?.pid) {
+            // One that was opened before CCC was restarted. Only the user can say what else is in it.
+            if (isHeld(id)) throw new ServerError("window-open","The window is still open.");
+            return;
+        }
         const gone = new Promise<void>(done => { child.once("exit",() => { done(); }); });
         if (process.platform === "win32") execFile("taskkill",["/PID",String(child.pid)],{windowsHide:true},() => undefined);
         else child.kill("SIGTERM");
@@ -67,7 +71,7 @@ export const chrome = {
         if (isHeld(id)) throw new ServerError("window-open","The window is still open.");
     },
     /** A window that only this process can lead: through a pipe, not through an address that others could reach. */
-    async start(id: string, gone: () => void): Promise<Running> {
+    async start(id: string, may: May, gone: () => void): Promise<Running> {
         const {chromium} = await import("playwright-core"), headless = !hasScreen();
         const context = await chromium.launchPersistentContext(folder(id),{executablePath:program(),headless,acceptDownloads:false,viewport:headless ? {width:1280,height:800} : null,
             // Chrome refuses its sandbox to root.
@@ -79,7 +83,7 @@ export const chrome = {
         // What was open before is loaded again otherwise, and could be taken for something that the agent did.
         const own = await context.newPage();
         await Promise.all(context.pages().filter(p => p !== own).map(p => p.close().catch(() => undefined)));
-        return lead(context,() => context.close());
+        return lead(context,may,() => context.close());
     },
     remove(id: string) {
         if (isHeld(id)) throw new ServerError("window-open","The window is still open.");

@@ -8,6 +8,7 @@ import "../../web/app/messages.js";
 import "../../web/repositories/panel.js";
 // They register the texts of their area.
 import "../../web/accounts/words.js";
+import "../../web/borrow/words.js";
 import { explainCode } from "../../web/environments/words.js";
 // They register the texts of their area.
 import { containerOf } from "../../web/sessions/place.js";

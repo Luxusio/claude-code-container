@@ -1,42 +1,68 @@
 import type { BrowserContext, Dialog, ElementHandle, Page } from "playwright-core";
-import type { Planned, Step } from "../domain/index.js";
-import { Unfit, type Plan, type Running, type View } from "../ports/index.js";
+import { bare, isClipboard, type Planned, type Step } from "../domain/index.js";
+import { Elsewhere, Unfit, type May, type Plan, type Running, type View } from "../ports/index.js";
+import { createBorder, placeOf } from "./border.js";
 
 const navigationMs = 30_000, stepMs = 10_000, lookMs = 15_000, settleMs = 3000;
-const longest = 60_000, logged = 200;
+const longest = 60_000;
 /** What a place is, so that a yes counts for this place only. */
-interface Place { name: string; kind: string; /** What belongs together with it: the words of its form or dialog. */ around: string }
-interface Fixed { step: Step; element?: ElementHandle<Element>; place?: Place }
+interface Place { name: string; kind: string; /** What tells it from others like it: the words of its row or card. */ row: string; /** What the user reads with it: also those of its form or dialog. */ around: string }
+type Spot = ElementHandle<Element>;
+interface Fixed { step: Step; element?: Spot; place?: Place; /** A key goes where this step was. */ after?: Fixed }
 
 /** Runs in the page. */
 function describe(element: Element): Place {
+    // Nothing has the focus.
+    if (element === document.body || element === document.documentElement) return {name:"",kind:"",row:"",around:""};
     const labels = (element as HTMLInputElement).labels, text = (e: Element) => (e as HTMLElement).innerText?.trim() ?? "";
     const by = element.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)).filter(e => e !== null).map(text).join(" ");
     const name = by || element.getAttribute("aria-label") || (labels?.length ? text(labels[0]) : "") || text(element) || element.getAttribute("placeholder") || element.getAttribute("title") || element.querySelector("img[alt]")?.getAttribute("alt") || element.getAttribute("alt")
         || (element instanceof HTMLInputElement && ["submit","button","reset"].includes(element.type) ? element.value : "");
-    const group = element.closest("form,dialog,[role=dialog],[role=alertdialog]");
-    return {name:name.replace(/\s+/g," ").slice(0,200),kind:[element.tagName,element.getAttribute("role"),element.getAttribute("type"),element.getAttribute("href"),element.getAttribute("formaction")].join(" "),around:group ? text(group) : ""};
+    const parents: Element[] = [], called = (e: Element) => e.getAttribute("aria-label") + "\n" + text(e);
+    for (let e = element.parentElement; e && e !== document.body; e = e.parentElement) parents.push(e);
+    const twins = [...document.querySelectorAll(element.tagName)].filter(e => e !== element && called(e) === called(element));
+    /** Says something besides what one can press. */
+    const says = (e: Element) => {
+        const words = document.createTreeWalker(e,NodeFilter.SHOW_TEXT);
+        while (words.nextNode()) if (words.currentNode.nodeValue!.trim() && !words.currentNode.parentElement!.closest("a,button,select,label,script,style,[role=button]")) return true;
+        return false;
+    };
+    // Each holds the ones before it, so the last one that counts says it all.
+    const row = Math.max(parents.findIndex(e => e.matches("tr,li,article,[role=row],[role=listitem],[role=article]")),twins.length ? parents.filter(e => !twins.some(t => e.contains(t))).length - 1 : -1);
+    const around = Math.max(row,parents.findIndex(e => e.matches("form,dialog,[role=dialog],[role=alertdialog]")),parents.findIndex(says));
+    return {name:name.replace(/\s+/g," ").slice(0,200),kind:[element.tagName,element.getAttribute("role"),element.getAttribute("type"),element.getAttribute("href"),element.getAttribute("formaction")].join(" "),row:row < 0 ? "" : text(parents[row]),around:around < 0 ? "" : text(parents[around])};
 }
-const isSame = (a: Place, b: Place, around: boolean) => a.name === b.name && a.kind === b.kind && (!around || a.around === b.around);
+/** Runs in the page. What a tap in the middle of the element really meets: a button in it, or the innermost thing that has a name. */
+function met(element: Element): Element {
+    const {x,y,width,height} = element.getBoundingClientRect(), above = (e: Element) => e.parentElement ?? (e.getRootNode() as ShadowRoot).host as Element | undefined;
+    const press = "a[href],button,input,select,textarea,summary,label,[onclick],[tabindex],[contenteditable],[role=button],[role=link],[role=menuitem],[role=option],[role=tab],[role=checkbox],[role=radio],[role=switch]";
+    let hit = document.elementFromPoint(x + width / 2,y + height / 2);
+    for (let inner = hit?.shadowRoot?.elementFromPoint(x + width / 2,y + height / 2); inner && inner !== hit; inner = inner.shadowRoot?.elementFromPoint(x + width / 2,y + height / 2)) hit = inner;
+    const way: Element[] = [];
+    for (let e: Element | undefined = hit ?? undefined; e !== element; e = above(e)) { if (!e) return element; way.push(e); }
+    const button = way.find(e => e.matches(press));
+    return button ?? (element.matches(press) ? element : way.find(e => (e as HTMLElement).innerText?.trim() || e.getAttribute("aria-label") || e.getAttribute("alt")) ?? element);
+}
+const isSame = (a: Place, b: Place, around: boolean) => a.name === b.name && a.kind === b.kind && a.row === b.row && (!around || a.around === b.around);
 const within = <T>(work: Promise<T>, milliseconds: number, why: string) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     return Promise.race([work,new Promise<never>((_done,failed) => { timer = setTimeout(() => { failed(new Unfit(why)); },milliseconds); })]).finally(() => { clearTimeout(timer); });
 };
 
 /** Leads one browser window for an agent. Only what is here can be done with it: no scripts, no cookies, no tools for developers. */
-export function lead(context: BrowserContext, close: () => Promise<void>): Running {
+export function lead(context: BrowserContext, may: May, close: () => Promise<void>): Running {
     let current: Page, dialog: Dialog | undefined, asked: (() => void) | undefined;
-    const log: string[] = [], note = (line: string) => { log.push(line.slice(0,1000)); if (log.length > logged) log.shift(); };
-    /** Addresses can carry what signs somebody in. */
-    const plain = (address: string) => address.replace(/[?#].*$/s,"");
+    const border = createBorder(may);
     function watch(page: Page) {
         current = page;
         page.setDefaultTimeout(stepMs);
+        border.watch(page);
+        const note = (line: string) => { border.note(placeOf(page.mainFrame()),line); };
         page.on("dialog",d => { dialog = d; asked?.(); });
-        page.on("console",m => { note(m.type() + ": " + m.text()); });
+        page.on("console",m => { border.console(page,m); });
         page.on("pageerror",error => { note("exception: " + error.message); });
-        page.on("requestfailed",r => { note("no answer: " + r.method() + " " + plain(r.url()) + " " + (r.failure()?.errorText ?? "")); });
-        page.on("response",r => { if (r.status() >= 400) note(r.status() + ": " + r.request().method() + " " + plain(r.url())); });
+        page.on("requestfailed",r => { border.request(page,r,"no answer: " + r.method() + " " + r.url() + " " + (r.failure()?.errorText ?? "")); });
+        page.on("response",r => { if (r.status() >= 400) border.request(page,r.request(),r.status() + ": " + r.request().method() + " " + r.url()); });
         // Otherwise a window of the computer opens that nobody closes.
         page.on("filechooser",() => { note("The page asked for a file. CCC cannot give it one yet."); });
         page.on("download",d => { note("The page offered the file " + d.suggestedFilename() + ". It was not saved."); });
@@ -56,17 +82,7 @@ export function lead(context: BrowserContext, close: () => Promise<void>): Runni
     /** A click may lead somewhere. */
     const settle = () => unlessAsked(new Promise(done => { setTimeout(done,150); }).then(() => current.waitForLoadState("load",{timeout:settleMs}).catch(() => undefined)));
 
-    /** The text of the page names what is in its fields. A password is none of the agent's business. */
-    async function withoutPasswords(text: string) {
-        const lines = text.split("\n");
-        await Promise.all(lines.map(async (line,i) => {
-            const field = /^(\s*- textbox\b.*\[ref=(\w+)\][^:]*): ./.exec(line);
-            if (!field) return;
-            const isPassword = await current.locator("aria-ref=" + field[2]).evaluate(e => e instanceof HTMLInputElement && e.type === "password",undefined,{timeout:1000}).catch(() => true);
-            if (isPassword) lines[i] = field[1] + ": (hidden)";
-        }));
-        return lines.join("\n");
-    }
+    /** For the user, who may see all of it. */
     const shoot = () => current.screenshot({type:"jpeg",quality:70,scale:"css",timeout:lookMs});
     async function see(tab?: number): Promise<View> {
         const pages = context.pages();
@@ -78,11 +94,24 @@ export function lead(context: BrowserContext, close: () => Promise<void>): Runni
             current = wanted;
             await current.bringToFront();
         }
-        const tabs = pages.length > 1 ? {tabs:[current,...pages.filter(p => p !== current)].map((p,i) => i + ": " + p.url())} : {};
-        if (dialog) return {address:current.url(),title:"",text:"",dialog:dialog.message(),...tabs};
-        const [snapshot,picture,title] = await within(Promise.all([current.ariaSnapshot({mode:"ai",timeout:lookMs}),shoot(),current.title()]),lookMs,"The page does not answer.");
-        const text = await withoutPasswords(snapshot);
-        return {address:current.url(),title,text:text.length > longest ? text.slice(0,longest) + "\n(cut)" : text,picture,...tabs};
+        const page = current, tabs = pages.length > 1 ? {tabs:[page,...pages.filter(p => p !== page)].map((p,i) => i + ": " + border.address(p))} : {};
+        try {
+            if (dialog) { border.check(page); return {address:bare(page.url()),title:"",text:"",dialog:dialog.message(),...tabs}; }
+            const [text,picture,title] = await within(border.looking(page,async closed => {
+                const mask = await border.covers(page,closed);
+                return Promise.all([border.text(page,closed,lookMs),page.screenshot({type:"jpeg",quality:70,scale:"css",timeout:lookMs,mask,maskColor:"#8a8a8e"}),page.title()]);
+            }),lookMs,"The page does not answer.");
+            return {address:bare(page.url()),title,text:text.length > longest ? text.slice(0,longest) + "\n(cut)" : text,picture,...tabs};
+        } catch (error) { throw error instanceof Elsewhere ? new Elsewhere(error.place,tabs.tabs) : error; }
+    }
+    /** What a key would go to. */
+    async function focused(): Promise<Spot | null> {
+        for (let frame = current.mainFrame();;) {
+            const own = (await frame.evaluateHandle(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e ?? document.body; })).asElement(), inner = await own?.contentFrame();
+            if (!own || !inner) return own;
+            if (!border.isOpen(inner)) throw new Unfit("What has the focus is a part of " + (placeOf(inner) ?? "another site") + ", which the user has not agreed to.");
+            frame = inner;
+        }
     }
 
     /** Pictures in which the user finds every place, with as few of them as possible. */
@@ -90,12 +119,18 @@ export function lead(context: BrowserContext, close: () => Promise<void>): Runni
         const pictures: Buffer[] = [], at = new Map<Fixed,Planned["at"]>();
         // A page that asks something answers nothing else.
         const {width,height} = dialog ? {width:0,height:0} : await current.evaluate(() => ({width:innerWidth,height:innerHeight}));
-        for (const one of fixed) if (one.element && !at.has(one)) {
+        for (const one of fixed) if (one.element && one.place?.kind && !at.has(one)) {
             await one.element.scrollIntoViewIfNeeded({timeout:stepMs});
             pictures.push(await shoot());
-            for (const other of fixed) if (other.element && !at.has(other)) {
-                const box = await other.element.boundingBox();
+            for (const other of fixed) if (other.element && other.place?.kind && !at.has(other)) {
+                let box = await other.element.boundingBox();
                 const isInside = box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height;
+                // The user has to see what the tap meets, not what the agent called it.
+                if (other.step.do === "tap" && box && (isInside || other === one)) {
+                    other.element = (await other.element.evaluateHandle(met)).asElement() ?? other.element;
+                    other.place = await other.element.evaluate(describe);
+                    box = await other.element.boundingBox();
+                }
                 if (box && (isInside || other === one)) at.set(other,{picture:pictures.length - 1,x:box.x / width * 100,y:box.y / height * 100,width:box.width / width * 100,height:box.height / height * 100});
             }
         }
@@ -115,28 +150,45 @@ export function lead(context: BrowserContext, close: () => Promise<void>): Runni
         }
     }
     async function plan(steps: Step[]): Promise<Plan> {
-        const page = current, address = page.url(), question = dialog?.message();
+        const page = current;
+        border.check(page);
+        const address = page.url(), question = dialog?.message();
         if (question !== undefined && steps[0].do !== "answer") throw new Unfit("The page asks: " + question + " Answer it first, with an answer step.");
         if (question === undefined && steps[0].do === "answer") throw new Unfit("The page asks nothing.");
         const fixed: Fixed[] = [];
         for (const [i,step] of steps.entries()) {
+            if (step.do === "key") {
+                if (isClipboard(step.text!)) throw new Unfit("Step " + (i + 1) + ": CCC does not touch what the user copied. Write text with a type step.");
+                const after = fixed.filter(f => f.step.do !== "scroll").at(-1);
+                if (after && !after.element) throw new Unfit("Step " + (i + 1) + ": look first, then press the key, because nobody knows where it goes after a step like that.");
+                if (after) { fixed.push({step,after}); continue; }
+                const element = await focused();
+                fixed.push({step,...(element ? {element,place:await element.evaluate(describe)} : {})});
+                continue;
+            }
             if (!step.ref) { fixed.push({step}); continue; }
             if (question !== undefined) throw new Unfit("The page may change with your answer. Answer first, look, and go on then.");
             const element = await page.locator("aria-ref=" + step.ref).elementHandle({timeout:1000}).catch(() => null);
-            if (!element) throw new Unfit("Step " + (i + 1) + ": the page has no place " + step.ref + " any more. Look again with borrowed_see.");
+            const frame = await element?.ownerFrame();
+            if (!element || !frame || !border.isOpen(frame)) throw new Unfit("Step " + (i + 1) + ": the page has no place " + step.ref + " any more. Look again with borrowed_see.");
             fixed.push({step,element,place:await element.evaluate(describe)});
         }
         const {pictures,at,size} = await picture(fixed);
+        // A key after other steps goes to where the last of them was.
+        for (const one of fixed) if (one.after) { one.element = one.after.element; one.place = one.after.place; const spot = at.get(one.after); if (spot) at.set(one,spot); }
         const planned = fixed.map((one): Planned => ({do:one.step.do,...(one.place ? {name:one.place.name} : one.step.do === "answer" ? {name:question} : {}),...(one.step.text === undefined ? {} : {text:one.step.text}),...(at.get(one) ? {at:at.get(one)} : {})}));
         return {steps:planned,pictures,size,address,async run() {
             const changed = "The page is not the same any more as when you asked. Look again with borrowed_see.";
             const still = async ({element,place}: Fixed, around: boolean) => !element || await element.evaluate(e => e.isConnected).catch(() => false) && isSame(await element.evaluate(describe),place!,around);
             // The user agreed to what they saw, so all of it has to be there still.
+            const isThere = async ({step,element}: Fixed) => step.do !== "key" || !element || await focused().then(e => e?.evaluate((a,b) => a === b,element)).catch(() => false) === true;
+            border.check(page);
             if (current !== page || page.url() !== address || dialog?.message() !== question) return {done:0,stopped:changed};
-            if (!dialog) for (const one of fixed) if (!await still(one,true)) return {done:0,stopped:changed};
+            if (!dialog) for (const one of fixed) if (!await still(one,true) || !one.after && !await isThere(one)) return {done:0,stopped:changed};
             for (const [done,one] of fixed.entries()) {
                 if (done && dialog) return {done,stopped:"The page asks: " + dialog.message()};
-                if (done && (current !== page || !await still(one,false))) return {done,stopped:changed};
+                if (done && (current !== page || !border.isOpen(page.mainFrame()) || !await still(one,false))) return {done,stopped:changed};
+                if (done && !await isThere(one)) return {done,stopped:"Step " + (done + 1) + ": the focus is somewhere else now, so the key was not pressed. Look again with borrowed_see."};
                 try { await unlessAsked(carryOut(one).catch((error: unknown) => { throw new Unfit((error as Error).message.split("\n")[0]); })); }
                 catch (error) { return {done,stopped:"Step " + (done + 1) + " did not work: " + (error as Error).message}; }
                 await settle();
@@ -149,6 +201,6 @@ export function lead(context: BrowserContext, close: () => Promise<void>): Runni
             if (dialog) { await dialog.dismiss(); dialog = undefined; }
             await unlessAsked(current.goto(address,{timeout:navigationMs,waitUntil:"load"}));
         },
-        see,plan,log:() => [...log],close,
+        shows:site => current.frames().some(f => placeOf(f) === site),see,plan,log:border.log,close,
     };
 }

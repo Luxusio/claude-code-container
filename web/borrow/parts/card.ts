@@ -1,4 +1,3 @@
-import type { Ask } from "../../../src/agent/application/asks.js";
 import type { Planned } from "../../../src/borrow/domain/index.js";
 import { bare } from "../../ui/atoms/bare";
 import { button } from "../../ui/atoms/button";
@@ -6,6 +5,7 @@ import { marked } from "../../ui/atoms/marked";
 import { h, type Child } from "../../ui/element";
 import "./card.css";
 
+interface Ask { id: string; about: Record<string,string> }
 interface Acts { decide(allow: boolean, answers?: Record<string,string>): Promise<boolean>; picture(card: string, index: number): Promise<string | undefined> }
 const keys: Record<string,string> = {Enter:"Enter 키",Escape:"Esc 키",Tab:"Tab 키"};
 const quoted = (name = "") => name ? "‘" + (name.length > 60 ? name.slice(0,60) + "…" : name) + "’" : "표시한 곳";
@@ -15,13 +15,15 @@ function wordsOf({do:action,name,text = ""}: Planned): {line: string; typed?: st
         case "tap": return {line:quoted(name) + " 누르기"};
         case "type": return text ? {line:quoted(name) + "에 쓰기",typed:text} : {line:quoted(name) + " 비우기"};
         case "choose": return {line:quoted(name) + "에서 " + quoted(text) + " 고르기"};
-        case "key": return {line:(keys[text] ?? text + " 키") + " 누르기"};
+        case "key": return {line:(name ? quoted(name) + "에서 " : "") + (keys[text] ?? text + " 키") + " 누르기"};
         case "scroll": return {line:text === "up" ? "위로 넘기기" : "아래로 넘기기"};
         case "back": return {line:"이전 페이지로 가기"};
         case "answer": return {line:"사이트가 묻는 " + quoted(name) + "에 " + (text === "yes" ? "‘확인’" : "‘취소’") + " 누르기"};
     }
 }
 const hostOf = (address = "") => URL.canParse(address) ? new URL(address).host : address;
+/** Whose words these are, because an agent can write anything. */
+const said = (reason: string) => h("p",{},h("span",{class:"ui-quiet"},"AI의 설명: "),reason);
 /** Nothing holds such an agent back, so the user has to know that before they agree. */
 const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"다만 이 AI는 컨테이너 밖에서 실행 중이라, 묻지 않고 이 브라우저를 쓰는 것까지 막지는 못합니다. 컨테이너에서 실행하면 막을 수 있습니다.");
 const card = (ask: Ask, ...parts: Child[]) => h("div",{class:"ui-group talk-ask borrow-card",data:{ask:ask.id}},...parts);
@@ -29,9 +31,9 @@ const card = (ask: Ask, ...parts: Child[]) => h("div",{class:"ui-group talk-ask 
 /** An agent asks for a signed-in browser, or for a further site in it. */
 export function lendCard(ask: Ask, {decide}: Acts) {
     const {browser,address,reason,more} = ask.about, host = hostOf(address);
-    return card(ask,h("div",{class:"talk-why"},h("strong",{},more ? host + "도 열게 할까요?" : "로그인해 둔 브라우저를 AI에게 빌려줄까요?"),h("p",{},reason)),
-        h("div",{class:"talk-why ui-quiet"},h("code",{},address),h("p",{},(browser === host ? "" : "‘" + browser + "’ 브라우저에서 ") + "AI가 내 계정으로 이 사이트를 봅니다. 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다."),local(ask.about)),
-        h("div",{class:"ui-row"},button("이번만 빌려주기",() => decide(true),{kind:"main"}),button("이 프로젝트에는 항상 빌려주기",() => decide(true,{keep:"project"})),button("거절",() => decide(false))));
+    return card(ask,h("div",{class:"talk-why"},h("strong",{},more === "page" ? "AI가 이 페이지를 열어도 될까요?" : more ? host + "도 열게 할까요?" : "로그인해 둔 브라우저를 AI에게 빌려줄까요?"),said(reason)),
+        h("div",{class:"talk-why ui-quiet"},h("code",{},address),h("p",{},(browser === host ? "" : "‘" + browser + "’ 브라우저에서 ") + (more === "page" ? "내 계정으로 열립니다." : "AI가 내 계정으로 이 사이트를 봅니다. 다른 페이지를 열거나 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다.")),local(ask.about)),
+        h("div",{class:"ui-row"},button(more === "page" ? "이번만 열기" : "이번만 빌려주기",() => decide(true),{kind:"main"}),button(more === "page" ? "이 프로젝트에는 항상 열기" : "이 프로젝트에는 항상 빌려주기",() => decide(true,{keep:"project"})),button("거절",() => decide(false))));
 }
 /** How wide the seen part of a picture is for its height. */
 const wide = 2.2;
@@ -62,9 +64,9 @@ function shot(ask: Ask, index: number, steps: Planned[], numbered: boolean, {pic
 export function actCard(ask: Ask, acts: Acts) {
     const {address,reason,steps:given,pictures} = ask.about, steps = JSON.parse(given) as Planned[], isOne = steps.length === 1, all = steps.map(wordsOf);
     const line = ({line,typed}: ReturnType<typeof wordsOf>) => [h("span",{},line),typed !== undefined && h("pre",{},...marked(typed))];
-    return card(ask,h("div",{class:"talk-why"},h("strong",{},"AI가 내 계정으로 이렇게 해도 될까요?"),h("p",{},reason)),
+    return card(ask,h("div",{class:"talk-why"},h("strong",{},"AI가 " + hostOf(address) + "에서 내 계정으로 이렇게 해도 될까요?"),said(reason)),
         ...Array.from({length:Number(pictures)},(_,i) => shot(ask,i,steps,!isOne,acts)),
         isOne ? h("div",{class:"borrow-steps"},...line(all[0])) : h("ol",{class:"borrow-steps"},...all.map(one => h("li",{},...line(one)))),
-        h("p",{class:"ui-quiet"},hostOf(address) + "의 내 계정에 실제로 반영됩니다."),
+        h("p",{class:"ui-quiet"},"내 계정에 실제로 반영됩니다."),
         h("div",{class:"ui-row"},button("허락",() => acts.decide(true),{kind:"main"}),button("거절",() => acts.decide(false))));
 }

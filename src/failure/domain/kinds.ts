@@ -21,7 +21,7 @@ export const codes = {
         "folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden","history-full","in-use","inbox-full","input-order",
         "integrity","last-folder","limit","files-open","links-broken","locked","lost-commits","main","merge-commit","missing","moved","nested","no-amend",
             "no-author",
-        "no-agent","no-branch","no-channel","no-commit","no-display","no-match","no-operation","no-shared","no-target","not-a-repository","not-configured","not-connected",
+        "android-acceleration","android-image-missing","android-missing","no-agent","no-branch","no-channel","no-commit","no-display","no-match","no-operation","no-shared","no-target","not-a-repository","not-configured","not-connected",
             "not-found","not-linked","not-ours",
         "not-owner","not-permitted","not-protected","nothing","nothing-staged","older-server","operation","options","other-account","others-staged","overlap",
         "overwrites","owner-absent","owner-incompatible","page-missing","permission-review","place-unknown","project-needed","remains","replace-needed",

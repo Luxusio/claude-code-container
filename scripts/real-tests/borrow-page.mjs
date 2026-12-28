@@ -48,7 +48,7 @@ await sandbox(async ({serve,home,env}) => {
         };
         ui.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await ui.screenshot({path:join(process.argv[2],name + ".png")}); };
-        const settings = async () => { await ui.locator("#settings").click(); await ui.getByText("빌려줄 브라우저",{exact:true}).first().click(); };
+        const settings = async () => { await ui.locator("#settings").click(); await ui.getByText("빌려줄 기기",{exact:true}).first().click(); };
         await ui.goto(server.url);
         await settings();
         await ui.getByText("아직 브라우저가 없습니다").waitFor();
@@ -72,11 +72,11 @@ await sandbox(async ({serve,home,env}) => {
         const all = terminals(current,project), one = await all.open("claude"), two = await all.open("codex");
         await ui.goto(server.url + "#p/" + project + "/" + one.id);
         await ui.reload();
-        const first = one.tool("device_borrow",{address:site + "/orders",reason:"로그인한 상태에서 주문 목록이 잘 나오는지 보려고 합니다."});
+        const first = one.tool("device_borrow",{device:"browser",address:site + "/orders",reason:"로그인한 상태에서 주문 목록이 잘 나오는지 보려고 합니다."});
         await shot("5-terminal");
         await ui.waitForTimeout(1500);
         await shot("5b-terminal");
-        assert.equal((await two.tool("device_borrow",{address:site,reason:"나도"})).state,"in use");
+        assert.equal((await two.tool("device_borrow",{device:"browser",address:site,reason:"나도"})).state,"in use");
         pass("a second session gets nothing while the first waits");
         const talk = ui.getByRole("button",{name:"대화로 보기"});
         if (await talk.isVisible()) await talk.click();

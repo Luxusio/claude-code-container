@@ -1,6 +1,6 @@
 /** A Chrome of its own in which the user has signed in. CCC keeps its folder on the computer. */
 export interface Browser { id: string; name: string; /** Where its sign-in window opens. */ address: string; at: number;
-    /** Whose agents get it without a question, and for which sites. */ agreed: {project: string; site: string}[] }
+    /** Which projects open what in it without a question. */ agreed: {project: string; address: string}[] }
 /** What an agent has or asked for. It is written down only to tell the agent after a sudden end that it has nothing any more. */
 export interface Note { session: string; project: string; browser: string }
 
@@ -18,6 +18,11 @@ export function siteOf(address: string): string | undefined {
 }
 /** Users write addresses without https. */
 export const complete = (address: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(address) ? address : (/^(localhost|127\.|\[::1\])/i.test(address) ? "http://" : "https://") + address;
+
+/** Addresses can carry what signs somebody in, so only the names of what they carry are left. */
+export const bare = (address: string) => address.replace(/\/\/[^/?#]*@/,"//").replace(/([?&#;][^=&#?;]*)=[^&#;]*/g,"$1=…");
+/** These would hand over or replace what the user copied, and the card cannot show that. */
+export const isClipboard = (key: string) => /^(?:(?:Control|Meta|ControlOrMeta|Shift|Alt)\+)*(?:Control|Meta|ControlOrMeta)\+(?:Shift\+|Alt\+)*(?:[cxv]|Key[CXV]|Insert)$|Shift\+(?:Insert|Delete)$|^(?:Copy|Cut|Paste)$/i.test(key);
 
 /** Looking around changes nothing, so nobody is asked. */
 export const isLooking = (steps: Step[]) => steps.every(s => s.do === "scroll");

@@ -5,9 +5,13 @@ export interface View { address: string; title: string; /** Every place with its
 export interface Plan { steps: Planned[]; pictures: Buffer[]; /** Of every picture. */ size: {width: number; height: number}; address: string;
     /** Carries them out. Stops at the first one whose place is not what it was. */
     run(): Promise<{done: number; stopped?: string}> }
+/** Whether the user agreed to this place of a device: the site in a browser. Everything that shows or does something there asks it. */
+export type May = (place: string) => boolean;
 /** A browser that runs. */
 export interface Running {
     open(address: string): Promise<void>;
+    /** Whether a page or a part of the one in front is of this site. */
+    shows(site: string): boolean;
     see(tab?: number): Promise<View>;
     /** Throws `Unfit` with words for the agent if a step has no place on the page. */
     plan(steps: Step[]): Promise<Plan>;
@@ -16,14 +20,16 @@ export interface Running {
 }
 /** The agent can do something about it. */
 export class Unfit extends Error {}
+/** The device shows a place that the user has not agreed to. Only its name may be told. */
+export class Elsewhere extends Unfit { constructor(readonly place: string, readonly tabs?: string[]) { super("The page is now at " + place + ", which the user has not agreed to. Nothing of it is shown."); } }
 
 export interface LoanPorts {
     browsers(): Browser[];
-    agree(browser: string, project: string, site: string): void;
+    agree(browser: string, project: string, address: string): void;
     /** Whether a window has its folder open, such as the one in which the user signs in. */
     inUse(browser: string): Promise<boolean>;
     /** `gone`: the user closed it, or it ended by itself. */
-    start(browser: string, gone: () => void): Promise<Running>;
+    start(browser: string, may: May, gone: () => void): Promise<Running>;
     /** Shows a card in the session. False: nobody can be asked now. */
     ask(of: Holder, id: string, tool: string, about: Record<string,string>, decided: (allow: boolean, keep: boolean) => void): boolean;
     withdraw(of: Holder, id: string): void;
@@ -38,3 +44,30 @@ export interface LoanPorts {
 }
 /** `local`: it runs on the computer without a container, so it could also use the browser without CCC. */
 export interface Holder { project: string; session: string; local: boolean }
+
+export interface Screen { /** The app in front. */ app: string; text: string; picture: Buffer }
+/** A clean device that is thrown away afterwards, so an agent may do anything with it. */
+export interface Device {
+    see(): Promise<Screen>;
+    act(steps: Step[]): Promise<{done: number; stopped?: string}>;
+    /** Of a file on this computer. Starts the app too. */
+    install(path: string): Promise<{app: string; started: boolean}>;
+    log(): Promise<string[]>;
+    /** In the shell of the device. */
+    run(command: string): Promise<string>;
+    close(): Promise<void>;
+}
+export interface CleanPorts {
+    /** `gone`: it ended by itself. */
+    start(gone: () => void): Promise<Device>;
+    /** What went wrong, and what the agent can tell the user to do about it. */
+    explain(error: unknown): {why: string; next?: string};
+    tell(of: Holder, text: string): void;
+    note(note: Note): void;
+    forget(session: string): void;
+    changed(project: string): void;
+    patience(signal: AbortSignal): Promise<void>;
+    /** Runs `over` when nobody did anything for a long time. Returns how to call that off. */
+    rest(over: () => void): () => void;
+    report(error: unknown): void;
+}
