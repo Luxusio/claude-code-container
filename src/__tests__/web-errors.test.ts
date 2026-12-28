@@ -127,12 +127,12 @@ const withoutText = `
     missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository not-allowed not-configured
     not-connected not-linked not-permitted nothing nothing-staged options others-staged output outside overlap overwrites package-invalid
     package-too-large package-unsafe permission-review place-unknown plugin-missing project-needed raced replay repository-invalid
-    review-needed running same sessions setting-invalid several-addresses staged step-missing stopped strategy target-folder too-large unauthorized
+    review-needed running same sessions setting-invalid several-addresses staged step-missing stopped target-folder too-large unauthorized
     uncertain unknown-session unknown-state untrusted up-to-date upload-incomplete whole-file
 `.trim().split(/\s+/);
 /** No request is answered with them, so the page never shows them. */
 const onlyInLog = ["links-not-saved","messages-unreadable"];
 it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => !onlyInLog.includes(code) && code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
-    expect(withoutText.length).toBeLessThanOrEqual(80);
+    expect(withoutText.length).toBeLessThanOrEqual(79);
 });
