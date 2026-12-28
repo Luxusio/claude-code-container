@@ -5,7 +5,7 @@ import { taskActions } from "../tasks/actions";
 import type { TaskRow } from "../tasks/words";
 import { button, iconButton } from "../ui/atoms/button";
 import { input } from "../ui/atoms/input";
-import { select } from "../ui/atoms/select";
+import { select } from "../ui/molecules/select";
 import { h } from "../ui/element";
 import { field } from "../ui/molecules/field";
 import { form } from "../ui/molecules/form";

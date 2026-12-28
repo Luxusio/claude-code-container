@@ -19,8 +19,8 @@ import "../dashboard/icons";
 import "../git/icons";
 import "../graph/icons";
 import "../home/icons";
-import { badge, button, checkbox, choice, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, working, menu, notice, picker, row, section,
-    select, setButton, table, tabs, textarea, time, toast, toggle,
+import { badge, bare, button, checkbox, choice, clock, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, loading, working, menu, meter, notice, picker, row, section,
+    select, setButton, setTip, suggest, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
 
 // Every part in every state, by layer. Only for development: `node scripts/ui-gallery.mjs`.
@@ -35,6 +35,9 @@ const long = "아주 긴 이름 ".repeat(12) + "끝";
 const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","home","graph","dashboard","automation","account","folder","git",
     "repositories","editor","terminal","layout","sidebar","plus","minus","fit","undo","redo","close","usage","messages","plugin","up","down","more","refresh","menu"];
 const changing = button("실행 환경 준비",undefined,{kind:"main",blocked:"먼저 프로젝트를 고르세요."});
+const tipped = iconButton("graph","세션 관계"), mixed = checkbox("일부만"), partly = mixed.querySelector("input")!;
+partly.indeterminate = true;
+setTip(tipped,"세션 관계\n누가 누구에게 일을 맡겼는지 봅니다");
 const atoms = [
     part("button",line(...kinds.map(kind => button({main:"세션 시작",plain:"다시 읽기",danger:"삭제",quiet:"닫기"}[kind],() => wait(),{kind}))),
         line(...kinds.map(kind => button("막힘",() => { throw new Error("A blocked button ran."); },{kind,blocked:"Docker가 꺼져 있습니다. Docker를 실행하면 누를 수 있습니다."}))),
@@ -45,15 +48,17 @@ const atoms = [
     part("iconButton",line(iconButton("refresh","다시 읽기",() => wait()),iconButton("close","닫기",undefined,{blocked:"저장하지 않은 내용이 있습니다."}),
         iconButton("plus","추가",undefined,{busy:true}))),
     part("input",wide(input({label:"빈 입력",placeholder:"예: 결제 오류 수정"}),input({label:"입력",value:"내용"}),
-        input({label:"경로",value:"/Users/me/app",code:true}),textarea({label:"글",value:"여러 줄\n내용"}))),
-    part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"플러그인이 꺼져 있음"}],
-        {label:"실행 위치",value:"local"}),select([{value:"default",label:"default"}],{label:"프로필",value:"work",missing:"사용할 수 없음"}))),
+        input({label:"경로",value:"/Users/me/app",code:true}),textarea({label:"글",value:"여러 줄\n내용"}),
+        input({type:"number",label:"숫자",value:"15"}),input({type:"search",label:"찾기",value:"결제"}))),
+    part("tip",line(tipped,h("span",{class:"ui-clip gallery-narrow",tip:long},long),h("span",{tip:"그대로 보이는 글"},"그대로 보이는 글"))),
+    part("meter",wide(meter(72,{label:"5시간 잔여량"}),meter(12,{label:"주간 잔여량",low:true}))),
+    part("bare",bare({class:"ui-group",onclick() { /* example */ }},"통째로 누르는 카드")),
     part("toggle",line(toggle("꺼짐"),toggle("켜짐",{checked:true}),toggle("적용하는 데 시간이 걸림",{onchange:() => wait()}))),
     part("choice",line(choice("도구",[{value:"claude",label:"Claude",logo:"claude"},{value:"codex",label:"Codex",logo:"codex"}],{name:"gallery-tool",value:"claude"}).root)),
-    part("checkbox",line(checkbox("월"),checkbox("화",{checked:true}))),
+    part("checkbox",line(checkbox("월"),checkbox("화",{checked:true}),mixed)),
     part("badge",line(...tones.map(([tone,name]) => badge(name,tone)))),
     part("dot",line(...tones.map(([tone,name]) => h("span",{class:"gallery-line"},dot(tone,name),name)))),
-    part("icon",line(...icons.map(name => { const drawn = h("span",{title:name},""); drawn.append(icon(name)); return drawn; }))),
+    part("icon",line(...icons.map(name => { const drawn = h("span",{tip:name},""); drawn.append(icon(name)); return drawn; }))),
     part("time",line(time(Date.UTC(2026,11,22,3,4)))),
 ];
 const failures: NoticeContent[] = [
@@ -75,10 +80,18 @@ const askName = () => form({title:"브랜치 만들기",action:"만들기",body:
     opened:main => { name.oninput = () => { nameField.error(""); main({blocked:name.value ? "" : "브랜치 이름을 입력하세요."}); }; },
     async submit() { await wait(700); if (/\s/.test(name.value)) nameField.error("공백은 쓸 수 없습니다."); throw Object.assign(new Error("example"),
         {text:"예시: 저장소가 잠겨 있습니다."}); }});
+const words = input({label:"비교할 값",placeholder:"눌러서 고르거나 직접 쓰기"});
+suggest(words,() => [{value:"{{event.title}}",label:"이슈 제목"},{value:"{{event.author}}",label:"작성자"},{value:"{{steps.a.answer}}",label:"답변"}]);
+const file = fileField({accept:".json"});
 const molecules = [
+    part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"플러그인이 꺼져 있음"}],
+        {label:"실행 위치",value:"local"}),select([{value:"default",label:"default"}],{label:"프로필",value:"work",missing:"사용할 수 없음"}),
+        select([{value:"claude",label:"Claude",logo:"claude"},{value:"codex",label:"Codex",logo:"codex"}],{label:"도구"}))),
+    part("suggest",wide(words)),
     part("field",wide(field("이름",input({value:"app"}),{hint:"목록에 표시됩니다."}).root,
         field("브랜치",input({value:"a b"}),{hint:"기준에서 새로 만듭니다.",error:"공백은 쓸 수 없습니다."}).root,
-        field("실행 위치",select([{value:"docker",label:"Docker 컨테이너"}])).root)),
+        field("실행 위치",select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"}])).root,
+        field("시각",clock({value:"09:00"})).root,field("설정 파일",file.control,{around:file.root}).root)),
     part("notice",wide(...failures.map(f => notice(f,{again:() => wait(),check:() => wait(),
         ...(f.kind === "state" ? {next:{label:"실행 환경 열기",run() { /* example */ }}} : {})}))),
         ...failures.map(f => notice(f,{again:() => wait(),check:() => wait(),

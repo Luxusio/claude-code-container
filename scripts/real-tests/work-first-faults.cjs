@@ -1,6 +1,7 @@
 // The work-first page while answers are slow, fail or come late: folders, the dialog of a new session, tools that are
 // not installed, the command list, questions while the server is away, Git and the settings. Every part tells its own result.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/work-first-faults.cjs
+const { valueOf } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { chmodSync, writeFileSync } = require("node:fs");
@@ -71,7 +72,7 @@ sandbox(async t => {
         const page = await opened(slow(1000));
         await page.locator(".folders input").fill("w");
         await row(page,"work").waitFor();
-        assert.equal(await page.locator(".folders input").inputValue(),"w");
+        assert.equal(await valueOf(page.locator(".folders input")),"w");
     });
     await check("a path below ~ works, and a relative one says why not",async () => {
         const page = await opened(), path = page.locator(".folders input");
@@ -97,7 +98,7 @@ sandbox(async t => {
             await page.getByLabel("상위 폴더").click();
             await row(page,"closed").click();
             await page.locator(".folders").getByText(/이 폴더를 읽을 수 없습니다/).waitFor();
-            assert.equal(await path.inputValue(),t.home);
+            assert.equal(await valueOf(path),t.home);
             assert.equal(await page.locator(rows + "[aria-busy=true]").count(),0);
         } finally { chmodSync(closed,0o700); }
     });
@@ -149,7 +150,7 @@ sandbox(async t => {
     const clear = async () => { if (await dialogs()) await escaped(); };
     await clear();
 
-    const claude = l("dialog .ui-choice label:has(input[value=claude])"), place = l("dialog select[name=environment]"), accept = l("dialog button[type=submit]");
+    const claude = l("dialog .ui-choice label:has(input[value=claude])"), place = l("dialog .ui-select[name=environment]"), accept = l("dialog button[type=submit]");
     await check("a tool that is not installed is not the first choice, and cannot be started",async () => {
         await t.newSession(page,"shop-api");
         await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
@@ -206,7 +207,7 @@ sandbox(async t => {
         await page.evaluate(() => localStorage.removeItem("ccc-last-start"));
         await t.newSession(page,"shop-api");
         await told(".why");
-        assert.equal(await place.inputValue(),"local");
+        assert.equal(await valueOf(place),"local");
         await choose(page,{environment:"docker"});
         await told(".container-state");
         assert.equal(await l("dialog .why").isVisible(),false);
@@ -345,7 +346,7 @@ sandbox(async t => {
         await l(".general summary").filter({hasText:"고급"}).click();
         const seconds = l(".general").getByLabel(/^목록을 새로 읽는 간격/), back = l(".general").getByRole("button",{name:"되돌리기"});
         await t.until(async () => await seconds.isEnabled(),"the settings");
-        const before = await seconds.inputValue(), look = async () => { await t.hidden(page,true); await t.hidden(page,false); await t.delay(400); };
+        const before = await valueOf(seconds), look = async () => { await t.hidden(page,true); await t.hidden(page,false); await t.delay(400); };
         await seconds.fill("20"); await press("Enter");
         await back.waitFor();
         await look();
@@ -357,7 +358,7 @@ sandbox(async t => {
         const now = await server.api("pageSettings");
         await server.api("pageSettingsApply",{expected:now,candidate:{...now,inbox:{...now.inbox,refreshSeconds:25}}});
         await look();
-        await t.until(async () => await seconds.inputValue() === "25","the value of the other window");
+        await t.until(async () => await valueOf(seconds) === "25","the value of the other window");
         assert.equal(await back.isVisible(),false);
     });
     if (failed.length) throw new Error(failed.length + " failed: " + failed.join("; "));

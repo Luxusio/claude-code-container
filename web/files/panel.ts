@@ -2,7 +2,7 @@ import "./files.css";
 import type { PanelModule, RequestError, Scope } from "../app/contract";
 import { explain } from "../app/errors";
 import { page } from "../app/page";
-import { empty, h, iconButton, loading, notice, row, select, setOptions, type Child } from "../ui";
+import { empty, h, iconButton, loading, notice, row, select, setOptions, type Child, setTip } from "../ui";
 import { copyName } from "./copies";
 import { openFile } from "./selection";
 import "./texts";
@@ -139,7 +139,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         name.hidden = !copies.hidden;
         name.textContent = own ? copyName(all,own) : "파일";
         if (own) copies.value = own.id;
-        name.title = copies.title = own?.path ?? "";
+        setTip(name,own?.path); setTip(copies,own?.path);
         if (loaded !== scope.project + "/" + scope.checkout) void load();
     }
     const off = store.on(draw);

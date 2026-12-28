@@ -84,7 +84,8 @@ function measure() {
             const ring = style.borderTopStyle !== "none" && parseFloat(style.borderTopWidth) > 0 && parse(style.borderTopColor)[3] > 0;
             if (e.matches("button,select,textarea,input:not([type=checkbox],[type=radio],[type=range])") && ring)
                 low("edge",e,Math.max(fill,contrast(over(parse(style.borderTopColor),around),around)),3);
-            if (e.matches("input[type=checkbox]") && style.appearance === "none") low("switch",e,fill,3);
+            // A box to tick has an edge while it is empty, a switch is always filled.
+            if (e.matches("input[type=checkbox]") && style.appearance === "none") low("switch",e,ring ? Math.max(fill,contrast(over(parse(style.borderTopColor),around),around)) : fill,3);
             if (width <= 12 && height <= 12 && style.borderRadius === "50%" && parse(style.backgroundColor)[3] > 0) low("dot",e,fill,3);
         }
     };

@@ -123,7 +123,7 @@ await sandbox(async ({home,root,env,serve}) => {
         await page.locator('[data-tool="git"]').click();
         const panel = page.locator('[data-panel="git"]'), sheet = page.locator(".git-sheet"), remove = sheet.getByRole("button",{name:"제거"});
         await panel.getByRole("tab",{name:"브랜치"}).click();
-        const row = path => panel.locator(`.git-refs .git-row[title^="${path}"]`).first();
+        const row = path => panel.locator(`.git-refs .git-row[data-tip^="${path}"]`).first();
         const ask = async path => {
             await row(path).hover();
             await row(path).getByRole("button",{name:"메뉴"}).click();
@@ -166,7 +166,7 @@ await sandbox(async ({home,root,env,serve}) => {
         assert(existsSync(join(deep,"work.txt")));
         await refused(held,"보관한 이 프로젝트를 복원하고 다른 폴더를 먼저 연결한 뒤 해제하세요.");
 
-        await page.getByTitle("더보기").click();
+        await page.locator('[data-tip="더보기"]').click();
         await page.locator('[data-tool="repositories"]').click();
         const folders = page.locator(".repos"), copy = folders.locator(".repos-folder").filter({hasText:moved});
         await copy.getByRole("button",{name:"정리"}).click();

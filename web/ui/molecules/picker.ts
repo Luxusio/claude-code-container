@@ -1,11 +1,10 @@
 import { toolIcon } from "../atoms/icon";
-import type { Option } from "../atoms/select";
+import type { Option } from "./select";
 import { h, mark } from "../element";
 import { menu } from "./menu";
 import "./picker.css";
 
-/** `logo`: the tool whose mark stands before the label, as in `toolIcon`. */
-export interface PickerOption extends Option { logo?: string }
+export type PickerOption = Option;
 export interface Picker {
     root: HTMLElement;
     /** A value that is not offered shows its own name. Setting it does not call `onchange`. */

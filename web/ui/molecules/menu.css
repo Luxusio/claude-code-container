@@ -6,4 +6,5 @@
 .ui-menu button.apart:not(:first-child){position:relative;margin-top:9px}.ui-menu button.apart:not(:first-child):before{content:"";position:absolute;inset:-5px 4px auto;height:1px;background:var(--border-faint)}
 .ui-menu button:has(small){padding-block:7px}
 .ui-menu>strong{display:block;padding:9px 9px 3px;color:var(--text-soft);font-size:var(--size-small);font-weight:500}
+.ui-suggest{margin:0;list-style:none}.ui-suggest li{padding:5px 9px;border-radius:var(--radius-small);cursor:pointer;overflow-wrap:anywhere}.ui-suggest li:is(:hover,[aria-selected=true]){background:var(--active)}
 .ui-menu-anchor{position:fixed;padding:0;border:0;opacity:0;pointer-events:none}

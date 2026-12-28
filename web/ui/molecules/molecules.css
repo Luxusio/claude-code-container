@@ -1,4 +1,5 @@
 .ui-field{display:grid;gap:4px;margin:10px 0}.ui-field>label{font-weight:500}.ui-field>.ui-input{width:100%;max-width:none}
+.ui-file{display:flex;align-items:center;gap:10px;min-width:0}.ui-field>.ui-clock{max-width:120px}
 .ui-problem{color:var(--text);font-size:var(--size-small);font-weight:550}.ui-problem:empty{display:none}
 .ui-stack{display:grid;gap:10px}.ui-stack:empty{display:none}
 .ui-stack+.ui-stack{margin-top:10px}

@@ -1,6 +1,7 @@
 // The light and the dark theme in the real page of a built server: before the first paint, after a change without a
 // reload (terminal, editor, diff, history, a plugin page), in another tab, taken back, and every page and tool measured.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-theme.cjs [picture folder]
+const { pickFrom, valueOf } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
@@ -105,9 +106,9 @@ sandbox(async t => {
     // The setting: this browser, at once, in every tab.
     const second = await t.page(context,server.url,{search:"app"}), theme = p => p.evaluate(() => document.documentElement.dataset.theme);
     await second.locator("#settings").click();
-    const choice = second.locator("select[name=theme]");
-    assert.equal(await choice.inputValue(),"system");
-    await choice.selectOption("dark");
+    const choice = second.locator(".ui-select[name=theme]");
+    assert.equal(await valueOf(choice),"system");
+    await pickFrom(choice,"dark");
     assert.equal(await theme(second),"dark");
     await t.until(async () => await theme(page) === "dark","the other tab follows");
     await readable(false);
@@ -116,19 +117,19 @@ sandbox(async t => {
     const saved = second.locator(".general .saved"), back = saved.getByRole("button",{name:"되돌리기"});
     await saved.getByText("화면 테마: 시스템 설정 → 어둡게").waitFor();
     await back.click();
-    assert.deepEqual([await theme(second),await choice.inputValue(),await back.isVisible()],["light","system",false]);
+    assert.deepEqual([await theme(second),await valueOf(choice),await back.isVisible()],["light","system",false]);
     await saved.getByText("되돌렸습니다. 화면 테마: 시스템 설정").waitFor();
     // Two steps in a row are one change. A change in another tab ends it.
-    await choice.selectOption("light");
-    await choice.selectOption("dark");
+    await pickFrom(choice,"light");
+    await pickFrom(choice,"dark");
     await saved.getByText("화면 테마: 시스템 설정 → 어둡게").waitFor();
     await page.evaluate(() => { localStorage.setItem("ccc-theme","light"); });
-    await t.until(async () => await choice.inputValue() === "light","the setting shows the choice of the other tab");
+    await t.until(async () => await valueOf(choice) === "light","the setting shows the choice of the other tab");
     assert.equal(await back.isVisible(),false);
     // Without the server, and in a browser that refuses to keep it.
     await second.context().setOffline(true);
     await second.evaluate(() => { Storage.prototype.setItem = () => { throw new Error("QuotaExceededError"); }; });
-    await choice.selectOption("dark");
+    await pickFrom(choice,"dark");
     assert.equal(await theme(second),"dark");
     const refused = second.locator(".general").getByText("이 화면을 닫을 때까지만 적용됩니다."), said = () => saved.locator("[role=status]").textContent();
     await refused.waitFor();
@@ -149,11 +150,11 @@ sandbox(async t => {
     await reopen();
     const broken = second.locator(".general").getByText("저장된 설정을 읽을 수 없어");
     await broken.waitFor();
-    await choice.selectOption("system");
+    await pickFrom(choice,"system");
     assert.equal(await said(),"저장했습니다. 화면 테마: 밝게 → 시스템 설정");
     assert.equal(await refused.count(),0);
     assert.match(await broken.textContent(),/^저장된 설정을 읽을 수 없어/);
-    await choice.selectOption("dark");
+    await pickFrom(choice,"dark");
     await refused.waitFor();
     if (pictures) await second.screenshot({path:join(pictures,"settings-problems.png")});
     if (stored) writeFileSync(config,stored); else rmSync(config);
@@ -165,7 +166,7 @@ sandbox(async t => {
     assert.deepEqual([await second.evaluate(() => window.firstTheme),await theme(second)],["dark","dark"],"kept, and set before the first paint although the system is light");
     await second.locator("#settings").click();
     await second.evaluate(() => { window.faded = []; document.addEventListener("transitionrun",e => { if (e.propertyName === "color") window.faded.push(e.target.textContent); }); });
-    await choice.selectOption("light");
+    await pickFrom(choice,"light");
     await second.waitForTimeout(100);
     assert.deepEqual(await second.evaluate(() => window.faded),[],"no text fades while its ground has the other color already");
     await second.emulateMedia({colorScheme:"dark"});
@@ -320,7 +321,7 @@ sandbox(async t => {
     assert(!light(await words2()),"dark text on the light page");
     await set("dark");
     await t.until(async () => light(await words2()),"the frame follows");
-    assert.equal(await frame.locator("#typed").inputValue(),"그대로");
+    assert.equal(await valueOf(frame.locator("#typed")),"그대로");
     await shot("dark-plugin");
     await set("light");
     console.log("PASS a plugin page follows without loading anew");

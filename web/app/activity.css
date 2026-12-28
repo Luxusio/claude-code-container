@@ -18,7 +18,7 @@
 @media(hover:none){.session-row>.session[aria-current]{padding-right:30px}.session-row>.session[aria-current]+.icon{opacity:1}}
 /* While the side bar is out of sight, its button says that a session waits. */
 body.waiting main>header>.icon{position:relative}
-body.waiting:not(.menu) main>header>[title="사이드바"]:after,body.waiting.compact main>header>[title="사이드바 접기"]:after{
+body.waiting:not(.menu) main>header>[data-tip="사이드바"]:after,body.waiting.compact main>header>[data-tip="사이드바 접기"]:after{
     content:"";position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:var(--yellow)
 }
 .account-nav{display:flex;flex-direction:row-reverse;align-items:center;gap:2px;margin:0 -5px 0 auto}

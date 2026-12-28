@@ -121,20 +121,20 @@ sandbox(async t => {
     await say(second,"!PermissionRequest {\"tool_name\":\"Bash\"}");
     await looks(second,"waiting");
     assert.deepEqual((await order())[0],"결제 테스트를 추가해줘");
-    await row(second).getByTitle("답변 필요").waitFor();
+    await row(second).locator('[data-tip="답변 필요"]').waitFor();
     assert.match(await page.title(),/^\(1\) CCC/);
     await say(third,"!Notification {\"notification_type\":\"elicitation_dialog\"}");
     await t.until(async () => /^\(2\) CCC/.test(await page.title()),"two wait");
     await picture("waiting");
     await page.setViewportSize({width:390,height:800});
-    const button = await l('main>header [title="사이드바"]').evaluate(b => getComputedStyle(b,"::after").content);
+    const button = await l('main>header [data-tip="사이드바"]').evaluate(b => getComputedStyle(b,"::after").content);
     assert.equal(button,'""',"the button of the hidden side bar says that somebody waits");
     await page.setViewportSize({width:1440,height:900});
     await say(third,"!PostToolUse");
     await looks(third,"working");
     await say(third,"!Stop");
     await looks(third,"ready");
-    await row(third).getByTitle("확인하세요").waitFor();
+    await row(third).locator('[data-tip="확인하세요"]').waitFor();
     // The message that the user looked is lost once.
     let lost = 0;
     await page.route("**/api",route => {

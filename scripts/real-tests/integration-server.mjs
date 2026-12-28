@@ -1,6 +1,7 @@
 // Real CCC server, owner and page from a built checkout, in a temporary HOME. Jira, GitLab, Claude and the service behind the plugin are stand-ins.
 //   node scripts/real-tests/integration-server.mjs
 //   PW=<playwright-core> BIN=<Chromium> SHOTS=<folder> node scripts/real-tests/integration-server.mjs   also drives the panel
+import { pickFrom, valueOf } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -272,16 +273,16 @@ async function page({connection,project,close}) {
         // Watching is still on: AB-22 waits by itself, or shows what is missing before that.
         await item("AB-22").getByRole("button",{name:"매핑 설정"}).click();
         await panel.getByRole("tab",{name:"솔루션 매핑"}).and(p.locator("[aria-selected=true]")).waitFor();
-        assert.equal(await panel.getByLabel("솔루션 필드 값").inputValue(),"QMS 2");
+        assert.equal(await valueOf(panel.getByLabel("솔루션 필드 값")),"QMS 2");
         await press("미리보기");
         await item("QMS 2").getByText(/이 값에 연결된 솔루션이 없습니다/).waitFor();
         await press("솔루션 추가");
         const card = panel.locator("section:not([hidden]) > .ig-card").last();
         await card.getByLabel("솔루션",{exact:true}).fill("QMS");
         await card.getByLabel(/fixVersions 값/).fill("QMS *");
-        await card.getByLabel(/^프로젝트/).selectOption({label:"app"});
+        await pickFrom(card.getByLabel(/^프로젝트/),{label:"app"});
         await card.getByRole("button",{name:"저장소 추가"}).click();
-        await card.getByLabel(/^저장소/).selectOption({label:"app"});
+        await pickFrom(card.getByLabel(/^저장소/),{label:"app"});
         await card.getByLabel("기준 브랜치",{exact:true}).fill("main");
         await press("미리보기");
         await item("QMS 2").getByText(/QMS · app/).waitFor();
@@ -365,20 +366,20 @@ async function page({connection,project,close}) {
         await item("Jira").getByRole("button",{name:"연결 확인"}).click();
         await said(/Me 계정/);
         await press("연결 추가");
-        await panel.getByLabel(/^서비스/).selectOption("github");
+        await pickFrom(panel.getByLabel(/^서비스/),"github");
         await panel.getByLabel(/^주소/).fill("http://example.com");
         await press("저장");
         // It says so right in the form, which keeps what was entered.
         await panel.locator(".ui-field",{has:p.getByLabel(/^주소/)}).locator(".ui-problem").getByText(/https 주소만 사용할 수/).waitFor();
-        assert.equal(await panel.getByLabel(/^주소/).inputValue(),"http://example.com");
+        assert.equal(await valueOf(panel.getByLabel(/^주소/)),"http://example.com");
         await press("취소");
 
         // A service of a plugin: connected, searched and started like the built-in ones.
         await server.api("integrationLimitSave",{limit:50});
         await turnOn(server.api,forge);
         await press("연결 추가");
-        await panel.locator("option",{hasText:"Forge (플러그인)"}).waitFor({state:"attached"});
-        await panel.getByLabel(/^서비스/).selectOption({label:"Forge (플러그인)"});
+        await page.waitForFunction(() => [...document.querySelectorAll(".ui-select")].some(e => e.offered.some(o => o.label === "Forge (플러그인)")));
+        await pickFrom(panel.getByLabel(/^서비스/),{label:"Forge (플러그인)"});
         await panel.getByLabel(/^주소/).fill("https://bob:pa55word@forge.example");
         await press("저장");
         await panel.locator(".ui-field",{has:p.getByLabel(/^주소/)}).locator(".ui-problem").getByText(/로그인 정보를 넣지 마세요/).waitFor();
@@ -386,7 +387,7 @@ async function page({connection,project,close}) {
         // What is being corrected is no mistake any more.
         assert.equal(await panel.getByText(/로그인 정보를 넣지 마세요/).count(),0);
         await panel.getByLabel(/^토큰/).fill(token);
-        await panel.getByLabel(/^보드/).selectOption("B");
+        await pickFrom(panel.getByLabel(/^보드/),"B");
         await shot("plugin-connection");
         await press("저장");
         await item("Forge").getByText("준비됨").waitFor();
@@ -407,8 +408,8 @@ async function page({connection,project,close}) {
         assert.equal(forges.length,1);
         assert.deepEqual((await server.api("repositorySearch",{provider:forges[0].id,query:""})).repositories.map(r => r.name),["team/forge-app"]);
         await tab("이슈");
-        await panel.getByLabel(/^조건/).first().selectOption({label:"새 조건"});
-        await panel.getByLabel(/^연결/).selectOption({label:"Forge"});
+        await pickFrom(panel.getByLabel(/^조건/).first(),{label:"새 조건"});
+        await pickFrom(panel.getByLabel(/^연결/),{label:"Forge"});
         await press("조회");
         await item("team/app#7").getByText("Forge 이슈 B").waitFor();
         await shot("plugin-issues");
@@ -458,7 +459,7 @@ async function page({connection,project,close}) {
         }
         for (let n = 0; n < 16; n++) await fill();
         await assert.rejects(fill(),{code:"history-full"});
-        await panel.getByLabel(/^조건/).first().selectOption({index:0});
+        await pickFrom(panel.getByLabel(/^조건/).first(),{index:0});
         tracker.issues.push(issue(61));
         await press("조회");
         await item("AB-61").getByRole("button",{name:/^(시작|다시 확인)$/}).first().click();
@@ -481,8 +482,8 @@ async function page({connection,project,close}) {
         await tools.getByRole("button",{name:"저장소",exact:true}).click();
         const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
         await repos.getByRole("button",{name:"원격 저장소 추가"}).click();
-        await services.locator("option",{hasText:"Forge (연동)"}).waitFor({state:"attached"});
-        await services.selectOption({label:"Forge (연동)"});
+        await page.waitForFunction(() => [...document.querySelectorAll(".ui-select")].some(e => e.offered.some(o => o.label === "Forge (연동)")));
+        await pickFrom(services,{label:"Forge (연동)"});
         await repos.getByRole("button",{name:"찾기"}).click();
         await repos.getByRole("button",{name:"team/forge-app"}).waitFor();
         await shot("repositories");
@@ -505,7 +506,7 @@ async function page({connection,project,close}) {
         }
         await tab("솔루션 매핑");
         await press("GitLab 따로 정하기");
-        assert.equal(await panel.getByLabel("GitLab 솔루션 필드").inputValue(),"milestone");
+        assert.equal(await valueOf(panel.getByLabel("GitLab 솔루션 필드")),"milestone");
         await shot("fields");
         await tab("이슈");
         await shot("narrow");

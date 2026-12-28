@@ -12,7 +12,7 @@ import { resumeLabel, resumeSession, resumeTitle } from "./resume";
 import { relations } from "../app/tree";
 import { hasAutomation } from "../app/offered";
 import { trustMeaning } from "../automation/trust";
-import { button, empty, h, loading } from "../ui";
+import { button, empty, h, loading, setTip } from "../ui";
 import { toggle } from "../ui/atoms/toggle";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
@@ -53,7 +53,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
         if (sure) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
     };
     const name = button(project.name,() => void renameProject(app,project),{kind:"quiet"});
-    name.title = "이름 변경";
+    setTip(name,"이름 변경");
     return h("div",{class:"overview"},h("div",{class:"overview-head"},h("h1",{},name),
             project.archived && button("복원",() => void archiveProject(app,project))),
         h("h2",{},"작업 사본"),...project.checkouts.map(copyOf),

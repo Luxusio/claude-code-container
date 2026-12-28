@@ -30,6 +30,7 @@ import type { TaskRow } from "../tasks/words";
 import { startTheme } from "./theme";
 import { relations } from "./tree";
 import { workspacePanels } from "./workspace";
+import { setTip } from "../ui/atoms/tip";
 
 startTheme();
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
@@ -262,7 +263,7 @@ function draw() {
     }
     const at = session && project ? placeOf(session,project) : {text:"",title:""};
     setText(place,at.text);
-    place.title = at.title;
+    setTip(place,at.title);
     setTitle("CCC" + (heading ? " · " + heading : "") + (state?.life === "unknown" ? " · " + state.label : ""));
     if (page !== undefined && !entry) return store.show({page:"home"});
     // Which folder a session works in is known only with its list, so its panels wait for it.

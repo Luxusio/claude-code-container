@@ -1,6 +1,7 @@
 // The Git panel in real Chromium against a real server and real Git, in a temporary HOME.
 // Only the page around the panel is a stand-in. Nothing contacts an outside service.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [picture folder]
+import { pickFrom, valueOf } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -169,7 +170,7 @@ const steps = {
         // The repositories panel opens the Git panel for one folder.
         const connected = (await api("projectList",{})).projects[0].checkouts, other = connected.find(c => c.path === copy).id, own = connected.find(c => c.path === root).id;
         await page.evaluate(s => window.panel.setScope(s),{project,checkout:other}); await page.locator(".git-bar .git-branch",{hasText:"work/tree"}).waitFor(); await row("unsaved").waitFor();
-        assert.equal(await page.locator(".git-bar select").inputValue(),other); await page.evaluate(s => window.panel.setScope(s),{project,checkout:own}); await page.locator(".git-bar .git-branch",{hasText:"topic"}).waitFor();
+        assert.equal(await valueOf(page.locator(".git-bar .ui-select").first()),other); await page.evaluate(s => window.panel.setScope(s),{project,checkout:own}); await page.locator(".git-bar .git-branch",{hasText:"topic"}).waitFor();
         await page.locator(".git-refs .git-row",{hasText:"app--work-tree"}).waitFor();
         rmSync(join(copy,"unsaved")); await tree(); await sheet().getByRole("button",{name:"제거"}).click(); await until(() => !existsSync(copy),"removed");
         console.log("  worktree created and connected, removal refused with a new file, then removed");
@@ -206,7 +207,7 @@ const steps = {
         await until(() => text("Push").isEnabled(),"remote known"); await text("Push").click(); await sheet().getByText("없음 (새 브랜치)").waitFor(); await sheet().getByRole("button",{name:"Push",exact:true}).click(); await sheet().waitFor({state:"detached"});
         assert.equal(gitIn(bare)("rev-parse","main"),git("rev-parse","HEAD")); await page.locator(".git-bar").getByText("↑0 ↓0").waitFor();
         gitIn(home)("clone","-q",bare,other); const mate = gitIn(other); mate("commit","-q","--allow-empty","-m","동료 커밋"); mate("push","-q"); put("a.txt","2\n"); git("commit","-qam","내 커밋"); await page.locator(".git-bar").getByText("↑1 ↓0").waitFor();
-        await text("Pull").click(); await sheet().getByText("공통 조상").waitFor(); await sheet().locator("select").selectOption("rebase"); await sheet().getByText("다시 적용할 커밋 1").waitFor(); await sheet().getByRole("button",{name:"적용"}).click(); await sheet().waitFor({state:"detached"});
+        await text("Pull").click(); await sheet().getByText("공통 조상").waitFor(); await pickFrom(sheet().locator(".ui-select"),"rebase"); await sheet().getByText("다시 적용할 커밋 1").waitFor(); await sheet().getByRole("button",{name:"적용"}).click(); await sheet().waitFor({state:"detached"});
         await page.locator(".git-bar").getByText("↑1 ↓0").waitFor(); await text("Push").click(); await page.getByText("커밋 1개를 origin/main에 보냈습니다.").waitFor(); assert.equal(await sheet().count(),0,"nothing to ask"); assert.equal(gitIn(bare)("log","--format=%s","main"),"내 커밋\n동료 커밋\n첫 커밋");
         git("commit","-q","--amend","-m","고친 커밋"); await page.locator(".git-bar").getByText("↑1 ↓1").waitFor(); await text("Push").click(); await sheet().getByText("사라지는 커밋 1").waitFor(); assert(await sheet().getByRole("button",{name:"Push",exact:true}).isDisabled()); await shot("push-rewrite");
         await sheet().getByText(/이력을 다시 씁니다/).click(); await sheet().getByRole("button",{name:"Push",exact:true}).click(); await sheet().waitFor({state:"detached"}); assert.equal(gitIn(bare)("log","-1","--format=%s","main"),"고친 커밋");

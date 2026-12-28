@@ -1,6 +1,7 @@
 // Real Chromium with the bundled environments panel. The server answers are stand-ins;
 // environment-container.mjs covers the real ones. Needs PW (playwright-core) and BIN (Chromium).
 //   PW=... BIN=... node scripts/real-tests/environment-panel.cjs [picture folder]
+const { pickFrom, valueOf } = require("./pick.cjs");
 const {chromium}=require(process.env.PW || "playwright-core"),assert=require("node:assert/strict"),{join}=require("node:path");
 const {build}=require("esbuild-wasm");
 const pictures=process.argv[2];
@@ -71,17 +72,17 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   assert.equal(await page.evaluate(()=>window.bad),undefined);
   console.log("PASS empty state, Local limits, mise note, project names as text");
 
-  await root.getByLabel("이 프로젝트의 새 세션").selectOption("local");
+  await pickFrom(root.getByLabel("이 프로젝트의 새 세션"),"local");
   await page.waitForFunction(()=>window.log.some(l=>l[0]==="environmentChoose"));
   assert.deepEqual(await page.evaluate(()=>window.log.find(l=>l[0]==="environmentChoose")[1].choice),{environment:"local"},"no profile that nobody picked");
   await root.locator('[data-key="own-profile"]').waitFor({state:"hidden"});
   assert.match(await root.innerText(),/내 계정 권한으로 그대로 실행/);
   await button("준비").waitFor({state:"hidden"});
   await page.evaluate(()=>{window.fail=["environmentChoose","busy","state"];});
-  await root.getByLabel("이 프로젝트의 새 세션").selectOption("docker");
+  await pickFrom(root.getByLabel("이 프로젝트의 새 세션"),"docker");
   await page.waitForFunction(()=>window.failures.length===1);
-  assert.equal(await root.getByLabel("이 프로젝트의 새 세션").inputValue(),"local","a choice that was not saved is not shown as saved");
-  await root.getByLabel("이 프로젝트의 새 세션").selectOption("docker");
+  assert.equal(await valueOf(root.getByLabel("이 프로젝트의 새 세션")),"local","a choice that was not saved is not shown as saved");
+  await pickFrom(root.getByLabel("이 프로젝트의 새 세션"),"docker");
   console.log("PASS project choice overrides the global default");
 
   await button("준비").click();
@@ -190,10 +191,10 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   const released=async()=>{await page.evaluate(()=>window.release());await page.waitForTimeout(200);};
   const slowly=async(name,action="environmentReview")=>{await page.evaluate(a=>{window.slow=a;},action);await name.click();await page.waitForFunction(()=>window.release);};
   await slowly(button("중지"));
-  await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
+  await pickFrom(root.getByLabel("프로젝트",{exact:true}),page2.id);
   await released();
   assert.equal(await dialog.count(),0,"no question about a container that is not shown");
-  await root.getByLabel("프로젝트",{exact:true}).selectOption(page1.id);
+  await pickFrom(root.getByLabel("프로젝트",{exact:true}),page1.id);
   await slowly(button("교체"));
   await page.evaluate(()=>{window.failures.length=0;window.fail=["environmentReview","busy","state"];window.view.setVisible(false);});
   await released();
@@ -234,11 +235,11 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await tab(true);await released();await tab(false);
   assert.deepEqual(await page.evaluate(()=>window.failures),[["engine-unavailable",["again","check"]]]);
   // The user turned to another project and page. Trying again leads back to the container it was about.
-  await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
+  await pickFrom(root.getByLabel("프로젝트",{exact:true}),page2.id);
   await page.evaluate(()=>{window.view.setVisible(false);void window.offered.again();});
   await dialog.getByText("앱 · /work/app · 프로필 default",{exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.opened),["environments",{project:page1.id,profile:"default"}]);
-  assert.equal(await root.getByLabel("프로젝트",{exact:true}).inputValue(),page1.id);
+  assert.equal(await valueOf(root.getByLabel("프로젝트",{exact:true})),page1.id);
   // Another page came to the front while the tab was hidden, as after a click on a notice of the browser.
   await tab(true);
   assert.equal(await dialog.count(),1);
@@ -294,7 +295,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
 
   // A profile that nobody chose follows what new sessions use, also in another project and after a change of the usual place.
   await page.setViewportSize({width:900,height:900});
-  const profile=()=>root.locator('[data-key="profile"]').inputValue(),last=a=>page.evaluate(a=>{const {requestId,...rest}=window.log.filter(l=>l[0]===a).at(-1)[1];return rest;},a);
+  const profile=()=>valueOf(root.locator('[data-key="profile"]')),last=a=>page.evaluate(a=>{const {requestId,...rest}=window.log.filter(l=>l[0]===a).at(-1)[1];return rest;},a);
   const mounted=async(scope,usual)=>{
    await page.evaluate(({scope,usual})=>{
     window.view.dispose();
@@ -322,11 +323,11 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
    assert.equal(await profile(),"default","the profile of the former project does not stay");
    assert.deepEqual(await prepared(),Array(2).fill({project:page2.id,profile:"default"}));
   }
-  const standardWork=()=>root.locator('[data-key="standard-profile"]').selectOption("work");
+  const standardWork=()=>pickFrom(root.locator('[data-key="standard-profile"]'),"work");
   await page.evaluate(()=>window.app.request("environmentChoose",{project:"any",choice:null}));
   await mounted({project:page1.id});
   assert.equal(await profile(),"default");
-  await root.locator('[data-key="standard-environment"]').selectOption("docker");
+  await pickFrom(root.locator('[data-key="standard-environment"]'),"docker");
   // The question that is still on its way is about the container that was shown before.
   await page.evaluate(()=>{window.server.container={state:"running",id:"a".repeat(64),kept:true};window.emit([],true);});
   const reviews=await page.evaluate(()=>window.held.length);
@@ -341,8 +342,8 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   // What the user chose stays.
   await page.evaluate(()=>window.app.request("environmentChoose",{choice:{environment:"docker",profile:"default"}}));
   await mounted({project:page1.id});
-  await root.locator('[data-key="profile"]').selectOption("work");
-  await root.locator('[data-key="profile"]').selectOption("default");
+  await pickFrom(root.locator('[data-key="profile"]'),"work");
+  await pickFrom(root.locator('[data-key="profile"]'),"default");
   await standardWork();
   await page.waitForFunction(()=>document.querySelector('[data-key="standard-profile"]').value==="work");
   await page.waitForTimeout(400);
@@ -397,9 +398,9 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await page.waitForFunction(()=>document.querySelector('[data-key="profile"]').value==="default");
   await mounted({project:page1.id});
   await page.evaluate(()=>{window.failures.length=0;window.lost="environmentChoose";});
-  await root.locator('[data-key="own-environment"]').selectOption("local");
+  await pickFrom(root.locator('[data-key="own-environment"]'),"local");
   await checkedLater();
-  await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
+  await pickFrom(root.getByLabel("프로젝트",{exact:true}),page2.id);
   await root.locator('[data-key="own-environment"]').waitFor();
   await page.evaluate(()=>window.offered.check());
   await page.waitForFunction(id=>document.querySelector('[data-key="project"]').value===id,page1.id);

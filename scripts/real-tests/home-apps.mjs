@@ -1,6 +1,7 @@
 // Small apps on 홈: a skill becomes a widget that takes inputs, runs and shows its result where it stands, and one sentence becomes an app that
 // the user sees before it is added. Real server, page and terminal owner in a temporary HOME. The Claude CLI is a stand-in that uses the real tools.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/home-apps.mjs [screenshot folder]
+import { pickFrom } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -71,10 +72,10 @@ await sandbox(async ({serve,home}) => {
         await box.getByLabel("이름",{exact:true}).waitFor({state:"attached"});
         await box.locator("summary").click();
         await box.getByLabel("이름",{exact:true}).fill("주간 보고");
-        await box.getByLabel("아이콘").selectOption("report");
+        await pickFrom(box.getByLabel("아이콘"),"report");
         await box.getByLabel("버튼").fill("보고서 쓰기");
         await box.getByLabel("입력칸 이름").fill("기간");
-        await box.getByLabel(/종류$/).selectOption("choice");
+        await pickFrom(box.getByLabel(/종류$/),"choice");
         await box.getByLabel(/고를 값$/).fill("이번 주, 지난주");
         await shot("app-edit");
         await box.getByRole("button",{name:"홈에 추가"}).click();
@@ -86,7 +87,7 @@ await sandbox(async ({serve,home}) => {
         assert.deepEqual([app.name,app.work,app.enabled],["주간 보고",{skill:{plugin:"team",skill:"weekly"}},true]);
         console.log("PASS a skill becomes an app on 홈, after one permission for its project");
 
-        await weekly.getByLabel("기간",{exact:true}).selectOption("지난주");
+        await pickFrom(weekly.getByLabel("기간",{exact:true}),"지난주");
         await shot("app-idle");
         await weekly.getByRole("button",{name:"보고서 쓰기"}).click();
         await weekly.getByRole("button",{name:"중지"}).waitFor();
@@ -96,7 +97,7 @@ await sandbox(async ({serve,home}) => {
         writeFileSync(go,"");
         await weekly.getByText("이번 주에는 결제와 로그인을 끝냈습니다.").waitFor();
         await shot("app-done");
-        const fits = async (what, of = weekly) => assert.deepEqual(await of.evaluate(e => { const r = e.getBoundingClientRect(); return [...e.querySelectorAll("button,input,select,textarea")].filter(x => x.checkVisibility() && !x.closest(".applet-past,.applet-inputs"))
+        const fits = async (what, of = weekly) => assert.deepEqual(await of.evaluate(e => { const r = e.getBoundingClientRect(); return [...e.querySelectorAll("button,input,textarea")].filter(x => x.checkVisibility() && !x.closest(".applet-past,.applet-inputs"))
             .filter(x => { const b = x.getBoundingClientRect(); return b.right > r.right || b.bottom > r.bottom || b.top < r.top; }).map(x => x.textContent || x.ariaLabel); }),[],what);
         await fits("done");
         console.log("PASS it runs where it stands and shows the result in the same place");

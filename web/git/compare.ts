@@ -1,5 +1,5 @@
 import type { DiffResult, FileChange, Row, Status } from "../../src/git/domain/model";
-import { button, h, iconButton, setButton } from "../ui";
+import { button, h, iconButton, setButton, setTip } from "../ui";
 import type { Choice } from "./choices";
 import { Conflicts } from "./conflicts";
 import { DiffView, type DiffActions } from "./diff";
@@ -97,7 +97,8 @@ export class Compare {
         const conflict = shown.kind === "row" && shown.row.layer === "conflict";
         git.main.classList.remove("nofile");
         git.main.dataset.shown = shown.kind;
-        this.title.textContent = this.title.title = pathText(shown.kind === "row" ? shown.row : shown.file);
+        this.title.textContent = pathText(shown.kind === "row" ? shown.row : shown.file);
+        setTip(this.title,this.title.textContent);
         this.note.textContent = "읽는 중…";
         this.conflicts.root.hidden = !conflict;
         this.tools.hidden = conflict || !this.git.full;

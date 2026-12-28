@@ -26,7 +26,7 @@ export function section(title: string, content: Child[], {hint,actions = []}: {h
         hint && h("p",{class:"ui-quiet"},hint),...content);
 }
 /** For what only some users need. */
-export const details = (summary: string, content: Child[], open = false) => h("details",{class:"ui-details",open},h("summary",{},summary),...content);
+export const details = (summary: string | Child[], content: Child[], open = false) => h("details",{class:"ui-details",open},h("summary",{},...[summary].flat()),...content);
 /** Scrolls sideways inside itself, so the page never does. */
 export const table = (columns: string[], rows: Child[][], label: string) => h("div",{class:"ui-table",tabIndex:0,attrs:{role:"region","aria-label":label}},
     h("table",{},h("thead",{},h("tr",{},...columns.map(c => h("th",{attrs:{scope:"col"}},c)))),

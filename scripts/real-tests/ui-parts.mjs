@@ -137,7 +137,7 @@ try {
     await more.click(); await page.getByRole("menu").waitFor(); await more.click(); await page.getByRole("menu").waitFor({state:"hidden"});
     pass("a menu works with arrows, explains a blocked entry and closes with its button");
 
-    const pick = part("picker").getByRole("button",{name:/^AI: /}), entry = () => page.waitForFunction(() => document.activeElement?.closest("[role=menu]"));
+    const pick = part("picker").getByRole("button",{name:/^AI: /}), entry = () => page.waitForFunction(() => document.activeElement?.closest("[role=menu],[role=listbox]"));
     await pick.focus(); await page.keyboard.press("ArrowDown"); await entry();
     assert.equal(await page.getByRole("menuitemradio",{checked:true}).textContent(),"Claude");
     assert.equal(await focused(),"Claude","it begins at the present choice");
@@ -152,6 +152,44 @@ try {
     assert.equal(await pick.getAttribute("aria-label"),"AI: Claude");
     assert.equal(await pick.evaluate(e => getComputedStyle(e).outlineStyle),"none","the mouse leaves no outline");
     pass("a picker begins at its choice, finds names by their letters and has an outline only for the keyboard");
+
+    const where = part("select").getByRole("combobox",{name:"실행 위치"}), shut = () => page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+    const wideBefore = (await where.boundingBox()).width;
+    await where.focus(); await page.keyboard.press("ArrowDown"); await entry();
+    assert.equal(await where.getAttribute("aria-expanded"),"true");
+    assert.equal(await page.getByRole("option",{selected:true}).textContent(),"이 컴퓨터");
+    assert.deepEqual(await faint(page),[],"an open list in both themes");
+    await shot(page,"select-open");
+    await page.keyboard.press("Home"); await page.keyboard.press("Enter"); await shut();
+    assert.equal(await where.evaluate(e => e.value),"docker");
+    assert.equal(await where.evaluate(e => e === document.activeElement),true,"the focus is back");
+    await where.click(); await page.getByRole("option",{name:/원격 실행/}).click({force:true});
+    assert.equal(await where.evaluate(e => e.value),"docker","a blocked one is not taken");
+    await page.getByRole("option",{name:"이 컴퓨터"}).click(); await shut();
+    assert.equal((await where.boundingBox()).width,wideBefore,"another choice moves nothing beside it");
+    assert.equal(await part("select").getByRole("combobox",{name:"프로필"}).textContent(),"work (사용할 수 없음)");
+    await part("field").getByText("실행 위치",{exact:true}).click();
+    await page.locator(".ui-menu:popover-open").waitFor(); await page.keyboard.press("Escape"); await shut();
+    pass("a select opens the list of CCC, works with the keyboard and keeps its width");
+
+    const clock = part("field").getByRole("combobox",{name:"시각"});
+    await clock.click(); await page.getByRole("option",{name:"09:30"}).click(); await shut();
+    assert.equal(await clock.inputValue(),"09:30");
+    for (const [typed,time] of [["오후 3시","15:00"],["930","09:30"],["25:00","09:30"],["7","07:00"]]) { await clock.fill(typed); await clock.blur(); assert.equal(await clock.inputValue(),time,typed); }
+    const words = part("suggest").getByRole("combobox"); await words.click(); await page.keyboard.type("작성"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await shut();
+    assert.equal(await words.inputValue(),"{{event.author}}");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"),part("field").getByRole("button",{name:"파일"}).click()]);
+    await chooser.setFiles({name:"a.json",mimeType:"application/json",buffer:Buffer.from("{}")}); await part("field").getByText("a.json").waitFor();
+    pass("a time, a suggestion and a file are chosen in parts of CCC");
+
+    const shownTip = page.locator(".ui-tip:popover-open");
+    await part("tip").getByRole("button").hover(); await shownTip.waitFor(); await shot(page,"tip-open");
+    assert.match(await shownTip.textContent(),/^세션 관계\n누가/);
+    await part("tip").getByText("그대로 보이는 글").hover(); await shownTip.waitFor({state:"hidden"}); await page.waitForTimeout(700);
+    assert.equal(await shownTip.count(),0,"words that stand there are not repeated");
+    await part("tip").locator(".gallery-narrow").hover(); await shownTip.waitFor(); await page.mouse.move(0,0); await shownTip.waitFor({state:"hidden"});
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[title]")].map(e => e.outerHTML.slice(0,80))),[],"no box of the browser");
+    pass("a tip adds what is not in sight, and nothing else");
 
     await part("tabs").getByRole("tab",{name:"변경"}).focus(); await page.keyboard.press("ArrowRight");
     assert.equal(await part("tabs").getByRole("tabpanel").textContent(),"history");

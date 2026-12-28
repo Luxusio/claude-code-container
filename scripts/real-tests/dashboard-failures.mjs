@@ -1,6 +1,7 @@
 // What goes wrong around the dashboard, graph and inbox: crashes, conflicts, slow answers and hostile files.
 // Real server, terminals, Git and Chromium in a temporary HOME. The page shell and the agent CLI are stand-ins.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-failures.mjs   (after a build)
+import { pickFrom } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -78,7 +79,7 @@ try {
 
     // --- the saved preference decides how the inbox starts
     const settings = await api("settingsRead"); await api("settingsSave",{change:{inbox:{...settings.inbox,showRead:true}},expected:settings});
-    await open("inbox",{project}); await page.waitForFunction(() => document.querySelector("select").value === "all");
+    await open("inbox",{project}); await page.waitForFunction(() => document.querySelector(".ui-select").value === "all");
     pass("the preference for read notices is used");
 
     // --- everything died with the computer
@@ -123,7 +124,7 @@ try {
     const hold = async () => { let open; const gate = new Promise(done => { open = done; }); await page.route("**/api",async route => { if (route.request().postData()?.includes('"dashboardList"')) await gate; await route.continue(); }); return async () => { open(); await by("편집").click(); }; };
     const imported = JSON.stringify({version:2,dashboards:[{schemaVersion:1,id:"default",title:"가져온 것",columns:12,widgets:[]}]});
     const chosen = page.waitForEvent("filechooser"); await more("가져오기"); await (await chosen).setFiles({name:"x.json",mimeType:"application/json",buffer:Buffer.from(imported)});
-    await page.getByLabel(/가져오기 방법/).selectOption("use"); const show = await hold(); await by("적용").click(); await page.getByRole("dialog").waitFor({state:"detached"}); await delay(200);
+    await pickFrom(page.getByLabel(/가져오기 방법/),"use"); const show = await hold(); await by("적용").click(); await page.getByRole("dialog").waitFor({state:"detached"}); await delay(200);
     assert.equal(await by("편집").isEnabled(),false,"nothing old to edit after an import"); await show(); assert.equal(await name.inputValue(),"가져온 것"); await by("편집 끝내기").click(); await page.unroute("**/api");
     await more("복제"); await name.fill("지울 것"); await by("변경 검토").click(); await by("저장").click(); await page.waitForFunction(() => document.querySelector(".dash-grid:not(.dash-edit)")); 
     const rest = await hold(); await more("삭제"); await until(async () => (await api("dashboardList",{kind:"dashboard"})).items.length === 1,"removed"); await delay(200); assert.equal(await by("편집").isEnabled(),false,"nothing old to edit after a removal");
@@ -149,7 +150,7 @@ try {
     await api("dashboardSave",{kind:"dashboard",id:"act",base:0,doc:act}); await api("dashboardSelect",{kind:"dashboard",id:"act"});
     await open("dashboard",{project}); await page.getByText("실행한 기록이 없습니다.").waitFor(); await by("편집").click();
     await page.locator('.dash-widget[data-id="go"]').getByRole("button",{name:"설정"}).click();
-    await page.getByLabel("실행할 자동화").selectOption({label:"검토 시작"}); await by("적용").click(); await by("변경 검토").click(); await by("저장").click();
+    await pickFrom(page.getByLabel("실행할 자동화"),{label:"검토 시작"}); await by("적용").click(); await by("변경 검토").click(); await by("저장").click();
     await by("검토 시작").click(); await page.locator('.dash-widget[data-id="runs"]').getByText(/^완료/).waitFor();
     await shot("automation-widgets");
     pass("the action button and the run list work with the real automation feature");
@@ -174,7 +175,7 @@ try {
     const hostile = {version:2,dashboards:[{schemaVersion:1,id:"evil",columns:1,widgets:Array.from({length:120000},(_,i) => ({id:"w" + i,type:"t",rect:[0,0,1,1]}))}]}, before = Date.now();
     const answer = await api("settingsReview",{file:hostile});
     assert.deepEqual(answer.documents[0].problems.map(p => p.level),["error"]); assert.ok(Date.now() - before < 3000);
-    await choose(Buffer.from(JSON.stringify(hostile))); await box.getByText(/설정이 너무 큽니다/).waitFor(); assert.equal(await box.locator("option[value=use]").count(),0); await by("취소").click();
+    await choose(Buffer.from(JSON.stringify(hostile))); await box.getByText(/설정이 너무 큽니다/).waitFor(); for (const list of await box.locator(".ui-select").all()) assert.ok(!(await list.evaluate(e => e.offered.map(o => o.value))).includes("use")); await by("취소").click();
     await choose(Buffer.from('{"version":2,"dashboards":[{"n":12345678901234567890}]}')); await page.waitForFunction(() => window.said.at(-1)[0].includes("숫자"));
     console.log("export of " + file.length + " bytes imported, " + JSON.stringify(hostile).length + " hostile characters answered in " + (Date.now() - before) + " ms");
     pass("a large export is imported again, new content is listed, a hostile file gets a short answer");

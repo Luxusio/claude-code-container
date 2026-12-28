@@ -1,1 +1,6 @@
-.ui-check{display:inline-flex;align-items:center;gap:7px;min-height:var(--target);cursor:pointer}.ui-check input{flex:none;width:15px;height:15px;margin:0;accent-color:var(--main);cursor:pointer}
+.ui-check{display:inline-flex;align-items:center;gap:8px;min-height:var(--target);cursor:pointer}
+.ui-check input{appearance:none;flex:none;display:grid;place-content:center;width:16px;height:16px;margin:0;border:1.5px solid var(--border-control);border-radius:5px;background:none;cursor:pointer}
+.ui-check:hover input{background:var(--hover)}.ui-check input:is(:checked,:indeterminate){border-color:var(--main);background:var(--main)}
+.ui-check input:checked:after{content:"";width:4px;height:8px;margin-top:-2px;border-right:2px solid var(--on-main);border-bottom:2px solid var(--on-main);rotate:45deg}
+.ui-check input:indeterminate:after{content:"";width:8px;height:2px;margin:0;border:0;border-radius:1px;background:var(--on-main);rotate:none}
+.ui-check:has(:disabled){color:var(--muted);cursor:default}

@@ -8,7 +8,7 @@
 
 /* Where the user works has frames, as it is chosen. What can be done there has none, so nothing blocked looks like a box. */
 .git-bar{display:flex;align-items:center;gap:4px 14px;padding:4px 9px 5px}
-.git-place{flex:0 1 auto;min-width:0;display:flex;gap:7px}.git-place>select{flex:0 1 auto}.git-place>.git-branch{flex:0 1 auto;min-width:80px}
+.git-place{flex:0 1 auto;min-width:0;display:flex;gap:7px}.git-place>.ui-select{flex:0 1 auto}.git-place>.git-branch{flex:0 1 auto;min-width:80px}
 .git-acts{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap}.git-acts>.ui-button{padding:4px 8px}
 /* The sign stands above the word, so that all of them fit side by side beside a session. */
 .git-acts>.git-tool{flex-direction:column;gap:2px;padding:4px 7px 3px;min-width:44px;height:auto;font-size:var(--size-small);line-height:1.2}.git-tool .glyph{width:17px;height:17px}
@@ -102,7 +102,7 @@
 .git-remarks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}.git-remarks>li{display:flex;align-items:center;gap:4px}
 .git-remark-text{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:1px;padding:4px 6px;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .git-remark-text:hover{background:var(--hover)}.git-remark-text>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.git-review select{flex:0 1 auto;min-width:0;max-width:220px}
+.git-review .ui-select{flex:0 1 auto;min-width:0;max-width:220px}
 
 .git-conflict{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:8px}
 .git-sides{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;flex:1 0 130px;min-height:130px}.git-sides mark{background:var(--yellow-soft);color:inherit}
@@ -141,7 +141,7 @@
 /* The search gets a line of its own before its words are cut, and the buttons of a commit do not end at its edge. */
 .git-history>.git-head>input{flex-basis:130px}.git-detail{max-height:60%}
 .git-sides{grid-template-columns:minmax(0,1fr);flex:none}.git-sides pre{max-height:130px}
-.git-bar{flex-direction:column;align-items:stretch}.git-place>select{flex:1 1 130px;max-width:none}.git-place>.git-branch{max-width:50%}
+.git-bar{flex-direction:column;align-items:stretch}.git-place>.ui-select{flex:1 1 130px;max-width:none}.git-place>.git-branch{max-width:50%}
 /* The first sign stands under the frame above it. */
 .git-acts{margin:0 -8px}
 }

@@ -1,5 +1,6 @@
 // Shared by the web checks: a real server, terminal owner and shells of a built checkout in a temporary
 // HOME, and a real Chromium. PW points to playwright-core, BIN to Chromium. No user files, logins or CLIs.
+const { pickFrom, valueOf } = require("./pick.cjs");
 const { chromium } = require(process.env.PW || "playwright-core");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
@@ -23,7 +24,7 @@ const hide = text => String(text).replace(/http:\/\/127\.0\.0\.1:\d+\/\w+/g,"[pa
 const small = panel => panel.evaluate(root => [...root.querySelectorAll("*")].filter(e => e.checkVisibility()).flatMap(e => {
     const {width,height} = e.getBoundingClientRect(), text = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
     // A box inside its label is as large as the label.
-    const target = e.matches("button,select,label:has(input),input:not([type=checkbox])") && (width < 28 || height < 28);
+    const target = e.matches("button,label:has(input),input:not([type=checkbox])") && (width < 28 || height < 28);
     return (text && parseFloat(getComputedStyle(e).fontSize) < 12) || target ? [e.tagName + "." + e.className + " " + e.textContent.slice(0,40)] : [];
 }));
 
@@ -46,10 +47,10 @@ async function choose(page, {runtime,...rest}) {
     if (runtime) await dialog.locator("label:has(input[name=runtime][value=" + JSON.stringify(runtime) + "])").click();
     if (!Object.keys(rest).length) return;
     await unfold(page);
-    for (const [name,value] of Object.entries(rest)) await dialog.locator("select[name=" + name + "]").selectOption(value);
+    for (const [name,value] of Object.entries(rest)) await pickFrom(dialog.locator(".ui-select[name=" + name + "]"),value);
 }
 /** What is chosen there now. */
-const chosen = (page, name) => page.locator(name === "runtime" ? "dialog[open] input[name=runtime]:checked" : "dialog[open] select[name=" + name + "]").inputValue();
+const chosen = (page, name) => valueOf(page.locator(name === "runtime" ? "dialog[open] input[name=runtime]:checked" : "dialog[open] .ui-select[name=" + name + "]"));
 async function unfold(page) {
     const more = page.locator("dialog[open] .further");
     await more.waitFor();

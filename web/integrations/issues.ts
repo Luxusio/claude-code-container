@@ -268,7 +268,7 @@ export function issuesView(host: Host): View {
         const path = host.projects().find(p => p.id === r.plan?.project)?.checkouts?.find(x => x.id === c.checkout)?.path;
         const shared = r.plan?.repositories.find(x => x.repository === c.repository)?.mode === "shared";
         const folder = (path?.split(/[\\/]/).pop() ?? "연결이 해제된 폴더") + (shared ? " (연결된 폴더)" : "");
-        return h("small",{class:"ig-wide ui-quiet",title:path ?? ""},folder + (c.branch ? " · " + c.branch : "") + (c.base ? " → " + c.base : ""));
+        return h("small",{class:"ig-wide ui-quiet",tip:path ?? ""},folder + (c.branch ? " · " + c.branch : "") + (c.base ? " → " + c.base : ""));
     }
     function line(id: string, connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const status = r && describe(r), decision = issue?.decision, url = issue?.url || r?.url, title = issue?.title ?? r?.title;

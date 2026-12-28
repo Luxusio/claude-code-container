@@ -18,6 +18,8 @@ function focusKeeper(before = document.activeElement): () => void {
     };
 }
 
+/** An own box above the page, for what is no form and no question. It is shown with `openBox`. */
+export const box = (name: string, label: string | undefined, ...children: Child[]) => h("dialog",{class:"ui-dialog " + name,...(label ? {ariaLabel:label} : {})},...children);
 /** Opens a box above the page. The one way to do that, so every dialog closes alike: with Escape and with a click beside it, but not
  *  when a press only ends there, for example after text was selected. `left` is true for these two. */
 export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void) {
@@ -70,7 +72,7 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
             giveBack();
             done(value);
         });
-        box.querySelector<HTMLElement>("[autofocus],input,select,textarea")?.focus();
+        box.querySelector<HTMLElement>("[autofocus],input:not([hidden]),.ui-select,textarea")?.focus();
     });
 }
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something. */

@@ -1,5 +1,6 @@
 // Real Chromium, panel, requests, locks and state files. Logins are stand-ins that nobody may open.
 // Run: PW=<playwright-core> BIN=<chromium> node --import tsx scripts/real-tests/account-panel.mjs [screenshot folder]
+import { pickFrom } from "./pick.cjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -68,7 +69,7 @@ try {
     const choose = async (where, menu, entry) => { await where.getByRole("button",{name:menu,exact:true}).click(); await page.getByRole("menuitem",{name:entry,exact:true}).click(); };
     const connect = async (login, alias) => {
         await company.getByRole("button",{name:"계정 연결"}).click();
-        await dialog.getByLabel("연결할 로그인").selectOption(login);
+        await pickFrom(dialog.getByLabel("연결할 로그인"),login);
         assert.equal(await button("계속").getAttribute("aria-disabled"),"true","an alias is needed first");
         await dialog.getByLabel("계정 별칭").fill(alias);
         await button("계속").click();
