@@ -4,9 +4,10 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { lastValue } from "./settings.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
-import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withNote, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withHooks, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
 import { text as fileText } from "./files.js";
+import { hooksAhead } from "./hooks-ahead.js";
 import { aliases } from "./reading.js";
 import { commitOf, digest, fileState, followedBy, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
@@ -132,9 +133,11 @@ export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-
         ...(only.total ? {confirm:{field:"unmerged",message:`이 브랜치에만 있는 커밋 ${only.total}개를 더 이상 브랜치로 찾을 수 없게 됩니다.`}} : {})});
 }
 
-/** Likely conflicts and the files that will be written. Only a forecast: the merge itself decides. */
-const predicted = (repo: Repository, ours: string, theirs: string) =>
-    merged(repo,[ours,theirs],async (tree,conflicts,env) => ({conflicts,writes:await files(repo,ours,tree,env)}));
+/** Likely conflicts, the files that will be written and the hooks after that. Only a forecast: the merge itself decides. `now`: what the folder has. */
+const predicted = (repo: Repository, sides: string[], ours: string, now = ours) => merged(repo,sides,async (tree,conflicts,env) => {
+    const [writes,hooks] = await Promise.all([files(repo,ours,tree,env),conflicts.length ? undefined : hooksAhead(repo,now,tree,env)]);
+    return {conflicts,writes,hooks};
+});
 /** Every way to bring a commit into a folder without one is the same. */
 async function firstPull(repo: Context["repo"], now: Snapshot, sha: string, target: string, ids: Preview["ids"], sessions: Awaited<ReturnType<Context["around"]["sessions"]>>): Promise<Plan> {
     const [incoming,writes] = await Promise.all([commits(repo,[sha]),files(repo,"",sha)]);
@@ -144,10 +147,10 @@ async function firstPull(repo: Context["repo"], now: Snapshot, sha: string, targ
 export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge">): Promise<Plan> {
     const [sha,sessions] = await Promise.all([commitOf(repo,source),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"};
-    const run = async (): Promise<Outcome> => {
+    const change = async (repo: Context["repo"]): Promise<Outcome> => {
         const title = "Merge " + (source.startsWith("refs/heads/") ? "branch '" + short(source) + "'" : source.startsWith("refs/remotes/") ? "remote-tracking branch '" + short(source) + "'" : "commit '" + sha + "'") + (now.branch ? " into " + now.branch : "");
         return settle(repo,await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]),undefined,now);
-    };
+    }, run = () => change(repo);
     if (!sha) return plan(ids,{target:short(source)},run,blocked("missing","병합할 커밋이 없습니다."));
     if (!now.head) return firstPull(repo,now,sha,short(source),ids,sessions);
     const [base,incoming] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[sha,"--not",now.head])]);
@@ -160,13 +163,14 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
         : mode === "ff-only" && !fastForward ? blocked("diverged","양쪽에 새 커밋이 있습니다. 병합이나 rebase를 선택하세요.")
         : overlap.length ? blocked("overlap","커밋하지 않은 변경과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(overlap))
         : staged && !forward ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.") : undefined);
-    const outlook = fastForward || known ? undefined : await predicted(repo,now.head,sha);
+    const outlook = fastForward || known ? undefined : await predicted(repo,[now.head,sha],now.head);
     const writes = known ? [] : outlook?.writes ?? await files(repo,fastForward ? now.head : base!,sha);
     for (const {path} of writes) touched.add(path);
     // If Git refuses a merge, it still puts back files whose edits are hidden from it.
     const quiet = known || forward ? [] : (await hidden(repo)).filter(path => touched.has(path));
     const reason = known ?? (quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged, skip-worktree)과 겹칩니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: " + names(quiet)) : await inTheWay(repo,now,writes));
-    return plan(ids,{branch:now.branch,head:now.head,target:short(source),targetSha:sha,base,fastForward,commits:incoming.commits,commitCount:incoming.total,files:incomingFiles,conflicts:outlook?.conflicts},run,{...reason,warnings:sessionWarning(sessions)});
+    const hooks = reason || forward ? undefined : fastForward ? await hooksAhead(repo,now.head,sha) : outlook?.hooks;
+    return withHooks(repo,[hooks],plan(ids,{branch:now.branch,head:now.head,target:short(source),targetSha:sha,base,fastForward,commits:incoming.commits,commitCount:incoming.total,files:incomingFiles,conflicts:outlook?.conflicts},run,{...reason,warnings:sessionWarning(sessions)}),change);
 }
 export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): Promise<Plan> {
     const [sha,sessions,upstream] = await Promise.all([commitOf(repo,onto),around.sessions(),realBranch(repo,"@{upstream}")]);
@@ -174,7 +178,7 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
     const isPull = sha && now.head && upstream.startsWith("refs/remotes/") && await realBranch(repo,onto) === upstream, fork = isPull ? await maybe(repo,["merge-base","--fork-point",upstream,now.head]) : undefined;
     const removed = fork ? await commits(repo,[fork,"--not",sha!]) : undefined, from = removed?.total ? [fork!] : [], without = [sha!,...from];
     const ids = {head:now.head,branch:now.branch,index:now.index,onto:sha ?? "gone",...(from.length ? {from:fork!} : {})};
-    const run = async () => settle(repo,await write(repo,["rebase","--no-autostash","--no-update-refs","--no-stat",...(from.length ? ["--onto",sha!,...from] : [sha!])]),undefined,now);
+    const change = async (repo: Context["repo"]) => settle(repo,await write(repo,["rebase","--no-autostash","--no-update-refs","--no-stat",...(from.length ? ["--onto",sha!,...from] : [sha!])]),undefined,now), run = () => change(repo);
     if (!sha) return plan(ids,{target:short(onto)},run,blocked("missing","rebase할 커밋이 없습니다."));
     if (!now.head) return firstPull(repo,now,sha,short(onto),ids,sessions);
     const [base,moved,merges] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[now.head,"--not",...without]),text(repo,["rev-list","--count","--merges",now.head,"--not",...without,"--"])]);
@@ -183,18 +187,21 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
     // With this setting of Git they are made again instead.
     const keepsMerges = !/^(false|no|off|0|)$/i.test(lastValue(repo.settings,"rebase.rebasemerges") ?? "");
     const dirty = now.all.filter(row => row.layer !== "untracked");
-    const reason = unfinished(now) ?? (base === sha && !from.length ? blocked("up-to-date","이미 그 커밋 위에 있습니다.") : dirty.length ? blocked("dirty","먼저 커밋하거나 stash에 넣으세요: " + names([...new Set(dirty.map(r => r.path))]))
-        // The outcome of a merge has files that no commit names, if the other side renamed their folder.
-        : await protect(repo,[...await files(repo,now.head,sha),...await applied(repo,[now.head,"--not",...without]),...(base === now.head ? [] : (await predicted(repo,sha,now.head))?.writes ?? [])]));
-    return plan(ids,{branch:now.branch,head:now.head,target:short(onto),targetSha:sha,base,fastForward:base === now.head,commits:moved.commits,commitCount:moved.total},run,{...reason,
+    const known = unfinished(now) ?? (base === sha && !from.length ? blocked("up-to-date","이미 그 커밋 위에 있습니다.") : dirty.length ? blocked("dirty","먼저 커밋하거나 stash에 넣으세요: " + names([...new Set(dirty.map(r => r.path))])) : undefined);
+    const outlook = known || base === now.head ? undefined : await predicted(repo,[sha,now.head],sha,now.head);
+    // The outcome of a merge has files that no commit names, if the other side renamed their folder.
+    const reason = known ?? await protect(repo,[...await files(repo,now.head,sha),...await applied(repo,[now.head,"--not",...without]),...outlook?.writes ?? []]);
+    // First Git goes to the other commit, and then it makes the own ones again.
+    const hooks = reason || base === now.head ? [] : [await hooksAhead(repo,now.head,sha),outlook?.hooks];
+    return withHooks(repo,hooks,plan(ids,{branch:now.branch,head:now.head,target:short(onto),targetSha:sha,base,fastForward:base === now.head,commits:moved.commits,commitCount:moved.total},run,{...reason,
         ...(open > 0 ? {confirm:{field:"published",message:`이미 원격에 있는 커밋 ${open}개의 이력이 바뀝니다. 다음 push에서 원격 이력을 다시 써야 합니다.`}} : {}),
-        warnings:[...sessionWarning(sessions),...(from.length ? [`원격에서 없앤 커밋 ${removed!.total}개는 이 브랜치에서도 빠집니다: ` + names(removed!.commits.map(commit => commit.sha.slice(0,8) + " " + commit.subject))] : []),...(Number(merges) && !keepsMerges ? [`병합 커밋 ${Number(merges)}개는 풀려서 한 줄로 이어집니다.`] : [])]});
+        warnings:[...sessionWarning(sessions),...(from.length ? [`원격에서 없앤 커밋 ${removed!.total}개는 이 브랜치에서도 빠집니다: ` + names(removed!.commits.map(commit => commit.sha.slice(0,8) + " " + commit.subject))] : []),...(Number(merges) && !keepsMerges ? [`병합 커밋 ${Number(merges)}개는 풀려서 한 줄로 이어집니다.`] : [])]}),change);
 }
 /** Applies one commit once more, or its opposite. */
 export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry-pick" | "revert">): Promise<Plan> {
     const back = kind === "revert", [sha,parent,second,sessions] = await Promise.all([commitOf(repo,commit),commitOf(repo,commit + "^"),commitOf(repo,commit + "^2"),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"}, facts = {branch:now.branch,head:now.head,targetSha:sha};
-    const run = async () => settle(repo,await write(repo,[kind,...(back ? ["--no-edit"] : []),sha!],apart),undefined,now);
+    const change = async (repo: Context["repo"]) => settle(repo,await write(repo,[kind,...(back ? ["--no-edit"] : []),sha!],apart),undefined,now), run = () => change(repo);
     if (!sha || !now.head) return plan(ids,facts,run,blocked("missing","커밋이 없습니다."));
     if (second) return plan(ids,facts,run,blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 합니다. 터미널에서 git ${kind} -m 1 ${sha.slice(0,8)}을 실행하세요.`));
     if (!parent) return plan(ids,facts,run,blocked("root-commit",`첫 커밋은 터미널에서 git ${kind} ${sha.slice(0,8)}로 처리하세요.`));
@@ -205,14 +212,14 @@ export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry
         : overlap.length ? blocked("overlap","커밋하지 않은 변경과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(overlap))
         : await contained(repo,{kind,other:sha},now.head) ? blocked("up-to-date","이 커밋의 내용은 이미 현재 브랜치에 있습니다.") : undefined);
     const [base,theirs] = back ? [sha,parent] : [parent,sha];
-    const outlook = known ? undefined : await merged(repo,["--merge-base=" + base,now.head,theirs],async (tree,conflicts,env) => ({conflicts,writes:await files(repo,now.head,tree,env)}));
+    const outlook = known ? undefined : await predicted(repo,["--merge-base=" + base,now.head,theirs],now.head);
     // Without a forecast every file of the commit may be written.
     const writes = known ? [] : outlook?.writes ?? await files(repo,base,theirs);
     for (const {path} of writes) touched.add(path);
     const quiet = known ? [] : (await hidden(repo)).filter(path => touched.has(path));
     const reason = known ?? (quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged, skip-worktree)과 겹칩니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: " + names(quiet)) : await protect(repo,writes));
     const {commits:list,total} = await commits(repo,["--no-walk=unsorted",sha]);
-    return plan(ids,{...facts,commits:list,commitCount:total,files:changes,conflicts:outlook?.conflicts},run,{...reason,warnings:sessionWarning(sessions)});
+    return withHooks(repo,reason ? [] : [outlook?.hooks],plan(ids,{...facts,commits:list,commitCount:total,files:changes,conflicts:outlook?.conflicts},run,{...reason,warnings:sessionWarning(sessions)}),change);
 }
 /**
  * Commits what the user has resolved, if a line of its message begins like a comment. Git itself would take that line out, because it believes
