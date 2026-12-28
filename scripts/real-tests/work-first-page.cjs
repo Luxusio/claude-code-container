@@ -193,4 +193,29 @@ sandbox(async t => {
     await l("body.menu").waitFor({state:"detached"});
     assert.equal(await page.evaluate(() => !!document.activeElement.closest(".content")),true);
     console.log("PASS a choice from the command list in a narrow window");
+
+    // Going back shows something else too, so the side bar goes away for it.
+    await l('main>header [data-tip="사이드바"]').click();
+    await l("body.menu>aside").waitFor();
+    await page.goBack();
+    await l("body.menu").waitFor({state:"detached"});
+    console.log("PASS going back in a narrow window");
+
+    // The keys move what the command shows: a panel beside the session, and the part of a page that scrolls.
+    await page.setViewportSize({width:1440,height:260});
+    await t.show(page,session.id);
+    await press("Meta+k");
+    await field.waitFor();
+    await page.keyboard.type("Git");
+    await press("Enter");
+    await t.until(() => page.evaluate(() => !!document.activeElement.closest('.dock-panel[data-panel="git"]')),"the keys are in the opened panel");
+    await press("Meta+k");
+    await field.waitFor();
+    await page.keyboard.type("일반 설정");
+    await press("Enter");
+    await t.until(() => page.evaluate(() => !!document.activeElement.closest(".content .page")),"the keys are in the page");
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll(".section-panel")].some(e => e.checkVisibility() && e.scrollHeight > e.clientHeight)),"settings that do not fit");
+    await press("PageDown");
+    await t.until(() => page.evaluate(() => [...document.querySelectorAll(".section-panel")].some(e => e.scrollTop > 0)),"the page moves");
+    console.log("PASS the keys after a choice from the command list");
 });

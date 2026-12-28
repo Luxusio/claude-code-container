@@ -8,8 +8,8 @@ const withValue = (value: string, options: Option[]): Option[] =>
 /** How large a new widget is. */
 export const firstSize = ({id,minimum:[width,height]}: Pick<WidgetInfo,"id" | "minimum">, columns: number): [number, number] =>
     [Math.max(width,Math.min(4,columns)),height + (id === "ccc.action" ? 0 : 1)];
-/** Asks what a widget shows. Resolves with what the user changed, if anything. */
-export async function askWidget(entry: WidgetEntry, catalog: Catalog): Promise<Partial<WidgetEntry> | undefined> {
+/** Asks what a widget shows. `home`: ID of the arrangement that holds it, because widgets of two of them can have the same ID. Resolves with what the user changed, if anything. */
+export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: string): Promise<Partial<WidgetEntry> | undefined> {
     const info = catalog.widgets.find(w => w.id === entry.type);
     const next: Partial<WidgetEntry> = {}, extra = {...entry.settings as object | undefined} as Record<string,unknown>;
     const fields: Child[] = [field("이름",input({max:100,value:typeof entry.title === "string" ? entry.title : "",placeholder:info?.title ?? entry.type,
@@ -70,6 +70,6 @@ export async function askWidget(entry: WidgetEntry, catalog: Catalog): Promise<P
         }
     }
     const invalid = new Error("The field says it.");
-    const yes = await form({title:"위젯 설정",about:entry.id,action:"적용",body:fields,submit() { if (limitProblem()) throw invalid; },failed:() => undefined});
+    const yes = await form({title:"위젯 설정",about:home + " " + entry.id,action:"적용",body:fields,submit() { if (limitProblem()) throw invalid; },failed:() => undefined});
     return yes && Object.keys(next).length ? next : undefined;
 }

@@ -60,7 +60,7 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
         window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); back(); } },{signal});
     }
     async function settings(tile: Shown) {
-        const next = tile.entry && await askWidget(tile.entry,catalog);
+        const next = tile.entry && await askWidget(tile.entry,catalog,chosen.id);
         if (next) set(updateWidget(doc(),tile.entry!.id,next));
     }
     /** Lies on the tile, so nothing in it is pressed while the user arranges. */

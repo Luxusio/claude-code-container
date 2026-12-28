@@ -154,6 +154,28 @@ export const parts = {
         await t.page.locator("dialog").waitFor({state:"detached"});
         assert.deepEqual((await t.calls("dashboardSave")).map(c => [c.params.id,c.params.doc.widgets.length]),[["two",1]]);
     },
+    async "what was typed for a list of one home does not come up for the one of another"(t) {
+        const all = ["one","two"].map(id => ({...home(id),doc:doc(id,{widgets:[list]})}));
+        const ask = async selected => {
+            await t.on("dashboardList",{answer:{items:all,selected,standard:doc("standard")}});
+            await t.close();
+            await t.panel("dashboard",{});
+            await t.page.getByRole("button",{name:"목록 설정"}).click();
+            const typed = t.page.locator("dialog textarea:visible,dialog input:visible").first();
+            await typed.waitFor();
+            return typed;
+        };
+        const leave = async () => { await t.page.keyboard.press("Escape"); await t.page.locator("dialog").waitFor({state:"detached"}); };
+        await begin(t,{homes:all});
+        await issues(t);
+        await t.on("dashboardCatalog",{answer:issueCatalog});
+        const first = await ask("one"), kept = await first.inputValue();
+        await first.fill("project = B");
+        await leave();
+        assert.equal(await (await ask("two")).inputValue(),kept);
+        await leave();
+        assert.equal(await (await ask("one")).inputValue(),"project = B");
+    },
     async "a small list says that something waits for the user"(t) {
         const issue = (key,state) => ({key,title:"이슈 " + key,status:"열림",url:"",...(state ? {progress:{state,run:"x"}} : {})});
         await issues(t,[issue("A-1","attention"),issue("A-2"),issue("A-3")]);

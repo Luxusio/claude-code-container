@@ -66,7 +66,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
         return making.make(send,rule);
     }
     const heading = entry ? "이슈 목록 설정" : "이슈 목록 만들기", noProject = !projects.length;
-    const saved = await form({title:heading,about:entry?.id ?? "",action:entry ? "저장" : "만들기",body:[
+    const saved = await form({title:heading,about:[home,entry?.id].join(" "),action:entry ? "저장" : "만들기",body:[
         ...(connections.length > 1 || settings.connection && !used ? [field("서비스",service).root] : []),
         field("보여 줄 이슈",which).root,asked.root,field("‘개발 시작’을 누르면",action).root,place],
         prepare() {
