@@ -33,6 +33,9 @@ const paths: Record<string,string[]> = {
     open:["m6 9 6 6 6-6"],
     warning:["M12 4 2.500 20h19zM12 10v4m0 2.500v.5"],
     menu:["M4 7h16M4 12h16M4 17h16"],
+    check:["m5 12.500 4.500 4.500L19 7.500"],
+    // Keeps the place of a mark that is not there.
+    none:[],
 };
 /** Drawn for CCC. The color and the plain shape remind of the tool. None is a copy of the logo, which belongs to the owner of the product. */
 const tools: Record<string,string[]> = {
