@@ -38,8 +38,8 @@ export function worker(launcher = defaultLauncher()) {
         files: async (container: string) => await read(files,["files",container]) ?? undefined,
         /** How many containers it was changed in. Throws with the reason if one did not take it. */
         async folder(change: FolderChange) {
-            const {changed,problem} = await read(z.object({changed:count.optional(),problem:z.string().optional()}),["folder",JSON.stringify(change)]);
-            if (problem !== undefined) throw new ServerError("folder-not-attached",problem);
+            const {changed,problem,inUse} = await read(z.object({changed:count.optional(),problem:z.string().optional(),inUse:z.literal(true).optional()}),["folder",JSON.stringify(change)]);
+            if (problem !== undefined) throw new ServerError(inUse ? "folder-in-use" : "folder-not-attached",problem);
             return changed;
         },
         launch: (job: Job, failed: (error: Error) => void) => detached(["run",JSON.stringify(job)],failed),
