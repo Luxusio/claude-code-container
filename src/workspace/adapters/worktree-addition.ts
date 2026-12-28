@@ -227,23 +227,16 @@ export function runPreparedWorktreeAdd(
             registrationFence: null,
         };
     }
-    const register = () => hostGit(
+    const registered = hostGit(
         "git",
         ["worktree", "add", "--no-checkout", worktreePath, branch],
-        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
+        {
+            cwd: repositoryPath,
+            encoding: "utf-8",
+            stdio: ["pipe", "pipe", "pipe"],
+            env: sourceIdentity && pinnedNestedRepositoryEnvironment(sourceIdentity),
+        },
     );
-    const registered = sourceIdentity
-        ? hostGit(
-            "git",
-            ["worktree", "add", "--no-checkout", worktreePath, branch],
-            {
-                cwd: repositoryPath,
-                encoding: "utf-8",
-                stdio: ["pipe", "pipe", "pipe"],
-                env: pinnedNestedRepositoryEnvironment(sourceIdentity),
-            },
-        )
-        : register();
     if (registered.error || registered.status !== 0) {
         return { result: registered, registrationFence: null };
     }

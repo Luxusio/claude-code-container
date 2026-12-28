@@ -24,7 +24,7 @@
     "worktree repair": 1
   },
   "src/workspace/adapters/worktree-addition.ts": {
-    "worktree add": 2
+    "worktree add": 1
   },
   "src/workspace/composition/root-repair.ts": {
     "worktree add": 1,
