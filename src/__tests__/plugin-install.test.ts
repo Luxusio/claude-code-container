@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { copies, decodePackage, encodePackage } from "../plugin/adapters/copies.js";
 import { checkRepository } from "../plugin/adapters/git-source.js";
 import { compatible } from "../plugin/domain/index.js";
-import { copySample, serverWith, until, writePlugin } from "./helpers/plugins.js";
+import { copySample, edit, serverWith, until, writePlugin } from "./helpers/plugins.js";
 import { gitServer } from "./helpers/git-http.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -88,7 +88,9 @@ it("installs from a Git server without running anything of the repository, updat
     writeFileSync(join(home,"target"),"/etc/hosts");
     git("add","."); git("update-index","--add","--cacheinfo","120000," + git("hash-object","-w",join(home,"target")).trim() + ",link"); git("commit","-qm","link"); git("branch","linked"); git("push","-q",join(root,"ext.git"),"linked");
     expect(await s.call("pluginInstallGit",{url,ref:"linked",requestId:randomUUID()})).toMatchObject({status:400,code:"package-unsafe"});
-    expect(await s.call("pluginInstallGit",{url,ref:"missing",requestId:randomUUID()})).toMatchObject({status:502,code:"git-failed"});
+    expect(await s.call("pluginInstallGit",{url,ref:"missing",requestId:randomUUID()})).toMatchObject({status:400,code:"repository-invalid",message:expect.stringContaining("이 브랜치나 태그가 없습니다: missing.")});
+    execFileSync("git",["init","-q","--bare",join(root,"empty.git")],{stdio:"pipe"});
+    expect(await s.call("pluginInstallGit",{url:http.url + "/empty.git",requestId:randomUUID()})).toMatchObject({status:400,message:expect.stringContaining("커밋이 없습니다")});
     expect(await who(s)).toBe("git 1");
 });
 
@@ -113,7 +115,7 @@ it("installs a package file made on another computer, and refuses damage and uns
 
     const change = (edit: (value: {revision: string; files: {path: string; sha256: string; content: string}[]}) => void) => { const value = JSON.parse(content); edit(value); return JSON.stringify(value); };
     const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-    expect(await upload(t,change(v => { v.files[0].content = Buffer.from("other").toString("base64"); }))).toMatchObject({status:409,code:"integrity"});
+    expect(await upload(t,change(v => { v.files[0].content = Buffer.from("other").toString("base64"); }))).toMatchObject({status:409,code:"integrity",message:expect.stringContaining("파일을 다시 받으세요")});
     expect(await upload(t,change(v => { v.files[0].content = Buffer.from("other").toString("base64"); v.files[0].sha256 = sha("other"); }))).toMatchObject({status:409,code:"integrity"});
     expect(await upload(t,change(v => { v.files.pop(); }))).toMatchObject({status:409,code:"integrity"});
     for (const path of ["/etc/x","../x","a/../../x","a\\x","C:/x","a//x","./x","nul.js","x.","a\u0000b"])
@@ -128,6 +130,15 @@ it("installs a package file made on another computer, and refuses damage and uns
     expect(await t.call("pluginConnect",{path:folder})).toMatchObject({status:400,code:"duplicate"});
 });
 
+it("names the file of a plugin without a version, and a folder that is not there", async () => {
+    const s = server(), folder = join(home,"one");
+    writePlugin(folder,code("one"));
+    edit(join(folder,"plugin.json"),text => { const {version:_version,...rest} = JSON.parse(text) as Record<string,unknown>; return JSON.stringify(rest); });
+    await s.connect(folder);
+    const [{id,active}] = await s.list();
+    expect(await s.call("pluginExport",{plugin:id,revision:active})).toMatchObject({name:"test.one.cccplugin"});
+    expect(await s.call("pluginConnect",{path:join(home,"none")})).toMatchObject({code:"folder-invalid",message:expect.stringContaining("폴더가 없습니다")});
+});
 it("gives the place of an upload that was given up to another one", async () => {
     const s = server(), begin = () => s.call("pluginUpload",{upload:randomUUID(),index:0,data:"x"});
     for (let n = 0; n < 3; n++) expect((await begin()).status).toBe(200);

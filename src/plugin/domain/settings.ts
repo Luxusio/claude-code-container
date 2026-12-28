@@ -15,10 +15,12 @@ export function settingValues(definitions: readonly SettingDefinition[], saved: 
         return value === undefined ? [] : [[d.key,value]];
     }));
 }
+const longest = 8000;
 export function checkSetting(definition: SettingDefinition, value: unknown): SettingValue {
     const {type,title,choices} = definition;
+    if (typeof value === "string" && value.length > longest) throw new PluginError("setting-invalid",title + "의 값이 너무 깁니다. " + longest + "자까지 저장할 수 있습니다. 줄인 뒤 다시 저장하세요.");
     const expected = type === "number" || type === "boolean" ? type : "string";
-    if (typeof value !== expected || (typeof value === "number" && !Number.isFinite(value)) || (typeof value === "string" && value.length > 8000)
+    if (typeof value !== expected || (typeof value === "number" && !Number.isFinite(value))
         || (type === "choice" && !choices?.includes(value as string))) throw new PluginError("setting-invalid",title + " 값을 확인하세요.");
     return value as SettingValue;
 }

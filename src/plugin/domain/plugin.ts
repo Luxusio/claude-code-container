@@ -227,7 +227,9 @@ function readAutomations(name: string, {automations,needs}: Data, files: Readonl
 function checkVersion(own: Data) {
     const api = text(pluginFile,own.api,"api",20);
     if (!/^\d+\.\d+$/.test(api)) refuse(pluginFile,"api는 0.1 형식으로 작성하세요.");
-    if (!compatible(api,pluginApi)) throw new PluginError("incompatible","플러그인 API " + api + "가 필요하지만 이 CCC는 " + pluginApi + "를 제공합니다.");
+    if (compatible(api,pluginApi)) return;
+    const [major,minor] = api.split(".").map(Number), [ownMajor,ownMinor] = pluginApi.split(".").map(Number), isLater = major > ownMajor || major === ownMajor && minor > ownMinor;
+    throw new PluginError("incompatible","이 플러그인은 플러그인 API " + api + "용이고, 이 CCC의 API는 " + pluginApi + "입니다. " + (isLater ? "CCC를 업데이트하세요." : "플러그인의 새 버전을 받으세요."));
 }
 /** What this CCC does not know, although the plugin says that it works with it. */
 function unknownNames({permissions:granted,provides,settings,views}: Data): string[] {

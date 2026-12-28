@@ -25,12 +25,15 @@ async function git(cwd: string, args: Args, input: string | undefined, limit: nu
     const {code,out,err,stopped} = await ask(args,{cwd,config,input,limit,signal,timeout:maximum,env})
         // The system reports a missing working folder in the same way. That one belongs to CCC.
         .catch(error => {
-            if (missing(error) && existsSync(cwd)) throw new PluginError("git-missing","Git is not installed on this computer. Install it, then try again.");
+            if (missing(error) && existsSync(cwd)) throw new PluginError("git-missing","이 컴퓨터에 Git이 없습니다. git-scm.com에서 Git을 설치한 뒤 다시 시도하세요.");
             throw error;
         });
     if (stopped === "size") throw new PluginError("package-too-large","저장소의 파일이 너무 큽니다.");
     if (stopped) throw signal.reason instanceof PluginError ? signal.reason : new PluginError("timeout","저장소에서 제시간에 응답이 오지 않았습니다.");
     if (code === 0) return out;
+    const absent = /couldn't find remote ref (.+)/.exec(err)?.[1];
+    if (absent === "HEAD") throw new PluginError("repository-invalid","저장소의 기본 브랜치에 커밋이 없습니다. 커밋을 올리거나 다른 브랜치를 입력하세요.");
+    if (absent) throw new PluginError("repository-invalid","저장소에 이 브랜치나 태그가 없습니다: " + absent.slice(0,200) + ". 이름을 확인하세요.");
     const line = err.split("\n").filter(l => /^(fatal|error|ssh|remote):/i.test(l)).at(-1) ?? "";
     throw new PluginError("git-failed","저장소를 읽지 못했습니다. 주소와 접근 권한을 확인하세요. " + line.slice(0,300));
 }
