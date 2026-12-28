@@ -307,6 +307,9 @@ it("opens one session for a review, in the project that has the repository", asy
         expect((await reviews())[0].progress).toMatchObject({state:"ended",over:true});
         await call("boardReviewStart",{item:first.item,again:progress.session.session});
         expect(new Set(opened.map(o => o.requestId)).size).toBe(2);
+        // No answer of the service is no news about the review.
+        lab.faults.push({match:"/merge_requests",status:503});
+        await expect(call("boardReviewStart",{item:first.item})).rejects.toMatchObject({code:"unavailable",message:expect.stringContaining("확인하지 못했습니다")});
         lab.reviews.length = 0;
         await expect(call("boardReviewStart",{item:first.item})).rejects.toMatchObject({code:"not-found"});
     } finally { lab.close(); }

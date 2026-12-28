@@ -161,6 +161,27 @@ it("counts what reached the rule, by the time of the event, and forgets it when 
     expect(pastEvents.read(rule)).toEqual([]);
 });
 
+it("compares the values of events that are too large to keep, and does not guess", async () => {
+    const s = await serve(), text = "가".repeat(5000);
+    const d = define([step("last","events.since",{field:"issue.service",value:"결제"}),step("long","events.count",{minutes:60,field:"issue.text",value:text})],{limit:20});
+    const rule = enable(s,d);
+    const found = async (n: number, issue: object, more = {}) => { clock += 60000; const {runs:[run]} = await s.receive({id:"e" + n,type:"issue.found",project,data:{rows:Array(50).fill({a:"b"}),...more,issue:{key:"A-" + n,...issue}} as never}); await s.engine.idle(); return run; };
+    expect(outputs(s,await found(1,{service:"결제",text}))).toMatchObject({last:{found:false},long:{count:1}});
+    expect(outputs(s,await found(2,{service:"결제",text}))).toMatchObject({last:{found:true,minutes:1},long:{count:2}});
+    // Kept without its content, so a trial does not take a part for the whole.
+    expect(pastEvents.read(rule).map(e => [e.data,e.fields!["issue.key"],e.partial])).toEqual([[undefined,"A-1",undefined],[undefined,"A-2",undefined]]);
+    // Something without the value has not had it. If there was no room, nobody knows.
+    expect(outputs(s,await found(3,{text}))).toMatchObject({last:{found:true,minutes:1}});
+    const many = Object.fromEntries(Array.from({length:400},(_,n) => ["n" + n,"x".repeat(20)]));
+    await found(4,{service:"결제"},many);
+    expect(outputs(s,await found(5,{service:"결제"}))).toMatchObject({last:{found:true,minutes:1},long:{count:4}});
+    // The user compares something else now, for which there was no room.
+    s.rules.save(rule,s.rules.read(rule).revision,{name:"규칙",project,draft:define([step("last","events.since",{field:"issue.key",value:"A-1"})],{limit:20})});
+    s.rules.activate(rule,s.rules.read(rule).revision);
+    const unclear = await found(6,{service:"결제"});
+    expect(s.run(unclear).activities.last).toMatchObject({state:"failed",error:{message:expect.stringContaining("비교할 값을 다른 것으로")}});
+});
+
 it("knows the hours and days of a place, also past midnight", async () => {
     const s = await serve();
     // 2026-12-21 is a Monday.

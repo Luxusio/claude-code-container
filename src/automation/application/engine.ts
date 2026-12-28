@@ -5,7 +5,7 @@ import { allSteps, scope, type StepDefinition } from "../domain/rule.js";
 import { admissible, asks, causes, failureOf, isAfter, next, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
 import { holds, resolve } from "../domain/template.js";
 import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/engine.js";
-import { accepted } from "./input.js";
+import { accepted, completed } from "./input.js";
 
 const largest = 262144, maxCalls = 200, maxTries = 3, maxFailed = 100, maxHeard = 200;
 /** How long a wait without a time takes at most before the step looks again. That reads numbers and never calls a model. */
@@ -307,7 +307,9 @@ export function createEngine(ports: EnginePorts) {
             let current = runs.read(id)!;
             const known = current.activities[path];
             if (known) {
-                if (known.operation !== operation || canonical(known.input) !== canonical(input))
+                // The recorded input has the account of the rule already.
+                const info = ports.operation(operation,current.revisions), asked = info && completed(current.definition,info,input) || input;
+                if (known.operation !== operation || canonical(known.input) !== canonical(asked))
                     throw new AutomationError("replay","코드가 이어서 실행할 때 다른 작업을 요청했습니다. 시각이나 난수 대신 ccc.now와 입력만 사용하세요.");
             } else {
                 if (!callable(operation) || !step.grants?.includes(operation)) throw new AutomationError("not-allowed","이 코드에 허용하지 않은 작업입니다: " + operation.slice(0,100));
