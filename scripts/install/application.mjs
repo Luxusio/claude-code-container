@@ -303,7 +303,8 @@ export function createInstallerApplication(ports) {
         return ports.unixWrapperContent(targetDir);
     }
 
-    function linkBinary() {
+    /** @param {boolean} skipImage */
+    function linkBinary(skipImage) {
         const installDir = ports.installDirectory();
 
         if (ports.platform() === "windows") {
@@ -338,7 +339,7 @@ export function createInstallerApplication(ports) {
             ports.present({ kind: "installed", path: targetBin });
         } catch (e) {
             if (errorCode(e) === "EACCES") {
-                ports.present({ kind: "permission-denied", operation: "install" });
+                ports.present({ kind: "permission-denied", operation: "install", directory: installDir, skipImage });
                 ports.terminate(1);
             }
             throw e;
@@ -350,13 +351,13 @@ export function createInstallerApplication(ports) {
     function install({ skipImage = false } = {}) {
         if (ports.platform() === "unix" && !ports.canWrite(ports.installDirectory())) {
             // Said before the builds, which take many minutes.
-            ports.present({ kind: "permission-denied", operation: "install" });
+            ports.present({ kind: "permission-denied", operation: "install", directory: ports.installDirectory(), skipImage });
             ports.terminate(1);
         }
         build();
         /** @type {ImageOutcome} */
         const image = skipImage ? { status: "skipped", reason: "--skip-image" } : buildImage();
-        const command = linkBinary();
+        const command = linkBinary(skipImage);
         ports.present({ kind: "cli-installed", ...(command ? { command } : {}) });
         if (image.status === "ready") {
             ports.present({ kind: "image-ready" });
@@ -419,7 +420,7 @@ export function createInstallerApplication(ports) {
             if (!guarded) ports.present({ kind: "not-installed" });
         } catch (e) {
             if (errorCode(e) === "EACCES") {
-                ports.present({ kind: "permission-denied", operation: "uninstall" });
+                ports.present({ kind: "permission-denied", operation: "uninstall", directory: installDir });
                 ports.terminate(1);
             }
             throw e;

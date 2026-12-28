@@ -294,7 +294,7 @@ describe("installer application decisions", () => {
         f.ports.canWrite = path => { expect(path).toBe("/owned-bin"); return false; };
         f.ports.sourceBuild = () => { throw new Error("must not build"); };
         expect(() => createInstallerApplication(f.ports).install()).toThrow("terminated 1");
-        expect(f.events).toEqual([{ kind: "permission-denied", operation: "install" }]);
+        expect(f.events).toEqual([{ kind: "permission-denied", operation: "install", directory: "/owned-bin", skipImage: false }]);
     });
 
     it("creates a missing Unix install parent before acquiring its guard", () => {
@@ -398,7 +398,7 @@ describe("installer application decisions", () => {
         const f = nativeLeaves();
         f.ports.copy = () => { throw Object.assign(new Error("copy denied"), { code: "EACCES" }); };
         expect(() => createInstallerApplication(f.ports).install({ skipImage: true })).toThrow("terminated 1");
-        expect(f.events).toContainEqual({ kind: "permission-denied", operation: "install" });
+        expect(f.events).toContainEqual({ kind: "permission-denied", operation: "install", directory: "/owned-bin", skipImage: true });
         expect(f.files.get("/owned-bin/ccc")).toBe("previous CLI");
     });
 

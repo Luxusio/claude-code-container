@@ -16,7 +16,7 @@ export type InstallerEvent =
     | { kind: "path-read-failed" | "path-write-failed"; installDir: string; cause: unknown }
     | { kind: "path-too-long"; installDir: string; length: number; limit: number }
     | { kind: "installed" | "removed"; path: string }
-    | { kind: "permission-denied"; operation: "install" | "uninstall" }
+    | { kind: "permission-denied"; operation: "install" | "uninstall"; directory: string; skipImage?: boolean }
     | { kind: "image-skipped"; reason: string };
 export interface InstallerPorts {
     platform(): "windows" | "unix";
