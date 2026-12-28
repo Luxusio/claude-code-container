@@ -125,6 +125,31 @@ describe("Device Lab typed Hyper-V power", () => {
             .toEqual({ ok: false, code: "hyper-v-reboot-start-failed" });
     });
 
+    it("starts a guest again by force that has shut down, or hangs doing so, since the clean reboot failed", async () => {
+        const off = harness("Off", "Running");
+        expect((await executeDeviceLabHyperVPower({ ...off.options, operation: "reboot", force: true })).ok).toBe(true);
+        expect(off.requests.map((request) => request.operation)).toEqual(["Get-VM", "Start-VM", "Get-VM"]);
+        const stopping = harness("Stopping", "Running");
+        expect((await executeDeviceLabHyperVPower({ ...stopping.options, operation: "reboot", force: true })).ok).toBe(true);
+        expect(stopping.requests.map((request) => request.operation)).toEqual(["Get-VM", "Stop-VM", "Start-VM", "Get-VM"]);
+        expect(stopping.requests[1]).toMatchObject({ mode: "turn-off" });
+        const refused = harness("Stopping");
+        expect(await executeDeviceLabHyperVPower({ ...refused.options, operation: "reboot" }))
+            .toEqual({ ok: false, code: "hyper-v-reboot-invalid-state" });
+    });
+
+    it("tells apart whether a reboot that ran out of time has started the machine", async () => {
+        const code = async (deadlineAfter: number, force = false) => {
+            const f = harness("Running", "Running", { deadlineAfter });
+            const result = await executeDeviceLabHyperVPower({ ...f.options, operation: "reboot", force });
+            return result.ok ? "ok" : result.code;
+        };
+        // One answered request is the first look, two the shutdown, three the start.
+        expect([await code(2), await code(3), await code(4)])
+            .toEqual(["hyper-v-reboot-start-not-attempted", "hyper-v-reboot-unconfirmed", "hyper-v-reboot-unconfirmed"]);
+        expect(await code(2, true)).toBe("hyper-v-reboot-unconfirmed");
+    });
+
     it("fails closed on wrong identity before mutation and on changed identity after mutation", async () => {
         const wrong = harness("Off", "Running", { first: { notes: "foreign" } });
         expect(await executeDeviceLabHyperVPower({ ...wrong.options, operation: "start" }))

@@ -12,7 +12,7 @@ import type {
 
 export const HYPER_V_WINDOWS_POWERSHELL_ASSET = {
     name: "Invoke-HyperVWindowsOperation.ps1",
-    sha256: "d49eb5d1b36a89c4e31c733fd1c2b21e27163e28c6c7dfe6514d1f0c758fe736",
+    sha256: "fe0761f6aab216b20a4e2317d39cfe8234955d1a83a3f5957257c5bfbf5a102f",
 } as const;
 export const HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP = [
     // Otherwise names go out in the code page of the system, and only ASCII is the same in UTF-8.

@@ -1,7 +1,7 @@
 import { spawnSync } from "child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, relative } from "path";
+import { join } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 
 const root = new URL("../", import.meta.url);

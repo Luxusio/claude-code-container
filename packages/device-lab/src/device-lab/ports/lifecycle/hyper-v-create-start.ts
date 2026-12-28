@@ -104,7 +104,7 @@ export interface HyperVCreateStartPorts<Session,Connection,Receipt,ProvisionMedi
  journalPath(owner:string,backend:string,id:string):string;
  snapshotJournalPath(owner:string,backend:string,id:string):string;
  forgetConsole(owner:string,backend:string,id:string):undefined;
- reconcileOperation(owner:string,backend:string,id:string,deadline:number,preserveNetwork:boolean):Promise<HyperVReplayResult>;
+ reconcileOperation(owner:string,backend:string,id:string,deadline:number,preserveNetwork:boolean,superseded:boolean):Promise<HyperVReplayResult>;
  planning(owner:string,params:unknown,expected?:{device?:unknown},admittedDeviceId?:string):HyperVLifecyclePlan<Connection,Receipt>;
  parse(params:unknown,admittedDeviceId?:string):{ok:true;request:HyperVCreateStartRequest}|{ok:false;failure:HyperVLifecycleOutcome<Connection,Receipt>};
  resolveImage(owner:string,request:HyperVLifecycleRequest,params:unknown,deadline:number):Promise<HyperVImageResolution>;

@@ -1858,6 +1858,8 @@ describe("Hyper-V provider adapter", () => {
         expect(readinessScript).toContain("Get-VM -ErrorAction Stop");
         expect(readinessScript).toContain("hyper-v-management-permission");
         expect(readinessScript).toContain("hyper-v-qemu-img-unavailable");
+        // Without the switch that gives addresses out, no Linux guest can be set up. It is found by its id, whatever its name.
+        expect(readinessScript).toMatch(/if \(\$ManagementAccess\) .*Get-VMSwitch.*\$_\.Id -eq '[0-9a-fC-]{36}'.*\$LinuxImageMissing \+= 'hyper-v-bootstrap-dhcp-switch-unavailable'/);
         expect(readinessScript).toContain("hyper-v-qemu-img-untrusted");
         expect(readinessScript).toContain("Get-AuthenticodeSignature -LiteralPath $QemuImg");
         expect(readinessScript).toContain("[IO.FileAttributes]::ReparsePoint");

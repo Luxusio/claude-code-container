@@ -7323,7 +7323,7 @@ function brokerHyperVCreateStartApplication(normalized:NormalizedBrokerOptions) 
         readSnapshotJournal:readHyperVSnapshotJournal,repairSnapshots:(owner,backend,id,device,connection,deadline)=>observeHyperVSnapshotJournal(owner,backend,id,device,connection.executable,normalized,undefined,deadline),
         journalPath:hyperVOperationJournalPath,snapshotJournalPath:hyperVSnapshotJournalPath,
         forgetConsole:(owner,backend,id)=>{forgetHyperVConsoleFrame(hyperVConsoleFrameKey(owner,backend,id));return undefined;},
-        reconcileOperation:(owner,backend,id,deadline,preserve)=>brokerHyperVStopDeleteApplication(normalized).reconcile(owner,backend,id,deadline,preserve),
+        reconcileOperation:(owner,backend,id,deadline,preserve,superseded)=>brokerHyperVStopDeleteApplication(normalized).reconcile(owner,backend,id,deadline,preserve,superseded),
         planning: (owner, params, expected, admittedDeviceId) => nativeHyperVLifecyclePlanning(owner, params, normalized, expected, admittedDeviceId),
         parse: (params, admittedDeviceId) => {
             const parsed = validateCommandParams(params, admittedDeviceId);

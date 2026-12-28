@@ -63,6 +63,8 @@ function errorCode(cause: unknown, options: DeviceLabHyperVPowerOptions, fallbac
     return fallback;
 }
 
+const UNCONFIRMED_CODES: ReadonlySet<string> = new Set(["hyper-v-lifecycle-timeout", "hyper-v-lifecycle-vm-lookup-command-failed"]);
+
 /** The legacy start admission check, using current available memory. */
 export function hyperVStartCapacityRefusal(
     memoryMb: number,
@@ -141,52 +143,58 @@ export async function executeDeviceLabHyperVPower(
         }
         if (refusal) return failure(refusal);
     }
-    if (options.operation === "reboot" && current.state === "Off" && options.startIfStopped !== true) {
+    // Force is what a failed reboot asks for, and the guest may have finished shutting down since.
+    if (options.operation === "reboot" && current.state === "Off" && options.startIfStopped !== true && options.force !== true) {
         return failure("hyper-v-reboot-requires-running-vm");
     }
-    if (options.operation === "reboot" && current.state !== "Off" && current.state !== "Running") {
+    const hangsInShutdown = options.operation === "reboot" && options.force === true && current.state === "Stopping";
+    if (options.operation === "reboot" && current.state !== "Off" && current.state !== "Running" && !hangsInShutdown) {
         return failure("hyper-v-reboot-invalid-state");
     }
 
     // A clean shutdown and a start. Restart-VM resets the machine without telling the guest, so only force uses it.
-    if (options.operation === "reboot" && current.state === "Running" && options.force !== true) {
+    const stopsFirst = hangsInShutdown || options.operation === "reboot" && current.state === "Running" && options.force !== true;
+    if (stopsFirst) {
         try {
             if (!remaining(options)) return failure("hyper-v-lifecycle-timeout");
-            await client.stopVM({ ...expectation, mode: "shutdown", force: true });
+            await client.stopVM({ ...expectation, mode: hangsInShutdown ? "turn-off" : "shutdown", force: true });
         } catch (cause) {
             const code = errorCode(cause, options, "hyper-v-reboot-shutdown-failed");
             return failure(code === "hyper-v-vm-ownership-mismatch" ? code : "hyper-v-reboot-shutdown-failed");
         }
     }
+    // From here on the machine may have been started, and the codes say so.
+    const unconfirmedReboot = (code: string) => options.operation === "reboot" && UNCONFIRMED_CODES.has(code)
+        ? "hyper-v-reboot-unconfirmed" : code;
     const mutation = options.operation === "start" && current.state !== "Running"
         ? () => client.startVM(expectation)
         : options.operation === "stop" && current.state !== "Off"
         ? () => client.stopVM({ ...expectation, mode: options.force ? "turn-off" as const : "shutdown" as const, force: true })
-        : options.operation === "reboot" && (current.state === "Off" || options.force !== true)
+        : options.operation === "reboot" && (current.state === "Off" || stopsFirst)
         ? () => client.startVM(expectation)
         : options.operation === "reboot"
         ? () => client.restartVM({ ...expectation, force: true })
         : null;
     if (mutation) {
+        if (!remaining(options)) return failure(stopsFirst ? "hyper-v-reboot-start-not-attempted" : "hyper-v-lifecycle-timeout");
         try {
-            if (!remaining(options)) return failure("hyper-v-lifecycle-timeout");
             await mutation();
         } catch (cause) {
             const fallback = options.operation === "reboot"
-                ? current.state === "Off" || options.force !== true ? "hyper-v-reboot-start-failed" : "hyper-v-reboot-command-failed"
+                ? current.state === "Off" || stopsFirst ? "hyper-v-reboot-start-failed" : "hyper-v-reboot-command-failed"
                 : options.operation === "start" ? "hyper-v-start-command-failed" : "hyper-v-stop-command-failed";
-            return failure(errorCode(cause, options, fallback));
+            return failure(unconfirmedReboot(errorCode(cause, options, fallback)));
         }
     }
 
     let finalMachines;
     try {
-        if (!remaining(options)) return failure("hyper-v-lifecycle-timeout");
+        if (!remaining(options)) return failure(unconfirmedReboot("hyper-v-lifecycle-timeout"));
         finalMachines = await client.getVM(selector);
     } catch (cause) {
-        return failure(errorCode(cause, options, "hyper-v-lifecycle-vm-lookup-command-failed"));
+        return failure(unconfirmedReboot(errorCode(cause, options, "hyper-v-lifecycle-vm-lookup-command-failed")));
     }
-    if (!remaining(options)) return failure("hyper-v-lifecycle-timeout");
+    if (!remaining(options)) return failure(unconfirmedReboot("hyper-v-lifecycle-timeout"));
     if (!owned(finalMachines)) return failure("hyper-v-vm-ownership-mismatch");
     const finalVm = finalMachines[0];
     return { ok: true, observation: {

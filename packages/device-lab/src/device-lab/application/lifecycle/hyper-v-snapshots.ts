@@ -111,7 +111,7 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
         if (journal.tool === "device_snapshot_create" && journal.confirmationRequired
             && (live.length === 1
                 ? Boolean(journal.snapshotId) && live[0].snapshotId.toLowerCase() !== journal.snapshotId?.toLowerCase()
-                : !createRefused && !snapshotCreateSettled(journal.startedAt, ports.timestamp()))) {
+                : !(createRefused && !journal.snapshotId) && !snapshotCreateSettled(journal.startedAt, ports.timestamp()))) {
             return { ok:false,reason:'conflict',journalDisposition:'retain', error: "hyper-v-snapshot-create-outcome-indeterminate" };
         }
         let preserveJournalForRestoreRetry = false;

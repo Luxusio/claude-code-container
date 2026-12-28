@@ -94,7 +94,7 @@ export function hyperVReadinessCommand(executable: string): HyperVProviderComman
 export function hyperVRebootCommand(options: HyperVRebootOptions): HyperVProviderCommand {
     return command(options.executable, jsonScript([
         ...ownedVmPrelude(options),
-        `$StartIfStopped = ${options.startIfStopped === true ? "$true" : "$false"}`,
+        `$StartIfStopped = ${options.startIfStopped === true || options.force === true ? "$true" : "$false"}`,
         "if ($Vm.State -eq 'Off') {",
         "  if (-not $StartIfStopped) { throw 'hyper-v-reboot-requires-running-vm' }",
         "  try { Start-VM -VM $Vm -ErrorAction Stop | Out-Null } catch { throw 'hyper-v-reboot-start-failed' }",

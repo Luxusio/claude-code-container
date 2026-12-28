@@ -14,6 +14,9 @@ async function defaultSwitchName(ports: Pick<VmCreationPorts, "getVMSwitches">):
     return found.find((candidate) => candidate.id.toLowerCase() === HYPER_V_DEFAULT_SWITCH_ID)?.name ?? HYPER_V_DEFAULT_SWITCH_NAME;
 }
 const DEFAULT_SWITCH_REMEDY = `A new Linux machine gets its first address from the Hyper-V switch "${HYPER_V_DEFAULT_SWITCH_NAME}", which this computer does not have. Create a switch of that name whose network assigns addresses, then create the device again.`;
+const START_AFTER_REBOOT_REMEDY = "The guest has shut down but was not started again. Start the device.";
+/** After these a reboot may have started the machine. After any other failure it is as it was, or shut down. */
+const REBOOT_STARTED_CODES: ReadonlySet<string> = new Set(["hyper-v-reboot-start-failed", "hyper-v-reboot-command-failed", "hyper-v-reboot-unconfirmed"]);
 const FORCED_REBOOT_REMEDY = "The guest did not shut down by itself. Reboot the device with force to restart it at once; unsaved work in the guest is lost.";
 class ReadinessRetry extends Error {
     constructor(readonly reason: string) { super(reason); }
@@ -681,7 +684,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                 return null;
             const alreadyRunning = String(target.status || "").toLowerCase() === "running"
                 || String(target.runtimeState || "").toLowerCase() === "running";
-            if (!alreadyRunning && (parsed.command !== "device_reboot" || parsed.startIfStopped === true)) {
+            if (!alreadyRunning && (parsed.command !== "device_reboot" || parsed.startIfStopped === true || parsed.force)) {
                 requested.runningVms = 1;
                 requested.runningMemoryMb = hyperVQuotaResource(target, "memoryMb");
                 requested.runningCpus = hyperVQuotaResource(target, "cpus");
@@ -744,7 +747,8 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
         if (parsed.command !== "device_create") {
             // Only an explicit device_delete may tear the shared fabric down. Replaying a pending
             // delete journal ahead of any other command is compensation and keeps it.
-            const reconciliation = await ports.reconcileOperation(ownerId, parsed.backend, parsed.deviceId, deadlineAt, true);
+            const reconciliation = await ports.reconcileOperation(ownerId, parsed.backend, parsed.deviceId, deadlineAt, true,
+                parsed.command === "device_reboot" && parsed.force);
             if (!reconciliation.ok)
                 return { kind:'operation-failed',reason:reconciliation.reason,journalDisposition:'retain',recoveryDisposition:'required',error: reconciliation.error, ownerId, backend: parsed.backend, deviceId: parsed.deviceId, ...(reconciliation.detail ? { detail: reconciliation.detail } : {})};
             if (!parsed.dryRun) {
@@ -1451,6 +1455,11 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
         :
             await ports.observePlannedPower(powerConnection,ports.remaining(hyperVDeadlineAt,120000),ports.outputLimit);
     let execution = powerObservation.execution;
+    const failedRebootCode = parsed.command === "device_reboot" && !powerObservation.ok
+        ? ports.diagnosticCode(powerObservation.execution, "hyper-v-provider-command-failed") || "hyper-v-provider-command-failed" : null;
+    // Containment turns a guest off that was started and is not safe to leave running. A reboot
+    // that never got to the start left the user's guest alone, and so does what follows.
+    const guestMayHaveStarted = failedRebootCode === null || REBOOT_STARTED_CODES.has(failedRebootCode);
     const hyperVProviderDeadlineExpired = ports.deadlineExpired(hyperVDeadlineAt);
     // windows-vm joins the carve-out for the same reason the name gives linux: the guest may
     // already be Running and need containing. Start-VM issues its start and only then re-queries,
@@ -1777,7 +1786,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
             }
         }
     }
-    if (!success
+    if (!success && guestMayHaveStarted
         && parsed.backend === "linux-vm"
         && (parsed.command === "device_start" || parsed.command === "device_reboot")
         && parsed.waitForBoot !== false) {
@@ -1904,7 +1913,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
     // only then re-queries, so both are reachable with the guest already booted: CCC_UNATTEND
     // mounted, plaintext answer file, live autologon, and nothing contained or recorded. The gate
     // made containment depend on how far the operation got rather than on what the host can see.
-    if (!success
+    if (!success && guestMayHaveStarted
         && parsed.backend === "windows-vm"
         && (parsed.command === "device_start" || parsed.command === "device_reboot")) {
         // Reuses the code computed above rather than recomputing it. Two independent calls would
@@ -2124,7 +2133,8 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
     if (!success) return {kind:'operation-failed',reason:'provider-failed',journalDisposition:'retain',recoveryDisposition:'required',...observed,
         error:hyperVGuestReadyExecution ? 'hyper-v-guest-not-ready' : 'provider-command-failed',
         detail:failureDetail,
-        ...(failureDetail === 'hyper-v-reboot-shutdown-failed' ? {remedy: FORCED_REBOOT_REMEDY} : {})};
+        ...(failedRebootCode === 'hyper-v-reboot-shutdown-failed' ? {remedy: FORCED_REBOOT_REMEDY} : {}),
+        ...(failedRebootCode === 'hyper-v-reboot-start-not-attempted' || failedRebootCode === 'hyper-v-reboot-start-failed' ? {remedy: START_AFTER_REBOOT_REMEDY} : {})};
     return {kind:parsed.command === 'device_reboot' ? 'rebooted' : 'started',journalDisposition:'clear',recoveryDisposition:'already-handled',...observed};
     }
     async function executeParsed(owner: string, params: unknown, deadline: number, cleanupDeadline: number, admittedDeviceId: string): Promise<HyperVLifecycleOutcome<Connection,Receipt>> {

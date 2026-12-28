@@ -161,6 +161,8 @@ const REDACTED_PROVIDER_DIAGNOSTIC_CODES = new Set([
     "hyper-v-reboot-command-failed",
     "hyper-v-reboot-start-failed",
     "hyper-v-reboot-shutdown-failed",
+    "hyper-v-reboot-start-not-attempted",
+    "hyper-v-reboot-unconfirmed",
     "hyper-v-reboot-requires-running-vm",
     "hyper-v-reboot-invalid-state",
     "hyper-v-start-command-failed",

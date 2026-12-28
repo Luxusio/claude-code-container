@@ -1331,7 +1331,8 @@ try {
                     if ($GuestCommand.Length -lt 1 -or $GuestCommand.Length -gt 4096 -or $GuestCommand.Contains([char]0)) { throw "guest-command-invalid" }
                     # Redirected output is written in the guest's OEM code page unless it is told otherwise.
                     # param and using must stay the first statement of a command.
-                    if ($GuestCommand -notmatch '^\s*(?:param\s*\(|using\s)') {
+                    $GuestProgram = [Management.Automation.Language.Parser]::ParseInput($GuestCommand, [ref]$null, [ref]$null)
+                    if ($null -eq $GuestProgram.ParamBlock -and @($GuestProgram.UsingStatements).Count -eq 0) {
                         $GuestCommand = 'try{[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)}catch{};' + $GuestCommand
                     }
                     $EncodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($GuestCommand))

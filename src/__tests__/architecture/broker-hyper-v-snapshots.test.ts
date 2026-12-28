@@ -258,6 +258,20 @@ describe("broker Hyper-V snapshot policy", () => {
         expect(f.ports.publish).not.toHaveBeenCalled();
     });
 
+    it.each([[checkpointId, false], [undefined, true]] as const)("after an error from Windows keeps the record of a checkpoint whose id is known (%s)", async (id, cleared) => {
+        const f = fixture();
+        vi.mocked(f.ports.create).mockImplementation(async (_connection, _target, options) => {
+            if (id) options.onCreatedId(id);
+            throw new Error("hyper-v-snapshot-create-failed");
+        });
+        vi.mocked(f.ports.providerErrorCode).mockReturnValue("native-command-failed");
+        // It is not listed yet.
+        vi.mocked(f.ports.repairPolicy).mockImplementation(async (_connection, target) => ({ checkpointPolicy: target.expectedCheckpointPolicy, candidateCount: 0 }));
+        expect(await f.invoke("device_snapshot_create", { snapshotName: "baseline" })).toMatchObject({ kind: "refused" });
+        expect(f.state.journal === null).toBe(cleared);
+        if (id) expect(f.state.journal).toMatchObject({ snapshotId: id });
+    });
+
     it("rolls back only the newly created checkpoint after action CAS rejects a successor", async () => {
         const f = fixture();
         const successor = { ...f.device, incarnationId: "b".repeat(32), snapshots: [{ ...tracked, id: "successor-checkpoint" }] };
