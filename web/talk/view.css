@@ -18,7 +18,7 @@ button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;curs
 .talk-names{position:absolute;inset:auto 0 calc(100% + 6px);z-index:5;display:grid;padding:6px;border-radius:var(--radius-card);background:var(--bg-raised);box-shadow:var(--shadow-small)}
 .talk-names button{display:flex;align-items:baseline;gap:10px;min-width:0;padding:6px 10px;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left}
 .talk-names small{min-width:0;color:var(--muted)}.talk-names [aria-selected=true]{background:var(--active)}
-.talk-folder{margin:0;padding:8px 10px;border-radius:8px;background:var(--chip);font:var(--size-small) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.talk-folder{margin:0;padding:8px 10px;border-radius:var(--radius);background:var(--chip);font:var(--size-small) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .talk-arg{display:grid;gap:2px;min-width:0}.talk-arg small,.talk-option small{color:var(--muted)}
 .talk-arg pre{margin:0;padding:8px 10px;max-height:240px;overflow:auto;border-radius:var(--radius);background:var(--chip);font:var(--size-small) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .talk-choice{display:grid;gap:6px}.talk-option{display:grid;gap:2px;padding:8px 12px;border:1px solid transparent;border-radius:var(--radius-card);background:var(--chip);color:inherit;font:inherit;text-align:left}

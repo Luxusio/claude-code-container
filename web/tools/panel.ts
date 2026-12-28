@@ -1,6 +1,5 @@
 import type { Search, Source } from "../../src/tool/domain/index.js";
 import type { PanelModule } from "../app/contract";
-import { register } from "../app/errors";
 import { failure } from "../app/failure";
 import { installs } from "../app/installs";
 import { createReading } from "../app/reading";
@@ -8,10 +7,6 @@ import { toolName } from "../sessions/parts/state";
 import { button, code, details, field, form, h, input, row } from "../ui";
 import { toolIcon } from "../ui/atoms/icon";
 
-register("toolChoose",{
-    "tool-file-missing":"이 경로에 파일이 없습니다. 경로를 확인한 뒤 다시 입력하세요.",
-    "tool-file-broken":({why}) => "이 파일은 실행되지 않습니다. 다른 파일을 고르거나 도구를 다시 설치하세요." + (typeof why === "string" ? "\n" + why : ""),
-});
 export const sources: Record<Source,string> = {chosen:"직접 고른 파일",path:"PATH",manager:"버전 관리 도구",official:"기본 설치 위치"};
 /** One line for each place that CCC asked, in its order. */
 export const lookedIn = ({looked}: Pick<Search,"looked">) => looked.map(({source,where,problem,why}) => sources[source] + (where && where !== sources[source] ? " (" + where + ")" : "") + ": "

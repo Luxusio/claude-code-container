@@ -297,7 +297,7 @@ const steps = {
         // Closing a commit while the history is read again does not select it once more.
         await graph.locator(".git-row",{hasText:"둘째"}).click(); await page.locator(".git-detail").waitFor();
         await page.route("**/api",async route => { if (route.request().postDataJSON().action === "gitGraph") await delay(1500); await route.continue(); });
-        const asked = page.waitForRequest(r => r.url().endsWith("/api") && r.postDataJSON().action === "gitGraph"); git("tag","neu"); await asked; await page.getByLabel("커밋 상세 닫기").click(); await graph.locator('.ref.rest[title~="neu"]').waitFor(); await page.unroute("**/api");
+        const asked = page.waitForRequest(r => r.url().endsWith("/api") && r.postDataJSON().action === "gitGraph"); git("tag","neu"); await asked; await page.getByLabel("커밋 상세 닫기").click(); await graph.locator('.ref.rest[data-tip~="neu"]').waitFor(); await page.unroute("**/api");
         assert.match(await graph.locator("[aria-selected=true]").textContent(),/작업 중인 변경/);
         await end("SIGTERM");
     },

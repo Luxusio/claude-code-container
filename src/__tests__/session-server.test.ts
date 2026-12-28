@@ -239,16 +239,12 @@ it("recognises the claim of a web shell from every locale and time zone", async 
 });
 
 it("builds commands from existing adapters and refuses unclear accounts and containers", () => {
-    mkdirSync(join(home,"bin"));
-    const codex = join(home,"bin",process.platform === "win32" ? "codex.exe" : "codex");
-    writeFileSync(codex,"",{mode:0o755});
-    vi.stubEnv("PATH",join(home,"bin"));
-    const base = {provider:"codex" as const,cwd:home,profile:"default",port:4321,key:"k",entry:"/ccc/index.js"};
+    const codex = join(home,"codex");
+    const base = {provider:"codex" as const,cwd:home,profile:"default",port:4321,key:"k",entry:"/ccc/index.js",program:{file:codex,args:[]}};
     const here = agentCommand({...base,environment:"local"});
     // Codex starts through the program that also lets CCC add messages.
     expect(here).toMatchObject({file:process.execPath,args:expect.arrayContaining([expect.stringMatching(/codex-link[\\/]run\.mjs$/),codex]),cwd:home,mode:"pty",env:{CCC_AGENT_URL:"http://127.0.0.1:4321",CCC_AGENT_KEY:"k"}});
     expect(() => agentCommand({...base,environment:"local",profile:"work"})).toThrow(expect.objectContaining({code:"unsupported"}));
-    expect(() => agentCommand({...base,environment:"local",provider:"claude"})).toThrow(expect.objectContaining({code:"runtime-missing"}));
     const box = agentCommand({...base,environment:"docker",profile:"work",task:"go"});
     expect(box).toMatchObject({file:process.execPath,mode:"pipe",env:{CCC_PROFILE:"work"}});
     expect(box.env).not.toHaveProperty("CCC_LINKED_CODEX");

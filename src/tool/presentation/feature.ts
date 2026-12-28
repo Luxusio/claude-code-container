@@ -18,7 +18,10 @@ export const createToolFeature: FeatureFactory = ({events}) => {
             const named = file?.replace(/^"(.*)"$/,"$1");
             if (named !== undefined) {
                 const result = await localTools.try(named);
-                if (!("found" in result)) throw new ServerError(result.why === undefined ? "tool-file-missing" : "tool-file-broken",result.why ?? "There is no file here.",{file:named,...(result.why === undefined ? {} : {why:result.why})});
+                if (!("found" in result)) {
+                    if (result.why === undefined) throw new ServerError("tool-file-missing","There is no file here.",{file:named});
+                    throw new ServerError("tool-file-broken",result.why,{file:named,why:result.why});
+                }
             }
             choose(tool,named);
             const now = await list();
