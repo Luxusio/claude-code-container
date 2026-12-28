@@ -9472,5 +9472,34 @@
     }
    ]
   }
+ },
+ "tools/chosen.json": {
+  "1": {
+   "additionalProperties": false,
+   "properties": {
+    "files": {
+     "additionalProperties": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "type": "string"
+     },
+     "propertyNames": {
+      "enum": [
+       "claude",
+       "codex",
+       "gemini",
+       "antigravity",
+       "opencode"
+      ],
+      "type": "string"
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "files"
+   ],
+   "type": "object"
+  }
  }
 }

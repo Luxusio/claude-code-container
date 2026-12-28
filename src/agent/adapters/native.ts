@@ -78,7 +78,7 @@ const claudeSettings = (commands: HookCommands, reports: boolean, asks = false, 
 
 const codexLabel = (event: string) => event.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase();
 /** Codex runs a hook only if its hash is trusted: SHA-256 of the settings it applies, as JSON with sorted keys, a missing timeout as 600.
- *  The documents do not describe it. This follows codex-rs/hooks/src/engine/discovery.rs; no real CLI was used to check it.
+ *  The documents do not describe it. This follows codex-rs/hooks/src/engine/discovery.rs; Codex 0.169.0 takes it (`hooks/list`).
  *  Only CCC's own commands in the session-flags layer. Never trust a command from a workspace, operator input or a dynamically discovered hook. */
 const trust = (event: string, command: string, {timeout = 600,async = false}: Hook) => "sha256:" + createHash("sha256").update(JSON.stringify({
     event_name: codexLabel(event),

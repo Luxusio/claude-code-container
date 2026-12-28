@@ -54,7 +54,7 @@ void sandbox(async t => {
     await remove.waitFor({state:"detached"});
     assert.equal(await linked(),false);
     // Such a message stays until it was read, and it can lie over the panel.
-    const close = page.getByRole("button",{name:"메시지 닫기"}), read = async () => { while (await close.count()) { await close.first().click(); await t.delay(400); } };
+    const close = page.locator(".ui-toasts").getByRole("button",{name:"메시지 닫기"}), read = async () => { while (await close.count()) { await close.first().click(); await t.delay(400); } };
     await read();
     await pickFrom(panel.getByLabel("연결할 세션"),other.id);
     await panel.getByRole("button",{name:"연결",exact:true}).click();
