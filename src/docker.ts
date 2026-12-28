@@ -1766,6 +1766,8 @@ function startProjectContainerLocked(
     const previousMounts = (previousContainer?.Mounts ?? []) as Array<{ Destination?: unknown; Source?: unknown } | null>;
     const previousDestinations = new Set(previousMounts.map(mount => mount?.Destination));
     const missing = previousContainer ? requiredMounts.filter(mount => mount.sourceProof?.kind === "filesystem" && !previousDestinations.has(mount.containerPath)) : [];
+    // An earlier version made it with one folder for all device records, and it goes on with that one.
+    const deviceRecordsInside = previousContainer !== null && !previousDestinations.has(CONTAINER_DEVICES_CONTAINER_DIR);
     const attachable = missing.filter(mount => projectBinds.includes(mount));
     if (attachable.length && (labels[FOLDERS_LABEL] === ATTACHED || canAttachFolders(imageId))) later = attachable;
     const sourceAt = (containerPath: string) => previousMounts.find(mount => mount?.Destination === containerPath)?.Source;
@@ -1852,7 +1854,8 @@ function startProjectContainerLocked(
             engineSocketAllowed: managerSocket,
             mounts: requiredMounts.map(mount => {
                 const shared = sharedTools.find(tool => tool.containerPath === mount.containerPath);
-                return shared ? filesystemBind(shared.hostPath, shared.containerPath, false) : mount;
+                return shared ? filesystemBind(shared.hostPath, shared.containerPath, false)
+                    : deviceRecordsInside && mount.containerPath === `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}` ? { ...mount, readonly: false } : mount;
             }),
             earlier: [
                 known(hostSshPath, "/home/ccc/.ssh", true),
@@ -1916,6 +1919,12 @@ function startProjectContainerLocked(
     } finally { takeStandInAway?.(); }
     if (existingLifecycle.kind === "joined") {
         if (agentNote) console.error(`[ccc] ${agentNote}`);
+        // Its device tools keep their own records in it. The folder around this place belongs to root there.
+        if (deviceRecordsInside) queueHelper(existingLifecycle.containerId, (id) => {
+            const made = runtimeSpawnSync(["exec", "--user", "root", id, "install", "-d", "-m", "0700", "-o", "ccc", "-g", "ccc", CONTAINER_DEVICES_CONTAINER_DIR],
+                { stdio: "ignore", timeout: 15_000 });
+            if (made.status !== 0) console.error("[ccc] WARNING: device tools in this container cannot keep records of devices they start themselves.");
+        });
         const madeBy = labels["ccc.cli.version"];
         if (sharedTools.length) noteSharedTools(projectId, profile);
         tellOnce(containerName, existingLifecycle.containerId, olderContainerNote({
