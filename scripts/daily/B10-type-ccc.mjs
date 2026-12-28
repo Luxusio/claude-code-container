@@ -162,7 +162,7 @@ await task("B10","터미널에서 ccc",async t => {
         await t.picture(page,"window-closed");
         await page.getByRole("button",{name:"스레드 더보기"}).click();
         // The state beside it changes to this meanwhile, and the menu stays.
-        await page.getByText("이어갈 수 있음",{exact:true}).last().waitFor({timeout:10_000});
+        await page.getByText("실행 중",{exact:true}).last().waitFor({timeout:10_000});
         await page.getByRole("menuitem",{name:"닫기"}).click();
         await page.getByRole("dialog").getByRole("button",{name:"닫기"}).click();
         // The page can take it back for half a minute.
