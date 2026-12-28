@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readLink, real } from "../../git/adapters/files.js";
 import { whileRemoving, withRepositoryLock } from "../../git/adapters/lock.js";
@@ -48,6 +49,8 @@ async function refusals(path: string, except: string[]): Promise<string[]> {
 type SessionsIn = (folder: string) => string[];
 /** Everything that speaks against removing this workspace without -f. The panels ask the same questions about a working copy. */
 export async function workInWorkspace(sourcePath: string, workspacePath: string, sessionsIn: SessionsIn): Promise<string[]> {
+    // The removal says that there is none, and can still delete the containers that a stopped one left.
+    if (!existsSync(workspacePath)) return [];
     const names = workspaceRepositoryNames(sourcePath), found: string[] = [];
     try {
         const sessions = sessionsIn(workspacePath);
