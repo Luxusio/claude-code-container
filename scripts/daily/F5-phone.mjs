@@ -42,6 +42,7 @@ await task("F5","휴대폰 크기 화면",async t => {
         await page.locator('.sections [data-section="environments"]').tap();
         await page.locator('[data-key="standard-environment"]').tap();
         await page.getByText("이 컴퓨터",{exact:true}).locator("visible=true").first().tap();
+        await page.getByText("컨테이너 없이 내 계정 권한으로").waitFor();
         await fits("environments");
     });
     await t.step("a new Claude session",async () => {
