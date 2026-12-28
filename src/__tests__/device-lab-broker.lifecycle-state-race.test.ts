@@ -214,7 +214,7 @@ function rpc(base,owner,token,params){return new Promise((resolve,reject)=>{cons
  // Linux guest transport finds the one ssh program under either name.
  const expectedGui=linux?hyperv.hyperVLinuxGuiReadyCommand({executable:fixtureProviderPaths.ssh,deviceRoot:initial.deviceRoot,privateRoot:initial.privateRoot,sshPrivateKeyPath:initial.sshPrivateKeyPath,knownHostsPath:initial.sshKnownHostsPath,guestUsername:initial.guestUsername,networkAddress:initial.networkAddress,timeoutMs:30000}):null;
  function ownedSshResponse(command){
-  if(command.executable!==fixtureProviderPaths.ssh)return deny('unallocated SSH executable',[command.executable]);
+  if(command.executable!==fixtureProviderPaths['ssh.exe'])return deny('unallocated SSH executable',[command.executable]);
   const exactGui=command.mode===expectedGui.mode&&command.executable===expectedGui.executable&&JSON.stringify(command.args)===JSON.stringify(expectedGui.args);
   return{...command,status:scenario.guestFailure?1:0,stdout:scenario.guestFailure?'':exactGui?'CCC_HYPER_V_GUI_READY\n':'ccc-hyper-v-linux-ready\n',stderr:scenario.guestFailure?'fixture-private-provider-output':''};
  }
