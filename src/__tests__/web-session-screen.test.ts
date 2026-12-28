@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { relations, treeRows, type TreeSession } from "../../web/app/tree.js";
 import { found, nameOf, sessionState } from "../../web/app/labels.js";
 import { createStore, parse } from "../../web/app/store.js";
+import { openingQuestion } from "../../web/terminal/opening.js";
 import { EditorState } from "@codemirror/state";
 import { decode, differences, encode } from "../../web/files/text.js";
 import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type InputPorts, type Line } from "../../web/terminal/input.js";
@@ -362,4 +363,52 @@ it("takes only text for a line that is being written", () => {
     const after = (...inputs: string[]) => inputs.reduce(lineAfter,false as Line) === true;
     for (const inputs of [["\x1b"],["2","\x1b[B","1"],["1","\x7f","2"],["\x1b[A","\x1b[B"],["2"],["a","\r"],["a","\x03"],["\x1b[<0;3;4M"]]) expect(after(...inputs),JSON.stringify(inputs)).toBe(false);
     for (const inputs of [["a"],["2","a"],["1","0"],["1","2","3"],["a","\x1b[D"],["\x1b[200~글\x1b[201~"]]) expect(after(...inputs),JSON.stringify(inputs)).toBe(true);
+});
+
+it("shows a project that was opened elsewhere while the sessions of another one do not answer", async () => {
+    vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("location",{hash:""});
+    try {
+        const ids = ["one"], limits: (AbortSignal | undefined)[] = [];
+        let told: (events: {type: string}[], gap: boolean) => void = () => {};
+        const request = async (action: string, {project = ""}: {project?: string}, limit?: AbortSignal) => {
+            limits.push(limit);
+            if (action === "projectList") return {projects:ids.map(id => ({id,name:id,archived:false,checkouts:[]}))};
+            return project === "one" ? new Promise(() => {}) : {sessions:[]};
+        };
+        const store = createStore({request,online:() => true} as never,{on(_: string[], handle: typeof told) { told = handle; }} as never,() => {});
+        void store.load();
+        await vi.waitFor(() => expect(store.projects()).toHaveLength(1));
+        ids.push("two");
+        told([{type:"project.changed"}],false);
+        await vi.waitFor(() => expect(store.projects().map(p => p.id)).toEqual(["one","two"]));
+        await vi.waitFor(() => expect(store.listed("two")).toBe("read"));
+        // The one that never answers is given up after a while, so that it is asked again.
+        expect(limits.every(limit => limit instanceof AbortSignal)).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it("leads from the old ID of a session to the one under which it was opened again", async () => {
+    const moved: string[] = [], location = {hash:""}, went: Record<string,() => void> = {};
+    vi.stubGlobal("window",{addEventListener(name: string, run: () => void) { went[name] = run; },setTimeout() {}});
+    vi.stubGlobal("location",location);
+    vi.stubGlobal("history",Object.fromEntries(["pushState","replaceState"].map(name => [name,(_: unknown, __: unknown, to: string) => { moved.push(to); location.hash = to; }])));
+    try {
+        const request = async (action: string) => action === "projectList" ? {projects:[{id:"one",name:"one",archived:false,checkouts:[]}]} : {sessions:[{id:"new",restored:"old",project:"one",refs:{}}]};
+        const store = createStore({request,online:() => true} as never,{on() {}} as never,() => {});
+        await store.load();
+        store.show({project:"one",session:"old"});
+        expect([store.scope().session,moved.at(-1)]).toEqual(["new","#p/one/new"]);
+        location.hash = "#p/one/old";
+        went.popstate();
+        expect([store.scope().session,moved.at(-1)]).toEqual(["new","#p/one/new"]);
+        store.show({project:"one",session:"gone"});
+        expect(store.scope().session).toBe("gone");
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it("explains what Codex asks before its conversation, however narrow the terminal is, and nothing else", () => {
+    const trust = "  Trust this\n  folder? Codex can read, edit, and run files here\n› 1. Trust and\n     continue\n  2. Back to Agent Command Center", hooks = "  Hooks need review\n  1 hook is new or changed.\n› 1. Review hooks\n  3. Continue without trusting (hooks won't run)";
+    expect([trust,hooks,"Ask Codex to do anything","Trust this folder?"].map(screen => openingQuestion("codex",screen)?.name)).toEqual(["trust","hooks",undefined,undefined]);
+    expect(openingQuestion("claude",trust)).toBeUndefined();
 });
