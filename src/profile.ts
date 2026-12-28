@@ -212,13 +212,13 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
             try {
                 const opened = fstatSync(descriptor);
                 if (!ordinary(opened) || !opened.isFile() || opened.nlink !== 1 || !same(before, opened)) throw new Error("CCC Claude settings file changed; preserved.");
-                try { settings = JSON.parse(readFileSync(descriptor, "utf8")) as Record<string, unknown>; }
-                catch { throw new Error("Invalid CCC Claude settings JSON; preserved."); }
+                try { settings = JSON.parse(readFileSync(descriptor, "utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>; }
+                catch { throw new Error(`Invalid CCC Claude settings JSON; preserved. Correct or remove ${file}, then start again.`); }
             } finally { closeSync(descriptor); }
         }
-        if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("CCC Claude settings must be a JSON object; preserved.");
+        if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error(`CCC Claude settings must be a JSON object; preserved. Correct or remove ${file}, then start again.`);
         const permissions = settings.permissions;
-        if (permissions !== undefined && (!permissions || typeof permissions !== "object" || Array.isArray(permissions))) throw new Error("CCC Claude permissions must be a JSON object; preserved.");
+        if (permissions !== undefined && (!permissions || typeof permissions !== "object" || Array.isArray(permissions))) throw new Error(`CCC Claude permissions must be a JSON object; preserved. Correct or remove "permissions" in ${file}, then start again.`);
         const existing = permissions as Record<string, unknown> | undefined;
         checkDirectories();
         let after: Stats | undefined;

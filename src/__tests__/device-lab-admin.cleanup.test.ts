@@ -1364,7 +1364,26 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(JSON.parse(readFileSync(androidFile, "utf8"))).toEqual(successorState);
     });
 
-    it("preserves a live broker-owned Appium runtime during direct cleanup", () => {
+    it.skipIf(process.platform === "win32")("ends an Appium of the broker with its device", () => {
+        const cwd = "/project/admin-ends-broker-appium-test";
+        const { iosDeviceFile } = fixture.setupFixture(cwd);
+        // Not a child of this process, which cannot notice the end of its children while it waits.
+        const serverPid = Number(childProcess.execFileSync("/bin/sh", ["-c", `"${process.execPath}" -e "setInterval(() => {}, 1000)" >/dev/null 2>&1 & echo $!`], { encoding: "utf8" }));
+        try {
+            const processIdentity = readDeviceRuntimeProcessIdentity(serverPid);
+            if (!processIdentity) throw new Error("process identity unavailable");
+            const appium = { authority: "host-broker", processOwner: "host-broker", startedBy: "broker.appium.start", runtimeId: "broker-appium", serverPid, processIdentity };
+            writeFileSync(iosDeviceFile, JSON.stringify({ devices: fixture.readDevices(iosDeviceFile).map(device => device.id === "ios-real" ? { ...device, appium } : device) }));
+
+            const { results } = cleanupOwnerDevices(cwd);
+
+            expect(results.find(({ id }) => id === "ios-real")).toMatchObject({ status: "stopped" });
+            expect(fixture.readDevices(iosDeviceFile).find(({ id }) => id === "ios-real")).toMatchObject({ status: "detached", appium: null });
+            expect(readDeviceRuntimeProcessIdentity(serverPid)).toBeNull();
+        } finally { try { process.kill(serverPid, "SIGKILL"); } catch { /* ended */ } }
+    });
+
+    it.runIf(process.platform === "win32")("leaves a live Appium of the broker on Windows to the broker", () => {
         const cwd = "/project/admin-live-appium-cleanup-test";
         const { androidFile } = fixture.setupFixture(cwd);
         const processIdentity = readDeviceRuntimeProcessIdentity(process.pid);

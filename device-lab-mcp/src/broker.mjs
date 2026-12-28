@@ -5,6 +5,7 @@ import { supervisionErrorDetail } from "./domain/broker-supervision.mjs";
 import { isBrokerMacosTartImageCreate, brokerMacosTartCreateRpcTimeoutMs, BROKER_MACOS_TART_CREATE_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/lifecycle/macos-vm-lifecycle.js";
 import { fileURLToPath } from "url";
 import { createIosScreenScales, IOS_SCREEN_INFO, iosPlaceInPoints, iosSourceInPixels } from "@ccc/device-lab/providers/domain/ios-screen.mjs";
+import { windowsProgramFolders } from "@ccc/device-lab/program-search.js";
 import { pngSize } from "@ccc/device-lab/providers/adapters/png.mjs";
 import { createWaitBudget } from "@ccc/device-lab/providers/wait-budget.mjs";
 import { AsyncLocalStorage } from "async_hooks";
@@ -551,7 +552,7 @@ function executableExists(executable) {
             return false;
         }
     }
-    for (const pathEntry of (process.env.PATH || "").split(delimiter).filter(Boolean)) {
+    for (const pathEntry of process.platform === "win32" ? windowsProgramFolders(process.env.PATH || "") : (process.env.PATH || "").split(delimiter).filter(Boolean)) {
         for (const extension of executableExtensions(executable)) {
             try {
                 accessSync(join(pathEntry, `${executable}${extension}`), fsConstants.X_OK);
