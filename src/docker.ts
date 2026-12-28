@@ -1899,6 +1899,7 @@ function startProjectContainerLocked(
             return undefined;
         },
         beforeRemove: () => { assertNewContainerCanBeChecked(); prepareRetainedState(); },
+        imageId,
         projectPath: fullPath,
         profile,
     });

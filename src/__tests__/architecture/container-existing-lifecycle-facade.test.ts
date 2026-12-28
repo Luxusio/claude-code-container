@@ -45,13 +45,15 @@ function fixture(running: boolean, fitness: ContainerFitness = use, context: Par
         synchronize: () => { state.order.push("synchronize"); }, finish: () => { state.order.push("finish"); },
     };
     const engine = (answer: (command: string) => object = () => ({ status: 0 })) => native.spawn.mockImplementation((_cli: string, [command]: string[]) => {
+        // Whether a new one could start changes nothing.
+        if (command === "run") return { status: 0 };
         state.order.push(command);
         const result = answer(command) as { status?: number; error?: Error };
         if (result.status === 0 && !result.error) state.running = command === "start" ? true : command === "stop" ? false : state.running;
         return result;
     });
     engine();
-    const lifecycle = createNativeContainerExistingLifecycle(ports, { projectPath: "/fixture/project", profile: "work",
+    const lifecycle = createNativeContainerExistingLifecycle(ports, { imageId: "sha256:new", projectPath: "/fixture/project", profile: "work",
         beforeStart: step("before start"), beforeStop: step("before stop"), beforeRemove: step("before removal"), ...context });
     const run = (allowed = true) => lifecycle.run({ containerName: "name", debug: true, replacementGuard: change => { if (allowed) change(); return allowed; },
         assertReplacementApproved: () => {}, ...(running ? { initiallyRunningContainerId: id } : {}) });
@@ -85,7 +87,9 @@ describe("the container of a project, with the commands of the engine", () => {
         const f = fixture(true, anew);
         expect(f.run()).toEqual({ kind: "continue-to-create" });
         expect(f.state.order).toEqual(["before stop", "stop", "before removal", "rm"]);
-        expect(native.spawn.mock.calls.map(call => call.slice(1))).toEqual([[["stop", id], { ...quiet, timeout: 30_000 }], [["rm", id], { ...quiet, timeout: 120_000 }]]);
+        expect(native.spawn.mock.calls.map(call => call.slice(1))).toEqual([
+            [["run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "/bin/true", "sha256:new"], { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000, killSignal: "SIGKILL" }],
+            [["stop", id], { ...quiet, timeout: 30_000 }], [["rm", id], { ...quiet, timeout: 120_000 }]]);
         expect(console.error).toHaveBeenCalledWith("Recreating container (it may do everything)...");
     });
 
@@ -129,7 +133,7 @@ describe("the container of a project, with the commands of the engine", () => {
         const failure = new Error("not kept"), fail = () => { throw failure; };
         const f = fixture(name === "beforeStop", name === "beforeStart" ? use : anew, { [name]: fail });
         expect(() => f.run()).toThrow(failure);
-        expect(native.spawn).not.toHaveBeenCalled();
+        expect(f.state.order).toEqual([]);
     });
 
     it("says how to go on when it can be neither used nor changed", () => {

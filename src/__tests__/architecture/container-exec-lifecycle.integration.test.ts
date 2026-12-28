@@ -49,7 +49,9 @@ let running=true,intents=0,migrations=0,callbacks=0;
 cp.spawnSync=(command,argv,options)=>{
  if(command!==executable)return originalSpawnSync(command,argv,options);
  const args=argv.slice(argv.indexOf('--tlskey=')+1);
- assert.equal(options.shell,false);assert.deepEqual(args,[args[0],id]);
+ assert.equal(options.shell,false);
+ if(args[0]==='run'){assert.deepEqual(args.slice(-2),['/bin/true','new-image']);return {status:0,stderr:''};}
+ assert.deepEqual(args,[args[0],id]);
  if(args[0]==='stop'){assert.equal(intents,1);assert.equal(running,true);running=false;effects.push('stop');}
  else if(args[0]==='diff') return {status:0,stdout:''};
  else {assert.equal(args[0],'rm');assert.equal(running,false);assert.equal(migrations,1);effects.push('rm');}
@@ -69,7 +71,7 @@ const lifecycle=createNativeContainerExistingLifecycle({
  listContainer:()=>({known:true,containerId:id}),identity:()=>({containerId:id,running}),
  managedIdentity:target=>{assert.equal(target,id);return {containerId:id,running};},
  assertSources:noop,fitness:()=>({kind:'anew',because:'access',reason}),synchronize:noop,finish:()=>{throw new Error('unexpected join of old container');}
-},{projectPath:project,
+},{projectPath:project,imageId:'new-image',
  beforeStop(){intents++;effects.push('intent');},beforeRemove(){assert.equal(running,false);migrations++;effects.push('retained-state');}});
 const replacementGuard=operation=>{
  const veto=containerExecReplacementBlockReason('fixture','fixture',own,id,{

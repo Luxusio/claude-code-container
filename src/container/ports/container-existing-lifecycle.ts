@@ -38,6 +38,8 @@ export interface ContainerExistingLifecyclePorts {
     synchronize(id: string): undefined;
     /** Answers what the engine said if it refused. Throws if nobody knows whether the container runs now. */
     start(id: string): string | undefined;
+    /** Throws unless the engine can start a container now, from the image that a new one would have. */
+    assertNewOneCanStart(): undefined;
     stop(id: string): undefined;
     remove(id: string): undefined;
     report(event: { kind: "matches" | "starting"; name: string } | { kind: "recreating" | "restarting"; reason: string }): undefined;

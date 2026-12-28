@@ -21,6 +21,7 @@ function fixture(running: boolean | undefined, looks: ContainerFitness[] = [use]
         fitness: () => { state.did.push("look"); const next = left.length > 1 ? left.shift()! : left[0]; return next === use ? { ...use, running: state.running === true } : next; },
         synchronize: () => { state.did.push("synchronize"); },
         start: () => { state.did.push("start"); state.running = true; return undefined; },
+        assertNewOneCanStart: () => { state.did.push("try"); },
         stop: () => { state.did.push("stop"); state.running = false; },
         remove: () => { state.did.push("remove"); state.exists = false; },
         report: event => { state.did.push(event.kind); },
@@ -82,6 +83,11 @@ describe("a new one in its place", () => {
         const refused = new Error("nobody agreed");
         let f = fixture(running, [anew]);
         expect(() => f.run({ assertReplacementApproved: () => { throw refused; } })).toThrow(refused);
+        expect(f.state.did).toEqual(["look", "try"]);
+
+        f = fixture(running, [anew], { assertNewOneCanStart: () => { throw refused; } });
+        expect(() => f.run()).toThrow(refused);
+        expect(f.yes).not.toHaveBeenCalled();
         expect(f.state.did).toEqual(["look"]);
 
         f = fixture(running, [anew]);
@@ -92,7 +98,7 @@ describe("a new one in its place", () => {
         f = fixture(running, [anew]);
         expect(f.run()).toEqual({ kind: "continue-to-create" });
         expect(f.yes).toHaveBeenCalledExactlyOnceWith({ containerId: id, running, reason: "it may do everything" });
-        expect(f.state.did).toEqual(["look", "recreating", ...running ? ["stop"] : [], "remove"]);
+        expect(f.state.did).toEqual(["look", "try", "recreating", ...running ? ["stop"] : [], "remove"]);
         expect(f.onRecreate).toHaveBeenCalledOnce();
     });
 
@@ -116,7 +122,7 @@ describe("a new one in its place", () => {
         expect(f.yes).not.toHaveBeenCalled();
         f = fixture(false, [anew]);
         expect(() => f.run({ assertReplacementApproved: () => { f.state.running = true; } })).toThrow("running: it may do everything");
-        expect(f.state.did).toEqual(["look", "recreating"]);
+        expect(f.state.did).toEqual(["look", "try", "recreating"]);
         f = fixture(true, [anew], { stop: () => undefined });
         expect(() => f.run()).toThrow("running: it may do everything");
         expect(f.state.exists).toBe(true);
@@ -127,7 +133,7 @@ describe("a new one in its place", () => {
         let answered = false;
         const f = fixture(true, [anew], { assertSources: () => { if (answered) throw moved; return undefined; } });
         expect(() => f.run({ assertReplacementApproved: () => { answered = true; } })).toThrow(moved);
-        expect(f.state.did).toEqual(["look"]);
+        expect(f.state.did).toEqual(["look", "try"]);
     });
 
     it("is offered with the engine's words when the old one cannot be started", () => {
