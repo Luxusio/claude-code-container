@@ -51,17 +51,19 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         if (next) explained.style.top = Math.max(0,Math.min(end + 34,stage.clientHeight - explained.offsetHeight - 8)) + "px";
     }
     /** A program that prints all the time does not keep this from happening, nor make it happen all the time. */
-    function look() {
+    function look(again = false) {
         looking ||= window.setTimeout(() => {
             looking = 0;
             if (!session || !held()) return;
-            const {text,end} = view!.screen(), next = openingQuestion(session.refs.runtime,text);
+            const {text,end} = view!.screen(), next = openingQuestion(session.refs.runtime,text), reviews = listsHooks(text);
             // Between two screens there can be nothing for a moment.
             if (question && !text.trim()) return;
             const answered = question && !next;
+            // Codex shows its start for a moment before its list of hooks as well. Only what stays tells that the conversation begins.
+            if (answered && !reviews && !again) { explained.hidden = true; look(true); return; }
             explain(next,end);
-            if (answered) opened(session.id,listsHooks(text));
-        },150);
+            if (answered) opened(session.id,reviews);
+        },again ? 1000 : 150);
     }
 
     /** The pool may have removed the view meanwhile, and another surface may show it now. */
@@ -72,7 +74,7 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         view = terminalFor(next.project,next.id,page().terminal,next.mode !== "pipe");
         stage.append(view.root);
         view.root.hidden = false;
-        const ends = [view.onStatus(draw),view.onSent(sent),view.onPrinted(look)];
+        const ends = [view.onStatus(draw),view.onSent(sent),view.onPrinted(() => { look(); })];
         stop = () => { for (const end of ends) end(); };
         view.known(next.state);
         view.setVisible(true);
