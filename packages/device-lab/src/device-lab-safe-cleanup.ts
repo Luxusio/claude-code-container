@@ -24,7 +24,8 @@ type QuarantineCleanupOperations = {
     beforeDeleteRoot?: (root: string) => void;
 };
 
-const LEFTOVER = /^\.ccc-cleanup-[0-9a-f]{32}$/;
+/** Versions that did not mark what they kept named theirs `.ccc-cleanup-…`. Those stay. */
+const LEFTOVER = /^\.ccc-removing-[0-9a-f]{32}$/;
 /** Lies beside what was found in the place of the directory that should go. Nobody removes that. */
 const KEPT = "not-ours";
 
@@ -140,7 +141,7 @@ function quarantineAndRemoveDirectoryUnlocked(
     validate: (path: string) => void,
     operations: QuarantineCleanupOperations = {},
 ): { quarantineRoot: string } {
-    const quarantineParent = join(dirname(target), `.ccc-cleanup-${randomBytes(16).toString("hex")}`);
+    const quarantineParent = join(dirname(target), `.ccc-removing-${randomBytes(16).toString("hex")}`);
     const quarantineRoot = join(quarantineParent, basename(target));
     validate(target);
     const original = cleanupFileIdentity(target, "quarantined-cleanup-target");

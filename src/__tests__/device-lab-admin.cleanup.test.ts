@@ -394,7 +394,7 @@ describe("device-admin cleanup current policy traces", () => {
             backends: [{ stateKey, name: stateKey }], ...(stateKey === "android-device" ? { hardwareId: "physical" } : {}),
         });
         expect(f.policy.owner("/chosen", 37).results[0].status).toBe("stopped");
-        expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind, ...(stateKey === "windows" ? { ownerId: "owner" } : stateKey.startsWith("android") ? { emulator: stateKey === "android" } : {}), device: record }], 37]]);
+        expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind, ...(stateKey === "windows" ? { ownerId: "owner" } : stateKey.startsWith("android") ? stateKey === "android" ? { emulator: true } : { emulator: false, ownerId: "owner" } : {}), device: record }], 37]]);
         expect(f.rows[`owner/${stateKey}`][0].status).toBe(stateKey === "android-device" ? "detached" : "stopped");
     });
 
@@ -1231,6 +1231,38 @@ describe("device-lab admin cleanup and stop commands", () => {
         const [result] = cleanupOwnerDevices(cwd).results;
         expect(result.status, result.reason).toBe("stopped");
         expect(result.commands.map(({ command }) => command.split(/ (?=simctl|stop)/).slice(1).join(" "))).toEqual(stops);
+    });
+
+    it("does not record an emulator as stopped while it still answers", () => {
+        const cwd = "/project/admin-cleanup-emulator-stays", files = cleanupOnly(cwd);
+        const record = { id: "unit", status: "running", serial: "emulator-5554", avdName: "avd-emulator-5554" };
+        writeFileSync(files.androidFile, JSON.stringify({ devices: [record] }));
+        const binDir = join(fixture.homeDir, "bin");
+        mkdirSync(binDir, { recursive: true });
+        fixture.writeNodeTool(binDir, "adb", "");
+        fixture.keepEmulatorsRunning();
+        let later = 0;
+        const clock = Date.now.bind(Date);
+        vi.spyOn(Date, "now").mockImplementation(() => clock() + later);
+        vi.spyOn(Atomics, "wait").mockImplementation(() => { later += 20_000; return "timed-out"; });
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        expect(cleanupOwnerDevices(cwd).results).toMatchObject([{ status: "failed", reason: "provider-stop-failed" }]);
+        expect(fixture.readDevices(files.androidFile)).toEqual([record]);
+    });
+
+    it.each([["another project", "other-owner", 0], ["nobody else", "own", 1]] as const)("ends the recorder of a phone that %s holds only when it is its own", (_name, holder, calls) => {
+        const cwd = `/project/admin-cleanup-phone-${holder}`, files = cleanupOnly(cwd);
+        writeFileSync(files.androidDeviceFile, JSON.stringify({ devices: [{ id: "unit", status: "attached", serial: "PHONE-1", recording: { active: true } }] }));
+        const lease = fixture.physicalLeaseLockPath("android-device", "PHONE-1");
+        mkdirSync(dirname(lease), { recursive: true });
+        writeFileSync(lease, JSON.stringify({ backend: "android-device", hardwareId: "PHONE-1", ownerId: holder === "own" ? files.owner : holder, deviceId: "unit" }));
+        const binDir = join(fixture.homeDir, "bin");
+        mkdirSync(binDir, { recursive: true });
+        fixture.writeNodeTool(binDir, "adb", "");
+        const [result] = cleanupOwnerDevices(cwd).results;
+        expect(result).toMatchObject({ status: "stopped" });
+        expect(result.commands).toHaveLength(calls);
+        expect(existsSync(lease)).toBe(holder !== "own");
     });
 
     it("leaves a virtual machine to the broker and says how to stop it", () => {

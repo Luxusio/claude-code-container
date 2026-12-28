@@ -9,7 +9,8 @@ export type CleanupCommandResult = { command: string; status: number | null; std
 export type CleanupDeviceResult = { id: string; backend: string; previousStatus: string; status: "stopped" | "skipped" | "failed"; commands: CleanupCommandResult[]; reason?: string };
 export type OwnedCleanupRuntime = { label: "appium" | "recording" | "runtime"; runtime: Record<string, unknown>; signal: "SIGINT" | "SIGTERM"; signalDirectly: boolean };
 export type CleanupStopEffect =
-    | { kind: "android-recording-stop"; emulator: boolean; device: CleanupRecord }
+    | { kind: "android-recording-stop"; emulator: true; device: CleanupRecord }
+    | { kind: "android-recording-stop"; emulator: false; ownerId: string; device: CleanupRecord }
     | { kind: "android-emulator-stop"; emulator: true; device: CleanupRecord }
     | { kind: "ios-simulator-stop"; device: CleanupRecord }
     | { kind: "windows-sandbox-stop"; ownerId: string; device: CleanupRecord }
