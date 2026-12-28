@@ -213,9 +213,7 @@ await task("C2","받기와 올리기",async t => {
         await page.locator("dialog input[name=path]").fill(alone);
         await page.locator("dialog [data-action=use-folder]").click();
         await page.locator("dialog button[type=submit]").click();
-        await sheet.getByRole("heading",{name:"메모에 새 세션"}).waitFor();
-        await page.keyboard.press("Escape");
-        await closed();
+        await page.getByPlaceholder("메모에 말하기").waitFor();
         if (!await tool("Push").isVisible()) await page.locator('[data-tool="git"]').click();
         for (const name of ["Fetch","Pull","Push"]) {
             // A person can press what is blocked, and reads why.
