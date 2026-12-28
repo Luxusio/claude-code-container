@@ -3,6 +3,7 @@ import { chmodSync, linkSync, mkdtempSync, mkdirSync, readFileSync, readdirSync,
 import { tmpdir } from "os";
 import { join } from "path";
 import { vi } from "vitest";
+import { pasteableArgument } from "../typed-command.js";
 
 // We need to mock PROFILES_DIR to use a temp dir
 const mockRoot = mkdtempSync(join(tmpdir(), "ccc-test-profiles-"));
@@ -333,7 +334,7 @@ describe("selected CCC Claude permission defaults", () => {
         const directory = join(mockProfilesDir, "work", "claude"), file = join(directory, "settings.json");
         mkdirSync(directory, {recursive: true, mode: 0o700});
         writeFileSync(file, "{}"); chmodSync(file, 0o666);
-        expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`chmod go-w '${file}'`);
+        expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`chmod go-w ${pasteableArgument(file)}`);
         rmSync(file); symlinkSync("elsewhere", file);
         expect(() => ensureClaudePermissionDefaults(directory)).toThrow(`${file} is a link`);
     });

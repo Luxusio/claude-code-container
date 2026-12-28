@@ -1,7 +1,10 @@
+import { pasteableArgument } from "../typed-command.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { join } from "path";
 
 const defaultCodexConfigSuffix = join(".ccc", "profiles", "default", "codex", "config.toml");
+const codexFolder = join("/home/testuser", ".ccc", "profiles", "default", "codex");
+const wayBack = process.platform === "win32" ? `Allow your account to change ${codexFolder}` : `sudo chown -R "$(id -un)" ${pasteableArgument(codexFolder)}`;
 
 vi.mock("../codex-config-lock.js", () => ({ withCodexConfigLock: vi.fn((operation: () => unknown) => operation()) }));
 
@@ -339,7 +342,20 @@ describe("buildMcpConfig", () => {
             return "{}";
         });
 
-        expect(() => buildMcpConfig()).toThrow(`sudo chown -R "$USER:$USER" "${join("/home/testuser", ".ccc", "profiles", "default", "codex")}"`);
+        expect(() => buildMcpConfig()).toThrow(wayBack);
+    });
+
+    it("names the security settings of the folder on Windows, where there is no sudo", () => {
+        const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+        existsSync.mockImplementation((p: string) => p.endsWith(defaultCodexConfigSuffix));
+        readFileSync.mockImplementation((p: string) => {
+            if (p.endsWith(defaultCodexConfigSuffix)) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+            return "{}";
+        });
+        let failure: unknown;
+        try { buildMcpConfig(); } catch (error) { failure = error; } finally { platform.mockRestore(); }
+        expect((failure as Error).message).toContain(`Allow your account to change ${codexFolder}, in the security settings of that folder.`);
+        expect((failure as Error).message).not.toContain("sudo");
     });
 
     it("throws an actionable error when Codex config cannot be written", () => {
@@ -355,7 +371,7 @@ describe("buildMcpConfig", () => {
         try { buildMcpConfig(); } catch (error) { failure = error; }
         expect(failure).toBeInstanceOf(Error);
         expect((failure as Error).message).toMatch(/^Unable to write Codex config/);
-        expect((failure as Error).message).toContain(`sudo chown -R "$USER:$USER" "${join("/home/testuser", ".ccc", "profiles", "default", "codex")}"`);
+        expect((failure as Error).message).toContain(wayBack);
     });
 
     it("writes Codex TOML arrays in the exact order needed for MCP startup", () => {

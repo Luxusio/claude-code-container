@@ -3,6 +3,7 @@ import { homedir } from "os";
 import { basename, dirname, join } from "path";
 import { overwriteBelow, readBelow, UnsafeFile } from "@ccc/safe-files";
 import { withCodexConfigLock } from "../../codex-config-lock.js";
+import { pasteableArgument } from "../../typed-command.js";
 import { getClaudeJsonFile, getCodexConfigFile } from "../../utils.js";
 import { LIVE_WEB_VARIABLE } from "../domain/live-web.js";
 import { longestDocument as longest, readClaudeDocument, textOf, withClaudeDocument, writeClaudeDocument } from "./claude-document.js";
@@ -37,7 +38,8 @@ function isPermissionError(error: unknown): boolean {
 function codexConfigAccessError(action: "create" | "read" | "write", file: string, error: unknown): Error {
     const reason = error instanceof Error ? error.message : String(error);
     const hint = isPermissionError(error)
-        ? ` This usually means ${file} or one of its parent directories is owned by another user. Fix it with: sudo chown -R "$USER:$USER" "${dirname(file)}"`
+        ? process.platform === "win32" ? ` Allow your account to change ${dirname(file)}, in the security settings of that folder.`
+            : ` This usually means ${file} or one of its parent directories is owned by another user. Fix it with: sudo chown -R "$(id -un)" ${pasteableArgument(dirname(file))}`
         : "";
     return new Error(`Unable to ${action} Codex config at ${file}: ${reason}.${hint}`);
 }

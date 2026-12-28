@@ -8,6 +8,7 @@ import type { NativeRuntimeInvocation } from "../ports/container-runtime-invocat
 import type { RuntimeBindAuthorityFacts, RuntimeBindAuthoritySnapshot, RuntimeBindCreationTicket, RuntimeBindGuard, RuntimeBindHomePreparation } from "../ports/runtime-bind-authority.js";
 import { validateNativeRuntimeInvocation } from "./container-runtime-invocation.js";
 import { CccError } from "../../failure/domain/index.js";
+import { pasteableArgument } from "../../typed-command.js";
 
 const HISTORY_LIMIT = 4 * 1024 * 1024;
 const AUTHORITY_LIMIT = 64;
@@ -199,7 +200,7 @@ function ownHome(path: string): void {
     const stat = lstatSync(path);
     if (stat.isSymbolicLink()) throw new CccError("folder-in-way", `${path} is a link. CCC keeps logins there and needs a real folder. Move the folder it leads to back to this place.`);
     if (process.platform === "win32" || !stat.isDirectory()) return;
-    if (stat.uid !== process.getuid!()) throw new CccError("not-permitted", `${path} belongs to another user, so CCC does not use it. Give it back to yourself: sudo chown -R "$(id -un)" '${path}'`);
+    if (stat.uid !== process.getuid!()) throw new CccError("not-permitted", `${path} belongs to another user, so CCC does not use it. Give it back to yourself: sudo chown -R "$(id -un)" ${pasteableArgument(path)}`);
     if ((stat.mode & 0o022) !== 0) chmodSync(path, stat.mode & 0o755);
 }
 
