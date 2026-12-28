@@ -1,0 +1,54 @@
+// B11: Ctrl+V in a terminal, into the real Claude Code and Codex in a container of CCC. Linux with Docker, a display and xclip.
+// Pictures come from the clipboard of the computer, which the container itself cannot see.
+import { strict as assert } from "node:assert";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import * as claude from "../real-tests/fixtures/claude-model.mjs";
+import * as codex from "../real-tests/fixtures/codex-model.mjs";
+import { copy, png, sizeOf } from "./clipboard.mjs";
+import { delay, task, until } from "./kit.mjs";
+
+await task("B11","컨테이너 안에 붙여넣기",async t => {
+    if (process.platform !== "linux") return t.skip("all","Docker is on GitHub's Linux only");
+    const project = t.folder("shop",{git:true,files:{"mise.toml":"[tools]\n"}}), picture = join(project,"sign.png"), other = join(project,"menu.png");
+    writeFileSync(picture,png(321,123));
+    writeFileSync(other,png(222,111));
+    // The runner has Podman too, which CCC would prefer.
+    const terminal = t.terminal(project,{env:{CCC_RUNTIME:"docker"}}), profile = join(t.home,".ccc/profiles/default");
+    const inside = await t.step("ccc runs a command in the container",async () => { const {text,code} = await terminal.run("ccc pwd",900000); assert.equal(code,0,text); return /^\/project\/\S+$/m.exec(text)[0]; });
+    for (const name of ["claude","codex"]) mkdirSync(join(profile,name),{recursive:true});
+    // On Linux the container has the network of the computer, so it reaches the models that stand in.
+    writeFileSync(join(profile,"claude.json"),JSON.stringify(claude.settled(inside)));
+    writeFileSync(join(profile,"codex/config.toml"),codex.settings(t.models.codex.port,inside));
+    for (const tool of ["claude","codex"]) {
+        const seen = t.said[tool], pictures = t.pictures[tool];
+        /** What the program shows below its last answer. */
+        const line = () => terminal.screen().split(/답: [^\n]*/).at(-1);
+        const ready = await t.also(tool + " starts in the container",async () => {
+            terminal.enter("ccc " + tool);
+            await until(() => /Yes, I accept|manual mode|bypass permissions on|for shortcuts|Ask Codex/.test(terminal.screen()),tool + " is ready",180000);
+            if (terminal.screen().includes("Yes, I accept")) { terminal.type("\x1b[B"); await delay(500); terminal.enter(); }
+            await delay(3000);
+            return true;
+        });
+        if (!ready) { terminal.interrupt(); continue; }
+        const paste = (name, what, values, sizes) => t.also(tool + ": " + name,async () => {
+            await copy(what,...values);
+            terminal.type("\x16");
+            if (sizes.length) await until(() => /\[Image[^\]]*\]/.test(line()),"the picture is in the line",10000); else await delay(3000);
+            terminal.type("이걸 봐 줘");
+            await delay(500);
+            const words = seen.length, shots = pictures.length;
+            terminal.enter();
+            await until(() => seen.length > words,"the message reaches the AI",15000);
+            await delay(1500);
+            assert.deepEqual(pictures.slice(shots).map(sizeOf),sizes);
+        });
+        await paste("a copied picture","picture",[picture],["321x123"]);
+        await paste("a screenshot after it","screen",[],["640x400"]);
+        await paste("a copied picture file","files",[other],["222x111"]);
+        await paste("the path of a picture stays no picture","text",[picture],[]);
+        await t.also(tool + " ends",async () => { terminal.interrupt(); await delay(300); terminal.interrupt(); await delay(3000); const {text} = await terminal.run("echo fertig"); assert.match(text,/fertig/); });
+    }
+    await t.also("ccc rm",async () => { const {code,text} = await terminal.run("ccc rm --yes",120000); assert.equal(code,0,text); });
+});
