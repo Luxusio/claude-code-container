@@ -49,6 +49,36 @@ await task("C3","가지",async t => {
         rmSync(join(project,"셈.md"));
         await panel.getByText("작업 중인 변경 1개").waitFor();
     });
+    await t.step("a click counts, although a terminal makes a branch or a commit while the button is held",async () => {
+        const read = action => page.waitForResponse(async r => r.request().postData()?.includes(`"${action}"`) && r.ok()), click = async (line, git, action) => {
+            await line.hover();
+            await page.mouse.down();
+            const known = read(action);
+            t.git(project,...git);
+            await known;
+            await page.waitForTimeout(300);
+            await line.hover();
+            await page.mouse.up();
+        };
+        await done();
+        await changes();
+        await panel.getByPlaceholder("커밋 메시지").waitFor();
+        await click(row("main"),["branch","다른-일"],"gitReferences");
+        await panel.getByRole("button",{name:"여기서 새 브랜치"}).waitFor({timeout:3000});
+        await row("다른-일").waitFor();
+        await changes();
+        await panel.getByPlaceholder("커밋 메시지").waitFor();
+        // All commits stand one line lower afterwards.
+        await click(panel.locator(".git-graph [role=option]",{hasText:"처음"}).first(),["commit","-q","--allow-empty","-m","터미널에서"],"gitGraph");
+        await panel.locator("strong",{hasText:/^처음$/}).waitFor({timeout:3000});
+        await panel.locator(".git-graph [role=option]",{hasText:"터미널에서"}).waitFor();
+        await t.picture(page,"1-held");
+        t.git(project,"reset","-q","--soft","HEAD~1");
+        t.git(project,"branch","-D","다른-일");
+        await row("다른-일").waitFor({state:"detached"});
+        await panel.locator(".git-graph [role=option]",{hasText:"터미널에서"}).waitFor({state:"detached"});
+        await changes();
+    });
     await t.step("a switch that would lose work does not happen, and the page says how to go on",async () => {
         await done();
         write("가격.md","김밥 2500\n");

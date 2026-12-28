@@ -1,4 +1,5 @@
 import { h, mark, newId } from "../ui/element";
+import { pressing } from "../ui/organisms/late";
 
 /** A list that draws only the lines in view, all of the same height. The list has the focus, and the keys move `at`.
  *  It owns its place. Without a height, for example behind another tab, the browser neither takes nor tells a scroll position,
@@ -25,6 +26,16 @@ export class VirtualList {
     private gone = false;
     /** The cursor is at something whose line nobody knows yet, so there is nothing the keys could go on from. */
     lost = false;
+    private width = "";
+    /** A drawing that waits for the end of a press, and whether the lines still are those that the user pressed. */
+    private due: (() => void) | undefined;
+    private holds = true;
+    private readonly pressed = pressing(this.sizer,() => {
+        const {due} = this;
+        this.holds = true;
+        this.due = undefined;
+        due?.();
+    });
     constructor(readonly host: HTMLElement, readonly height: number, private readonly render: (i: number) => HTMLElement,
         private readonly seen?: (from: number, to: number) => void) {
         host.classList.add("git-list");
@@ -55,11 +66,24 @@ export class VirtualList {
             this.gone ||= !passes(key);
         }
     }
+    /** True: the user holds a line, so this runs after the click. A line that is drawn anew meanwhile would never get it. */
+    late(run: () => void) {
+        this.due = this.held ? run : undefined;
+        return this.held;
+    }
+    private get held() { return this.holds && this.pressed(); }
+    /** What the lines stand for is something else now, so a press on one of them must not count. */
+    drop() { this.holds = !this.pressed(); }
     private readonly later = () => { this.frame ||= requestAnimationFrame(() => { this.frame = 0; this.draw(); }); };
     /** Draws everything in view again, after the data changed. */
-    reset(count = this.count, width = this.sizer.style.minWidth) {
-        const held = this.sizer.contains(document.activeElement);
+    reset(count = this.count, width = this.width) {
         this.count = count;
+        this.width = width;
+        if (this.held) {
+            this.due ??= () => this.reset();
+            return;
+        }
+        const held = this.sizer.contains(document.activeElement);
         this.cursor = Math.min(this.cursor,Math.max(0,count - 1));
         this.sizer.style.height = count * this.height + "px";
         this.sizer.style.minWidth = width;
@@ -88,6 +112,7 @@ export class VirtualList {
         this.look();
     }
     draw() {
+        if (this.due && this.held) return;
         const {clientHeight} = this.host;
         if (!clientHeight) {
             this.owed = true;
@@ -128,6 +153,7 @@ export class VirtualList {
     /** The cursor is not wanted in view any more. */
     stay() { this.wanted = undefined; }
     go(i: number) {
+        this.drop();
         this.at = i;
         this.lost = false;
         this.wanted = "near";
@@ -141,6 +167,7 @@ export class VirtualList {
     }
     /** Back to the start, for other contents. To be followed by `reset`. */
     home() {
+        this.drop();
         this.at = 0;
         this.keys = [];
         this.top = 0;
@@ -161,6 +188,8 @@ export class VirtualList {
         return step === undefined || this.waits(key) ? undefined : Math.max(0,Math.min(this.count - 1,this.at + step));
     }
     dispose() {
+        this.holds = false;
+        this.due = undefined;
         cancelAnimationFrame(this.frame);
         this.observer.disconnect();
         this.host.removeEventListener("scroll",this.later);
