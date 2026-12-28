@@ -1,4 +1,5 @@
-import {brokerMacosHostWasFound, brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
+import {addressWasFound, reachedAsync, type MachineState} from "../../../../providers/domain/lifecycle/machine-state.mjs";
+import {brokerMacosRecord, brokerMacosCommandSucceeded, brokerMacosField, brokerMacosInstance, brokerMacosToleratesMissingDelete, isBrokerMacosTartImageCreate} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosLifecycleRequest, BrokerMacosLifecycleInput, BrokerMacosLifecycleResponse, BrokerMacosProviderResult, BrokerMacosIpObservation, BrokerMacosPlannedCommand, BrokerMacosRollback , BrokerMacosBoot, BrokerMacosPublication, BrokerMacosHelperPreparation} from "../../domain/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerMacosVmLifecyclePorts} from "../../ports/lifecycle/macos-vm-lifecycle.js";
 
@@ -55,6 +56,8 @@ export async function waitForBrokerMacosBoot<Effect>(parsed: BrokerMacosLifecycl
     const remainingMs = () => Math.min(deadline - ports.now(), ports.remainingMs ? ports.remainingMs() : Infinity);
     const attempts: BrokerMacosIpObservation[] = [];
     while (remainingMs() > 0) {
+        if (attempts.length > 0 && ports.observeMachine && await ports.observeMachine(command.effect,instance,{timeoutMs: Math.min(ports.commandTimeoutMs,remainingMs()),outputLimit: ports.outputLimit}) === "stopped")
+            return {ok: false, reason: "machine-ended", instance, last: attempts.at(-1), attempts: attempts.slice(-8)};
         for (const resolver of ["default","arp"] as const) {
             const remaining = remainingMs();
             if (remaining <= 0) break;
@@ -114,7 +117,13 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
         let expected = input.expectedDevice;
         const command = plan?.providerCommand;
         if (!command || command.kind === "unavailable") return {kind: "refused", error: command?.error || "missing-provider-command", missing: command?.missing || [], plan: plan || null};
-        if (starting && pendingStart(expected)) return {kind: "refused", error: "device-start-recovery-required", missing: [], plan: plan || null};
+        const instance = brokerMacosField(expected,"providerInstance");
+        const look = async (): Promise<MachineState> => {
+            if (command.kind !== "ready" || !instance || !ports.observeMachine || !(remainingMs() >= 1)) return "unknown";
+            return ports.observeMachine(command.effect,instance,{timeoutMs: Math.min(ports.commandTimeoutMs, remainingMs()), outputLimit: ports.outputLimit});
+        };
+        const found = starting && (pendingStart(expected) || String((expected as {status?: unknown} | null)?.status || "").toLowerCase() === "running") ? await look() : null;
+        if (found === "unknown" && pendingStart(expected)) return {kind: "refused", error: "device-start-recovery-required", missing: [], plan: plan || null};
         if (starting && !(remainingMs() >= 1)) return {kind: "refused", error: "macos-start-budget-exhausted", missing: [], plan: plan || null};
         const noExecution: BrokerMacosProviderResult = {ok: false, mode: command.kind === "ready" ? "exec" : "noop", provider: command.kind === "ready" ? command.provider : "host-broker-state", resourceMissing: false, receipt: null};
         if (starting) {
@@ -140,12 +149,14 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
             const timeoutMs = starting ? Math.min(ports.commandTimeoutMs, remainingMs()) : ports.commandTimeoutMs;
             execution = command.kind === "metadata-only"
                 ? await ports.executeMetadata(command.purpose,{timeoutMs, outputLimit: ports.outputLimit})
+                : found === "running" ? {ok: true, mode: "noop", provider: command.provider, resourceMissing: false, receipt: null}
                 : await ports.execute(command.effect,{timeoutMs, outputLimit: ports.outputLimit, ...(starting ? {remainingMs} : {})});
         } catch {
             return {kind: "operation-failed", plan, device: expected, execution: noExecution, success: false, invoked: true, mutatesHost: true, recoveryRequired: starting || pendingStart(expected), failure: "execution-threw", ...(auxiliary ? {auxiliary: auxiliary.result} : {})};
         }
         if (!providerObservation(execution)) return {kind: "operation-failed", plan, device: expected, execution: noExecution, success: false, invoked: true, mutatesHost: true, recoveryRequired: starting || pendingStart(expected), failure: "execution-invalid", ...(auxiliary ? {auxiliary: auxiliary.result} : {})};
-        let success = brokerMacosCommandSucceeded(execution) || brokerMacosToleratesMissingDelete(parsed,execution);
+        let success = brokerMacosToleratesMissingDelete(parsed,execution)
+            || await reachedAsync(starting ? "start" : parsed.command === "device_stop" ? "stop" : "delete",brokerMacosCommandSucceeded(execution),look).catch(() => false);
         let boot: BrokerMacosBoot | null = null;
         let helperPreparation: BrokerMacosHelperPreparation | undefined;
         if (success && starting) {
@@ -155,7 +166,7 @@ export function createBrokerMacosVmLifecycle<Effect>(ports: BrokerMacosVmLifecyc
             if (success) {
                 const device = expected && typeof expected === "object" ? {...expected as Record<string, unknown>} : {};
                 const ssh = device.ssh && typeof device.ssh === "object" ? {...device.ssh as Record<string, unknown>} : null;
-                if (ssh && brokerMacosHostWasFound(expected) && boot?.ok && boot.sshHost) Object.assign(ssh, {host: boot.sshHost, hostFound: true});
+                if (ssh && addressWasFound(expected) && boot?.ok && boot.sshHost) Object.assign(ssh, {host: boot.sshHost, hostFound: true});
                 if (ssh) device.ssh = ssh;
                 if (!(remainingMs() >= 1)) return {kind: "operation-failed", plan, device: expected, execution, success: false, invoked: true, mutatesHost: true, recoveryRequired: true, failure: "start-budget-exhausted", boot};
                 if (ssh?.host && ssh.user) {

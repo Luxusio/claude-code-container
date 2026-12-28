@@ -63,7 +63,7 @@ function inline(text: string): Child[] {
         from = found.index + found[0].length;
         const [,code,strong,label,address,plain] = found, href = address ?? plain;
         out.push(code !== undefined ? h("code",{},code) : strong !== undefined ? h("strong",{},...inline(strong))
-            : h("a",{href,title:href,target:"_blank",rel:"noopener noreferrer"},label ?? plain));
+            : h("a",{href,tip:href,target:"_blank",rel:"noopener noreferrer"},label ?? plain));
     }
     out.push(text.slice(from));
     return out;

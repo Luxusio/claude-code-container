@@ -42,6 +42,7 @@ export interface Definition {
 export interface Version { version: number; at: number; definition: Definition }
 /** The automation of a plugin that a rule was copied from. The rule belongs to the user and no longer follows the plugin. */
 export interface Origin { plugin: string; automation: string; version: string }
+/** Changed only by `nextRule`. */
 export interface Rule {
     id: string;
     name: string;
@@ -59,8 +60,9 @@ export interface Rule {
     since: number;
     /** Since when it has been on with its present start condition. Saving another step does not change it. */
     on?: number;
-    /** An agent made or changed it last, for these words of the user. `before`: how it was, for taking that back. Missing if there was nothing. */
-    by?: {session: string; words: string; at: number; before?: {active?: number; enabled: boolean; name: string}};
+    /** An agent made or changed it last, for these words of the user. `before`: how it was, for taking that back. Missing if there was nothing.
+     *  `wrote`: it changed the content as well, so a draft that waits is its own. */
+    by?: {session: string; words: string; at: number; before?: {active?: number; enabled: boolean; name: string; draft?: Definition}; wrote?: true};
     /** Why CCC turned it off by itself. */
     stopped?: string;
     origin?: Origin;

@@ -1,13 +1,13 @@
 import { createHash } from "crypto";
 import nativeFs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { promises as fsPromises } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { hyperVImageProfileRoot, resolveHyperVImageForCreate, type HyperVImageStoreRuntime } from "@ccc/device-lab/device-lab/broker/hyper-v/image-store.js";
+import { hyperVImageProfileRoot, hyperVOwnerImageProfileRoot, resolveHyperVImageForCreate, type HyperVImageStoreRuntime } from "@ccc/device-lab/device-lab/broker/hyper-v/image-store.js";
 import { HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP } from "@ccc/hyper-v/low-level/powershell-transport.js";
 import { acceptHyperVWindowsEvaluationLicense, HYPER_V_IMAGE_CATALOG } from "@ccc/device-lab/device-lab/hyper-v-images.js";
 
@@ -202,12 +202,12 @@ describe("automatic Hyper-V image typed VHD transaction", () => {
     });
 
     it.each(["ubuntu-lts", "windows-server"] as const)(
-        "preserves unknown %s preparation artifacts and permits a guarded retry after response loss", async (profile) => {
+        "leaves nothing of a failed %s preparation behind and prepares again after response loss", async (profile) => {
             const test = fixture(profile, "prepare-response-lost");
             expect(await test.prepare()).toEqual(expect.objectContaining({ ok: false, status: 422 }));
             expect(existsSync(test.partialPath)).toBe(false);
             expect(existsSync(join(test.profileRoot, ".acquire-work"))).toBe(false);
-            expect(readdirSync(test.profileRoot).some((name) => name.includes("-uncertain-"))).toBe(true);
+            expect(readdirSync(test.profileRoot).filter((name) => name !== "source.qcow2" && name !== "prepare.lock")).toEqual([]);
             expect(await test.prepare()).toEqual(expect.objectContaining({ ok: true, prepared: true }));
             expect(test.operations.filter((operation) => operation === "prepare")).toHaveLength(2);
         },
@@ -233,21 +233,85 @@ describe("automatic Hyper-V image typed VHD transaction", () => {
     });
 
     it.each(["base.partial.vhdx", ".acquire-work"] as const)(
-        "preserves a pre-existing %s with unknown ownership", async (name) => {
+        "removes what an interrupted acquisition left as %s and acquires the image", async (name) => {
             const test = fixture("ubuntu-lts");
             const path = join(test.profileRoot, name);
             mkdirSync(test.profileRoot, { recursive: true });
             if (name === ".acquire-work") {
                 mkdirSync(path);
-                writeFileSync(join(path, "foreign.txt"), "foreign");
+                writeFileSync(join(path, "converted.qemu.fixed.vhd"), "half");
             } else {
-                writeFileSync(path, "foreign");
+                writeFileSync(path, "half");
             }
-            expect(await test.prepare()).toEqual(expect.objectContaining({ ok: false, status: 409 }));
-            expect(existsSync(path)).toBe(true);
-            expect(test.operations).toEqual([]);
+            const retained = `.partial-uncertain-${"a".repeat(24)}.retained`;
+            writeFileSync(join(test.profileRoot, retained), "kept by an earlier version");
+            writeFileSync(join(test.profileRoot, "notes.txt"), "mine");
+            expect(await test.prepare()).toEqual(expect.objectContaining({ ok: true, prepared: true }));
+            expect(readdirSync(test.profileRoot).filter((entry) => entry !== "prepare.lock").sort()).toEqual(["base.vhdx", "manifest.json", "notes.txt", "source.qcow2"]);
         },
     );
+
+    it.each(["base.partial.vhdx", "base.vhdx"] as const)("settles an acquisition whose broker was killed with %s on disk, at the next create", async (name) => {
+        const test = fixture("windows-server");
+        const run = test.runtime.run;
+        let stop = true;
+        test.runtime.run = async (command, options) => {
+            const result = await run(command, options);
+            if (stop && existsSync(join(test.profileRoot, name))) {
+                // What a killed process leaves: its files as they are and no clean-up of its own.
+                cpSync(test.profileRoot, `${test.profileRoot}-killed`, { recursive: true });
+                stop = false;
+            }
+            return result;
+        };
+        expect((await test.prepare()).ok).toBe(true);
+        rmSync(test.profileRoot, { recursive: true });
+        renameSync(`${test.profileRoot}-killed`, test.profileRoot);
+        rmSync(join(test.profileRoot, "prepare.lock"), { recursive: true, force: true });
+        expect(existsSync(join(test.profileRoot, name))).toBe(true);
+        expect(existsSync(join(test.profileRoot, "manifest.json"))).toBe(false);
+
+        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: true, prepared: true }));
+        expect(readdirSync(test.profileRoot).filter((entry) => entry !== "prepare.lock").sort()).toEqual(["base.vhdx", "manifest.json"]);
+    });
+
+    it("names the way out while a file of an earlier acquisition cannot be removed", async () => {
+        const test = fixture("windows-server");
+        mkdirSync(test.profileRoot, { recursive: true });
+        writeFileSync(test.partialPath, "in use");
+        const realRemove = nativeFs.rmSync;
+        vi.spyOn(nativeFs, "rmSync").mockImplementation((path, options) => {
+            if (path === test.partialPath) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+            return realRemove(path, options);
+        });
+        syncBuiltinESMExports();
+        try {
+            expect(await test.prepare()).toEqual({ ok: false, status: 409, error: "hyper-v-base-image-profile-conflict",
+                detail: "hyper-v-base-image-artifact-owner-unknown", remedy: expect.stringContaining("still in use") });
+        } finally { vi.restoreAllMocks(); syncBuiltinESMExports(); }
+        expect(test.operations).toEqual([]);
+        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: true }));
+    });
+
+    it("never replaces a damaged imported image by the shared one", async () => {
+        const test = fixture("ubuntu-lts");
+        const ownerRoot = hyperVOwnerImageProfileRoot(test.runtime.privateRoot, "owner", "ubuntu-lts");
+        mkdirSync(ownerRoot, { recursive: true });
+        const imagePath = join(ownerRoot, "base.vhdx");
+        writeFileSync(join(ownerRoot, "manifest.json"), JSON.stringify({
+            version: 3, profile: "ubuntu-lts", catalogId: "user-provided-vhdx", sourceUrl: null, sourceFormat: "vhdx", sourceSha256: null,
+            licenseId: null, generation: 2, secureBootTemplate: "MicrosoftUEFICertificateAuthority", preparationVersion: 1, imagePath,
+            sha256: hash("imported"), sizeBytes: "imported".length, virtualSizeBytes: 1024, vhdType: "Dynamic", preparedAt: new Date().toISOString(),
+        }));
+        writeFileSync(imagePath, "imp0rted");
+        const refused = { ok: false, status: 409, error: "hyper-v-base-image-profile-conflict", detail: "hyper-v-base-image-hash-mismatch",
+            remedy: expect.stringContaining("--source-image") };
+        expect(await test.prepare()).toEqual(refused);
+        expect(await resolveHyperVImageForCreate("owner", { backend: "linux-vm", dryRun: true, create: { profile: "ubuntu-lts" } }, {}, test.runtime)).toEqual(refused);
+        expect(test.operations).toEqual([]);
+        writeFileSync(imagePath, "imported");
+        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: true, imagePath }));
+    });
 
     it.each(["convert-response-lost", "resize-response-lost", "source-mutated", "source-replaced-same-bytes", "partial-mutated", "partial-vhd-invalid"] as const)(
         "withholds the base and manifest after %s", async (variant) => {
@@ -257,27 +321,25 @@ describe("automatic Hyper-V image typed VHD transaction", () => {
             expect(existsSync(test.imagePath)).toBe(false);
             expect(existsSync(join(test.profileRoot, "manifest.json"))).toBe(false);
             expect(existsSync(test.partialPath)).toBe(false);
-            if (variant === "convert-response-lost") {
-                expect(readdirSync(test.profileRoot).some((name) => name.startsWith(".partial-uncertain-"))).toBe(true);
-            }
+            expect(readdirSync(test.profileRoot).filter((name) => name.includes("-uncertain-"))).toEqual([]);
         },
     );
 
-    it("withholds the manifest and retains an uncertain base after final typed inspection fails", async () => {
+    it("withholds the manifest and removes the uncertain base after final typed inspection fails", async () => {
         const test = fixture("ubuntu-lts", "final-vhd-invalid");
         expect(await test.prepare()).toEqual(expect.objectContaining({ ok: false, status: 422 }));
-        expect(existsSync(test.imagePath)).toBe(true);
+        expect(existsSync(test.imagePath)).toBe(false);
         expect(existsSync(join(test.profileRoot, "manifest.json"))).toBe(false);
         expect(existsSync(test.partialPath)).toBe(false);
     });
 
-    it("retains an unmanifested base for guarded recovery when finalization response is lost", async () => {
+    it("does not block the next create when finalization response is lost", async () => {
         const test = fixture("ubuntu-lts", "finalize-response-lost");
         expect(await test.prepare()).toEqual(expect.objectContaining({ ok: false, status: 422 }));
-        expect(existsSync(test.imagePath)).toBe(true);
+        expect(existsSync(test.imagePath)).toBe(false);
         expect(existsSync(join(test.profileRoot, "manifest.json"))).toBe(false);
         expect(existsSync(test.partialPath)).toBe(false);
-        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: false, status: 409 }));
+        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: false, status: 422 }));
     });
 
     it("withholds the manifest when final image hashing crosses the shorter acquisition deadline", async () => {
@@ -293,7 +355,7 @@ describe("automatic Hyper-V image typed VHD transaction", () => {
         await expect(test.prepare()).rejects.toThrow("hyper-v-operation-deadline-exceeded");
         expect(test.operations.at(-1)).toBe("Get-VHD");
         expect(postInspectionClockReads).toBeGreaterThanOrEqual(2);
-        expect(existsSync(test.imagePath)).toBe(true);
+        expect(existsSync(test.imagePath)).toBe(false);
         expect(existsSync(join(test.profileRoot, "manifest.json"))).toBe(false);
     });
 
@@ -323,7 +385,7 @@ describe("automatic Hyper-V image typed VHD transaction", () => {
 
         expect(finalReads).toBeGreaterThan(0);
         expect(test.operations.at(-1)).toBe("Get-VHD");
-        expect(readFileSync(test.imagePath, "utf8")).toBe("converted-dynamic-vhdx");
+        expect(existsSync(test.imagePath)).toBe(false);
         expect(existsSync(join(test.profileRoot, "manifest.json"))).toBe(false);
         expect(existsSync(test.partialPath)).toBe(false);
     });
@@ -369,7 +431,7 @@ describe("automatic Hyper-V image typed VHD transaction", () => {
         expect(test.operations).toEqual(["prepare", "Get-VHD", "Convert-VHD"]);
         expect(existsSync(test.imagePath)).toBe(false);
         expect(existsSync(test.partialPath)).toBe(false);
-        expect(readdirSync(test.profileRoot).some((name) => name.startsWith(".partial-uncertain-"))).toBe(true);
+        expect(readdirSync(test.profileRoot).filter((name) => name.includes("-uncertain-"))).toEqual([]);
         expect(existsSync(join(test.profileRoot, ".acquire-work"))).toBe(false);
         expect(existsSync(join(test.profileRoot, "manifest.json"))).toBe(false);
     });
@@ -427,7 +489,7 @@ describe("automatic Hyper-V image typed VHD transaction", () => {
         [true, "prepare-failed", false],
         [false, "finalize-response-lost", false],
         [false, "prepare-failed", true],
-    ] as const)("preserves a prior pair after %s retirement, %s, and preflight conflict %s", async (interrupted, variant, preflightConflict) => {
+    ] as const)("preserves a prior pair after %s retirement, %s, and leftover partial %s", async (interrupted, variant, leftoverPartial) => {
         const test = fixture("ubuntu-lts", variant);
         const baseBytes = "prior-base-image";
         const catalog = HYPER_V_IMAGE_CATALOG["ubuntu-lts"];
@@ -446,17 +508,17 @@ describe("automatic Hyper-V image typed VHD transaction", () => {
         });
         writeFileSync(manifestPath, prior);
         if (interrupted) renameSync(manifestPath, join(test.profileRoot, ".manifest-prior-recovery.json"));
-        if (preflightConflict) writeFileSync(test.partialPath, "foreign-partial");
-        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: false, ...(preflightConflict ? { status: 409 } : {}) }));
+        if (leftoverPartial) writeFileSync(test.partialPath, "half");
+        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: false }));
         expect(readFileSync(test.imagePath, "utf8")).toBe(baseBytes);
         expect(readFileSync(manifestPath, "utf8")).toBe(prior);
         expect(existsSync(join(test.profileRoot, ".base-prior-recovery.vhdx"))).toBe(false);
         expect(existsSync(join(test.profileRoot, ".manifest-prior-recovery.json"))).toBe(false);
-        if (preflightConflict) expect(test.operations).toEqual([]);
-        else if (variant === "prepare-failed") expect(test.operations).toEqual(["prepare"]);
+        expect(existsSync(test.partialPath)).toBe(false);
+        if (variant === "prepare-failed") expect(test.operations).toEqual(["prepare"]);
         else {
             expect(test.operations).toContain("finalize");
-            expect(readdirSync(test.profileRoot).some((name) => name.startsWith(".base-uncertain-"))).toBe(true);
+            expect(readdirSync(test.profileRoot).filter((name) => name.includes("-uncertain-"))).toEqual([]);
         }
     });
 });

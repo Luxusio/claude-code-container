@@ -101,7 +101,7 @@ export class Branches {
             change.classList.add("more","git-switch");
             change.tabIndex = -1;
         }
-        const line = h("div",{title:all + (change ? "\n더블클릭하면 전환합니다. 다른 브랜치에 끌어다 놓으면 합칠 수 있습니다." : ""),
+        const line = h("div",{tip:all + (change ? "\n더블클릭하면 전환합니다. 다른 브랜치에 끌어다 놓으면 합칠 수 있습니다." : ""),
             class:branch && branch.branch.current ? "now" : "",attrs:{role:"option","aria-selected":"false"},onclick:event => {
             clearTimeout(this.leaving);
             // The list was drawn anew after the first of the two clicks.

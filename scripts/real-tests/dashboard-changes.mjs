@@ -2,6 +2,7 @@
 // archived and restored, sessions change under a scrolled drawing, readings and saves fail.
 // The server and the page are real. The relations of 40 sessions and the failures are stand-in answers.
 //   PW=<playwright-core> BIN=<chromium> [SHOTS=<folder>] node scripts/real-tests/dashboard-changes.mjs   (after a build)
+import { pickFrom, valueOf } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -88,7 +89,7 @@ await sandbox(async t => {
         assert.deepEqual(await at(page),before);
         assert.equal(await page.evaluate(() => document.activeElement.dataset.id),"s-0");
         // Another project is another drawing. It starts at its beginning.
-        await l(".graph-bar select").selectOption(other);
+        await pickFrom(l(".graph-bar .ui-select"),other);
         await t.until(async () => (await at(page)).join() === "0,0","the start of the other drawing");
     });
 
@@ -96,9 +97,9 @@ await sandbox(async t => {
         const own = projects.find(p => p.name === "app").id, session = (id, project) => ({id,project,title:id,runtime:"claude",state:"running",completed:false,external:false});
         const all = [session("s-own",own),session("s-other",other)];
         fakes.set("dashboardQuery",({query,project}) => query === "graph" ? {checkouts:[],edges:[],sessions:all.filter(s => !project || s.project === project)} : undefined);
-        const shows = async () => [await l(".graph-bar select").inputValue(),await l(".graph-bar [role=status]").textContent(),await l(".graph-canvas .node").count()];
+        const shows = async () => [await valueOf(l(".graph-bar .ui-select")),await l(".graph-bar [role=status]").textContent(),await l(".graph-canvas .node").count()];
         await open("graph");
-        await l(".graph-bar select").selectOption(other);
+        await pickFrom(l(".graph-bar .ui-select"),other);
         await t.until(async () => (await shows()).join() === [other,"세션 1개",1].join(),"the drawing of one project");
         await server.api("projectArchive",{project:other,archived:true});
         try {
@@ -135,7 +136,7 @@ await sandbox(async t => {
         fakes.set("dashboardQuery",drawn);
         await told.waitFor({state:"detached",timeout:9000});
         fakes.set("dashboardQuery",failing(() => outside));
-        await l(".graph-bar select").selectOption(other);
+        await pickFrom(l(".graph-bar .ui-select"),other);
         await told.waitFor();
         assert.equal(await l(".graph-canvas .node").count(),0);
         fakes.set("dashboardQuery",drawn);

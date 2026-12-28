@@ -1,6 +1,6 @@
 import { movePanel, panelsOf, removePanel, type LayoutDocument, type LayoutNode, type Side } from "../../src/dashboard/domain/index.js";
 import { panels } from "../app/panels";
-import { h } from "../ui";
+import { h, bare } from "../ui";
 
 const own = new Map([["session","세션"],["files","파일"],["editor","에디터"],["terminal","터미널"]]);
 /** Panels a screen layout can hold here. */
@@ -59,7 +59,7 @@ export function createScheme(titles: ReadonlyMap<string,string>, change?: (next:
     function draw(node: LayoutNode, at: number[], size: number): HTMLElement {
         let element: HTMLElement;
         if ("tabs" in node) element = h("div",{class:"dash-group",data:{path:at.join(".")},attrs:{role:"group","aria-label":"탭 묶음"}},...(node.tabs as string[]).map(id => {
-            const chip = h("button",{type:"button",class:"dash-chip" + (titles.has(id) ? "" : " missing"),data:{panel:id},disabled:!change,title:titles.has(id) ? "" : "이 컴퓨터에 없는 패널입니다. 자리는 보관합니다.",
+            const chip = bare({class:"dash-chip" + (titles.has(id) ? "" : " missing"),data:{panel:id},disabled:!change,tip:titles.has(id) ? "" : "이 컴퓨터에 없는 패널입니다. 자리는 보관합니다.",
                 attrs:{"aria-description":"화살표로 다른 묶음에 이동, Shift와 화살표로 화면 나누기, Delete로 빼기"}},title(id));
             chip.addEventListener("pointerdown",event => follow(event,id));
             chip.addEventListener("keydown",event => keys(event,id));

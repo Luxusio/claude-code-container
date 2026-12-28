@@ -1,6 +1,7 @@
 // An automation out of blocks, in the real page of a built server with a temporary HOME: a start from Slack, blocks that are added, moved,
 // set and taken away, a condition that an agent decides, and what follows a failure. Slack is a stand-in.
 // Env: PW (playwright-core), BIN (Chromium), SHOTS (folder for pictures), SCALE.
+const { pickFrom } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -138,7 +139,7 @@ sandbox(async t => {
     await block("Slack 채널에 새 글이 올라오면").locator(".auto-face").click();
     await shot("start");
     await main.getByRole("button",{name:"조건 추가"}).click();
-    await dialog.getByLabel("무엇이").selectOption({label:"글"});
+    await pickFrom(dialog.getByLabel("무엇이"),{label:"글"});
     await dialog.getByLabel("기준").fill("장애");
     await dialog.getByRole("button",{name:"확인"}).click();
     await done();

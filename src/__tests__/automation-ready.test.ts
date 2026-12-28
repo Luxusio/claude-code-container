@@ -37,7 +37,7 @@ beforeEach(async () => {
     works = []; posted = []; closing = []; emit = undefined;
     const jobs = new Map<string,WorkOutcome>(), plugins = localRegistry(), string = {type:"string"};
     plugins.registerBuiltin("slack","1",{triggers:[{id:"slack/message",title:"",settings:["channel","from"].map(key => ({key,title:"",type:"text" as const})),
-        output:{type:"object",properties:{channel:string,ts:string,text:string,link:string}},watch(_s,e) { emit = e as typeof emit; }}],
+        output:{type:"object",properties:{channel:string,ts:string,text:string,link:string}},watch(_s,e,_signal,told) { emit = e as typeof emit; told!(); }}],
     steps:["reply"].map(id => ({id:"slack/" + id,title:"",effect:"write" as const,input:{type:"object"},output:{type:"object"},execute:async (input: unknown) => { posted.push({id,input:input as never}); return {output:{}}; }}))});
     const context = {projects,owner:{},events:createEvents(Date.now,report),operations:nativeOperations(),report,origin:() => "",sessions:{list:async () => ({sessions:[]})},
         services:{contributions:plugins,inbox:{onAnswer() { /* nobody answers */ },raise:(n: NewNotice) => n.key,close() { /* nothing */ }},

@@ -1,4 +1,4 @@
-import { button, h, notice, section, type Child } from "../ui";
+import { button, code, h, notice, section, type Child } from "../ui";
 import type { Work } from "./work";
 
 export interface WebhookPorts {
@@ -23,10 +23,10 @@ export function webhookPart(w: Work, {moved,renew}: WebhookPorts) {
             text:"서버가 이전 포트를 쓸 수 없었습니다. 보통 다른 프로그램이 그 포트를 사용 중일 때 생깁니다. 보내는 쪽에 아래의 새 주소를 넣으세요.\n이전 주소: " + before},
         {next:{label:"새 주소로 바꿨음",run:() => moved(w)}});
         if (secret) secret.shown = true;
-        return [section("Webhook 주소",[changed,h("pre",{},url),
+        return [section("Webhook 주소",[changed,code(url,"주소"),
             h("p",{class:"ui-quiet"},"POST로 보내고 X-CCC-Delivery에 전달 ID를 넣으세요. 같은 ID는 한 번만 실행합니다. "
                 + "서버를 다시 켜도 주소는 보통 그대로입니다. 바뀌면 여기와 알림에 표시합니다."),
-            secret && h("pre",{},"Authorization: Bearer " + secret.text + "\n(지금만 표시합니다)"),
+            secret && code("Authorization: Bearer " + secret.text,"비밀 값"),secret && h("p",{class:"ui-quiet"},"비밀 값은 지금만 표시합니다."),
             h("div",{class:"ui-actions"},button(ready ? "비밀 값 다시 만들기" : "비밀 값 만들기",() => renew(w)))])];
     }
     function show() {

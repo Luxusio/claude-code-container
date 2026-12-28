@@ -14,6 +14,8 @@ interface More {
     kind?: "info" | "state";
     output?: string;
     next?: {label: string; run(): unknown};
+    /** What was read, if this is said after every reading. It is said once and goes when `done` is called for it. */
+    about?: string;
 }
 /** For a failure of something that only reads. */
 export interface Reading {
@@ -27,6 +29,8 @@ export interface Reading {
     repeat?: boolean;
     /** Replaces the text, for a place that knows more. */
     why?: string;
+    /** What the user can do, unless the failure itself says it. */
+    next?: More["next"];
 }
 /** The one line of the panel that says how the last action went. */
 export class Message {
@@ -41,6 +45,8 @@ export class Message {
     private code = "";
     /** Readings whose failure the user has heard of. */
     private readonly told = new Set<string>();
+    /** What was said about a reading. */
+    private readonly said = new Map<string,string>();
     constructor(private readonly app: App, private readonly check: () => unknown) {}
     private show(content: NoticeContent, actions: Parameters<typeof notice>[1], output?: Node) {
         this.about = "";
@@ -49,8 +55,15 @@ export class Message {
         this.root.hidden = false;
         this.root.replaceChildren(notice(content,{...actions,close:() => this.clear()}),...(output ? [output] : []));
     }
-    say(text: string, {kind = "info",output,next}: More = {}) {
+    say(text: string, {kind = "info",output,next,about = ""}: More = {}) {
+        if (about) {
+            // Drawn again after every reading, it would push away what else is said here, and come back after the user closed it.
+            if (this.said.get(about) === text) return;
+            this.said.set(about,text);
+        }
         this.show({kind,text},{next},output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined);
+        this.about = about;
+        this.choice = () => true;
     }
     /** Says what is running. Returns the end of that, for a result that is not shown here. */
     progress(text: string) {
@@ -58,7 +71,7 @@ export class Message {
         const line = this.root.firstChild;
         return () => { if (this.root.firstChild === line) this.clear(); };
     }
-    fail(error: unknown, {about = "",again,choice = () => true,repeat = false,why}: Reading = {}) {
+    fail(error: unknown, {about = "",again,choice = () => true,repeat = false,why,next:step}: Reading = {}) {
         const shown = explain(error,"",why);
         if (!shown || (repeat && this.told.has(about))) return;
         const same = about && about === this.about && shown.text === this.text;
@@ -68,8 +81,9 @@ export class Message {
         if (same) return;
         const {next} = shown, repeated = again && (() => this.again?.());
         this.show(shown,{check:repeated ?? this.check,...(repeated ? {again:repeated} : {}),
-            ...(next ? {next:{label:next.label,run:() => this.app.open(next.panel,next.scope)}} : {})},outputOf(error));
+            next:next ? {label:next.label,run:() => this.app.open(next.panel,next.scope)} : step},outputOf(error));
         this.about = about;
+        this.said.delete(about);
         if (about) this.told.add(about);
         this.code = error instanceof RequestError ? error.code : "";
     }
@@ -78,6 +92,7 @@ export class Message {
     /** This was read, so its earlier failure is over. */
     done(about: string) {
         this.told.delete(about);
+        this.said.delete(about);
         if (this.about === about) this.clear();
     }
     /** Git ended, so nobody has to wait for it any more. */
@@ -90,6 +105,7 @@ export class Message {
     /** Another folder is shown. */
     reset() {
         this.told.clear();
+        this.said.clear();
         this.clear();
     }
 }

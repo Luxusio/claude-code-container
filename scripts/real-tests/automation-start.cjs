@@ -15,7 +15,8 @@ sandbox(async t => {
     const fits = async what => {
         for (const width of [390,1280]) {
             await page.setViewportSize({width,height:800});
-            assert.equal(await main.evaluate(e => [...e.querySelectorAll("*")].filter(x => x.checkVisibility() && x.getBoundingClientRect().right > innerWidth + 1).length),0,what + " at " + width);
+            // The page follows the new width a moment later.
+            await t.until(async () => await main.evaluate(e => [...e.querySelectorAll("*")].filter(x => x.checkVisibility() && x.getBoundingClientRect().right > innerWidth + 1).length) === 0,what + " fits at " + width,10000);
             if (width === 390) await shot(what + "-narrow");
         }
     };

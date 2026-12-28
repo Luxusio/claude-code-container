@@ -1,6 +1,6 @@
 import type { Changed } from "../git/count";
 import type { PanelEntry } from "./contract";
-import { button, h, setButton, type MenuItem } from "../ui";
+import { button, h, setButton, type MenuItem, setTip } from "../ui";
 import { setText } from "./dom";
 import { moveFocus } from "./keys";
 
@@ -12,7 +12,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
     function make(name: string, label: string, run?: () => void, data: Record<string,string> = {}) {
         const made = button(label,run,{icon:name,kind:"quiet",data});
         made.classList.add("tool");
-        made.title = label;
+        setTip(made,label);
         return made;
     }
     const toolOf = (tool: PanelEntry, run: () => void) => make(tool.id,tool.title,run,{tool:tool.id});
@@ -35,7 +35,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         const items = actions.session(), made = (some: MenuItem[]) => some.map(item => {
             const entry = button(item.label,pick(() => void item.run()),{kind:"quiet",blocked:item.blocked,data:item.data});
             entry.classList.toggle("ends",!!item.danger);
-            if (item.title) entry.title = item.title;
+            setTip(entry,item.title);
             return entry;
         });
         const calm = made(items.filter(i => !i.danger)), last = made(items.filter(i => i.danger));
@@ -86,13 +86,13 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
             changes.hidden = !number && !failed;
             setText(changes,failed ? "?" : number && number > 99 ? "99+" : number ? text : "");
             if (!git) return;
-            git.title = count === "none" ? "변경: 아직 기록하지 않는 폴더입니다" : failed ? "변경: 바뀐 파일 수를 읽지 못했습니다" : number ? "변경: 바뀐 파일 " + text + "개" : "변경";
+            setTip(git,count === "none" ? "변경: 아직 기록하지 않는 폴더입니다" : failed ? "변경: 바뀐 파일 수를 읽지 못했습니다" : number ? "변경: 바뀐 파일 " + text + "개" : "변경");
             git.ariaLabel = git.title;
         },
         /** A mark on the message panel, and on the button that hides it. */
         news(some: boolean) {
             for (const own of [more,messages]) own?.classList.toggle("news",some);
-            more.title = some ? "더보기: 새 메시지가 있습니다" : "더보기";
+            setTip(more,some ? "더보기: 새 메시지가 있습니다" : "더보기");
             more.ariaLabel = more.title;
         },
     };

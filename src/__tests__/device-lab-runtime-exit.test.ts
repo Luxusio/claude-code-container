@@ -181,10 +181,11 @@ describe("expected runtime exit observation", () => {
 
     it("distinguishes clean Darwin absence from ambiguous live births and failed ps execution", () => {
         const identity = { ...expected, startToken: `ps:${psBirth}` };
-        for (const result of [nativeResult("", 1), nativeResult("Wed Oct 15 12:00:01 2026 Z\n")]) {
+        // No time zone changes the seconds, so that birth is another process.
+        for (const result of [nativeResult("", 1), nativeResult("Wed Oct 15 12:00:01 2026 Z\n"), nativeResult("Wed Oct 15 12:00:01 2026 S\n")]) {
             expect(waitForExpectedRuntimeExitSync(identity, 100, { platform: "darwin", ...clock(), run: () => result })).toBe("ended");
         }
-        for (const result of [nativeResult("Wed Oct 15 12:00:01 2026 S\n"), nativeResult("", 0), nativeResult("", 1, "permission denied"), nativeResult("not a birth S"), nativeResult("", 2)]) {
+        for (const result of [nativeResult("Wed Oct 15 11:00:00 2026 S\n"), nativeResult("", 0), nativeResult("", 1, "permission denied"), nativeResult("not a birth S"), nativeResult("", 2)]) {
             expect(waitForExpectedRuntimeExitSync(identity, 100, { platform: "darwin", ...clock(), run: () => result })).toBe("unavailable");
         }
     });
@@ -222,7 +223,7 @@ describe("expected runtime exit observation", () => {
         // A timezone change can render one live birth as two English dates.
         ["Wed Oct 15 12:00:00 2026", "Wed Oct 15 08:00:00 2026"],
         [localizedPsBirths[0], localizedPsBirths[1]],
-        [localizedPsBirths[1], "jeu. 15 oct. 2026 12:00:01"],
+        [localizedPsBirths[1], "jeu. 15 oct. 2026 11:00:00"],
         [psBirth, localizedPsBirths[0]],
         [localizedPsBirths[1], psBirth],
     ])("requires independent exit evidence for ambiguous Darwin birth mismatch %s / %s", (saved, observed) => {

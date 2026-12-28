@@ -1,6 +1,6 @@
 import { input } from "../ui/atoms/input";
 import { field } from "../ui/molecules/field";
-import { form } from "../ui/molecules/form";
+import { form } from "../ui/organisms/form";
 import type { App } from "./contract";
 import { failure } from "./failure";
 
