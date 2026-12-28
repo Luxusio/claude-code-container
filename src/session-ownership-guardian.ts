@@ -1,7 +1,7 @@
 import "@ccc/device-lab/program-search.js";
 import { writeSync } from "fs";
 import { processStartToken, sessionLockLiveness } from "./session-lock-liveness.js";
-import { createSessionOwnershipGuardian, isRecordedGuardian } from "./session/application/session-ownership.js";
+import { createSessionOwnershipGuardian, isRecordedGuardian, SessionOwnerGoneError } from "./session/application/session-ownership.js";
 import { assertNativeSessionOwnership, rollbackCapturedNativeSessionOwnership, validateNativeSessionOwnership } from "./session/composition/session-ownership-native.js";
 import { decodeNativeSessionRuntimeInvocation } from "./session/adapters/session-ownership.js";
 import { createNativeSessionClaimObservationStore } from "./session/adapters/session-claim-observation.js";
@@ -47,6 +47,9 @@ function failureEvidence(error: unknown, depth = 0): object {
     if (error.cause !== undefined) evidence.cause = failureEvidence(error.cause, depth + 1);
     return evidence;
 }
+/** What Node reports if the other end of the channel has closed. */
+const closedCodes = ["EPIPE", "ECONNRESET", "EOF", "ERR_IPC_CHANNEL_CLOSED", "ERR_IPC_DISCONNECTED"];
+const isClosed = (error: unknown) => closedCodes.includes((error as NodeJS.ErrnoException | undefined)?.code ?? "");
 function finish(status: 0 | 1 = 0, error?: unknown): void {
     if (status === 1) {
         exitStatus = 1;
@@ -96,7 +99,7 @@ const guardian = createSessionOwnershipGuardian({
     send(message) {
         return new Promise<void>((resolve, reject) => {
             if (!process.connected) {
-                reject(new Error("Session ownership guardian IPC is closed."));
+                reject(new SessionOwnerGoneError("Session ownership guardian IPC is closed."));
                 return;
             }
             pendingSends++;
@@ -106,7 +109,9 @@ const guardian = createSessionOwnershipGuardian({
                 if (settled) return;
                 settled = true;
                 clearTimeout(timer);
-                if (error) { exitStatus = 1; reject(error); } else resolve();
+                if (!error) resolve();
+                else if (isClosed(error)) reject(new SessionOwnerGoneError("Session ownership guardian IPC is closed.", { cause: error }));
+                else { exitStatus = 1; reject(error); }
                 if (!error && message.type === "ready") loadCleaning().catch(() => { /* The clean-up reports it. */ });
                 pendingSends--;
                 if (finishing && pendingSends === 0) process.exit(exitStatus);

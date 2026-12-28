@@ -157,6 +157,9 @@ export function isRecordedGuardian(recorded: { pid: number; startToken: string |
     return own === null || own === recorded.startToken;
 }
 
+/** Nobody is there any more to get an answer: the session ended while it was on its way. */
+export class SessionOwnerGoneError extends Error {}
+
 export function createSessionOwnershipGuardian(ports: SessionOwnershipGuardianPorts) {
     for (const name of ["decodeRuntimeInvocation", "validate", "rollback", "cleanup", "send", "pause", "finish"] as const) {
         if (typeof ports?.[name] !== "function") throw new TypeError(`Session ownership guardian requires a callable ${name} port.`);
@@ -246,6 +249,8 @@ export function createSessionOwnershipGuardian(ports: SessionOwnershipGuardianPo
                     throw new Error("Invalid ownership frame.");
                 }
             } catch (error) {
+                // The same as a disconnect, which is only noticed later. What was not acknowledged does not count.
+                if (error instanceof SessionOwnerGoneError) return cleanupAndFinish();
                 try { await ports.send({ type: "error" }); } catch { /* retain the original failure */ }
                 // Do not await the queued disconnect from inside this operation.
                 await cleanupAndFinish(1, error);

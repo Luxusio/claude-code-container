@@ -69,7 +69,8 @@ afterEach(async () => {
     for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
     await vi.waitFor(() => expect(claims()).toHaveLength(0),20000).catch(() => undefined);
     vi.unstubAllEnvs();
-    rmSync(home,{recursive:true,force:true});
+    // A guardian that goes on after its session can still be at its last file.
+    rmSync(home,{recursive:true,force:true,maxRetries:20,retryDelay:100});
 });
 const until = (check: () => void) => vi.waitFor(check,{interval:50});
 const locks = () => { try { return readdirSync(join(home,".ccc/run/locks")).filter(n => n.endsWith(".lock")); } catch { return []; } };

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { armSessionOwnership, createSessionOwnershipGuardian, isRecordedGuardian } from "../../session/application/session-ownership.js";
+import { armSessionOwnership, createSessionOwnershipGuardian, SessionOwnerGoneError, isRecordedGuardian } from "../../session/application/session-ownership.js";
 import {
     captureNativeSessionOwnership, nativeSessionOwnershipMatches, removeCapturedNativeSessionOwnership,
 } from "../../session/adapters/session-ownership.js";
@@ -1227,6 +1227,18 @@ describe("guardian ownership protocol", () => {
         expect(f.cleanups).toEqual(hasPriorId ? [[binding, receipt, containerId, runtimeInvocation]] : []);
         expect(f.rollbacks).toEqual(hasPriorId ? [] : [[binding, receipt]]);
         expect(f.finishStatuses).toEqual([1]);
+    });
+
+    it.each([false, true])("an owner that ends before its ACK arrives is no failure (named a container before: %s)", async hasPriorId => {
+        const f = guardianFixture();
+        await f.init();
+        if (hasPriorId) await f.guardian.receive({ type: "update", sequence: 1, containerId, cleanupEnabled: true });
+        f.ports.send = async () => { throw new SessionOwnerGoneError("closed"); };
+        await f.guardian.receive({ type: "update", sequence: 2, containerId: secondContainerId, cleanupEnabled: true });
+        await f.guardian.disconnect();
+        expect(f.cleanups).toEqual(hasPriorId ? [[binding, receipt, containerId, runtimeInvocation]] : []);
+        expect(f.rollbacks).toEqual(hasPriorId ? [] : [[binding, receipt]]);
+        expect(f.finishStatuses).toEqual([0]);
     });
 
     it("asynchronous READY transport failure cleans the captured owner without adopting a container ID", async () => {
