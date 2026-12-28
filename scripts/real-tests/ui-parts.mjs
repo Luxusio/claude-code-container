@@ -230,6 +230,11 @@ try {
     assert.equal(await shownTip.count(),0,"words that stand there are not repeated");
     await part("tip").locator(".gallery-narrow").hover(); await shownTip.waitFor(); await page.mouse.move(0,0); await shownTip.waitFor({state:"hidden"});
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[title]")].map(e => e.outerHTML.slice(0,80))),[],"no box of the browser");
+    await part("menu").getByRole("button").first().click(); await page.locator(".ui-menu:popover-open").waitFor();
+    // As for a line that was drawn anew under the pointer.
+    await part("tip").getByRole("button").dispatchEvent("pointerover",{pointerType:"mouse",bubbles:true}); await page.waitForTimeout(700);
+    assert.deepEqual([await shownTip.isVisible(),await page.locator(".ui-menu:popover-open").count()],[false,1],"no tip lies over an open menu");
+    await page.keyboard.press("Escape");
     pass("a tip adds what is not in sight, and nothing else");
 
     await part("tabs").getByRole("tab",{name:"변경"}).focus(); await page.keyboard.press("ArrowRight");

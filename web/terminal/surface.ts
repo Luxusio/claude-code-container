@@ -17,7 +17,7 @@ export function standing(s: TerminalStatus, session: Session): NoticeContent | u
         // An old or damaged tool ends with words of its own, and a new session would end the same way.
         const tool = mark === "failed" && environment === "local" && runtime !== "shell"
             ? " 시작하자마자 끝났다면 계정 및 설정의 AI 도구에서 버전을 확인하고, 그 도구를 업데이트하거나 다시 설치하세요." : "";
-        if (s.state === "exited") return {kind:"info",text:label + ". 출력은 그대로 볼 수 있습니다." + tool};
+        if (s.state === "exited") return {kind:"info",text:label + (s.empty ? "." : ". 출력은 그대로 볼 수 있습니다.") + tool};
         return {kind:"state",title:label,text};
     }
     if (s.state === "running" && s.connected && s.answered && !s.owner) return {kind:"info",text:readOnly[session.mode === "pipe" ? "pipe" : "pty"]};
