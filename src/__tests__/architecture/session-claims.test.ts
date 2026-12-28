@@ -302,6 +302,14 @@ describe("explicit session reservation and observation", () => {
         expect(f.trace.every(item => item === "list")).toBe(true);
         expect(f.removals).toEqual([]);
     });
+    it("counts a waiting session as alive, but not as one that holds a container", () => {
+        const f = fixture([current, old, other], { [current]: monitored(), [old]: versioned(7, "start"), [other]: monitored(8) });
+        for (const [pid, token] of [[42, "owner-start"], [7, "start"], [8, "owner-start"]] as const) f.alive(pid, token);
+        f.attach(current, { lastAcknowledged: null }); f.attach(other, { lastAcknowledged: null });
+        expect(f.app.getActiveSessionsForContainer("project")).toEqual([current, old, other]);
+        // The record of an earlier version says nothing about its container.
+        expect(f.app.getSessionsHoldingContainer("project", `/claims/${current}`)).toEqual([current, old]);
+    });
     it("all active queries omit a proven-dead marked direct owner without deleting its receipt", () => {
         const f = fixture([old], { [old]: direct(7) });
         f.dead(7);

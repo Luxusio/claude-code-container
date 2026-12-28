@@ -197,9 +197,11 @@ async function connect(address, linked) {
             if (order.op === "stop" && turn) await call("turn/interrupt",{threadId:thread,turnId:turn}).catch(() => undefined);
             if (order.op !== "prompt") continue;
             busy = true;
-            const {ids} = order, entered = await call("turn/start",{threadId:thread,input:[{type:"text",text:order.text,text_elements:[]}]}).then(({turn:t}) => { turn = t.id; return true; },() => false);
+            const {ids} = order;
+            let unsure = false;
+            const entered = await call("turn/start",{threadId:thread,input:[{type:"text",text:order.text,text_elements:[]}]}).then(({turn:t}) => { turn = t.id; return true; },error => { unsure = error.message === "closed"; return false; });
             if (!entered) busy = false;
-            await ask(entered ? "/link/entered" : "/link/refused",{ids}).catch(() => undefined);
+            await ask(entered ? "/link/entered" : "/link/refused",{ids,...(!entered && unsure ? {unsure} : {})}).catch(() => undefined);
         } catch { await pause(500); }
     }
 }

@@ -200,6 +200,16 @@ it("puts a renamed, a deleted, a forgotten and an announced file aside and takes
     clean();
 });
 
+it("does not put a file aside that is staged in the place of a folder, unless everything goes", async () => {
+    box.put("d/f","1\n"); box.git("add","."); box.git("commit","-qm","base");
+    rmSync(join(box.root,"d"),{recursive:true}); box.put("d","staged\n"); box.git("add","-A"); box.put("d","later\n");
+    const files = (await f.status()).changes.map(row => row.id);
+    expect(await code(f.go({kind:"stash",message:"",untracked:false,files}))).toBe("overlap");
+    expect([box.git("show",":d"),box.get("d")]).toEqual(["staged","later\n"]);
+    const {head} = await f.go({kind:"stash",message:"",untracked:false});
+    expect([box.get("d/f"),box.git("show",head + "^2:d"),box.git("show",head + ":d")]).toEqual(["1\n","staged","later"]);
+});
+
 it("leaves the index as it was when a file cannot be put aside", async () => {
     box.put("old","1\n2\n3\n"); box.git("add","."); box.git("commit","-qm","base");
     box.git("mv","old","new");

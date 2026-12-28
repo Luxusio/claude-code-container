@@ -17,8 +17,8 @@ import { controls, isControl } from "../domain/control.js";
 import { answered, isEmpty, looked, nothingBefore, unasked, type Before } from "../domain/first-look.js";
 import { tooOften } from "../domain/frequency.js";
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, allSteps, type Catalog, type Definition, type Rule, type TriggerInfo } from "../domain/rule.js";
-import { opensWork, status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
+import { activeVersion, allSteps, type Catalog, type Definition, type Rule, type TriggerInfo, opensWork } from "../domain/rule.js";
+import { status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
 import type { Schema } from "../domain/schema.js";
 import { triggerValues, type Declared } from "../domain/trigger.js";
@@ -161,7 +161,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     const dropped = new Map<string,string>();
     /** In a notice it makes the next loss news, also if the user has read about the one before. */
     const moment = (more: Intl.DateTimeFormatOptions = {hour:"2-digit",minute:"2-digit"}) => new Date(now()).toLocaleString("ko-KR",{month:"long",day:"numeric",...more});
-    const queued = (rule: string) => runs.open().filter(r => r.rule === rule && !r.admitted).length;
+    const waitingRuns = (rule: string) => runs.open().filter(r => r.rule === rule && !r.admitted);
+    /** Earlier times of a clock that did not get their turn. The next time takes their place, so they never pile up. */
+    const overtaken = (rule: string) => waitingRuns(rule).filter(r => r.event.type === "schedule" && !r.paused);
     /** Tells that a rule missed something. False if the Inbox could not store it. */
     function tellAbout(rule: Rule, what: "full" | "dropped" | "trigger", text: string) {
         const place = rule.project ? {project:rule.project} : {}, source = {feature:"automation",id:rule.id + "|" + what};
@@ -197,7 +199,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (Buffer.byteLength(text) > maxEvent) throw new AutomationError("too-large",`이벤트는 ${maxEvent / 1024}KB까지 받을 수 있습니다.`);
         const given = {...event,data:JSON.parse(text) as Json}, at = now();
         // Two processes may count the open runs at the same time. The storage still decides who creates a run.
-        const {matched,full,chain} = rules.matches(given,chainOf,(rule,run) => runs.read(run) ? 0 : queued(rule),only,off,(rule,project) => {
+        const {matched,full,chain} = rules.matches(given,chainOf,(rule,run) => runs.read(run) ? 0 : waitingRuns(rule).length - (event.type === "schedule" ? overtaken(rule).length : 0),only,off,(rule,project) => {
             // Times of a clock and what the user starts by hand tell nothing about how often something happens.
             if (event.type === "schedule" || event.type === "manual") return;
             // A memory that cannot be written must not hold up the run.
@@ -207,8 +209,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (only !== undefined && full.length) throw new AutomationError("busy","기다리는 실행이 너무 많습니다: " + full[0].name);
         // A clock and the user themselves start as often as the user wants.
         const started = event.type === "schedule" || event.type === "manual" || backlog ? matched : matched.filter(m => runs.read(m.run) || !calmed(m.rule));
-        for (const m of started) engine.create(m.run,{rule:m.rule.id,name:m.rule.name,version:m.version,...(m.project ? {project:m.project} : {}),
+        for (const m of started) {
+            const before = event.type === "schedule" && !runs.read(m.run) ? overtaken(m.rule.id) : [];
+            engine.create(m.run,{rule:m.rule.id,name:m.rule.name,version:m.version,...(m.project ? {project:m.project} : {}),
             event:{id:event.id,type:event.type,at,data:given.data},definition:m.definition,chain:[...chain,m.rule.id],...(backlog ? {backlog} : {}),revisions:revisionsOf(m.definition)});
+            for (const {id} of before) engine.overtake(id,"앞선 실행이 끝나기 전에 다음 예정 시각이 되어 건너뛰었습니다.");
+        }
         return {runs:started.map(m => m.run)};
     }
 
@@ -629,7 +635,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         lookAround();
         for (const id of unheard) { const rule = rules.list().find(r => r.id === id); if (rule?.enabled) askBefore(rule,beforeOf(id)); else unheard.delete(id); }
         if (postponed.length) { reported.push(...postponed.splice(0)); void feed(); }
-        for (const id of dropped.keys()) if (queued(id) < maxQueued / 2) {
+        for (const id of dropped.keys()) if (waitingRuns(id).length < maxQueued / 2) {
             dropped.delete(id);
             // A trigger that starts again reports everything it finds. Known events find their runs.
             watchers.get(id)?.abort.abort();

@@ -27,7 +27,7 @@ export function createUnifiedWorkspaceCreation<Prepared, RegistrationReceipt>(
         const dirName = ports.sourceWorkspaceName(request);
         let nestedCreated: WorktreeRepoResult[];
         try {
-            nestedCreated = ports.repairNestedWorktrees(request);
+            nestedCreated = ports.repairNestedWorktrees(request, action);
         } catch (error) {
             const rollbackErrors: string[] = [];
             try {

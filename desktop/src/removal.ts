@@ -1,12 +1,12 @@
 import type { Found, Prepared } from "./containers.js";
-import type { Session, State } from "./server.js";
+import { sessionsOf, type Session, type State } from "./server.js";
 
 export interface RemovalPorts {
     /** Whether a program of the copies in `runtime` runs: the server, or the owner of the terminals. */
     inUse(): boolean;
     /** The sessions that run. Starts a server if only the terminals are left, because nothing else can end them. */
     state(): Promise<State>;
-    /** Undefined if nobody can be asked. */
+    /** Undefined if nobody can be asked. None: whether some run could not be found out. */
     ask?(sessions: Session[]): Promise<boolean>;
     /** Resolves with the sessions that are still there. */
     end(sessions: Session[]): Promise<Session[]>;
@@ -36,8 +36,11 @@ const cleaningTime = 60000;
 /** Ends what CCC left running, so that its files can be deleted. The data in ~/.ccc stays as it is. */
 export async function prepareRemoval({inUse,state,ask,end,prepared,askPrepared,stopPrepared,stop,cleaning,unfinished,endRest,pause,now = Date.now}: RemovalPorts): Promise<number> {
     if (!inUse()) return removal.ready;
-    const {sessions} = await state();
-    if (sessions.length && (!ask || !await ask(sessions))) return removal.refused;
+    let known = await state();
+    // It may only have been busy.
+    for (let again = 0; again < 3 && sessionsOf(known) === "unknown"; again++) { await pause(2000); known = await state(); }
+    const {sessions} = known;
+    if (sessionsOf(known) !== "none" && (!ask || !await ask(sessions))) return removal.refused;
     // With nobody to ask they stay as they are.
     const found = askPrepared && await prepared?.(sessions);
     let idle = found ? found.prepared : [];

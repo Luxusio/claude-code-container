@@ -51,3 +51,12 @@ it("lets PowerShell read only the modules of the system before it looks at a pro
     expect(asking.length).toBeGreaterThan(5);
     expect(asking.filter(file => !/windowsSystemModulesOnly|\$env:PSModulePath = /.test(readFileSync(join(repository, file), "utf8")))).toEqual([]);
 });
+
+it("reads the command line of the program at a port in letters that a path can be compared with", () => {
+    // PowerShell answers a hidden caller in the code page of the system otherwise, and `ps` in the language of whoever started CCC.
+    for (const file of ["packages/device-lab/src/device-lab-broker.ts", "device-lab-mcp/src/broker.mjs"]) {
+        const text = readFileSync(join(repository, file), "utf8");
+        expect(text, file).toMatch(/windowsSystemModulesOnly,\s*"\[Console\]::OutputEncoding = \[Text\.UTF8Encoding\]::new\(\$false\)",\s*`\$p = Get-CimInstance Win32_Process -Filter "ProcessId=/);
+        expect(text, file).toMatch(/env: (\{ \.\.\.process\.env, \.\.\.)?readablePsEnvironment\(/);
+    }
+});

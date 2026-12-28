@@ -73,7 +73,7 @@ export function withDeviceLabReadableFile<T>(
     let operationStarted = false;
     try {
         const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
-        descriptor = openSync(file, fsConstants.O_RDONLY | noFollow);
+        descriptor = openSync(file, fsConstants.O_RDONLY | noFollow | (fsConstants.O_NONBLOCK ?? 0));
         const opened = fstatSync(descriptor);
         const path = lstatSync(file);
         if (!sameOpenedFile(opened, path)) throw new DeviceLabStateFileError(`${prefix}-state-invalid`);

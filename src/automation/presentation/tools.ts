@@ -34,7 +34,7 @@ const notAsked = "The user did not begin this turn, so nothing was changed. Only
     + "Tell the user what you suggest and end your turn.";
 
 /** The tools with which an agent sets up an automation. The user reads sentences, so the agent works out all values, tries the rule and corrects it by itself. */
-export function registerAutomationTools(server: McpServer, automations: Automations, {projects,services}: FeatureContext, {session,main,project:own,asked}: Caller, changed: () => void) {
+export function registerAutomationTools(server: McpServer, automations: Automations, {projects,services}: FeatureContext, {session,main,project:own,asked,confined}: Caller, changed: () => void) {
     const {rules} = automations, answer = (data: unknown) => ({content:[{type:"text" as const,text:JSON.stringify(data)}]});
     const refused = (text: string) => ({isError:true,content:[{type:"text" as const,text}]});
     const ofProject = z.uuid().optional().describe(main ? "The project it works in, from list_projects." : "Leave it out: it is the project of this session.");
@@ -120,7 +120,7 @@ export function registerAutomationTools(server: McpServer, automations: Automati
         const draft = definition && parsed(definition), at = before ? before.project : place(project), problems = draft ? rules.check(draft,at).filter(p => !p.warning) : [];
         // Nothing is stored that could not work.
         if (problems.length) throw new AutomationError("invalid","Correct these problems first.",{problems});
-        const {rule,open} = rules.byAgent(before ? {id:before.id,revision:before.revision} : {requestId:randomUUID(),...(at ? {project:at} : {})},{session,words},
+        const {rule,open} = rules.byAgent(before ? {id:before.id,revision:before.revision} : {requestId:randomUUID(),...(at ? {project:at} : {})},{session,words,confined:confined()},
             {...(title === undefined ? {} : {name:title}),...(draft ? {draft} : {}),on:draft ? on ?? true : on});
         changed();
         const waits = open && (rule.enabled ? "The change is stored but not applied. The earlier version is still on and goes on running. Only the user can apply the change, on the page of automations in CCC, because: "

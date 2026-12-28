@@ -159,7 +159,7 @@ it("reads the remote after a lost answer and never sends twice", async () => {
 
 it("passes on why a remote gave no answer before a push, without the login in its address", async () => {
     save("1");
-    box.git("remote","set-url","origin","file://kim:secret@localhost" + box.home + "/nowhere");
+    box.git("remote","set-url","origin","file://kim:secret@localhost/" + box.home.replaceAll("\\","/").replace(/^\//,"") + "/nowhere");
     const error = await f.preview(push).catch(e => e);
     expect(error).toMatchObject({code:"remote-unreachable",details:{output:expect.stringMatching(/nowhere/)}});
     expect(error.details.output).not.toContain("secret");

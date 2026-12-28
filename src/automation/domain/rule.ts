@@ -95,10 +95,16 @@ export interface Problem { step?: string; text: string; warning?: boolean }
 const eventSchema: Schema = {type:"object",properties:{id:{type:"string"},type:{type:"string"},at:{type:"integer"},data:{}}};
 
 /** Steps that open sessions or run commands in a project, so the user has to trust it first. */
+/** Steps that begin work on the issue of their run. */
+export const opensWork: ReadonlySet<string> = new Set(["issue.start","session.start","session.delegate"]);
 const working = new Set(["session.start","session.delegate","repository.prepare"]);
 export const needsTrust = (d: Definition) => allSteps(d).some(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => working.has(id)));
 export const trustText = (name: string) => `‘${name}’ 프로젝트를 신뢰해야 자동화가 AI와 명령을 실행할 수 있습니다.`;
 
+/** Whether its steps may start an agent or commands on this computer, outside of every container. A place that is not certainly Docker counts, and
+ *  so does an issue, whose place the mapping decides at any time. What a code step asks for is known only when it runs. */
+export const reachesComputer = (d: Definition) => allSteps(d).some(s => s.type === "code" ? (s.grants ?? []).some(id => opensWork.has(id))
+    : opensWork.has(s.type) && (s.type === "issue.start" || s.input.environment !== "docker"));
 /** Steps that cannot work in a rule for every project unless its event names one. */
 export const needsProject = (d: Definition, catalog: Pick<Catalog,"operation">) => allSteps(d).filter(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => catalog.operation(id)?.project));
 

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { saidFile } from "../agent/adapters/said-file.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -162,6 +164,18 @@ it("shows steps in a row as one line, and what was sent until the conversation h
 it("does not show a message twice when the conversation has it before its CLI says so", () => {
     const own = [{id:"a",text:"같은 말",at:5000,sent:true},{id:"b",text:"같은 말",at:6000,sent:true}], said = own.map(o => ({id:o.id,text:o.text,at:o.at,reach:"handed" as const}));
     expect(pending(own,{entered:[],said,entries:[{id:"0",kind:"user",at:1000,text:"같은 말",files:0},{id:"1",kind:"user",at:5500,text:"같은 말",files:0}]}).map(o => o.id)).toEqual(["b"]);
+});
+it("still shows a message that its CLI refused, although an equal one is there", () => {
+    const entries = [{id:"0",kind:"user" as const,at:6000,text:"계속",files:0}];
+    expect(pending([{id:"a",text:"계속",at:5500,sent:true}],{entered:[],said:[{id:"a",text:"계속",at:5500,reach:"refused"}],entries}).map(o => o.state)).toEqual(["refused"]);
+});
+it("reads the waiting messages that an earlier version stored", () => {
+    const home = temporaryHome(), id = randomUUID(), folder = join(home,".ccc/server/said"), said = [{id:"1",text:"일",at:1,reach:"waiting"}], report = vi.fn();
+    vi.stubEnv("HOME",home); vi.stubEnv("USERPROFILE",home);
+    try {
+        saidFile(id,report).keep({}); writeFileSync(join(folder,id + ".json"),JSON.stringify({version:1,sessions:{s:{said,done:[]}}}),{mode:0o600});
+        expect(saidFile(id,report).read()).toEqual({s:{said,done:[]}}); expect(report).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); }
 });
 it("shows the second of two equal messages while it waits", () => {
     const own = [{id:"a",text:"계속",at:5000,sent:true},{id:"b",text:"계속",at:5100,sent:true}], entries = [{id:"0",kind:"user" as const,at:6000,text:"계속",files:0}];

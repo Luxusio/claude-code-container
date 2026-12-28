@@ -1,11 +1,15 @@
+import { portableSettings } from "../../home/presentation/settings.js";
 import { ServerError } from "../adapters/errors.js";
 import type { FeatureContext } from "./feature.js";
 
-export interface NewWork { project: string; title: string; text: string; requestId: string; tool?: "claude" | "codex"; client: string }
+export interface NewWork { project: string; title: string; text: string; requestId: string; /** Without it: the default tool of the user. */ tool?: "claude" | "codex"; client: string }
+
+/** The other tools cannot be given work this way yet, so Claude does it for them. */
+const usualTool = () => portableSettings().defaultTool === "codex" ? "codex" : "claude";
 
 /** Opens a session with one complete piece of work, where the user chose for that project and with the permissions of its CLI. Whoever
  *  gives work away uses this: the main agent, a task of the user, a request for a review. The same request opens nothing twice. */
-export async function startWork({sessions,services}: Pick<FeatureContext,"sessions" | "services">, {project,title,text,requestId,tool = "claude",client}: NewWork) {
+export async function startWork({sessions,services}: Pick<FeatureContext,"sessions" | "services">, {project,title,text,requestId,tool = usualTool(),client}: NewWork) {
     const {environment,profile} = services.environments?.standard(project) ?? {environment:"docker",profile:"default"};
     if (environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 일을 맡길 수 없습니다. 세션을 직접 시작하세요.");
     const {id} = await sessions.start({project,environment,runtime:tool,...(environment === "docker" ? {profile} : {}),origin:"automation",client,cols:120,rows:32,requestId,title,
