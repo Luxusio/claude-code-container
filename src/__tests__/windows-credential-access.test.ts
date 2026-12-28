@@ -132,7 +132,7 @@ describe("Windows credential access repair with modeled Windows bindings", () =>
             if (args.includes("other-container")) return result(state === "other running server" ? 10 : 0);
             return result();
         });
-        if (state === "other running server" || state === "unknown link") {
+        if (state === "unknown link") {
             expect(repair).toThrow();
         } else {
             expect(repair).not.toThrow();

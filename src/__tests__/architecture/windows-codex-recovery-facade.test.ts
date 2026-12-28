@@ -37,7 +37,6 @@ const source = "C:\\synthetic\\codex";
 const store = "C:\\synthetic\\managed-codex";
 const rootMount = { Type: "bind", Destination: "/home/ccc/.codex", Source: source, RW: true };
 const otherUser = "Codex private state is still used by a container with another user; stop that container before retrying";
-const runningServer = "A different container may still use this Codex control socket; its running server was preserved";
 let scenario: Scenario;
 let phase: "private" | "socket";
 let mountIndex: number;
@@ -439,12 +438,12 @@ describe.skipIf(process.platform !== "win32")("actual Windows Codex recovery nat
         { name: "running server", observed: { status: 10 } },
         { name: "unknown status", observed: { status: null } },
         { name: "contradictory zero with error", observed: { status: 0, error: new Error("server probe failed") } },
-    ])("preserves the first socket peer with $name before a malformed trailing record", ({ observed }) => {
+    ])("lets Codex start and preserves the link of the first socket peer with $name before a malformed trailing record", ({ observed }) => {
         scenario.socket = { status: 10 };
         scenario.socketActive = result("peer trailing");
         scenario.socketInspection = result(JSON.stringify([{ Id: "peer", Mounts: [{ Type: "bind", Source: source }] }, null]));
         scenario.servers.set("peer", observed);
-        expect(() => repairWindowsCodexPrivateState(cli, target)).toThrow(runningServer);
+        expect(() => repairWindowsCodexPrivateState(cli, target)).not.toThrow();
         expect(trace.filter(event => event.startsWith("server:"))).toEqual(["server:peer"]);
         expect(trace).not.toContain("socket repair");
     });

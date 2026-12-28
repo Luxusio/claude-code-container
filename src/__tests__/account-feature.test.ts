@@ -189,6 +189,17 @@ it("says that Antigravity tells no usage, and shares its login among profiles th
     expect((await list()).accounts.map((a: {alias: string}) => a.alias)).toEqual(["google","other"]);
 });
 
+it("knows a sign-in of Antigravity in a container where this computer has none", async () => {
+    createProfile("one"); createProfile("two");
+    logins.antigravityInside("one");
+    await apply(connect("inside","antigravity","one"));
+    expect(await request("accountPreview",{change:connect("x","antigravity","two")})).toMatchObject({body:{code:"account-login"}});
+    // The empty file at which Docker puts the one of this computer is no login.
+    const token = join(home,".ccc/tools/two/home/.gemini/antigravity-cli/antigravity-oauth-token");
+    mkdirSync(dirname(token),{recursive:true}); writeFileSync(token,"");
+    expect(await request("accountPreview",{change:connect("x","antigravity","two")})).toMatchObject({body:{code:"account-login"}});
+});
+
 /** Connections of a CCC that lent logins to profiles. */
 function lent(...accounts: {runtime: "claude" | "codex"; alias: string; identity: string; to: string[]}[]) {
     connectionStore.update(state => {

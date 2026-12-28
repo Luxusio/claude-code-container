@@ -3,7 +3,6 @@ import { createWindowsCodexRecovery } from "../../credentials/application/window
 import type { WindowsCodexRecoveryPorts } from "../../credentials/ports/windows-codex-recovery.js";
 
 const otherUser = "Codex private state is still used by a container with another user; stop that container before retrying";
-const runningServer = "A different container may still use this Codex control socket; its running server was preserved";
 
 describe("Windows Codex recovery application", () => {
     it("observes nothing during construction and follows healthy ownership with the socket probe", () => {
@@ -98,7 +97,7 @@ describe("Windows Codex recovery application", () => {
         expect(trace).toEqual(["allowed", "next record"]);
     });
 
-    it("refuses the first possible server before advancing socket peers or quarantining", () => {
+    it("lets Codex start beside the first possible server, whose link stays", () => {
         const context = Symbol("socket"); const trace: string[] = [];
         const ports: WindowsCodexRecoveryPorts<never, typeof context> = {
             probePrivateState: () => "healthy",
@@ -112,7 +111,7 @@ describe("Windows Codex recovery application", () => {
             controlPeerServer: (actual, peer) => { expect(actual).toBe(context); trace.push(peer.id); return "may-be-serving"; },
             quarantineControlSocket: () => { throw new Error("unexpected quarantine"); },
         };
-        expect(() => createWindowsCodexRecovery(ports).run()).toThrow(runningServer);
+        expect(() => createWindowsCodexRecovery(ports).run()).not.toThrow();
         expect(trace).toEqual(["first", "possibly-live"]);
     });
 
