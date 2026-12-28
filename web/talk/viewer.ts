@@ -85,7 +85,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
                 event.preventDefault();
                 void submit();
             });
-            return h("li",{},h("b",{},String(number)),field,iconButton("close",number + "번 빼기",() => { draft.splice(i,1); keep(); draw(); }));
+            return h("li",{},h("b",{},String(number)),field,iconButton("close",number + "번 빼기",() => { draft.splice(i,1); keep(); draw(); (list.querySelectorAll("textarea")[Math.min(i,draft.length - 1)] ?? area).focus(); }));
         }));
         hint.hidden = draft.length > 0;
         hint.textContent = to ? pins.length ? "다른 곳을 누르면 코멘트를 더 남길 수 있습니다." : "사진에서 고칠 곳을 누르면 코멘트를 남길 수 있습니다. 여러 곳을 눌러 한 번에 보낼 수도 있습니다."

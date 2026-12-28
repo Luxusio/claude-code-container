@@ -1,4 +1,5 @@
 import type { Ask } from "../../src/agent/application/asks.js";
+import { cut } from "../../src/talk/domain/entry.js";
 import { RequestError, type App, type Send } from "../app/contract";
 import { createDrafts } from "../app/drafts";
 import { button, setButton } from "../ui/atoms/button";
@@ -64,16 +65,26 @@ export function askCard(ask: Ask, acts: Acts) {
         h("div",{class:"ui-row"},...deciding,more));
     const picked = new Map<string,Set<string>>(), own = new Map<string,HTMLInputElement>(), fills: (() => void)[] = [];
     const answers = () => Object.fromEntries(ask.choices!.map(c => [c.question,[...picked.get(c.question) ?? [],own.get(c.question)!.value.trim()].filter(Boolean).join(", ")]));
-    const missing = "답을 고르거나 쓰세요.", send = button("답하기",() => { void decide(true,answers()); },{kind:"main",blocked:missing});
+    /** With several questions the empty one may be out of sight. */
+    const missing = (question = ask.choices![0].question) => (ask.choices!.length > 1 ? "‘" + cut(question,40) + "’에 " : "") + "답을 고르거나 쓰세요.", send = button("답하기",() => { void decide(true,answers()); },{kind:"main",blocked:missing()});
     deciding.push(send);
     const keep = () => { const kept = drafts.of(ask.id); for (const {question} of ask.choices!) kept.set(question,{picked:[...picked.get(question)!],own:own.get(question)!.value}); drafts.save(); };
-    const ready = () => { setButton(send,{blocked:Object.values(answers()).map(a => unsendable(a,8000,missing)).find(Boolean) ?? ""}); };
+    const ready = () => { setButton(send,{blocked:Object.entries(answers()).map(([question,a]) => unsendable(a,8000,missing(question))).find(Boolean) ?? ""}); };
     const parts = ask.choices.map(c => {
-        const mine = new Set<string>(), field = input({label:c.question + " 직접 쓰기",placeholder:"직접 쓰기",oninput() { if (!c.many && field.value.trim()) { mine.clear(); press(); } keep(); ready(); }});
+        /** What a press on an option pushed out. The same press again brings it back. */
+        let aside = "";
+        const mine = new Set<string>(), field = input({label:c.question + " 직접 쓰기",placeholder:"직접 쓰기",oninput() { aside = ""; if (!c.many && field.value.trim()) { mine.clear(); press(); } keep(); ready(); }});
+        field.addEventListener("keydown",event => {
+            if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            // It says what is still missing.
+            send.click();
+        });
         picked.set(c.question,mine);
         own.set(c.question,field);
         const options = c.options.map(o => bare({class:"talk-option",attrs:{"aria-pressed":"false"},data:{option:o.label},onclick() {
-            if (mine.has(o.label)) mine.delete(o.label); else { if (!c.many) { mine.clear(); field.value = ""; } mine.add(o.label); }
+            if (mine.has(o.label)) { mine.delete(o.label); if (!c.many && !field.value) field.value = aside; }
+            else { if (!c.many) { mine.clear(); aside = field.value || aside; field.value = ""; } mine.add(o.label); }
             press();
             keep();
             ready();
@@ -86,7 +97,7 @@ export function askCard(ask: Ask, acts: Acts) {
             field.value = before?.own ?? "";
             press();
         });
-        return h("div",{class:"talk-choice"},h("strong",{},c.question),c.many && h("small",{class:"ui-quiet"},"여러 개를 고를 수 있습니다"),...options,field);
+        return h("div",{class:"talk-choice",attrs:{role:"group","aria-label":c.question}},h("strong",{},c.question),c.many && h("small",{class:"ui-quiet"},"여러 개를 고를 수 있습니다"),...options,field);
     });
     const fill = () => { for (const run of fills) run(); ready(); };
     shown.set(ask.id,fill);
