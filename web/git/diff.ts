@@ -152,7 +152,7 @@ export class DiffView {
     private cell(i: number, line: Line | undefined, places: (number | undefined)[]) {
         const numbers = changed(line), can = numbers.length > 0 && !!this.actions.apply, chosen = numbers.some(n => this.chosen.has(n));
         const {remark,remarked} = this.actions, spot = remark && spotOf(line), said = !!spot && !!remarked?.(spot);
-        const gutter = h("span",{class:["gutter",can && "can",spot && "can talk"].filter(Boolean).join(" "),title:spot ? said ? "의견 고치기" : "이 줄에 의견 남기기" : ""},...places.map(n => h("i",{},n === undefined ? "" : String(n))));
+        const gutter = h("span",{class:["gutter",can && "can",spot && "can talk"].filter(Boolean).join(" "),tip:spot ? said ? "의견 고치기" : "이 줄에 의견 남기기" : ""},...places.map(n => h("i",{},n === undefined ? "" : String(n))));
         if (can) gutter.onclick = event => {
             this.list.at = i;
             this.toggle(numbers,event.shiftKey);

@@ -3,6 +3,7 @@ import { button, setButton } from "../ui/atoms/button";
 import { input } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { verbOf } from "./model";
+import { bare } from "../ui/atoms/bare";
 
 interface Acts { decide(allow: boolean, answers?: Record<string,string>): void; terminal(): void }
 /** The argument that says most comes first, the longest last. What a tool gets is shown as it is, because the user decides about exactly this. */
@@ -23,7 +24,7 @@ export function askCard(ask: Ask, acts: Acts) {
         const mine = new Set<string>(), field = input({label:c.question + " 직접 쓰기",placeholder:"직접 쓰기",max:4000,oninput() { if (!c.many && field.value.trim()) { mine.clear(); press(); } ready(); }});
         picked.set(c.question,mine);
         own.set(c.question,field);
-        const options = c.options.map(o => h("button",{type:"button",class:"talk-option",attrs:{"aria-pressed":"false"},data:{option:o.label},onclick() {
+        const options = c.options.map(o => bare({class:"talk-option",attrs:{"aria-pressed":"false"},data:{option:o.label},onclick() {
             if (mine.has(o.label)) mine.delete(o.label); else { if (!c.many) { mine.clear(); field.value = ""; } mine.add(o.label); }
             press();
             ready();

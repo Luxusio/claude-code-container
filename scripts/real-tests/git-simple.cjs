@@ -37,7 +37,7 @@ sandbox(async t => {
     const work = () => panel.locator(".git-graph .changes").click();
     await work();
     await until(async () => (await names()).length === 3,"three files");
-    await until(async () => (await tool.getAttribute("title")) === "변경: 바뀐 파일 3개","the number");
+    await until(async () => (await tool.getAttribute("data-tip")) === "변경: 바뀐 파일 3개","the number");
     await rows.filter({hasText:"안내문.md"}).click();
     await panel.getByText("제주는 하루 더 걸립니다.").waitFor();
     await shot("simple");
@@ -143,7 +143,7 @@ sandbox(async t => {
     // A folder without Git says so, and offers to begin with it.
     await server.api("projectOpen",{path:plain});
     await t.start(page,"notes");
-    await until(async () => await tool.getAttribute("title") === "변경: 아직 기록하지 않는 폴더입니다","the button knows that there is no Git");
+    await until(async () => await tool.getAttribute("data-tip") === "변경: 아직 기록하지 않는 폴더입니다","the button knows that there is no Git");
     assert.equal(await tool.locator(".count").isVisible(),false);
     await page.locator(".tree").getByText("shop",{exact:true}).click();
     await until(async () => await tool.locator(".count").textContent() === "1","the number is back");

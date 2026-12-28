@@ -1,5 +1,6 @@
 // The messages panel inside the page of the built server, next to the other panels, whose styles are global.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/messages-page.mjs [screenshot folder]
+import { pickFrom } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -34,7 +35,7 @@ await sandbox(async ({serve,root,runs}) => {
         assert.deepEqual([await panel.locator("details").count(),await panel.locator("details[open]").count()],[3,0]);
         await unfold();
 
-        await panel.getByLabel("연결할 세션").selectOption(codex.id);
+        await pickFrom(panel.getByLabel("연결할 세션"),codex.id);
         await panel.getByRole("button",{name:"연결",exact:true}).click();
         await panel.getByRole("button",{name:"해제"}).waitFor();
         await panel.getByLabel("보낼 메시지").fill("테스트를 먼저 고쳐 주세요.");
@@ -53,7 +54,7 @@ await sandbox(async ({serve,root,runs}) => {
         await until(async () => await news() === 0,"no mark for messages in view");
         await select(claude.id);
         await panel.getByLabel("자식 세션이 할 일").fill("문서를 검토하세요");
-        await panel.getByLabel("도구",{exact:true}).selectOption("codex");
+        await pickFrom(panel.getByLabel("도구",{exact:true}),"codex");
         await panel.getByRole("button",{name:"자식 만들기"}).click();
         await shows("완료");
         await panel.getByRole("button",{name:"결과"}).click();

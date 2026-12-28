@@ -1,5 +1,6 @@
 // The messages panel in Chromium, mounted in a small page with a stand-in App that talks to a real server.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/messages-panel.mjs [screenshot folder]
+import { pickFrom } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -75,7 +76,7 @@ await sandbox(async ({serve,home}) => {
 
         // Link, permission, child.
         await page.evaluate(() => { for (const part of document.querySelectorAll(".msgs details")) part.open = true; });
-        await page.getByLabel("연결할 세션").selectOption(codex.id);
+        await pickFrom(page.getByLabel("연결할 세션"),codex.id);
         await page.getByRole("button",{name:"연결",exact:true}).click();
         await until(async () => await page.getByRole("button",{name:"해제"}).count() === 1,"link");
         await claude.tool("send_agent_message",{id:codex.id,message:"패널 확인"});
@@ -89,7 +90,7 @@ await sandbox(async ({serve,home}) => {
         await save.click();
         await until(async () => !(await server.api("messageList",{project,session:claude.id})).session.create.runtimes.includes("claude"),"saved permission");
         await page.getByLabel("자식 세션이 할 일").fill("검토");
-        await page.getByLabel("도구",{exact:true}).selectOption("codex");
+        await pickFrom(page.getByLabel("도구",{exact:true}),"codex");
         await page.getByRole("button",{name:"자식 만들기"}).dblclick();
         await shows("완료");
         await page.getByRole("button",{name:"결과"}).click();

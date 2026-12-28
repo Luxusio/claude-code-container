@@ -6,7 +6,7 @@ import { createReading } from "../app/reading";
 import { dot } from "../ui/atoms/badge";
 import { button, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
-import { select, setOptions } from "../ui/atoms/select";
+import { select, setOptions } from "../ui/molecules/select";
 import { h, type Child } from "../ui/element";
 import { empty } from "../ui/molecules/empty";
 import { noticeHead, noticeKinds, noticeProgress, noticeTone, type NoticeKind, type NoticeState } from "./parts/notice";

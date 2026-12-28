@@ -1,4 +1,4 @@
-import { checkbox, field, h, input, select } from "../ui";
+import { checkbox, clock, field, h, input, select } from "../ui";
 import type { JsonObject } from "./model";
 import { group, offered, written } from "./values";
 
@@ -29,7 +29,7 @@ export function schedule(settings: JsonObject, changed: () => void, redraw: () =
     return [
         field("주기",select([{value:"time",label:"정한 요일과 시각"},{value:"every",label:"일정한 간격"}],{value:every ? "every" : "time",onchange:change})).root,
         every ? field("간격(분)",input({type:"number",value:written(settings.every),oninput(v) { settings.every = Number(v); changed(); }})).root
-            : field("시각",input({type:"time",value:written(settings.time),oninput:text("time")})).root,
+            : field("시각",clock({value:written(settings.time),oninput:text("time")})).root,
         !every && h("div",{class:"wide"},group("요일",[h("div",{class:"auto-days"},...days.map(day))])),
         field("시간대",input({value:written(settings.zone),oninput:text("zone")})).root,
         field("놓친 실행",select(offered(missed,written(settings.missed)),{value:written(settings.missed),onchange:text("missed")})).root,

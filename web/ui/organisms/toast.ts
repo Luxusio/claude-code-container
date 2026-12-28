@@ -1,6 +1,7 @@
 import { iconButton } from "../atoms/button";
 import { h } from "../element";
 import { leave } from "../leave";
+import "./toast.css";
 
 export interface ToastOptions {
     /** Stays until the user closes it. For everything they have to read. */

@@ -10,7 +10,7 @@ import { runRow } from "../automation/parts/run";
 import { issueRow, mountIssues } from "../boards/list";
 import { drawGraph, stateOf } from "../graph/draw";
 import { noticeKinds, noticeTone, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
-import { badge, button, empty, h, loading, notice, row, setButton, timeText, type Tone } from "../ui";
+import { badge, button, empty, h, loading, notice, row, setButton, timeText, type Tone, meter } from "../ui";
 
 register("dashboardStart",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
 
@@ -37,8 +37,8 @@ const further = (label: string, open: () => void) => h("div",{class:"dash-furthe
 
 function usageOf({provider,profile,state,blocked,windows}: Quota, warning: number) {
     const name = provider === "agy" ? runtimes.antigravity : runtimes[provider] ?? provider;
-    const meters = windows.map(w => h("div",{class:"dash-meter",title:w.reset ? timeText(w.reset) + " 초기화" : ""},h("span",{class:"ui-clip"},w.label),
-        h("meter",{min:0,max:100,value:w.remaining,class:w.remaining < warning ? "low" : "",ariaLabel:w.label + " 잔여량"}),h("span",{},w.remaining + "%")));
+    const meters = windows.map(w => h("div",{class:"dash-meter",tip:w.reset ? timeText(w.reset) + " 초기화" : ""},h("span",{class:"ui-clip"},w.label),
+        meter(w.remaining,{low:w.remaining < warning,label:w.label + " 잔여량"}),h("span",{},w.remaining + "%")));
     // The numbers can be older than what is known about the login, so they never stand alone then.
     const problem = blocked && accountProblem(blocked);
     const lookup = state === "ready" ? meters.length ? "" : usageProblems.unsupported[0] : usageProblems[state][0];

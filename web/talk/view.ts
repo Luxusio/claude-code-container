@@ -20,6 +20,8 @@ import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
 import { parts, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import "../assistant/panel.css";
 import "./view.css";
+import { bare } from "../ui/atoms/bare";
+import { files as fileInput } from "../ui/atoms/file";
 
 /** A file that the user gives along. `path`: where the agent finds it, once it is there. */
 interface Given { id: string; name: string; path?: string; failed?: string; url?: string; stop: AbortController }
@@ -65,7 +67,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const field = textarea({rows:1,max:32_000,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = field.value; ready(); void suggest(); }});
     const names = h("div",{class:"talk-names",id:"talk-names",hidden:true,attrs:{role:"listbox","aria-label":"프로젝트 파일"}});
     field.setAttribute("aria-controls","talk-names");
-    const chosen = h("input",{type:"file",multiple:true,hidden:true}), add = iconButton("attach","파일 첨부",() => chosen.click());
+    const chosen = fileInput({multiple:true,onchange:list => { give(list); chosen.value = ""; }}), add = iconButton("attach","파일 첨부",() => chosen.click());
     const submit = iconButton("up","보내기",() => void write());
     submit.classList.add("talk-send");
     const tools = h("span",{class:"talk-tools",hidden:true});
@@ -115,7 +117,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (!word) return drop();
         const {files:found} = await app.request<{files: string[]}>("talkFind",{...at(),query:word.query}).catch(() => ({files:[] as string[]}));
         if (turn !== asked) return;
-        names.replaceChildren(...found.map((path,i) => h("button",{type:"button",id:"talk-name-" + i,tabIndex:-1,attrs:{role:"option","aria-selected":String(!i)},data:{path},
+        names.replaceChildren(...found.map((path,i) => bare({id:"talk-name-" + i,tabIndex:-1,attrs:{role:"option","aria-selected":String(!i)},data:{path},
             // The field keeps the focus.
             onmousedown(event: MouseEvent) { event.preventDefault(); },onclick() { take(path); }},h("span",{},nameOf(path)),h("small",{class:"clip"},path))));
         names.hidden = !found.length;
@@ -135,7 +137,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function drawFiles() {
         const given = room().files;
         files.hidden = !given.length;
-        files.replaceChildren(...given.map(f => h("div",{class:"talk-file",data:{file:f.name},title:f.failed ?? f.name},f.url ? h("img",{src:f.url,alt:""}) : false,h("span",{class:"clip"},f.name),
+        files.replaceChildren(...given.map(f => h("div",{class:"talk-file",data:{file:f.name},tip:f.failed ?? f.name},f.url ? h("img",{src:f.url,alt:""}) : false,h("span",{class:"clip"},f.name),
             f.failed !== undefined ? h("small",{class:"warn"},f.failed) : !f.path && h("small",{},"전달하는 중"),iconButton("close",f.name + " 빼기",() => { f.stop.abort(); room().files = room().files.filter(o => o !== f); drawFiles(); field.focus(); }))));
         ready();
     }
@@ -195,7 +197,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Pictures that stand together, each a button that opens it. */
     function inRow(all: Seen[], from?: string) {
         return all.map(({path,pins},at) => {
-            const place = h("button",{type:"button",class:"talk-picture",title:nameOf(path) + "\n크게 보고 코멘트 남기기",ariaLabel:nameOf(path) + " 크게 보기" + (pins.length ? ", 코멘트 " + pins.length + "개" : ""),disabled:true,onclick:() => void open()},nameOf(path));
+            const place = bare({class:"talk-picture",tip:nameOf(path) + "\n크게 보고 코멘트 남기기",ariaLabel:nameOf(path) + " 크게 보기" + (pins.length ? ", 코멘트 " + pins.length + "개" : ""),disabled:true,onclick:() => void open()},nameOf(path));
             async function open() {
                 const urls = await Promise.all(all.map(p => urlOf(p.path))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
                 openPictures(app,there.map(p => {
@@ -208,7 +210,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             return place;
         });
     }
-    const file = (path: string, size?: number) => h("button",{type:"button",class:"talk-file",title:nameOf(path),onclick:() => { openFile(app,nameOf(path),async () => { const {data} = await app.request<{data?: string}>("talkFile",{project:about().project,path}); return data === undefined ? undefined : bytesOf(data); }); }},
+    const file = (path: string, size?: number) => bare({class:"talk-file",tip:nameOf(path),onclick:() => { openFile(app,nameOf(path),async () => { const {data} = await app.request<{data?: string}>("talkFile",{project:about().project,path}); return data === undefined ? undefined : bytesOf(data); }); }},
         icon("file"),h("span",{class:"clip"},nameOf(path)),size !== undefined && h("small",{},sizeOf(size)));
     function given({files,caption,by}: ShownNow) {
         const seen = files.filter(f => isPicture(f.name)).map(f => ({path:pathOf(f),pins:f.pins ?? []})), others = files.filter(f => !isPicture(f.name)), source = by === undefined ? undefined : acts.source?.(by);
@@ -228,7 +230,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (part.kind === "note") return h("div",{class:"talk-mark"},part.what === "woken" ? "다른 대화의 소식을 읽었습니다" : part.what === "summary" ? "앞의 대화를 요약했습니다" : "멈췄습니다");
         const failed = part.steps.filter(s => s.state === "failed").length;
         return details(summary(part.steps) + (failed ? ` · 실패 ${failed}` : ""),[h("ul",{class:"talk-steps"},...part.steps.map(s =>
-            h("li",{data:{state:s.state}},h("span",{},verbOf(s.tool)),h("code",{class:"clip",title:s.about},s.about),s.state === "failed" && h("small",{class:"warn"},"실패"))))]);
+            h("li",{data:{state:s.state}},h("span",{},verbOf(s.tool)),h("code",{class:"clip",tip:s.about},s.about),s.state === "failed" && h("small",{class:"warn"},"실패"))))]);
     }
     /** The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that. */
     let stuck = true, top = 0;
@@ -298,7 +300,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     log.addEventListener("scroll",() => { if (isAtEnd()) stuck = true; else if (log.scrollTop < top) stuck = false; top = log.scrollTop; });
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(toLast).observe(log);
-    chosen.addEventListener("change",() => { give([...chosen.files ?? []]); chosen.value = ""; });
     field.addEventListener("paste",event => {
         const all = [...event.clipboardData?.files ?? []];
         // Office programs add a picture of copied text, and the text is what the user wants then.

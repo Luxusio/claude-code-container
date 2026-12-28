@@ -81,7 +81,7 @@ await sandbox(async ({serve,home,root}) => {
             const args = readFileSync(join(home,"started"),"utf8");
             return /Read\(\/(\/[^*]+)\/\*\*\)/.exec(args)?.[1];
         });
-        const sent = await log.locator(".talk-file").first().getAttribute("title");
+        const sent = await log.locator(".talk-file").first().getAttribute("data-tip");
         assert.ok(sent.startsWith(prompt),"Claude may read what was attached");
         assert.equal(readFileSync(sent,"utf8"),"%PDF-1.4 test");
         console.log("PASS a picture and a file reach the agent and stay in the conversation");
