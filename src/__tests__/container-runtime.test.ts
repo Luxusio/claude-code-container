@@ -590,8 +590,8 @@ describe("container-runtime", () => {
 
         // A new label on a folder of the user would lock out their other programs and containers.
         it.each([
-            ["docker", "1", undefined, []], ["podman", "1", undefined, open], ["podman", "0", undefined, []],
-            ["podman", "1", "off", []], ["docker", "1", "force", open],
+            ["docker", "1", undefined, open], ["docker", "0", undefined, []], ["podman", "1", undefined, open], ["podman", "0", undefined, []],
+            ["podman", "1", "off", []], ["docker", "1", "off", []], ["docker", "0", "force", open],
         ] as const)("never labels files anew: %s, enforcing=%s, setting=%s", (runtime, enforcing, setting, run) => {
             expect(args(runtime, enforcing, setting)).toEqual({ bind, run });
         });

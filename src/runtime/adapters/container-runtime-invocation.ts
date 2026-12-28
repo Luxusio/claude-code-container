@@ -9,7 +9,7 @@ import { homedir, tmpdir } from "os";
 import { isAbsolute, join, posix, resolve, win32 } from "path";
 import { windowsProgramFolders } from "@ccc/device-lab/program-search.js";
 import { ContainerEngineUnavailableError, type RuntimeName } from "../domain/container-runtime.js";
-import { lostContextAdvice } from "../domain/engine-advice.js";
+import { lostContextAdvice, unreadContextAdvice } from "../domain/engine-advice.js";
 import {
     NATIVE_RUNTIME_SELECTOR_KEYS,
     type NativeRuntimeInvocation, type NativeRuntimeSelectors, type NativeRuntimeTransport,
@@ -275,11 +275,10 @@ function executableOnPath(runtime: RuntimeName, env: NodeJS.ProcessEnv, cwd: str
     return captureFailed();
 }
 
-function metadata(executable: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, lostContext?: (said: string) => string | undefined): unknown {
+function metadata(executable: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, refusal?: (said: string) => ContainerEngineUnavailableError): unknown {
     const result = spawnSync(executable, args, { env: { ...env }, cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
         timeout: 5000, killSignal: "SIGKILL", maxBuffer: METADATA_LIMIT, shell: false, windowsHide: true });
-    const reason = result.status !== 0 ? lostContext?.(String(result.stderr ?? "")) : undefined;
-    if (reason) throw new ContainerEngineUnavailableError(reason, true);
+    if (refusal && (result.status !== 0 || result.error)) throw refusal(String(result.stderr ?? ""));
     if (result.status !== 0 || result.error || typeof result.stdout !== "string" || Buffer.byteLength(result.stdout, "utf8") > METADATA_LIMIT) return captureFailed();
     try { return JSON.parse(result.stdout); } catch { return captureFailed(); }
 }
@@ -351,7 +350,10 @@ export function captureNativeRuntimeInvocation(runtime: RuntimeName, options: Na
             const context = read("DOCKER_CONTEXT");
             const inspection = metadataObject(metadata(executable,
                 ["--config", configDirectory, "context", "inspect", "--format", "{{json .}}", ...(context ? ["--", context] : [])], env, cwd,
-                said => lostContextAdvice(said, !!context)));
+                said => {
+                    const lost = lostContextAdvice(said, !!context);
+                    return new ContainerEngineUnavailableError(lost ?? unreadContextAdvice(!!context), !!lost);
+                }));
             const docker = metadataObject(metadataObject(inspection.Endpoints).docker);
             const usesDefault = string(inspection.Name) === "default";
             if (usesDefault) {

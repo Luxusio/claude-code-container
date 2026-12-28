@@ -15,7 +15,7 @@ const fixture = vi.hoisted(() => ({
     removalLocked: false, removalTrace: [] as string[],
     removalClaims: vi.fn(), removalOwnership: vi.fn(), removalReady: vi.fn(),
     removalIdentity: vi.fn(), removalExists: vi.fn(), removalWorkspace: vi.fn(),
-    removalStranded: vi.fn(), removalRunner: vi.fn(),
+    removalStranded: vi.fn(), removalRunner: vi.fn(), devices: vi.fn(),
     removalLiteralFailure: null as Error | null, removalRefusals: [] as string[],
 }));
 
@@ -67,6 +67,7 @@ vi.mock("../docker.js", async original => ({
     getManagedProjectContainerIdentity: (...args: unknown[]) => fixture.removalIdentity(...args),
     isContainerExists: (...args: unknown[]) => fixture.removalExists(...args),
 }));
+vi.mock("../device-lab-admin.js", () => ({ devicesCliAsync: (...args: unknown[]) => fixture.devices(...args) }));
 vi.mock("../profile-sessions.js", () => ({ liveSessionsOfProfile: (...args: unknown[]) => fixture.liveProfile(...args) }));
 vi.mock("../clean.js", () => ({ cleanContainers: (...args: unknown[]) => fixture.clean(...args) }));
 vi.mock("../profile.js", async original => ({
@@ -226,6 +227,14 @@ function expectNoAlternativeEffects(): void {
 }
 
 describe("normalized main command dispatch", () => {
+    it("leaves the --runtime of a new device to that command", async () => {
+        const create = ["devices", "create", "ios-simulator", "phone", "--runtime", "com.apple.CoreSimulator.SimRuntime.iOS-18-0"];
+        fixture.devices.mockResolvedValue(3);
+        await expect(run(["--runtime", "docker", ...create])).rejects.toMatchObject({ status: 3 });
+        expect(fixture.devices.mock.calls[0]?.[0]).toEqual(create.slice(1));
+        expect(fixture.runtime).toHaveBeenCalledExactlyOnceWith("docker");
+    });
+
     it.each([
         ["--runtime", "podman", "profile", "list"],
         ["profile", "--env", "MODE=list", "list"],

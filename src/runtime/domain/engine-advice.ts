@@ -18,9 +18,9 @@ export type EngineCause = "forbidden" | "remote" | "colima";
 function remoteHost(address: string): string {
     if (!/^(?:tcp|ssh|https?):\/\//i.test(address) || !URL.canParse(address)) return "";
     const {host, hostname} = new URL(address);
-    return /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/i.test(hostname) ? "" : host;
+    return /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)$/i.test(hostname) ? "" : host;
 }
-const refuses = (said: string) => /permission denied while trying to connect|pipe\/[^\n]*access is denied/i.test(said);
+const refuses = (said: string) => /permission denied while trying to connect|dial unix [^\n]*: connect: permission denied|pipe\/[^\n]*access is denied/i.test(said);
 /** Colima has one folder for each profile. */
 const colimaProfile = (address: string) => /\/(?:\.colima|\.config\/colima)\/([^/]+)\/docker\.sock$/.exec(address)?.[1];
 export function engineCause(said: string, {runtime, address, machine}: Pick<EngineConnection, "runtime" | "address" | "machine">): EngineCause | undefined {
@@ -64,6 +64,11 @@ export function engineAdvice(said: string, engine: EngineConnection): string | u
         ? "Open Docker Desktop on Windows, with the integration for this WSL distribution switched on in its settings. If Docker is installed inside of WSL, start it with: sudo service docker start."
         : undefined;
 }
+
+/** What to do if Docker cannot read the context that it is set to use. What it says then can quote the settings, so it is not repeated. */
+export const unreadContextAdvice = (chosenByVariable: boolean) => "Docker cannot say which engine to use. Check it with: docker context inspect. "
+    + (chosenByVariable ? "The variable DOCKER_CONTEXT chooses the context: correct or remove it." : "The usual one is chosen with: docker context use default.")
+    + " Then run the same command again.";
 
 /** What to do about a Docker context that no longer exists, from the words of `docker context inspect`. */
 export function lostContextAdvice(said: string, chosenByVariable: boolean): string | undefined {
