@@ -21,7 +21,7 @@ import * as workspaceCliRemoval from "./workspace/application/cli-removal.js";
 import * as workspaceRemovalPresentation from "./workspace/presentation/workspace-removal-presentation.js";
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
 import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
-import { mkdirSync, realpathSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "fs";
 import { basename, dirname, join, relative, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import {
