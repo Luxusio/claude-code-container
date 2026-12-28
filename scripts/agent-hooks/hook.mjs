@@ -53,7 +53,8 @@ async function isLeft() {
     // Another process can have the number by now. It began after this one. Asking for that takes a program, so only once a minute.
     if (Date.now() - looked < 60_000) return false;
     looked = Date.now();
-    const later = `if ((Get-Process -Id ${caller}).StartTime -gt (Get-Process -Id ${process.pid}).StartTime) { 'later' }`;
+    // Only the modules of the system: PowerShell otherwise first reads all that are installed, which can take half a minute.
+    const later = `$env:PSModulePath = [Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\Modules'; if ((Get-Process -Id ${caller}).StartTime -gt (Get-Process -Id ${process.pid}).StartTime) { 'later' }`;
     return new Promise(done => {
         execFile("powershell",["-NoProfile","-NonInteractive","-Command",later],{timeout:20_000,windowsHide:true},(error,out) => { done(!error && out.trim() === "later"); });
     });

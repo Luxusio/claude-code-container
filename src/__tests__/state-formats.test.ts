@@ -53,7 +53,7 @@ const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", now = () => 0, report = (erro
 /** Stores that exist only once somebody asks for them. The others are made when their source is loaded. */
 function makeStores() {
     for (const make of [appletStore,proposalStore,automation.ruleStore,automation.sessionStore,automation.beforeStore,startStore,documentStore,environment.settingsStore,
-        environment.operationStore,noticeStore,integration.settingsStore,integration.roomStore,integration.recordStore,integration.secretStore,
+        environment.operationStore,environment.requestStore,noticeStore,integration.settingsStore,integration.roomStore,integration.recordStore,integration.secretStore,
         plugin.stateStore,plugin.secretStore,nativeStore,archivedTalks,closedSessions,laterArchives,restoredSessions,readOperations]) make();
     assistantState(0);
     taskStore(id);

@@ -5704,6 +5704,46 @@
    "type": "object"
   }
  },
+ "environment/folder-requests.json": {
+  "1": {
+   "items": {
+    "properties": {
+     "at": {
+      "type": "number"
+     },
+     "id": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     },
+     "project": {
+      "type": "string"
+     },
+     "readonly": {
+      "type": "boolean"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "project",
+     "session",
+     "path",
+     "reason",
+     "readonly",
+     "at"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
  "environment/operations.json": {
   "1": {
    "items": {

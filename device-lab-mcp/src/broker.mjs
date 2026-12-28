@@ -20,7 +20,7 @@ import { isDeepStrictEqual } from "node:util";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
 import { probeProcessLiveness, readProcessStartToken, recordedStartEnded, startTokenAgrees } from "@ccc/device-lab/providers/state/process-identity.mjs";
 import { isBrokerServeCommand } from "@ccc/device-lab/providers/domain/broker-command.mjs";
-import { fixedPsEnvironment, processAnswerMs } from "@ccc/device-lab/providers/domain/process-identity.mjs";
+import { fixedPsEnvironment, processAnswerMs, windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { readDeviceLabStateFile } from "@ccc/device-lab/providers/state/state-file.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken } from "@ccc/device-lab/providers/state/windows-system-powershell.mjs";
 
@@ -1151,6 +1151,7 @@ function discoverWindowsBrokerPortProcess(port) {
     const identityTimeout = macosCreateTimeoutMs(processAnswerMs("win32"));
     if (identityTimeout < 1) return null;
     const script = [
+        windowsSystemModulesOnly,
         `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${listener.pid}"`,
         `$h = Get-Process -Id ${listener.pid} -ErrorAction SilentlyContinue`,
         "if (-not $p -or -not $h) { exit 1 }",
