@@ -270,6 +270,8 @@ export interface NewNotice {
     choices?: {id: string; label: string}[];
     reply?: boolean;
     source: {feature: string; id: string};
+    /** Only of the automations: what it is about, so that the page opens exactly this. */
+    about?: {automation?: string; run?: string};
     /** Who caused it, if that can be many times. One origin cannot push the notices of others out. */
     origin?: string;
 }

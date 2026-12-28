@@ -150,7 +150,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         }));
     }
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const create = () => leave(() => openStart());
+    /** What the user asked an agent for, until there is an automation for it. */
+    let wished = "";
+    const create = () => leave(() => openStart(wished));
     /** The first screen takes the whole width: nothing beside it helps to answer the question. */
     function openStart(text = "") {
         const ready = h("div"), all = () => ready.replaceChildren(preparedList(prepared,use) || "");
@@ -160,17 +162,18 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 : !catalog?.triggers.some(t => t.id === "issue.assigned") ? "missing" : ground.connections === 0 ? "connect" : "ready",
             connect:need => app.open(need === "slack" ? "plugins" : "integrations"),
             said:text => { openSetup(text.trim()); },example:wish => { void make(wish); },
-            empty:() => openWork({name:"새 자동화",project,draft:blank()})});
+            empty:() => openWork({name:"새 자동화",project:project ?? (projects.length === 1 ? projects[0].id : undefined),draft:blank()})});
         alone({...view,draw() { view.draw(); all(); }});
         view.focus();
     }
     const settingUp = createIntent();
     /** An agent makes the rule. Whoever wants none gets a first version from the words alone. */
     function openSetup(text: string) {
+        wished = text;
         const wish = readWish(text,projects,zone), {mentions} = wish, isOpen = mentions !== undefined && mentions !== project;
         // A name that may be an ordinary word starts nothing in another project without a question.
         alone(setupView({text,...(isOpen ? {likely:project ?? mentions} : {}),project:wish.project ?? (isOpen ? undefined : project) ?? (projects.length === 1 ? projects[0].id : undefined),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
-            {app,starting:settingUp,projects,made(rule) { close(); void open(rule); },again:openStart,back:toList,alone:text => { void make(wish,text); }}));
+            {app,starting:settingUp,projects,made(rule) { wished = ""; close(); void open(rule); },again:openStart,back:toList,alone:text => { wished = ""; void make(wish,text); }}));
     }
     /** Something before there is a rule, over the whole width. */
     function alone(view: NonNullable<typeof asking> & {root: HTMLElement}) {
@@ -401,7 +404,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             // Never replace a form that somebody is typing in. Only one that waited for its contents is drawn.
             if (asking) return asking.draw();
             // With nothing to list the first question says better what this is for.
-            if (first && !rules.length && !work && !opening && !importing && !run) return openStart();
+            if (first && !rules.length && !work && !opening && !importing && !run) return openStart(wished);
             if (first) head.draw();
             if (!work || view === "runs" || first && (view === "edit" || view === "blocks")) await draw();
         } catch (error) {

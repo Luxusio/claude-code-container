@@ -3,7 +3,7 @@ import type { questions } from "../accounts/parts/question";
 import { createIntents, mayBeDone } from "../app/change";
 import { RequestError, type App, type Send } from "../app/contract";
 import type { workHead } from "./head";
-import type { Json, Problem, RuleDetail } from "./model";
+import { startedFrom, type Json, type Problem, type RuleDetail } from "./model";
 import { reviewing, sending } from "./review";
 import { content, example, snapshot, unreadIn, type Asked, type Snapshot, type Work } from "./work";
 
@@ -150,13 +150,20 @@ export function ruleActions(ports: ActionPorts) {
         return fresh && "rule" in fresh ? start(w,fresh.rule,send) : fresh;
     }
     async function start(w: Work, rule: RuleDetail, send: Send): Promise<End | undefined> {
+        const from = startedFrom(w.draft);
+        if (from) {
+            head.tell(from === "issue" ? "이 자동화는 홈의 이슈 목록에서 시작 버튼을 눌러 실행합니다. 여기서는 어떤 이슈인지 알 수 없어 실행하지 않았습니다."
+                : "이 자동화는 홈의 앱에서 실행합니다. 여기서는 입력한 내용이 없어 실행하지 않았습니다.",{label:"홈 열기",run:() => app.open("home")});
+            return undefined;
+        }
         const event = example(w);
         let input: Json;
         try { input = JSON.parse(event) as Json; }
         catch { head.tell("미리보기의 예시 이벤트 내용이 올바른 JSON이 아닙니다."); return undefined; }
-        const empty = JSON.stringify(input) === "{}";
-        const text = empty ? "적용된 버전을 실제로 실행합니다." : "적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + event.slice(0,2000);
-        const sure = await app.confirm({title:"직접 시작",text,action:"실행"});
+        // A time says nothing to the user. An example of an event does, because the blocks work with it.
+        const plain = JSON.stringify(input) === "{}" || w.sample === undefined && w.draft.trigger.type === "schedule";
+        const text = "연습이 아니라 실제로 실행합니다." + (plain ? "" : "\n\n시작할 때 받은 것으로 칠 예시 내용:\n" + event.slice(0,2000));
+        const sure = await app.confirm({title:"지금 한 번 실행할까요?",text,action:"실행"});
         if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};
         const asked = {rule:rule.id,input,...place,...(rule.enabled ? {} : {off:true})};

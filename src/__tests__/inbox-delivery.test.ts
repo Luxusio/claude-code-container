@@ -121,6 +121,17 @@ it("a failed delivery is tried again, a missing receiver is reported", async () 
     } finally { vi.useRealTimers(); }
 });
 
+it("the result of an automation waits to be read, and a repeated notice leads to the newest run without being news", async () => {
+    const s = await server(), raise = (feature: string, run: string) => s.inbox.raise({key:feature,kind:"completed",title:"요약",text:"세 가지가 바뀌었습니다.",source:{feature,id:"r"},about:{run}});
+    raise("agent","1"); const id = raise("automation","1");
+    expect((await s.list()).map(n => [n.title,n.attention]).sort()).toEqual([["요약",false],["요약",true]]);
+    await s.call("inboxRead",{ids:[id]});
+    raise("automation","2");
+    expect((await s.list()).find(n => n.id === id)).toMatchObject({read:true,attention:false,about:{run:"2"}});
+    await s.feature.stop!();
+    expect((await (await server()).list()).find(n => n.id === id)).toMatchObject({about:{run:"2"}});
+});
+
 it("closing removes the text, read state survives and old finished notices are dropped", async () => {
     const s = await server();
     s.inbox.raise(question());

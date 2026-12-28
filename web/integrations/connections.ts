@@ -36,6 +36,8 @@ export function connectionsView(host: Host): View {
     }
     const named = ({name}: {name: string}) => "‘" + name + "’ 연결";
     const suggested = (kind: Kind) => kind.startsWith("jira-") ? "Jira" : kindName(kind,kinds);
+    /** Looks whether the service takes what was stored, by connection. */
+    const checks = new Map<string,() => unknown>();
     /** Tells the button of one draft from that of the next. */
     let forms = 0;
     function edit(next: Draft | undefined) {
@@ -97,6 +99,8 @@ export function connectionsView(host: Host): View {
         // What was typed meanwhile is not saved yet.
         if (draft === d && written() === sent) edit(undefined);
         await host.reload();
+        // Whether the service takes the token is what the user wants to know now, not at the first list that stays empty.
+        if (secret && d.id) await checks.get(d.id)?.();
     }
     function builtinFields(d: Draft, kind: BuiltinKind) {
         const set = (key: "baseUrl" | "email" | "secret") => (value: string) => { d[key] = value; touched = true; };
@@ -104,7 +108,7 @@ export function connectionsView(host: Host): View {
         const email = input({value:d.email,max:200,oninput:set("email")});
         email.inputMode = "email";
         return [
-            known("baseUrl",field("주소",address,{hint:"https 주소만 사용합니다. 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다."})),
+            known("baseUrl",field("주소",address,{hint:"https 주소만 사용합니다." + (d.id ? " 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다." : "")})),
             kind === "jira-cloud" && field("계정 이메일",email).root,
             field("토큰",input({type:"password",value:d.secret,max:4000,placeholder:d.id ? change : "",oninput:set("secret")}),
                 {hint:tokens[kind] + ". 이 컴퓨터에만 저장합니다."}).root,
@@ -160,9 +164,10 @@ export function connectionsView(host: Host): View {
     function item(c: Connection) {
         const place = h("div",{class:"ig-wide ig-problem"}), added = isAdded(c.kind), what = added ? "비밀값" : "토큰";
         const [tone,text] = status(c), stored = added ? c.saved!.length > 0 : c.token;
-        const check = () => host.act(() => test(c),{place,again:check});
+        const check = () => host.act(() => test(c),{place,again:check,login:() => correct()});
         const {id,kind,name,baseUrl} = c;
-        const correct = async () => { if (!touched || await sure()) edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []}); };
+        const correct = async () => { if (touched && !await sure()) return; place.replaceChildren(); edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []}); };
+        checks.set(id,check);
         return h("div",{class:"ig-item"},
             h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),badge(text,tone)),
             h("div",{class:"ui-actions"},button("연결 확인",check,{data:{key:"test:" + c.id},blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),

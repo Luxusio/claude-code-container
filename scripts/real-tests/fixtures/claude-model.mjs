@@ -10,6 +10,19 @@ export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVer
 export const environment = port => ({ANTHROPIC_BASE_URL:"http://127.0.0.1:" + port,ANTHROPIC_API_KEY:key,DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"});
 
 const question = {question:"어디에 배포할까요?",header:"배포",multiSelect:false,options:[{label:"시험 서버",description:"안전합니다"},{label:"운영 서버",description:"바로 보입니다"}]};
+const tool = ({tools}, name, input, use) => { const full = tools.find(t => t.name.endsWith("__" + name))?.name; return full ? use(full,input) : use("ToolSearch",{query:"select:mcp__ccc_agent__" + name}); };
+const flat = m => typeof m.content === "string" ? [{type:"text",text:m.content}] : m.content;
+/** What an agent makes of the one sentence of the user. */
+const everyMorning = {trigger:{type:"schedule",settings:{time:"09:00",days:[0,1,2,3,4,5,6],zone:"Asia/Seoul"}},limit:1,notify:true,
+    steps:[{id:"summary",type:"session.delegate",title:"변경 요약하기",input:{runtime:"claude",environment:"local",prompt:"이 저장소의 어제 변경을 요약하세요."}}]};
+/** Sets up an automation as CCC asks for it, one tool after the other. */
+function settingUp(request, use) {
+    const began = request.messages.findLastIndex(m => m.role === "user" && flat(m).some(b => b.type === "text" && b.text.includes("The user wants a new automation in CCC.")));
+    if (began < 0) return undefined;
+    const used = request.messages.slice(began).filter(m => m.role === "assistant").flatMap(flat).filter(b => b.type === "tool_use").map(b => b.name.split("__").at(-1));
+    if (!used.includes("automation_save")) return tool(request,"automation_save",{words:"매일 아침 저장소의 변경을 요약해 줘",name:"매일 변경 요약",definition:everyMorning},use);
+    return used.includes("finish_task") ? undefined : tool(request,"finish_task",{result:"매일 아침 9시에 어제의 변경을 요약합니다."},use);
+}
 function answerTo(request) {
     const from = request.messages.findLastIndex(m => m.role === "assistant") + 1;
     const blocks = request.messages.slice(from).filter(m => m.role === "user").flatMap(m => typeof m.content === "string" ? [{type:"text",text:m.content}] : m.content);
@@ -18,9 +31,16 @@ function answerTo(request) {
     const files = [...text.matchAll(/^- (\/.*)$/gm)].map(m => m[1]), use = (name,input,i = 0) => ({type:"tool_use",id:"toolu_" + Date.now() + i,name,input});
     if (request.tools?.length) seen.push({text,results});
     if (!request.tools?.length) return {text,out:[{type:"text",text:"제목"}]};
+    const report = () => tool(request,"finish_task",{result:"맡은 일을 마쳤습니다."},use);
+    const made = settingUp(request,use);
+    if (made) return {text,out:[made]};
+    // The tool that it looked up is there now.
+    if (results.includes("tool_reference")) return {text,out:[report()]};
     if (results.length) return {text,out:[{type:"text",text:"결과를 받았습니다. " + results.join(", ")}]};
     if (files.length) return {text,out:files.map((file_path,i) => use("Read",{file_path},i))};
     if (text.includes("명령")) return {text,out:[use("Bash",{command:"touch made-by-claude",description:"파일 만들기"})]};
+    // Work of an automation ends with a report, as its message says. Newer versions of the CLI name some tools only when they are looked up.
+    if (text.includes("call the tool finish_task") && !text.includes("말없이")) return {text,out:[report()]};
     if (text.includes("골라")) return {text,out:[use("AskUserQuestion",{questions:[question]})]};
     return {text,out:[{type:"text",text:"답: " + text.split("\n").at(-1).slice(0,60)}]};
 }

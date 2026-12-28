@@ -7,7 +7,7 @@ import { sentence, wording, type Group, type Wording } from "./blocks";
 import { blockNames, job, without, type Catalog, type OperationInfo, type Source, type StepDefinition } from "./model";
 import { isPluginList } from "./names";
 import type { Skill } from "./skills";
-import { written } from "./values";
+import { fixedNames, written } from "./values";
 
 addIcons({ai:["M12 4v16M4 12h16M6.300 6.300l11.400 11.400M17.700 6.300 6.300 17.700"],either:["m12 4 8 8-8 8-8-8z"],clock:["M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0","M12 7v5l3 2"],
     person:["M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0","M5 20c0-4 3-6 7-6s7 2 7 6"],skill:["M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11"],play:["M8 5v14l11-7z"]});
@@ -69,10 +69,10 @@ export function detailOf({type,input}: StepDefinition, {catalog,words,skills}: L
     if (type === "delay") return written(input.minutes) + "분";
     if (type === "issue.start") return "이슈에 맞는 프로젝트 (연동 설정)";
     const {properties = {}} = catalog.operations.find(o => o.id === type)?.input ?? {};
-    const plain = (v: Json) => typeof v === "string" ? words.told(v) : typeof v === "object" ? "" : String(v);
+    const plain = (v: Json, key: string) => typeof v === "string" ? fixedNames[key]?.[v] ?? words.told(v) : typeof v === "object" ? "" : String(v);
     return Object.entries(properties).flatMap(([key,{title,type:kind,"x-ccc-choices":from}]) => {
         const value = input[key], named = catalog.names && isPluginList(from) && typeof value === "string" && value && !value.includes("{{");
-        const text = value === undefined || kind === "boolean" ? "" : short(named ? catalog.names!.of(from!,input,value) : plain(value));
+        const text = value === undefined || kind === "boolean" ? "" : short(named ? catalog.names!.of(from!,input,value) : plain(value,key));
         return text && text !== "〔" + without(title ?? key) + "〕" ? [without(title ?? key) + ": " + text] : [];
     }).slice(0,3).join(" · ");
 }

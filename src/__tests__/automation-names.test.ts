@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { namesFrom } from "../../web/automation/names.js";
 import { detailOf, lookOf } from "../../web/automation/blockview.js";
-import type { Catalog, Definition } from "../../web/automation/model.js";
+import { sources, startedFrom, type Catalog, type Definition } from "../../web/automation/model.js";
 import { whenText } from "../../web/automation/simple.js";
 
 const settled = () => new Promise(done => setTimeout(done));
@@ -50,5 +50,12 @@ describe("the names of values",() => {
             operations:[{id:"slack/send",title:"Slack에 보내기",effect:"write",input:{type:"object",properties:{to:{type:"string",title:"받는 곳","x-ccc-choices":"slack/place"}}},output:{}}]};
         const d: Definition = {trigger:{type:"slack/message",settings:{channel:"C1"}},steps:[{id:"a",type:"slack/send",input:{to:"U1"}}],limit:1};
         expect([whenText(d,id => id,catalog)[1],detailOf(d.steps[0],lookOf(d,[],catalog,[]))]).toEqual(["채널: #alerts","받는 곳: 민수 (DM)"]);
+    });
+    it("knows the values that a button of 홈 gives, and says that it starts there",() => {
+        const catalog: Catalog = {codeError:null,events:[],names:page({}).names,triggers:[{id:"manual",title:"직접 시작",output:{},settings:[]}],operations:[]};
+        const by = (path: string): Definition => ({trigger:{type:"manual",settings:{}},steps:[{id:"a",type:"x",input:{text:"{{" + path + "}} 하기"}}],limit:1});
+        expect(["issue.key","app.ask","steps.a.x"].map(p => startedFrom(by(p)))).toEqual(["issue","app",undefined]);
+        expect(sources(by("issue.key"),0,catalog).map(s => s.path)).toEqual(expect.arrayContaining(["issue.key","issue.title","issue.url"]));
+        expect(whenText(by("issue.key"),id => id,catalog)[0]).toBe("이슈 목록에서 시작 버튼을 누르면");
     });
 });

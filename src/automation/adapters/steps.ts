@@ -178,7 +178,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
             // The run stores first that the time is over, and comes back at once. Later nothing else tells why the job ended.
             if (late) await jobs().cancel(project,session).catch(report);
             // Its end is an event, like any other.
-            return {wait:{reason:"event",cause:"job",key:"delegate.changed:" + session,session,...(over ? {late:true} : {}),question:over ? "최대 시간이 지나 에이전트의 작업을 끝내고 있습니다." : waiting ? "에이전트가 확인을 기다립니다. 받은 확인의 질문에 답하거나 세션을 열어 직접 이어 가면 계속합니다." : "맡긴 작업이 끝나기를 기다립니다.",
+            return {wait:{reason:"event",cause:"job",key:"delegate.changed:" + session,session,...(over ? {late:true} : {}),question:over ? "최대 시간이 지나 에이전트의 작업을 끝내고 있습니다." : waiting ? "에이전트가 확인을 기다립니다. 홈의 확인 필요에서 질문에 답하거나 세션을 열어 직접 이어 가면 계속합니다." : "맡긴 작업이 끝나기를 기다립니다.",
                 until:late ? now() + 60000 : over ? now() : Math.min(due,now() + 900000)}};
         }
         if (state === "unknown") throw unknown("맡긴 작업이 어떻게 끝났는지 알 수 없습니다.");

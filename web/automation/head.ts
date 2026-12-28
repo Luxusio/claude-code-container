@@ -73,7 +73,7 @@ export function workHead(ports: HeadPorts) {
         }
         const more = rule && iconButton("more","자동화 메뉴");
         if (more) menu(more,() => [{label:"공유하기",run:() => ports.share(w)},{label:"삭제",danger:true,run:() => ports.remove(w,rule)}]);
-        const onOff = () => toggle("켜짐",{checked:!!rule?.enabled,onchange:() => ports.enable(w,rule!)});
+        const onOff = () => toggle(rule?.enabled ? "켜짐" : "꺼짐",{checked:!!rule?.enabled,onchange:() => ports.enable(w,rule!)});
         if (view === "blocks") {
             state.replaceChildren(...[rule?.enabled ? onOff() : badge("꺼짐"),bar,more].filter(n => !!n));
             controls.replaceChildren(told,trouble);
