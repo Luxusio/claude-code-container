@@ -490,8 +490,9 @@ function resetWindowsHelperSessionMarkers(helper) {
     }
 }
 
+/** Without a stated encoding PowerShell writes window titles and errors in the code page of the console. */
 function powershellEncodedCommand(script) {
-    return Buffer.from(script, "utf16le").toString("base64");
+    return Buffer.from(`[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n${script}`, "utf16le").toString("base64");
 }
 
 function quoteWindowsProcessArgument(value) {
@@ -1018,7 +1019,8 @@ async function windowsHelperRequest(device, type, payload = {}, requestedTimeout
             }
             lastResponseParseError = parsed.ok ? "response id or type mismatch" : parsed.error;
         }
-        if (!requestFallback && Date.now() >= requestFallbackAt) {
+        // A recording lives in the helper that keeps running. One that answers a single request would lose it.
+        if (!requestFallback && !type.startsWith("record_") && Date.now() >= requestFallbackAt) {
             const discovery = windowsDiscovery();
             if (discovery.available) {
                 requestFallback = await runWindowsHelperRequestOnce(device, helper, discovery.wsb, requestPath, responsePath, deadline - Date.now());

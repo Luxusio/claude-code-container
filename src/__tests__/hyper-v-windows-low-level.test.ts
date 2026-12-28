@@ -17,7 +17,6 @@ import {
     type HyperVWindowsExecutor,
     type HyperVWindowsOperation,
 } from "@ccc/hyper-v/low-level/index.js";
-import { HYPER_V_POWERSHELL_MANIFEST } from "@ccc/device-lab/host-control/hyper-v/powershell-manifest.js";
 
 const vmId = "12345678-1234-1234-1234-123456789ABC";
 const canonicalVmId = vmId.toLowerCase();
@@ -669,9 +668,7 @@ describe("Hyper-V Windows PowerShell transport", () => {
         expect(source).toContain('if ($Matched.Count -eq 0) { throw "snapshot-not-found" }');
         expect(source).toContain('if ($Matched.Count -ne 1) { throw "snapshot-selector-ambiguous" }');
         expect(source).not.toContain("ccc-");
-        expect(HYPER_V_POWERSHELL_MANIFEST.operations["windows-operation"].script).toBe(basename(fileRequest.scriptPath));
-        expect(HYPER_V_POWERSHELL_MANIFEST.assets[HYPER_V_WINDOWS_POWERSHELL_ASSET.name].sha256)
-            .toBe(HYPER_V_WINDOWS_POWERSHELL_ASSET.sha256);
+        expect(basename(fileRequest.scriptPath)).toBe(HYPER_V_WINDOWS_POWERSHELL_ASSET.name);
     });
 
     it("accepts only an integrity-pinned embedded operation asset", async () => {

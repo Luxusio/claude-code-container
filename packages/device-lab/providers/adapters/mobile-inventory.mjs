@@ -1,4 +1,4 @@
-import { parseAndroidWifiEndpoint } from "../domain/android-wireless.mjs";
+import { isAndroidWifiSerial } from "../domain/android-wireless.mjs";
 /** @typedef {import('../ports/device-observation.mjs').SimulatorInventory} SimulatorInventory */
 /** @typedef {{status:number|null,stdout?:string,stderr?:string,signal?:string|null,error?:{message?:string}|null}} InventoryCommand */
 /** @typedef {{value:SimulatorInventory,error?:undefined}|{error:InventoryCommand,value?:undefined}} NativeSimulatorObservation */
@@ -16,7 +16,7 @@ export function parseAdbDevices(text) {
                 return index > 0 ? [part.slice(0, index), part.slice(index + 1)] : [part, true];
             }));
             const emulator = serial?.startsWith("emulator-") || false;
-            const connection = !emulator && parseAndroidWifiEndpoint(serial) ? "wifi" : "usb";
+            const connection = !emulator && isAndroidWifiSerial(serial) ? "wifi" : "usb";
             return { serial, state: state || "unknown", details, emulator, connection };
         })
         .filter((device) => device.serial);

@@ -84,7 +84,7 @@ export interface DirectOwnedChild extends AndroidEmulatorProcessHandle { readonl
 // authority for storage, real process identity and teardown; this fixture tests
 // only the moved policy against its precise current step contracts.
 export function directLifecyclePorts(initial?: AndroidEmulatorDevice) {
-    let current = initial, clockReads = 0, time = 0, emulatorActive = true;
+    let current = initial, clockReads = 0, time = 0, emulatorActive = initial?.status !== "stopped";
     const trace: string[] = [], transitions: Array<{ expected: AndroidEmulatorDevice; replacement: AndroidEmulatorDevice | null }> = [];
     const child: DirectOwnedChild = { pid: 424242, nativeHandle: {} };
     const discovery = { adbAvailable: true, native: {}, available: true, missing: [], provisioningAvailable: true, provisioningMissing: [] };
@@ -120,13 +120,14 @@ export function directLifecyclePorts(initial?: AndroidEmulatorDevice) {
             };
         },
         observeAndroidEmulator: () => { trace.push("observe-emulator"); return { kind: "observed", serialPresent: emulatorActive, processActive: emulatorActive }; },
+        androidAvdSerial: () => null,
         stopAndroidEmulator: () => { trace.push("stop-emulator"); emulatorActive = false; return { ok: true, diagnostic: {} }; },
         stopAndroidRecorder: () => { trace.push("stop-recorder"); return { ok: true, diagnostic: {} }; },
         provisionAndroidAvd: () => { trace.push("provision"); return { ok: true, diagnostic: {} }; },
         signalAndroidRecorder: () => { trace.push("recorder-signal"); return { signaled: false }; },
         slug: () => "unit",
-        launchAndroidEmulator: async () => { trace.push("spawn"); return child; },
-        terminateFreshAndroidEmulatorProcessTree: async received => { trace.push("terminate-fresh"); if (received !== child) throw Error("Lost native child handle"); return { ok: true, exited: true }; },
+        launchAndroidEmulator: async () => { trace.push("spawn"); emulatorActive = true; return child; },
+        terminateFreshAndroidEmulatorProcessTree: async received => { trace.push("terminate-fresh"); emulatorActive = false; if (received !== child) throw Error("Lost native child handle"); return { ok: true, exited: true }; },
         terminateOwnedRuntimeProcessTree: async (_runtime, label, options) => { trace.push("terminate:" + label + ":" + options.timeoutMs); return { exited: true }; },
         transitionAndroidDevice: (_id, expected, replacement) => { trace.push("transition"); transitions.push({ expected, replacement }); const matched = current === expected; if (matched) current = replacement || undefined; return { matched, found: Boolean(current) }; },
         waitForAndroidBoot: async (_discovery, _device, _timeout, received) => { trace.push("boot"); if (received !== child) throw Error("Lost native child handle"); return { ready: true }; },
@@ -138,7 +139,7 @@ export function directLifecyclePorts(initial?: AndroidEmulatorDevice) {
     return { ports, child, discovery, trace, transitions, current: () => current, replace: (next: AndroidEmulatorDevice | undefined) => { current = next; }, clockReads: () => clockReads, advanceTime: (milliseconds: number) => { time += milliseconds; }, time: () => time };
 }
 
-export type BrokerAndroidTestEffect = { action: "create" | "start" | "stop" | "delete" | "stop-inventory" | "boot-probe" };
+export type BrokerAndroidTestEffect = { action: "create" | "start" | "stop" | "delete" | "stop-inventory" | "boot-probe"; serial?: string };
 export type BrokerAndroidTestReceipt = { sequence: number; native?: object };
 export type BrokerAndroidTestPorts = BrokerAndroidEmulatorLifecyclePorts<BrokerAndroidTestEffect, BrokerAndroidTestReceipt>;
 
@@ -156,6 +157,7 @@ export function brokerLifecyclePorts(initial: Record<string, unknown> | undefine
         observeBootProbe: async (effect, options) => ({ ...await observeEffect(effect, options), ready: true }),
         metadataObservation: () => ({ ok: true, mode: "noop", provider: "host-broker-state" }),
         prepareStopInventory: () => ({ kind: "ready", effect: { action: "stop-inventory" } }),
+        prepareStopAt: serial => ({ action: "stop", serial }),
         prepareBootProbe: () => ({ kind: "ready", effect: { action: "boot-probe" } }),
         now: () => time,
         sleep: ms => { time += ms; trace.push("sleep:" + ms); return undefined; },
@@ -164,7 +166,7 @@ export function brokerLifecyclePorts(initial: Record<string, unknown> | undefine
         avdHome: () => "/owned-avd",
         validPort: port => typeof port === "number" && port % 2 === 0 && port >= 5554 && port <= 5682,
         livePorts: () => { trace.push("live-ports"); return { ok: true, ports: new Set() }; },
-        liveAvds: () => { trace.push("live-avds"); return { ok: true, names: new Set() }; },
+        liveAvds: () => { trace.push("live-avds"); return { ok: true, names: new Map(["running", "starting"].includes(String(current?.status)) ? [[String(current?.avdName), `emulator-${String(current?.port)}`]] : []) }; },
         avdProcesses: () => { trace.push("processes"); return { ok: true, active: false }; },
         ownedAvdName: (name, owner) => name.startsWith("ccc-" + owner + "-"),
         approvedAvdRoot: () => "/owned-avd",

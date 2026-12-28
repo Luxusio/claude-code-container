@@ -85,3 +85,12 @@ export function withoutFoundAddress(device) {
     const { hostFound: _found, ...kept } = ssh;
     return { ...device, ssh: { ...kept, host: null } };
 }
+
+/** A stop ends a recording but does not fetch it: the record stays until the file was fetched.
+ * @template {{active?: unknown}} Recording
+ * @param {Recording | null | undefined} recording @param {string} endedAt
+ * @returns {Recording | null} */
+export function endedRecording(recording, endedAt) {
+    if (!recording) return null;
+    return recording.active ? { ...recording, active: false, endedAt } : recording;
+}

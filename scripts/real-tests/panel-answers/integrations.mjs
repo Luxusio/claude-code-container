@@ -1,0 +1,124 @@
+import { strict as assert } from "node:assert";
+
+const connection = (more = {}) => ({id:"j",kind:"jira-cloud",name:"회사 Jira",baseUrl:"https://j.example",email:"a",token:true,tracks:true,...more});
+const watch = (id,more = {}) => ({id,connection:"j",query:"project = " + id,everySeconds:300,enabled:false,autoStart:false,...more});
+const solution = {id:"s",name:"가게",match:["1.*"],project:"p",repositories:[]};
+const mapping = (more = {}) => ({solutionField:"fixVersions",cycleField:"주기",runtime:"claude",profile:"default",environment:"local",prompt:"",solutions:[solution],...more});
+const record = (more = {}) => ({id:"r",connection:"j",key:"A-1",title:"첫 이슈",origin:"manual",state:"started",at:1,main:"running",session:"x",checkouts:[{repository:"g",checkout:"c",branch:"a-1"}],
+    plan:{solution:"s",project:"p",repositories:[{repository:"g",mode:"fork",base:"main"}],runtime:"claude",profile:"default",environment:"local"},...more});
+const state = (more = {}) => ({connections:[connection()],kinds:[],watches:[watch("one"),watch("two")],limit:3,mapping:mapping(),revision:1,records:[],...more});
+async function begin(t,first = state()) {
+    await t.on("integrationState",{answer:first});
+    await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/w/a-1"}]}]}});
+    await t.on("integrationIssues",{answer:{issues:[],complete:true}});
+    await t.on("integrationRepositories",{answer:{fork:true,repositories:[{id:"g",name:"shop",checkouts:["c"]}]}});
+    await t.panel("integrations",{});
+    await t.settle();
+    return {news:async next => { await t.on("integrationState",{answer:next}); await t.tell("integration.changed"); await t.settle(); },
+        tab:name => t.page.getByRole("tab",{name}).click(), press:async name => { await t.page.getByRole("button",{name,exact:true}).click(); await t.settle(); }};
+}
+const query = t => t.page.getByRole("textbox",{name:"JQL"});
+
+export const parts = {
+    async "a merge request that is being written keeps the focus while other issues change"(t) {
+        const {news,press} = await begin(t,state({records:[record()]}));
+        await t.on("integrationMergeRequests",{answer:{repositories:[{checkout:"c",repository:"shop",source:"a-1",target:"main",connection:"h",kind:"github",requests:[]}]}});
+        await press("병합 요청");
+        await t.page.getByText("새로 만들기 (a-1)").click();
+        const text = t.page.getByRole("textbox",{name:"설명"});
+        await text.focus();
+        await t.page.keyboard.type("앞");
+        await news(state({records:[record(),record({id:"q",key:"A-2",at:2,checkouts:[]})]}));
+        await t.page.getByText("A-2").waitFor();
+        await t.page.keyboard.type("뒤");
+        await news(state({records:[record({main:"ended"}),record({id:"q",key:"A-2",at:2,checkouts:[]})]}));
+        await t.page.getByRole("button",{name:"새 세션 시작"}).waitFor();
+        await t.page.keyboard.type("끝");
+        assert.equal(await text.inputValue(),"앞뒤끝");
+        assert.equal(await text.getAttribute("maxlength"),"20000");
+    },
+    async "undoing the changes of a mapping shows what the server has now, and that can be changed"(t) {
+        const {news,tab,press} = await begin(t), field = t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"});
+        await tab("솔루션 매핑");
+        await field.fill("labels");
+        await news(state({mapping:mapping({solutionField:"milestone"}),revision:2}));
+        assert.equal(await field.inputValue(),"labels");
+        await press("되돌리기");
+        assert.equal(await field.inputValue(),"milestone");
+        await t.on("integrationMappingSave",{answer:{revision:3}});
+        await field.fill("repository");
+        await press("매핑 저장");
+        assert.deepEqual((await t.calls("integrationMappingSave")).map(c => [c.params.revision,c.params.mapping.solutionField]),[[2,"repository"]]);
+    },
+    async "a repository gets folders of its own while nobody knows whether they can be made"(t) {
+        const {tab,press} = await begin(t);
+        await t.on("integrationRepositories",{failure:{}});
+        await t.scope({});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"새 이름",checkouts:[]}]}});
+        await tab("솔루션 매핑");
+        await t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"}).fill("labels");
+        await t.tell("project.changed");
+        await t.settle();
+        await press("저장소 추가");
+        assert.match(await t.page.getByRole("combobox",{name:"작업 폴더"}).textContent(),/이슈마다 따로 만들기/);
+    },
+    async "a condition that is not watched can be saved, whatever its hidden interval was"(t) {
+        const {press} = await begin(t);
+        await t.on("integrationWatchSave",{answer:watch("one")});
+        const on = t.page.getByRole("switch",{name:"새 이슈 감시"});
+        await on.click();
+        await t.page.getByRole("spinbutton",{name:"확인 간격 (분)"}).fill("0");
+        await on.click();
+        await press("조건 저장");
+        assert.deepEqual((await t.calls("integrationWatchSave")).map(c => c.params.everySeconds),[300]);
+    },
+    async "what is changed while a condition is being saved stays, and is not taken for saved"(t) {
+        const {press} = await begin(t);
+        await t.on("integrationWatchSave",{held:true});
+        await query(t).fill("첫 글");
+        await press("조건 저장");
+        await query(t).fill("둘째 글");
+        await t.answer((await t.open("integrationWatchSave")).number,watch("one",{query:"첫 글"}));
+        await t.settle();
+        assert.deepEqual([await query(t).inputValue(),await t.dirty()],["둘째 글",true]);
+    },
+    async "another condition takes the place of an unsaved one only if the user agrees"(t) {
+        await begin(t);
+        const turn = async () => { await t.page.getByRole("combobox",{name:"조건"}).click(); await t.page.getByRole("option",{name:/project = two/}).click(); await t.settle(); };
+        await query(t).fill("쓰던 글");
+        await t.agrees(false);
+        await turn();
+        assert.equal(await query(t).inputValue(),"쓰던 글");
+        assert.match(await t.page.getByRole("combobox",{name:"조건"}).textContent(),/project = one/);
+        await t.agrees(true);
+        await turn();
+        assert.equal(await query(t).inputValue(),"project = two");
+    },
+    async "a connection that is being written is not replaced by another one without asking"(t) {
+        const {tab} = await begin(t,state({connections:[connection(),connection({id:"k",name:"집 Jira"})]}));
+        await tab("연결");
+        const edit = t.page.getByRole("button",{name:"수정"}), name = t.page.getByRole("textbox",{name:"이름"});
+        await edit.first().click();
+        await name.fill("쓰던 이름");
+        await t.agrees(false);
+        await edit.last().click();
+        await t.settle();
+        assert.equal(await name.inputValue(),"쓰던 이름");
+    },
+    async "the base that is chosen for one repository leaves the others of its solution alone"(t) {
+        const fork = repository => ({repository,mode:"fork",bases:[{branch:"develop"}]}), solutions = [{...solution,repositories:[fork("g"),fork("h")]}];
+        const waiting = record({state:"waiting",reason:"mapping",text:"고르세요",session:undefined,main:undefined,checkouts:[],bases:{base:"develop",choices:["refs/heads/develop","origin/develop"],repository:"h"}});
+        const {press} = await begin(t,state({mapping:mapping({solutions}),records:[waiting]}));
+        await t.on("integrationMappingSave",{answer:{revision:2}});
+        await press("origin/develop 사용");
+        const [{params}] = await t.calls("integrationMappingSave");
+        assert.deepEqual(params.mapping.solutions[0].repositories.map(r => r.bases[0].branch),["develop","origin/develop"]);
+    },
+    async "a secret that the settings of the plugin have is not missing in the connection"(t) {
+        const kinds = [{kind:"kit/forge",title:"Forge",tracker:true,provider:false,settings:[{key:"token",title:"토큰",type:"secret"}]}], own = more => connection({kind:"kit/forge",saved:[],...more});
+        const {tab} = await begin(t,state({kinds,connections:[own({common:["token"]}),own({id:"k",name:"다른 곳",common:[]})]}));
+        await tab("연결");
+        await t.page.getByText("플러그인 값 사용").waitFor();
+        await t.page.getByText("토큰 없음").waitFor();
+    },
+};

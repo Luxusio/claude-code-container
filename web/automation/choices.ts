@@ -3,7 +3,6 @@ import type { Choices } from "./model";
 
 const runtimes: Record<string,string> = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
 export const noChoices: Choices = {checkouts:[],repositories:[],profiles:[],accounts:[]};
-interface Accounts { accounts: {id: string; runtime: string; alias: string}[]; profiles: {name: string; accounts: string[]}[] }
 
 /** What the fields of a form offer. */
 export function choicesFrom(app: App) {
@@ -20,7 +19,7 @@ export function choicesFrom(app: App) {
         async loadAccounts() {
             if (known) return false;
             known = true;
-            const found = await app.request<Accounts>("accountList").catch(() => { known = false; return undefined; });
+            const found = await app.request("accountList").catch(() => { known = false; return undefined; });
             if (!found) return false;
             // The account has to belong to the profile of the step, so the profiles are part of the name.
             const profiles = (id: string) => found.profiles.filter(p => p.accounts.includes(id)).map(p => p.name).join(", ");

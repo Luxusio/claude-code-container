@@ -28,6 +28,7 @@ vi.mock("fs", async original => {
         unlinkSync: blocked, renameSync: blocked, readSync: blocked,
     };
 });
+vi.mock("../../home-layout.js", async original => ({ ...await original<typeof import("../../home-layout.js")>(), readCccConfig: () => ({}) }));
 vi.mock("os", async original => ({
     ...await original<typeof import("node:os")>(),
     homedir: () => process.platform === "win32" ? "C:\\ccc-socket-fake\\home" : "/ccc-socket-fake/home",

@@ -1,4 +1,6 @@
+import { allSteps } from "../../src/automation/domain/rule.js";
 import type { questions } from "../accounts/parts/question";
+import { createIntents, mayBeDone } from "../app/change";
 import { RequestError, type App, type Send } from "../app/contract";
 import type { workHead } from "./head";
 import type { Json, Problem, RuleDetail } from "./model";
@@ -34,16 +36,17 @@ export interface ActionPorts {
 /** How a request ended: for a user who looks at something else by then, and what to say if they are still here. */
 interface End { there: string; here?: string }
 /** Whether the server may have done it all the same. */
-const uncertain = (error: unknown) => !(error instanceof RequestError) || error.kind === "unsure" || error.uncertain
-    || error.code === "aborted" || error.code === "offline";
+const uncertain = (error: unknown) => mayBeDone(error) || error instanceof RequestError && error.code === "offline";
 
 /** What changes a rule on the server. The request, its lock and its answer belong to the Work that asked, whatever is open by then. */
 export function ruleActions(ports: ActionPorts) {
-    const {app,head,question,onScreen,stored,list,refresh,failed} = ports;
+    const {app,head,question,onScreen,stored,list,refresh,failed} = ports, starts = createIntents();
     /** The one request of each Work that runs now, and what the user had done until then. */
     const running = new Map<Work,{done: Promise<void>; used: number}>();
     /** Rules that are being created. Until the answer nobody knows which one of the list it is. It is none of `others`. */
     const creating = new Set<{others: string[]; done: Promise<unknown>}>();
+    /** What was changed while a request ran is saved after it. */
+    const later = new Set<Work>();
     const free = (w: Work) => onScreen(w) && running.get(w)?.used === ports.used();
 
     /** One click, one request. While an earlier one about this Work runs, the user hears that this click did nothing. */
@@ -69,6 +72,8 @@ export function ruleActions(ports: ActionPorts) {
             running.delete(w);
             end();
             if (onScreen(w)) head.wait(false);
+            // Whoever left it has decided about the rest.
+            if (later.delete(w) && onScreen(w) && content(w) !== w.saved) void keep(w);
         }
     }
     /** Nothing is saved or tried without all that was typed. */
@@ -80,7 +85,7 @@ export function ruleActions(ports: ActionPorts) {
     /** After a lost answer the server may have the rule already, as it was asked for then and not as it is now. */
     async function create(w: Work, {value,text}: Asked, send: Send) {
         try {
-            const rule = await send<RuleDetail>("automationCreate",{requestId:w.requestId,...value});
+            const rule = await w.creating.run("",requestId => send<RuleDetail>("automationCreate",{requestId,...value}));
             w.asked = undefined;
             stored(w,rule,text);
             return {rule,text};
@@ -120,7 +125,7 @@ export function ruleActions(ports: ActionPorts) {
         const latest = await send<RuleDetail>("automationRead",{rule:rule.id});
         if (latest.revision === rule.revision) rule = latest;
         for (const {step,sent:values,hash} of rule.unread) {
-            const code = () => rule.definition!.steps.find(s => s.id === step)!;
+            const code = () => allSteps(rule.definition!).find(s => s.id === step)!;
             const agreed = await (values ? sending(w.name,values,signal) : reviewing(w.name,code(),signal));
             if (signal.aborted) {
                 const text = "적용하지 않았습니다. 이 자동화를 열고 다시 적용하면 검토할 내용을 보여줍니다.";
@@ -154,7 +159,8 @@ export function ruleActions(ports: ActionPorts) {
         const sure = await app.confirm({title:"직접 시작",text,action:"실행"});
         if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};
-        const {run} = await send<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place,...(rule.enabled ? {} : {off:true})});
+        const asked = {rule:rule.id,input,...place,...(rule.enabled ? {} : {off:true})};
+        const {run} = await starts(rule.id).run(asked,requestId => send<{run: string}>("automationStart",{...asked,requestId}));
         if (onScreen(w)) ports.started(run,free(w));
         return {there:"직접 시작했습니다. 전체 기록에서 볼 수 있습니다."};
     }
@@ -200,8 +206,15 @@ export function ruleActions(ports: ActionPorts) {
         if (onScreen(w)) ports.replaced(id);
         return {there:"되돌렸습니다.",here:"되돌렸습니다."};
     }
+    /** Saves by itself what the user did. Nobody pressed anything, so nobody is told to press again. */
+    const keep = (w: Work) => running.has(w) ? void later.add(w) : keeping(w);
     /** With a complete draft only. */
     const whole = (act: (w: Work, send: Send) => Promise<End | undefined>) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send));
+    const keeping = whole(async (w,send) => {
+        w.sent = snapshot(w).text;
+        await save(w,send);
+        return {there:"저장했습니다."};
+    });
     return {
         refused,
         /** Ends when it is known of every Work whether it is this rule. */
@@ -213,10 +226,7 @@ export function ruleActions(ports: ActionPorts) {
         async settled(rule: string) {
             await Promise.all([...running].filter(([w]) => w.rule?.id === rule).map(([,{done}]) => done));
         },
-        save:whole(async (w,send) => {
-            await save(w,send);
-            return {there:"저장했습니다."};
-        }),
+        keep,save:keeping,
         apply:whole(apply),
         attempt:whole(attempt),
         start:(w: Work, rule: RuleDetail) => once(w,send => start(w,rule,send)),

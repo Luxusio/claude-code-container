@@ -66,7 +66,7 @@ export async function sandbox(run) {
     for (const name of ["claude","codex","agy"]) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + standIn); chmodSync(join(bin,name),0o755); }
     // System programs only: a test must never reach a provider CLI or a container of this computer.
     // Without CCC_PROFILE the usage bar of the page would ask for the login of this Mac, which ignores HOME.
-    const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0",DOCKER_HOST:"unix://" + home + "/no-docker.sock"};
+    const env = {HOME:home,CCC_PROGRAM_FOLDERS:"given",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0",DOCKER_HOST:"unix://" + home + "/no-docker.sock"};
     const root = join(home,"work/app");
     mkdirSync(root,{recursive:true});
     async function serve() {
@@ -130,7 +130,11 @@ export function terminals(current, project) {
                 if (answer.startsWith("refused ")) throw new Error(answer.slice(8));
                 return JSON.parse(answer);
             },
-            stop: () => current().api("sessionStop",target)};
+            stop: async () => {
+                // A page that shows it may have taken the input meanwhile.
+                await current().api("sessionClaim",target);
+                await current().api("sessionStop",target);
+            }};
         return t;
     }
     return {client,attach,async open(runtime,parent,more = {}) {

@@ -95,6 +95,7 @@ export function sources(d: Definition, before: number, catalog: Catalog): Source
         outputs.set(step.id,output);
         leaves(output,"steps." + step.id,`${i + 1}. ${titleOf(catalog,step)}`);
     });
+    for (const {name,title,value} of d.settings ?? []) found.push({path:"settings." + name,label:"설정값 › " + title,schema:{type:Number.isInteger(value) ? "integer" : typeof value}});
     return found;
 }
 export const compatible = (list: Source[], target: Schema) => list.filter(s => fits(s.schema,target));

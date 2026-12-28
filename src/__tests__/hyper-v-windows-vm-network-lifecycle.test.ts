@@ -76,7 +76,7 @@ function observation(overrides: Partial<HyperVBootstrapHostObservation> = {}): H
 }
 
 // The selection rules below were the contract of Select-CccBootstrapIpv4Address and
-// Test-CccSameIpv4Prefix in Ccc.HyperV.Linux.psm1, whose only prior coverage was an asset
+// Test-CccSameIpv4Prefix of the PowerShell module that this port replaced, whose only prior coverage was an asset
 // hash. Each row states a rule that the PowerShell enforced and this port must keep.
 describe("bootstrap address selection", () => {
     const hostPrefixes = [{

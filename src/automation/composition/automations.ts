@@ -290,11 +290,14 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function lookedFirst(rule: Rule, events: Incoming[]) {
         // One that is too large starts nothing, and `begin` tells that.
         const wouldStart = (e: Incoming) => !runs.read(rules.runOf(rule.id,e.id)) && rules.matches(e,() => [],() => 0,rule.id).matched.length > 0;
-        const found = events.filter(wouldStart).map(e => e.id);
+        const found = events.filter(wouldStart).map(e => e.id), open = new Set(found);
         let start: string[] = [];
-        const now = changeBefore(rule.id,known => { const result = looked(known,found); start = result.start; return result.next; }), wanted = new Set(start);
-        askBefore(rule,now);
-        return events.filter(e => wanted.has(e.id));
+        const agreed = new Set(beforeOf(rule.id).agreed);
+        const left = changeBefore(rule.id,known => { const result = looked(known,found); start = result.start; return result.next; }), wanted = new Set(start);
+        askBefore(rule,left);
+        // The others start nothing, but they still count as events that the rule has seen.
+        // What the user agreed to starts like a new one, also after earlier work of theirs.
+        return events.filter(e => wanted.has(e.id) || !open.has(e.id)).map(event => agreed.has(event.id) ? {event,there:false,since:now()} : {event,there:true});
     }
     /** False: nobody waits for this answer any more. */
     function answerBefore(id: string, all: boolean) {
@@ -344,6 +347,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         const current = () => !signal.aborted && !stopped;
         watchers.set(id,{key,abort});
         let heard = false;
+        /** When it last looked at everything. What it reports later was not there then. */
+        let complete: number | undefined;
         /** What the first look finds. A trigger that tells its state has looked once when it says that all is well. One of an installed plugin never says it. */
         let first: Incoming[] | undefined = trigger.plugin.revision ? undefined : [];
         const later = (take: (failed: (error: unknown) => void) => void) => {
@@ -354,24 +359,26 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         try {
             trigger.watch(values.values,event => {
                 const incoming = {id:type + ":" + event.id,type,data:event.data as Json};
+                const there = first !== undefined, since = complete;
                 if (first && event.at === undefined) { first.push(incoming); return; }
                 later(failed => {
                     // What was there before the user turned the rule on is not new.
                     const from = current() ? rules.list().find(r => r.id === id) : undefined;
                     if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
                     const {asked,declined} = beforeOf(id);
-                    if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,false,failed);
+                    if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,{there,backlog:false,since},failed);
                 });
             },signal,problem => {
                 if (!current()) return;
                 if (problem) troubled(rule,problem.message,problem.user ? 0 : passes);
                 else if (!heard || troubles.has(id)) works(id);
                 heard = true;
+                if (!problem) complete = now();
                 if (problem || !first) return;
                 const events = first;
                 first = undefined;
                 if (events.length || Object.hasOwn(before.read(),id)) later(() => {
-                    if (current()) for (const event of lookedFirst(rule,events)) later(failed => { if (current()) offer(rule,event,true,failed); });
+                    if (current()) for (const {event,...news} of lookedFirst(rule,events)) later(failed => { if (current()) offer(rule,event,{...news,backlog:true},failed); });
                 });
             });
             // A trigger of an installed plugin says nothing about its state. Its plugin does.
@@ -383,7 +390,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             troubled(rule,(error as Error).message,0);
         }
     }
-    function offer(rule: Rule, event: Incoming, backlog: boolean, failed: (error: unknown) => void) {
+    /** `there`: the trigger found it when it began to watch. `backlog`: nobody knows when it happened, so it does not count as a rush. */
+    function offer(rule: Rule, event: Incoming, {there,since,backlog}: {there: boolean; since?: number; backlog: boolean}, failed: (error: unknown) => void) {
         const start = () => {
             try { return begin(event,undefined,rule.id,false,backlog).runs.find(id => runs.read(id)); }
             catch (error) {
@@ -394,7 +402,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             }
         };
         const issue = activeVersion(rule)?.definition.steps.some(s => opensWork.has(s.type)) ? trackedIssue(event.data) : undefined;
-        if (issue && services.board) services.board.automatic(rule.id,issue,start).catch(report);
+        if (issue && services.board) services.board.automatic(rule.id,issue,{id:event.id,there,...(since === undefined ? {} : {since})},start).catch(failed);
         else start();
     }
 

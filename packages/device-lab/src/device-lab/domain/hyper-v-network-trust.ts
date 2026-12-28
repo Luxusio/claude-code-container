@@ -279,34 +279,7 @@ export type HyperVNetworkCleanupObservation = {
     deferred?: boolean;
     reason?: "hyper-v-network-switch-in-use";
 };
-export type HyperVNetworkAllocationIdentity = {
-    ownerId: string;
-    deviceId: string;
-    incarnationId: string;
-};
-export type HyperVNetworkAllocationObservation = HyperVNetworkAllocationIdentity & {
-    vmName: string;
-    present: boolean;
-    vmId?: string;
-};
-export type HyperVNetworkAllocationsObservation = {
-    ok: true;
-    allocations: HyperVNetworkAllocationObservation[];
-};
-/** Semantic native network requests; process preparation stays in the adapter. */
-export type HyperVNetworkEnsureRequest = {
-    switchName: string; natName: string; prefix: string; gateway: string; prefixLength: number; marker: string;
-    allowExistingNat?: boolean; allowCccOwnedNetworkAdoption?: boolean; allowPersistedCccIdentityRepair?: boolean;
-    expectedSwitchId?: string; expectedNatInstanceId?: string;
-};
-export type HyperVNetworkCleanupRequest = HyperVNetworkEnsureRequest & {removeNat?: boolean; removeSwitch?: boolean; removeGateway?: boolean};
-export type HyperVNetworkNativeAttempt =
-    | {privilege: "standard"; timeoutMs: number}
-    | {privilege: "administrator"; timeoutMs: number; terminationGraceMs: number};
-export type HyperVNetworkNativeObservation<T> =
-    | {kind: "completed"; observation: T | null; receipt: unknown}
-    | {kind: "failed"; diagnostic: string | undefined; access: "administrator-required" | "unspecified"; receipt: unknown}
-    | {kind: "preparation-failed"; cause: unknown};
+export type HyperVNetworkSubnet = { readonly prefix: string; readonly gateway: string };
 export type HyperVNetworkAllocationRequest = {
     readonly ownerId: string;
     readonly deviceId: string;
@@ -314,7 +287,7 @@ export type HyperVNetworkAllocationRequest = {
 };
 export type HyperVNetworkEnsureFailure = {
     kind: "refused";
-    reason: "missing-provider" | "invalid-incarnation" | "state-conflict" | "reconciliation-failed" | "provider-failed" | "invalid-observation" | "allocation-missing" | "cleanup-failed";
+    reason: "missing-provider" | "invalid-incarnation" | "state-conflict" | "reconciliation-failed" | "provider-failed" | "invalid-observation" | "allocation-missing";
     error: string; detail?: string; receipt?: unknown; preserveEvidence?: boolean;
 };
 export type HyperVNetworkFabricResult = {

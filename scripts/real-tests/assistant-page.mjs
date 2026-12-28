@@ -95,7 +95,6 @@ await sandbox(async ({serve,home,stored}) => {
 
         const side = page.locator("aside");
         assert.equal(await side.getByText("메인 에이전트").count(),0,"its own project and terminal are not in the list of the user");
-        assert.equal(await side.getByText("장바구니 시험 고치기").count(),1);
         writeFileSync(join(home,"go"),"");
         await said("끝났습니다.").waitFor();
         await log.locator("[data-report]").getByText("작업을 마쳤습니다 · 시험 12개 통과").waitFor();

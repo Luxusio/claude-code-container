@@ -123,7 +123,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows Codex recovery nat
         expect(repairWindowsCodexPrivateState(cli, target)).toBeUndefined();
         expect(trace).toEqual(["ownership", "socket probe"]);
         expect(spawnCalls()).toEqual([
-            [cli, ["exec", target, "python3", "-c", expect.any(String)], { encoding: "utf8", timeout: 10000 }],
+            [cli, ["exec", target, "python3", "-I", "-c", expect.any(String)], { encoding: "utf8", timeout: 10000 }],
             [cli, ["exec", "-i", target, "python3", "-I", "-", "probe"], { input: expect.any(String), encoding: "utf8", timeout: 10000 }],
         ]);
         expect(native.stat).not.toHaveBeenCalled();
@@ -429,7 +429,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows Codex recovery nat
         expect(trace.filter(event => event.startsWith("server:"))).toEqual(["server:peer"]);
         expect(trace.at(-1)).toBe("socket repair");
         const processProbe = spawnCalls().find(([, args]) => args[0] === "exec" && args[3] === "peer");
-        expect(processProbe).toEqual([cli, ["exec", "--user", "root", "peer", "python3", "-c", expect.any(String)], { encoding: "utf8", timeout: 10000 }]);
+        expect(processProbe).toEqual([cli, ["exec", "--user", "root", "peer", "python3", "-I", "-c", expect.any(String)], { encoding: "utf8", timeout: 10000 }]);
         expect(spawnCalls().at(-1)).toEqual([
             cli, ["exec", "-i", target, "python3", "-I", "-", "repair"], { input: expect.any(String), encoding: "utf8", timeout: 10000 },
         ]);

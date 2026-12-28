@@ -8,6 +8,8 @@ export interface Drafts<T> {
     set(id: string, draft: T): void;
     /** The user has sent it or thrown it away. */
     forget(id: string): void;
+    /** Forgets those of all other things. */
+    keep(which: (id: string, draft: T) => boolean): void;
     /** The thing has another id from now on. */
     move(from: string, to: string): void;
     /** Whether anything would be lost with the page. `counts`: leaves out what nobody can reach any more. */
@@ -38,6 +40,7 @@ export function createDrafts<T>({fresh,written,join,moved}: Kind<T>): Drafts<T> 
         known:id => all.get(id),
         set(id,draft) { all.set(id,draft); },
         forget(id) { all.delete(id); },
+        keep(which) { for (const [id,draft] of all) if (!which(id,draft)) all.delete(id); },
         move(from,to) {
             const mine = all.get(from), there = all.get(to);
             if (mine === undefined || from === to) return;

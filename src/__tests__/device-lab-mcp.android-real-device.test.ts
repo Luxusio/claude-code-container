@@ -670,7 +670,8 @@ describe("device-lab MCP Android real-device flows with fake SDK", () => {
             ]) {
                 const result = await client.callTool(request);
                 expect(result.isError).toBe(true);
-                expect((result.content as Array<{ text?: string }>)[0]?.text).toContain("lease is not owned by this attachment");
+                expect((result.content as Array<{ text?: string }>)[0]?.text).toContain(request.name === "detach"
+                    ? "lease release was rejected" : "lease is not owned by this attachment");
             }
 
             expect(readFileSync(logPath, "utf-8")).not.toContain(`adb -s ${serial}`);

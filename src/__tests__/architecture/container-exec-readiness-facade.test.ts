@@ -10,6 +10,9 @@ const native = vi.hoisted(() => ({
     chmod: vi.fn(), readdir: vi.fn(), unlink: vi.fn(), rename: vi.fn(), readSync: vi.fn(),
     root: process.platform === "win32" ? "C:\\ccc-exec-readiness-fixture" : "/ccc-exec-readiness-fixture",
 }));
+// These containers are made with their folders. How folders are attached later has its own tests.
+vi.mock("../../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
+vi.mock("../../folder-access.js", async original => ({ ...await original<typeof import("../../folder-access.js")>(), allowedFolders: () => [] }));
 vi.mock("../../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
 vi.mock("child_process", async original => ({
     ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn,

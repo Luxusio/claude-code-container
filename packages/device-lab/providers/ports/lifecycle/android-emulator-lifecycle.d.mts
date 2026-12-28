@@ -127,6 +127,8 @@ export interface AndroidEmulatorLifecyclePorts<Child extends AndroidEmulatorProc
     launchAndroidEmulator(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, input: AndroidEmulatorLifecycleInput): Promise<Child>;
     stopBudget(timeoutMs: number, intervalMs: number): AndroidEmulatorStopBudget;
     observeAndroidEmulator(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, budget: AndroidEmulatorStopBudget): AndroidEmulatorStopObservation;
+    /** Where the AVD answers with its name, whatever port its record holds. */
+    androidAvdSerial(discovery: AndroidEmulatorDiscovery, avdName: string): string | null;
     stopAndroidEmulator(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, budget?: AndroidEmulatorStopBudget): AndroidEmulatorNativeObservation | null;
     stopAndroidRecorder(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, budget?: AndroidEmulatorStopBudget): AndroidEmulatorNativeObservation | null;
     androidAvdHome(): string;
@@ -155,7 +157,7 @@ export interface AndroidEmulatorLifecyclePorts<Child extends AndroidEmulatorProc
     terminateFreshAndroidEmulatorProcessTree(child: Child): Promise<AndroidEmulatorTermination & { ok: boolean }>;
     terminateOwnedRuntimeProcessTree(runtime: AndroidEmulatorRuntime, label: string, options: { timeoutMs: number }): Promise<AndroidEmulatorTermination>;
     transitionAndroidDevice(deviceId: string | undefined, expected: AndroidEmulatorDevice, replacement: AndroidEmulatorDevice | null): AndroidEmulatorTransition;
-    waitForAndroidBoot(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, timeoutMs: number, child: Child): Promise<AndroidEmulatorBoot>;
+    waitForAndroidBoot(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, timeoutMs: number, child: Child | null): Promise<AndroidEmulatorBoot>;
     waitForProcessExit(pid: number | undefined, timeoutMs: number): Promise<boolean>;
     waitForProcessIdentity(pid: number | undefined, timeoutMs: number): Promise<unknown | null>;
     runtimeId(): string;

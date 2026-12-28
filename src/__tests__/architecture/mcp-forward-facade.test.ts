@@ -18,6 +18,16 @@ vi.mock("fs", async original => {
     };
 });
 
+vi.mock("@ccc/safe-files", async original => {
+    const actual = await original<typeof import("@ccc/safe-files")>();
+    return { ...actual, overwriteBelow: (root: string, name: string, ...rest: [string]) => {
+        const path = join(root, name), key = `write:${path}`;
+        if (f.faults.has(key)) throw f.faults.get(key);
+        f.writes.push(path);
+        actual.overwriteBelow(root, name, ...rest);
+    } };
+});
+
 let api: typeof import("../../mcp-forward.js");
 let utils: typeof import("../../utils.js");
 let layout: typeof import("../../home-layout.js");
@@ -90,21 +100,30 @@ describe("private native facade, real lock and direct filesystem publication", (
         }
         expect(readFileSync(codex, "utf8")).toContain('model = "keep"'); expect(JSON.parse(readFileSync(claude, "utf8")).theme).toBe("keep");
     });
-    it("direct writes retain existing inode and mode through file symlinks", context => {
-        const { claude, codex } = prepare("linked"); mkdirSync(dirname(codex), { recursive: true });
-        const codexTarget = join(f.home, "codex-target"); const claudeTarget = join(f.home, "claude-target");
-        writeFileSync(codexTarget, 'model = "keep"\n'); writeFileSync(claudeTarget, '{"theme":"keep"}');
-        chmodSync(codexTarget, 0o640); chmodSync(claudeTarget, 0o644);
-        fileSymlinkOrSkip(context, codexTarget, codex); fileSymlinkOrSkip(context, claudeTarget, claude);
-        const codexBefore = statSync(codexTarget); const claudeBefore = statSync(claudeTarget);
+    it("direct writes of the Claude state, which only the user can link, retain inode and mode through the link", context => {
+        const { claude } = prepare("linked");
+        const claudeTarget = join(f.home, "claude-target");
+        writeFileSync(claudeTarget, '{"theme":"keep"}'); chmodSync(claudeTarget, 0o644);
+        fileSymlinkOrSkip(context, claudeTarget, claude);
+        const claudeBefore = statSync(claudeTarget);
         api.buildMcpConfig("linked");
-        expect(lstatSync(codex).isSymbolicLink()).toBe(true); expect(lstatSync(claude).isSymbolicLink()).toBe(true);
-        expect(statSync(codexTarget).ino).toBe(codexBefore.ino); expect(statSync(claudeTarget).ino).toBe(claudeBefore.ino);
-        expect(statSync(codexTarget).mode).toBe(codexBefore.mode); expect(statSync(claudeTarget).mode).toBe(claudeBefore.mode);
-        if (process.platform !== "win32") {
-            expect(statSync(codexTarget).mode & 0o777).toBe(0o640); expect(statSync(claudeTarget).mode & 0o777).toBe(0o644);
-        }
-        expect(readFileSync(codexTarget, "utf8")).toContain('model = "keep"'); expect(JSON.parse(readFileSync(claudeTarget, "utf8")).theme).toBe("keep");
+        expect(lstatSync(claude).isSymbolicLink()).toBe(true);
+        expect(statSync(claudeTarget).ino).toBe(claudeBefore.ino); expect(statSync(claudeTarget).mode).toBe(claudeBefore.mode);
+        expect(JSON.parse(readFileSync(claudeTarget, "utf8")).theme).toBe("keep");
+    });
+    it("neither reads nor writes a Codex config through a link, which a container can make, and starts without it", context => {
+        const { claude, codex } = prepare("linked"); mkdirSync(dirname(codex), { recursive: true });
+        const target = join(f.home, "codex-target"); writeFileSync(target, 'model = "keep"\n');
+        fileSymlinkOrSkip(context, target, codex);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        expect(api.buildMcpConfig("linked")).toEqual(["host"]);
+        expect(warn.mock.calls).toEqual([[expect.stringMatching(/is a link.*Replace the link/)]]);
+        expect(warn.mock.calls[0][0]).toContain(codex);
+        warn.mockRestore();
+        expect(readFileSync(target, "utf8")).toBe('model = "keep"\n');
+        expect(lstatSync(codex).isSymbolicLink()).toBe(true);
+        expect(JSON.parse(readFileSync(claude, "utf8")).mcpServers.host).toBeDefined();
+        expect(existsSync(lockPath("linked"))).toBe(false);
     });
     it("refuses exact container marker with no Codex publication or restoration", () => {
         const { claude, codex } = prepare(); vi.stubEnv("container", "docker"); const restore = vi.fn();

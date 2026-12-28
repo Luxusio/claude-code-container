@@ -9,3 +9,5 @@ export function simulatorMachineState(state: unknown): MachineState;
 export function sandboxMachineState(ids: readonly string[] | null, sandboxId: string): MachineState;
 export function addressWasFound(device: unknown): boolean;
 export function withoutFoundAddress<Device>(device: Device): Device;
+
+export function endedRecording<Recording extends {active?: unknown}>(recording: Recording | null | undefined, endedAt: string): Recording | null;

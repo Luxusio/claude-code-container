@@ -55,6 +55,8 @@ const MAX_FRAME_BYTES = 256 * 1024;
 // A 640x480 console PNG is Base64 inside JSON, then Base64 again in the session frame.
 // Keep the larger ceiling specific to replies; requests retain their 64 KiB bound.
 const MAX_CONSOLE_FRAME_BYTES = 8 * 1024 * 1024;
+/** The longest line that a session may write, with its end. Whoever reads its output must not stop before. */
+export const HYPER_V_WINDOWS_SESSION_MAX_LINE_BYTES = MAX_CONSOLE_FRAME_BYTES + HYPER_V_WINDOWS_SESSION_RESPONSE_PREFIX.length + 2;
 const MAX_REQUEST_BYTES = 64 * 1024;
 const DEFAULT_MAX_STARTS = 3;
 // How long a request may sit unanswered before the child is declared wedged, independent of what

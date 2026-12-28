@@ -181,7 +181,7 @@ describe("actual macOS recorder exit allowance", () => {
     it.each(["mismatch", "unavailable"] as const)("retains recorder and recovery evidence after native %s", async status => {
         const f = await recorderStopFixture();
         f.inspect.mockReturnValue(status === "mismatch"
-            ? { status: "mismatch", current: { ...f.identity, startToken: "successor" }, liveness: "alive" }
+            ? { status: "mismatch", current: { ...f.identity, commandHash: "0".repeat(64) }, liveness: "alive" }
             : { status: "unavailable", current: null, liveness: "unknown" });
         expect(failurePayload(await f.stop())).toMatchObject({ reason: "runtime-process-exit-unconfirmed" });
         expect(f.inspect).toHaveBeenCalledTimes(1); expect(vi.getTimerCount()).toBe(0);

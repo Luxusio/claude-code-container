@@ -21,7 +21,7 @@ import * as workspaceCliRemoval from "./workspace/application/cli-removal.js";
 import * as workspaceRemovalPresentation from "./workspace/presentation/workspace-removal-presentation.js";
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
 import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "fs";
+import { mkdirSync, realpathSync, writeFileSync } from "fs";
 import { basename, dirname, join, relative, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import {
@@ -29,6 +29,7 @@ import {
     detectMiseTools,
     formatMiseConfig,
 } from "./scanner.js";
+import { isThere, writeMiseConfig } from "./tooling/adapters/mise-config.js";
 import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 
 import { hasAnyActiveSessionsExcept, retireClipboardServerFromPortFile } from "./clipboard-server.js";
@@ -37,6 +38,7 @@ import { hasLegacyHomeLayoutContainerMounts } from "./home-layout-container-guar
 import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
 import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
 import { formatContainerStartupError } from "./container-restart-guidance.js";
+import { allowHostSocket, hostSocketAllowed, hostSocketAlways } from "./docker-access.js";
 import { maybeAttachCodexClipboardImage } from "./codex-clipboard-image.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
 import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerConfirmedStopped, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer, getContainerStatus } from "./docker.js";
@@ -197,7 +199,7 @@ const DEFAULT_MISE_CONFIG_CONTENT = `[tools]
 function runProjectToolDetection(miseConfigPath: string, scannedFiles: Map<string, string>): undefined {
     const tools = detectMiseTools(scannedFiles);
     console.log(`Found ${scannedFiles.size} version file(s), ${tools.size} tool(s).`);
-    if (tools.size > 0) writeFileSync(miseConfigPath, formatMiseConfig(tools));
+    if (tools.size > 0) writeMiseConfig(miseConfigPath, formatMiseConfig(tools));
     return undefined;
 }
 
@@ -245,7 +247,7 @@ export async function maybeAttachCodexClipboardImageForCommand(
 const miseConfigSetup = createMiseConfigSetup({
     configPath: (projectPath, kind) => join(projectPath, kind === "primary" ? "mise.toml" : ".mise.toml"),
     skipMarkerPath: projectPath => join(DATA_DIR, "mise-prompt-skipped", getProjectId(projectPath)),
-    exists: existsSync,
+    exists: isThere,
     scanVersionFiles,
     chooseCreation: async () => {
         const answer = await prompt(
@@ -256,10 +258,7 @@ const miseConfigSetup = createMiseConfigSetup({
         return answer === "n" || answer === "no" ? "remember-skip" : "skip-once";
     },
     runToolDetection: (_projectPath, configPath, files) => runProjectToolDetection(configPath, files),
-    writeDefaultConfig: path => {
-        writeFileSync(path, DEFAULT_MISE_CONFIG_CONTENT);
-        return undefined;
-    },
+    writeDefaultConfig: path => writeMiseConfig(path, DEFAULT_MISE_CONFIG_CONTENT),
     rememberSkip: path => {
         mkdirSync(dirname(path), {recursive: true});
         writeFileSync(path, "");
@@ -808,6 +807,8 @@ CONTAINER MANAGEMENT:
     ccc stop                Stop current project's container
     ccc rm                  Remove current project's container
     ccc status              Show all containers status
+    ccc docker-access [on|off]
+                            Show or choose whether containers of this folder can use Docker of this computer
     ccc doctor              Health check and diagnostics
     ccc devices             Show device-lab status for this owner
     ccc devices list        List current-project device definitions
@@ -871,10 +872,25 @@ EXAMPLES:
 `);
 }
 
+/** Only for the user on this computer. A container has a home of its own, so nothing in it can choose this for itself. */
+function dockerAccess(folder: string, [wanted, ...rest]: string[]): number {
+    if (rest.length || wanted !== undefined && wanted !== "on" && wanted !== "off") {
+        console.error("Usage: ccc docker-access [on|off]");
+        return 1;
+    }
+    if (wanted) allowHostSocket(folder, wanted === "on");
+    const allowed = hostSocketAllowed(folder);
+    console.log(`Docker access of containers for ${folder}: ${allowed ? "on" : "off"}`);
+    if (hostSocketAlways()) console.log("CCC_DOCKER_SOCKET=1 turns it on for every folder.");
+    if (allowed) console.log("Everything in such a container can control Docker of this computer, and with it reach all of your files. Use this only for projects you trust.");
+    if (wanted) console.log("A container that exists already stays as it is. Copy files that you need from it, then replace it with: ccc rm");
+    return 0;
+}
+
 // === Arg Parsing ===
 /** Commands of ccc itself. Their options and a workspace may stand anywhere, as in `ccc rm @branch`. */
 const OWN_COMMANDS = new Set(["-h", "--help", "help", "-v", "--version", "version", "--default", "stop", "rm", "status",
-    "runtime", "doctor", "devices", "labs", "clean", "profile", "shell", "update"]);
+    "runtime", "docker-access", "doctor", "devices", "labs", "clean", "profile", "shell", "update"]);
 
 /**
  * The workspace and the options of ccc. Everything from the first word on that names another command or an option of
@@ -1143,6 +1159,10 @@ export async function main(): Promise<void> {
 
         case "runtime":
             console.log(formatRuntimeSummary());
+            break;
+
+        case "docker-access":
+            process.exit(dockerAccess(cwd, cmdArgs.slice(1)));
             break;
 
         case "doctor": {

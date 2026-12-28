@@ -1,4 +1,4 @@
-import { trackedHyperVSnapshots, snapshotInventoryConflict, snapshotField, snapshotCheckpointPolicy, snapshotActionReplacement, snapshotInvocationLimits, SNAPSHOT_REPAIR_ALLOWANCE_MS } from "../../domain/lifecycle/hyper-v-snapshots.js";
+import { trackedHyperVSnapshots, snapshotInventoryConflict, snapshotField, snapshotCheckpointPolicy, snapshotActionReplacement, snapshotInvocationLimits, snapshotCreateSettled, snapshotGuestNetwork, SNAPSHOT_REPAIR_ALLOWANCE_MS } from "../../domain/lifecycle/hyper-v-snapshots.js";
 import type { SnapshotAllowance, SnapshotRequest, SnapshotOwnerTarget, SnapshotRepairTarget, SnapshotRepairResult, SnapshotOutcome, SnapshotOutcomeFacts, SnapshotJournal, SnapshotTracked, SnapshotMutationObservation, SnapshotDeleteObservation } from "../../domain/lifecycle/hyper-v-snapshots.js";
 import type { BrokerHyperVSnapshotPorts, SnapshotPublication } from "../../ports/lifecycle/hyper-v-snapshots.js";
 
@@ -40,7 +40,7 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
             return false;
         }
     }
-    async function reconcileSnapshotJournal(ownerId: string, backend: string, deviceId: string, device: Record<string, unknown>, powershell: Connection, retryRestoreSnapshotId?: string, parentDeadlineAt?: number, expectedJournal?: SnapshotJournal): Promise<SnapshotRepairResult> {
+    async function reconcileSnapshotJournal(ownerId: string, backend: string, deviceId: string, device: Record<string, unknown>, powershell: Connection, retryRestoreSnapshotId?: string, parentDeadlineAt?: number, expectedJournal?: SnapshotJournal, createRefused = false): Promise<SnapshotRepairResult> {
         const deadlineAt = parentDeadlineAt ?? ports.now() + SNAPSHOT_REPAIR_ALLOWANCE_MS;
         const assertParentDeadline = (): undefined => {
             ports.remainingTimeout(deadlineAt, 30000);
@@ -63,9 +63,6 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
         if (!journal) {
             assertParentDeadline();
             return {ok:true,device,reconciled:false,journalDisposition:'clear'};
-        }
-        if (journal.tool === "device_snapshot_create" && journal.confirmationRequired && !journal.snapshotId) {
-            return { ok:false,reason:'conflict',journalDisposition:'retain', error: "hyper-v-snapshot-create-outcome-indeterminate" };
         }
         const vmId = snapshotField(device, "vmId");
         const vmName = snapshotField(device, "vmName");
@@ -110,8 +107,11 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
         if (live.some((snapshot) => snapshot.snapshotName !== journal.providerName)) {
             return { ok:false,reason:'conflict',journalDisposition:'retain', error: "hyper-v-snapshot-reconciliation-metadata-invalid" };
         }
+        // A checkpoint under this name can only come from this request. Without one, wait until none can come any more.
         if (journal.tool === "device_snapshot_create" && journal.confirmationRequired
-            && (live.length !== 1 || live[0].snapshotId.toLowerCase() !== (journal.snapshotId || "").toLowerCase())) {
+            && (live.length === 1
+                ? Boolean(journal.snapshotId) && live[0].snapshotId.toLowerCase() !== journal.snapshotId?.toLowerCase()
+                : !(createRefused && !journal.snapshotId) && !snapshotCreateSettled(journal.startedAt, ports.timestamp()))) {
             return { ok:false,reason:'conflict',journalDisposition:'retain', error: "hyper-v-snapshot-create-outcome-indeterminate" };
         }
         let preserveJournalForRestoreRetry = false;
@@ -121,7 +121,8 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
                 return { ok:false,reason:'conflict',journalDisposition:'retain', error: "hyper-v-snapshot-reconciliation-metadata-invalid" };
             }
             if (retryRestoreSnapshotId?.toLowerCase() !== snapshotId) {
-                return { ok:false,reason:'conflict',journalDisposition:'retain', error: "hyper-v-snapshot-restore-outcome-indeterminate" };
+                return { ok:false,reason:'conflict',journalDisposition:'retain', error: "hyper-v-snapshot-restore-outcome-indeterminate",
+                    remedy: `Restore the snapshot "${journal.snapshotName}" (${snapshotId}) again to finish what was interrupted.` };
             }
             preserveJournalForRestoreRetry = true;
         }
@@ -140,6 +141,7 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
                 providerName: journal.providerName,
                 ...(live[0].snapshotType ? { snapshotType: live[0].snapshotType } : {}),
                 createdAt: journal.startedAt,
+                ...snapshotGuestNetwork(backend, device),
             }];
         } else if (journal.tool === "device_snapshot_delete" && live.length === 0) {
             snapshots = tracked.filter((snapshot) => snapshot.id.toLowerCase() !== (journal.snapshotId || "").toLowerCase());
@@ -210,14 +212,18 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
             deviceId,
             device,
             powershell,
-            parsed.tool === "device_snapshot_restore" && typeof parsed.params.snapshotId === "string"
-                ? parsed.params.snapshotId
+            parsed.tool === "device_snapshot_restore"
+                ? typeof parsed.params.snapshotId === "string" ? parsed.params.snapshotId
+                    : trackedHyperVSnapshots(device).find((snapshot) => snapshot.name === parsed.params.snapshotName)?.id
                 : undefined,
             operationDeadlineAt,
         );
-        if (!reconciliation.ok) return { kind:'refused',reason:reconciliation.reason,journalDisposition:'retain',error: reconciliation.error, ownerId, backend: match.backend, deviceId, ...(reconciliation.detail ? { detail: reconciliation.detail } : {})};
+        // The list is how the caller finds the snapshot to restore again.
+        const listsBesideRestore = parsed.tool === "device_snapshot_list" && !reconciliation.ok
+            && reconciliation.error === "hyper-v-snapshot-restore-outcome-indeterminate";
+        if (!reconciliation.ok && !listsBesideRestore) return { kind:'refused',reason:reconciliation.reason,journalDisposition:'retain',error: reconciliation.error, ownerId, backend: match.backend, deviceId, ...(reconciliation.detail ? { detail: reconciliation.detail } : {}), ...(reconciliation.remedy ? { remedy: reconciliation.remedy } : {})};
         assertOperationDeadline();
-        device = reconciliation.device;
+        if (reconciliation.ok) device = reconciliation.device;
         const vmId = typeof device.vmId === "string" ? device.vmId : null;
         const vmName = typeof device.vmName === "string" ? device.vmName : null;
         const diskPath = typeof device.diskPath === "string" ? device.diskPath : null;
@@ -339,6 +345,19 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
                 return { kind:'refused',reason:'conflict',journalDisposition:'retain',error: "hyper-v-snapshot-policy-invalid", ownerId, backend: match.backend, deviceId};
             }
         }
+        const restoresLinux = parsed.tool === "device_snapshot_restore" && match.backend === "linux-vm" && tracked?.guestNetworkReady !== false;
+        const restoreSsh = restoresLinux ? ports.connection('ssh') : null;
+        const restorePrivateRoot = snapshotField(device, "privateRoot");
+        const restoreGuest = {
+            deviceRoot: snapshotField(device, "deviceRoot"),
+            sshPrivateKeyPath: snapshotField(device, "sshPrivateKeyPath"),
+            knownHostsPath: snapshotField(device, "sshKnownHostsPath"),
+            guestUsername: snapshotField(device, "guestUsername"),
+            networkAddress: snapshotField(device, "networkAddress"),
+        };
+        if (restoresLinux && (!restoreSsh || Object.values(restoreGuest).includes(null))) {
+            return { kind:'refused',reason:'conflict',journalDisposition:'retain',error: "hyper-v-linux-guest-metadata-invalid", ownerId, backend: match.backend, deviceId};
+        }
         const snapshotTarget = { vmId, providerName: expectedProviderName, snapshotId: tracked?.id || null };
         const snapshotCreateDeadlineAt = Math.min(operationDeadlineAt, ports.now() + 45000);
         let journal: SnapshotJournal;
@@ -375,7 +394,7 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
                 : parsed.tool === "device_snapshot_restore"
                     ? await ports.restore(powershell, snapshotTarget, {
                         force: parsed.params.force === true,
-                        startAfterRestore: match.backend === "linux-vm",
+                        startAfterRestore: restoresLinux,
                         deadlineAt: operationDeadlineAt,
                     })
                     : await ports.delete(powershell, snapshotTarget, operationDeadlineAt);
@@ -418,7 +437,9 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
             let reconciliation: SnapshotRepairResult | undefined;
             try {
                 ports.remainingTimeout(cleanupDeadlineAt, 30000);
-                reconciliation = await reconcileSnapshotJournal(ownerId, match.stateKey, deviceId, device, powershell, undefined, cleanupDeadlineAt, journal);
+                reconciliation = await reconcileSnapshotJournal(ownerId, match.stateKey, deviceId, device, powershell, undefined, cleanupDeadlineAt, journal,
+                    // Windows itself answered with an error, so nothing is under way any more.
+                    providerErrorKind === null && ports.providerErrorCode(error) !== undefined);
             } catch { /* A failed or expired cleanup leaves the primary result authoritative. */ }
             if (ports.isDeadlineError(error)) throw error;
             if (providerErrorKind === 'untrusted-response' && reconciliation && !reconciliation.ok && reconciliation.reason === 'conflict') {
@@ -436,52 +457,30 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
                     ...(cleanupDetail ? { detail: cleanupDetail } : {}),};
         }
         if (parsed.tool === "device_snapshot_create") ports.remainingTimeout(snapshotCreateDeadlineAt, 45000);
-        assertOperationDeadline();
-        if (parsed.tool === "device_snapshot_restore" && match.backend === "linux-vm") {
+        let guestReady = true;
+        let guestExecution: SnapshotOutcomeFacts<Receipt>['execution'];
+        if (restoreSsh) {
             // A production checkpoint restore leaves the VM off (no saved memory), and device_exec does not
             // auto-start devices. The restore command starts the VM; here we wait for the guest to be
             // SSH-ready so the restored device is immediately usable.
-            const restoreDeviceRoot = snapshotField(device, "deviceRoot");
-            const restorePrivateRoot = snapshotField(device, "privateRoot");
-            const restoreSshPrivateKeyPath = snapshotField(device, "sshPrivateKeyPath");
-            const restoreKnownHostsPath = snapshotField(device, "sshKnownHostsPath");
-            const restoreGuestUsername = snapshotField(device, "guestUsername");
-            const restoreNetworkAddress = snapshotField(device, "networkAddress");
-            const restoreSsh = ports.connection('ssh');
-            if (!restoreSsh || !restoreDeviceRoot || !restoreSshPrivateKeyPath || !restoreKnownHostsPath || !restoreGuestUsername || !restoreNetworkAddress) {
-                return { kind:'refused',reason:'conflict',journalDisposition:'retain',error: "hyper-v-linux-guest-metadata-invalid", ownerId, backend: match.backend, deviceId};
-            }
-            const restoreReadyDeadline = Math.min(operationDeadlineAt, ports.now() + 120000);
-            let restoreGuestReady = false;
-            while (ports.now() < restoreReadyDeadline) {
-                assertOperationDeadline();
-                const restoreReadiness = await ports.sshReady(restoreSsh, {
-                    deviceRoot: restoreDeviceRoot,
+            const readyDeadline = Math.min(operationDeadlineAt, ports.now() + 120000);
+            guestReady = false;
+            while (!guestReady && Math.floor(readyDeadline - ports.now()) > 0) {
+                const readiness = await ports.sshReady(restoreSsh, {
+                    ...(restoreGuest as Record<keyof typeof restoreGuest, string>),
                     ...(restorePrivateRoot ? { privateRoot: restorePrivateRoot } : {}),
-                    sshPrivateKeyPath: restoreSshPrivateKeyPath,
-                    knownHostsPath: restoreKnownHostsPath,
-                    guestUsername: restoreGuestUsername,
-                    networkAddress: restoreNetworkAddress,
-                }, restoreReadyDeadline);
-                if (!restoreReadiness.execution.ok && Math.floor(restoreReadyDeadline - ports.now()) <= 0) {
-                    return { kind:'refused',reason:'provider-failed',journalDisposition:'retain',error: "hyper-v-linux-guest-provider-failed",
-                        ownerId, backend: match.backend, deviceId, execution: restoreReadiness.execution };
-                }
-                assertOperationDeadline();
-                if (ports.now() >= restoreReadyDeadline) break;
-                if (restoreReadiness.ready) {
-                    restoreGuestReady = true;
-                    break;
-                }
-                const sleepMilliseconds = Math.min(2000, Math.floor(restoreReadyDeadline - ports.now()));
-                if (sleepMilliseconds <= 0) break;
-                await ports.sleep(sleepMilliseconds);
+                }, readyDeadline);
+                guestExecution = readiness.execution;
+                guestReady = readiness.ready && ports.now() < readyDeadline;
+                const sleepMilliseconds = Math.min(2000, Math.floor(readyDeadline - ports.now()));
+                if (!guestReady && sleepMilliseconds > 0) await ports.sleep(sleepMilliseconds);
             }
-            assertOperationDeadline();
-            if (!restoreGuestReady) {
-                return { kind:'refused',reason:'provider-failed',journalDisposition:'retain',error: "hyper-v-linux-guest-provider-failed", ownerId, backend: match.backend, deviceId};
-            }
-        }
+        } else assertOperationDeadline();
+        // The restore has happened either way. A guest that is late must not leave it unrecorded, which would block the device.
+        const assertRecordDeadline = guestReady ? assertOperationDeadline : (): undefined => {
+            ports.remainingTimeout(cleanupDeadlineAt, limits.cleanupReserveMilliseconds);
+            return undefined;
+        };
         const now = ports.timestamp();
         const snapshot: SnapshotTracked = tracked || {
             id: observation.snapshotId.toLowerCase(),
@@ -489,12 +488,13 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
             providerName: observation.snapshotName,
             ...(observation.snapshotType ? { snapshotType: observation.snapshotType } : {}),
             createdAt: now,
+            ...snapshotGuestNetwork(match.backend, device),
         };
-        const replacement = snapshotActionReplacement(device, parsed.tool, match.backend, snapshots, snapshot, observation.state, now);
+        const replacement = snapshotActionReplacement(device, parsed.tool, match.backend, snapshots, snapshot, observation.state, now, guestReady);
         const journalConflict = new Error("hyper-v-snapshot-state-conflict");
         const beforePublish = (): undefined => {
             if (!journalMatches(ownerId, match.stateKey, deviceId, journal)) throw journalConflict;
-            return assertOperationDeadline();
+            return assertRecordDeadline();
         };
         let transition: SnapshotPublication;
         try {
@@ -530,9 +530,12 @@ export function createBrokerHyperVSnapshotApplication<Connection,Receipt>(ports:
             }
             return hyperVSnapshotStateConflict(ownerId, String(match.backend), deviceId, transition);
         }
-        assertOperationDeadline();
-        const cleared = ports.clearJournal(ownerId, match.stateKey, deviceId, device, journal, assertOperationDeadline);
+        assertRecordDeadline();
+        const cleared = ports.clearJournal(ownerId, match.stateKey, deviceId, device, journal, assertRecordDeadline);
         if (!cleared.matched) return hyperVSnapshotStateConflict(ownerId, String(match.backend), deviceId, cleared);
+        if (!guestReady) return { kind:'refused',reason:'provider-failed',journalDisposition:'clear',error: "hyper-v-linux-guest-provider-failed",
+            remedy: "The snapshot is restored and the machine is running, but its guest did not answer in time. Start the device again to wait for it.",
+            ownerId, backend: match.backend, deviceId, ...(guestExecution ? { execution: guestExecution } : {}) };
         return {
             kind:parsed.tool === 'device_snapshot_create' ? 'created' : parsed.tool === 'device_snapshot_restore' ? 'restored' : 'deleted',journalDisposition:'clear',ownerId,
                     backend: match.backend,

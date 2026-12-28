@@ -22,12 +22,12 @@ const exact = (ref: string) => ref.startsWith("refs/remotes/") ? ref.slice(13) :
 
 /** What the user can do about a refused start. Nothing when only a new attempt or a repair of CCC helps. */
 export function obstacle(code: string | undefined, details: unknown, plan: StartPlan, branch: string): Obstacle | undefined {
-    const {base,candidates,path,project,checkout} = (details ?? {}) as Record<string,unknown>;
+    const {base,candidates,repository,path,project,checkout} = (details ?? {}) as Record<string,unknown>;
     if (code === "base-missing") return {reason:"mapping",text:(text(base) ? "기준 브랜치 \"" + text(base) + "\"을(를) 저장소에서 찾을 수 없습니다." : "기준으로 삼을 커밋이 없습니다.") + " 저장소를 fetch하거나 매핑을 고치세요."};
     if (code === "base-ambiguous") {
         const choices = (Array.isArray(candidates) ? candidates : []).flatMap(c => text((c as {ref?: unknown})?.ref) ?? []).map(exact).slice(0,6);
-        const known = plan.repositories.some(r => r.base === base) && choices.length > 1;
-        return {reason:"mapping",text:"기준 브랜치 \"" + (text(base) ?? "") + "\"이(가) 서로 다른 커밋을 가리킵니다. 사용할 브랜치를 고르세요.",...(known ? {bases:{base:text(base)!,choices}} : {})};
+        const known = plan.repositories.some(r => r.base === base && (repository === undefined || r.repository === repository)) && choices.length > 1;
+        return {reason:"mapping",text:"기준 브랜치 \"" + (text(base) ?? "") + "\"이(가) 서로 다른 커밋을 가리킵니다. 사용할 브랜치를 고르세요.",...(known ? {bases:{base:text(base)!,choices,...(text(repository) ? {repository:text(repository)!} : {})}} : {})};
     }
     if (code === "branch-exists") return {reason:"copy",text:branch + " 브랜치가 이미 있고 지금 기준 브랜치를 포함하지 않습니다. 그 브랜치로 계속하거나 새 브랜치를 만드세요."};
     // A folder that this project knows can be continued. Any other one belongs to somebody else.

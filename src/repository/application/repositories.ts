@@ -76,14 +76,14 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     /** The base in a managed original is the state of the remote. Asks if this project has local commits on top, for example from a local merge. */
     async function baseOf(project: string, repository: Repository, name: string, sharing = false) {
         const {common} = repository, managed = repository.kind === "managed";
-        const base = chooseBase(name,await git.candidates(common,name),managed);
+        const base = chooseBase(name,await git.candidates(common,name),managed,repository.id);
         if (!managed || sharing || base.ref !== "refs/remotes/origin/" + name) return base;
         const folder = sharedOf(observe(project).filter(m => m.repository?.id === repository.id))?.checkout.path;
         const foreign = new Set(projects.list(true).filter(p => p.id !== project).flatMap(p => p.checkouts.map(c => c.path)));
         const local: Base[] = [];
         for (const {ref,sha,path} of await git.followers(common,name))
             if (((path !== undefined && path === folder) || (ref === "refs/heads/" + name && !foreign.has(path ?? ""))) && !await git.ancestor(common,sha,base.sha)) local.push({ref,sha});
-        if (local.length) throw new RepositoryError("base-ambiguous","The local branch has commits that the remote branch " + name + " does not have. Choose one of them.",{base:name,candidates:[base,...local]});
+        if (local.length) throw new RepositoryError("base-ambiguous","The local branch has commits that the remote branch " + name + " does not have. Choose one of them.",{base:name,candidates:[base,...local],repository:repository.id});
         return base;
     }
     async function refuseUsedBranch(common: string, branch: string) {

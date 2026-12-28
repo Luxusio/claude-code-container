@@ -225,12 +225,17 @@ describe("broker physical lease mutations", () => {
         expect(() => f.app.heartbeat(ownerId, request, budget)).toThrow(fault);
         expect(f.writes).toEqual([]); expect(f.removed).toEqual([]); expect(f.cancelled).toEqual([]);
     });
-    it("does not attest expiry removal or cancel heartbeat when native removal fails", () => {
-        const f = leaseFixture(), expired = lease({ expiresAt: "2000-01-01T00:00:00.000Z" }), fault = new Error("remove denied");
-        f.records.set("phone", expired); f.ports.remove = () => { throw fault; };
-        expect(f.app.heartbeat(ownerId, request)).toMatchObject({ kind: "expired", error: "physical-lease-expired", pruned: false });
-        expect(f.records.get("phone")).toBe(expired);
+    it("renews a lease of its own that ran out while nobody else took the phone", () => {
+        const f = leaseFixture(); f.records.set("phone", lease({ expiresAt: "2000-01-01T00:00:00.000Z" }));
+        expect(f.app.heartbeat(ownerId, request)).toMatchObject({ kind: "renewed" });
+        expect(Date.parse(String(f.records.get("phone")!.expiresAt))).toBeGreaterThan(Date.parse("2000-01-01T00:00:00.000Z"));
+        expect(f.removed).toEqual([]);
+    });
+    it("does not report a release or cancel the heartbeat when native removal fails", () => {
+        const f = leaseFixture(), held = lease(), fault = new Error("remove denied");
+        f.records.set("phone", held); f.ports.remove = () => { throw fault; };
         expect(() => f.app.release(ownerId, request)).toThrow(fault);
+        expect(f.records.get("phone")).toBe(held);
         expect(f.cancelled).toEqual([]);
     });
     it("reports only successful prune removals and leaves a failed record retryable", () => {
@@ -308,12 +313,15 @@ describe("broker managed physical lease renewal", () => {
         expect(f.records.has("phone")).toBe(false); expect(f.timers[0].active).toBe(true);
         f.timers[0].callback(); expect(f.timers[0].active).toBe(false);
     });
-    it("cancels expired renewal even when guarded prune cannot remove the record", () => {
-        const f = leaseFixture(), expired = lease({expiresAt: "2000-01-01T00:00:00.000Z"}); f.records.set("phone", expired);
-        f.ports.remove = () => { throw new Error("native removal"); };
+    it("tries again at the next beat after a renewal that threw", () => {
+        const f = leaseFixture(); f.records.set("phone", lease({expiresAt: "2000-01-01T00:00:00.000Z"}));
+        const write = f.ports.write;
+        f.ports.write = () => { throw new Error("disk full"); };
         f.app.startHeartbeat(ownerId, request.backend, "phone", "device", {claimId: "old-claim", claimNonce: "operation"});
-        f.timers[0].callback();
-        expect(f.records.get("phone")).toBe(expired); expect(f.timers[0].active).toBe(false);
+        expect(() => f.timers[0].callback()).not.toThrow();
+        expect(f.timers[0].active).toBe(true); expect(f.writes).toEqual([]);
+        f.ports.write = write; f.timers[0].callback();
+        expect(f.timers[0].active).toBe(true); expect(f.writes).toHaveLength(1);
     });
     it("retains renewal after failed release and restarts it after successful restoration", () => {
         const f = leaseFixture(), original = lease(), fault = new Error("native removal"); f.records.set("phone", original);
@@ -327,13 +335,6 @@ describe("broker managed physical lease renewal", () => {
         });
         expect(f.timers[1].active).toBe(true); f.timers[1].callback();
         expect(f.records.get("phone")).toMatchObject({claimId: "old-claim", claimNonce: "operation"});
-    });
-    it("propagates callback faults while retaining the registered renewal", () => {
-        const f = leaseFixture(), fault = new Error("native read");
-        f.app.startHeartbeat(ownerId, request.backend, "phone", "device");
-        f.ports.read = () => { throw fault; };
-        expect(() => f.timers[0].callback()).toThrow(fault); expect(f.timers[0].active).toBe(true);
-        expect(f.app.stopHeartbeat(ownerId, request.backend, "phone", "device")).toBe(true);
     });
     it("retains registration when cancellation fails and permits a later retry", () => {
         const f = leaseFixture(), fault = new Error("cancel denied");

@@ -283,13 +283,14 @@ describe("Hyper-V Windows lifecycle reconciliation", () => {
         expect(outcome).not.toHaveProperty("action");
     });
 
-    it.each(["stop", "restart"] as const)("keeps Saved pending without a replay action for %s", intent => {
-        expect(reconcileHyperVVirtualMachine(inspection("Saved"), expectation, intent)).toMatchObject({
-            kind: "pending", intent, reason: "transitioning-or-unknown", action: "wait", virtualMachine: { state: "Saved" },
+    it.each(["stop", "restart", "start"].flatMap(intent => ["Saved", "Paused", "SavedCritical", "OffCritical", "RunningCritical"].map(state => [intent, state])) as ["stop" | "restart" | "start", string][])(
+        "says for %s that a machine in the state %s stays there by itself", (intent, state) => {
+            expect(reconcileHyperVVirtualMachine(inspection(state), expectation, intent)).toMatchObject({
+                kind: "pending", intent, reason: "terminal-state-mismatch", action: intent === "stop" ? "stop" : "start", virtualMachine: { state },
+            });
         });
-    });
 
-    it.each(["Starting", "Stopping", "Saving", "Restoring", "Paused", "SavedCritical", "FutureTransitionState", " Saved "])("does not widen %s into Saved start authority", state => {
+    it.each(["Starting", "Stopping", "Saving", "Restoring", "FutureTransitionState", " Saved "])("waits while the machine is %s", state => {
         expect(reconcileHyperVVirtualMachine(inspection(state), expectation, "start")).toMatchObject({
             kind: "pending", reason: "transitioning-or-unknown", action: "wait", virtualMachine: { state },
         });

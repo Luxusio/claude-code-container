@@ -1,0 +1,57 @@
+name: Development branch
+
+# The branch that everything is merged into before a release. Its broad tests run here, not on the computer of a developer.
+on:
+  push:
+    branches: [claude/project-thread-qr82k3]
+
+concurrency:
+  group: development-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        part: [1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx vitest run --shard=${{ matrix.part }}/4 --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts --exclude src/__tests__/chrome-devtools-integration.test.ts
+
+  page:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Playwright and Chromium, beside the repository
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y > /dev/null
+          npm install playwright-core
+          npx playwright-core install --with-deps chromium
+          echo "PW=$RUNNER_TEMP/pw/node_modules/playwright-core" >> "$GITHUB_ENV"
+          echo "BIN=$(node -p "require('playwright-core').chromium.executablePath()")" >> "$GITHUB_ENV"
+      - run: node scripts/page-checks.mjs --part ${{ matrix.part }}/6

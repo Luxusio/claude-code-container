@@ -1,7 +1,8 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { z } from "zod";
+import { readFileNow, UnsafeFile } from "@ccc/safe-files";
 import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
@@ -25,28 +26,13 @@ export interface Ground { folders: {root: string; below?: string}[]; container?:
 
 const inside = (folder: string, path: string) => { const way = relative(folder,path); return way !== "" && way !== ".." && !way.startsWith(".." + sep) && !isAbsolute(way); };
 const real = (path: string) => { try { return realpathSync(path); } catch { return undefined; } };
-/**
- * Opens a file whose folders a program in a container may swap for links at any moment. From inside of a folder its real
- * place no longer changes, whatever happens to its name. Without a pause, so that nobody else sees the other folder.
- */
-function openWithin(root: string, path: string) {
-    const before = process.cwd();
-    process.chdir(dirname(path));
-    try {
-        const folder = process.cwd();
-        if (folder !== root && !inside(root,folder)) throw new NotShown("The folder changed meanwhile");
-        // Not a pipe, which would never end, and not a link that was put there meanwhile.
-        return openSync("." + sep + basename(path),constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    } finally { process.chdir(before); }
-}
+/** `root` and `path` are real. A program in a container may swap a folder between them for a link at any moment. */
 function readPlain(root: string, path: string) {
-    const handle = openWithin(root,path);
-    try {
-        const stat = fstatSync(handle);
-        if (!stat.isFile()) throw new NotShown("This is no file");
-        if (stat.size > maxFileBytes) throw new NotShown("A file may have at most " + maxFileBytes / 1024 / 1024 + " MB");
-        return readFileSync(handle);
-    } finally { closeSync(handle); }
+    try { return readFileNow(path,maxFileBytes,root); }
+    catch (error) {
+        if (!(error instanceof UnsafeFile)) throw error;
+        throw new NotShown(error.trouble === "large" ? "A file may have at most " + maxFileBytes / 1024 / 1024 + " MB" : error.trouble === "special" ? "This is no file" : "The folder changed meanwhile");
+    }
 }
 /** From the temporary folder of a container, which this computer does not see. */
 async function readInContainer({invocation,containerId}: PreparedDocker, path: string) {
@@ -63,7 +49,6 @@ async function readInContainer({invocation,containerId}: PreparedDocker, path: s
 /** Reads a file that a session gives the user. Only from its own folders and from the folder for temporary files, also after links were followed. */
 export async function readShown({folders,container}: Ground, file: string, temporary = tmpdir()): Promise<{name: string; bytes: Buffer}> {
     const refused = new NotShown("Files that can hold keys or sign-in data are not shown");
-    if (!mayShow(file)) throw refused;
     const taken = (root: string, path: string) => {
         if (!mayShow(relative(root,path))) throw refused;
         return {name:basename(path),bytes:readPlain(root,path)};
@@ -71,8 +56,13 @@ export async function readShown({folders,container}: Ground, file: string, tempo
     for (const {root:folder,below = "."} of folders) {
         const root = real(folder), there = container && posix.join("/project",getProjectId(folder)), own = there && file.startsWith(there + "/") ? join(root ?? folder,file.slice(there.length + 1)) : resolve(root ?? folder,below,file);
         const path = root && real(own);
-        if (path && inside(root,path)) return taken(root,path);
+        // The folder of the session itself may lie below one with sign-in data. Only what leads on from there tells.
+        if (path && inside(root,path)) {
+            if (!mayShow(inside(root,own) ? relative(root,own) : basename(own))) throw refused;
+            return taken(root,path);
+        }
     }
+    if (!mayShow(file)) throw refused;
     if (container) {
         const found = file.startsWith("/tmp/") ? await readInContainer(container,file) : undefined;
         if (found) {

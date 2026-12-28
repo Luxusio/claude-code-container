@@ -181,50 +181,6 @@ function diskDirectoryOf(diskPath: string): string | null {
     return diskPath.slice(0, separator);
 }
 
-/**
- * Says which effect a step can produce, or `null` when it changes nothing that has to be
- * undone. Not "when it succeeds": a step that fails partway can already have created the thing
- * it was making, and `HyperVCreateEffect` says the executor records it at that moment rather
- * than at the end of the step. Compensation for a half-finished copy is the reason.
- *
- * This is what makes "a step cannot be added without saying how to undo it" true rather than
- * merely intended. The switch is exhaustive, so a new step kind fails to compile until it is
- * named here -- and naming it forces the author to decide whether it leaves residue. An
- * `ensure-directory` that found the directory already there produces nothing, which is why
- * this answers in terms of a kind and the executor supplies whether it actually created it.
- */
-export function effectKindOfStep(step: HyperVCreateStep): HyperVCreateEffect["kind"] | null {
-    switch (step.kind) {
-        case "ensure-directory":
-            // Only when it did not already exist. The executor decides that; the plan decides
-            // that this is the step which can produce it.
-            return "directory-created";
-        case "copy-base-image":
-            return "file-created";
-        case "create-vm":
-            return "vm-created";
-        case "rename-adapter":
-        case "set-adapter-mac":
-        case "add-adapter":
-        case "set-processor-count":
-        case "disable-dynamic-memory":
-        case "set-vm-settings":
-        case "set-bios-startup-order":
-        case "configure-firmware":
-            // These change the VM, and removing the VM undoes all of them at once. None leaves
-            // residue that outlives it, so none has an effect of its own.
-            return null;
-        default:
-            return assertEveryStepAccountedFor(step);
-    }
-}
-
-// Reached only if a new member is added to the union without being handled. The parameter type
-// makes that a compile error at the call site rather than a surprise at runtime.
-function assertEveryStepAccountedFor(step: never): never {
-    throw new Error(`hyper-v-create-step-unhandled:${JSON.stringify(step)}`);
-}
-
 function assertEveryEffectCompensated(effect: never): never {
     throw new Error(`hyper-v-create-effect-uncompensated:${JSON.stringify(effect)}`);
 }

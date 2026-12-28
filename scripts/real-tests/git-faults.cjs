@@ -78,6 +78,9 @@ sandbox(async t => {
         const page = await t.page(context,server.url), panel = page.locator('[data-panel="git"]');
         page.setDefaultTimeout(patience);
         const choose = async key => {
+            // The list on the left has the projects. Their sessions are reached inside of them.
+            const own = Object.values(sessions).find(s => "s:" + s.id === key);
+            if (own) return void await page.evaluate(to => { location.hash = to; },"#p/" + own.project + "/" + own.id);
             await page.locator(`.tree [data-key="${key}"]`).click();
             await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,key);
         };
@@ -94,6 +97,13 @@ sandbox(async t => {
             row:name => panel.locator(".git-work .git-row",{hasText:name}),
             subject:name => panel.locator(".git-graph .subject",{hasText:name}),
             count:action => sent.filter(b => b.action === action).length};
+    }
+
+    /** The other folder is offered as soon as its state is known. */
+    async function pickBeside(v) {
+        const folder = v.panel.locator(".git-bar .ui-select").first();
+        const label = await t.until(async () => (await offeredBy(folder)).find(name => name.includes("beside —")),"the other folder");
+        await pickFrom(folder,{label});
     }
 
     /** The line of this commit is selected and can be seen. */
@@ -1065,7 +1075,7 @@ sandbox(async t => {
             await t.delay(1500);
             assert.equal(v.count("gitRun"),1);
             assert.equal(await v.notice.getByText(refused).count(),0);
-            await v.row("a.txt").last().click();
+            await v.row("a.txt").first().click();
             await v.panel.locator(".git-code .plus",{hasText:"LINE 33"}).locator(".gutter").click();
             await v.button("선택한 1줄 스테이징").dblclick();
             await t.until(() => git("diff","--cached").includes("+LINE 33"),"staged");
@@ -1121,7 +1131,7 @@ sandbox(async t => {
             const {git,put} = beside;
             put("a.txt","staged\n"); git("add","a.txt"); put("a.txt","more\n"); put("c.txt","changed\n");
             const v = await open({},"p:" + id("left"));
-            await pickFrom(v.panel.locator(".git-bar .ui-select"),{label:(await offeredBy(v.panel.locator(".git-bar .ui-select").first())).find(name => name.includes("beside —"))});
+            await pickBeside(v);
             await t.until(async () => await v.row("a.txt").count() === 2,"both parts");
             for (const name of ["a.txt","a.txt","c.txt"].entries()) await v.row(name[1]).nth(name[0] === 1 ? 1 : 0).click({modifiers:["ControlOrMeta"]});
             await v.panel.locator(".git-work .git-list").press("Space");
@@ -1160,7 +1170,7 @@ sandbox(async t => {
                 put("c.txt","changed\n");
                 for (const remote of ["ra","rb"]) git("update-ref","-d",`refs/remotes/${remote}/main`);
                 const v = await open(answers,"p:" + id("left"));
-                await pickFrom(v.panel.locator(".git-bar .ui-select"),{label:(await offeredBy(v.panel.locator(".git-bar .ui-select").first())).find(name => name.includes("beside —"))});
+                await pickBeside(v);
                 await v.row("c.txt").waitFor();
                 await v.row("a.txt").waitFor();
                 answers.gitRun = route => v.count("gitRun") === 1 ? gate.answer(route) : works ? route.continue() : fail(route);
