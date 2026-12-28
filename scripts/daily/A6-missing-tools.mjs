@@ -5,7 +5,7 @@ import { task } from "./kit.mjs";
 await task("A6","도구가 없을 때",async t => {
     const project = t.folder("가게",{files:{"읽어보기.md":"# 가게\n"}});
     t.settleClaude(project); t.settleCodex(project);
-    const missing = ["git","docker","claude","codex"];
+    const missing = ["git","docker","podman","claude","codex"];
     // A Mac without Apple's tools has a /usr/bin/git that only offers them. DAILY_GIT=offer: this is such a Mac.
     const offer = process.env.DAILY_GIT === "offer";
     t.without(...missing.filter(name => name !== "git" || !offer));
