@@ -4,7 +4,7 @@
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -39,6 +39,8 @@ export function kill(pid) {
 }
 
 function chmodAll(path, writable) {
+    // The mark "read only" of a folder means nothing on Windows.
+    if (windows) return void execFileSync("icacls",[path,...(can ? ["/remove:d",process.env.USERNAME] : ["/deny",process.env.USERNAME + ":(OI)(CI)(WD,AD,WA,WEA,DC,DE)"]),"/Q"],{stdio:"ignore",windowsHide:true});
     const isFolder = lstatSync(path).isDirectory();
     if (writable) chmodSync(path,isFolder ? 0o755 : 0o644);
     if (isFolder) for (const name of readdirSync(path)) chmodAll(join(path,name),writable);
@@ -109,6 +111,24 @@ export async function task(id, title, run, options = {}) {
         /** Nobody can write in this folder until `unlock`. */
         lock: path => chmodAll(path,false), unlock: path => chmodAll(path,true),
         git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true}).trimEnd(),
+        /** A computer on which these programs were never installed: nothing that starts later finds them on its PATH. */
+        without(...names) {
+            // Otherwise CCC finds on Windows what is installed for everybody, whatever PATH says.
+            env.CCC_PROGRAM_FOLDERS = "given";
+            const path = Object.keys(env).find(n => n.toUpperCase() === "PATH"), files = names.flatMap(n => windows ? [n + ".exe",n + ".cmd",n + ".ps1",n] : [n]);
+            env[path] = env[path].split(delimiter).filter(Boolean).flatMap((folder, i) => {
+                if (!files.some(f => existsSync(join(folder,f)))) return [folder];
+                if (windows && /^[a-z]:\\windows\\system32\\?$/i.test(folder)) throw new Error("Remove " + files.filter(f => existsSync(join(folder,f))) + " from " + folder + " before this task. Nothing works without that folder.");
+                // The folder has the programs of the system in it as well, so they stay. Windows gives each program a folder.
+                const rest = join(base,"path-" + names.join("-") + i);
+                mkdirSync(rest);
+                for (const name of readdirSync(folder)) if (!files.includes(name.toLowerCase())) {
+                    if (!windows) symlinkSync(join(folder,name),join(rest,name));
+                    else if (folder.includes("node_modules")) writeFileSync(join(rest,name),readFileSync(join(folder,name),"utf8").replaceAll("%dp0%",folder).replaceAll("$basedir",folder));
+                }
+                return [rest];
+            }).join(delimiter);
+        },
         /** A terminal window with the shell of this system. */
         terminal(cwd = home, {cols = 160,rows = 40,shell = windows ? "powershell.exe" : process.platform === "darwin" ? "/bin/zsh" : "/bin/bash",env:more = {}} = {}) {
             const screen = new Terminal({cols,rows,allowProposedApi:true,scrollback:20000});
@@ -171,6 +191,8 @@ export async function task(id, title, run, options = {}) {
             }};
         },
         problems: [],
+        /** How the checks of the page get around in it. */
+        moves:require("../real-tests/page-moves.cjs"),
         picture: (page, name) => picture(page,name),
         /** A new-session dialog, filled in with the mouse. `tool`: claude, codex, agy or shell. Runs on this computer. */
         async session(page, project, tool, environment = "local") {
@@ -210,6 +232,8 @@ export async function task(id, title, run, options = {}) {
     const result = {id,title,system:process.platform,arch:process.arch,result:bad ? "failed" : done ? "passed" : "not tried",seconds:Math.round((Date.now() - began) / 1000),steps,notes};
     writeFileSync(join(out,`${id}-${process.platform}.json`),JSON.stringify(result,null,1));
     console.log(result.result.toUpperCase() + " " + id + " " + title);
+    // Windows can wait for ever for the end of a terminal that was closed. The result is written.
+    if (windows) { await delay(500); process.kill(process.pid,"SIGKILL"); }
     process.exit(bad ? 1 : 0);
 }
 

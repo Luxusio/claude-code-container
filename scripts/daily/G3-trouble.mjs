@@ -79,7 +79,7 @@ await task("G3","주변이 잘못될 때",async t => {
     await part("the project folder gets another name while Claude works in it, and is connected again",async () => {
         const away = join(t.home,"가게 새이름");
         await t.session(page,"가게 shop","claude"); await field.waitFor(); await say("하나"); await log.getByText("답: 하나").waitFor();
-        renameSync(project,away);
+        if (!goes(() => renameSync(project,away))) return t.note("Windows does not give a folder another name while a session works in it");
         await page.getByText("폴더 없음").first().waitFor({timeout:10000});
         await say("둘"); await look("moved",5000);
         await page.locator('[data-tool="git"]').click(); await look("moved-git",2000);
@@ -94,7 +94,7 @@ await task("G3","주변이 잘못될 때",async t => {
         const gone = t.folder("지울 폴더",{files:{"글.md":"하나\n"}});
         t.settleClaude(project,other,gone);
         await add(gone); await t.session(page,"지울 폴더","claude"); await field.waitFor(); await say("하나"); await log.getByText("답: 하나").waitFor();
-        rmSync(gone,{recursive:true});
+        if (!goes(() => rmSync(gone,{recursive:true}))) return t.note("Windows does not delete a folder in which a session works");
         await say("둘"); await look("deleted",5000);
         await page.getByText("지울 폴더").first().click(); await look("deleted-project",2000);
         await page.getByLabel(/지울 폴더.*새 세션|새 세션/).first().click().catch(() => t.note("no way to a new session in the page")); await look("deleted-new",1500);
@@ -162,6 +162,8 @@ await task("G3","주변이 잘못될 때",async t => {
     await part("the server ends with Ctrl+C",() => server.stop());
 },{on:small});
 
+/** Windows refuses it while a program works in that folder. */
+function goes(change) { try { change(); return true; } catch (error) { if (process.platform !== "win32" || !["EBUSY","EPERM","EACCES"].includes(error.code)) throw error; return false; } }
 /** Leaves not one byte. */
 function fill(path) {
     const file = openSync(path,"w");

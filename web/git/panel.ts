@@ -114,11 +114,7 @@ class GitPanel implements Panel, Git {
             same:() => this.look(false),
             readable:() => this.message.done("state"),
             failed:error => {
-                if (error instanceof RequestError && error.code === "not-a-repository" && insideOf(error)) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${insideOf(error)} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,
-                    {kind:"state",about:"state",next:{label:"이 폴더만 따로 기록",run:() => this.apart()}});
-                else if (error instanceof RequestError && error.code === "not-a-repository") this.message.say("이 폴더는 아직 변경을 기록하지 않습니다. 시작하면 무엇이 바뀌었는지 여기서 보고, 저장하고, 되돌릴 수 있습니다.",
-                    {kind:"state",about:"state",next:this.start});
-                else this.message.fail(error,{about:"state",again:() => this.folder.poll()});
+                if (!this.unrecorded(error)) this.message.fail(error,{about:"state",again:() => this.folder.poll()});
                 this.history.stall();
             },
             gone:next => {
@@ -200,6 +196,16 @@ class GitPanel implements Panel, Git {
         if (isCancelled(error)) this.message.say(error.original); else this.message.fail(error);
     }
     private readonly start = {label:"변경 기록 시작",run:() => this.begin()};
+    /** That nothing is recorded here is no failure of what was asked, and the way on is the same whoever learns it first. */
+    private unrecorded(error: unknown) {
+        if (!(error instanceof RequestError) || error.code !== "not-a-repository") return false;
+        const above = insideOf(error);
+        if (above) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${above} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,
+            {kind:"state",about:"state",next:{label:"이 폴더만 따로 기록",run:() => this.apart()}});
+        else this.message.say("이 폴더는 아직 변경을 기록하지 않습니다. 시작하면 무엇이 바뀌었는지 여기서 보고, 저장하고, 되돌릴 수 있습니다.",
+            {kind:"state",about:"state",next:this.start});
+        return true;
+    }
     /** A repository inside of another one hides the outer one from every command in this folder, also from those of the agents. */
     private async apart() {
         const here = this.choices.now("folder");
@@ -232,7 +238,7 @@ class GitPanel implements Panel, Git {
             return true;
         } catch (error) {
             if (!current()) return true;
-            if (!signal.aborted) this.message.fail(error,{about,again:repeated,choice,repeat});
+            if (!signal.aborted) { if (!this.unrecorded(error)) this.message.fail(error,{about,again:repeated,choice,repeat}); }
             // What the panel repeats by itself is still marked as missing.
             else if (!repeat) this.cut.push({about,current,again:repeated});
             return false;

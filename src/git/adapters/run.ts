@@ -7,7 +7,7 @@ import { names } from "./files.js";
 import { freeze, type Seen } from "./frozen.js";
 import { closed, type Stray } from "./links.js";
 import { change, ruleOf, type Args, type WriteOptions } from "./process.js";
-import type { Place } from "./question.js";
+import { unstarted, type Place } from "./question.js";
 
 export { redact, type WriteOptions, type Written } from "./process.js";
 export { maybe, read, text, type Place, type ReadOptions, type Result } from "./question.js";
@@ -40,6 +40,8 @@ export interface Source extends Place, Seen {}
 declare const asked: unique symbol;
 /** The user has allowed every command that this repository names, and every hook in it. */
 export type Trusted<P extends Source = Source> = P & {readonly [asked]: true};
+/** Begins to keep what changes in a folder. It records nothing yet. */
+export const initialize = (cwd: string) => change(cwd,["init","--quiet"]).catch(unstarted);
 type Writing = Args<"change" | "note">;
 export const strayText = ({path,to}: Stray) => to === undefined
     ? "이 저장소의 .git 안에 Git이 안전하게 쓸 수 없는 항목이 있습니다. 바꾼 것은 없습니다. 지우거나 실제 파일로 바꾼 뒤 다시 시도하세요: " + path
