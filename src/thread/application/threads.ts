@@ -5,7 +5,7 @@ import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
 import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
-    type Reach, type State, type Thread, type ThreadState, type Words, type Work } from "../domain/index.js";
+    type Decision, type Reach, type State, type Thread, type ThreadState, type Words, type Work } from "../domain/index.js";
 
 export class ThreadError extends CccError {
     constructor(code: "not-permitted" | "invalid" | "not-found" | "limit" | "conflict" | "unsupported" | "conversation-open", message: string) { super(code,message); this.name = "ThreadError"; }
@@ -279,11 +279,11 @@ export function createThreads(ports: Ports) {
             return true;
         },
         /** For the next prompt of a session. */
-        briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean) {
+        briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean, confined = false) {
             const state = store(project).read(), keys = keysOf(session), main = isMain(project,session);
             // A project without a main session and without decisions works as before.
             if (!state.main && !state.decisions.length) return "";
-            const heard = keys.map(k => state.heard[k]).find(h => h !== undefined), last = state.decisions.at(-1)?.id, text = briefing(state,{main,keys},first,heard,fits);
+            const heard = keys.map(k => state.heard[k]).find(h => h !== undefined), last = state.decisions.at(-1)?.id, text = briefing(state,{main,keys,confined},first,heard,fits);
             // What did not go out was not heard.
             if (text === undefined) return undefined;
             if (last !== undefined && last !== heard) store(project).update(s => {
@@ -305,7 +305,7 @@ export function createThreads(ports: Ports) {
             const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(t.project ?? project,t.session)] as const] : []));
             return {main:main && {...(main.session ? {session:main.session.id} : {talk:{id:main.talk.id,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),
                 threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,work:_work,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {}),...(asks.get(t.id)?.length ? {asks:asks.get(t.id)} : {})})),
-                decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
+                decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,inside:_inside,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
         },
         /** For the main session: a part of the list, with the last words. */
         async index(project: string, {search = "",skip = 0}: {search?: string; skip?: number}) {
@@ -394,7 +394,7 @@ export function createThreads(ports: Ports) {
         },
         decisions:(project: string) => store(project).read().decisions.filter(d => !d.over),
         /** Of the user, recorded by the session in which it was made. */
-        decide(project: string, session: string, asked: (session: string) => boolean, {topic,text,replaces = [],id}: {topic: string; text: string; replaces?: string[]; id: string}) {
+        decide(project: string, session: string, asked: (session: string) => boolean, {topic,text,replaces = [],id,confined = false}: {topic: string; text: string; replaces?: string[]; id: string; /** The session cannot leave its container. */ confined?: boolean}) {
             const by = keysOf(session)[0], main = store(project).read().main;
             // All other conversations follow it as a decision of the user.
             if (!store(project).read().decisions.some(d => d.id === id) && !asked(session))
@@ -406,7 +406,7 @@ export function createThreads(ports: Ports) {
                 if (against.length) throw new ThreadError("conflict","There is already a decision about this topic: " + JSON.stringify(against.map(({id,text}) => ({id,text})))
                     + ". Nothing was recorded. If it says the same, leave it. Otherwise tell the user about it and ask which one counts. If the new one does, call decision_add again with the old ID in `replaces`.");
                 for (const d of s.decisions) if (replaces.includes(d.id)) d.over = true;
-                const decision = {id,topic,text,by,at:now()};
+                const decision: Decision = {id,topic,text,by,at:now(),...(confined ? {inside:true} : {})};
                 s.decisions.push(decision);
                 // Those that no longer hold go first.
                 while (s.decisions.length > limits.decisions) s.decisions.splice(Math.max(0,s.decisions.findIndex(d => d.over)),1);

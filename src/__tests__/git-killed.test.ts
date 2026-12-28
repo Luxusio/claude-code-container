@@ -35,8 +35,10 @@ const kill = async () => expect((await killedAfter(2,goOn(),/^writeFileSync .*[\
 /** Git has done everything in the private folder, and nobody has looked yet. */
 const finished = () => expect.poll(() => log().join(),{timeout:20000}).toBe(all.join());
 
+// Node ends the programs that it has started with itself on Windows, so no Git goes on alone there. The last test holds everywhere.
+const goesOnAlone = it.skipIf(process.platform === "win32");
 describe("a server that is killed while a rebase goes on", () => {
-    it("gets the result of Git from the next one", async () => {
+    goesOnAlone("gets the result of Git from the next one", async () => {
         stop();
         await kill(); await finished();
         const status = await (await restarted()).status();
@@ -44,7 +46,7 @@ describe("a server that is killed while a rebase goes on", () => {
         expect(log("HEAD")).toEqual(all);
     });
 
-    it("leaves what the user has done since then", async () => {
+    goesOnAlone("leaves what the user has done since then", async () => {
         stop();
         await kill(); await finished();
         box.git("rebase","--abort");
@@ -53,7 +55,7 @@ describe("a server that is killed while a rebase goes on", () => {
         expect([status.operation,status.branch,status.head,left()]).toEqual([undefined,"main",mine,[]]);
     });
 
-    it("leaves a commit that no branch leads to, and names the one that Git had made", async () => {
+    goesOnAlone("leaves a commit that no branch leads to, and names the one that Git had made", async () => {
         stop();
         box.git("branch","keep");
         // Git stops again at a second conflict, so its result is no branch.

@@ -16,7 +16,7 @@ interface Ports {
         keep(project: string, used: ReadonlySet<string>): void;
     };
     /** Opens a session with this work. The same request gives the same session. */
-    begin(project: string, task: Task, tool: "claude" | "codex", request: string): Promise<string>;
+    begin(project: string, task: Task, tool: "claude" | "codex" | undefined, request: string): Promise<string>;
 }
 export interface Addition { title: string; steps?: NewStep[]; /** The session that adds it begins with it at once. */ start?: boolean; request?: string }
 export type ShownTask = Task & {shown: Shown};
@@ -114,7 +114,7 @@ export function createTasks({store,look,now,id,changed,images,begin}: Ports) {
             return shown(done,seen);
         }),
         /** Gives a task to a session of its own. Pressing twice finds the same one. */
-        async give(project: string, task: string, revision: number, tool: "claude" | "codex") {
+        async give(project: string, task: string, revision: number, tool?: "claude" | "codex") {
             const seen = await look(project), before = find(store(project).read(),task);
             if (before.session && seen?.runs(seen.now(before.session)) !== false && before.state !== "todo") return shown(before,seen);
             if (before.revision !== revision) throw new TaskError("changed","The task was changed meanwhile.");

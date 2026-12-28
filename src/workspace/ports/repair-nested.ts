@@ -34,7 +34,9 @@ export interface NestedWorkspaceRepairPorts<A extends WorkspaceRepairAuthority> 
     registeredWorktreePath(source: string, destination: string): boolean;
     restoreQuarantinedMissingWorktreeRegistration(receipt: A["QuarantinedMissingWorktreeRegistration"]): void;
     branchExistsInRepo(source: string, branch: string): "local" | "remote" | "none";
-    prepareWorktreeCreation(source: string, destination: string, branch: string, action: WorktreeRepoResult["action"], guard: () => void, base: string): { expectedBranchOid: A["BranchCreationFence"]; destinationIdentity: A["DirectoryIdentity"] };
+    /** The commit that a checkout wants for a repository in it. Null if it records none. */
+    recordedCommit(checkout: string, name: string, repository: string): string | null;
+    prepareWorktreeCreation(source: string, destination: string, branch: string, action: WorktreeRepoResult["action"], guard: () => void, base: string, start?: string): { expectedBranchOid: A["BranchCreationFence"]; destinationIdentity: A["DirectoryIdentity"] };
     runPreparedWorktreeAdd(source: string, destination: string, branch: string, oid: string, identity: A["DirectoryIdentity"], guard: () => void, sourceIdentity: A["NestedRepositoryIdentity"]): { result: WorkspaceRepairGitObservation; registrationFence: A["WorktreeRegistrationFence"] | null };
     requireWorktreeRegistrationFence(fence: A["WorktreeRegistrationFence"] | null, destination: string): A["WorktreeRegistrationFence"];
     pinnedNestedRepositoryEnvironment(identity: A["NestedRepositoryIdentity"]): A["Environment"];

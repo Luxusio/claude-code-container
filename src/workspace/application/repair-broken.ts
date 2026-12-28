@@ -1,4 +1,5 @@
 import type { WorktreeRepoResult } from "../domain/creation-result.js";
+import { repositoryAround } from "../domain/source-entry.js";
 import type { WorkspaceRepairAuthority } from "../domain/repair-authority.js";
 import type { BrokenWorkspaceRepairPorts } from "../ports/repair-broken.js";
 
@@ -177,6 +178,12 @@ export function createBrokenWorkspaceRepair<A extends WorkspaceRepairAuthority>(
             operationGuard();
             const action: WorktreeRepoResult["action"] = existence === "local" ? "worktree-existing"
                 : existence === "remote" ? "worktree-remote" : "worktree-new";
+            const around = repositoryAround(sourceRepo.name, sourceEntries);
+            const recorded = action !== "worktree-new" ? null : ports.recordedCommit(
+                around === null ? wsPath : ports.join(wsPath, ...around.split("/")),
+                around === null ? sourceRepo.name : sourceRepo.name.slice(around.length + 1),
+                sourceRepo.path,
+            );
             creation = {
                 action,
                 ...ports.withPinnedNestedRepository(
@@ -188,6 +195,7 @@ export function createBrokenWorkspaceRepair<A extends WorkspaceRepairAuthority>(
                         action,
                         operationGuard,
                         ports.dirname(wsPath),
+                        recorded ?? undefined,
                     ),
                 ),
             };
