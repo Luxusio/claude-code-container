@@ -6,7 +6,7 @@ import { pastEvents } from "../adapters/past-events.js";
 import { pastSteps } from "../adapters/past-steps.js";
 import { fileRuns, type Kept } from "../adapters/run-store.js";
 import { sandbox } from "../adapters/sandbox.js";
-import { ruleStore, sessionStore, type OpenSession } from "../adapters/state.js";
+import { beforeStore, ruleStore, sessionStore, type OpenSession } from "../adapters/state.js";
 import { builtin, builtinSteps, continuing, inProject, localRegistry, outsideFolders } from "../adapters/steps.js";
 import { dropSecret, hasSecret, renewSecret, tellOrigin, toldOrigin, verifiedDelivery } from "../adapters/webhook.js";
 import { createEngine } from "../application/engine.js";
@@ -14,6 +14,7 @@ import { preview, type PreviewPorts } from "../application/preview.js";
 import { trial } from "../application/trial.js";
 import { createRules, type Incoming } from "../application/rules.js";
 import { controls, isControl } from "../domain/control.js";
+import { answered, isEmpty, looked, nothingBefore, unasked, type Before } from "../domain/first-look.js";
 import { tooOften } from "../domain/frequency.js";
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
 import { activeVersion, allSteps, type Catalog, type Definition, type Rule, type TriggerInfo } from "../domain/rule.js";
@@ -265,6 +266,45 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     const watchers = new Map<string,{key: string; abort: AbortController}>();
     /** Triggers that did not begin to watch. They are asked again, like the ones that report their trouble themselves. */
     let refusedAt: number | undefined;
+    /** What was there before CCC began to watch, and what the user says about it. */
+    const before = beforeStore(), beforeKey = (rule: string) => "automation:before:" + rule;
+    /** Rules whose question the Inbox could not store yet. */
+    const unheard = new Set<string>();
+    /** Asks about what waits for an answer, or takes the question back. The same question again is no news. */
+    function askBefore(rule: Rule, {asked}: Before) {
+        try {
+            if (!asked.length) services.inbox?.close(beforeKey(rule.id));
+            else services.inbox?.raise({key:beforeKey(rule.id),kind:"question",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|before"},
+                text:`이미 있던 ${asked[0].startsWith("issue.") ? "이슈" : "이벤트"} ${asked.length}개도 시작할까요? 답할 때까지 시작하지 않습니다. 새로 오는 것은 그대로 시작합니다.`,
+                choices:[{id:"all",label:"모두 시작"},{id:"new",label:"새로 오는 것만"}]});
+            unheard.delete(rule.id);
+        } catch (error) { if (!unheard.has(rule.id)) report(error); unheard.add(rule.id); }
+    }
+    const beforeOf = (rule: string) => before.read()[rule] ?? nothingBefore;
+    function changeBefore(rule: string, next: (now: Before) => Before) {
+        const {[rule]:now = nothingBefore} = before.read(), then = next(now);
+        if (canonical(now as unknown as Json) !== canonical(then as unknown as Json)) before.update(all => { if (isEmpty(then)) delete all[rule]; else all[rule] = then; });
+        return then;
+    }
+    /** Decides about everything that the first look found. */
+    function lookedFirst(rule: Rule, events: Incoming[]) {
+        // One that is too large starts nothing, and `begin` tells that.
+        const wouldStart = (e: Incoming) => !runs.read(rules.runOf(rule.id,e.id)) && rules.matches(e,() => [],() => 0,rule.id).matched.length > 0;
+        const found = events.filter(wouldStart).map(e => e.id);
+        let start: string[] = [];
+        const now = changeBefore(rule.id,known => { const result = looked(known,found); start = result.start; return result.next; }), wanted = new Set(start);
+        askBefore(rule,now);
+        return events.filter(e => wanted.has(e.id));
+    }
+    /** False: nobody waits for this answer any more. */
+    function answerBefore(id: string, all: boolean) {
+        const rule = rules.list().find(r => r.id === id);
+        if (!rule?.enabled || !beforeOf(id).asked.length) return false;
+        changeBefore(id,now => answered(now,all));
+        // It starts to watch anew, so the service offers them again.
+        if (all) { watchers.get(id)?.abort.abort(); watchers.delete(id); watch(); }
+        return true;
+    }
     interface Watched { key: string; rule: Rule; trigger: Contributed<AutomationTrigger>; type: string; values: ReturnType<typeof triggerValues> }
     /** Plugin triggers run exactly while a rule that uses them is on. */
     function watch() {
@@ -288,6 +328,11 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             watchers.delete(id);
         }
         for (const id of [...troubles.keys()]) if (!wanted.has(id) && !missing.has(id)) works(id);
+        for (const [id,{asked}] of Object.entries(before.read())) if (asked.length && !wanted.has(id) && !missing.has(id)) {
+            changeBefore(id,unasked);
+            unheard.delete(id);
+            try { services.inbox?.close(beforeKey(id)); } catch (error) { report(error); }
+        }
         for (const {rule,type} of missing.values())
             troubled(rule,"시작 조건을 제공하는 플러그인을 찾을 수 없습니다. 플러그인이 켜져 있는지 확인하세요: " + type,starts);
         refusedAt = undefined;
@@ -298,25 +343,36 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         const abort = new AbortController(), {signal} = abort;
         const current = () => !signal.aborted && !stopped;
         watchers.set(id,{key,abort});
-        let heard = false, looked = false;
+        let heard = false;
+        /** What the first look finds. A trigger that tells its state has looked once when it says that all is well. One of an installed plugin never says it. */
+        let first: Incoming[] | undefined = trigger.plugin.revision ? undefined : [];
+        const later = (take: (failed: (error: unknown) => void) => void) => {
+            const own: Reported = {tries:0,take:() => take(error => postpone(own,error))};
+            reported.push(own);
+            void feed();
+        };
         try {
             trigger.watch(values.values,event => {
-                // One that tells its state has looked once when it says that all is well. A trigger of an installed plugin never says it.
-                const backlog = !looked && event.at === undefined && !trigger.plugin.revision;
-                const own: Reported = {tries:0,take() {
+                const incoming = {id:type + ":" + event.id,type,data:event.data as Json};
+                if (first && event.at === undefined) { first.push(incoming); return; }
+                later(failed => {
                     // What was there before the user turned the rule on is not new.
                     const from = current() ? rules.list().find(r => r.id === id) : undefined;
                     if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
-                    offer(rule,{id:type + ":" + event.id,type,data:event.data as Json},backlog,error => postpone(own,error));
-                }};
-                reported.push(own);
-                void feed();
+                    const {asked,declined} = beforeOf(id);
+                    if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,false,failed);
+                });
             },signal,problem => {
                 if (!current()) return;
                 if (problem) troubled(rule,problem.message,problem.user ? 0 : passes);
                 else if (!heard || troubles.has(id)) works(id);
                 heard = true;
-                looked ||= !problem;
+                if (problem || !first) return;
+                const events = first;
+                first = undefined;
+                if (events.length || Object.hasOwn(before.read(),id)) later(() => {
+                    if (current()) for (const event of lookedFirst(rule,events)) later(failed => { if (current()) offer(rule,event,true,failed); });
+                });
             });
             // A trigger of an installed plugin says nothing about its state. Its plugin does.
             if (trigger.plugin.revision || !heard && troubles.has(id)) works(id);
@@ -535,6 +591,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function round() {
         schedules();
         lookAround();
+        for (const id of unheard) { const rule = rules.list().find(r => r.id === id); if (rule?.enabled) askBefore(rule,beforeOf(id)); else unheard.delete(id); }
         if (postponed.length) { reported.push(...postponed.splice(0)); void feed(); }
         for (const id of dropped.keys()) if (queued(id) < maxQueued / 2) {
             dropped.delete(id);
@@ -641,10 +698,14 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 }
             },
         },
-        remove(rule: string) { rules.remove(rule); halted.delete(rule); dropped.delete(rule); settle(rule,["often","full","dropped","trigger"]); pastEvents.clear(rule); dropSecret(rule); services.inbox?.close(movedKey(rule)); publishRules(); },
+        remove(rule: string) { rules.remove(rule); halted.delete(rule); dropped.delete(rule); settle(rule,["often","full","dropped","trigger"]); pastEvents.clear(rule); changeBefore(rule,() => nothingBefore); askBefore({id:rule} as Rule,nothingBefore); dropSecret(rule); services.inbox?.close(movedKey(rule)); publishRules(); },
         async open() {
             services.inbox?.onAnswer("automation",({id,choice,text}) => {
                 const at = id.indexOf("|"), run = id.slice(0,at), wait = id.slice(at + 1);
+                if (wait === "before") {
+                    if (!answerBefore(run,choice === "all")) throw Object.assign(new Error("이 질문은 더 이상 답할 수 없습니다."),{code:"gone"});
+                    return;
+                }
                 if (wait === "failed" || wait === "done" || wait === "often") return;
                 try { engine.answer(run,wait,{...(choice === undefined ? {} : {choice}),...(text === undefined ? {} : {text})}); }
                 catch (error) {
@@ -656,6 +717,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 }
             },({id,choice,text}) => {
                 const at = id.indexOf("|");
+                if (id.slice(at + 1) === "before") return beforeOf(id.slice(0,at)).asked.length ? "not-done" : "done";
                 // The run itself knows. If it does not have the answer, sending it again is safe.
                 return engine.answered(id.slice(0,at),id.slice(at + 1),{...(choice === undefined ? {} : {choice}),...(text === undefined ? {} : {text})}) ? "done" : "not-done";
             });

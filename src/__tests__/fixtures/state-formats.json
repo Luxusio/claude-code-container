@@ -814,6 +814,44 @@
    "type": "object"
   }
  },
+ "automation/before.json": {
+  "1": {
+   "additionalProperties": {
+    "additionalProperties": false,
+    "properties": {
+     "agreed": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "asked": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "declined": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "asked",
+     "declined",
+     "agreed"
+    ],
+    "type": "object"
+   },
+   "propertyNames": {
+    "format": "uuid",
+    "type": "string"
+   },
+   "type": "object"
+  }
+ },
  "automation/rules.json": {
   "1": {
    "$defs": {

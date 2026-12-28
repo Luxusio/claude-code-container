@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { z } from "zod";
 import { jsonStore } from "../../server/adapters/json-store.js";
+import type { Before } from "../domain/first-look.js";
 import type { Json } from "../domain/json.js";
 import type { Definition, Origin, Rule } from "../domain/rule.js";
 import { comparisons, type Test } from "../domain/template.js";
@@ -62,6 +63,9 @@ export function ruleStore() {
         update:store.update,
     };
 }
+const ids = z.array(z.string());
+/** What was there before CCC began to watch, by rule. */
+export const beforeStore = () => jsonStore<Record<string,Before>>({file:"automation/before.json",version:1,schema:z.record(z.uuid(),z.strictObject({asked:ids,declined:ids,agreed:ids})),initial:() => ({})});
 /** `chain`: rules that led to it. `parent`: the session that started it. */
 export interface OpenSession { project: string; id: string; runtime: string; chain?: string[]; parent?: string; checkouts?: string[] }
 /** Sessions that were open, to notice the ones that end while no server runs. */
