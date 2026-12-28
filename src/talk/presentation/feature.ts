@@ -19,7 +19,7 @@ import { NotShown, readShown, shownStore, type Ground } from "../adapters/shown.
 import { createHandover } from "./attach.js";
 import { registerFileTools } from "./tools.js";
 import { keptTalks } from "../adapters/kept.js";
-import { talkFiles, type TalkPlace } from "../adapters/files.js";
+import { claudeFile, folderOf, talkFiles, type TalkPlace } from "../adapters/files.js";
 
 const session = {project:z.uuid(),session:z.uuid()};
 const text = typed(z.string().trim().min(1).max(32_000),"1자부터 32,000자까지 보낼 수 있습니다.");
@@ -60,6 +60,7 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
         tools:(server,project,session) => registerFileTools(server,shown,project,session),
         shown:(project,of) => shown.of(project,of),
         since:(project,session,at) => shown.since(project,session,at).flatMap(f => keptFile(project,f.id + "/" + f.name)?.path ?? []),
+        isKept:async conversation => await claudeFile(folderOf({runtime:"claude",environment:"local",profile:"default"}),conversation) !== undefined,
     };
     const names = projectFiles();
     const files = talkFiles(), kept = keptTalks();

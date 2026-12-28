@@ -21,7 +21,8 @@ home = os.stat(os.path.dirname(own))
 root = os.geteuid() == 0
 def as_user(on):
     # The file, or where a link of it leads, belongs to the user. Root must not write there.
-    if not root: return
+    # Only root may change the groups, so a second time in a row must do nothing.
+    if not root or on == (os.geteuid() != 0): return
     if on: os.setgroups([]); os.setegid(home.st_gid); os.seteuid(home.st_uid)
     else: os.seteuid(0); os.setegid(0)
 def late(*_): raise TimeoutError("the Git settings took too long")

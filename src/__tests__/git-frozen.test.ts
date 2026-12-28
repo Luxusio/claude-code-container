@@ -426,7 +426,9 @@ describe("a stopped rebase", () => {
         box.hook("post-commit",`{ git status --porcelain --untracked-files=no; git config user.name; echo "$GIT_CONFIG_GLOBAL"; } >> "${log_}" 2>&1\n`);
         expect((await f.go({kind:"continue"})).state).toBe("done");
         expect(box.git("log","-3","--format=%cn")).toBe("Work\nWork\nWork");
-        expect(new Set(readFileSync(log_,"utf8").trimEnd().split("\n"))).toEqual(new Set(["Work",process.env.GIT_CONFIG_GLOBAL]));
+        // A shell of Windows writes part of a path with other slashes.
+        const slashes = (text: string) => text.replaceAll("\\","/");
+        expect(new Set(slashes(readFileSync(log_,"utf8")).trimEnd().split("\n"))).toEqual(new Set(["Work",slashes(process.env.GIT_CONFIG_GLOBAL!)]));
         expect(box.git("config","--global","--list").startsWith(before)).toBe(true);
         expect([box.git("status","--porcelain"),left()]).toEqual(["",[]]);
     });

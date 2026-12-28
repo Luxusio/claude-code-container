@@ -27,6 +27,9 @@ export async function pack(folder) {
             legalComments:"inline",logLevel:"error",plugins:[places(program)],
             // Packages of the old kind ask for the parts of Node.js this way.
             banner:{js:`import { createRequire as requireOf } from "node:module"; const require = requireOf(import.meta.url);`}});
+        // Modules that await while they load and lead back to each other work as single files, but end without a word (code 13) in one file.
+        const waits = file.text.match(/^\s+async "(?:[^"\n]*\/)?dist\/[^"\n]+"\(\)/m);
+        if (waits) throw new Error(name + " has a module that awaits while it loads: " + waits[0].trim());
         made.push([program,file.contents]);
     }
     // One of them can also be a part of another.

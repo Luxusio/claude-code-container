@@ -17,10 +17,11 @@ export class ContainerReplacementDeclinedError extends Error {
     }
 }
 
-export const replacementQuestion = ({ containerId, reason }: ContainerReplacement): string =>
+export const replacementQuestion = ({ containerId, running, reason }: ContainerReplacement): string =>
     `CCC has to make the container of this project anew (${containerId.slice(0, 12)}: ${reason}).\n`
+    + (running ? "  It is running. What still runs in it ends.\n" : "")
     + "  Lost: programs installed with apt and their data, /tmp, and most files in /home/ccc.\n"
-    + "  Kept: the project, AI logins and conversations, ~/.ssh, and tools installed with mise.\n"
+    + "  Kept: the project, AI logins and conversations, ~/.ssh, and the tools of mise.toml.\n"
     + "Make it anew? [y/N] ";
 
 export function replacementDeclined({ containerId, running, reason }: ContainerReplacement, asked: boolean, runtime: string): string {
@@ -30,6 +31,6 @@ export function replacementDeclined({ containerId, running, reason }: ContainerR
             : `The container of this project has to be made anew (${reason}), and files in it would be lost. Nobody could be asked here, so nothing was removed.`,
         `To copy files out of it: ${runtime} cp ${id}:/path/in/the/container .`,
         ...running ? [] : [`To go on with the old one, if CCC can still use it: ${runtime} start ${id}, then the same command again.`],
-        `To make it anew: run ccc in ${asked ? "this folder again" : "a terminal in this folder"} and answer y.`,
+        `To make it anew: run the same command ${asked ? "again" : "in a terminal"} and answer y.`,
     ].join("\n");
 }

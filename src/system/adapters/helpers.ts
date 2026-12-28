@@ -1,12 +1,13 @@
 import { existsSync, statSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileStamp } from "../../file-identity.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { helperProtocols, type Helper } from "../domain/helpers.js";
 
 /** Refuses to start a program of an installed version that this server cannot work with.
  *  `file` is the installed copy of domain/helpers.js. The terminal owner compares its protocol itself. */
 export function helperGuard(file: string, node = process.execPath) {
-    const stamp = () => { try { const {ino,size,mtimeMs} = statSync(file); return [ino,size,mtimeMs].join("."); } catch { return undefined; } };
+    const stamp = () => { try { return fileStamp(statSync(file,{bigint:true})); } catch { return undefined; } };
     const own = stamp();
     async function installed(now: string | undefined) {
         if (now === undefined) return undefined;

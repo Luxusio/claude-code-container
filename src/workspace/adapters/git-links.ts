@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isElsewhere, namedPlace } from "../../real-path.js";
 import { iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, captureFileIdentity,
@@ -53,7 +54,7 @@ export function gitLinkKind(gitPath: string): GitLinkKind {
     // commondir. Mark it before classification so every nested scan can apply the same skip
     // policy, while the workspace's own root remains a refusal.
     try {
-        lstatSync(gitDir);
+        lstatSync(namedPlace(dirname(gitPath), match[1].trim()));
     } catch (error) {
         if (UNREACHABLE_PATH_CODES.includes((error as NodeJS.ErrnoException).code ?? "")) {
             throw Object.assign(
@@ -159,7 +160,7 @@ export function isLinkedWorktree(path: string): boolean {
 function separateGitDirectory(repositoryPath: string): string | null {
     const recorded = readFileSync(join(repositoryPath, ".git"), "utf-8").trim().match(/^gitdir:\s*(.+)$/)?.[1];
     const directory = recorded && resolve(repositoryPath, recorded);
-    return directory && existsSync(directory) ? observedRealpath(directory) : null;
+    return directory && !isElsewhere(directory, repositoryPath) && existsSync(directory) ? observedRealpath(directory) : null;
 }
 
 export function primarySourceRepositoryForWorktree(
@@ -473,7 +474,7 @@ export function isValidWorktree(
         if (!match) return refuse("workspace .git link is invalid");
 
         const gitdirPath = match[1].trim();
-        const resolvedGitdir = resolve(dirPath, gitdirPath);
+        const resolvedGitdir = namedPlace(dirPath, gitdirPath);
         const gitdirObserved = lstatSync(resolvedGitdir);
         if (!gitdirObserved.isDirectory() || gitdirObserved.isSymbolicLink()) {
             return refuse("management entry is not a real directory");

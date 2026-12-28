@@ -11,6 +11,10 @@ import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
+import type { App } from "../../web/app/contract.js";
+import { setPage } from "../../web/app/page.js";
+import { mountMaking } from "../../web/applet/make.js";
+import { standInPage, StandInElement } from "./helpers/page-elements.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const draft = (project: string = randomUUID()): AppletDraft => ({name:"변경 검토",icon:"review",project,runtime:"claude",work:{skill:{plugin:"team",skill:"review"}},
@@ -118,4 +122,18 @@ it("a project that the user has not allowed gets neither an app nor an automatio
     await expect(call("appletCreate",request)).rejects.toMatchObject({code:"trust-needed"});
     expect([(await call("appletList")).applets,(await call("automationList")).rules]).toEqual([[],[]]);
     await expect(call("appletCreate",{...request,draft:draft()})).rejects.toMatchObject({code:"unknown-project"});
+});
+
+it("shows what the agent is told before an app that another agent designed is added", async () => {
+    standInPage();
+    try {
+        setPage({store:{options:() => ({missing:[]})}} as never);
+        const task = "저장소를 읽고\n보고서를 쓰세요", root = new StandInElement("div"), making = {project:"p",session:"s",text:"앱"};
+        const app = {onEvents:() => () => undefined,request:async () => ({state:"completed",draft:{name:"보고",icon:"spark",project:"p",runtime:"claude",work:{task},inputs:[]}})} as unknown as App;
+        const panel = mountMaking(root as never,app,making,{replace:async () => undefined,remove() { /* not pressed */ }});
+        panel.setVisible(true);
+        await vi.waitFor(() => { expect(root.textContent).toContain("홈에 추가"); });
+        expect(root.textContent).toContain(task);
+        panel.dispose();
+    } finally { vi.unstubAllGlobals(); }
 });
