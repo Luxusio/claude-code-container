@@ -1,5 +1,4 @@
 import { family, homeId } from "../../src/project/domain/home.js";
-import { talkRuntimes } from "../../src/agent/domain/conversation.js";
 import type { App, Send } from "../app/contract";
 import { keepPut } from "../app/dom";
 import { placeIn, placeOfCheckout } from "../app/family";
