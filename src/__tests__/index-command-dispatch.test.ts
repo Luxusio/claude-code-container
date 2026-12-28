@@ -590,7 +590,7 @@ describe("actual CLI workspace removal composition", () => {
     });
 
     it("deletes nothing while the shared look finds work, and asks nothing with -f", async () => {
-        fixture.removalRefusals = ["workspace: This folder has changes that are not committed. Or use -f to delete it."];
+        fixture.removalRefusals = ["workspace: This folder has changes that are not committed. Commit them first, or use -f to delete them."];
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()).toContain("stderr:  error: " + fixture.removalRefusals[0]);
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();
