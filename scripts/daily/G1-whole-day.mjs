@@ -130,7 +130,8 @@ async function day(t) {
         await dialog.locator("button[type=submit]").click(); await dialog.waitFor({state:"detached",timeout:60000}); 
         // The copy is a new folder for Claude, so it asks once more.
         if (here) { await shot("copy-asks"); 
-            try { await talk.getByRole("button",{name:"터미널에서 답하기"}).click(); }
+            const from = Date.now();
+            try { await talk.getByRole("button",{name:"터미널에서 답하기"}).click({timeout:90000}); console.log("     the page says after " + (Date.now() - from) / 1000 + " s that Claude asks"); }
             catch (error) { await page.getByRole("button",{name:"터미널로 보기"}).click(); await delay(1500); await shot("copy-failed-terminal"); console.log(await t.screen(page)); throw error; }
         }
         // Here it knows the repository, and asks once whether it may decide alone from now on. Both have the wanted answer second.
