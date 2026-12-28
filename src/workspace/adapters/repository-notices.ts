@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
 import { pathExistsStrict } from "./file-identity.js";
@@ -145,8 +145,8 @@ export function warnUnmanagedNestedRepository(candidatePath: string, protectedFr
             // printed by a scan that runs before removal and does not know the flag. Rather
             // than thread `force` through four scan call sites to fix a sentence, say the
             // thing that is true either way and names the flag that decides it.
-            ? "      Continuing without it; ccc is not managing it, and `ccc rm` will not\n"
-                + "      delete it unless you pass -f.\n"
+            ? "      Continuing without it; ccc is not managing it, and `ccc @<branch> rm`\n"
+                + "      will not delete it unless you pass -f.\n"
             : "      Continuing without it; there is nothing at that path for ccc to manage.\n")
         + "      To have ccc set it up as a linked worktree, run `ccc @<branch>` from the source\n"
         + "      repository — that is the only invocation that repairs; plain `ccc` inside the\n"
@@ -176,7 +176,8 @@ export function warnUnmanagedNestedRepository(candidatePath: string, protectedFr
 // it is already prefixing the line with it. Only the quarantine token is substituted; git's
 // sentence is otherwise passed through, because its wording is the accurate part.
 const QUARANTINED_PATH_IN_MESSAGE =
-    /'[^']*\.ccc-worktree-quarantine-[^']*'|"[^"]*\.ccc-worktree-quarantine-[^"]*"|\S*\.ccc-worktree-quarantine-\S*/g;
+    // A quote right before a path begins one. Any other may end the one before it.
+    /'(?:[A-Za-z]:)?[\\/][^'\n]*\.ccc-worktree-quarantine-[^'\n]*'|"(?:[A-Za-z]:)?[\\/][^"\n]*\.ccc-worktree-quarantine-[^"\n]*"|[^\s'"]*\.ccc-worktree-quarantine-[^\s'"]*/g;
 
 export function relayNestedRemovalError(
     name: string,
@@ -184,10 +185,16 @@ export function relayNestedRemovalError(
     error: unknown,
 ): string {
     const message = (error as Error)?.message ?? String(error);
-    return `${name}: ${message.replace(QUARANTINED_PATH_IN_MESSAGE, (match) => {
-        const quote = match.startsWith("'") || match.startsWith('"') ? match[0] : "";
-        return `${quote}${operatorPath}${quote}`;
-    })}`;
+    return `${name}: ${atOperatorPath(message, operatorPath)}`;
+}
+
+/** The place that a message names, as the user knows it. What is still in the private folder is named there. */
+export function atOperatorPath(message: string, operatorPath: string): string {
+    return message.replace(QUARANTINED_PATH_IN_MESSAGE, (match) => {
+        const quote = match.startsWith("'") || match.startsWith('"') ? match[0] : "", path = quote ? match.slice(1, -1) : match;
+        const below = /\.ccc-worktree-quarantine-[^/\\]*(?:[/\\]+[^/\\]+)?(.*)$/s.exec(path)?.[1] ?? "";
+        return existsSync(quote === '"' ? path.replaceAll("\\\\", "\\") : path) ? match : `${quote}${operatorPath}${below}${quote}`;
+    });
 }
 
 export function noticeKeptSubmodules(place: string, kept: string): void {
@@ -266,7 +273,7 @@ export function warnUnreachableNestedRepository(
         // sides of the flag.
         + `      names ${terminalSafe(recorded)}, which does not exist here. It is left as ordinary\n`
         + (managedLayout
-            ? "      files — which `ccc rm -f` deletes along with the workspace, unless you repair\n"
+            ? "      files — which `ccc @<branch> rm -f` deletes along with the workspace, unless you repair\n"
                 + "      it first by running `ccc @<branch>` from the source repository — the same\n"
                 + "      invocation the sibling NOTE names, and the only one that repairs.\n"
             // Multi-repo: measured, `ccc @<branch>` raises `Workspace repository '<name>' is
