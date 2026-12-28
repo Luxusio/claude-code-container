@@ -138,7 +138,7 @@ async function become(entry: string, folder?: string) {
         await changed();
         return sessions.startTyped(session,project.id,checkout.id);
     }});
-    page.serve({api,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
+    page.serve({api,happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */
