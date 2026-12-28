@@ -3211,7 +3211,7 @@ describe("docker.ts module exports", () => {
                 start();
                 expect(state.steps).toEqual([]);
                 engine(false, change);
-                expect(() => start()).toThrow(/it can write in \/home\/ccc\/\.ssh/);
+                expect(() => start()).toThrow(/an older CCC made it/);
             });
 
             it("keeps the engine's socket when the user allowed it for this project", () => {

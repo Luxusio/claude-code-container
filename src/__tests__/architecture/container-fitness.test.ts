@@ -37,12 +37,18 @@ describe("whether an existing container is used", () => {
 
     it("lets one write where it only reads now for as long as it runs", () => {
         expect(fitness({ running: true, ...at({ readOnlyExpected: true }) })).toEqual({ kind: "use", running: true });
-        expect(fitness(at({ readOnlyExpected: true }))).toEqual({ kind: "anew", because: "access", reason: "it can write in /p" });
+        expect(fitness(at({ readOnlyExpected: true }))).toEqual({ kind: "anew", because: "access", reason: expect.stringContaining("an older CCC made it") as string });
     });
 
     it("uses one that cannot reach CCC only for as long as it runs", () => {
         expect(fitness({ cutOff: true, running: true })).toEqual({ kind: "use", running: true });
         expect(fitness({ cutOff: true })).toEqual({ kind: "anew", because: "network", reason: expect.stringContaining("cannot reach CCC") as string });
+    });
+
+    it("offers Docker access only where that keeps the container", () => {
+        const reason = (facts: Partial<ContainerFacts>) => (fitness({ engineSocket: true, ...facts }) as { reason: string }).reason;
+        expect(reason({})).toContain("ccc docker-access on");
+        expect(reason({ sameUser: false })).toBe("it can control Docker on this computer");
     });
 
     it("wants a new one when the engine cannot start it", () => {

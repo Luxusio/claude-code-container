@@ -40,6 +40,8 @@ export type ContainerFitness =
 /** The engine could not start a container that was fit for use, and said this. */
 export interface RefusedStart { kind: "refused-start"; startFailure: string }
 
+const older = "an older CCC made it, with other access to the folders of this computer";
+
 /** The only place that decides whether a container is used as it is. That CCC would make it differently today is no reason. */
 export function containerFitness(facts: ContainerFacts | RefusedStart, lowestShape = LOWEST_SHAPE): ContainerFitness {
     const leave = (reason: string): ContainerFitness => ({ kind: "leave", reason });
@@ -50,10 +52,12 @@ export function containerFitness(facts: ContainerFacts | RefusedStart, lowestSha
         || !folders || !foreignDevices) return leave("the engine did not say everything about it");
 
     const access = facts.privileged ? "it may do everything on this computer"
-        : facts.engineSocket && !facts.engineSocketAllowed ? "it can control Docker on this computer. To allow that for this project instead: ccc docker-access on"
+        : facts.engineSocket && !facts.engineSocketAllowed ? "it can control Docker on this computer"
+            // Not as a way to keep one that would have to be made anew all the same, at the latest once it stops.
+            + (containerFitness({ ...facts, running: false, engineSocketAllowed: true }, lowestShape).kind === "anew" ? "" : ". To allow that for this project instead: ccc docker-access on")
         : foreignDevices.length ? `it has the device ${foreignDevices[0]}`
         : folders.filter(folder => folder.source === "foreign").map(folder => `it has another folder of this computer at ${folder.place}`)[0]
-            ?? folders.filter(folder => !facts.running && folder.writable && folder.readOnlyExpected).map(folder => `it can write in ${folder.place}`)[0];
+            ?? (!facts.running && folders.some(folder => folder.writable && folder.readOnlyExpected) ? older : undefined);
     if (access) return { kind: "anew", because: "access", reason: access };
     if (facts.cutOff && !facts.running) return { kind: "anew", because: "network", reason: "it was made with a network of its own, from which sessions cannot reach CCC on this computer" };
     if (!facts.sameUser) return { kind: "anew", because: "user", reason: "it was made for another user ID, so files would get the wrong owner" };
