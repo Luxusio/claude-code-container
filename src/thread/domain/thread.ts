@@ -1,6 +1,6 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import { orderIn } from "../../handed-work.js";
+import { orderIn } from "../../board/domain/index.js";
 import { saidIn, type TalkEntry } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 
@@ -50,6 +50,8 @@ export interface Thread {
     steps?: {done: number; all: number};
     /** Only its desktop app opens it, or another program has it open now. */
     app?: true;
+    /** Nothing opens it any more. */
+    unopenable?: true;
     open?: true;
     /** Its last run ended without an answer. */
     failed?: true;

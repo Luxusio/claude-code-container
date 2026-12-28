@@ -52,7 +52,7 @@ export async function resumeSession(app: App, session: Session) {
     busy = true;
     try {
         const {value:opened,told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
-            of:{...scopeOf(session),session:session.id},done:value => value && "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
+            of:{...scopeOf(session),session:session.id},done:value => value && "새 세션에서 열었습니다. 프로젝트의 스레드 목록에서 고르세요.",
             why:error => whyNot(session,error),run:startSession({...samePlace(session),resumeOf:session.id})});
         if (opened) continued(session.id,opened.id);
         // Who went on to something else stays there.

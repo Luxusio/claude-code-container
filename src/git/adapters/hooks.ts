@@ -32,10 +32,12 @@ export interface Hooks {
     /** The top of the working copy or of the Git directory in which that folder is. */
     base?: string;
     others: Neighbour[];
+    /** Everything in that folder and in the one above for Husky, from there, also what cannot be read. */
+    ways: string[];
     /** There is too much next to the hooks to look at it. */
     crowded?: true;
 }
-export const noHooks: Hooks = {own:false,list:[],others:[]};
+export const noHooks: Hooks = {own:false,list:[],others:[],ways:[]};
 
 /** Undefined if this is no file. */
 function open(path: string) {
@@ -87,6 +89,9 @@ function look(path: string, inside: (path: string) => boolean): HookFile | undef
         return seen;
     } finally { closeSync(found.file); }
 }
+/** Git puts these examples next to the hooks of a new repository and starts none of them. Nothing else is left out. */
+export const samples = ["applypatch-msg","commit-msg","fsmonitor-watchman","post-update","pre-applypatch","pre-commit","pre-merge-commit","pre-push","pre-rebase","pre-receive",
+    "prepare-commit-msg","push-to-checkout","sendemail-validate","update"].map(name => name + ".sample");
 const isFolder = (path: string) => statSync(path,{throwIfNoEntry:false})?.isDirectory() === true;
 /** Every file in this folder and below, from there, also behind a link to a folder. Undefined: more than can be looked at. */
 function filesIn(folder: string, below = "", above = [realOf(folder)]): string[] | undefined {
@@ -95,7 +100,7 @@ function filesIn(folder: string, below = "", above = [realOf(folder)]): string[]
     try { entries = readdirSync(join(folder,below),{withFileTypes:true}); } catch { return found; }
     for (const entry of entries) {
         const way = below + entry.name;
-        if (entry.name === ".git" || entry.name.endsWith(".sample")) continue;
+        if (entry.name === ".git" || samples.includes(way) && !isFolder(join(folder,way))) continue;
         if (entry.isDirectory() || entry.isSymbolicLink() && isFolder(join(folder,way))) {
             const real = realOf(join(folder,way));
             // A link back up shows nothing new.
@@ -125,12 +130,12 @@ export function hooksOf({hooksPath}: Settings, cwd: string, common: string, rece
     const main = basename(common) === ".git" ? dirname(common) : common, base = [cwd,main].find(top => within(top,folder)) ?? folder;
     // Husky keeps the files that the user writes one folder above its own, and starts them from there.
     const above = basename(folder) === "_" && folder !== base ? readFiles(dirname(folder)) : [];
-    const ways = filesIn(folder), used = new Set(list.map(({path}) => path)), others: Neighbour[] = [];
-    for (const way of [...ways ?? [],...above.map(name => "../" + name)]) {
+    const below = filesIn(folder), ways = [...below ?? [],...above.map(name => "../" + name)], used = new Set(list.map(({path}) => path)), others: Neighbour[] = [];
+    for (const way of ways) {
         const path = join(folder,way), file = used.has(path) ? undefined : look(path,inside);
         if (file) others.push({...file,way});
     }
-    return {own,list,folder,base,others,...(ways ? {} : {crowded:true})};
+    return {own,list,folder,base,others,ways,...(below ? {} : {crowded:true})};
 }
 function readFiles(folder: string) {
     return readdirSync(folder,{withFileTypes:true}).filter(entry => !entry.isDirectory()).map(({name}) => name).slice(0,countLimit);

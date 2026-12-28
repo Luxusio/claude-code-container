@@ -84,15 +84,17 @@ export class Compare {
     follow(before: Status | undefined, next: Status, own: boolean) {
         const {shown,conflicts,git} = this;
         if (shown?.kind !== "row") return undefined;
+        // The end of that says how the file is.
+        if (conflicts.isSolving(shown.row.id)) return undefined;
         const now = next.changes.find(r => r.id === shown.row.id);
         if (!now) {
             if (!conflicts.editing) this.close();
-            else git.message.say("이 파일의 충돌 상태가 바뀌었습니다. 편집한 내용은 남아 있지만 저장할 수 없습니다.",{kind:"state"});
+            else git.message.say("이 파일의 충돌이 다른 곳에서 없어져 편집한 내용을 저장할 수 없습니다. 파일을 닫으세요. 편집한 내용은 복사할 수 있게 따로 보여 드립니다.",{kind:"state",about:"edit"});
             return undefined;
         }
         if (now.seen !== shown.row.seen) {
             if (conflicts.editing) {
-                git.message.say("편집하는 동안 이 파일이 다른 곳에서 바뀌었습니다. 내용을 복사해 둔 뒤 파일을 다시 선택하세요.",{kind:"state"});
+                git.message.say("편집하는 동안 이 파일이 다른 곳에서 바뀌었습니다. 내용을 복사해 둔 뒤 파일을 다시 선택하세요.",{kind:"state",about:"edit"});
                 return undefined;
             }
             shown.row = now;

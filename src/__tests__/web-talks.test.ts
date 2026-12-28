@@ -199,6 +199,19 @@ it("connects nothing for a conversation that only its app opens", async () => {
     expect([sent,failed]).toEqual([[],[]]);
 });
 
+it("says why nothing opens a conversation any more, and connects nothing for it", async () => {
+    const old = talk("t","일",{runtime:"opencode",environment:"docker",unopenable:true});
+    answer = {folders:[folder("/w/b",old)],unplaced:0,incomplete:false};
+    const {press,projects} = await shown(), asked = vi.fn(async (_: {text: string}) => true);
+    Object.assign(app,{confirm:asked});
+    press(projects("일"),"t:t");
+    await vi.waitFor(() => { expect(asked).toHaveBeenCalledOnce(); },5000);
+    expect(asked.mock.calls[0][0].text).toContain("opencode export t");
+    expect([sent,failed]).toEqual([[],[]]);
+    const {talkMenu} = await import("../../web/sessions/menu.js");
+    expect(talkMenu(app,{path:"/w/b"},old,{open:vi.fn(),archive:vi.fn()})[0].blocked).toContain("컨테이너");
+});
+
 it("lets the list wait for the first answer, but not for long, and says when something is missing", async () => {
     vi.useFakeTimers();
     try {

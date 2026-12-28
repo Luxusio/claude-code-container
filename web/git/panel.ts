@@ -32,7 +32,7 @@ import "./icons";
 const insideOf = ({details}: RequestError) => (details as {inside?: string} | undefined)?.inside;
 /** How a change went, with what the user has to know besides. Nothing if the panel shows it anyway. */
 function resultOf({altered,state,note = ""}: Outcome, said?: Said): Said & {kind: "info" | "state"} | undefined {
-    if (altered) return {kind:"state",text:"커밋했지만 확인한 내용과 다릅니다. 훅이나 다른 프로그램이 그 사이 바꾼 파일: " + altered.map(f => f.path).slice(0,20).join(", ")};
+    if (altered) return {kind:"state",text:(said?.text ?? "커밋했습니다.") + " 그 사이 훅이나 다른 프로그램이 고친 파일이 있으니 내용을 확인하세요: " + altered.map(f => f.path).slice(0,20).join(", ") + (note ? " " + note : "")};
     if (state === "conflict") return {kind:"state",text:"충돌이 있습니다. 파일을 하나씩 해결하세요." + (note ? " " + note : "")};
     if (note === "answer-lost") return {kind:"info",text:"연결이 끊겼지만 원격에 반영된 것을 확인했습니다. 다시 보내지 않았습니다."};
     if (note && !/^[0-9a-f]{40,64}$/.test(note)) return {kind:"info",text:note};
@@ -79,6 +79,8 @@ class GitPanel implements Panel, Git {
     private readonly stopEvents: () => void;
     /** How often each thing was read. */
     private readonly turns = new Map<string,number>();
+    /** A branch that the user wants to merge here. The question needs the state of the folder. */
+    private wished: string | undefined;
     /** Readings that hiding the panel cut off. */
     private cut: {about: string; current: Choice; again(): unknown}[] = [];
 
@@ -112,7 +114,11 @@ class GitPanel implements Panel, Git {
                 this.history.drawStashes();
                 this.drawBar();
             },
-            same:() => this.look(false),
+            same:() => {
+                this.compare.conflicts.keep(this.folder.status!.changes);
+                this.bring();
+                return this.look(false);
+            },
             readable:() => this.message.done("state"),
             failed:error => {
                 if (error instanceof RequestError && error.code === "not-a-repository" && insideOf(error)) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${insideOf(error)} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,
@@ -133,6 +139,7 @@ class GitPanel implements Panel, Git {
                 this.history.stall();
             },
         });
+        this.wished = scope.merge;
         this.message = new Message(app,() => this.folder.poll());
         this.history = new History(this);
         this.rowMenu = createMenu();
@@ -148,7 +155,7 @@ class GitPanel implements Panel, Git {
         root.dataset.level = this.full ? "full" : "simple";
         root.prepend(this.plainBar,h("div",{class:"git-bar"},h("div",{class:"git-place"},this.folders,this.branch),
             h("div",{class:"git-acts"},this.undoButton,...this.remotes.buttons,this.branchButton,this.stashButton,this.popButton,this.distance,h("span",{class:"git-space"}),this.pointButton,
-                this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.tabs.root,this.main,this.review.root);
+                this.tool("간단히","shrink",() => this.showFull(false)))),this.operation.root,this.message.root,this.message.returned,this.tabs.root,this.main,this.review.root);
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
         const topics = ["git.changed","project.changed","repository.changed","plugin.changed","session.started","session.ended"];
@@ -253,9 +260,10 @@ class GitPanel implements Panel, Git {
         const {status:before,checkout} = this.folder;
         const here = this.choices.now("folder"), said = done ? {text:done} : undefined, left = steps.map(({request}) => request);
         const more = (text = "") => missed && text + " " + missed(left), why = (error: unknown) => more(explain(error)?.text);
+        const settled = this.message.present();
         try {
             const {value,told} = await this.folder.write(steps,{done:outcome => toldOf(outcome,said),why,went:outcome => this.undo.note(checkout,left.shift()!,before,outcome)});
-            if (!told) this.report(value,said);
+            if (!told) this.report(value,settled,said);
             return true;
         } catch (error) {
             // The user wanted it to end.
@@ -269,6 +277,8 @@ class GitPanel implements Panel, Git {
         const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
         let told = false;
         if (options.quick && folder.busy) return this.message.say("다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.");
+        // Not what is said while it runs, for example that another click has to wait.
+        const settled = this.message.present();
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
@@ -292,7 +302,7 @@ class GitPanel implements Panel, Git {
             },
         };
         const all = {...options,done:(outcome: Outcome) => {
-            if (!told) this.report(outcome,options.says?.(outcome));
+            if (!told) this.report(outcome,settled,options.says?.(outcome));
             options.done?.(outcome);
         }};
         if (options.quick) {
@@ -310,10 +320,14 @@ class GitPanel implements Panel, Git {
         }
         this.sheet = openSheet(host,all);
     }
-    private report(outcome: Outcome, said?: Said) {
+    private report(outcome: Outcome, settled: () => void, said?: Said) {
         const {kind,text,next} = resultOf(outcome,said) ?? {};
-        if (text) this.message.say(text,{kind,next}); else this.message.clear();
-        if (outcome.state === "conflict") this.history.toChanges();
+        if (outcome.state === "conflict") {
+            // Said about the conflicts, so that it goes with the last of them.
+            this.message.done("conflicts");
+            this.message.say(text!,{kind,about:"conflicts"});
+            this.history.toChanges();
+        } else if (text) this.message.say(text,{kind,next}); else settled();
     }
 
     // What is shown ---------------------------------------------------------------
@@ -333,10 +347,20 @@ class GitPanel implements Panel, Git {
                 this.review.follow();
             }
             this.commit.draw();
-            return this.drawBar();
+            this.wished = scope.merge;
+            this.drawBar();
+            return this.bring();
         }
         this.leave(scope.checkout);
+        this.wished = scope.merge;
         folder.forgetRepositories();
+    }
+    /** Asks as soon as it is known what the folder is like. */
+    private bring() {
+        const {wished,folder} = this;
+        if (!wished || !folder.status || !folder.visible) return;
+        this.wished = undefined;
+        void this.branchActions.bring(wished);
     }
     openFolder(checkout: string) {
         if (checkout === this.folder.checkout) return;
@@ -346,6 +370,7 @@ class GitPanel implements Panel, Git {
     private leave(checkout?: string) {
         this.sheet?.close();
         this.rowMenu.close();
+        this.wished = undefined;
         // Before the folder changes, because an unfinished edit is kept under its name.
         this.compare.close();
         this.detail.close();
@@ -362,12 +387,14 @@ class GitPanel implements Panel, Git {
     private async follow(before: Status | undefined, own: boolean) {
         const next = this.folder.status!;
         if (!next.running) this.message.idle();
+        if (before?.conflicts && !next.conflicts) this.message.done("conflicts");
         this.changes.keep(next.changes);
         this.draw();
         this.history.graph.redraw();
         const shown = this.compare.follow(before,next,own);
         // After what is said about the shown file, whose edit is still there.
         this.compare.conflicts.keep(next.changes);
+        this.bring();
         await Promise.all([shown,this.look(before?.refs !== next.refs)]);
     }
     /** Reads what belongs to the state. `moved`: branches, tags or stashes are different. Otherwise only what is still missing. */

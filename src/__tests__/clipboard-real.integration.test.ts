@@ -44,7 +44,7 @@ const mac = {
         ${{ picture: "board.writeObjects($([$.NSImage.alloc.initWithContentsOfFile(values[0])]))",
             png: `board.setDataForType(file(), "public.png")`,
             "beside text": `board.setDataForType(file(), "public.png"); board.setStringForType("caption", "public.utf8-plain-text")`,
-            // Finder names a file by its number. An address that is written as an object is only handed over later, when this program has ended.
+            // Finder names a file by its number.
             files: `board.writeObjects($(values.map((path, i) => { const item = $.NSPasteboardItem.alloc.init, url = $.NSURL.fileURLWithPath(path);
                 item.setStringForType((i ? url : url.fileReferenceURL).absoluteString, "public.file-url"); return item; })))`,
             // The last value is the picture of the icon.
@@ -52,7 +52,9 @@ const mac = {
                 item.setStringForType($.NSURL.fileURLWithPath(values[0]).fileReferenceURL.absoluteString, "public.file-url");
                 item.setDataForType($.NSImage.alloc.initWithContentsOfFile(values[1]).TIFFRepresentation, "public.tiff");
                 board.writeObjects($([item]))`,
-            text: `board.setStringForType(values[0], "public.utf8-plain-text")` }[what]}`]] as const,
+            text: `board.setStringForType(values[0], "public.utf8-plain-text")` }[what]};
+        // Written values are handed over a moment later, and are lost if this program has ended by then.
+        $.NSThread.sleepForTimeInterval(0.5)`]] as const,
 };
 
 /** What the server compiles for itself on a Mac, and reads the clipboard with from then on. */

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { workspaceMark } from "./workspace-command.js";
 import { basename, dirname, join, resolve } from "node:path";
+import { isElsewhere } from "../../real-path.js";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
 import { pathExistsStrict } from "./file-identity.js";
 import { isLinkedWorktreeCheckout } from "./git-links.js";
@@ -24,7 +25,7 @@ export function formerRepository({ name, path }: WorkspaceEntry): Error | null {
     const metadata = dirname(dirname(recorded));
     if (basename(dirname(recorded)) !== "worktrees") return null;
     const intro = `'${name}' in this workspace belongs to the repository ${terminalSafe(metadata)}, which the source folder does not have under that name any more.`;
-    return new Error(pathExistsStrict(recorded)
+    return new Error(!isElsewhere(recorded, path) && pathExistsStrict(recorded)
         ? `${intro}\nTo delete this working tree: git --git-dir ${pasteableArgument(metadata)} worktree remove ${pasteableArgument(path)}\nThen run this command again.`
         : `${intro} There is no repository there now. Give it its old name again, or move ${pasteableArgument(path)} away. Then run this command again.`);
 }

@@ -19,6 +19,8 @@ export function showTip(at: Element, text: string) {
     tip.style.left = Math.max(8,Math.min(left,innerWidth - width - 8)) + "px";
     tip.style.top = (below ? place.bottom + 6 : Math.max(8,place.top - height - 6)) + "px";
 }
+/** The words of `at` are others now. If its tip is open, it says those. */
+export function renewTip(at: Element, text: string) { if (owner === at) showTip(at,text); }
 export function hideTip(at?: Element) {
     if (at && at !== owner) return;
     if (tip?.matches(":popover-open")) tip.hidePopover();

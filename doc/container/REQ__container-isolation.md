@@ -25,7 +25,13 @@ Desktop) joins the bridge network `ccc-isolated` instead of the host network.
 
 ## Existing containers
 
-The run contract does not compare the network. An existing container keeps the
+The run contract compares the network in one case only: a container on
+`ccc-isolated`, while the engine has no VM (such as Docker Engine installed in a
+WSL distribution, which earlier versions took for a VM). Its sessions cannot
+reach the computer. While it runs, sessions join it and are told so. Once it is
+stopped, CCC asks before it replaces it.
+
+In a VM the network is not compared. An existing container keeps the
 host network and is not stopped or created again for this change. It moves to
 the isolated network when it is replaced for another reason, such as a new image
 or `ccc rm`. Until then, old containers still share a network with each other.

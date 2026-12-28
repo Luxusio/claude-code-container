@@ -18,29 +18,34 @@ export class Conflicts {
         // A long one would be written anew with every letter.
         kept:{name:"conflict",out:edit => edit && edit.text.length <= longest ? edit : undefined,in:value => value as Edit,unkept:edit => !!edit && edit.text.length > longest}});
     readonly root = h("div",{class:"git-conflict",hidden:true});
+    /** Files that are being resolved now. That their conflict is gone is no news then. */
+    private readonly solving = new Set<string>();
     private readonly view = new ConflictView(this.root,(conflict,how) => this.resolve(conflict,how),() => this.put(this.view));
     constructor(private readonly git: Git) {}
 
     get dirty() { return this.edits.written(); }
     /** The shown file has an edit that is not saved. */
     get editing() { return this.view.dirty; }
+    isSolving(id: string) { return this.solving.has(this.key(id)); }
     private key(id: string) { return this.git.folder.checkout + id; }
     /** Called before something else is shown, or the same file again. */
     put(next?: {id?: string}) {
         const {id} = this.view;
         if (id !== undefined) if (this.view.dirty) this.edits.set(this.key(id),this.view.edit); else this.edits.forget(this.key(id));
         if (id !== next?.id) this.clear();
+        const {status} = this.git.folder;
+        // The conflict can have gone while the user was typing.
+        if (status) this.keep(status.changes);
     }
     /** Edits of files without a conflict cannot be saved any more, so the user gets them back. */
     keep(rows: Row[]) {
         const place = this.key(""), present = new Set([...rows,...(this.view.id === undefined ? [] : [{id:this.view.id}])].map(r => this.key(r.id))), left: {path: string; text: string}[] = [];
         this.edits.keep((key,edit) => {
-            const stays = !key.startsWith(place) || present.has(key);
+            const stays = !key.startsWith(place) || present.has(key) || this.solving.has(key);
             if (!stays && edit) left.push(edit);
             return stays;
         });
-        if (left.length) this.git.message.say("편집하던 파일의 충돌이 그 사이 없어져 편집 내용을 파일에 넣지 않았습니다. 필요하면 아래에서 복사하세요.",
-            {kind:"state",output:left.map(({path,text}) => path + "\n" + text).join("\n\n")});
+        for (const {path,text} of left) this.git.message.giveBack(`${path}의 충돌이 그 사이 없어져 편집 내용을 파일에 넣지 않았습니다. 필요하면 아래에서 복사하세요.`,text);
     }
     end() { this.edits.end(); }
     clear() { this.view.show(undefined); }
@@ -55,6 +60,7 @@ export class Conflicts {
         // As soon as the file is shown, nothing in it is changed yet.
         const kept = this.edits.known(this.key(data.id));
         this.view.show(data);
+        this.git.message.done("edit");
         this.takeUp(kept);
         return data;
     }
@@ -63,8 +69,8 @@ export class Conflicts {
         if (!kept) return;
         const {edit} = this.view, fits = kept.seen === edit.seen, rest = [...kept.rest ?? [],...(fits ? [] : [kept.text])];
         if (fits && kept.text !== edit.text) this.view.edit = kept;
-        if (rest.length) this.git.message.say(fits ? "이 파일을 다른 창에서도 고치고 있었습니다. 마지막에 고친 내용을 넣었습니다. 나머지는 필요하면 아래에서 복사하세요."
-            : "이 파일이 그 사이 바뀌어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요.",{kind:"state",output:rest.join("\n\n")});
+        if (rest.length) this.git.message.giveBack(fits ? "이 파일을 다른 창에서도 고치고 있었습니다. 마지막에 고친 내용을 넣었습니다. 나머지는 필요하면 아래에서 복사하세요."
+            : "이 파일이 그 사이 바뀌어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요.",rest.join("\n\n"));
     }
     private async resolve(conflict: Conflict, how: Resolution): Promise<void> {
         const {app,folder,message,compare} = this.git, here = this.git.choices.now("folder");
@@ -77,8 +83,9 @@ export class Conflicts {
                 action:"계속",danger:true});
             if (!sure || !here()) return;
         }
+        this.solving.add(key);
         try {
-            const {told} = await folder.write([{request:{kind:"resolve",file:conflict.id,...how},seen:{[conflict.id]:conflict.seen}}],{done:() => "해결했습니다."});
+            await folder.write([{request:{kind:"resolve",file:conflict.id,...how},seen:{[conflict.id]:conflict.seen}}],{done:() => "해결했습니다."});
             // The user can have gone to another file or folder, and the edit was put aside.
             const aside = this.edits.known(key)?.text;
             if (aside === before) this.edits.forget(key);
@@ -87,17 +94,19 @@ export class Conflicts {
             this.edits.forget(key);
             const now = shown() ? this.view.edit.text : aside ?? before, later = now === before ? undefined : now;
             if (shown()) { this.clear(); compare.close(); }
-            if (later !== undefined) message.say("해결하는 동안 결과 칸에서 더 고친 내용은 파일에 들어가지 않았습니다. 필요하면 아래에서 복사하세요.",{output:later});
-            else if (!told && typed !== undefined) message.say("결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.",{output:typed});
+            if (later !== undefined) message.giveBack(`${conflict.path}을(를) 해결하는 동안 결과 칸에서 더 고친 내용은 파일에 들어가지 않았습니다. 필요하면 아래에서 복사하세요.`,later);
+            else if (typed !== undefined) message.giveBack(`${conflict.path}의 결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.`,typed);
         } catch (error) {
             const marked = error instanceof RequestError && error.code === "confirm";
             if (!marked || !here() || !folder.visible) this.git.failed(error);
             else if (await app.confirm({title:"충돌 표시가 남아 있습니다",text:"파일에 <<<<<<< 같은 표시가 남아 있습니다. 그대로 해결로 처리할까요?",
-                action:"그대로 처리",danger:true}) && here()) return this.resolve(conflict,{...how,markers:true});
-        }
+                action:"그대로 처리",danger:true}) && here()) return await this.resolve(conflict,{...how,markers:true});
+        } finally { this.solving.delete(key); }
         // Another folder shows its own files, and only when the user asks.
         if (!here()) return;
         await folder.poll();
+        // Looks that came meanwhile left this file alone.
+        if (here() && folder.status) await compare.follow(folder.status,folder.status,false);
         const next = folder.status?.changes.find(r => r.layer === "conflict");
         if (next && !compare.isOpen) compare.openRow(next);
     }

@@ -1,8 +1,8 @@
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, parse, relative } from "node:path";
+import { isAbsolute, parse, relative } from "node:path";
 import { folderMark, isMarked, type FolderMark } from "./container/adapters/folder-mark.js";
-import { cccHome, readCccConfig, updateCccConfig } from "./home-layout.js";
+import { cccHome, readCccConfig, updateCccConfig, workFolders } from "./home-layout.js";
 import { getProjectId } from "./utils.js";
 
 /** Folders of the computer that the user opened for the container of a project, by the ID that also names the container. */
@@ -76,9 +76,8 @@ const realOf = (path: string) => { try { return realpathSync.native(path); } cat
 /** Whether a container with this folder as its project could write everywhere in the home folder or in the settings of CCC. */
 export function tooWideForProject(path: string): boolean {
     const real = realOf(path), settings = realOf(cccHome());
-    // CCC makes folders for projects there itself.
-    if (["sessions","projects"].some(name => real !== join(settings,name) && holds(join(settings,name),real))) return false;
-    return holds(real,realOf(homedir())) || holds(real,settings) || holds(settings,real);
+    const isWork = () => Object.values(workFolders).some(folder => { const work = realOf(folder()); return real !== work && holds(work,real); });
+    return holds(real,realOf(homedir())) || holds(real,settings) || holds(settings,real) && !isWork();
 }
 /** The real folder behind a path that an agent asks for, or why it cannot be opened at all. */
 export function openableFolder(path: string, project: string): {path: string} | {refused: "not-absolute" | "missing" | "too-wide" | "settings" | "own"} {

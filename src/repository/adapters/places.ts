@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
-import { cccHome } from "../../home-layout.js";
+import { workFolders } from "../../home-layout.js";
 import { isHeldOpen, renamePatiently } from "../../server/adapters/patient-rename.js";
 import { drives } from "../../project/adapters/drives.js";
 import { nativeFolders, realPath } from "../../project/adapters/folders.js";
@@ -10,7 +10,7 @@ import { RepositoryError } from "../domain/index.js";
 import type { Places } from "../ports/index.js";
 
 /** Survives the deletion of run/ and holds only what CCC cloned. */
-export const originalsDirectory = () => join(cccHome(),"repositories");
+export const originalsDirectory = workFolders.repositories;
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Git on macOS creates files under the composed form of their name, whatever form it was given. */
 export const composed = (name: string) => process.platform === "darwin" ? name.normalize("NFC") : name;
@@ -31,7 +31,7 @@ async function rename(from: string, to: string) {
 
 export const nativePlaces: Places = {
     exists,
-    isAway:(path, identity) => drives.isAway(path,identity),
+    isAway:path => drives.isAway(path),
     digest,
     canonical:path => nativeFolders.canonical(path).path,
     identity:path => nativeFolders.observe(path),

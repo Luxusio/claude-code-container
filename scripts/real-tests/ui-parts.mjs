@@ -34,6 +34,8 @@ try {
     await page.keyboard.press("Enter"); await blocked.click({force:true});
     assert.equal(await blocked.getAttribute("aria-description"),"Docker가 꺼져 있습니다. Docker를 실행하면 누를 수 있습니다.");
     await part("button").getByRole("button",{name:"진행 중인 버튼"}).first().click({force:true});
+    await part("button").getByRole("button",{name:"원격으로 보내기"}).hover({force:true});
+    for (const reason of ["아직 읽는 중입니다.","연결된 원격이 없습니다."]) await page.locator(".ui-tip:popover-open").getByText(reason,{exact:true}).waitFor({timeout:5000});
     const changing = part("button").getByRole("button",{name:"실행 환경 준비"});
     assert.equal(await changing.getAttribute("aria-disabled"),"true");
     await part("button").getByRole("switch").check();
