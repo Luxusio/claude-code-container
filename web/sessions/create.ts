@@ -23,14 +23,14 @@ import { createSource } from "./source";
 import { startSession, undecided } from "./start";
 
 /** A dialog around the choice of one folder. The button names it. */
-async function chooseFolder(app: App, options: {title: string; note: string; submit(path: string): Promise<void>; back?: Element | null}) {
+async function chooseFolder(app: App, options: {title: string; about: string; note: string; submit(path: string): Promise<void>; back?: Element | null}) {
     let main: (state: Main) => void = () => { /* until the dialog is there */ };
     function update() {
         const choice = folders.choice();
         main("path" in choice ? {label:choice.name + " 연결",blocked:""} : {label:"연결",blocked:choice.blocked});
     }
     const folders = createFolders(app,update);
-    return form({title:options.title,action:"연결",back:options.back,body:[h("p",{class:"ui-quiet"},options.note),folders.root],
+    return form({title:options.title,about:options.about,action:"연결",back:options.back,body:[h("p",{class:"ui-quiet"},options.note),folders.root],
         opened(own) { main = own; update(); },
         failed:error => failure(app,error),
         async submit() {
@@ -53,7 +53,7 @@ export async function createProject(app: App, back?: Element | null) {
         }
         main({label:"프로젝트 만들기",blocked:source.choosing() ? "소스 폴더를 먼저 고르세요." : name.value.trim() ? "" : "프로젝트 이름을 입력하세요."});
     }
-    await form({title:"프로젝트 만들기",action:"프로젝트 만들기",back,body:[h("div",{class:"project-name"},icon("folder"),name),source.root],
+    await form({title:"프로젝트 만들기",about:"",action:"프로젝트 만들기",back,body:[h("div",{class:"project-name"},icon("folder"),name),source.root],
         opened(own) { main = own; changed(); },
         failed:error => failure(app,error),
         async submit() {
@@ -80,7 +80,7 @@ export async function openProject(app: App, path: string) {
 }
 
 export async function connectFolder(app: App, project: Project, checkout?: string) {
-    await chooseFolder(app,{title:checkout ? "폴더의 새 위치 연결" : "폴더 연결",
+    await chooseFolder(app,{title:checkout ? "폴더의 새 위치 연결" : "폴더 연결",about:checkout ?? project.id,
         note:checkout ? "폴더를 옮긴 뒤 새 위치를 알려줄 때 사용합니다." : "같은 프로젝트에서 함께 쓸 저장소나 작업 사본을 연결합니다.",async submit(path) {
             const params = {project:project.id,path,...(checkout ? {checkout} : {})};
             // It makes sure that the folder is the same repository, and has its own words for a refusal.
@@ -139,7 +139,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
         if (held) choice.focus();
     }).catch(error => waiting.replaceChildren(failure(app,error,{again:read,check:read}) ?? ""));
     void read();
-    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 세션",action:"시작",back,body:[body],
+    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 세션",about:project.id,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
         prepare:() => choice?.prepare(),
         submit:() => choice?.submit(),

@@ -270,6 +270,8 @@ export function lookOf(run: Run) {
 }
 /** Runs that hold one of the places of their rule. A failed run gives its place up until it is continued. */
 export const occupies = (run: Run) => !run.ended && run.admitted && !mainOf(run).some(a => a.state === "failed" || a.state === "waiting" && a.wait?.yields);
+/** Nothing of it has happened yet, and nobody wants it to go on. A run that has worked waits for a place again after an answer or another attempt. */
+export const isUntouched = (run: Run) => !run.ended && !run.admitted && !run.paused && !run.retried && !Object.keys(run.activities).length;
 /** Open runs of one rule that may start now, oldest first. The caller holds the lock of the rule. */
 export function admissible(runs: Run[], limit: number): Run[] {
     const free = limit - runs.filter(occupies).length;

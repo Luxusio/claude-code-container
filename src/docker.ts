@@ -51,7 +51,7 @@ import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
 import type { AttachedFolder } from "./container/domain/attached-folders.js";
-import { recordContainerFolders } from "./container/adapters/container-folders.js";
+import { recordContainerFolders } from "./container-folders.js";
 import { allowedFolders, isSameFolder, placeInContainer } from "./folder-access.js";
 import { dockerNote, dockerNoteInstall, hostSocketAllowed, hostSocketUsed } from "./docker-access.js";
 import {

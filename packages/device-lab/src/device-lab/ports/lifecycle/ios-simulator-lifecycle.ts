@@ -19,7 +19,10 @@ export interface BrokerIosSimulatorLifecyclePorts<Effect> {
     readonly cleanupAuxiliary: (ownerId: string, parsed: BrokerIosLifecycleRequest, expected: unknown) => BrokerIosAuxiliaryCleanup;
     readonly publish: (ownerId: string, stateKey: string, deviceId: string, expected: unknown, change: BrokerIosPublicationChange, options?: {remainingMs: () => number}) => BrokerIosPublication;
     readonly stateErrorCode: (error: unknown) => string | null;
+    /** For a command that only looks. */
     readonly commandTimeoutMs: number;
+    /** For a command that makes, turns off, resizes or deletes the machine. */
+    readonly machineTimeoutMs: number;
     readonly outputLimit: number;
     readonly now: () => number;
     readonly sleep: (milliseconds: number) => Promise<void>;

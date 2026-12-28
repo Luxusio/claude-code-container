@@ -63,6 +63,14 @@ describe("the screens that people look at", () => {
         expect(items.at(-1)).toMatchObject({event:{type:"ended",reason:"lost"}});
         expect(close).toHaveBeenCalled();
     });
+    it("lets go of a screen that says too much, and not of one whose page reads it", async () => {
+        const all = views(), id = await open(all), [{signals,close}] = links, text = "x".repeat(50 * 1024 * 1024);
+        for (let number = 2; number < 6; number++) { signals.event({type:"title",text}); void all.read(id,number,0); }
+        expect(close).not.toHaveBeenCalled();
+        for (let i = 0; i < 5; i++) signals.event({type:"title",text});
+        expect((await all.read(id,5,0)).items).toHaveLength(4);
+        expect(close).toHaveBeenCalled();
+    });
     it("lets go of a screen whose page is gone, and not while it waits", async () => {
         const all = views(), id = await open(all), waiting = all.read(id,1,10_000);
         await vi.advanceTimersByTimeAsync(9_999);

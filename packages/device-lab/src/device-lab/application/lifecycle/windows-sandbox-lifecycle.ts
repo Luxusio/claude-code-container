@@ -61,7 +61,7 @@ export function createBrokerWindowsSandboxLifecycle<Prepared, Receipt>(ports: Br
         const bounds={timeoutMs:ports.commandTimeoutMs,outputLimit:ports.outputLimit};
         const windowSnapshot=helper&&prepared.minimized&&ports.platform==='win32'?await ports.snapshotWindows(bounds):null;
         const handles=windowSnapshot&&succeeded(windowSnapshot)?windowSnapshot.handles:null;
-        const execution=await ports.run(prepared.handle,bounds);
+        const execution=await ports.run(prepared.handle,{...bounds,timeoutMs:ports.machineTimeoutMs});
         const {handle}=prepared,stoppedId=parsed.command==='device_start'?undefined:prepared.sandboxId;
         let success=stoppedId?await reachedAsync('stop',succeeded(execution),async()=>{
             const listed=await ports.listRuntime(handle,{timeoutMs:Math.min(10000,ports.commandTimeoutMs),outputLimit:ports.outputLimit});

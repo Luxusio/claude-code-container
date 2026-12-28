@@ -35,7 +35,7 @@ function world(): World {
     const act = () => { hasFailed = false; for (const id of owed) if ((find(id) as {reach?: string}).reach === "read") owed.delete(id); };
     const all = () => [...entries.values()].map(e => JSON.parse(e) as Entry), state = () => JSON.parse(file) as State, find = (id: string) => entries.has(id) ? JSON.parse(entries.get(id)!) as Entry : undefined;
     const idle = async () => { for (let i = 0; i < 12; i++) await new Promise(setImmediate); };
-    const boot = () => { a = createAssistant({
+    const boot = () => { a = createAssistant({onlyWords:(text: string) => text,
         log:{entries:all,find,put:entry => { write(); entries.set(entry.id,JSON.stringify(entry)); }},
         state:{read:() => state() as never,update(change) { const next = state(), result = change(next as never); write(); file = JSON.stringify(next); return result; }},
         engine:{open:async () => {

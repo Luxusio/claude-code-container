@@ -26,11 +26,11 @@ const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",faile
 export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void}) {
     const search = input({bare:true,type:"search",placeholder:"프로젝트 · 스레드 검색",label:"검색",oninput:() => draw()});
     const pages = panels.filter(p => p.entry === "page" && !p.within)
-        .map(p => bare({data:{key:"v:" + p.id},onclick:() => go({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
+        .map(p => bare({data:{key:"v:" + p.id},onclick:() => store.show({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
     const badge = h("span",{class:"count",hidden:true});
     pages.find(b => b.dataset.key === "v:home")?.append(badge);
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트"});
-    const settings = bare({id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),h("span",{class:"clip"},"계정 및 설정"));
+    const settings = bare({id:"settings",data:{key:"v:settings"},onclick:() => store.show({page:"settings"})},icon("account"),h("span",{class:"clip"},"계정 및 설정"));
     const notices = h("div",{class:"notices"});
     const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",notices),h("label",{class:"filter"},icon("search"),search,h("kbd",{},shortcut("K"))),
@@ -39,10 +39,6 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     const ordered = keepOrder();
     let drawn = "", asking = new Set<string>();
 
-    function go(view: Parameters<Store["show"]>[0]) {
-        document.body.classList.remove("menu");
-        store.show(view);
-    }
     async function rename(s: Session) {
         await renameSession(app,s);
         // The list was drawn anew meanwhile, so the row that opened the dialog is another element now.
@@ -50,7 +46,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     }
     function sessionRow(project: string, {session:s,depth,work}: Row<Session>) {
         if (!s) return [orphansRow(work)];
-        const open = () => go({project,session:s.id});
+        const open = () => store.show({project,session:s.id});
         const own = store.project(project), place = placeOfCheckout(own,s.refs.cwdRef);
         return drawRow(s,{depth,work,project,place,alone:!!own?.loose,open,rename:() => void rename(s),openWork() { workShown.set(s.id,true); open(); },menu:async () => (await menus()).sessionMenu(app,s)});
     }
@@ -108,7 +104,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const before = query ? talks.of(p,known,query,named) : [];
         if (query && !active.length && !old.length && !before.length && !named) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
-        return [contextMenu(h("div",{class:"project"},bare({tip:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
+        return [contextMenu(h("div",{class:"project"},bare({tip:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => store.show({project:p.id})},
             icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
             store.listed(p.id) === "failed" && h("small",{class:"warn",tip:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
             stateOf([p,...trees]))),async () => [{label:"새 스레드",data:{action:"new"},run:() => actions.newSession(p.id)},...(await menus()).projectMenu(app,p)]),
@@ -194,7 +190,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if (more) tree.append(more);
         // What is archived stands in the settings. Whoever searches finds it here too.
         const put = query ? [...hidden.filter(p => holds(p.name,query)).map(p =>
-            contextMenu(bare({class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)),
+            contextMenu(bare({class:"session",data:{key:"p:" + p.id},onclick:() => { store.show({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)),
                 async () => (await menus()).projectMenu(app,p))),
             ...store.projects().filter(p => !p.archived).flatMap(p => sessionsOf(p,query).away.flatMap(row => sessionRow(p.id,row))),...talks.archived(query)] : [];
         // Its heading is always there.

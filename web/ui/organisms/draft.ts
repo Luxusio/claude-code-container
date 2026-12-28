@@ -4,8 +4,10 @@ const texts = (box: Element) => [...box.querySelectorAll<Text>("input,textarea")
 const drafts = new Map<string,{start: string; value: string}[]>();
 
 /** Keeps what the user typed in a dialog that was left by accident, for example with a click beside it. The same dialog gets it back,
- *  if it begins with the same values. `keep(false)`: the user is done with it. */
-export function draftOf(name: string, box: Element) {
+ *  if it begins with the same values. `about`: what the dialog is about, because one for another thing can have the same title.
+ *  `keep(false)`: the user is done with it. */
+export const draftOf = (about: string) => (title: string, box: Element) => {
+    const name = JSON.stringify([title,about]);
     const first = texts(box), start = first.map(e => e.value), kept = drafts.get(name);
     drafts.delete(name);
     if (kept?.length === start.length && kept.every((k,i) => k.start === start[i])) for (const [i,e] of first.entries()) {
@@ -18,4 +20,4 @@ export function draftOf(name: string, box: Element) {
         const now = first.map((e,i) => ({start:start[i],value:e.value}));
         if (keep && now.some(e => e.value !== e.start)) drafts.set(name,now);
     };
-}
+};

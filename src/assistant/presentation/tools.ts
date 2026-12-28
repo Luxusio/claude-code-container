@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { asWords } from "../../agent/domain/command.js";
+import { asWords } from "../../slash-words.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import type { Assistant } from "../application/index.js";

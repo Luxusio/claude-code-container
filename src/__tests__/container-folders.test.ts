@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attachFolders } from "../container/adapters/attached-folders.js";
-import { beginContainerFolders, hadContainer, recordContainerFolders } from "../container/adapters/container-folders.js";
+import { beginContainerFolders, hadContainer, recordContainerFolders } from "../container-folders.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const engine = vi.hoisted(() => ({spawn:vi.fn()}));

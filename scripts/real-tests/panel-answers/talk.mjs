@@ -72,6 +72,12 @@ export const parts = {
         const again = await t.open("talkSay");
         assert.deepEqual([again.params.session,again.params.requestId === id],["a",false]);
     },
+    async "a message that could not go out comes with the way to what is missing"(t) {
+        const {write} = await begin(t), call = await write("고쳐 줘");
+        await t.fail(call.number,{code:"runtime-missing",kind:"outside",details:{tool:"codex"}});
+        await row(t,"고쳐 줘").getByRole("button",{name:"Codex 설치"}).click();
+        assert.deepEqual(await t.opened(),[["install",{tool:"codex"}]]);
+    },
     async "a file that did not arrive holds the message back"(t) {
         const {field,send} = await begin(t);
         await t.page.locator('input[type="file"]').setInputFiles({name:"a.txt",mimeType:"text/plain",buffer:Buffer.from("a")});

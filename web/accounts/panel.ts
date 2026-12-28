@@ -93,7 +93,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const show = () => shown.replaceChildren(effects(preview.effects.map(effectOf)));
         show();
         // Not awaited: the button that opened it is not busy while the user reads.
-        void ask({signal,title,action,danger,body:[shown],failed:shownIn(),async submit() {
+        void ask({signal,title,about:"",action,danger,body:[shown],failed:shownIn(),async submit() {
             try { await apply(change,preview,title); }
             catch (error) {
                 if (error instanceof RequestError && error.code === "changed") { preview = await look(change); show(); }
@@ -106,7 +106,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         let main: (state: {blocked: string}) => void = () => undefined;
         const update = () => { own.error(); main({blocked:name.value.trim() ? "" : "이름을 입력하세요."}); };
         const change = () => ({kind:"create",profile:name.value.trim()}), signal = question.next();
-        const next = await ask({signal,title:"프로필 만들기",action:"계속",body:[h("p",{class:"ui-quiet"},"프로필마다 플러그인, Skill, MCP 설정과 로그인을 나눌 수 있습니다."),own.root],
+        const next = await ask({signal,title:"프로필 만들기",about:"",action:"계속",body:[h("p",{class:"ui-quiet"},"프로필마다 플러그인, Skill, MCP 설정과 로그인을 나눌 수 있습니다."),own.root],
             opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
         if (next) await review(change(),change().profile + " 프로필 만들기","만들기",false,signal);
     }
@@ -114,7 +114,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const alias = input({max:60,value:account.alias,oninput:() => update()}), own = field("계정 별칭",alias);
         let main: (state: {blocked: string}) => void = () => undefined;
         const update = () => { own.error(); main({blocked:alias.value.trim() ? "" : "별칭을 입력하세요."}); };
-        await ask({signal:question.next(),title:account.alias + " 이름 변경",action:"저장",body:[own.root],failed:shownIn(own),
+        await ask({signal:question.next(),title:account.alias + " 이름 변경",about:account.id,action:"저장",body:[own.root],failed:shownIn(own),
             opened(set) { main = set; update(); },async submit() {
             const change = {kind:"rename",account:account.id,alias:alias.value.trim()};
             // It has no effects to agree to.
@@ -131,7 +131,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const update = () => { own.error(); main({blocked:alias.value.trim() ? "" : "별칭을 입력하세요."}); };
         const change = () => ({kind:"connect",profile:profile.name,runtime:chosen.value,alias:alias.value.trim()});
         const signal = question.next();
-        const next = await ask({signal,title:profile.name + "에 계정 연결",action:"계속",body:[field("연결할 로그인",chosen).root,own.root],
+        const next = await ask({signal,title:profile.name + "에 계정 연결",about:"",action:"계속",body:[field("연결할 로그인",chosen).root,own.root],
             opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
         if (next) await review(change(),change().alias + " 계정을 " + profile.name + "에 연결","적용",false,signal);
     }
@@ -194,7 +194,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             own.hidden = here || profile === "default";
         }
         draw();
-        await ask({signal,title:"계정 추가",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own],failed:shownIn(),async submit() {
+        await ask({signal,title:"계정 추가",about:"",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own],failed:shownIn(),async submit() {
             const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
             if (!here && made && profile !== "default") {
                 const change = {kind:"create",profile};

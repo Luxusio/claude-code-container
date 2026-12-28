@@ -131,6 +131,9 @@
   "src/codex-state-ownership.ts": {
     "fs": 1
   },
+  "src/container-folders.ts": {
+    "fs": 1
+  },
   "src/container-runtime.ts": {
     "fs": 1
   },

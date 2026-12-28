@@ -37,13 +37,14 @@ it("holds a commit back when someone else staged more, and commits exactly the c
     expect((await f.status()).changes.map(r => r.path)).toEqual(["b","c"]);
 });
 
-it("keeps out what is staged while a hook runs, and reports what a hook changed", async () => {
+it("names what is staged while a hook runs, and what a hook changed", async () => {
     save("a","1\n"); box.put("a","2\n"); await f.stage(await f.rows("a"));
-    // The hook plays another program: it stages in the shared index, not in the one of this commit.
+    // The hook plays another program, which stages meanwhile. Git commits that as well, and only a private index could keep it out. But Git
+    // names that one to the hooks, also where they work in another repository.
     hook("pre-commit","(unset GIT_INDEX_FILE; echo x > b; git add b)\n");
-    expect((await f.go(commit("one"))).altered).toBeUndefined();
-    expect(box.git("show","--format=","--name-only")).toBe("a");
-    expect((await f.status()).changes.map(r => [r.path,r.layer])).toEqual([["b","staged"]]);
+    expect((await f.go(commit("one"))).altered).toEqual([{path:"b",code:"A"}]);
+    expect(box.git("show","--format=","--name-only")).toBe("a\nb");
+    expect((await f.status()).changes).toEqual([]);
     // A formatter in the hook that adds its result to the commit.
     hook("pre-commit","echo formatted > a; git add a\n");
     box.put("a","3\n"); await f.stage(await f.rows("a"));

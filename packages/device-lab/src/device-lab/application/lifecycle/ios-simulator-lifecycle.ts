@@ -9,7 +9,7 @@ export async function rollbackBrokerIosCreate<Effect>(ports: BrokerIosSimulatorL
     const target = typeof device.udid === "string" ? device.udid : "";
     if (!target) return {attempted: false, ok: false, reason: "created-simulator-udid-missing"};
     if (!command.canCompensate) return {attempted: false, ok: false, reason: "created-simulator-provider-command-missing"};
-    const result = await ports.execute(ports.prepareDelete(command.effect,target),{timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
+    const result = await ports.execute(ports.prepareDelete(command.effect,target),{timeoutMs: ports.machineTimeoutMs, outputLimit: ports.outputLimit});
     return {attempted: true, ok: brokerIosCommandSucceeded(result), result};
 }
 export function createBrokerIosRecord(ownerId: string, parsed: BrokerIosLifecycleRequest, ports: {timestamp: () => string}): Record<string,unknown> {
@@ -39,7 +39,7 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
         let execution: BrokerIosProviderResult = {ok: true, mode: "noop", provider: "host-broker-state", receipt: null};
         let createdUdid: string | null = null;
         if (command?.kind === "ready") {
-            const result = await ports.executeCreate(command.effect,{timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
+            const result = await ports.executeCreate(command.effect,{timeoutMs: ports.machineTimeoutMs, outputLimit: ports.outputLimit});
             execution = result;
             if (!brokerIosCommandSucceeded(execution)) return {kind: "provider-failed", error: execution.typedCreateInvalidResult === true ? "hyper-v-create-invalid-result" : "provider-command-failed", plan, execution};
             createdUdid = result.createdUdid;
@@ -73,9 +73,13 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
         if (auxiliary?.committed) expected = structuredClone(auxiliary.device);
         if (auxiliary?.result.ok === false) return {kind: "auxiliary-failed", plan, device: auxiliary.device, auxiliary: auxiliary.result};
         const stopping = parsed.command === "device_stop" && command.kind === "ready";
-        const deadline = stopping ? ports.now() + ports.commandTimeoutMs : Infinity;
+        const deadline = stopping ? ports.now() + ports.machineTimeoutMs : Infinity;
         const remainingMs = () => Math.max(0, deadline - ports.now());
-        const commandAllowance = stopping ? Math.floor(remainingMs()) : ports.commandTimeoutMs;
+        const commandAllowance = stopping ? Math.floor(remainingMs())
+            // Who waits for the boot waits no longer than that.
+            : parsed.command === "device_start" && parsed.waitForBoot === true ? Math.min(ports.machineTimeoutMs, Math.max(ports.commandTimeoutMs, brokerIosBootTimeoutMs(parsed)))
+            : ports.machineTimeoutMs;
+        const startedAt = ports.now();
         if (stopping && !(commandAllowance >= 1)) return {kind: "operation-failed", plan, device: expected,
             execution: {ok: false, mode: "exec", provider: command.provider, receipt: null}, success: false,
             shutdown: {ok: false, reason: "timed-out", attempts: 0, lastState: null}, invoked: false,
@@ -132,7 +136,7 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
 
         if (shutdown?.ok && !(Math.floor(remainingMs()) >= 1)) { shutdown = {...shutdown, ok: false, reason: "timed-out"}; success = false; }
         const simulatorBoot = success && command.kind === "ready" && parsed.command === "device_start" && parsed.waitForBoot === true
-            ? await ports.confirmBoot(command.effect,{timeoutMs: brokerIosBootTimeoutMs(parsed), outputLimit: ports.outputLimit}) : undefined;
+            ? await ports.confirmBoot(command.effect,{timeoutMs: Math.max(1, Math.floor(brokerIosBootTimeoutMs(parsed) - (ports.now() - startedAt))), outputLimit: ports.outputLimit}) : undefined;
         const publication = success ? ports.publish(ownerId,parsed.stateKey,parsed.deviceId,expected,parsed.command === "device_start" ? {kind: "start", ...(simulatorBoot ? {ready: simulatorBoot.ready} : {})} : {kind: parsed.command === "device_stop" ? "stop" : "delete"}, stopping ? {remainingMs} : undefined) : undefined;
         if (shutdown?.ok && publication?.deadlineExpired) { shutdown = {...shutdown, ok: false, reason: "timed-out"}; success = false; }
         const device = success ? publication?.device : shutdown ? expected : plan?.device;

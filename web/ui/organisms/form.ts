@@ -6,6 +6,8 @@ import { sendingNow } from "./held";
 
 export interface FormOptions extends Omit<DialogOptions,"draft"> {
     title: string;
+    /** ID of the thing that the dialog is about, so that what was typed for one never appears for another. Empty if there is only one such dialog. */
+    about: string;
     action: string;
     danger?: boolean;
     body: Child[];
@@ -20,7 +22,7 @@ export interface FormOptions extends Omit<DialogOptions,"draft"> {
 }
 /** A dialog with one form. Resolves with true after `submit` went well.
  *  It cannot be closed while `submit` runs: the change may already happen, and its failure has to be seen. */
-export function form({title,action,danger = false,wide = false,body,submit,failed,prepare,opened,signal,back}: FormOptions): Promise<boolean> {
+export function form({title,about,action,danger = false,wide = false,body,submit,failed,prepare,opened,signal,back}: FormOptions): Promise<boolean> {
     return dialog<true>(title,close => {
         const problem = h("div",{class:"ui-stack"}), accept = button(action,undefined,{kind:danger ? "danger" : "main",submit:true});
         const cancel = button("취소",() => close());
@@ -49,5 +51,5 @@ export function form({title,action,danger = false,wide = false,body,submit,faile
             catch (error) { const shown = failed(error); if (shown) problem.append(shown); }
             finally { setButton(accept,{busy:false}); }
         }},h("div",{class:"ui-stack"},...body),problem,h("div",{class:"ui-actions end"},cancel,accept))];
-    },{wide,signal,back,draft:draftOf}).then(value => value === true);
+    },{wide,signal,back,draft:draftOf(about)}).then(value => value === true);
 }

@@ -38,6 +38,7 @@ function fixture(initial: Record<string, unknown> | null = device()) {
         sleep: ms => { trace.push(`sleep:${ms}`); clock += ms; return undefined; },
         now: () => clock,
         commandTimeoutMs: 15000,
+        machineTimeoutMs: 60000,
         outputLimit: 8192,
         claimDefinition: (_owner, _parsed, value) => { trace.push("claim"); claims.push(value); current = value; return { ok: true, device: value }; },
         cleanupAuxiliary: (_owner, _parsed, expected) => { trace.push("auxiliary"); return { committed: false, device: expected, result: { ok: true, changed: false, appium: {}, recording: {}, minimizeWatchdog: {} } }; },

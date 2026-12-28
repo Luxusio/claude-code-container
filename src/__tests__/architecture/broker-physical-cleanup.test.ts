@@ -29,6 +29,18 @@ function physicalPorts(): BrokerPhysicalDevicesPorts<string, { observed: boolean
 
 describe("broker physical devices", () => {
     const stopRequest = { backend: "android-device", stateKey: "android-device", deviceId: "phone", force: false, dryRun: false };
+    it("refuses an id that a new phone cannot have, and attaches a phone again that has one", () => {
+        const ports = physicalPorts(), claimLease = vi.spyOn(ports, "claimLease");
+        const attach = () => createBrokerPhysicalDevicesApplication(ports).attach("owner", { backend: "android-device", deviceId: "operations", serial: "usb" });
+        const refused = attach();
+        expect(refused).toMatchObject({ kind: "attach-refused", category: "invalid", error: "invalid-device-id" });
+        if (refused.kind !== "attach-refused") throw new Error("unexpected attach");
+        expect(refused.detail).toContain("Choose another one");
+        expect(claimLease).not.toHaveBeenCalled();
+        ports.read = () => [{ id: "operations", serial: "usb", status: "detached" }];
+        expect(attach()).not.toMatchObject({ error: "invalid-device-id" });
+        expect(claimLease).toHaveBeenCalledOnce();
+    });
     it.each([0, 2])("refuses %i attachable USB candidates before claiming", count => {
         const ports = physicalPorts();
         const candidates = Array.from({ length: count }, (_, index) => ({ serial: `usb-${index}`, state: "device", details: {}, connection: "usb", attachable: true }));
