@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { androidWindowsHiddenLauncherScript } from "@ccc/device-lab/providers/backends/android.mjs";
+import { windowsScriptBytes } from "@ccc/device-lab/windows-script.js";
 import { fakeAndroidLauncherPreloadSource } from "./helpers/fake-android-provider-script.js";
 import { nodeProviderFixturePreloadSource } from "./helpers/node-provider-fixture.js";
 
@@ -24,11 +25,11 @@ it("routes the generated Windows Android launcher to the exact fake emulator wit
         child.on('exit', code => { process.exitCode = code; });
     `], { encoding: "utf8", timeout: 10000, env: { ...process.env, HOME: "" } });
     try {
-        writeFileSync(launcher, androidWindowsHiddenLauncherScript(emulator, args));
+        writeFileSync(launcher, windowsScriptBytes(androidWindowsHiddenLauncherScript(emulator, args)));
         const result = launch();
         expect(result.status, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual(args);
-        writeFileSync(launcher, androidWindowsHiddenLauncherScript(join(root, "foreign"), args));
+        writeFileSync(launcher, windowsScriptBytes(androidWindowsHiddenLauncherScript(join(root, "foreign"), args)));
         const refused = launch();
         expect(refused.status).not.toBe(0);
         expect(refused.stderr).toContain("foreign fake Android launcher");
