@@ -9,103 +9,88 @@ const most = 2;
 /** With these the system speaks about the folder. With any other error the drive did not answer. */
 const aboutFolder = new Set(["ENOENT","ENOTDIR","EACCES","EPERM","ELOOP"]);
 
+const holds = (folder: string, path: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
 /** Nothing if it takes longer than the limit. */
-async function soon<T>(answer: Promise<T>): Promise<T | undefined> {
+async function soon<T>(answer: Promise<T>, milliseconds = limitMs): Promise<T | undefined> {
     let limit: ReturnType<typeof setTimeout> | undefined;
-    try { return await Promise.race([answer,new Promise<undefined>(done => { limit = setTimeout(() => done(undefined),limitMs); })]); }
+    try { return await Promise.race([answer,new Promise<undefined>(done => { limit = setTimeout(() => done(undefined),milliseconds); })]); }
     finally { clearTimeout(limit); }
 }
 
-/** Asks the drives of the folders whether they still answer. One in the network that is gone keeps whoever looks at it waiting for minutes,
- *  so that happens here in the background, and nobody else touches a folder there meanwhile.
- *  Each folder is asked by itself, and only its own answer brings it back. What is known about drives says who is asked first. */
+/** Looks for drives that are gone, because one in the network keeps whoever touches it waiting for minutes.
+ *  Each folder is asked by itself, and only its own question, failed or late, makes it away until it answers.
+ *  Two questions run at a time, first for folders on the disk of CCC and last for those that are away; while both hang, nobody else is asked
+ *  and what was known about the others stays. A look joins the round that runs, and ends with it, when both hang, or at its limit. */
 export function driveWatch(ask: (path: string) => Promise<{dev: bigint}> = path => stat(path,{bigint:true})): Drives {
-    const away = new Set<string>(), late = new Set<string>(), listeners = new Set<() => void>(), more = new Set<() => readonly WatchedFolder[]>();
-    /** The drive on which each folder was when it answered last. The system gives out new numbers when it starts or a drive comes back, so
-     *  two folders with the same recorded one may be on different drives. */
+    const away = new Set<string>(), asking = new Map<string,WatchedFolder>(), late = new Set<string>(), listeners = new Set<() => void>(), more = new Set<() => readonly WatchedFolder[]>();
+    /** The drive on which each folder was when it answered last. The recorded number may belong to another one by now. */
     const found = new Map<string,string>();
-    const driveOf = ({path,identity}: WatchedFolder) => found.get(path) ?? "recorded " + identity?.device;
-    /** The folders that are asked now, with their drives, and those that wait for it. */
-    const asking = new Map<string,string>();
-    let waiting: WatchedFolder[] = [], looks: (() => void)[] = [], own: string | undefined;
-    let changed = false, timer: ReturnType<typeof setTimeout> | undefined;
-    const atHome = () => soon(ask(cccHome()).then(({dev}) => String(dev),() => undefined));
-    const isLate = () => [...asking.keys()].every(path => late.has(path));
-    function lose(folders: readonly {path: string}[]) {
-        for (const {path} of folders) if (!away.has(path)) { away.add(path); changed = true; }
-    }
-    function next() {
-        const drives = [...asking.values()], isAsked = (folder: WatchedFolder) => drives.includes(driveOf(folder));
-        // Surely on a drive that is asked already: its answer comes first.
-        const free = waiting.filter(folder => !found.has(folder.path) || !isAsked(folder));
-        const known = free.filter(({path}) => !away.has(path));
-        const folder = known.find(one => !isAsked(one)) ?? known[0] ?? free[0];
-        waiting = waiting.filter(one => one !== folder);
-        return folder;
+    let folders: readonly WatchedFolder[] = [], waiting: WatchedFolder[] = [], looks: (() => void)[] = [];
+    let own: string | undefined, home: Promise<string | undefined> | undefined, changed = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const atHome = () => soon(home ??= ask(cccHome()).then(({dev}) => String(dev),() => undefined).finally(() => { home = undefined; }));
+    const isOwn = ({path,identity}: WatchedFolder) => own !== undefined && (found.get(path) ?? identity?.device) === own;
+    const open = () => [...asking.values(),...waiting];
+    const rank = (folder: WatchedFolder) => away.has(folder.path) ? 2 : isOwn(folder) ? 0 : 1;
+    function mark(path: string, isAway: boolean) {
+        if (away.has(path) === isAway) return;
+        if (isAway) away.add(path); else away.delete(path);
+        changed = true;
     }
     async function question(folder: WatchedFolder) {
-        const {path} = folder, drive = driveOf(folder);
-        asking.set(path,drive);
-        const lost = () => lose([folder,...waiting.filter(other => driveOf(other) === drive)]);
+        const {path} = folder;
+        let answered = false;
+        asking.set(path,folder);
         const answer = ask(path).then(({dev}) => { found.set(path,String(dev)); return true; },(error: NodeJS.ErrnoException) => {
             found.delete(path);
-            // The system gave up, whatever it says then.
+            // After the limit the system gave up, whatever it says then.
             return !late.has(path) && aboutFolder.has(error.code ?? "");
         }).then(there => {
+            answered = true;
             asking.delete(path);
             late.delete(path);
-            if (!there) lost();
-            else if (away.delete(path)) changed = true;
+            mark(path,!there);
             goOn();
         });
         await soon(answer);
         // On a busy computer every answer is late. This one comes after those that only had to wait for their turn.
-        if (asking.has(path)) await atHome();
-        if (!asking.has(path)) return;
+        if (!answered) await atHome();
+        if (answered) return;
         late.add(path);
-        lost();
-        // Nobody can be asked any more, so nobody may touch the rest either.
-        if (late.size === most) lose(waiting);
+        mark(path,true);
         goOn();
     }
-    function begin() {
-        while (asking.size < most) {
-            const folder = next();
-            if (!folder) return;
-            void question(folder);
-        }
-    }
     function goOn() {
+        while (asking.size < most && waiting.length) void question(waiting.shift()!);
+        const isOver = asking.size === late.size;
         // Whoever looks does not wait for those that are away. They are asked all the same.
-        if (isLate() && waiting.every(({path}) => away.has(path))) for (const done of looks.splice(0)) done();
-        begin();
-        if (!changed || !isLate()) return;
+        if (isOver || open().every(({path}) => away.has(path))) for (const done of looks.splice(0)) done();
+        if (!isOver) return;
+        clearTimeout(timer);
+        // Also without a page that asks, because automations wait for the drive as well.
+        timer = away.size ? setTimeout(() => void look(folders),againMs).unref() : undefined;
+        if (!changed) return;
         changed = false;
         for (const listener of [...listeners]) listener();
     }
-    async function look(folders: readonly WatchedFolder[]) {
-        clearTimeout(timer);
+    async function look(wanted: readonly WatchedFolder[]) {
+        folders = wanted;
         own ??= await atHome();
-        const all = new Map([...folders,...[...more].flatMap(source => source())].map(folder => [folder.path,folder]));
-        // Nobody asks for a folder there any more.
-        for (const path of away) if (!all.has(path) && !asking.has(path)) away.delete(path);
-        // With no question left everything stays as it was known last.
-        if (late.size < most) {
-            const isOwn = (folder: WatchedFolder) => [own,"recorded " + own].includes(driveOf(folder)), rest = [...all.values()].filter(({path}) => !asking.has(path));
-            waiting = [...rest.filter(isOwn),...rest.filter(folder => !isOwn(folder))];
-            const gone = [...late].map(path => asking.get(path));
-            lose(waiting.filter(folder => gone.includes(driveOf(folder))));
+        if (asking.size === late.size) {
+            // Those that did not get their turn come before the others of their kind.
+            const all = new Map([...folders,...[...more].flatMap(source => source())].map(folder => [folder.path,folder]));
+            const left = waiting.flatMap(({path}) => all.get(path) ?? []);
+            waiting = [...new Set([...left,...all.values()])].filter(({path}) => !asking.has(path)).sort((a,b) => rank(a) - rank(b));
+            // Nobody asks for a folder there any more.
+            for (const known of [away,found]) for (const path of known.keys()) if (!all.has(path) && !asking.has(path)) known.delete(path);
         }
-        const known = new Promise<void>(done => { looks.push(done); });
-        begin();
+        const over = new Promise<void>(done => { looks.push(done); });
         goOn();
-        await known;
-        clearTimeout(timer);
-        // Also without a page that asks, because automations wait for the drive as well.
-        if (away.size) timer = setTimeout(() => void look(folders),againMs).unref();
+        // A little more than a question has, so that a late one counts already.
+        await soon(over,limitMs + 500);
     }
     return {
-        isAway:path => [...away].some(folder => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep)),
+        isAway:path => [...away].some(folder => holds(folder,path)),
+        isPending:path => open().some(folder => holds(folder.path,path) && !away.has(folder.path) && !isOwn(folder)),
         look,
         include(source) { more.add(source); },
         onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },

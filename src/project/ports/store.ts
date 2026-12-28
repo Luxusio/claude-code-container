@@ -32,7 +32,9 @@ export interface WatchedFolder { path: string; identity?: FolderIdentity }
 export interface Drives {
     /** Whether this path is one of the folders on them that were asked about, or below one. */
     isAway(path: string): boolean;
-    /** Resolves as soon as each folder answered or counts as away. Repeated by itself as long as one is away. */
+    /** Whether nobody knows yet if the drive of this path answers. Its question can wait behind others for long, and touching it may stop the server as well. */
+    isPending(path: string): boolean;
+    /** Resolves as soon as each folder answered or counts as away, no more can be asked, or after a few seconds. Repeated by itself as long as one is away. */
     look(folders: readonly WatchedFolder[]): Promise<void>;
     /** More folders for every look. */
     include(source: () => readonly WatchedFolder[]): void;
