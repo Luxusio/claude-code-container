@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deviceNameSlug } from "../../../packages/device-lab/providers/domain/device-name.mjs";
+import { deviceNameSlug, newDeviceIdFault } from "../../../packages/device-lab/providers/domain/device-name.mjs";
 import { slug } from "../../../packages/device-lab/providers/context.mjs";
 import { snapshotName } from "../../../packages/device-lab/providers/domain/qemu-owned-data.mjs";
 import { qemuImageImportIdentity } from "../../../packages/device-lab/providers/domain/qemu-image-import.mjs";
@@ -28,5 +28,17 @@ describe("the id a device gets from its name", () => {
         expect(qemuImageImportIdentity({ name: "ubuntu_24.04" }).imageId).toBe("ubuntu_24.04");
         expect(snapshotName("설치 전")).not.toBe(snapshotName("설치 후"));
         expect(snapshotName("")).toBeNull();
+    });
+});
+
+describe("the id chosen for a new device", () => {
+    it.each(["pixel-8", "My_Phone.2", "windows-sandbox-1", "operations-2", "devices", "com10", "console"])("%s is possible", id => {
+        expect(newDeviceIdFault(id)).toBeNull();
+    });
+    it.each(["operations", "Operations", "devices.json", "devices.mutation.lock", ".", "..", "con", "NUL.txt", "com1", "end."])("%s is taken, and the answer says what to do", id => {
+        expect(newDeviceIdFault(id)).toContain("Choose another one");
+    });
+    it.each(["", "a:b", "a/b", "개발용", "x".repeat(129)])("%j has a character or length that no id has", id => {
+        expect(newDeviceIdFault(id)).toContain("1 to 128 letters");
     });
 });
