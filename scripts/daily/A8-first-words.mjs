@@ -76,7 +76,7 @@ await task("A8","처음 쓰는 Claude와 Codex에 말하기",async t => {
     await t.step("the server ends with Ctrl+C",() => first.stop());
 
     // Another person, whose home is empty too.
-    const home = join(t.home,"h2"), folder = join(home,"내 일"), windows = t.windows ? {USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")} : {};
+    const home = join(t.home,"h2"), folder = join(home,"내 일"), windows = t.windows ? {USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local"),CODEX_HOME:join(home,".codex")} : {};
     for (const path of [folder,...Object.values(windows)]) mkdirSync(path,{recursive:true});
     const second = await t.step("from a project folder: the project is there",() => t.serve(folder,{env:{HOME:home,...windows}}));
     const other = await open(second.url);

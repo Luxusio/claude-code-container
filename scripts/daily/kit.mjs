@@ -105,7 +105,8 @@ export async function task(id, title, run, options = {}) {
             if (git) { t.git(path,"init","-q","-b","main"); t.git(path,"add","-A"); t.git(path,"commit","-q","--allow-empty","-m","처음"); }
             return path;
         },
-        git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true}).trimEnd(),
+        // On Windows Git warns about the line ends of every file.
+        git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true,maxBuffer:64 * 1024 * 1024}).trimEnd(),
         /** A computer on which these programs were never installed: nothing that starts later finds them on its PATH. */
         without(...names) {
             // Otherwise CCC finds on Windows what is installed for everybody, whatever PATH says.
