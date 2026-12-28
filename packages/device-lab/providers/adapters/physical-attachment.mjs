@@ -1,4 +1,5 @@
 import { createPhysicalAttachmentApplication } from '../application/physical-attachment.mjs';
+import { isDiscoveredAndroidSerial } from '../domain/android-wireless.mjs';
 /** @typedef {import('../ports/physical-attachment.mjs').CommonAttachmentPorts} Common
  * @typedef {{status:number|null,stdout:string|Uint8Array|null,stderr:string|Uint8Array|null,error?:Error,signal?:string|null}} ConnectCommandResult
  * @typedef {{serial:string,state:string,connection?:string,details:object}} NativeAndroidHostDevice
@@ -30,6 +31,7 @@ export function createAndroidPhysicalAttachment(native) {
         },
         wifiSerial:(value,port)=>native.wifiSerial(value,port),wifiTransport:(serial,host,port)=>native.wifiTransport(serial,host,port),
         connect:(adb,target)=>{
+            if (isDiscoveredAndroidSerial(target)) return {ok:true,receipt:{status:0,stdout:'',stderr:''}};
             const receipt=native.run(adb,['connect',target]);
             return {ok:receipt.status===0,receipt};
         },

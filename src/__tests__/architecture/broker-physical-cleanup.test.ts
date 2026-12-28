@@ -287,6 +287,16 @@ describe("broker physical devices", () => {
         expect(app.attach("owner", { backend: "android-device", deviceId: "phone", serial: "usb" })).toMatchObject({ error: "owner-device-already-attached" });
     });
 
+    it("attaches a phone again after its lease was lost, and keeps what runs for it", () => {
+        const ports = physicalPorts(), appium = { active: true, pid: 7 };
+        ports.read = () => [{ id: "phone", serial: "usb", status: "attached", appium }];
+        const app = createBrokerPhysicalDevicesApplication(ports);
+        expect(app.attach("owner", { backend: "android-device", deviceId: "phone", serial: "usb" })).toMatchObject({ kind: "attached", device: { appium } });
+        ports.claimLease = () => ({ kind: "conflict", error: "physical-lease-operation-conflict", lease: { claimId: "claim" } });
+        ports.claimDevice = () => { throw new Error("unexpected second attachment"); };
+        expect(app.attach("owner", { backend: "android-device", deviceId: "phone", serial: "usb" })).toMatchObject({ error: "owner-device-already-attached" });
+    });
+
     it("refuses a foreign detach lease without auxiliary cleanup or definition removal", () => {
         const ports = physicalPorts(); ports.read = () => [{ id: "phone", serial: "usb", status: "attached" }];
         ports.withDetachLease = (_owner, _parsed, _record, operation) => operation({ handle: "foreign", attempted: true, admission: { kind: "refused", failure: { kind: "conflict", error: "claim-mismatch" } }, canRestore: false });

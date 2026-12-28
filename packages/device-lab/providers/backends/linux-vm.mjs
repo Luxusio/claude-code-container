@@ -18,7 +18,8 @@ import { ownerId as canonicalOwnerId } from "../context.mjs";
 import { commitLocalOutputStage, createLocalOutputStage, populateLocalOutputStage } from "../transfer-file.mjs";
 import { textResult } from "../responses.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
-import { readProcessIdentity, rememberOwnChild, inspectProcessIdentity, signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { readProcessIdentity, rememberOwnChild, signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { inspectRecordedRuntime, processIsAlive } from "../adapters/recorded-runtime.mjs";
 import { waitForExpectedRuntimeExitSync } from "@ccc/device-lab/device-lab/adapters/process/runtime-exit.js";
 
 export const DEFAULT_LAB_STATE_DIR = join(homedir(), ".ccc/labs");
@@ -557,17 +558,6 @@ function redactProviderString(value, lab, ssh, extraProviderPaths = []){
     return qemuLifecycleRedactProviderString(value, lab, ssh, extraProviderPaths);
 }
 
-function defaultProcessExists(pid) {
-    if (!pid) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        if (error?.code === "ESRCH") return false;
-        throw error;
-    }
-}
-
 export function labProviderStatus(options = {}) { return linuxDeviceObservation(options).discovery(); }
 
 // Inside a ccc container that cannot run nested VMs there is no lab state volume, so
@@ -676,7 +666,7 @@ function validateLabDiskPath(lab) {
  * @returns {{status:"match"|"mismatch"|"exited"|"unavailable"}} */
 function inspectQemuRuntime(runtime) {
     if (!runtime?.runtimeId || !runtime.processIdentity || typeof runtime.pid !== "number" || !Number.isInteger(runtime.pid) || runtime.pid <= 0) return { status: "unavailable" };
-    const observed = inspectProcessIdentity(runtime.processIdentity, runtime.pid);
+    const observed = inspectRecordedRuntime(runtime.processIdentity, runtime.pid);
     return { status: observed.status === "match" ? "match" : observed.status === "mismatch" ? "mismatch" : observed.status === "exited" ? "exited" : "unavailable" };
 }
 
@@ -1188,7 +1178,7 @@ function qemuGuestAccessApplication(options = {}) {
         },
         writeLab: lab => { writeLab(ctx, lab); return undefined; },
         clock: () => nowIso(options),
-        processExists: (pid, lab) => (options.processExists || defaultProcessExists)(pid, lab),
+        processExists: (pid, lab) => (options.processExists || processIsAlive)(pid, lab),
         sshAvailable: () => Boolean(sshCommandPaths(ctx.env, options).ssh),
         executeGuestCommand: (lab, commandText, timeoutMs) => {
             const command = sshCommandPaths(ctx.env, options).ssh;

@@ -27,6 +27,7 @@ import { claimAndroidRealDevice, findAndroidRealDevice, readAndroidRealDevices, 
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { waitForProcessExit } from "../adapters/recorded-runtime.mjs";
 import { claimPhysicalLease, heartbeatPhysicalLease, releasePhysicalLease, releasePhysicalLeaseWithMutation, startPhysicalLeaseHeartbeat } from "../state/physical-lease-store.mjs";
 import { withTargetStatus } from "../status.mjs";
 import { commitLocalOutputStage, createLocalOutputStage, stageLocalInputFile } from "../transfer-file.mjs";
@@ -303,25 +304,6 @@ function adbJsonResult(device, adb, args, payload, options = {}) {
 
 async function sleep(ms) {
     await new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function processIsAlive(pid) {
-    if (!pid) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-async function waitForProcessExit(pid, timeoutMs = 3000) {
-    const deadline = Date.now() + Math.max(0, timeoutMs);
-    while (Date.now() <= deadline) {
-        if (!processIsAlive(pid)) return true;
-        await sleep(50);
-    }
-    return !processIsAlive(pid);
 }
 
 /** @type {import("../ports/direct-recording.mjs").DirectRecordingNative} */
@@ -697,7 +679,7 @@ export async function handleAndroidRealTool(name, args) {
     if (!attachesDevice && !findAndroidRealDevice(deviceId)) return handleAndroidRealToolUnlocked(name, args);
     try {
         return await withOwnerDeviceOperation("android-device", deviceId, () => {
-            if (!attachesDevice) {
+            if (!attachesDevice && name !== "device_detach") {
                 const lease = refreshAndroidRealDeviceLease(findAndroidRealDevice(deviceId));
                 if (!lease.ok) return textResult(false, lease.error);
             }

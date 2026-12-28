@@ -100,7 +100,7 @@ function start(args = {}) {
     }
     if (!status.available) return { ok: /** @type {false} */ (false), error: "lab-provider-unsupported", providerStatus: status };
     // A machine that ended by itself, or before its container started again, is started like a stopped one.
-    const gone = loaded.lab.runtimeState === "running" && ["exited", "mismatch"].includes(ports.inspectRuntime(loaded.lab.runtime).status);
+    const gone = loaded.lab.runtimeState === "running" && ports.inspectRuntime(loaded.lab.runtime).status === "exited";
     if (loaded.lab.runtimeState === "running" && !gone) return { ownerId: ctx.owner, reused: true, ...prepareStartedLab(loaded.lab, true) };
     const shouldMaterialize = Boolean(loaded.lab.image?.sourceImage);
     const materialized = !shouldMaterialize

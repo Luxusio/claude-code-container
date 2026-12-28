@@ -1,5 +1,6 @@
-import { validateAttachParams, validateAppleTrustParams, detachedPhysicalDeviceCanReattach, appleTrustFacts, physicalStopReplacement, type AttachParams, type PhysicalStopRequest, type AttachOutcome, type DetachOutcome, type TrustOutcome, type PhysicalStopOutcome } from '../domain/broker-physical-devices.js';
+import { validateAttachParams, validateAppleTrustParams, physicalDeviceCanReattach, reattachedRuntime, appleTrustFacts, physicalStopReplacement, type AttachParams, type PhysicalStopRequest, type AttachOutcome, type DetachOutcome, type TrustOutcome, type PhysicalStopOutcome } from '../domain/broker-physical-devices.js';
 import { cleanupRecord, type PhysicalRecord, type CleanupLeaseGuard, type CleanupPublication, type CleanupLeaseResult } from '../domain/broker-owner-cleanup.js';
+import { isDiscoveredAndroidSerial } from '../../../providers/domain/android-wireless.mjs';
 import type { BrokerPhysicalDevicesPorts, AndroidInventory } from '../ports/broker-physical-devices.js';
 export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: BrokerPhysicalDevicesPorts<Handle, Receipt>) {
     function existingPhysicalDevice(ownerId: string, stateKey: string, deviceId: string, hardwareId: string, field: 'serial' | 'udid') {
@@ -35,13 +36,17 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
         if (resolvedUsbTarget?.ok)
             initialInventory = resolvedUsbTarget.inventory;
         const target = parsed.connection === "wifi"
-            ? (parsed.serial?.includes(":") ? parsed.serial : `${parsed.host || parsed.serial}:${parsed.port || 5555}`)
+            ? (parsed.serial && (parsed.serial.includes(":") || isDiscoveredAndroidSerial(parsed.serial)) ? parsed.serial : `${parsed.host || parsed.serial}:${parsed.port || 5555}`)
             : (parsed.serial || (resolvedUsbTarget?.ok ? resolvedUsbTarget.target : null));
         if (!target || target.startsWith("emulator-")) {
             return {kind:'attach-refused',category:'invalid',error: target?.startsWith("emulator-") ? "android-emulator-not-physical-device" : "missing-android-serial"};
         }
+        // A phone that adb found by itself has a service name instead of an address, and is connected already.
+        const discovered = isDiscoveredAndroidSerial(target);
+        const wifiTransport = discovered ? { type: "wifi", host: parsed.host, port: null }
+            : { type: "wifi", host: parsed.host || target.split(":")[0], port: Number(target.split(":")[1] || parsed.port || 5555) };
         const existing = existingPhysicalDevice(ownerId, parsed.stateKey, parsed.deviceId, target, "serial");
-        if (existing && !detachedPhysicalDeviceCanReattach(existing, parsed.deviceId, target, "serial")) {
+        if (existing && !physicalDeviceCanReattach(existing, parsed.deviceId, target, "serial")) {
             return {kind:'attach-refused',category:'conflict',error: "owner-device-already-attached", deviceId: parsed.deviceId, hardwareId: target};
         }
         const leaseClaimNonce = ports.nonce();
@@ -51,13 +56,13 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
             deviceId: parsed.deviceId,
             connection: parsed.connection,
             claimNonce: leaseClaimNonce,
-            transport: parsed.connection === "wifi" ? {
-                type: "wifi", host: parsed.host || target.split(":")[0], port: Number(target.split(":")[1] || parsed.port || 5555)
-            } : {
+            transport: parsed.connection === "wifi" ? wifiTransport : {
                 type: "usb"
             },
         });
-        if (lease.kind !== 'claimed') return {kind:'lease-refused',failure:lease};
+        if (lease.kind !== 'claimed') return existing?.status === 'attached' && lease.error === 'physical-lease-operation-conflict'
+            ? {kind:'attach-refused',category:'conflict',error:"owner-device-already-attached",deviceId:parsed.deviceId,hardwareId:target}
+            : {kind:'lease-refused',failure:lease};
         const leaseRecord = lease.lease;
         const releaseLease = (primary: unknown) => {
             try {
@@ -72,7 +77,7 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
                 throw new AggregateError([primary, cleanup], "Physical attachment compensation failed", {cause: primary});
             }
         };
-        if (parsed.connection === "wifi") {
+        if (parsed.connection === "wifi" && !discovered) {
             const connect = ports.connectAndroid(target);
             if (!connect.ok) {
                 const refusal: AttachOutcome<Receipt> = {kind:'attach-refused',category:'provider-failed',error: "adb-connect-failed", command: connect};
@@ -108,9 +113,7 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
             ownerId,
             serial: target,
             connection: parsed.connection,
-            transport: parsed.connection === "wifi" ? {
-                type: "wifi", host: parsed.host || target.split(":")[0], port: Number(target.split(":")[1] || parsed.port || 5555)
-            } : {
+            transport: parsed.connection === "wifi" ? wifiTransport : {
                 type: "usb", host: null, port: null
             },
             hostDetails: hostDevice.details,
@@ -121,6 +124,7 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
             attachable: true,
             attachedAt: now,
             updatedAt: now,
+            ...reattachedRuntime(existing),
         };
         let claim;
         try {claim = ports.claimDevice(ownerId, parsed.stateKey, device, "serial");}
@@ -140,7 +144,7 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
         if (!parsed.udid)
             return {kind:'attach-refused',category:'invalid',error: "missing-ios-udid"};
         const existing = existingPhysicalDevice(ownerId, parsed.stateKey, parsed.deviceId, parsed.udid, "udid");
-        if (existing && !detachedPhysicalDeviceCanReattach(existing, parsed.deviceId, parsed.udid, "udid")) {
+        if (existing && !physicalDeviceCanReattach(existing, parsed.deviceId, parsed.udid, "udid")) {
             return {kind:'attach-refused',category:'conflict',error: "owner-device-already-attached", deviceId: parsed.deviceId, hardwareId: parsed.udid};
         }
         const inventory = ports.appleInventory();
@@ -167,7 +171,9 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
                 type: connection, host: connection === "wifi" ? parsed.host : null, port: connection === "wifi" ? parsed.port : null, visibleVia: "xctrace"
             },
         });
-        if (lease.kind !== 'claimed') return {kind:'lease-refused',failure:lease};
+        if (lease.kind !== 'claimed') return existing?.status === 'attached' && lease.error === 'physical-lease-operation-conflict'
+            ? {kind:'attach-refused',category:'conflict',error:"owner-device-already-attached",deviceId:parsed.deviceId,hardwareId:parsed.udid}
+            : {kind:'lease-refused',failure:lease};
         const leaseRecord = lease.lease;
         const releaseLease = (primary: unknown) => {
             try {
@@ -204,6 +210,7 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
             attachable: true,
             attachedAt: now,
             updatedAt: now,
+            ...reattachedRuntime(existing),
         };
         let claim;
         try {claim = ports.claimDevice(ownerId, parsed.stateKey, device, "udid");}

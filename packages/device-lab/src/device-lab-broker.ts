@@ -88,6 +88,7 @@ import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePh
 import { deviceLabProjectEnumerationErrorCode, enumerateDeviceProjectIds } from "./device-lab-project-state.js";
 import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceLabBinaryFile, readDeviceLabBinaryFileWithinRoot, readDeviceLabStateFile, readDeviceLabTextFile, withDeviceLabReadableFile, writeDeviceLabBinaryFile } from "./device-lab-state-file.js";
 import { isBrokerServeCommand } from "../providers/domain/broker-command.mjs";
+import { isAndroidWifiSerial } from "../providers/domain/android-wireless.mjs";
 import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts } from "../providers/domain/process-identity.mjs";
 import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, deviceRuntimeStartTokenAgrees, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
 import { copyFileAtomically, withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
@@ -5210,7 +5211,7 @@ function androidHostDeviceInventory(normalized: NormalizedBrokerOptions) {
     const devices = commandSucceeded(command)
         ? parseAdbDevices(command.stdout || "").map((device) => ({
             ...device,
-            connection: String(device.serial).includes(":") ? "wifi" : "usb",
+            connection: isAndroidWifiSerial(device.serial) ? "wifi" : "usb",
             emulator: String(device.serial).startsWith("emulator-"),
             attachable: device.state === "device" && !String(device.serial).startsWith("emulator-"),
             reason: device.state === "device"
@@ -6598,13 +6599,10 @@ function withOwnerPhysicalLeaseReleaseGuard<T>(
     const file = physicalLeaseLockFile(parsed.backend, parsed.hardwareId);
     return withSharedMutationLock(physicalLeaseMutationLockFile(parsed.backend, parsed.hardwareId), () => {
         const existing = readLeaseFile(file, parsed.backend, parsed.hardwareId);
-        return operation({
-            attempted: true,
-            parsed,
-            file,
-            existing,
-            preflight: physicalLeaseReleaseConflict(ownerId, parsed, existing),
-        });
+        const preflight = physicalLeaseReleaseConflict(ownerId, parsed, existing);
+        // A detached record holds no lease: that another project has the phone by now is no conflict.
+        if (preflight && record.status === "detached") return operation({ attempted: false, parsed: null, file: null, existing: null, preflight: null });
+        return operation({ attempted: true, parsed, file, existing, preflight });
     });
 }
 
@@ -6714,11 +6712,7 @@ function brokerPhysicalDevicesApplication(normalized: NormalizedBrokerOptions) {
             const directory = inspectPhysicalLeaseDirectory(releaseParams.backend);
             if (!directory.ok) return { kind: "scope-refused", failure: nativeLeaseFailure(directory.status, directory.payload) };
             if (!directory.exists) return operation(cleanupLeaseGuard({ attempted: true, parsed: null, file: null, existing: null, preflight: { status: 404, payload: { ok: false, error: "physical-lease-not-found" } } }));
-            const file = physicalLeaseLockFile(releaseParams.backend, releaseParams.hardwareId);
-            return withSharedMutationLock(physicalLeaseMutationLockFile(releaseParams.backend, releaseParams.hardwareId), () => {
-                const existing = readLeaseFile(file, releaseParams.backend, releaseParams.hardwareId);
-                return operation(cleanupLeaseGuard({ attempted: true, parsed: releaseParams, file, existing, preflight: physicalLeaseReleaseConflict(ownerId, releaseParams, existing) }));
-            });
+            return withOwnerPhysicalLeaseReleaseGuard(ownerId, parsed.stateKey, device, guard => operation(cleanupLeaseGuard(guard)));
         },
         withLeaseGuard: (ownerId, stateKey, record, operation) => withOwnerPhysicalLeaseReleaseGuard(ownerId, stateKey, record, guard => operation(cleanupLeaseGuard(guard))),
         releaseLease: releaseCleanupLease,
