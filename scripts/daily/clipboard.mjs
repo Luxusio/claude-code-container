@@ -52,7 +52,9 @@ export async function copy(what, ...values) {
             ${what === "picture" ? "board.writeObjects($([$.NSImage.alloc.initWithContentsOfFile(values[0])]))"
                 // Finder gives the names as text beside the addresses.
                 : `board.writeObjects($(values.map(path => { const item = $.NSPasteboardItem.alloc.init; item.setStringForType($.NSURL.fileURLWithPath(path).absoluteString,"public.file-url");
-                    item.setStringForType($(path).lastPathComponent,"public.utf8-plain-text"); return item; })))`}`]);
+                    item.setStringForType($(path).lastPathComponent,"public.utf8-plain-text"); return item; })))`}
+            // Written values are handed over a moment later, and are lost if this program has ended by then.
+            $.NSThread.sleepForTimeInterval(0.5);`]);
     } else {
         // xclip stays behind and answers for the clipboard, so nobody may wait for its output.
         const [kind,data] = what === "text" ? ["UTF8_STRING",values[0]] : what === "files" ? ["text/uri-list",values.map(path => "file://" + encodeURI(path) + "\r\n").join("")] : ["image/png",png(640,400)];
@@ -99,7 +101,11 @@ export async function place(t, page, project, tool, view) {
     const target = view === "talk" ? field : screen, seen = t.said[tool], pictures = t.pictures[tool];
     const said = entry => (typeof entry === "string" ? entry : entry.text).replaceAll("\r\n","\n").trim();
     return {
-        async type(text) { await target.click(); await page.keyboard.insertText(text); },
+        async type(text) {
+            await target.click();
+            // Codex takes many letters at once for a paste, and an Enter after them for a part of it.
+            if (view === "talk") await page.keyboard.insertText(text); else await page.keyboard.type(text,{delay:40});
+        },
         async paste(what) {
             await target.click();
             await page.evaluate(() => {

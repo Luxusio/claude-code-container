@@ -31,12 +31,13 @@ await task("B5","글 붙여넣기" + (where === "app" ? " (앱)" : ""),async t =
             const words = name.startsWith("the path") ? "여기를 봐 줘 " : "", wanted = words + text.replaceAll("\r\n","\n");
             await copy("text",text);
             if (words) await at.type(words);
+            const from = Date.now();
             await at.paste("text");
             // Claude Code itself takes the path of a picture for the picture, in every terminal.
             const own = tool === "claude" && view === "terminal" && text === picture;
             await (own ? at.shown(1) : at.ready(wanted.split("\n").at(-1).slice(-12)));
             const stood = await at.stood();
-            if (text.length > 5000) console.log(`   ${lines(text)} lines: the page stood still for ${stood} ms`);
+            if (text.length > 5000) console.log(`   ${lines(text)} lines: there after ${((Date.now() - from) / 1000).toFixed(1)} s, the page stood still for ${stood} ms`);
             assert(stood < 1000,`the page stood still for ${stood} ms`);
             if (view === "talk" && wanted.length > 32000) {
                 await page.getByText(/^한 번에 32,000자까지 보낼 수 있습니다/).waitFor();

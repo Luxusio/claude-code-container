@@ -95,7 +95,7 @@ it("takes a stash out of the list only once it is applied completely", async () 
     expect(await f.go({kind:"stash-apply",stash:one,drop:true})).toEqual({state:"done"});
     expect([box.get("a"),(await f.api<References>("gitReferences")).stashes.map(s => s.sha)]).toEqual(["one\n",[two]]);
     box.git("commit","-qam","other");
-    expect((await f.go({kind:"stash-apply",stash:two,drop:true})).state).toBe("conflict");
+    expect(await f.go({kind:"stash-apply",stash:two,drop:true})).toMatchObject({state:"conflict",note:expect.stringContaining("stash는 지우지 않았습니다")});
     expect((await f.api<References>("gitReferences")).stashes.map(s => s.sha)).toEqual([two]);
 });
 
