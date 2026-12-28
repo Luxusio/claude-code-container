@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
-import { iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
+import { formatWorkspaceSiblingBasename, iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import { assertWorkspaceBranchIsExclusive } from "./branch-conflicts.js";
 import { pathExistsStrict, sameObservedPath } from "./file-identity.js";
 import {
@@ -14,7 +14,7 @@ import {
 } from "./repository-identity.js";
 import { commitWithoutRef } from "./lost-commits.js";
 import { formerRepository, repositoryAroundWorkspace } from "./repository-notices.js";
-import { scanDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
+import { scanDirectory, scanSourceDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
 import { isNestedTrackedGitlink, isOwnedTrackedWorkspaceRepository, isUntrackedNestedRepository } from "./submodules.js";
 import { pasteableArgument, terminalSafe } from "./terminal-text.js";
 
@@ -60,6 +60,11 @@ export function assertWorkspaceBranch(
         }
         // The commits stay on that branch, whatever happens to the folder.
         const found = options.allowMissingRepositories && actualBranch !== "HEAD" ? commitWithoutRef(repository.path) : undefined;
+        const folderOf = (branch: string) => formatWorkspaceSiblingBasename("", branch);
+        if (options.allowAnyBranch && actualBranch !== expectedBranch && folderOf(actualBranch) === folderOf(expectedBranch)) {
+            throw new Error(`This workspace belongs to the branch '${actualBranch}', which has the same folder as '${expectedBranch}'.`
+                + ` To delete it: ccc ${pasteableArgument("@" + actualBranch)} rm -f`);
+        }
         if (options.allowAnyBranch) {
             if (found?.kind !== "unknown") continue;
             throw new Error(`Workspace repository '${repository.name}' is on the branch '${actualBranch}', which has no commit, and Git does not say what it had before.`
@@ -111,7 +116,7 @@ export function siblingRegisteredWorkspacePaths(workspacePath: string): string[]
                     sourcePath,
                     { strict: true, allowRegisteredWorktrees: true },
                 )
-                : scanDirectory(sourcePath, { strict: true });
+                : scanSourceDirectory(sourcePath);
             for (const entry of entries) {
                 if (!entry.isGitRepo) continue;
                 if (!sourceIsGitRepository
@@ -313,7 +318,7 @@ export function assertWorkspaceOwnership(
         return;
     }
 
-    const sourceRepositories = scanDirectory(resolvedSource, { strict: true }).filter((entry) => entry.isGitRepo);
+    const sourceRepositories = scanSourceDirectory(resolvedSource).filter((entry) => entry.isGitRepo);
     if (sourceRepositories.length === 0) {
         throw new Error(`Unable to verify workspace ownership: no source repositories found.`);
     }
