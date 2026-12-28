@@ -28,6 +28,8 @@ export interface WorkingSession {
     title: string;
     project: string;
     projectName: string;
+    /** The user has closed it, and its program ends by itself in a moment. */
+    closing: boolean;
     /** The connected folders that it names, also those that its project does not have any more. */
     checkouts: readonly string[];
     /** Where it works, as far as CCC knows. */
@@ -48,8 +50,8 @@ interface Surroundings {
 export async function runningSessions(projects: Located, sessions: Pick<Sessions,"list">, known: readonly string[]): Promise<WorkingSession[]> {
     const found = await Promise.all(projects.located(known).map(async ({id:project,name:projectName,checkouts}) => {
         const open = (await sessions.list(project)).sessions.filter(s => s.state === "running" || s.state === "unknown");
-        return open.map(({id,title,source,refs}) => {
-            const about = {id,title,project,projectName};
+        return open.map(session => {
+            const {id,title,source,refs} = session, about = {id,title,project,projectName,closing:"closed" in session};
             // An older client in the user's own terminal did not say it.
             if (!("checkouts" in refs)) return {...about,checkouts:[],folders:[],unlocated:true};
             if (source === "external") {
