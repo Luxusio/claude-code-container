@@ -26,8 +26,8 @@ export function standinLogins(home: string) {
         },
         /** Where Antigravity signed in inside a container, because this computer had no login. */
         antigravityInside(profile: string) { seal(join(home,".ccc/tools",profile,"home/.gemini/antigravity-cli/antigravity-oauth-token")); },
-        /** "home" for the folder that profiles share. */
-        antigravity(place = "home") { seal(join(place === "home" ? home : profile(place,"shared"),".gemini/antigravity-cli/antigravity-oauth-token")); },
+        /** Without a name in the folder that profiles share. */
+        antigravity(name?: string) { seal(join(name === undefined ? home : profile(name,"shared"),".gemini/antigravity-cli/antigravity-oauth-token")); },
         /** Whether every login is as its CLI left it. */
         untouched: () => [...sealed].every(([file,content]) => {
             // Windows knows only whether a file may be written.
