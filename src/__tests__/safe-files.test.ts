@@ -141,12 +141,17 @@ describe("writing", () => {
     });
 });
 
-it.skipIf(windows)("neither reads nor writes elsewhere while a program swaps the folder for a link",{timeout:20_000}, async () => {
+/** The way of macOS works on Linux as well. */
+const ways = [process.platform,...(process.platform === "linux" ? ["darwin" as const] : [])], native = process.platform;
+const as = (platform: string) => { Object.defineProperty(process,"platform",{value:platform}); };
+it.skipIf(windows).each(ways)("neither reads nor writes elsewhere while a program swaps the folder for a link: %s",{timeout:20_000}, async way => {
     const swap = spawn(process.execPath,["-e",`const fs = require("node:fs"), [real,outside,name] = process.argv.slice(1);
         // The other side makes the folder too when it is away.
         const now = run => { for (;;) try { return run(); } catch { try { fs.rmSync(name,{recursive:true,force:true}); } catch { /* once more */ } } };
         for (;;) { now(() => fs.renameSync(real,name)); fs.renameSync(name,real); now(() => fs.symlinkSync(outside,name)); fs.unlinkSync(name); }`,join(root,"sub"),outside,join(root,"swapped")]);
+    const before = process.cwd();
     try {
+        as(way);
         const got: Record<string,Set<string>> = {}, end = Date.now() + 2500;
         for (let n = 0; Date.now() < end; n++) {
             for (const name of ["readBelow","readFileNow","readFile"] as const) {
@@ -156,5 +161,19 @@ it.skipIf(windows)("neither reads nor writes elsewhere while a program swaps the
         }
         for (const [name,words] of Object.entries(got)) expect([name,...words]).toEqual([name,"INSIDE"]);
         expect(readdirSync(outside)).toEqual(["file"]);
-    } finally { swap.kill("SIGKILL"); }
+        expect(process.cwd()).toBe(before);
+    } finally { as(native); swap.kill("SIGKILL"); }
+});
+it.skipIf(windows).each(ways)("deletes folders in folders, names the whole path in errors, and stays where it was: %s", async way => {
+    const before = process.cwd();
+    try {
+        as(way);
+        for (const path of ["sub/a/b/one","sub/a/c/two","sub/a/three"]) createBelow(root,path,"NEW");
+        removeBelow(root,"sub/a");
+        expect(readdirSync(join(root,"sub"))).toEqual(["file"]);
+        const none = join(root,"sub/none");
+        expect(() => readBelow(root,"sub/none",most)).toThrow(expect.objectContaining({path:none,message:expect.stringContaining("'" + none + "'")}));
+        await expect(readFile(join(root,"sub/file"),most,root)).resolves.toEqual(Buffer.from("INSIDE"));
+        expect(process.cwd()).toBe(before);
+    } finally { as(native); }
 });
