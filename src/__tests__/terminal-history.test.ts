@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { terminalSessions } from "../terminal/application/sessions.js";
-import type { SessionRecord } from "../terminal/domain/session.js";
+import { maxRunning, type SessionRecord } from "../terminal/domain/session.js";
 import type { TerminalHost } from "../terminal/ports/host.js";
 
 const project = "p", client = "me";
@@ -68,7 +68,7 @@ it("opens new sessions however many are archived, and keeps the output of the la
         await sessions.stop(project,archived[i],client);
         sessions.complete(project,archived[i],true);
     }
-    const open = Array.from({length:8},() => start());
+    const open = Array.from({length:maxRunning},() => start());
     expect(ids()).toEqual([...archived,...open]);
     expect(() => start()).toThrow(expect.objectContaining({code:"limit"}));
     const gaps = await Promise.all(archived.map(async id => (await sessions.read(project,id,0,client)).gap));
