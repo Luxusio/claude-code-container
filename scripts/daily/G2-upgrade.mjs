@@ -27,7 +27,7 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
     const program = pack => join(place(pack),windows ? "" : "lib","node_modules/claude-code-container/dist/system/composition/server-process.js");
     const install = pack => {
         const net = Object.fromEntries(["HTTPS_PROXY","HTTP_PROXY","NO_PROXY","NODE_EXTRA_CA_CERTS","npm_config_cache"].filter(n => process.env[n]).map(n => [n,process.env[n]]));
-        const r = spawnSync(windows ? "npm.cmd" : "npm",["install","--global","--prefix",place(pack),"--allow-scripts=node-pty",pack],{env:{...t.env,...net},encoding:"utf8",shell:windows});
+        const r = spawnSync(windows ? "npm.cmd" : "npm",["install","--global","--prefix",place(pack),"--allow-scripts=node-pty",pack].map(a => windows && a.includes(" ") ? `"${a}"` : a),{env:{...t.env,...net},encoding:"utf8",shell:windows});
         assert.equal(r.status,0,r.stdout + r.stderr);
         t.env[path] = bin(pack) + delimiter + usual;
     };
