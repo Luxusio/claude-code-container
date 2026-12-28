@@ -4,12 +4,21 @@ import type { Clock, Drives, ProjectFolders, ProjectStore } from "../ports/store
 
 export function createProjects(store: ProjectStore, folders: ProjectFolders, clock: Clock, drives: Drives) {
     const stateOf = ({path,identity}: KnownFolder) => drives.isAway(path) ? "away" : checkoutState({path,identity},folders.observe);
+    /** What was seen last of each folder. For lists, which must not wait for a drive that was not asked yet. A folder counts as there until something else was seen. */
+    const seen = new Map<string,CheckoutState>();
+    function lastState(folder: KnownFolder) {
+        const key = folder.path + "\0" + folder.identity.inode;
+        if (drives.isPending(folder.path)) return seen.get(key) ?? "ready";
+        const state = stateOf(folder);
+        if (state !== "away") seen.set(key,state);
+        return state;
+    }
     /** What Git said last about each folder. One on a drive that is away stays with its repository. */
     const trees = new Map<string,ReturnType<ProjectFolders["tree"]>>();
     /** Looks at the folder only for who asks for its state, and once. Most callers take one project out of the list, and there can be hundreds. */
     function shownCheckout(checkout: Checkout) {
         let state: CheckoutState | undefined;
-        return {id:checkout.id,path:checkout.path,get state() { return state ??= stateOf(checkout); }};
+        return {id:checkout.id,path:checkout.path,get state() { return state ??= lastState(checkout); }};
     }
     const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(shownCheckout)});
     /** A project in a new folder. The folder goes again if the project cannot be saved, so another try gets the same name. */
@@ -33,19 +42,20 @@ export function createProjects(store: ProjectStore, folders: ProjectFolders, clo
         /** The same for the page, which shows another working tree of a repository with the project of that repository. */
         shown: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe).map(project => ({...project,checkouts:project.checkouts.map(c => {
             const {state} = c;
-            if (state !== "away") trees.set(c.id,state === "ready" && !project.loose ? folders.tree(c.path) : undefined);
+            if (state !== "away" && !drives.isPending(c.path)) trees.set(c.id,state === "ready" && !project.loose ? folders.tree(c.path) : undefined);
             const tree = trees.get(c.id);
             return {...c,...(tree ? {origin:tree.origin,...(tree.branch === undefined ? {} : {branch:tree.branch})} : {})};
         })})),
         /** All projects, with the place where each folder really is. A folder that was moved and not connected again is found if it
          *  is now at or below one of `places`. `recorded` is the path that the project still has, `earlier` are those before it. */
         located: (places: readonly string[]) => store.read().projects.map(project => ({...project,checkouts:project.checkouts.map(c => {
-            const now = stateOf(c), moved = now === "away" ? undefined : movedTo(c,places,folders.observe);
+            const now = lastState(c), moved = now === "away" || drives.isPending(c.path) ? undefined : movedTo(c,places,folders.observe);
             const state = moved === undefined ? now : "ready" as const;
             return {id:c.id,path:moved ?? c.path,recorded:c.path,earlier:c.earlier ?? [],identity:c.identity,state};
         })})),
-        /** Path where this folder is now: where it was, or at or below one of `places`. Undefined if it is at none of them, or if its drive does not answer. */
+        /** Path where this folder is now: where it was, or at or below one of `places`. Undefined if it is at none of them, or if its drive does not answer or was not asked yet. */
         whereIs(folder: KnownFolder, places: readonly string[]) {
+            if (drives.isPending(folder.path)) return undefined;
             const state = stateOf(folder);
             return state === "ready" ? folder.path : state === "away" ? undefined : movedTo(folder,places,folders.observe);
         },
