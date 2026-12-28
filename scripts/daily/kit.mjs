@@ -4,7 +4,7 @@
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -100,6 +100,23 @@ export async function task(id, title, run, options = {}) {
             return path;
         },
         git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true}).trimEnd(),
+        /** A computer on which these programs were never installed: nothing that starts later finds them on its PATH. */
+        without(...names) {
+            // Otherwise CCC finds on Windows what is installed for everybody, whatever PATH says.
+            env.CCC_PROGRAM_FOLDERS = "given";
+            const path = Object.keys(env).find(n => n.toUpperCase() === "PATH"), files = names.flatMap(n => windows ? [n + ".exe",n + ".cmd",n + ".ps1",n] : [n]);
+            env[path] = env[path].split(delimiter).filter(Boolean).flatMap((folder, i) => {
+                if (!files.some(f => existsSync(join(folder,f)))) return [folder];
+                // The folder has the programs of the system in it as well, so they stay. Windows gives each program a folder.
+                const rest = join(base,"path-" + names.join("-") + i);
+                mkdirSync(rest);
+                for (const name of readdirSync(folder)) if (!files.includes(name.toLowerCase())) {
+                    if (!windows) symlinkSync(join(folder,name),join(rest,name));
+                    else if (folder.includes("node_modules")) writeFileSync(join(rest,name),readFileSync(join(folder,name),"utf8").replaceAll("%dp0%",folder).replaceAll("$basedir",folder));
+                }
+                return [rest];
+            }).join(delimiter);
+        },
         /** A terminal window with the shell of this system. */
         terminal(cwd = home, {cols = 160,rows = 40,shell = windows ? "powershell.exe" : process.platform === "darwin" ? "/bin/zsh" : "/bin/bash",env:more = {}} = {}) {
             const screen = new Terminal({cols,rows,allowProposedApi:true,scrollback:20000});
@@ -162,6 +179,8 @@ export async function task(id, title, run, options = {}) {
             }};
         },
         problems: [],
+        /** How the checks of the page get around in it. */
+        moves:require("../real-tests/page-moves.cjs"),
         picture: (page, name) => picture(page,name),
         /** A new-session dialog, filled in with the mouse. `tool`: claude, codex, agy or shell. Runs on this computer. */
         async session(page, project, tool, environment = "local") {
