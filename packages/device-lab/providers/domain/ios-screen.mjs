@@ -20,15 +20,19 @@ export function iosPixelsPerPoint(info, picture) {
     return scale >= 1 && scale <= 8 ? scale : null;
 }
 
-/** Finds the scale of a session once.
- * @returns {(session:string|undefined, read:{info:()=>Promise<unknown>,picture:()=>Promise<unknown>}) => Promise<number>} */
+/** Finds the scale of a session once. A phone may refuse a screenshot and still describe its screen. The description (`describing`)
+ * then takes the scale that the phone names, for that one time; a gesture is refused, because it could touch another place.
+ * @returns {(session:string|undefined, read:{info:()=>Promise<unknown>,picture:()=>Promise<unknown>}, describing?:boolean) => Promise<number>} */
 export function createIosScreenScales() {
     /** @type {Map<string,number>} */
     const known = new Map();
-    return async (session, read) => {
+    return async (session, read, describing = false) => {
         const before = session && known.get(session);
         if (before) return before;
-        const scale = iosPixelsPerPoint(await read.info(), await read.picture());
+        const info = await read.info();
+        const scale = iosPixelsPerPoint(info, await (describing ? read.picture().catch(() => null) : read.picture()));
+        const named = !scale && describing && info && typeof info === "object" ? iosPixelsPerPoint({ ...info, screenSize: null }, null) : null;
+        if (named) return named;
         if (!scale) throw new Error("The size of the iPhone's screen could not be read, so the place on it is not known. Try again.");
         if (session) {
             if (known.size >= REMEMBERED_SESSIONS) known.clear();

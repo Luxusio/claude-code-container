@@ -2361,21 +2361,25 @@ function retainRecentBrokerAttempt(attempts: unknown[], attempt: unknown) {
 export const retainRecentBrokerAttemptForTest = retainRecentBrokerAttempt;
 
 async function waitForHostBrokerReady(host: string, port: number, timeoutMs: number, cwd: string, expectedOwnerId: string, profile: string | undefined, statusTimeoutMs: number, healthTimeoutMs: number, ended: () => boolean) {
-    const deadline = Date.now() + Math.max(1, timeoutMs);
+    let left = Math.max(1, timeoutMs);
+    // A caller that is busy with another program, such as an installation, asks nothing meanwhile. That time says nothing about the broker.
+    const spend = async <Result>(limit: number, step: (allowedMs: number) => Promise<Result>) => {
+        const allowed = Math.min(limit, left), startedAt = Date.now();
+        const result = await step(allowed);
+        left -= Math.min(Math.max(0, Date.now() - startedAt), allowed);
+        return result;
+    };
     const attempts: unknown[] = [];
-    for (let last = false; Date.now() < deadline && !last;) {
+    for (let last = false; left > 0 && !last;) {
         last = ended();
-        const remaining = Math.min(healthTimeoutMs, Math.max(1, deadline - Date.now()));
-        const health = await probeHostBrokerHealth(host, port, remaining);
+        const health = await spend(healthTimeoutMs, allowed => probeHostBrokerHealth(host, port, allowed));
         retainRecentBrokerAttempt(attempts, health);
-        const statusRemaining = deadline - Date.now();
-        if (health.available && statusRemaining > 0) {
-            const status = await probeHostBrokerStatus(host, port, Math.min(statusTimeoutMs, statusRemaining), cwd, expectedOwnerId, profile);
+        if (health.available && left > 0) {
+            const status = await spend(statusTimeoutMs, allowed => probeHostBrokerStatus(host, port, allowed, cwd, expectedOwnerId, profile));
             retainRecentBrokerAttempt(attempts, status);
-            if (status.compatible && Date.now() < deadline) return { available: true, compatible: true, attempts, selected: status };
+            if (status.compatible) return { available: true, compatible: true, attempts, selected: status };
         }
-        const sleepRemaining = deadline - Date.now();
-        if (sleepRemaining > 0) await sleep(Math.min(50, sleepRemaining));
+        if (left > 0) await spend(50, sleep);
     }
     return { available: false, compatible: false, attempts, selected: null };
 }
@@ -11512,6 +11516,8 @@ function brokerRpcMutatesOwnerState(body: unknown): boolean {
     const params = rpc.params && typeof rpc.params === "object" && !Array.isArray(rpc.params)
         ? rpc.params as { tool?: unknown; backend?: unknown }
         : {};
+    // Changes nothing. Without a device it would wait for, and hold up, everything else.
+    if (params.tool === "device_inventory") return false;
     if (params.backend === undefined || params.backend === null || params.backend === "windows-vm" || params.backend === "linux-vm") return true;
     return typeof params.tool !== "string"
         || !DEVICE_BROKER_READ_ONLY_TOOL_METHODS.has(params.tool);

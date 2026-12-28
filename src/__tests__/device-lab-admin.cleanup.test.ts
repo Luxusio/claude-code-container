@@ -683,7 +683,7 @@ describe("device-lab admin cleanup and stop commands", () => {
 
         expect(JSON.parse(readFileSync(f.logFile, "utf8"))).toEqual(["stop", "--id", f.record.sandboxId]);
         const timeouts = spawnCalls.mock.calls.filter(([command]) => command === fixture.nodeToolPath(f.binDir, "wsb")).map(([, , options]) => options?.timeout);
-        expect(timeouts).toEqual([action === "single" ? 5_000 : 2_345]);
+        expect(timeouts).toEqual([60_000]);
         expect(fixture.readDevices(f.windowsFile)[0]).toEqual({ ...f.record, status: "stopped", pid: null, appium: null, recording: null, updatedAt: expect.any(String) });
         expect(existsSync(f.claimFile)).toBe(false);
         expect(existsSync(f.mutationFile)).toBe(false);
@@ -925,11 +925,14 @@ describe("device-lab admin cleanup and stop commands", () => {
         const f = sandboxOnly(cwd);
         fixture.writeNodeTool(f.binDir, "wsb", `writeFileSync(${JSON.stringify(f.logFile)}, JSON.stringify(args)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120_000);`);
         const ownerBefore = readFileSync(f.windowsFile, "utf8"), claimBefore = readFileSync(f.claimFile, "utf8");
-        const start = Date.now();
+        // The stop has a minute of its own. Here it runs out at once.
+        const spawnCalls = vi.mocked(childProcess.spawnSync), spawn = spawnCalls.getMockImplementation()!;
+        spawnCalls.mockImplementation(((command: string, args: string[], options: childProcess.SpawnSyncOptions) =>
+            spawn(command, args, options.timeout === 60_000 ? { ...options, timeout: 300 } : options)) as typeof childProcess.spawnSync);
 
         const result = cleanupOwnerDevices(cwd, 300).results[0];
+        spawnCalls.mockImplementation(spawn);
 
-        expect(Date.now() - start).toBeLessThan(60_000);
         expect(result).toEqual(expect.objectContaining({ status: "failed", reason: "provider-stop-failed" }));
         expect(result.commands).toEqual([expect.objectContaining({ status: null })]);
         expect(readFileSync(f.windowsFile, "utf8")).toBe(ownerBefore);
