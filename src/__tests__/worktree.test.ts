@@ -1,3 +1,4 @@
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 import { workspaceMark } from "../workspace/adapters/workspace-command.js";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { gitFixturePath, isolateGitFixture, overwriteGitFixtureFile } from "./helpers/git-fixture.js";
@@ -10656,8 +10657,7 @@ require("node:module").syncBuiltinESMExports();
             }),
             ["GIT_ALLOW_PROTOCOL", "file"],
             // Keep lifecycle locks and any migration state inside this fixture too.
-            ["HOME", root],
-            ["USERPROFILE", root],
+            ...Object.entries(trialHome(root)),
             ["PATH", [runtimeBin, process.env.PATH ?? ""].join(delimiter)],
             ["DOCKER_CONFIG", runtimeConfig],
             ["CCC_RUNTIME", "docker"],

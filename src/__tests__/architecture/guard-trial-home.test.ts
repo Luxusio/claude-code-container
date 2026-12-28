@@ -15,6 +15,7 @@ function* gives(tree: ts.SourceFile): Generator<Found> {
     for (const node of nodes(tree)) {
         if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && names.includes(text(node.name) || node.name.getText())) yield {symbol:"HOME",node};
         if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && /(?:\.|\[["'])(?:HOME|USERPROFILE)(?:["']\])?$/.test(node.left.getText())) yield {symbol:"HOME",node};
+        if (ts.isArrayLiteralExpression(node) && node.elements.length === 2 && names.includes(text(node.elements[0]) ?? "") && !ts.isStringLiteralLike(node.elements[1])) yield {symbol:"HOME",node};
         if (/(?:^|\s)(?:HOME|USERPROFILE)=/.test(text(node))) yield {symbol:"HOME",node};
     }
 }
@@ -47,8 +48,8 @@ it("asks for ~/.ccc in one place",() => holds({
 
 it("sees every way to give a home",() => {
     const found = (code: string) => [...gives(parse("x.mjs",code))].length;
-    for (const code of ['f({env:{HOME:home}})','f({env:{...process.env,"HOME":home}})','process.env.HOME = home','process.env["HOME"] = home','f("open",["--env","HOME=" + home])','f(`cd x && HOME=${home} y`)','const HOME = "x"; f({HOME})']) expect(found(code),code).toBe(1);
-    for (const code of ['const {HOME} = process.env','f(process.env.HOME + "/x")','f({...trialHome(home)})','if (process.env.HOME === home) f()']) expect(found(code),code).toBe(0);
+    for (const code of ['f({env:{HOME:home}})','f({env:{...process.env,"HOME":home}})','process.env.HOME = home','process.env["HOME"] = home','f("open",["--env","HOME=" + home])','f(`cd x && HOME=${home} y`)','const HOME = "x"; f({HOME})','f(Object.fromEntries([["HOME",home]]))']) expect(found(code),code).toBe(1);
+    for (const code of ['const {HOME} = process.env','f(process.env.HOME + "/x")','f({...trialHome(home)})','if (process.env.HOME === home) f()','for (const n of ["HOME","USERPROFILE"]) f(n)']) expect(found(code),code).toBe(0);
     expect([...besideCccHome(parse("x.ts",'join(homedir(),".ccc/devices"); join(homedir(),".ccc"); join(homedir(),".claude"); join(home,".ccc")'))]).toHaveLength(2);
 });
 
