@@ -9,10 +9,16 @@ interface Entry { /** Of the real one, when it was last looked at. */ state?: st
 /** A folder that stands for `base` while hooks run (hook-tree.ts). Paths are real ones. */
 export interface Tree { root: string; base: string; folders: string[]; entries: Record<string,Entry>;
     /** Whatever is in here stays private: programs that the user has allowed start each other from there. */
-    own?: string }
+    own?: string;
+    /** What the user has to hear of moves before the last one. */
+    told?: Told }
 /** Files, from the top of the project. `late`: they are in their place now, but were not yet while Git worked. `left`: somebody else has changed
  *  them too, and the hook's content is not there. */
-export interface Kept { late: string[]; left: string[] }
+interface Told { left: string[];
+    /** Folders that a hook has made anew. In the tree nobody can tell `rm -rf` of the former one from an `rm -f` that Git itself would have refused,
+     *  so the files that were in there still are. */
+    stayed: string[] }
+export interface Kept extends Told { late: string[] }
 
 const look = (path: string) => lstatSync(path,{bigint:true,throwIfNoEntry:false});
 const stateIn = ({ino,size,mtimeNs,mode}: BigIntStats) => [ino,size,mtimeNs,mode].join();
@@ -24,11 +30,6 @@ const beside = (path: string) => join(dirname(path),".ccc-" + randomUUID());
 /** Whether no link that somebody has put there meanwhile leads elsewhere. */
 const isReal = (folder: string) => { try { return realpathSync(folder) === folder; } catch { return false; } };
 const isWithin = (folder: string, path: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
-/** Whether somebody has changed something in this folder after that moment. */
-function changedSince(folder: string, time: bigint): boolean {
-    return look(folder)!.ctimeNs > time || readdirSync(folder,{withFileTypes:true}).some(entry => entry.isDirectory()
-        ? changedSince(join(folder,entry.name),time) : (look(join(folder,entry.name))?.ctimeNs ?? 0n) > time);
-}
 /** A new content for a file, all at once and never through a link. */
 export function write(to: string, content: string | Buffer, mode: number) {
     const next = beside(to);
@@ -36,17 +37,18 @@ export function write(to: string, content: string | Buffer, mode: number) {
     catch (error) { rmSync(next,{force:true}); throw error; }
 }
 /**
- * Puts what a hook has made into its real place, as if it had worked there: whatever is older gives way. Answers false, and changes
+ * Puts what a hook has made into its real place, as if it had worked there: an older file gives way. Answers false, and changes
  * nothing, if somebody else has written there after the hook. `state`: the real one as it was when the hook began.
+ * Two folders are for `merge`.
  */
 export function take(from: string, to: string, state?: string): boolean {
     const stat = look(from)!, old = look(to), next = beside(to), isFolder = stat.isDirectory();
     // Of something that the hook could not see it cannot have known.
     if (old && (state === undefined || stateIn(old) !== state && old.ctimeNs > stat.ctimeNs)) return false;
-    if (old?.isDirectory() && changedSince(to,stat.ctimeNs)) return false;
+    if (old?.isDirectory()) return false;
     // The file itself goes there, so that a program that still writes it does so in the right place. Another disk needs a copy.
-    if (!isFolder) try { linkSync(from,next); } catch { writeFileSync(next,readFileSync(from),{flag:"wx",mode:Number(stat.mode & 0o777n)}); }
-    const aside = old && (isFolder || old.isDirectory()) ? beside(to) : undefined;
+    if (!isFolder) try { linkSync(from,next); } catch { if (stat.isSymbolicLink()) symlinkSync(readlinkSync(from),next); else writeFileSync(next,readFileSync(from),{flag:"wx",mode:Number(stat.mode & 0o777n)}); }
+    const aside = old && isFolder ? beside(to) : undefined;
     try {
         if (aside) renameSync(to,aside);
         if (isFolder) try { renameSync(from,to); } catch (error) {
@@ -59,12 +61,22 @@ export function take(from: string, to: string, state?: string): boolean {
         if (aside && !look(to)) renameSync(aside,to);
         throw error;
     }
-    if (aside) rmSync(aside,{recursive:true,force:true});
+    if (aside) rmSync(aside,{force:true});
     return true;
+}
+/** Puts what is in a folder that a hook has made into the one that was there. No file goes away for it, unless the hook has written another one of its name. */
+function merge(from: string, to: string, stands: () => void, left: (path: string) => void) {
+    const names = new Set(readdirSync(from));
+    if (readdirSync(to).some(name => !names.has(name))) stands();
+    for (const name of names) {
+        const source = join(from,name), target = join(to,name), old = look(target);
+        if (old?.isDirectory() && look(source)!.isDirectory()) merge(source,target,stands,left);
+        else if (!take(source,target,old && "unknown")) left(target);
+    }
 }
 
 /** `isLast`: Git has ended. Otherwise a hook goes on after this, and finds the real files again under their names. */
-function moveIn(tree: Tree, isLast: boolean, {late,left}: Kept) {
+function moveIn(tree: Tree, isLast: boolean, {late,left,stayed}: Kept) {
     const {root,base,folders,entries,own} = tree, repository = join(base,".git");
     const standing = (path: string) => join(root,relative(base,path)), shown = (path: string) => relative(base,path);
     /** The hook finds the real one from now on, unless it still writes. */
@@ -73,6 +85,23 @@ function moveIn(tree: Tree, isLast: boolean, {late,left}: Kept) {
         const next = join(dirname(root),"link-" + randomUUID());
         symlinkSync(to,next);
         if (state !== undefined && stateOf(at) !== state) rmSync(next); else renameSync(next,at);
+    };
+    const told = tree.told ??= {left:[],stayed:[]};
+    /** Answers false, and changes nothing, if the folder is one that the hook could not see. */
+    const takeFolder = (at: string, to: string, state?: string) => {
+        const isThere = look(to)?.isDirectory();
+        if (isThere && state === undefined) return false;
+        if (isLast && !isThere) return take(at,to,state);
+        // From here on the hook writes into the real one. The way back is only for a failure.
+        const from = isLast ? at : join(dirname(root),"made-" + randomUUID());
+        if (!isLast) renameSync(at,from);
+        try {
+            if (isThere) merge(from,to,() => { if (!told.stayed.includes(shown(to))) told.stayed.push(shown(to)); },path => told.left.push(shown(path)));
+            else if (!take(from,to,state)) { renameSync(from,at); return false; }
+        } catch (error) { if (!isLast) renameSync(from,at); throw error; }
+        relink(at,to);
+        if (!isLast) rmSync(from,{recursive:true,force:true});
+        return true;
     };
     for (const folder of folders) {
         if (folder === repository || !isReal(folder)) continue;
@@ -102,10 +131,11 @@ function moveIn(tree: Tree, isLast: boolean, {late,left}: Kept) {
                 if (isLast && !was) late.push(shown(to));
             } else if (stat.isFile() || stat.isDirectory()) {
                 if (!isLast && own !== undefined && isWithin(own,to)) continue;
-                if (!take(at,to,was?.state)) { if (isLast) left.push(shown(to)); continue; }
+                const isFile = stat.isFile();
+                if (!(isFile ? take : takeFolder)(at,to,was?.state)) { if (isLast) left.push(shown(to)); continue; }
                 entries[to] = {state:stateOf(to)};
                 // Another name for the file is a change of its state.
-                relink(at,to,stat.isFile() ? stateOf(at) : undefined);
+                if (isFile) relink(at,to,stateOf(at));
                 if (isLast) late.push(shown(to));
             }
         }
@@ -118,12 +148,13 @@ function moveIn(tree: Tree, isLast: boolean, {late,left}: Kept) {
             delete entries[to];
         }
     }
+    if (isLast) { left.push(...told.left); stayed.push(...told.stayed); }
 }
 const file = (place: string) => join(place,"moves.json");
 export const begin = (place: string, trees: Tree[]) => writeFileSync(file(place),JSON.stringify(trees),{mode:0o600});
 /** Works for one program at a time. Undefined if another one is at it. */
 export function move(place: string, isLast: boolean): Kept | undefined {
-    const lock = join(place,"moves.lock"), kept: Kept = {late:[],left:[]};
+    const lock = join(place,"moves.lock"), kept: Kept = {late:[],left:[],stayed:[]};
     // After Git has ended there is only one that a killed program has left.
     if (isLast) rmSync(lock,{force:true});
     let held;

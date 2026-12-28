@@ -241,9 +241,23 @@ describe("a hook that uses more than its own folder", () => {
                 + "mv old older\necho again > old\nrm gone\ngit add -A old older gone\nrm -rf dist\nmkdir dist\necho b > dist/b\ngit add -A dist\n");
             await allow();
             box.put("a","2\n"); box.git("add","a");
-            expect((await f.go({kind:"commit",message:"x"})).note).toBeUndefined();
-            expect(box.git("show","--no-renames","--format=","--name-status","HEAD").split("\n").sort()).toEqual(["A\tdist/b","A\tmade","A\tnew/in/x","A\tolder","D\tdist/a","D\tgone","M\ta","M\tlog","M\told","M\tversion"]);
+            // What the former `dist` had stays, because `rm` was only shown a link.
+            expect((await f.go({kind:"commit",message:"x"})).note).toMatch(/훅이 새로 만든 폴더.*: dist$/);
+            expect(box.git("show","--no-renames","--format=","--name-status","HEAD").split("\n").sort()).toEqual(["A\tdist/b","A\tmade","A\tnew/in/x","A\tolder","D\tgone","M\ta","M\tlog","M\told","M\tversion"]);
             expect([box.get("version"),box.get("log"),box.get("old"),box.get("older"),box.git("status","--porcelain"),left()]).toEqual(["2\n","2\n2\n","again\n","1\n","",[]]);
+        });
+
+        it.each([["before Git starts","\ngit add -A data"],["and never starts Git",""]])("keeps the files of a folder that it makes anew %s", async (_,add) => {
+            save("data/known","1\n"); box.put(".gitignore","mine\ndeep\n"); box.git("add",".gitignore"); box.git("commit","-qm","ignore");
+            box.put("data/mine","precious\n"); box.put("data/deep/mine","precious\n");
+            plant("pre-commit",up + "rm -f data 2>/dev/null || true\nmkdir -p data/in\necho x > data/cfg\necho x > data/in/x\nln -s cfg data/link\necho 2 > data/known" + add + "\necho 2 >> data/cfg\n");
+            await allow();
+            box.put("a","2\n"); box.git("add","a");
+            expect((await f.go({kind:"commit",message:"x"})).note).toMatch(/훅이 새로 만든 폴더.*: data$/);
+            expect(["mine","deep/mine","known","cfg","in/x","link"].map(name => box.get("data/" + name))).toEqual(["precious\n","precious\n","2\n","x\n2\n","x\n","x\n2\n"]);
+            expect(lstatSync(join(box.root,"data/link")).isSymbolicLink()).toBe(true);
+            if (add) expect(box.git("show","--format=","--name-only","HEAD").split("\n").sort()).toEqual(["a","data/cfg","data/in/x","data/known","data/link"]);
+            expect(left()).toEqual([]);
         });
 
         it("replaces a file that Git has just written, and keeps what somebody writes after that", async () => {
