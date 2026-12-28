@@ -107,10 +107,22 @@ async function connect(address, linked) {
         if (thread === id) return;
         const {thread:found} = await call("thread/read",{threadId:id,includeTurns:false});
         if (found.parentThreadId || found.ephemeral) return;
+        const isSwitch = thread !== undefined;
         thread = id;
         busy = found.status?.type === "active";
         turn = undefined;
+        wake();
+        if (isSwitch) await ask("/conversation",{id}).catch(() => undefined);
     }
+    /** What the app server said last about each conversation. The screen opens one that is not loaded, or begins a turn in one that rests.
+     *  Codex does not say which one the screen shows. One that goes on by itself, or comes to its end, is not a sign. */
+    const states = new Map();
+    let following = Promise.resolve(), target;
+    const turnTo = id => {
+        target = id;
+        // A helper of the agent is no conversation of the user.
+        following = following.then(() => follow(id)).catch(() => undefined).then(() => { if (target === id) target = thread; });
+    };
     let subscribed;
     async function subscribe() {
         if (!thread || subscribed === thread) return;
@@ -121,9 +133,12 @@ async function connect(address, linked) {
         if (turns === before) busy = answer.thread.status?.type === "active";
     }
     const told = {
-        "thread/started":({thread:t}) => { void follow(t.id).catch(() => undefined); },
+        "thread/started":({thread:t}) => { states.set(t.id,t.status?.type ?? "idle"); turnTo(t.id); },
         "thread/status/changed":({threadId,status}) => {
-            if (threadId !== thread) return void (status.type === "active" && follow(threadId).catch(() => undefined));
+            const before = states.get(threadId) ?? "notLoaded";
+            states.set(threadId,status.type);
+            if (threadId !== target && status.type !== "notLoaded" && (before === "notLoaded" || before !== "active" && status.type === "active")) turnTo(threadId);
+            if (threadId !== thread) return;
             turns++;
             busy = status.type === "active";
             if (!busy) turn = undefined;
@@ -190,7 +205,9 @@ async function connect(address, linked) {
     await enter(call,linked);
     while (socket.readyState === WebSocket.OPEN) {
         try {
-            if (!thread) for (const id of (await call("thread/loaded/list",{})).data) await follow(id);
+            if (!thread) for (const id of (await call("thread/loaded/list",{})).data) { if (!states.has(id)) states.set(id,"idle"); await follow(id); }
+            await following;
+            target = thread;
             await subscribe();
             // CCC may only send once there is a conversation. Until then the screen asks the user something.
             if (!thread) { await pause(500); continue; }
@@ -202,6 +219,7 @@ async function connect(address, linked) {
             });
             if (order.op === "stop" && turn) await call("turn/interrupt",{threadId:thread,turnId:turn}).catch(() => undefined);
             if (order.op !== "prompt") continue;
+            await following;
             busy = true;
             const {ids} = order;
             let unsure = false;

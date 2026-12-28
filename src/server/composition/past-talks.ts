@@ -25,7 +25,7 @@ export type TalkPlace = Omit<Place,"checkout">;
 export interface Kept { talk: FoundTalk; cwd: string; inTool: boolean; archives: boolean; copyOf?: string; /** When this look began, see `settled`. */ look: number }
 /** Conversations by the folder in which they were held. `project` and `checkout`: it is connected. `loose`: it stands for no project of the user.
  *  `origin`: it belongs to the project of this folder, as another working tree of its repository (`tree`) or as a folder inside of one (`inner`). */
-export interface TalkFolder { path: string; origin?: string; tree?: true; branch?: string; inner?: true; project?: string; checkout?: string; loose?: true; talks: FoundTalk[] }
+export interface TalkFolder { path: string; origin?: string; tree?: true; branch?: string; inner?: true; project?: string; checkout?: string; loose?: true; talks: FoundTalk[]; /** There are earlier ones. */ older?: true }
 
 /** Where a CLI on this computer keeps its files. */
 const ownFolders = () => ({claude:process.env.CLAUDE_CONFIG_DIR || join(homedir(),".claude"),codex:process.env.CODEX_HOME || join(homedir(),".codex")});
@@ -247,7 +247,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
                 if (folder) { if (!except.has(talk.id)) folder.talks.push(talk); }
                 else if (talk.environment === "docker" && cwd.startsWith("/project/") && !hiddenInside.has(cwd)) unplaced++;
             }
-            return {folders:folders.filter(f => f.talks.length).map(f => ({...f,talks:newest(f.talks)})).sort((a,b) => b.talks[0].at - a.talks[0].at),unplaced,incomplete};
+            return {folders:folders.filter(f => f.talks.length).map(f => { const talks = newest([...f.talks]); return {...f,talks,...(talks.length < f.talks.length ? {older:true as const} : {})}; }).sort((a,b) => b.talks[0].at - a.talks[0].at),unplaced,incomplete};
         },
         /** The one that the page names, if it is really there. */
         async find(project: string, {checkout,...place}: Place, id: string): Promise<PastTalk | undefined> {

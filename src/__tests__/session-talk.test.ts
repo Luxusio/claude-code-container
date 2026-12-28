@@ -15,7 +15,8 @@ import { codexLine } from "../talk/domain/codex.js";
 import { talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, withFiles } from "../talk/domain/files.js";
-import { parts, pending, summary } from "../../web/talk/model.js";
+import { madeBy } from "../../web/threads/model.js";
+import { parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
@@ -168,6 +169,17 @@ it("does not show a message twice when the conversation has it before its CLI sa
 it("still shows a message that its CLI refused, although an equal one is there", () => {
     const entries = [{id:"0",kind:"user" as const,at:6000,text:"계속",files:0}];
     expect(pending([{id:"a",text:"계속",at:5500,sent:true}],{entered:[],said:[{id:"a",text:"계속",at:5500,reach:"refused"}],entries}).map(o => o.state)).toEqual(["refused"]);
+});
+it("knows that the message arrived with which a session was opened, also after its beginning left the page", () => {
+    const own = {id:"a",text:"시작해 줘",at:5000,sent:true,opens:true as const}, step = {id:"9",kind:"step" as const,at:9000,tool:"Read",about:"",state:"done" as const};
+    expect(pending([own],{entered:[],said:[],entries:[step]})).toEqual([]);
+    expect(pending([own],{entered:[],said:[],entries:[{...step,at:4000}]}).map(o => o.state)).toEqual(["unsure"]);
+    expect(pending([own],{entered:[],said:[{...own,reach:"waiting"}],entries:[step]}).map(o => o.state)).toEqual(["waiting"]);
+});
+it("names a tool of CCC only if it is one", () => {
+    expect(["mcp__ccc_agent__thread_start","mcp__other__thread_start","mcp__notes__file_show","Read"].map(verbOf)).toEqual(["스레드에 맡기기","other · thread_start","notes · file_show","파일 읽기"]);
+    const step = (tool: string) => ({id:tool,kind:"step" as const,at:1,tool,about:"일",state:"done" as const});
+    expect(madeBy([step("mcp__other__thread_start"),step("mcp__ccc_agent__thread_start")],[])).toHaveLength(1);
 });
 it("reads the waiting messages that an earlier version stored", () => {
     const home = temporaryHome(), id = randomUUID(), folder = join(home,".ccc/server/said"), said = [{id:"1",text:"일",at:1,reach:"waiting"}], report = vi.fn();

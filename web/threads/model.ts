@@ -1,7 +1,7 @@
 import { sessionWords } from "../../src/agent/domain/index.js";
 import type { Ask } from "../../src/agent/application/asks.js";
 import type { Decision, Thread } from "../../src/thread/domain/index.js";
-import type { TalkEntry } from "../talk/model";
+import { ownTool, type TalkEntry } from "../talk/model";
 
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
@@ -13,6 +13,8 @@ export interface Read {
     threads: ShownThread[];
     /** Some conversations of before could not be read. */
     incomplete?: true;
+    /** There are earlier ones. */
+    older?: true;
     decisions: (Omit<Decision,"over"> & {thread?: string})[];
 }
 export type State = Thread["state"];
@@ -48,12 +50,12 @@ export interface Made { thread?: ShownThread; title: string; how: "started" | "s
 export function madeBy(steps: readonly (TalkEntry & {kind: "step"})[], threads: readonly ShownThread[]): Made[] {
     return steps.flatMap(({tool,about,state,at}): Made[] => {
         if (state === "failed" || !about) return [];
-        if (/thread_start$/.test(tool)) {
+        if (ownTool(tool) === "thread_start") {
             // Its answer has the ID, but the conversation only keeps what was asked. Of several with one name the one that began next is meant.
             const same = threads.filter(t => t.byMain && t.title === about);
             return [{thread:same.sort((a,b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0],title:about,how:"started"}];
         }
-        if (!/thread_message$/.test(tool)) return [];
+        if (ownTool(tool) !== "thread_message") return [];
         const thread = threads.find(t => t.id === about || t.session === about);
         return thread ? [{thread,title:thread.title,how:"sent"}] : [];
     });

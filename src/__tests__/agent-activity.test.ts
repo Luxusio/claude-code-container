@@ -94,6 +94,18 @@ it("waits as long as a tool asks, whatever ends beside it", async () => {
     await says("PostToolUse",{tool_name:"AskUserQuestion",tool_input:{questions:[],answers:{a:"b"}}}); expect(state(id)).toBe("working");
 },20000);
 
+it("works again as soon as the user has decided on the page, and waits on while another tool asks", async () => {
+    const {host,url,state,id,key,says} = await openClaude(), first = {tool_name:"Bash",tool_input:{command:"rm x"}}, second = {tool_name:"Bash",tool_input:{command:"rm y"}};
+    await says("UserPromptSubmit",{prompt:"x"}); await says("PermissionRequest",first); await says("PermissionRequest",second);
+    const waiting = claudeHooks(url).PermissionRequest.filter(waits).flatMap(g => g.hooks), env = {CCC_AGENT_URL:url,CCC_AGENT_KEY:key};
+    const answers = [first,second].map(asked => Promise.all(waiting.map(hook => run(hook,{hook_event_name:"PermissionRequest",...asked},env))));
+    for (const [i,command] of ["rm x","rm y"].entries()) {
+        await vi.waitFor(() => { expect(host.asks.read(id).map(a => a.about.command)).toContain(command); },{timeout:15000});
+        void host.asks.answer(id,host.asks.read(id).find(a => a.about.command === command)!.id,{allow:true}); await answers[i];
+        expect(state(id)).toBe(i ? "working" : "waiting");
+    }
+},40000);
+
 it.each(["permission_prompt","elicitation_dialog","elicitation_url_dialog","agent_needs_input"])("waits for the user after the notification %s",
     async notification_type => {
         const {state,states,id,says} = await openClaude();

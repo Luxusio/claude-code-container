@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Seen } from "../board/domain/index.js";
 import { threadStore } from "../thread/adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../thread/application/index.js";
-import { automaticTurns, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
+import { automaticTurns, localTime, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { TalkEntry } from "../talk/domain/entry.js";
 import { createThreadFeature } from "../thread/presentation/feature.js";
@@ -231,6 +231,15 @@ it("gives no work to a conversation outside of the container of the main one, un
     for (const id of ["here","old"]) await expect(t.message(project,id,"일","m1")).rejects.toMatchObject({code:"not-permitted"});
     expect(instructed).not.toHaveBeenCalled(); expect(resumed).not.toHaveBeenCalled();
     await t.message(project,"inside","일","m2"); leaves = true; await t.message(project,"here","일","m3"); expect(instructed).toHaveBeenCalledTimes(2);
+});
+
+it("asks for the permission again before it gives more work to a thread of its own on the computer", async () => {
+    const t = start(); session("main",{refs:{runtime:"claude",environment:"docker",profile:"default"}}); t.setMain(project,"main","claude"); leaves = true;
+    const {thread} = await t.start(project,{title:"일",task:"일",tool:"claude",requestId:"r1"}); await t.message(project,thread,"하나 더","m1"); leaves = false;
+    await expect(t.message(project,thread,"또 하나","m2")).rejects.toMatchObject({code:"not-permitted"});
+});
+it("tells an agent the time on the computer of the user", () => {
+    const at = Date.UTC(2026,11,28,11,39), told = localTime(at); expect(told).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d$/); expect(new Date(told).getTime()).toBe(at);
 });
 
 it("starts no thread outside of the container of the main conversation, unless the user allows it", async () => {

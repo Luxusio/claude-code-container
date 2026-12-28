@@ -26,8 +26,12 @@ export function parts(entries: readonly TalkEntry[]): Part[] {
 const verbs: [RegExp,string][] = [[/^(Read|NotebookRead|view_image)$/,"파일 읽기"],[/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch)$/,"파일 고치기"],
     [/^(Bash|shell|exec|exec_command|local_shell|write_stdin|wait)$/,"명령 실행"],[/^(Grep|Glob|LS)$/,"찾아보기"],[/^(WebSearch|WebFetch|web_search)$/,"웹 찾아보기"],
     [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^AskUserQuestion$/,"질문"],
-    [/thread_(list|read)$/,"스레드 보기"],[/thread_(start|message)$/,"스레드에 맡기기"],[/thread_done$/,"스레드 정리"],[/decision_(add|list)$/,"결정 사항"],[/task_(add|update|list)$/,"할 일 정리"],[/file_show$/,"파일 보여 주기"],[/folder_request$/,"폴더 요청"],[/(read_agent_inbox|report_agent_message)$/,"메시지 읽기"],[/^ToolSearch$/,"도구 찾기"]];
-export const verbOf = (tool: string) => verbs.find(([names]) => names.test(tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
+    [/^ToolSearch$/,"도구 찾기"]];
+const ownVerbs: [RegExp,string][] = [[/^thread_(list|read)$/,"스레드 보기"],[/^thread_(start|message)$/,"스레드에 맡기기"],[/^thread_done$/,"스레드 정리"],[/^decision_(add|list)$/,"결정 사항"],[/^task_(add|update|list)$/,"할 일 정리"],
+    [/^file_show$/,"파일 보여 주기"],[/^folder_request$/,"폴더 요청"],[/^(read_agent_inbox|report_agent_message)$/,"메시지 읽기"]];
+/** The name of a tool of CCC itself. Another server can have one that is called the same. */
+export const ownTool = (tool: string) => /^mcp__ccc_agent__(\w+)$/.exec(tool)?.[1];
+export const verbOf = (tool: string) => (ownTool(tool) === undefined ? verbs : ownVerbs).find(([names]) => names.test(ownTool(tool) ?? tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
 /** "파일 읽기 3 · 명령 실행 2", in the order in which each came first. */
 export function summary(steps: readonly Step[]) {
     const counts = new Map<string,number>();
@@ -36,7 +40,7 @@ export function summary(steps: readonly Step[]) {
 }
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
-export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true }
+export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** A session was opened for it, so its CLI began with it. */ opens?: true }
 /** What still has to stand below the conversation: until its CLI has entered it, or longer if nobody can tell. */
 export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" | "entries">): (Own & {state: Reach | "sending" | "failed"})[] {
     // The conversation can have it before its CLI says so.
@@ -47,7 +51,7 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
     for (const o of all) {
         const reach = now.said.find(s => s.id === o.id)?.reach;
         // One that waits or was refused is not in the conversation. An equal one is another message.
-        const isThere = !isApart(reach) && has(o.text,o.at);
+        const isThere = !isApart(reach) && (has(o.text,o.at) || !reach && o.opens && o.sent && (now.entries ?? []).some(e => e.at >= o.at));
         if (isThere || !reach && now.entered.includes(o.id)) continue;
         out.push({...o,state:reach ?? (o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending")});
     }

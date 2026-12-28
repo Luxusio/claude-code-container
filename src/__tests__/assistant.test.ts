@@ -10,6 +10,7 @@ import { createAssistant, type Order } from "../assistant/application/index.js";
 import { createAssistantFeature } from "../assistant/presentation/feature.js";
 import { automaticTurns, handover, nextPrompt, type Entry, type Place } from "../assistant/domain/index.js";
 import type { Seen, SessionWork } from "../board/domain/index.js";
+import { updateCccConfig } from "../home-layout.js";
 import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -139,6 +140,24 @@ it("keeps the choice of the user together with the words that they wrote beside 
 
 it("gives what the user wrote as words, also if it begins like a command", async () => {
     const a = await begin(); await turn(a,"네"); a.say(randomUUID(),"/compact"); expect((await handed(a)).text).toBe("Message: /compact"); expect(talk(a).at(-1)).toMatchObject({text:"/compact"});
+});
+
+it("tells once of an automation that was made in a turn, also if the server began anew in the middle of it", async () => {
+    const a = await begin(), order = await handed(a); a.cli.entered(order.ids);
+    made = [{rule:"r1",name:"점검"}]; start().cli.ended("켰습니다","answer");
+    const told = () => talk(start()).filter(e => e.kind === "automation"); expect(told()).toMatchObject([{rule:"r1",text:"점검"}]);
+    // The end of that turn is told again after another restart.
+    start().cli.ended("켰습니다","answer"); expect(told()).toHaveLength(1);
+});
+
+it("starts a session with the usual tool of the user, and with the task as words", async () => {
+    const tools = new Map<string,(input: object) => unknown>(), started = vi.fn(async (_wanted: object) => ({id:randomUUID()})), project = randomUUID();
+    const services = {inbox:{onAnswer() {},raise() {},close() {}}} as unknown as FeatureContext["services"];
+    updateCccConfig(config => { (config as Record<string,unknown>).defaultTool = "codex"; });
+    createAssistantFeature({services,events:createEvents(Date.now,report),report,projects:{own:() => ({project:{id:"home"}}),list:() => [{id:project,name:"p",checkouts:[]}],get:() => ({id:project})},sessions:{start:started,list:async () => ({sessions:[]})},agents:() => []} as unknown as FeatureContext);
+    services.assistant!.tools({registerTool:(name: string, _about: unknown, run: (input: object) => unknown) => { tools.set(name,run); }} as unknown as McpServer);
+    await tools.get("start_session")!({project,title:"일",task:"/compact",request_id:randomUUID()});
+    expect(started).toHaveBeenCalledWith(expect.objectContaining({runtime:"codex",prompt:{mode:"terminal",text:expect.stringMatching(/^Message: \/compact/)}}));
 });
 
 it("knows from the session itself whether it rests, also of one that was opened again and got no prompt", async () => {

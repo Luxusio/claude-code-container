@@ -45,7 +45,7 @@ function windowName(minutes: number | undefined) {
     if (minutes === 7 * 24 * 60) return "주간";
     return minutes % (24 * 60) === 0 ? minutes / (24 * 60) + "일" : minutes % 60 === 0 ? minutes / 60 + "시간" : minutes + "분";
 }
-const asking = z.object({id:z.uuid(),use:z.string().max(200).optional(),tool:z.string().min(1).max(200),about:z.record(z.string().max(100),z.string().max(20000)),cut:z.boolean().optional(),agent:z.string().max(200).optional(),
+const asking = z.object({id:z.uuid(),key:z.string().regex(/^[a-f0-9]{64}$/).optional(),use:z.string().max(200).optional(),tool:z.string().min(1).max(200),about:z.record(z.string().max(100),z.string().max(20000)),cut:z.boolean().optional(),agent:z.string().max(200).optional(),
     choices:z.array(z.object({question:z.string().min(1).max(4000),header:z.string().max(200).optional(),many:z.boolean().optional(),
         options:z.array(z.object({label:z.string().min(1).max(1000),description:z.string().max(4000).optional()})).max(12)})).min(1).max(8).optional()});
 const firstLine = z.object({line:z.string().min(1).max(200)});
@@ -422,12 +422,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
             }
             if (caller && req.url === "/asking") {
-                const ask = asking.parse(data), gone = new AbortController();
+                const {key: use, ...ask} = asking.parse(data), gone = new AbortController();
                 let answered = false;
                 res.on("close", () => { gone.abort(); if (!answered) setImmediate(() => { asks.gone(caller, ask.id); }); });
                 const answer = await asks.wait(caller, ask, AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]));
                 if (gone.signal.aborted) return;
                 answered = true;
+                if (answer.decision || answer.over) registry.answered(caller, use);
                 return reply(answer);
             }
             if (caller && req.url === "/stopping") {

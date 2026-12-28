@@ -113,6 +113,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 // The answer to it was lost, but the server has it.
                 for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
                 for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
+                // The conversation shows only its last part, so what arrived must not be looked for again later.
+                const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
+                for (const own of mine.own.values()) if (own.sent && !left.has(own.id)) mine.own.delete(own.id);
                 pause = 1000;
                 draw();
                 acts.changed();
@@ -188,13 +191,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const to = target(), {mine} = to, text = field.value.trim(), paths = mine.files.flatMap(f => f.path ? [f.path] : []);
         if (!session && !opening || submit.getAttribute("aria-disabled") === "true" || !text && !paths.length) return;
         field.value = mine.draft = "";
+        drop();
         mine.files = [];
         drawFiles();
         await say(crypto.randomUUID(),withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target) {
-        const own: Own = {id,text,at:Date.now(),sent:false};
+        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {})};
         mine.own.set(id,own);
         draw(room() === mine);
         try {
@@ -209,7 +213,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target) {
         if (of.session !== undefined) try {
             const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
-            if (!taken && own.state !== "failed") { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+            // One that nobody knows any more is only here.
+            if (!taken && own.state !== "failed" && (own.state !== "unsure" || mine.answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
         } catch (error) { app.failed(error); return false; }
         mine.own.delete(own.id);
         return true;
