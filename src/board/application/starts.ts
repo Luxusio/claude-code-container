@@ -92,7 +92,8 @@ export function createStarts({store,start,made,run,work,request,now,elsewhere,be
     return {
         /** How far the work on these items is. An item that nobody started is missing. */
         async look(items: string[]) {
-            const others = await elsewhere?.(items);
+            // Without an answer the lists show what is known here. A start asks again, and is refused then.
+            const others = await Promise.resolve(elsewhere?.(items)).catch(() => undefined);
             // A start that is under way takes care of it itself.
             if (others) await Promise.all([...others.keys()].filter(item => !turns.has(item)).map(item => inTurn(item,() => adopt(item,others))));
             const wanted = new Set(items), looked = store.read().filter(s => wanted.has(s.item) && isBegun(s)).map(followed);

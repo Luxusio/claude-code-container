@@ -873,3 +873,18 @@ it("leaves an issue alone that a list works on, whether a watch found it, it wai
     w.state.elsewhere = new Set([item("AB-4")]);
     expect(await w.starter.start("c1","AB-4","auto")).toMatchObject({state:"started"});
 });
+it.each(["watch","manual"] as const)("gives an automation the issue that was queued before by the %s side, also after the queue saw the run of that automation", async by => {
+    const w = world(), [a,b] = [w.issue(1),w.issue(2)];
+    w.state.limit = 1;
+    await w.offer([a]);
+    if (by === "watch") await w.offer([a,b]); else await w.starter.start("c1","AB-2");
+    expect(w.record(2)).toMatchObject({state:"waiting",reason:"limit"});
+    w.state.elsewhere = new Set([issueId(w.state.connections[0],"AB-2")]);
+    expect(await w.starter.start("c1","AB-2","auto")).toMatchObject({state:"waiting"});
+    w.state.limit = 3;
+    await w.starter.pump();
+    await w.settled();
+    // The step looks again and must not hear that the user cancelled the issue.
+    expect(await w.starter.start("c1","AB-2","auto")).toMatchObject({state:"started"});
+    expect(w.open).toHaveBeenCalledTimes(2);
+});

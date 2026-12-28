@@ -161,7 +161,8 @@ export function ruleActions(ports: ActionPorts) {
     }
     async function start(w: Work, rule: RuleDetail, send: Send): Promise<End | undefined> {
         const from = startedFrom(w.draft);
-        if (from) {
+        // An example of the user says it.
+        if (from && w.sample === undefined) {
             head.tell(from === "issue" ? "이 자동화는 홈의 이슈 목록에서 시작 버튼을 눌러 실행합니다. 여기서는 어떤 이슈인지 알 수 없어 실행하지 않았습니다."
                 : "이 자동화는 홈의 앱에서 실행합니다. 여기서는 입력한 내용이 없어 실행하지 않았습니다.",{label:"홈 열기",run:() => app.open("home")});
             return undefined;

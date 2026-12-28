@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
@@ -342,6 +342,20 @@ it("shows a session of the integration in the list, whose button starts no secon
     expect(await runs()).toEqual([]);
     await press("");
     expect(await runs()).toHaveLength(1);
+});
+
+it("shows the issues although nobody can read what the other side works on, but starts nothing then", async () => {
+    await connect("Jira");
+    const {connection} = await mapped(), automation = await rule();
+    const damage = (name: string) => { mkdirSync(join(home,".ccc/server",name,".."),{recursive:true,mode:0o700}); writeFileSync(join(home,".ccc/server",name),"{",{mode:0o600}); };
+    damage("board/starts.json");
+    expect((await call("integrationIssues",{connection,query:"x"})).issues).toHaveLength(2);
+    await expect(call("integrationIssueStart",{connection,key:"AB-1"})).rejects.toMatchObject({code:"state-unreadable"});
+    rmSync(join(home,".ccc/server/board/starts.json"));
+    damage("integration/issues.json");
+    expect(await rows("Jira")).toHaveLength(2);
+    await expect(call("boardStart",{connection:"Jira",key:"AB-1",automation})).rejects.toMatchObject({code:"state-unreadable"});
+    expect(opened).toEqual([]);
 });
 
 it("opens no session of the integration beside the work of a list, but beside work that is over", async () => {
