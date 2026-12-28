@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { expect, it } from "vitest";
-import { sameProcess, startedAt } from "../process-start.js";
+import { sameProcess, startedAt } from "../system/adapters/process-start.js";
 
 it("tells a process from a later one that got its number, on every system", async () => {
     const before = Date.now(), child = spawn(process.execPath,["-e","setInterval(() => undefined,1000)"]);

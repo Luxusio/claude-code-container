@@ -1,7 +1,7 @@
 import { uptime } from "node:os";
 import { z } from "zod";
 import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
-import { sameProcess, startedAt } from "../../process-start.js";
+import { sameProcess, startedAt } from "../../system/adapters/process-start.js";
 import { endTree } from "../../process-tree.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 
