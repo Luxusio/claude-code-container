@@ -36,6 +36,8 @@ interface Session {
     status: ProgramStatus;
     /** What its program says now, and since when. Kept in memory only: it ends with the program. */
     program?: {state: ProgramState; since: number};
+    /** When the user took it out of the archive. Its end can be long ago by then. Kept in memory only, like the output. */
+    returnedAt?: number;
     /** An earlier owner held it. Output is kept in memory only, so it ended with that owner. */
     outputLost?: boolean;
     readers: Set<() => void>;
@@ -61,6 +63,8 @@ function writable(s: Session, client: string, lease?: number) {
 const alreadyEnded = () => new TerminalError("exited","This request already opened a session, which has ended or was removed. Start a new one instead.");
 /** When it ended. A record of an earlier version does not tell, so its start stands in. */
 const endOf = ({record}: Session) => record.endedAt ?? record.createdAt;
+/** Since when it is one of the ended ones in the list. */
+const listedSince = (s: Session) => Math.max(endOf(s),s.returnedAt ?? 0);
 function active(s: Session) {
     if (!s.shell || s.ending) throw new TerminalError("exited","The shell has exited.");
     return s.shell;
@@ -187,7 +191,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             if (own.filter(s => s.shell).length >= maxRunning || all.filter(s => s.shell).length >= maxTotal)
                 throw new TerminalError("limit","Stop an open terminal first.");
             // A process that may still run stays listed until the user ends it, and an archived session until the user removes it.
-            const longestEnded = (list: Session[]) => list.filter(s => !s.shell && s.record.state !== "unknown" && !s.record.completed).sort((a,b) => endOf(a) - endOf(b))[0];
+            const longestEnded = (list: Session[]) => list.filter(s => !s.shell && s.record.state !== "unknown" && !s.record.completed).sort((a,b) => listedSince(a) - listedSince(b))[0];
             const isFull = own.filter(s => !s.record.completed).length >= maxRetained, tooMany = all.length >= maxRecords;
             const evicted = isFull ? longestEnded(own) : tooMany ? longestEnded(all) : undefined;
             if ((isFull || tooMany) && !evicted) throw new TerminalError("history-full","Remove unconfirmed or archived sessions first. CCC keeps "
@@ -327,6 +331,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         /** The user's judgement about the work. Independent of the process. */
         complete(project: string, id: string, completed: boolean) {
             const s = get(project,id);
+            if (s.record.completed && !completed) s.returnedAt = host.now();
             s.record.completed = completed;
             forgetOutputs();
             host.changed();

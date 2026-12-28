@@ -84,3 +84,15 @@ it("still has an end to its list, which the file of the owner can hold", async (
     later.start();
     expect([later.sessions.size(),later.sessions.records()[0].id]).toEqual([2000,"r1"]);
 });
+
+it("counts a session that was taken out of the archive from then on", async () => {
+    const {sessions,start,ids} = manager(), old = start();
+    await sessions.stop(project,old,client);
+    sessions.complete(project,old,true);
+    for (let i = 0; i < 16; i++) await sessions.stop(project,start(),client);
+    sessions.complete(project,old,false);
+    const first = ids()[1];
+    start();
+    expect(ids()).toContain(old);
+    expect(ids()).not.toContain(first);
+});

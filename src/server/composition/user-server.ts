@@ -38,7 +38,7 @@ import { offered, withAutomation } from "./features.js";
 import { nativeOperations } from "./operations.js";
 import { outsideRequests } from "./outside-requests.js";
 import { sessionClosing } from "./closing.js";
-import { restoreSessions } from "./restoring.js";
+import { lossesWhileRunning, restoreSessions } from "./restoring.js";
 import { pastTalks } from "./past-talks.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { runningCommands } from "../adapters/other-terminals.js";
@@ -77,10 +77,8 @@ async function become(entry: string, folder?: string) {
     }
     const services: FeatureContext["services"] = {};
     const names = sessionNames({enabled:namesFromPrompt,report}), closed = closedSessions(), later = laterArchives(), restored = restoredSessions();
-    /** Before that, a lost session is one that the start of this server may open again. */
-    let running = false, unread: ReadonlySet<string> = new Set();
     let stays: ReturnType<typeof setInterval> | undefined;
-    const lost = (project: string, ids: string[]) => { if (running && !unread.has(project)) restored.lost(project,ids,Date.now()); };
+    const losses = lossesWhileRunning({sessions:{list:project => sessions.list(project)},restored,report});
     const ends = sessionClosing({owner,closed,client,report,changed:(project,session) => { events.publish({type:"session.closed",project,session}); }});
     /** The process of a session or a job exists. Rules recognise by these facts what they caused themselves. */
     function started({project,id,requestId,refs:{runtime,checkouts,parent}}: OwnerReplies["start"]) {
@@ -93,7 +91,7 @@ async function become(entry: string, folder?: string) {
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
     const past = pastTalks({projects,profiles:() => accounts()?.profiles().map(p => p.id) ?? ["default"],report,container:preparedContainer});
-    const sessions = createSessions({projects,owner,entry,report,past,elsewhere:runningCommands(),names,closed,makeRoom:ends.makeRoom,later,restored,lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
+    const sessions = createSessions({projects,owner,entry,report,past,elsewhere:runningCommands(),names,closed,makeRoom:ends.makeRoom,later,restored,lost:losses.lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
         archived:(project,session) => events.publish({type:"session.archived",project,session}),
         extended:(request,hold) => extendedCommand(services.contributions,request,hold)});
     services.delegation = work.service(hosted,hosting);
@@ -191,7 +189,7 @@ async function become(entry: string, folder?: string) {
         try { ends.resume(); } catch (error) { report(error); }
         void sessions.archiveLeft().catch(report);
         // The page is there meanwhile and shows them one by one.
-        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:found => { running = true; unread = found.unread; stays = setInterval(() => { try { restored.stayed(Date.now(),found.booted); } catch (error) { report(error); } },60000); stays.unref(); }}).catch(report);
+        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
     } catch (error) { await stop(); throw error; }
     return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced};
 }
