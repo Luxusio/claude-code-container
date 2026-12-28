@@ -73,6 +73,25 @@ await task("C2","받기와 올리기",async t => {
         git("switch","-q","main");
         await bar.getByRole("button",{name:"main",exact:true}).waitFor();
     });
+    await t.step("Push right after a terminal turned to a new branch, or while the dialog is open, sends nothing to main",async () => {
+        const before = there(), button = await tool("Push").elementHandle();
+        // The page still shows main when it is pressed.
+        git("switch","-qc","행사");
+        saves("행사.md","# 행사\n","행사");
+        await button.click();
+        await says("확인한 뒤 바뀐 내용이 있습니다: 현재 커밋, 브랜치",sheet);
+        assert.equal(await sheet.getByLabel("원격 브랜치",{exact:true}).inputValue(),"행사");
+        await shot("push-turned");
+        git("switch","-q","main");
+        await sheet.getByRole("button",{name:"Push",exact:true}).click();
+        await says("행사에서 main(으)로 바뀌어 보내지 않았습니다",sheet);
+        await shot("push-turned-open");
+        await sheet.getByRole("button",{name:"닫기"}).click();
+        await closed();
+        assert.equal(there(),before);
+        assert.equal(t.git(remote,"branch","--list","행사"),"");
+        await bar.getByRole("button",{name:"main",exact:true}).waitFor();
+    });
     await t.step("Push after the colleague was first says to Pull, and then both are there",async () => {
         sends("안내문.md","# 안내\n\n2일 안에 도착합니다.\n","배송 2일");
         saves("가격표.csv",prices(9700),"컵 가격 또");
