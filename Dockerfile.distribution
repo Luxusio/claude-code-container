@@ -44,7 +44,10 @@ RUN apt-get update && apt-get install -y \
 # LAYER 2: Chromium binary (multi-stage에서 복사, 캐시 독립)
 # ============================================================
 COPY --from=chromium-dl /opt/browsers /opt/browsers
-RUN ln -s "$(find /opt/browsers -name chrome -type f | head -1)" /usr/bin/chromium
+# Everybody can add browsers with `playwright install`, whatever UID ccc gets. Chromium
+# stays with root: Playwright deletes browsers it does not need, but only if it may.
+RUN install -d -m 1777 /opt/browsers /opt/browsers/.links && \
+    ln -s "$(find /opt/browsers -name chrome -type f | head -1)" /usr/bin/chromium
 
 # ============================================================
 # LAYER 3: Docker CLI (무겁고 절대 안 바뀜)
