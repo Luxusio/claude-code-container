@@ -33,6 +33,7 @@ import { join, dirname, basename, relative, isAbsolute, sep, resolve } from "pat
 import { homedir, platform } from "os";
 import { fileURLToPath } from "url";
 import { closingAgent } from "./closing-agent.js";
+import { sameFile } from "./file-identity.js";
 import { cccHome, clipboardPortFile, clipboardStartingLock, helperBinDir, locksDir } from "./home-layout.js";
 import { tryAcquireClipboardStartupLock, recoverDeadClipboardStartupLock, releaseClipboardStartupLock } from "./clipboard-startup-lock.js";
 import { clipboardPortBindAdmission, clipboardPortMayHaveBindUsers } from "./clipboard-bind-users.js";
@@ -794,20 +795,20 @@ function readClipboardImageFile(filePath: string): Buffer | null {
     if (!isImageFilePath(filePath) || !isAbsolute(filePath) || /^[\\/]{2}/.test(filePath)) return null;
     let fd: number | undefined;
     try {
-        const before = lstatSync(filePath);
+        const before = lstatSync(filePath, { bigint: true });
         if (!before.isFile() || !before.size || before.size > MAX_FILE_IMAGE_BYTES) return null;
         fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-        const opened = fstatSync(fd);
-        if (!opened.isFile() || before.dev !== opened.dev || before.ino !== opened.ino || before.size !== opened.size) return null;
-        const bytes = Buffer.allocUnsafe(opened.size);
+        const opened = fstatSync(fd, { bigint: true });
+        if (!opened.isFile() || !sameFile(before, opened) || before.size !== opened.size) return null;
+        const size = Number(opened.size), bytes = Buffer.allocUnsafe(size);
         let offset = 0;
-        while (offset < opened.size) {
-            const n = readSync(fd, bytes, offset, opened.size - offset, offset);
+        while (offset < size) {
+            const n = readSync(fd, bytes, offset, size - offset, offset);
             if (!n) return null;
             offset += n;
         }
-        const after = fstatSync(fd);
-        return after.size === opened.size && after.mtimeMs === opened.mtimeMs && after.ctimeMs === opened.ctimeMs ? bytes : null;
+        const after = fstatSync(fd, { bigint: true });
+        return after.size === opened.size && after.mtimeNs === opened.mtimeNs && after.ctimeNs === opened.ctimeNs ? bytes : null;
     } catch { return null; }
     finally { if (fd !== undefined) closeSync(fd); }
 }

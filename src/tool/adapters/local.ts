@@ -3,6 +3,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { z } from "zod";
+import { fileStamp } from "../../file-identity.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import { behind, inFolders, inPath as filesInPath, namesOf } from "../../server/adapters/program.js";
@@ -73,7 +74,7 @@ const places: Ports["places"] = [
 
 export const localTools = createFinder({places,behind:withNode,home:homedir(),
     chosen(tool) { try { return choices.read().files[tool]; } catch { return undefined; } },
-    identity(file) { try { const s = statSync(file); return s.isFile() ? [s.dev,s.ino,s.size,s.mtimeMs].join() : undefined; } catch { return undefined; } },
+    identity(file) { try { const s = statSync(file,{bigint:true}); return s.isFile() ? s.dev + "." + fileStamp(s) : undefined; } catch { return undefined; } },
     // The stand-ins of tests are no real tools, and note every start.
     version:async (program,folder) => process.env.CCC_PROGRAM_FOLDERS === "given" ? undefined : versionIn(await output(program,["--version"],folder,15_000))});
 
