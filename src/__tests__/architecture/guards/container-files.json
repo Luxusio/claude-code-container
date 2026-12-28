@@ -3,11 +3,15 @@
     "mkdirSync": 1,
     "readFileSync": 1
   },
-  "src/mcp/adapters/mcp-forward.ts": {
-    "mkdirSync": 1,
+  "src/mcp/adapters/claude-document.ts": {
+    "truncateSync": 1,
     "writeFileSync": 1
   },
+  "src/mcp/adapters/mcp-forward.ts": {
+    "mkdirSync": 1
+  },
   "src/plugin/adapters/copies.ts": {
+    "chmod": 1,
     "mkdir": 1,
     "rename": 1,
     "rm": 1,

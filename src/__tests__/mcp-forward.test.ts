@@ -16,6 +16,17 @@ vi.mock("fs", async () => {
     };
 });
 
+// The real access, with its lock, is tested in mcp-forward-facade.test.ts.
+vi.mock("../mcp/adapters/claude-document.js", async () => {
+    const fs = await import("fs");
+    return {
+        longestDocument: 1024,
+        withClaudeDocument: (_file: string, operation: () => unknown) => operation(),
+        readClaudeDocument: (file: string) => fs.readFileSync(file, "utf-8"),
+        writeClaudeDocument: (file: string, text: string) => fs.writeFileSync(file, text),
+    };
+});
+
 // The same stand-ins for what is read and written in a folder that a container shares. The real access is tested in mcp-forward-facade.test.ts.
 vi.mock("@ccc/safe-files", async original => {
     const fs = await import("fs"), read = (file: string) => Buffer.from((fs.readFileSync(file, "utf-8") as string | undefined) ?? "");
@@ -865,8 +876,8 @@ KEEP = "yes"`;
         expect(entry.command).toBe("mise");
     });
 
-    it("per-exec isolation: regenerates mcpServers fully, no stale servers accumulate", () => {
-        // First call: CLAUDE_JSON_FILE has an old server from a previous project
+    it("regenerates its own servers and keeps what was added in the profile", () => {
+        // First call: CLAUDE_JSON_FILE has a server that the user added
         existsSync.mockImplementation((p: string) => {
             if (p.endsWith("claude.json") && !p.endsWith(".claude.json")) return true; // CLAUDE_JSON_FILE
             return false; // no host file
@@ -874,7 +885,7 @@ KEEP = "yes"`;
         readFileSync.mockImplementation(() =>
             JSON.stringify({
                 mcpServers: {
-                    "stale-server": { command: "stale" },
+                    "added": { command: "npx" },
                     "chrome-devtools": { command: "old" },
                 },
                 someOtherConfig: "preserved",
@@ -883,8 +894,7 @@ KEEP = "yes"`;
         buildMcpConfig();
         const config = getWrittenConfig();
         const servers = config.mcpServers as Record<string, unknown>;
-        // stale-server from previous project must NOT be present
-        expect(servers["stale-server"]).toBeUndefined();
+        expect(servers["added"]).toEqual({ command: "npx" });
         // chrome-devtools should be ccc's managed version
         const entry = servers["chrome-devtools"] as { command: string };
         expect(entry.command).toBe("mise");
