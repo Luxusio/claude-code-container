@@ -4,7 +4,7 @@ import { RequestError } from "../../web/app/contract.js";
 import { continued, createTexts } from "../../web/app/drafts.js";
 
 it("keeps a draft with its thing, and joins two when both turn out to be one thing", () => {
-    const moved = vi.fn(), drafts = createTexts(moved);
+    const moved = vi.fn(), drafts = createTexts("a",moved);
     drafts.set("a","for a");
     expect([drafts.known("b"),drafts.of("b"),drafts.written()]).toEqual([undefined,"",true]);
     drafts.move("a","c");
@@ -20,7 +20,7 @@ it("keeps a draft with its thing, and joins two when both turn out to be one thi
     drafts.end();
 });
 it("takes the drafts of every open panel along when another session goes on, and of no closed one", () => {
-    const here = createTexts(), there = createTexts(), gone = createTexts();
+    const here = createTexts("a"), there = createTexts("b"), gone = createTexts("c");
     for (const drafts of [here,there,gone]) drafts.set("old","words");
     gone.end();
     continued("old","new");

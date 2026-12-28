@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { namedPlace } from "../../real-path.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, captureFileIdentity,
@@ -47,7 +47,7 @@ export function captureNestedRepositoryIdentity(
         if (!commonDirectoryValue) {
             throw new Error(`Nested Git repository common directory is invalid: ${repositoryPath}`);
         }
-        resolvedCommonDirectory = resolve(gitDirectoryPath, commonDirectoryValue);
+        resolvedCommonDirectory = namedPlace(gitDirectoryPath, commonDirectoryValue, repositoryPath);
     }
     return {
         directory: captureDirectoryIdentity(repositoryPath),
@@ -76,7 +76,7 @@ export function assertNestedRepositoryIdentity(
         if (!match) {
             throw new Error(`Nested Git repository metadata changed: ${repositoryPath}`);
         }
-        gitDirectoryPath = resolve(repositoryPath, match[1].trim());
+        gitDirectoryPath = namedPlace(repositoryPath, match[1].trim());
     }
     assertDirectoryIdentity(gitDirectoryPath, identity.gitDirectory);
     let resolvedCommonDirectory = gitDirectoryPath;
@@ -90,7 +90,7 @@ export function assertNestedRepositoryIdentity(
         if (currentContent !== identity.commonDirectoryFile.content) {
             throw new Error(`Nested Git repository common directory changed: ${repositoryPath}`);
         }
-        resolvedCommonDirectory = resolve(gitDirectoryPath, currentContent.trim());
+        resolvedCommonDirectory = namedPlace(gitDirectoryPath, currentContent.trim(), repositoryPath);
     } else if (pathExistsStrict(join(gitDirectoryPath, "commondir"))) {
         throw new Error(`Nested Git repository common directory changed: ${repositoryPath}`);
     }

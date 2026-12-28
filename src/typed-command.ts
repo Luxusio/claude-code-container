@@ -1,5 +1,6 @@
 // What CCC tells a person to type. Every command with a value in it is made here, because the value has to arrive in
 // the shell that the person has: a POSIX shell, or on Windows PowerShell and cmd, and Git Bash as far as those two allow.
+// Only container-restart-guidance.ts quotes for itself: its command sets a variable and is for PowerShell alone.
 
 // Everything interpolated into the NOTE is repository-controlled: submodule names arrive
 // from `git ls-files -z`, which is unquoted by design, and the recorded path is the content

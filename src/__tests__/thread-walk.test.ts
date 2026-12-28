@@ -33,7 +33,6 @@ function world(): World {
         kept:{read:() => Promise.resolve({entries:[],more:false})},asks:() => [],shown:() => [],hand:(_,_from,text) => Promise.resolve(text),
         work:(_,all) => Promise.resolve(all.map(s => ({session:s.id,project,asks:false,runs:s.state === "running",begun:true,tasks:threads.find(t => t.session.id === s.id)?.tasks ?? []}))),
         registry:() => ({prompted:() => undefined,wrote:() => undefined,askedByUser:id => byUser.has(id),mayLeaveTo:() => true,instruct:(to,text,id) => { post(to,text,id); },tell:(to,text,id) => { post(to,text,id); },reached:id => letters.get(id)?.state,notifications:() => []}),
-        place:() => "local",
         begin:({title}) => { const talk = "t" + (threads.length + 1), session = open(title,talk); threads.push({title,talk,session,tasks:[],owed:false,facts:0,taken:0}); return Promise.resolve(session.id); },
         rest:(_,id) => { const s = sessions.find(s => s.id === id)!; s.state = "exited"; lose(id); return Promise.resolve(true); },
         ask:() => Promise.reject(new Error("not here")),
@@ -63,8 +62,8 @@ function world(): World {
     const reopenMain = () => { if (mainSession.state !== "running") { mainSession = open("main","main"); service.notice(project); } };
     return {
         steps:[
-            draw => { const title = "T" + draw(1000) + "-" + threads.length; return ["start " + title,async () => { const {thread} = await service.start(project,{title,task:"x",tool:"claude",requestId:randomUUID()}); gives(threads.find(t => t.session.id === thread)!); }]; },
-            draw => { const t = of(draw,threads.filter(t => !t.closed)); return t && ["more for " + t.title,async () => { await service.message(project,t.talk,"more",randomUUID()); gives(t); }]; },
+            draw => { const title = "T" + draw(1000) + "-" + threads.length; return ["start " + title,async () => { const {thread} = await service.start(project,"main",{title,task:"x",tool:"claude",requestId:randomUUID()}); gives(threads.find(t => t.session.id === thread)!); }]; },
+            draw => { const t = of(draw,threads.filter(t => !t.closed)); return t && ["more for " + t.title,async () => { await service.message(project,"main",t.talk,"more",randomUUID()); gives(t); }]; },
             draw => { const t = of(draw); return t && [t.title + " takes its messages and works",() => { for (const l of letters.values()) if (l.to === t.session.id && l.state === "queued") l.state = "received"; byUser.delete(t.session.id); now += 1; t.session.activity = at("working"); service.notice(project); }]; },
             draw => { const t = of(draw,live().filter(t => t.session.activity?.state === "working")); return t && [t.title + " reports",() => { now += 1; t.tasks = [{id:"t",title:"x",steps:[],result:"r" + now,shown:{state:"done"}}]; t.session.activity = at("ready"); happened(t); }]; },
             draw => { const t = of(draw,live().filter(t => t.session.activity?.state === "working")); return t && [t.title + " stops without a word",() => { now += 1; t.session.activity = at("ready"); happened(t); }]; },

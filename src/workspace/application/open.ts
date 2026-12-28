@@ -30,7 +30,7 @@ export function createWorkspaceOpen(ports: WorkspaceOpenPorts) {
                 // Two names can lead to one folder. Then nobody asked for the branch that is in it.
                 if (current !== "HEAD" && ports.path(cwd, current) === path && !await ports.confirm({ purpose: "other-branch", current })) {
                     return { kind: "refused", reason: "other-branch", error: new Error(
-                        `The workspaces of '${branch}' and '${current}' would have the same folder. To work on '${branch}', delete that of '${current}' first (ccc ${ports.mark(current)} rm) or give one of the branches another name.`,
+                        `The workspaces of '${branch}' and '${current}' would have the same folder. To work on '${branch}', delete that of '${current}' first (ccc rm ${ports.mark(current)}) or give one of the branches another name.`,
                     ) };
                 }
             }

@@ -152,13 +152,18 @@ it("follows a repository to its new address, and only if the same one is there",
     expect((await refusal(repositories.readdress(project,own,url))).code).toBe("remote-unreachable");
     expect((await refusal(repositories.readdress(project,own,other.url))).code).toBe("address-other");
     expect([await now(),git(folder,"for-each-ref"),git(folder,"remote","get-url","origin")]).toEqual([url,branches,url]);
+    git(folder,"config","remote.origin.pushurl",url);
     await repositories.readdress(project,own,moved);
     await repositories.readdress(project,own,moved);
-    expect([await now(),git(folder,"remote","get-url","origin")]).toEqual([moved,moved]);
+    expect([await now(),git(folder,"remote","get-url","origin"),git(folder,"remote","get-url","--push","origin")]).toEqual([moved,moved,moved]);
     expect((await fork("a")).checkouts[0].branch).toBe("a");
-    // The new address leads to the same original, and the former one is not cloned over it.
+    // The new address leads to the same original. What is at the former one now is another repository.
     expect((await repositories.add({requestId:id(),project,url:moved})).repository).toBe(own);
-    expect((await refusal(repositories.add({requestId:id(),project,url}))).code).toBe("address-changed");
+    git(at(),"clone","--quiet","--bare",at("second"),bare);
+    const newer = await repositories.add({requestId:id(),project,url});
+    expect(newer.repository).not.toBe(own);
+    expect((await repositories.add({requestId:id(),project,url})).repository).toBe(newer.repository);
+    expect(await now()).toBe(moved);
     await repositories.add({requestId:id(),project,url:other.url});
     expect((await refusal(repositories.readdress(project,own,other.url))).code).toBe("address-taken");
     const mine = projects.open(repository("mine")).project.id, [{id:kept}] = repositories.list(mine);

@@ -18,7 +18,7 @@ export interface Project { id: string; name: string; createdAt: number; archived
     trusted?: true; checkouts: Checkout[] }
 export interface Registry { version: 1; projects: Project[] }
 export interface Folder extends KnownFolder { name: string }
-/** `away`: its drive does not answer, so nobody knows what is there. The folder counts as neither gone nor usable. */
+/** `away`: its drive does not answer or was not asked yet, so nobody knows what is there. The folder counts as neither gone nor usable. */
 export type CheckoutState = "ready" | "missing" | "replaced" | "away";
 export type Observe = (path: string) => FolderIdentity | undefined;
 

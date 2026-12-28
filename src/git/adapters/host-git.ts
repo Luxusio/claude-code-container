@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { isOwnDirectory } from "./files.js";
+import { insteadOfGit } from "../../process/adapters/git-places.js";
+import { awayText, isOwnDirectory } from "./files.js";
 import { strayIn } from "./links.js";
 import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./process.js";
 import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./settings.js";
@@ -29,10 +30,20 @@ const changes = (args: string[]) => !isIn(QUIET_COMMANDS, args) && !args.some((a
 /** Newer versions of Git also take hooks from the settings. */
 const HOOK_EVENTS = ["reference-transaction", "post-checkout", "post-index-change"];
 
-/** Without the option a server on Windows shows a black window for each of them. */
-const startProgram = ((command: string, args: string[], options: object) => spawnSync(command, args, { windowsHide: true, ...options })) as typeof spawnSync;
-
 export type GitOptions = { cwd?: string; env?: NodeJS.ProcessEnv };
+/** What Git answers when it cannot do something. */
+const failure = (message: string) => ({ pid: 0, output: [null, "", message], stdout: "", stderr: message, status: 128, signal: null });
+/** Without the option a server on Windows shows a black window for each of them. */
+const startProgram = ((command: string, args: string[], options: GitOptions) => {
+    if (command === "git") {
+        // Every call begins with these options.
+        const own = args.slice(NEVER_STARTED.length), [first, second] = own, directory = first === "--git-dir" ? second : /^--git-dir=(.*)$/s.exec(first)?.[1];
+        const instead = insteadOfGit(options.cwd ?? ".", { ...(options.env ?? process.env), ...(directory === undefined ? {} : { GIT_DIR: directory }) },
+            directory === undefined ? own : own.slice(first === "--git-dir" ? 2 : 1));
+        if (instead) return instead.list === undefined ? failure(`${awayText(instead.away)}\n`) : { ...failure(""), stdout: instead.list, status: 0 };
+    }
+    return spawnSync(command, args, { windowsHide: true, ...options });
+}) as typeof spawnSync;
 
 /** What the caller's own Git repository set for itself does not apply to another one. */
 const SELECTORS = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE"];
@@ -102,8 +113,6 @@ function withoutSettingHooks(env: NodeJS.ProcessEnv, own: readonly Setting[]): N
     const names = own.flatMap(([key]) => /^hook\.(.+)\.[^.]+$/s.exec(key)?.[1] ?? []);
     return withSettings(env, [...new Set([...HOOK_EVENTS, ...names])].map((name): [string, string] => [`hook.${name}.enabled`, "false"]));
 }
-/** What Git answers when it cannot do something. */
-const failure = (message: string) => ({ pid: 0, output: [null, "", message], stdout: "", stderr: message, status: 128, signal: null });
 /** Packages have paths beyond the usual limit of Windows. */
 const withLongPaths = (env: NodeJS.ProcessEnv) => process.platform === "win32" ? withSettings(env, [["core.longpaths", "true"]]) : env;
 

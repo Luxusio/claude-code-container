@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createDoctor } from "../../doctor/application/doctor.js";
+import { CccError } from "../../failure/domain/index.js";
 import type { DoctorPorts } from "../../doctor/ports/doctor.js";
 
 const request = { projectId: "project", containerName: "container" };
@@ -115,6 +116,12 @@ describe("semantic doctor diagnosis", () => {
         const deny = (): never => { throw new Error("downstream observation"); };
         expect(fixture({ runtimeInfo: () => { throw new Error("docker did not answer"); }, engineTrouble: deny })())
             .toEqual({ ok: false, checks: [{ kind: "runtime-unknown", status: "error", reason: "docker did not answer" }] });
+    });
+    it("goes on after an engine or a user that CCC refuses", () => {
+        const report = fixture({ miseCache: () => { throw new CccError("unsupported", "Rootless Docker is unsupported."); } })();
+        expect(report.ok).toBe(false);
+        expect(report.checks[3]).toEqual({ kind: "runtime-unknown", status: "error", reason: "Rootless Docker is unsupported." });
+        expect(report.checks.map(check => check.kind)).toContain("claude");
     });
     it.each(["runtimeVersion", "image", "miseCache", "lockNames", "claudeLauncherReport"] as const)
     ("propagates unexpected exceptions from %s", leaf => {

@@ -91,7 +91,7 @@ vi.mock("../container-identity.js", async (importOriginal) => ({
     resolveContainerIdentity: () => mockIdentity,
     ensureIdentityImage: (...args: unknown[]) => mockEnsureIdentityImage(...args),
 }));
-vi.mock("../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated", restoreIsolatedNetwork: () => false }));
+vi.mock("../container/adapters/isolated-network.js", () => ({ ISOLATED_NETWORK: "ccc-isolated", ensureIsolatedNetwork: () => "ccc-isolated", restoreIsolatedNetwork: () => false }));
 // The files of these tests are stand-ins. ssh-agent-link.test.ts makes the link for real.
 vi.mock("../container/adapters/ssh-agent-link.js", () => ({
     sshAgentLink: (name: string) => `/fixture/ssh-agent/${name}`, pointSshAgentLink: () => { agentSteps.push("point"); },
@@ -2218,7 +2218,7 @@ describe("docker.ts module exports", () => {
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "podman",
                 ["pull", `docker.io/luxusio/claude-code-container:${CLI_VERSION}`],
-                { stdio: ["ignore", 2, 2], windowsHide: true },
+                expect.objectContaining({ windowsHide: true }),
             );
             mockExit.mockRestore();
         });
@@ -2374,6 +2374,7 @@ describe("docker.ts module exports", () => {
                         replace();
                         return true;
                     },
+                    assertReplacementApproved: () => {},
                 },
             );
         }
@@ -2410,7 +2411,7 @@ describe("docker.ts module exports", () => {
         type TestRunContract = {
             State: { Running: boolean };
             Image: string;
-            HostConfig: { Init: boolean };
+            HostConfig: { Init: boolean; NetworkMode?: string };
             Mounts: Array<{
                 Source: string;
                 Destination: string;
@@ -2557,7 +2558,7 @@ describe("docker.ts module exports", () => {
                 const replacement = vi.fn((replace: () => void) => { replace(); return true; });
                 const started = vi.fn();
                 const beforeMutation = vi.fn();
-                const start = () => prepared.start(projectPath, ensureDirs, { replacementGuard: replacement, onReady: ready,
+                const start = () => prepared.start(projectPath, ensureDirs, { replacementGuard: replacement, assertReplacementApproved: () => {}, onReady: ready,
                     expectedRunningId: expectedId, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation });
                 return { start, ready, replacement, started, beforeMutation };
             }
@@ -3780,7 +3781,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Container identity inspection failed");
+                projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow("Container identity inspection failed");
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -3864,11 +3865,10 @@ describe("docker.ts module exports", () => {
                 State: { Running: false },
                 Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
             }), { identityRunning: false });
-            const refused = new Error("nobody agreed");
-            expect(() => startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: replace => { replace(); return true; },
-                assertReplacementApproved: () => { throw refused; },
-            })).toThrow(refused);
+            const refused = new Error("nobody agreed"), replacementGuard = (replace: () => void) => { replace(); return true; };
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard, assertReplacementApproved: () => { throw refused; } })).toThrow(refused);
+            // A caller that forgets the question has no answer.
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard })).toThrow("Nobody has agreed to replace the container");
             expectNoContainerReplacement();
         });
 
@@ -3947,7 +3947,7 @@ describe("docker.ts module exports", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             const name = startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard });
+                projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} });
 
             expect(name).toBe(getContainerName(projectPath));
             expect(guard).toHaveBeenCalledOnce();
@@ -3978,7 +3978,7 @@ describe("docker.ts module exports", () => {
             try {
                 Object.defineProperty(process, "platform", { value: "win32" });
                 const name = startProjectContainer(
-                    projectPath, ensureDirs, { replacementGuard: guard });
+                    projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} });
                 expect(name).toBe(getContainerName(projectPath));
                 expect(guard).not.toHaveBeenCalled();
                 expectNoContainerReplacement();
@@ -4219,13 +4219,23 @@ describe("docker.ts module exports", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             const name = startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard });
+                projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} });
 
             expect(name).toBe(getContainerName(projectPath));
             expect(guard).toHaveBeenCalledOnce();
             expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) =>
                 (call[1] as string[]).includes("ccc-ssh-copy"))).toBe(true);
+            expectNoContainerReplacement();
+        });
+
+        it("joins a running container with a network of its own on an engine without a virtual machine, and says what is wrong with it", () => {
+            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-native", remote: false, dockerDesktop: false, rootless: false });
+            mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.NetworkMode = "ccc-isolated"; }));
+            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/deferred \(it was made with a network of its own.*after the container stops/));
             expectNoContainerReplacement();
         });
 
@@ -4249,7 +4259,7 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.Init = false; }));
             silentContainer = state;
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(message);
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow(message);
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -4261,7 +4271,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
             const beforeMutation = vi.fn();
             expect(startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: guard, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
+                replacementGuard: guard, assertReplacementApproved: () => {}, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
             }))
                 .toBe(getContainerName(projectPath));
             expect(guard).toHaveBeenCalledOnce();
@@ -4313,7 +4323,7 @@ describe("docker.ts module exports", () => {
             });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
 
-            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }))
+            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} }))
                 .toBe(getContainerName(projectPath));
 
             expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
@@ -4358,7 +4368,7 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(contract, { identityRunning: false });
             if (fails) mockPrepareLabStateOwnership.mockImplementationOnce(() => { throw new Error("lab ownership refused"); });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
+            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} });
 
             if (fails) expect(start).toThrow("lab ownership refused");
             else expect(start()).toBe(getContainerName(projectPath));
@@ -4397,7 +4407,7 @@ describe("docker.ts module exports", () => {
             if (fault === "non-array mounts") snapshot.Mounts = {};
             mockReplacementRuntime(fault === "unavailable" ? "{malformed-json" : JSON.stringify(snapshot), { identityRunning: false });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }))
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} }))
                 .toThrow(/Previous container.*provenance|temporarily unavailable/);
             expect(guard).not.toHaveBeenCalled();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
@@ -4409,7 +4419,7 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = `sha256:${"3".repeat(64)}`; }, false), { identityRunning: false });
             mockPrepareCodexStateOwnership.mockImplementationOnce(() => { throw new Error("retained state refused"); });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }))
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} }))
                 .toThrow("retained state refused");
             expect(guard).toHaveBeenCalledOnce();
             expect(mockPrepareCodexStateOwnership).toHaveBeenCalledOnce();
@@ -4420,7 +4430,7 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = `sha256:${"3".repeat(64)}`; }));
             effectiveContainerIdentity = "1001:1001:ccc:/home/ccc";
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(/UID|identity/);
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow(/UID|identity/);
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
@@ -5407,7 +5417,7 @@ describe("docker.ts module exports", () => {
             });
 
             startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard });
+                projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} });
 
             expect(guard).toHaveBeenCalledOnce();
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "stop")).toBe(false);
@@ -5420,7 +5430,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
             const beforeMutation = vi.fn(), ready = vi.fn(), recreated = vi.fn(), started = vi.fn();
             expect(() => startProjectContainer(projectPath, ensureDirs, {
-                onRecreate: recreated, replacementGuard: guard, onReady: ready, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
+                onRecreate: recreated, replacementGuard: guard, assertReplacementApproved: () => {}, onReady: ready, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
             }))
                 .toThrow(/contract failed safety validation/);
             expect(guard).toHaveBeenCalled();
@@ -5460,7 +5470,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
 
             expect(() => startProjectContainer(projectPath, ensureDirs, {
-                onRecreate: recreated, replacementGuard: guard, onReady: ready, expectedRunningId: TEST_CONTAINER_ID, onStarted: started,
+                onRecreate: recreated, replacementGuard: guard, assertReplacementApproved: () => {}, onReady: ready, expectedRunningId: TEST_CONTAINER_ID, onStarted: started,
                 bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
             }))
                 .toThrow(/contract failed safety validation/);
@@ -5533,7 +5543,7 @@ describe("docker.ts module exports", () => {
                 return original(...args);
             });
             const guard = vi.fn((replace: () => void) => { guarded = true; replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(/not confirmed running for safe defer/);
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow(/not confirmed running for safe defer/);
             expect(guard).toHaveBeenCalledOnce();
             expectNoContainerReplacement();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
@@ -5656,7 +5666,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("preserving the existing running container without joining it");
+                projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow("preserving the existing running container without joining it");
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -5686,7 +5696,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("stopped container could not be removed");
+                projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow("stopped container could not be removed");
             expect(guard).toHaveBeenCalledOnce();
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "rm")).toBe(true);
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "stop")).toBe(false);

@@ -1,6 +1,8 @@
 import { attend } from "./attend";
 import { createChange } from "./change";
 import { tabClient } from "./client";
+import { lookForLeft } from "./written";
+import { openRows } from "./written-rows";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
 import { explain, placeOfNext, setBuild } from "./errors";
@@ -37,6 +39,10 @@ startTheme();
 const client = await tabClient();
 const {key = "",build = ""} = document.documentElement.dataset;
 delete document.documentElement.dataset.key;
+const findWritten = () => lookForLeft(client,() => openRows(key));
+// Before any part of the page shows a place to write.
+await findWritten();
+window.addEventListener("focus",() => void findWritten());
 setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);

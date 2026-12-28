@@ -38,3 +38,6 @@ export async function inside(workspace: string) {
 export const left = (path: string) => interrupted([path],dirname(path)).length;
 /** A repository around those in a folder, as `ccc` offers it. */
 export const initialize = (folder: string) => { initWithSubmodules(folder); };
+
+/** The words of a command that a message names, as a shell takes them. The folder of a user can have a space in its name. */
+export const words = (command: string) => (command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map(word => word.replace(/"([^"]*)"|'([^']*)'/g,"$1$2"));
