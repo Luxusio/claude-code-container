@@ -233,6 +233,31 @@ it("tells the user about every input that was dropped because another window too
     expect(send).not.toHaveBeenCalled();
 });
 
+it("sends an Enter by itself, and not right behind keys that waited together", async () => {
+    // Codex takes keys that arrive at once for a paste, and an Enter among or shortly after them for a new line.
+    const sent: string[] = [], waits: (number | undefined)[] = [];
+    let release = () => {};
+    const input = createInput({send:async data => { sent.push(data); return {}; },image:() => new Promise<string>(done => { release = () => done("[picture]"); }),
+        settle:async ms => { waits.push(ms); },problem:vi.fn(),ask:vi.fn()});
+    input.accept(input.mark(),1,0);
+    const picture = async (...keys: string[]) => {
+        input.push(new Blob([],{type:"image/png"}));
+        for (const key of keys) input.push(key);
+        release();
+        await idle();
+    };
+    const near = expect.toSatisfy((ms: number) => ms > 100 && ms <= 200) as number;
+    await picture("봐"," ","줘","\r","y","\r");
+    expect(sent.splice(0)).toEqual(["[picture]","봐 줘","\r","y","\r"]);
+    expect(waits.splice(0)).toEqual([undefined,near]);
+    // The Enter is pressed when the words have just gone.
+    await picture("봐"," ","줘");
+    input.push("\r");
+    await idle();
+    expect(sent.splice(0)).toEqual(["[picture]","봐 줘","\r"]);
+    expect(waits).toEqual([undefined,near]);
+});
+
 it("tells keys of the user from what the terminal sends by itself", () => {
     const own = ["[I","[O","[?1;2c","[>0;276;0c","[0n","[?2026;2$y","[4;2$y","[8;24;80t","]11;rgb:1717/1717/1919\x1b\\","]4;1;rgb:0/0/0\x1b\\","P1$r0m\x1b\\","P0$r\x1b\\"];
     for (const data of own) expect(automaticAnswer("\x1b" + data),data).toBe(true);

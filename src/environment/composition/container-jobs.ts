@@ -16,7 +16,8 @@ import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, wi
 import { getProjectId } from "../../utils.js";
 import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
-import { claimKey, containerPrefix, containerRunning, internal, keeper, leftContainer, observeContainer, readClaim } from "../adapters/container.js";
+import { claimKey, containerPrefix, containerRunning, leftContainer, observeContainer, readClaim } from "../adapters/container.js";
+import { internal, keeper } from "../../session/domain/session-claims.js";
 import { untilEnded } from "../application/keeper.js";
 import type { Job, Phase } from "../domain/environment.js";
 

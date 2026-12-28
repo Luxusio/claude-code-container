@@ -58,13 +58,22 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** Of a closed file only the text of its save counts. */
     const textOf = (d: Document) => d.gone ? d.saving ?? d.saved : d.editor.text();
     const dirty = (d: Document) => textOf(d) !== d.saved;
+    /** Only the disk can say whether the editor has the last copy. */
+    const untouched = (d: Document) => !dirty(d) && d.saving === undefined;
     /** Also while a save runs, because nobody knows yet whether the text gets to the disk, and when the disk has no such file any more:
      *  then the editor may have the last copy. */
-    const unsettled = (d: Document) => dirty(d) || d.saving !== undefined || d.outside === null;
+    const unsettled = (d: Document) => !untouched(d) || d.outside === null;
     /** Which working copy an open file belongs to, if the project has several. */
     function folder({project,checkout}: FileTarget) {
         const all = page().store.project(project)?.checkouts ?? [], own = all.find(c => c.id === checkout);
         return all.length > 1 && own ? {path:own.path,label:copyName(all,own)} : undefined;
+    }
+    /** The user went elsewhere. The file stays only if something would be lost with it, also what the disk lost meanwhile. */
+    async function leave(key: string, d: Document) {
+        await check(d);
+        if (d.gone || key === place(scope) || unsettled(d)) return;
+        discard(d);
+        documents.delete(key);
     }
     /** Takes the editor of a file away. */
     function discard(d: Document) {
@@ -170,7 +179,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const [content,module] = await Promise.all([read(target),load(() => import("../editor"))]);
             if (late()) return;
             // Asked with the answer at hand, so nothing typed meanwhile is missed.
-            const before = documents.get(key), saving = before?.saving !== undefined;
+            const before = documents.get(key);
+            // The disk may have lost the file since the last look.
+            if (before && untouched(before)) await check(before);
+            if (late()) return;
+            const saving = before?.saving !== undefined;
             if (before && unsettled(before)) {
                 const text = before.target.path + (saving ? "을(를) 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. "
                     + "저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 다른 파일을 열까요?"
@@ -323,11 +336,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         setVisible(next) { visible = next; if (visible) void look(); watch(); },
         setScope(next) {
             scope = next;
-            for (const [key,d] of documents) {
-                if (key === place(scope) || unsettled(d)) continue;
-                discard(d);
-                documents.delete(key);
-            }
+            for (const [key,d] of documents) if (key !== place(scope) && untouched(d)) void leave(key,d);
             draw();
             if (visible) void look();
         },

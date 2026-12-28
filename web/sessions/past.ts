@@ -4,10 +4,10 @@ import { page } from "../app/page";
 import type { Project } from "../app/store";
 import { toolName } from "./parts/state";
 import { startSession } from "./start";
-import { showInApp } from "./talk-archive";
+import { showWhyNot, whyNotHere } from "./talk-archive";
 
-/** A conversation that a CLI keeps. `open`: its CLI has it open now, in CCC or not. `app`: only its desktop app opens it. */
-export interface FoundTalk { id: string; at: number; title?: string; runtime: string; environment: string; profile: string; open?: true; archived?: true; app?: true }
+/** A conversation that a CLI keeps. `open`: its CLI has it open now, in CCC or not. `app`: only its desktop app opens it. `unopenable`: nothing opens it any more. */
+export interface FoundTalk { id: string; at: number; title?: string; runtime: string; environment: string; profile: string; open?: true; archived?: true; app?: true; unopenable?: true }
 /** One of a folder of the project. */
 interface Talk extends FoundTalk { checkout: string }
 
@@ -25,7 +25,7 @@ async function isWanted(app: App, project: Project, talk: Talk) {
 }
 /** Opens it in a new session. False if that failed, which the user has been told. */
 export async function continueTalk(app: App, project: Project, talk: Talk) {
-    if (talk.app) return showInApp(app,talk);
+    if (whyNotHere(talk)) return showWhyNot(app,talk);
     if (!await isWanted(app,project,talk)) return true;
     const {runtime,environment,profile,checkout} = talk, scope = {project:project.id,checkout,...(environment === "docker" ? {profile} : {})};
     const why = (error: unknown) => error instanceof RequestError && error.kind !== "defect" ? ownText(error,"past") : undefined;

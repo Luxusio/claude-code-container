@@ -24,11 +24,12 @@ export interface ContractEnvironment {
     labStatus?: string;
     labStateDirectory?: string;
     labNetworkMode?: string;
-    unsupportedReason?: string;
 }
 
 export interface HostConfigurationFacts {
     privileged: boolean;
+    /** Made with the network that CCC gives containers of an engine in a virtual machine. */
+    ownNetwork: boolean;
     initEnabled(): boolean;
     deviceRequestsPresent(): boolean;
     kvmReferencePresent(): boolean;
@@ -67,6 +68,8 @@ export interface ContainerRunContractOptions {
     identity: ContainerIdentity;
     labRunner: ContainerLaunchLabConfig;
     brokerAuthContainerPath: string;
+    /** Containers of this engine reach the computer only on its own network. */
+    needsHostNetwork: boolean;
 }
 
 export interface ContainerRunContract {

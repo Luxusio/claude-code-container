@@ -10,6 +10,7 @@ import { updateCccConfig } from "../home-layout.js";
 import { assertProjectFolder } from "../container/composition/container-exec.js";
 import { getProjectId } from "../utils.js";
 import { folderRequests } from "../environment/presentation/folders.js";
+import { nativePlaces, originalsDirectory } from "../repository/adapters/places.js";
 import { requestStore } from "../environment/adapters/state.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -37,10 +38,12 @@ it("opens one folder, and never a drive, the home folder, the settings of CCC or
 });
 
 it("takes no folder for a project that holds the home folder or the settings of CCC", () => {
-    const own = ["sessions","projects"].map(name => join(home,".ccc",name,"one"));
+    // The last is where CCC puts the working copy of a repository that it cloned itself.
+    const own = [...["sessions","projects"].map(name => join(home,".ccc",name,"one")),nativePlaces.beside(nativePlaces.original("https://git.test/app","app.git"),"task")];
+    expect(own[2].startsWith(originalsDirectory())).toBe(true);
     for (const path of own) mkdirSync(path,{recursive:true});
     symlinkSync(home,join(photos,"all"),"junction");
-    expect([home,dirname(home),parse(home).root,join(home,".ccc"),join(home,".ccc","run"),join(home,".ccc","projects"),join(photos,"all")].map(tooWideForProject)).not.toContain(false);
+    expect([home,dirname(home),parse(home).root,join(home,".ccc"),join(home,".ccc","run"),join(home,".ccc","projects"),originalsDirectory(),join(photos,"all")].map(tooWideForProject)).not.toContain(false);
     expect([project,photos,join(home,"none"),...own].map(tooWideForProject)).not.toContain(true);
     expect(() => { assertProjectFolder(home); }).toThrow(/Make or choose a folder for the project[^]*ccc rm/);
     // Also when the home folder is reached through a link.

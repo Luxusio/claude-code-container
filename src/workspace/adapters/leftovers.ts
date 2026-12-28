@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { readLink, real } from "../../git/adapters/files.js";
+import { named, readLink, real } from "../../git/adapters/files.js";
 import { nativeGit } from "../../repository/adapters/git.js";
 import { createPreservedContentMerge, mergeWorktreeBackup, removeUnfinishedCopies, setAsideConflictingContent, WorktreeContentConflictError } from "./content.js";
 import { checkOutBranch, committedContent } from "./git-queries.js";
@@ -190,7 +190,7 @@ function worktreesIn(folder: string): string[] {
 }
 /** A folder that only served to register the workspace anew. Its registration already belongs to the workspace, or goes with it. */
 function settleTemporary(temporary: string, workspace: string, commons: string[]) {
-    const used = /^gitdir: (.+)$/.exec(noted(join(workspace,".git")) ?? "")?.[1], own = used && real(resolve(workspace,used));
+    const used = /^gitdir: (.+)$/.exec(noted(join(workspace,".git")) ?? "")?.[1], own = used && named(workspace,used);
     // Git writes the real path. The folder itself may be gone already, while its registration still holds the branch.
     const names = [temporary,join(real(dirname(temporary)) ?? dirname(temporary),basename(temporary))];
     for (const root of commons.map(common => join(common,"worktrees"))) for (const name of there(root)?.isDirectory() ? readdirSync(root) : []) {

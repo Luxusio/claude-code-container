@@ -122,8 +122,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         sessions.set(project,answer.sessions);
         for (const s of answer.sessions) if (s.restored !== undefined) continued(s.restored,s.id);
         // The session that the user looks at was opened again under a new ID.
-        const next = followed(view);
         // Nobody chose this, so it is no visit.
+        const next = followed(view);
         if (next !== view) { view = next; history.replaceState(null,"",format(view)); }
     });
     /** Whether its sessions are read with every poll. */
@@ -151,9 +151,9 @@ export function createStore(connection: Connection, events: Events, failed: (err
     // Both events come for one step.
     for (const moved of ["hashchange","popstate"]) window.addEventListener(moved,() => {
         const asked = parse(location.hash), next = followed(asked);
+        if (next !== asked) history.replaceState(null,"",format(next));
         if (format(next) !== format(view)) visits++;
         view = next;
-        if (view !== asked) history.replaceState(null,"",format(view));
         changed();
     });
     let timer = 0;
