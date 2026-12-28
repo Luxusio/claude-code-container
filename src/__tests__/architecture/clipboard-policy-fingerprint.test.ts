@@ -56,6 +56,7 @@ const files = [
     "clipboard/domain/snapshot.js",
     "clipboard/domain/text-write.js",
     "clipboard/domain/server-lifecycle.js",
+    "clipboard/adapters/sign-in-return.js",
     "clipboard/application/snapshot.js",
     "clipboard/application/change-feed.js",
     "clipboard/application/text-write.js",
