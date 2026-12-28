@@ -60,7 +60,7 @@ def ask(method, body=None):
 def visit(port, target):
     for address in ("127.0.0.1", "::1"):
         try:
-            link = http.client.HTTPConnection(address, port, timeout=60)
+            link = http.client.HTTPConnection(address, port, timeout=30)
             link.request("GET", target, headers={"Host": "localhost:%d" % port})
         except OSError:
             continue
@@ -76,7 +76,7 @@ while True:
     if status != 200: break
     wanted = json.loads(body)
     try: found = visit(wanted["port"], wanted["target"])
-    except Exception: found = {"status": 502}
+    except Exception: found = {"status": 502, "body": base64.b64encode(b"The program that started this sign-in does not answer. Look at it in CCC, or start the sign-in again.").decode()}
     ask("POST", json.dumps(found))
 ' </dev/null >/dev/null 2>&1 &
 }
