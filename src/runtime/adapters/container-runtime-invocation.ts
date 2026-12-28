@@ -271,7 +271,8 @@ function executableOnPath(runtime: RuntimeName, env: NodeJS.ProcessEnv, cwd: str
             } catch { /* try the next captured PATH entry */ }
         }
     }
-    return captureFailed();
+    throw new ContainerEngineUnavailableError(`The program ${runtime} was not found on PATH. Install it, or, if CCC_RUNTIME or --runtime names the wrong one, `
+        + `choose ${runtime === "docker" ? "podman" : "docker"} there.`);
 }
 
 function metadata(executable: string, args: string[], env: NodeJS.ProcessEnv, cwd: string): unknown {
@@ -416,6 +417,8 @@ export function captureNativeRuntimeInvocation(runtime: RuntimeName, options: Na
         return validateNativeRuntimeInvocation({ version: 1, runtime, executable, transport, selectors });
     } catch (error) {
         if (error instanceof ContainerEngineUnavailableError) throw error;
-        return captureFailed();
+        throw new ContainerEngineUnavailableError("Unable to capture native container runtime authority. "
+            + (runtime === "podman" ? "Podman did not say which engine it uses. Check it with: podman info, and: podman system connection list."
+                : "Docker did not say which engine it uses. Check it with: docker context inspect. DOCKER_CONTEXT and DOCKER_HOST change what it uses."));
     }
 }
