@@ -66,6 +66,11 @@ export function createAssistant(ports: Ports) {
         const {agreed,stopped,turns} = state.read(), next = agreed === undefined ? undefined : nextPrompt(log.entries());
         return !!next && (next.asUser || !stopped && turns > 0);
     }
+    /** The user said something after this note, so it says nothing about that. */
+    function isOlder(note: string) {
+        const all = log.entries();
+        return all.findIndex(e => e.id === note) < all.map(e => isOfUser(e) && isWaiting(e.id)).lastIndexOf(true);
+    }
 
     function ensure() {
         return opening ??= (async () => {
@@ -90,7 +95,7 @@ export function createAssistant(ports: Ports) {
             report(error);
             // Every start of the server tries again. The same failure is said once, not once for each try.
             const code = ports.codeOf(error), {notice} = state.read();
-            const told = [log.entries().at(-1),notice === undefined ? undefined : log.find(notice)].find(e => e?.kind === "system" && e.what === "failed" && e.code === code);
+            const told = [log.entries().at(-1),notice === undefined || isOlder(notice) ? undefined : log.find(notice)].find(e => e?.kind === "system" && e.what === "failed" && e.code === code);
             turned({type:"unopened",notice:add({kind:"system",what:"failed",code},told?.id).id});
         }).catch(report).finally(() => { opening = undefined; });
     }
@@ -108,9 +113,9 @@ export function createAssistant(ports: Ports) {
         const lost = ids.filter(e => log.find(e) && !isWaiting(e));
         if (stop || lost.length) fail(lost,stop); else turned({type:"returned"});
     }
-    function fail(lost: string[], stop: boolean) {
-        const last = log.entries().at(-1), told = last?.kind === "system" && last.what === "failed" && last.code === undefined && last.id === state.read().notice ? last.id : undefined;
-        turned({type:"failed",lost,stop,notice:add({kind:"system",what:"failed"},told).id});
+    function fail(lost: string[], stop: boolean, over?: string[]) {
+        const last = log.entries().at(-1), told = last?.kind === "system" && last.what === "failed" && last.code === undefined ? last.id : undefined;
+        turned({type:"failed",lost,stop,...(over ? {over} : {}),notice:add({kind:"system",what:"failed"},told).id});
     }
     /** Reports wait, and no automatic turn is left for them. The user hears of it once. */
     function isUsedUp() {
@@ -152,17 +157,23 @@ export function createAssistant(ports: Ports) {
     const cli = {
         async next(session: string, busy: boolean, signal: AbortSignal) {
             const isNew = link?.session !== session || !linked(), own = link?.session === session ? link! : link = {session,heard:0,busy};
-            const isIdle = !busy && (isNew || own.busy);
             isUnproven = false;
             own.heard = now();
             own.busy = busy;
-            // An idle CLI works on nothing, whatever this server or the one before believed. The order may not have reached it.
-            if (isIdle) lose(false);
+            // An idle CLI works on nothing, whatever this server or the one before believed. The order may not have reached it,
+            // or something could not be stored.
+            if (!busy) lose(false);
             if (isNew) changed();
             try { return await next(signal); }
             finally { own.heard = now(); }
         },
-        entered(ids: string[]) { reached(ids,"read"); },
+        entered(ids: string[]) {
+            const known = ids.flatMap(e => log.find(e) ?? []);
+            if (!known.length) return;
+            turned({type:"entered",ids:known.map(e => e.id)});
+            for (const e of known) mark(e,"read");
+            if (link) { link.busy = true; link.since ??= now(); link.request ??= requestOf(known[0]); }
+        },
         /** It did not enter, so nothing was done with it. */
         refused(ids: string[]) {
             const known = ids.flatMap(e => log.find(e) ?? []);
@@ -170,7 +181,7 @@ export function createAssistant(ports: Ports) {
             // It may have asked for the next one before this arrived.
             const {turn} = state.read();
             if (link && (!turn || ids.some(e => turn.includes(e)))) link.busy = false;
-            fail(known.filter(isOfUser).map(e => e.id),true);
+            fail(known.filter(isOfUser).map(e => e.id),true,ids);
         },
         ended(answer: string, reason: string) {
             reached(handed().map(e => e.id),"read");
@@ -192,6 +203,8 @@ export function createAssistant(ports: Ports) {
         },
     };
 
+    /** Something waits without a CLI, and no note stands for it. One is enough for reports. */
+    function hasNoWord() { const {notice} = state.read(); return notice === undefined || isOlder(notice); }
     /** Notices that the CLI ended. In the middle of a turn, its answer never comes. */
     async function broke() {
         const own = state.read().engine, before = link;
@@ -205,7 +218,7 @@ export function createAssistant(ports: Ports) {
         if (!wanted()) return;
         // It had worked, so a new one may take what waits. Otherwise the user hears that it does not.
         if (!isUnproven) void ensure();
-        else if (state.read().notice === undefined) turned({type:"unopened",notice:add({kind:"system",what:"failed"}).id});
+        else if (hasNoWord()) turned({type:"unopened",notice:add({kind:"system",what:"failed"}).id});
     }
     /** Compares what the sessions do now with what the conversation said last. */
     async function look() {
@@ -401,6 +414,7 @@ export function createAssistant(ports: Ports) {
         },
         /** Continues after a restart of CCC what was left open. */
         start() {
+            if (state.read().agreed !== undefined) try { turned({type:"begun"}); } catch (error) { report(error); }
             follow();
             ports.later(startup + 1000,follow);
         },

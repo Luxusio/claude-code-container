@@ -32,7 +32,7 @@ function world(): World {
     const answered = new Set<string>();
     let answers = 0;
     /** The user acts, so a CLI that did not open may be tried again. */
-    const act = () => { hasFailed = false; };
+    const act = () => { hasFailed = false; for (const id of owed) if ((find(id) as {reach?: string}).reach === "read") owed.delete(id); };
     const all = () => [...entries.values()].map(e => JSON.parse(e) as Entry), state = () => JSON.parse(file) as State, find = (id: string) => entries.has(id) ? JSON.parse(entries.get(id)!) as Entry : undefined;
     const idle = async () => { for (let i = 0; i < 12; i++) await new Promise(setImmediate); };
     const boot = () => { a = createAssistant({
@@ -59,8 +59,10 @@ function world(): World {
         }
         if (!order.asUser) expect([!!before.stopped,before.turns > 0]).toEqual([false,true]);
         Object.assign(cli!,{busy:true,ids:order.ids});
-        for (const id of order.ids) answered.delete(id);
+        for (const id of order.ids) { answered.delete(id); owed.add(id); }
     }
+    /** The CLI had these and did not answer. They are somewhere, unless the user went on without them. */
+    const owed = new Set<string>();
     const waits = (e: Entry) => "reach" in e && e.reach === "waiting";
     const isThinking = async () => (await a.status()).state === "thinking";
     /** An idle CLI that got nothing: nothing is there for it, or the user hears why. */
@@ -74,16 +76,18 @@ function world(): World {
         const {stopped,turns,notice} = state(), left = all().filter(waits);
         if (cli || !left.length) return;
         if (left.some(isOfUser) || !stopped) expect(notice,"something waits, and nobody says why").toBeDefined();
+        const at = (id: string) => all().findIndex(e => e.id === id);
+        for (const e of left.filter(isOfUser)) expect(at(notice!),"the note is older than what waits").toBeGreaterThan(at(e.id));
         if (!stopped && turns <= 0 && !left.some(isOfUser)) expect(find(notice!)).toMatchObject({what:"turns"});
     }
     const say = (id: string, text: string) => { act(); allowed.set(id,1); a.say(id,text); };
     const ended = (answer: string, reason: string) => {
         const own = cli!;
-        const {ids} = own;
+        const {ids} = own, isWanted = !state().stopped;
         Object.assign(own,{busy:false,ids:[]});
         a.cli.entered(ids);
         a.cli.ended(answer,reason);
-        if (reason === "answer") for (const id of ids) answered.add(id);
+        for (const id of ids) { if (reason === "answer") answered.add(id); if (reason === "answer" || reason === "aborted" && (answer || isWanted)) owed.delete(id); }
         if (answer) expect(all().filter(e => e.kind === "answer"),"an answer was not kept").toHaveLength(++answers);
     };
     /** The user can have them answered after all. */
@@ -105,7 +109,7 @@ function world(): World {
             finally {
                 // Whatever was stored counts.
                 answers = all().filter(e => e.kind === "answer").length;
-                if (answers > before && state().answering !== undefined) for (const id of ids) answered.add(id); else mishaps++;
+                if (answers > before && state().answering !== undefined) for (const id of ids) { answered.add(id); owed.delete(id); } else mishaps++;
             }
         }] : undefined,
     ];
@@ -163,6 +167,38 @@ function world(): World {
                     await idle();
                 }];
             },
+            draw => {
+                const step = one(draw,dying)!(draw), writes = draw(4);
+                return step && ["the disk is full after " + writes + " writes while " + step[0],async () => {
+                    fuse = writes;
+                    try { await step[1](); } catch (error) { if ((error as Error).message !== "the server died") throw error; }
+                    await idle();
+                    mishaps += 2;
+                    fuse = undefined;
+                    // Nobody knows of a CLI that could not be written down.
+                    if (cli && state().engine?.session !== cli.session) cli = undefined;
+                    act();
+                    a.follow();
+                    await idle();
+                }];
+            },
+            () => cli?.busy ? ["the CLI refuses, asks again, and the server hears of the refusal later",async () => {
+                const own = cli!, {ids} = own;
+                mishaps += 2;
+                Object.assign(own,{busy:false,ids:[]});
+                const wait = new AbortController(), order = a.cli.next(own.session,false,wait.signal), before = {...state(),stopped:false,turns:1};
+                await idle();
+                wait.abort();
+                given(await order,before);
+                a.cli.refused(ids.filter(id => !own.ids.includes(id)));
+                if (own.busy) expect(state().turn,"the refusal of one ended the turn of another").toEqual(expect.arrayContaining(own.ids));
+                if (own.busy) { a.cli.entered(own.ids); expect(state().turn).toEqual(expect.arrayContaining(own.ids)); }
+            }] : undefined,
+            () => cli?.busy ? ["another turn ends before the CLI begins with what it got",() => {
+                a.cli.ended("딴 답","answer"); answers++;
+                a.cli.entered(cli!.ids);
+                expect(state().turn).toEqual(expect.arrayContaining(cli!.ids));
+            }] : undefined,
             () => [broken ? "a CLI can open again" : "no CLI can open",() => { broken = !broken; }],
             () => [continued ? "a new CLI has no conversation" : "a new CLI has the conversation",() => { continued = !continued; }],
             () => cli?.busy ? ["the agent asks the user",() => { if (all().filter(e => e.kind === "question" && e.answer === undefined).length < 8) a.ask("어느 쪽? " + number,[]); }] : undefined,
@@ -197,6 +233,7 @@ function world(): World {
             for (const id of lost) expect(answered.has(id),"it was answered and still counts as lost").toBe(false);
             // A message has a button of its own. For an answer there is only "다시 시도".
             for (const e of log) if (e.kind === "question" && e.reach === "unsure") expect([...lost,...turn]).toContain(e.id);
+            for (const id of owed) if (isOfUser(find(id)!) && (find(id) as {reach?: string}).reach === "read") expect([...lost,...turn],"a message has vanished").toContain(id);
             expect(isRepeated,"a CLI that did not open was tried again by itself").toBe(false);
             // The user can act on it, whatever was said afterwards.
             if (lost.length || stopped) expect(notice).toBeDefined();
@@ -207,4 +244,4 @@ function world(): World {
     };
 }
 
-it("never loses, repeats or hides anything in the conversation with the main agent", async () => { await walk(world,planned(400)); },60000);
+it("never loses, repeats or hides anything in the conversation with the main agent", async () => { await walk(world,planned(1000)); },60000);

@@ -317,6 +317,47 @@ it("opens a CLI for a report that comes after an idle one ended, or says that no
     a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(3)); expect(await handed(a)).toMatchObject({asUser:false});
 });
 
+it("keeps a message in sight that could not be stored completely while CCC runs on", async () => {
+    const stored = assistantState(automaticTurns), first = await begin(), {ids} = await handed(first);
+    let isFull = false;
+    const a = start({...stored,update(change) { if (isFull) throw new Error("no space"); return stored.update(change); }});
+    await a.cli.next(engine(),true,AbortSignal.abort());
+    isFull = true; expect(() => a.cli.ended("고쳤습니다","answer")).toThrow("no space");
+    isFull = false; expect(await ask(a)).toEqual({op:"none"});
+    expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"});
+    a.resume(); expect(await turn(a,"고쳤습니다")).toMatchObject({ids});
+});
+
+it("does not count as unanswered what was answered before CCC ended", async () => {
+    const stored = assistantState(automaticTurns), first = await begin(), {ids} = await handed(first);
+    let left = 1;
+    // It ends between the answer and the note that the turn is over.
+    const a = start({...stored,update(change) { if (left-- <= 0) throw new Error("the server died"); return stored.update(change); }});
+    a.cli.entered(ids); left = 1;
+    expect(() => a.cli.ended("고쳤습니다","answer")).toThrow("the server died");
+    const next = start(); expect(await ask(next)).toEqual({op:"none"});
+    expect(talk(next)).toMatchObject([{id:ids[0],reach:"read"},{kind:"answer",text:"고쳤습니다"}]);
+});
+
+it("says again that a CLI ended when the user wrote after the earlier note", async () => {
+    const a = await begin(); await turn(a,"물어볼게요");
+    const id = a.ask("어느 쪽?",["왼쪽"]); a.answer(id,"왼쪽"); await handed(a);
+    alive.clear(); a.follow(); await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
+    // The next one ends before it asks for anything.
+    a.say(randomUUID(),"거기 있어?"); await vi.waitFor(() => expect(opened).toHaveLength(2)); await a.isMain("");
+    alive.clear(); a.follow(); await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
+    expect((await a.status()).notice).toBe(talk(a).at(-1)!.id); expect(opened).toHaveLength(2);
+    a.follow(); await a.isMain(""); expect(talk(a).filter(e => e.kind === "system")).toHaveLength(2);
+});
+
+it("knows the turn of a message that the CLI begins with after another one ended", async () => {
+    const a = await begin(), {ids} = await handed(a);
+    a.cli.ended("터미널에서 물은 것의 답","answer"); a.cli.entered(ids);
+    expect(await a.status()).toMatchObject({state:"thinking"});
+    alive.clear(); a.follow(); await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
+    a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(2)); expect(await turn(a,"네")).toMatchObject({ids});
+});
+
 it("notices that an order did not reach the CLI", async () => {
     const a = await begin(), {ids} = await handed(a);
     expect(await ask(a)).toEqual({op:"none"});
@@ -333,7 +374,8 @@ function earlier(content: object, entries: Entry[]) {
 it("tries again after an update what had got no answer before", async () => {
     earlier({stopped:true},[{id:"0",at:1,kind:"user",text:"어제 일",reach:"read"},{id:"1",at:1,kind:"answer",text:"네"},{id:"2",at:1,kind:"user",text:"고쳐 줘",reach:"read"},{id:"3",at:1,kind:"system",what:"failed"},
         {id:"4",at:1,kind:"report",...place,state:"attention",why:"waiting",reach:"read"}]);
-    const a = start(); expect((await a.status()).notice).toBe("3");
+    const a = start(); a.start(); expect(JSON.parse(readFileSync(join(home,".ccc/server/assistant/state.json"),"utf8"))).toMatchObject({version:2,content:{lost:["2"],notice:"3"}});
+    expect((await a.status()).notice).toBe("3");
     a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(1));
     expect(await turn(a,"고쳤습니다")).toMatchObject({ids:["2"]}); expect(await ask(a)).toEqual({op:"none"});
 });
@@ -342,6 +384,7 @@ it("says after an update that the turn before it got no answer", async () => {
     earlier({},[{id:"1",at:1,kind:"system",what:"turns"},{id:"2",at:1,kind:"user",text:"고쳐 줘",reach:"read"}]);
     const a = start(); a.start();
     await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
+    expect(JSON.parse(readFileSync(join(home,".ccc/server/assistant/state.json"),"utf8"))).toMatchObject({version:2,content:{lost:["2"]}});
     a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(1)); expect(await handed(a)).toMatchObject({ids:["2"]});
 });
 

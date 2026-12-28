@@ -84,8 +84,9 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
         begin:(item: string, rule: string, input: unknown, again?: string, link?: Link): Promise<Progress> => inTurn(item,() => begun(item,rule,input,again,link)),
         /** An automation begins by itself, also after work of the user on the item is over, but never beside it. `there`: the event is not new, so what the user has started counts even if it is over.
          *  An event that came to nothing here, or that has begun its work, does not come back as news. Another event of the same automation is one.
+         *  `since`: the event was not there at that time, or the user agreed to it then.
          *  Several automations for one issue are left alone, and the first counts. Resolves to whether the lists show something new. */
-        automatic:(item: string, rule: string, start: () => string | undefined, {id,there = false}: {id: string; there?: boolean}, link?: Link): Promise<boolean> => inTurn(item,async () => {
+        automatic:(item: string, rule: string, start: () => string | undefined, {id,there = false,since = 0}: {id: string; there?: boolean; since?: number}, link?: Link): Promise<boolean> => inTurn(item,async () => {
             const last = store.read().find(s => s.item === item);
             // CCC may have ended before it noted the run.
             const run = last && !isBegun(last) ? made(last.rule,request(requestOf(last))) : undefined, before = run === undefined ? last : {...last!,run};
@@ -96,15 +97,18 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
                 if (own) own.reached = seen(own);
                 return false;
             });
+            let isOver = false;
             if (before && isBegun(before)) {
                 if (before.reached?.includes(came)) return false;
                 // The user pressed the button of this automation, perhaps before it noticed the same event.
-                const isPressed = before.rule === rule && !before.reached?.some(e => e.startsWith(rule + "|"));
-                if (!before.auto && (there || isPressed || !(await progress(before)).over)) return reached();
+                const isPressed = before.rule === rule && since < before.at && !before.reached?.some(e => e.startsWith(rule + "|"));
+                isOver = (await progress(before)).over;
+                if (!before.auto && (there || isPressed || !isOver)) return reached();
             }
             const own = start();
             if (own === undefined) return false;
-            if (before?.auto) return reached();
+            // The row shows the first until that one is over.
+            if (before?.auto && !isOver) return reached();
             put({item,...following(before,!!before && isBegun(before),now()),reached:seen(before),rule,run:own,sessions:[],auto:true,...(link ? {link} : {}),at:now()});
             return true;
         }),

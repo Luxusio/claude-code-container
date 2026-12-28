@@ -154,7 +154,7 @@ function alone() {
             if (!made.has(rule + request)) made.set(rule + request,"run" + (made.size + 1));
             return {run:made.get(rule + request)!};
         }});
-    const own = vi.fn((rule: string) => "auto-" + rule), comes = (rule: string, there = false, id = "e") => starts.automatic("i",rule,() => own(rule),{id,there});
+    const own = vi.fn((rule: string) => "auto-" + rule), comes = (rule: string, there = false, id = "e", since?: number) => starts.automatic("i",rule,() => own(rule),{id,there,...(since === undefined ? {} : {since})});
     return {starts,asked,ended,own,comes,refuse:(on: boolean) => { refuses = on; },row:async () => (await starts.look(["i"])).get("i")};
 }
 
@@ -199,6 +199,28 @@ it("begins for each event of an automation, and never twice for the same one", a
     for (const [rule,id] of [["a","1"],["b","3"]]) expect(await comes(rule,false,id)).toBe(false);
     expect(await comes("a",false,"2")).toBe(true);
     expect(own).toHaveBeenCalledTimes(5);
+});
+
+it("begins after the user's work with the same automation what is new or what they agreed to", async () => {
+    for (const since of [0,1e9]) {
+        startStore().update(all => { all.length = 0; });
+        const {starts,own,comes,ended} = alone();
+        await starts.begin("i","a",{});
+        ended.add("run1");
+        // Without a later look nobody can tell whether the user pressed the button because of this very event.
+        expect(await comes("a",false,"1",since)).toBe(since > 0);
+        expect(own).toHaveBeenCalledTimes(since ? 1 : 0);
+    }
+});
+
+it("shows the newest work of the automations once the first is over", async () => {
+    const {own,comes,ended,row} = alone();
+    await comes("a",false,"1");
+    own.mockReturnValueOnce("second");
+    expect(await comes("a",false,"2")).toBe(false); expect(await row()).toMatchObject({run:"auto-a"});
+    ended.add("auto-a"); own.mockReturnValueOnce("third");
+    expect(await comes("a",false,"3")).toBe(true); expect(await row()).toMatchObject({run:"third"});
+    expect(await comes("a",false,"1")).toBe(false); expect(own).toHaveBeenCalledTimes(3);
 });
 
 it("starts an item anew that was forgotten", async () => {

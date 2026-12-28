@@ -351,8 +351,8 @@ it.each(["all","new"])("asks once before it starts more than that, also through 
 
 it("tells the lists which issue is new to them, and that the user wanted the others", async () => {
     context.services.contributions!.registerBuiltin("work","1",{steps:[{id:"issue.start",title:"시작",effect:"write",input:{type:"object"},output:{type:"object"},execute:async () => ({output:{}})}]});
-    const s = create(), there = many(31), told: [string,boolean | undefined][] = [];
-    context.services.board = {automatic:async (_rule,issue,event,start) => { told.push([issue.key,event.there]); start(); }};
+    const s = create(), there = many(31), told: [string,boolean | undefined,number | undefined][] = [];
+    context.services.board = {automatic:async (_rule,issue,event,start) => { told.push([issue.key,event.there,event.since]); start(); }};
     const issue = (id: string) => ({id,data:{connection:"c",issue:{key:"AB-" + id}}});
     let emit!: Parameters<AutomationTrigger["watch"]>[1];
     watch.mockImplementation((_settings,own,_signal,tell) => { emit = own; for (const id of there) own(issue(id)); tell!(); });
@@ -364,6 +364,8 @@ it("tells the lists which issue is new to them, and that the user wanted the oth
     emit(issue("new"));
     await taken(s);
     expect(told.filter(([,old]) => old)).toEqual([]);
+    // Both count from now on, also where the user had started an issue before.
+    expect(told.every(([,,since]) => since === clock)).toBe(true);
     expect(told.map(([key]) => key).sort()).toEqual([...there,"new"].map(id => "AB-" + id).sort());
     expect(runsOf(s,rule)).toHaveLength(32);
 });
