@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Decision } from "../../agent/application/asks.js";
+import { answerTo } from "../../agent/domain/index.js";
 import { allowedFolders, allowFolder, forgetFolder, isSameFolder, leavingFolders, openableFolder, placeInContainer, takeFolder } from "../../folder-access.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
@@ -42,7 +43,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
             if (allow) await open(root,path,reads);
             services.delegation?.registry(project)?.tell(session,allow
                 ? `The user opened the folder ${path} for you. In this container it is ${at}${reads ? ", read only" : ". What you change there is changed in the original"}.`
-                : `The user did not open the folder ${path}. Do not ask for it again. Go on without it, or say what you cannot do.`,id);
+                : `The user did not open the folder ${path}. Do not ask for it again. Go on without it, or say what you cannot do.`,answerTo(id));
             forget(id);
             changed(project);
         });

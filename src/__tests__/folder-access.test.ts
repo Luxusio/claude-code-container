@@ -1,5 +1,6 @@
 import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
+import { isAnswer } from "../agent/domain/index.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAsks } from "../agent/application/asks.js";
 import { changesFor, mountedAt } from "../container/domain/attached-folders.js";
@@ -115,6 +116,8 @@ it("opens a folder only after the user allowed it, and tells the session where i
     await asks.answer("s",asks.read("s")[0].id,{allow:true});
     expect(change).toHaveBeenCalledWith({root:project,path:photos,open:true});
     expect(tell.mock.calls[0][1]).toContain(placeInContainer(photos));
+    // An idle session begins a turn for an answer of the user.
+    expect(isAnswer(tell.mock.calls[0][2] as string)).toBe(true);
     expect(await request(photos)).toEqual({state:"open",path:placeInContainer(photos)});
     await folders.close("p",project,photos);
     expect(change).toHaveBeenLastCalledWith({root:project,path:photos,open:false});

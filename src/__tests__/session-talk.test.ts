@@ -195,6 +195,9 @@ it("knows that the message arrived with which a session was opened, also after i
     const other = {id:"1",kind:"user" as const,at:6000,text:"다른 말",files:0}, now = {entered:[],said:[],entries:[other,step]};
     expect(pending([own],now).map(o => o.state)).toEqual(["unsure"]); expect(beganOtherwise(own,now)).toBe(true);
     expect(beganOtherwise(own,{entries:[{...other,text:own.text},{...other,id:"2"}]})).toBe(false); expect(beganOtherwise(own,{entries:[step]})).toBe(false);
+    // An earlier conversation that goes on is long, but nothing since then is missing if older entries are there.
+    const long = {entered:[],said:[],entries:[{...other,id:"0",at:1000},other,step],more:true};
+    expect(pending([own],long).map(o => o.state)).toEqual(["unsure"]); expect(beganOtherwise(own,long)).toBe(true);
     expect(beganOtherwise(own,{entries:[other],more:true})).toBe(false); expect(pending([own],{...now,more:true})).toEqual([]);
     expect(pending([own],{entered:[],said:[{...own,reach:"waiting"}],entries:[step]}).map(o => o.state)).toEqual(["waiting"]);
 });
