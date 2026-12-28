@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { RepositoryError } from "../../repository/domain/index.js";
+import { notAllowed } from "./allowed.js";
 import { clear, line, readLink, real, text, within } from "./files.js";
-import { notAllowed, type Setting } from "./settings.js";
+import type { Setting } from "./settings.js";
 
 /** Folders of the shared Git directory that are not looked through to the end, and how far. Git writes the files below only under names
  *  of its own and never opens one that is there. Below 0 not even the folder itself counts: Git only reads what is in there, and many

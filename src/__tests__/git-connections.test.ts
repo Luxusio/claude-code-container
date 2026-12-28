@@ -128,4 +128,5 @@ it("shows settings and output of any length without delay", () => {
     expect(own("[core]\n\tworktree = " + directory + "\n")).toHaveLength(1);
     expect(asked([["http.proxy","http://a/?x=1&?y=2"]])[0][1]).toBe("http://a/?x=•••&?y=•••");
     expect(redact("push to https://me:pw@a.example/x failed")).toBe("push to https://a.example/x failed");
+    expect(redact("fatal: '//me:pw@a.example/x' failed")).toBe("fatal: '//a.example/x' failed");
 });

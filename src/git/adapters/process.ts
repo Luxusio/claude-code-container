@@ -128,8 +128,8 @@ function given(args: Args): string[] {
 const own = process.platform !== "win32";
 /** Windows gives the number of a program that has ended to another one, which must not be ended in its place. */
 const endAll = (child: ChildProcess, signal: NodeJS.Signals) => own || (child.exitCode === null && child.signalCode === null) ? endTree(child.pid,signal) : Promise.resolve();
-/** Addresses may carry a login. */
-export const redact = (value: string) => value.replace(/([a-z0-9+.-]:\/\/)[^\s/@]*@/gi,"$1");
+/** Addresses may carry a login. Git for Windows repeats one of a file without `file:`. */
+export const redact = (value: string) => value.replace(/(\/\/)[^\s/@]*@/g,"$1");
 
 export interface Question {
     cwd: string;

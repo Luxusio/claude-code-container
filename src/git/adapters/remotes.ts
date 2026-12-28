@@ -5,7 +5,7 @@ import { commits } from "./history.js";
 import { blocked, branchName, follow, plan, refused, type Context, type Of, type Plan } from "./plan.js";
 import { objection, receiverAt, receiving } from "./receivers.js";
 import { commitOf, digest, isAncestor, pushRemote, remoteNames, type Repository } from "./repository.js";
-import { maybe, read, redact, text, write, writeWithout } from "./run.js";
+import { finish, maybe, read, redact, text, write, writeWithout } from "./run.js";
 
 async function known(repo: Repository, remote: string) {
     if (!(await remoteNames(repo)).includes(remote)) throw new ServerError("no-remote","저장소에 없는 원격입니다.");
@@ -75,7 +75,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         // The remote takes the update only while its branch is still where the user saw it.
         const other = receiver && receiving(receiver);
         const written = await (request.unattended ? writeWithout : write)(repo,["push","--porcelain","--progress","--no-follow-tags","--recurse-submodules=" + submodules,
-            "--force-with-lease=" + ref + ":" + there,...(other ? [other.option] : []),"--",remote,here + ":" + ref],{idle:sendingSilence}).finally(() => other?.done());
+            "--force-with-lease=" + ref + ":" + there,...(other ? [other.option] : []),"--",remote,here + ":" + ref],{idle:sendingSilence}).finally(() => { if (other) finish(other); });
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
             // A refusal of the remote, or something on this computer that stopped the push before anything was sent.

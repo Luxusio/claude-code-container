@@ -62,12 +62,14 @@ export function within(folder: string, path: string) {
 }
 /** Whether a Git directory may name `common` as the shared one. Git also believes a main one that names any other folder. */
 export const isOwnDirectory = (directory: string, common: string) => directory === common || dirname(directory) === real(join(common,"worktrees"));
+/** Git writes paths with these on Windows too, and runs commands there with its own shell, which wants them. */
+export const slashes = (path: string) => process.platform === "win32" ? path.replaceAll("\\","/") : path;
 /** Git before 2.48 writes the place of private settings into the folder of a new working copy. This puts in the real one. */
 export function correctMarker(path: string, common: string) {
     const marker = join(path,".git"), target = resolve(path,line(marker).replace(/^gitdir: /,"")), directory = real(join(common,"worktrees",basename(target)));
     if (!directory || directory === target) return;
     // Git hides this file on Windows, and there a hidden file can be written but not created anew.
-    const text = Buffer.from("gitdir: " + directory + "\n");
+    const text = Buffer.from("gitdir: " + slashes(directory) + "\n");
     writeFileSync(marker,text,{flag:"r+"});
     truncateSync(marker,text.length);
 }
