@@ -108,7 +108,7 @@ describe("session ownership publication", () => {
         for (const transition of [
             () => f.app.ready(), () => f.app.stageUpdate(1, container, true),
             () => f.app.acknowledgeUpdate({generation: "0", sequence: 1}),
-            () => f.app.beginStartup(), () => f.app.recordOwnStart(container),
+            () => f.app.beginStartup(), () => f.app.withdrawStartup(), () => f.app.recordOwnStart(container),
         ]) expect(transition).toThrow("Session guardian responsibility was not registered.");
         expect(f.store.update).not.toHaveBeenCalled();
     });
@@ -139,6 +139,26 @@ describe("session ownership publication", () => {
         expect(f.app.acknowledgeUpdate(latest)).toBe(true);
         expect(f.current().observation.lastAcknowledged?.cleanupEnabled).toBe(false);
         expect(currentSessionClaimAuthority(f.current().observation)).toBeNull();
+    });
+
+    it("takes back an intent to start after which nothing was started, and goes on with what was acknowledged before", () => {
+        const f = fixture(); f.app.registerGuardian(73); f.app.ready();
+        f.app.acknowledgeUpdate(f.app.stageUpdate(7, container, true));
+        f.app.beginStartup(); f.app.withdrawStartup();
+        expect(f.current().observation).toMatchObject({pending: null, ownStarted: null, generation: "3",
+            lastAcknowledged: {generation: "3", sequence: 7, containerId: container, cleanupEnabled: true}});
+        expect(currentSessionClaimAuthority(f.current().observation)).toEqual({containerId: container, source: "ack"});
+        const next = f.app.stageUpdate(8, differentContainer, true);
+        expect(f.app.acknowledgeUpdate(next)).toBe(true);
+    });
+
+    it("never takes back a start that took place, or anything else", () => {
+        const f = fixture(); f.app.registerGuardian(73); f.app.ready();
+        const unchanged = (step: () => unknown) => { step(); const before = f.current(); f.app.withdrawStartup(); expect(f.current()).toBe(before); };
+        unchanged(() => undefined);
+        unchanged(() => f.app.stageUpdate(7, container, true));
+        unchanged(() => { f.app.beginStartup(); f.app.recordOwnStart(container); });
+        expect(currentSessionClaimAuthority(f.current().observation)).toEqual({containerId: container, source: "own-start"});
     });
 
     it("refuses an ACK for startup intent even if generation and sequence match", () => {

@@ -98,7 +98,7 @@ running its image: copy only a freshly generated nonce from the exact full
 container ID into a private temporary directory. Require the exact 64-byte
 regular, non-symlink marker, unchanged host identity, and the same stopped ID
 after the copy. Use the captured runtime, bound the command, and clean up both
-markers. This proves project ownership, not the full run contract or readiness.
+markers. This proves project ownership, not that the container is fit for use or ready.
 It permits the existing guarded replacement when an immutable contract changed;
 retained volumes and project files remain subject to the normal preservation
 checks. Never start an old image just to obtain ownership proof.
@@ -115,11 +115,11 @@ unavailable evidence must not authorize deletion, replacement or joining.
 Stop/remove must distinguish verified absence from an existing target whose
 ownership cannot be verified. Preserve the latter and report the bounded
 verification reason. If replacement of a stopped target is refused, retain the
-original contract mismatch in the diagnostic and do not recommend the
+original reason in the diagnostic and do not recommend the
 running-container stop-and-retry path.
 
-Reuse, stopped preflight and safe-defer decisions must reach their actual
-required-mount checks even when project or Device Lab fingerprints are stale.
+The decision about an existing container must reach its actual
+checks of the folders even when project or Device Lab fingerprints are stale.
 Preserve current image/user, management/project path, bind source/access,
 volume/tmpfs/auth, environment, device/group and privilege requirements. Fresh
 creation still publishes and verifies the current fingerprints. An incompatible

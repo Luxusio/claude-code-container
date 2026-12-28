@@ -3,7 +3,7 @@ import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
 import { repairable, repairLabel, repairs } from "../environments/repair";
 import type { Review } from "../environments/end";
-import { phases, problems } from "../environments/words";
+import { phases, problems, whyFailed } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
 import { button, details, h, leaveDialog } from "../ui";
 import { undecided } from "./start";
@@ -136,10 +136,12 @@ export function createContainer(app: App, name: string, target: () => {project: 
                 show({state:"working",label:"준비 중",text},...instead());
                 timer = setTimeout(follow,1000);
             } else if (operation?.code === "replace-needed") outdated(unusable(problems["replace-needed"]));
-            else if (operation?.action === "prepare" && operation.state !== "done")
-                refuse({...unusable(problems[operation.code ?? ""] ?? problems["prepare-failed"]),label:"준비 필요",
+            else if (operation?.action === "prepare" && operation.state !== "done") {
+                const why = whyFailed(operation);
+                refuse({...unusable([problems[operation.code ?? ""] ?? problems["prepare-failed"],why].filter(Boolean).join(" ")),label:"준비 필요",
                     // What Docker or CCC said, as in the execution environments.
-                    ...(operation.message ? {trouble:details("자세히",[h("p",{class:"ui-quiet"},operation.message)])} : {})});
+                    ...(!why && operation.message ? {trouble:details("자세히",[h("p",{class:"ui-quiet"},operation.message)])} : {})});
+            }
             else look();
         });
     }

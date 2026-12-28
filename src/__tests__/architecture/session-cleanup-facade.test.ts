@@ -214,6 +214,7 @@ async function armFixture(binding: { lockFile: string; projectPath: string; prof
             replaceObservation(binding.lockFile, { ...snapshot.observation,
                 pending: { kind: "startup", generation, sequence: Number(generation), containerId: null, cleanupEnabled: false } });
         },
+        withdrawStartupInHeldLifecycleLock: () => undefined,
         recordOwnStartInHeldLifecycleLock(id) {
             const generation = stage(binding.lockFile, id, true);
             const snapshot = records.get(binding.lockFile)!.snapshot!;
@@ -869,7 +870,7 @@ describe("host ownership acquisition through the facade", () => {
     const release = vi.fn<SessionOwnershipHandle["release"]>();
     const handle: SessionOwnershipHandle = { pid: 321, updateContainer: update,
         updateContainerInHeldLifecycleLock: update, prepareContainerUpdateInHeldLifecycleLock: (id, enabled) => () => update(id, enabled),
-        beginStartupInHeldLifecycleLock: () => undefined, recordOwnStartInHeldLifecycleLock: () => undefined,
+        beginStartupInHeldLifecycleLock: () => undefined, withdrawStartupInHeldLifecycleLock: () => undefined, recordOwnStartInHeldLifecycleLock: () => undefined,
         release, assertOwnership: () => effects.authorize() };
 
     beforeEach(() => {

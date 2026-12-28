@@ -1,6 +1,5 @@
 import type {
     LiveSourceProof,
-    MountPresencePolicy,
     MountVerification,
     ObservedMountContract,
 } from "../domain/mount-verification.js";
@@ -40,6 +39,8 @@ export interface ContainerMountVerificationPorts {
     proveFilesystem(containerPath: string, finalAttempt: boolean): LiveSourceProof;
     proveDaemon(): LiveSourceProof;
     resetAttempt(): void;
+    /** Before several of these are proved: the container is asked about all of them in one command. */
+    prepareFilesystems(containerPaths: string[]): undefined;
     cleanup(): void;
     inspectCreated(): CreatedMountObservation;
     requiresFinalDaemonProof(): boolean;
@@ -50,11 +51,8 @@ export interface ContainerMountVerificationPorts {
 }
 
 export interface ContainerMountVerification {
-    verifyExisting(
-        observed: ObservedMountContract[],
-        policy: MountPresencePolicy,
-        allowUnexpected?: boolean,
-    ): MountVerification;
+    /** The required mounts of a container that may have others, too. */
+    verifyExisting(observed: ObservedMountContract[]): MountVerification;
     preflightStopped(observed: ObservedMountContract[]): StoppedMountPreflight;
     verifyCreated(expectedId: string, expectedProjectIdentity: string): MountVerification;
 }

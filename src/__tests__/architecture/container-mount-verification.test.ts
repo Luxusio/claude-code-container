@@ -3,8 +3,8 @@ import { createContainerMountVerification } from "../../container/application/co
 import type { LiveSourceProof, MountVerification, ObservedMountContract, RequiredMountContract } from "../../bind-mount-verification.js";
 import type { ContainerMountSourceFacts, ContainerMountVerificationPorts, CreatedMountObservation } from "../../container/ports/container-mount-verification.js";
 
-const filesystem: RequiredMountContract = { containerPath: "/project", type: "bind", readonly: false, presence: "core", sourceKind: "filesystem" };
-const daemon: RequiredMountContract = { containerPath: "/manager", type: "bind", readonly: false, presence: "core", sourceKind: "daemon" };
+const filesystem: RequiredMountContract = { containerPath: "/project", type: "bind", readonly: false, sourceKind: "filesystem" };
+const daemon: RequiredMountContract = { containerPath: "/manager", type: "bind", readonly: false, sourceKind: "daemon" };
 const verifiedIdentity: LiveSourceProof = { kind: "verified", via: "identity" };
 const verifiedDaemon: LiveSourceProof = { kind: "verified", via: "daemon" };
 function daemonFacts(overrides: Partial<{ generalPathMatch: "match" | "mismatch" | "unavailable"; literalSourceMatch: boolean; requireLiteralSource: boolean; requireDaemonProofOnMatch: boolean }> = {}): ContainerMountSourceFacts {
@@ -25,10 +25,11 @@ function fixture(required: RequiredMountContract[] = [filesystem]) {
         runFinalRetry: false,
         cleanupFailure: undefined as unknown,
     };
-    const retryDecisions: boolean[] = [];
+    const retryDecisions: boolean[] = [], together: string[][] = [];
     const ports: ContainerMountVerificationPorts = {
         observeHostIdentity: path => { trace.push("host:" + path); return state.host; },
         observeSource: path => { trace.push("source:" + path); const facts = source.get(path); if (!facts) throw new Error("missing fixture facts"); return facts; },
+        prepareFilesystems: paths => { together.push(paths); return undefined; },
         proveFilesystem: (path, final) => { trace.push("proof:" + path + ":" + final); return state.proof; },
         proveDaemon: () => { trace.push("daemon"); return state.daemonProof; },
         resetAttempt: () => { trace.push("reset"); },
@@ -41,7 +42,7 @@ function fixture(required: RequiredMountContract[] = [filesystem]) {
             return retry && state.runFinalRetry ? operation(true) : result;
         },
     };
-    return { state, source, observed, trace, retryDecisions, ports, app: createContainerMountVerification(required, ports) };
+    return { state, source, observed, trace, together, retryDecisions, ports, app: createContainerMountVerification(required, ports) };
 }
 const mismatch = (reason: string, path = filesystem.containerPath): MountVerification => ({ kind: "mismatch", reason, containerPath: path });
 
@@ -49,55 +50,31 @@ describe("container mount semantic admission", () => {
     it("constructs lazily and verifies a matching filesystem only after current identity and live proof", () => {
         const f = fixture();
         expect(f.trace).toEqual([]);
-        expect(f.app.verifyExisting(f.observed, "strict")).toEqual(verifiedIdentity);
+        expect(f.app.verifyExisting(f.observed)).toEqual(verifiedIdentity);
         expect(f.trace).toEqual(["reset", "host:/project", "source:/project", "proof:/project:false", "cleanup"]);
+        expect(f.together).toEqual([["/project"]]);
         expect(f.retryDecisions).toEqual([false]);
     });
 
-    it("joins a running container of another login, but starts none with the agent that login left behind", () => {
-        const agent: RequiredMountContract = { containerPath: "/tmp/ssh-agent.sock", type: "bind", readonly: false, presence: "additive", sourceKind: "path", perLogin: true };
-        const f = fixture([agent]);
-        f.source.set(agent.containerPath, { ...daemonFacts({ generalPathMatch: "mismatch" }), kind: "path" } as ContainerMountSourceFacts);
-        expect(f.app.verifyExisting(f.observed, "safe-defer").kind).toBe("deferred");
-        expect(f.app.verifyExisting(f.observed, "strict").kind).toBe("mismatch");
-        expect(f.app.preflightStopped(f.observed).kind).toBe("mismatch");
-        // This login has no agent.
-        const none = fixture([{ ...agent, presence: "optional", sourceKind: "none", readonly: undefined }]);
-        none.observed[0].sourceState = "present";
-        expect(none.app.verifyExisting(none.observed, "strict").kind).toBe("verified");
-        expect(none.app.preflightStopped(none.observed).kind).toBe("mismatch");
-        expect(none.app.preflightStopped([]).kind).toBe("preflight-verified");
-    });
-
-    it.each(["malformed destination", "invalid source", "duplicate", "unexpected"])("refuses %s before observing host or proving sources", fault => {
+    it.each(["malformed destination", "invalid source", "duplicate"])("refuses %s before observing host or proving sources", fault => {
         const f = fixture();
         if (fault === "malformed destination") f.observed[0].containerPath = null;
         if (fault === "invalid source") f.observed[0].sourceState = "invalid";
         if (fault === "duplicate") f.observed.push({ ...f.observed[0] });
-        if (fault === "unexpected") f.observed.push({ ...f.observed[0], containerPath: "/foreign" });
-        expect(f.app.verifyExisting(f.observed, "strict").kind).toBe("mismatch");
+        expect(f.app.verifyExisting(f.observed).kind).toBe("mismatch");
         expect(f.trace).toEqual(["reset", "cleanup"]);
-    });
-
-    it.each(["invalid source", "duplicate"])("keeps %s observations unavailable for automatic repair", fault => {
-        const f = fixture();
-        if (fault === "invalid source") f.observed[0].sourceState = "invalid";
-        else f.observed.push({ ...f.observed[0] });
-        expect(f.app.verifyExisting(f.observed, "safe-defer").kind).toBe("retryable");
-        expect(f.trace).toEqual(["reset", "cleanup"]);
-        expect(f.retryDecisions).toEqual([true]);
     });
 
     it("changed host identity prevents alias or challenge observations", () => {
         const f = fixture(); f.state.host = { kind: "mismatch", reason: "host was replaced" };
-        expect(f.app.verifyExisting(f.observed, "strict")).toEqual(mismatch("bind source identity changed for /project"));
+        expect(f.app.verifyExisting(f.observed)).toEqual(mismatch("bind source identity changed for /project"));
         expect(f.trace).toEqual(["reset", "host:/project", "cleanup"]);
     });
 
     it.each(["match", "unavailable"] as const)("unknown host with %s alias never performs live challenge", alias => {
         const f = fixture(); f.state.host = { kind: "retryable", reason: "host identity pending" };
         f.source.set("/project", { kind: "filesystem", pathMatch: alias });
-        expect(f.app.verifyExisting(f.observed, "strict")).toEqual({
+        expect(f.app.verifyExisting(f.observed)).toEqual({
             kind: "retryable", reason: alias === "unavailable" ? "bind source unreadable for /project" : "host identity pending", containerPath: "/project",
         });
         expect(f.trace).toEqual(["reset", "host:/project", "source:/project", "cleanup"]);
@@ -106,46 +83,41 @@ describe("container mount semantic admission", () => {
 
     it("a foreign filesystem source cannot be rescued by available matching content", () => {
         const f = fixture(); f.source.set("/project", { kind: "filesystem", pathMatch: "mismatch" });
-        expect(f.app.verifyExisting(f.observed, "safe-defer")).toEqual(mismatch("bind source changed for /project"));
+        expect(f.app.verifyExisting(f.observed)).toEqual(mismatch("bind source changed for /project"));
         expect(f.trace).toEqual(["reset", "host:/project", "source:/project", "cleanup"]);
     });
 
-    it("a missing additive mount cannot hide a later authoritative mismatch", () => {
-        const absent = { ...filesystem, containerPath: "/optional", presence: "additive" as const };
+    it("looks at the other mounts even when one is missing", () => {
+        const absent = { ...filesystem, containerPath: "/optional", };
         const f = fixture([absent, filesystem]); f.state.host = { kind: "mismatch", reason: "changed" };
-        expect(f.app.verifyExisting([f.observed[1]], "safe-defer")).toEqual(mismatch("bind source identity changed for /project"));
+        expect(f.app.verifyExisting([f.observed[1]])).toEqual({ kind: "mismatch", reason: "missing mount /optional", containerPath: "/optional" });
+        expect(f.trace).toContain("host:/project");
         expect(f.trace).not.toContain("host:/optional");
     });
 
-    it.each(["strict", "safe-defer"] as const)("requires a literal live custom daemon source under %s without accepting an equivalent path", policy => {
+    it("requires a literal live custom daemon source without accepting an equivalent path", () => {
         const f = fixture([daemon]); f.source.set("/manager", daemonFacts({ literalSourceMatch: false, requireLiteralSource: true }));
-        expect(f.app.verifyExisting(f.observed, policy)).toEqual(mismatch("bind source changed for /manager", "/manager"));
+        expect(f.app.verifyExisting(f.observed)).toEqual(mismatch("bind source changed for /manager", "/manager"));
         expect(f.trace).toEqual(["reset", "source:/manager", "cleanup"]);
     });
 
     it.each(["verified", "foreign", "unavailable"])("matching custom and proxy sources retain mandatory %s daemon proof", outcome => {
         const f = fixture([daemon]); f.source.set("/manager", daemonFacts({ requireDaemonProofOnMatch: true }));
         f.state.daemonProof = outcome === "verified" ? verifiedDaemon : { kind: outcome === "foreign" ? "mismatch" : "retryable", reason: "daemon observation" };
-        expect(f.app.verifyExisting(f.observed, "strict")).toEqual(outcome === "verified" ? verifiedDaemon : { ...f.state.daemonProof, containerPath: "/manager" });
+        expect(f.app.verifyExisting(f.observed)).toEqual(outcome === "verified" ? verifiedDaemon : { ...f.state.daemonProof, containerPath: "/manager" });
         expect(f.trace).toEqual(["reset", "source:/manager", "daemon", "cleanup"]);
-    });
-
-    it.each(["strict", "safe-defer"] as const)("unknown default daemon source selects %s admission policy", policy => {
-        const f = fixture([daemon]); f.source.set("/manager", daemonFacts({ generalPathMatch: "mismatch", literalSourceMatch: false }));
-        expect(f.app.verifyExisting(f.observed, policy)).toEqual(policy === "strict" ? mismatch("bind source changed for /manager", "/manager") : verifiedDaemon);
-        expect(f.trace).toEqual(["reset", "source:/manager", ...(policy === "safe-defer" ? ["daemon"] : []), "cleanup"]);
     });
 
     it("matching default source needs no live daemon probe during ordinary reuse", () => {
         const f = fixture([daemon]);
-        expect(f.app.verifyExisting(f.observed, "strict")).toEqual({ kind: "verified", via: "source" });
+        expect(f.app.verifyExisting(f.observed)).toEqual({ kind: "verified", via: "source" });
         expect(f.trace).toEqual(["reset", "source:/manager", "cleanup"]);
     });
 
     it("forwards final-attempt authority only through the selected retry and cleans once", () => {
         const f = fixture(); f.state.runFinalRetry = true;
         f.ports.proveFilesystem = (path, final) => { f.trace.push("proof:" + path + ":" + final); return final ? { kind: "mismatch", reason: "final marker absent" } : { kind: "retryable", reason: "marker pending" }; };
-        expect(f.app.verifyExisting(f.observed, "strict")).toEqual(mismatch("final marker absent"));
+        expect(f.app.verifyExisting(f.observed)).toEqual(mismatch("final marker absent"));
         expect(f.trace).toEqual(["reset", "host:/project", "source:/project", "proof:/project:false", "reset", "host:/project", "source:/project", "proof:/project:true", "cleanup"]);
         expect(f.retryDecisions).toEqual([true]);
     });
@@ -153,10 +125,10 @@ describe("container mount semantic admission", () => {
     it("propagates observation and cleanup failures without replay", () => {
         const f = fixture(); const unavailable = new Error("engine unavailable");
         f.ports.proveFilesystem = () => { f.trace.push("proof"); throw unavailable; };
-        expect(() => f.app.verifyExisting(f.observed, "strict")).toThrow(unavailable);
+        expect(() => f.app.verifyExisting(f.observed)).toThrow(unavailable);
         expect(f.trace).toEqual(["reset", "host:/project", "source:/project", "proof", "cleanup"]);
         const g = fixture(); const cleanupFailure = new Error("challenge cleanup failed"); g.state.cleanupFailure = cleanupFailure;
-        expect(() => g.app.verifyExisting(g.observed, "strict")).toThrow(cleanupFailure);
+        expect(() => g.app.verifyExisting(g.observed)).toThrow(cleanupFailure);
         expect(g.trace.filter(event => event === "cleanup")).toHaveLength(1);
     });
 });
@@ -166,7 +138,7 @@ describe("stopped mount preflight", () => {
         const f = fixture([daemon]); f.source.set("/manager", daemonFacts({ literalSourceMatch: false, requireLiteralSource: true, requireDaemonProofOnMatch: true }));
         expect(f.app.preflightStopped(f.observed)).toEqual({ kind: "preflight-verified" });
         expect(f.trace).toEqual(["source:/manager"]);
-        expect(f.app.verifyExisting(f.observed, "strict")).toEqual(mismatch("bind source changed for /manager", "/manager"));
+        expect(f.app.verifyExisting(f.observed)).toEqual(mismatch("bind source changed for /manager", "/manager"));
         expect(f.trace).not.toContain("daemon");
     });
 
@@ -177,11 +149,11 @@ describe("stopped mount preflight", () => {
     });
 
     it("requires every nonoptional mount while permitting an absent optional volume without observations", () => {
-        const volume: RequiredMountContract = { containerPath: "/retained", type: "volume", readonly: false, presence: "optional", sourceKind: "volume" };
+        const volume: RequiredMountContract = { containerPath: "/retained", type: "volume", readonly: false, optional: true, sourceKind: "volume" };
         const f = fixture([volume]);
         expect(f.app.preflightStopped([])).toEqual({ kind: "preflight-verified" });
         expect(f.trace).toEqual([]);
-        const g = fixture([{ ...filesystem, presence: "additive" }]);
+        const g = fixture([{ ...filesystem, }]);
         expect(g.app.preflightStopped([])).toEqual({ kind: "mismatch", reason: "missing mount /project" });
         expect(g.trace).toEqual([]);
     });

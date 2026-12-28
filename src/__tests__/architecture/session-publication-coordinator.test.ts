@@ -37,6 +37,7 @@ function fixture() {
                 return dispatch;
             },
             beginStartupInHeldLifecycleLock() { events.push(`startup:${name}`); },
+            withdrawStartupInHeldLifecycleLock() { events.push(`withdrawn:${name}`); },
             recordOwnStartInHeldLifecycleLock(id) { events.push(`own-start:${name}:${id}`); },
             async release() { throw new Error("coordinator must not release ownership"); },
             assertOwnership() { events.push(`assert:${name}`); },
@@ -193,6 +194,8 @@ describe("session publication coordinator", () => {
         const f = fixture();
         f.app.beginStartupInHeldLifecycleLock(f.owner);
         expect(f.events).toEqual(["startup:first", "cleanup:false"]);
+        f.app.withdrawStartupInHeldLifecycleLock(f.owner);
+        expect(f.events.slice(2)).toEqual(["withdrawn:first"]);
         expect(f.prepared).toEqual([]);
     });
 

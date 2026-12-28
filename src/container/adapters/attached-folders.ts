@@ -6,6 +6,7 @@ import { bindMountArgs, isContainerHostRemote, runtimeCli, runtimeSpawnSync } fr
 import { recordContainerFolders } from "../../container-folders.js";
 import { runDir } from "../../home-layout.js";
 import { assertBindMountSourceIdentity, bindMountSourceIdentityDigest, captureBindMountSourceIdentity, mountMarkerName } from "./container-mount-observations.js";
+import { tooDeep } from "../domain/folder-depth.js";
 import { changesFor, mountedAt, type AttachedFolder, type Recorded } from "../domain/attached-folders.js";
 
 /** A container with this label was made without its project folder. CCC attaches that after every start. */
@@ -215,6 +216,7 @@ export function attachFolders(id: string, folders: readonly AttachedFolder[], wi
 function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: readonly AttachedFolder[], before: Saved, stays: (folder: AttachedFolder) => boolean, withdrawn?: string) {
     type Seen = Recorded & {proof: ReturnType<typeof captureBindMountSourceIdentity>};
     const seen = ({host,target,readonly}: AttachedFolder): Seen => {
+        if (tooDeep(host)) throw new FolderAttachError("it lies too deep below the drive for Docker Desktop. Move it to a shorter path, or take back its permission",host);
         // Docker Desktop makes an empty folder where none is, so it has to be there before.
         try {
             const proof = captureBindMountSourceIdentity(host);

@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dockerInfoAnswer } from "../helpers/docker-info.js";
+import { createHash } from "node:crypto";
 import type { SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,7 +103,9 @@ const id = "a".repeat(64);
 const baseImageId = `sha256:${"b".repeat(64)}`;
 const identityImageId = `sha256:${"c".repeat(64)}`;
 const project = fixtureHost.project;
-type Path = "running" | "restart" | "deferred";
+type Path = "running" | "restart";
+/** Who runs in it is asked first, and that is also how a container shows that it answers at all. */
+const asksForUser = (args: string[]) => args[0] === "exec" && args[1] === id && args[2] === "sh" && Boolean(args[4]?.includes("$(id -un)"));
 const NativeSharedArrayBuffer = globalThis.SharedArrayBuffer;
 const nativeCall = (call: unknown[]) => normalizeNativeRuntimeCall(call) as [string, string[], { encoding?: string | null; timeout?: number }];
 const nativeCalls = () => native.spawn.mock.calls.map(nativeCall);
@@ -114,16 +118,16 @@ function thrown(operation: () => unknown): unknown {
     throw new Error("Expected exception");
 }
 
-function fixture(lifecyclePath: Path, outcomes = [false, false, true], guarded = true) {
+function fixture(lifecyclePath: Path, outcomes = [false, false, true]) {
     actualFs.mkdirSync(lockHome, { recursive: true, mode: 0o700 });
     const trace: string[] = [];
     const waits: Array<[unknown, number, number | bigint, number]> = [];
     const state = {
-        existing: false, running: true, deferred: false, armed: false, active: false,
-        now: 0, probes: 0, clocks: 0, sleeps: 0, probeDuration: 10,
+        existing: false, running: true, armed: false, active: false,
+        now: 0, looksBefore: lifecyclePath === "running" ? 2 : 1, probes: 0, clocks: 0, sleeps: 0, probeDuration: 10,
         failureStep: "", failure: undefined as unknown,
         afterProbe: undefined as undefined | (() => void),
-        runArgs: [] as string[],
+        runArgs: [] as string[], asksOneByOne: false,
     };
     const visit = (step: string, entry: string) => {
         trace.push(entry);
@@ -226,8 +230,7 @@ function fixture(lifecyclePath: Path, outcomes = [false, false, true], guarded =
             return result(0, "fixture-daemon-id\n");
         }
         if (args[0] === "--version") return result(0, "Docker version 28.0.0");
-        if (args[0] === "info" && args[2] === "{{.OperatingSystem}}") return result(0, "Linux");
-        if (args[0] === "info" && args[2] === "{{json .SecurityOptions}}") return result(0, "[]");
+        if (args[0] === "info" && args[2] === "{{json .}}") return result(0, dockerInfoAnswer("Linux"));
         if (args[0] === "images") return result(0, "image-id");
         if (args[0] === "image" && args[1] === "inspect") {
             expect(args[2]).toMatch(/^ccc-identity:[a-f0-9]{64}$/);
@@ -243,16 +246,15 @@ function fixture(lifecyclePath: Path, outcomes = [false, false, true], guarded =
             return result(0, `${identity.uid}:${identity.gid}:/home/ccc:ccc`);
         }
         if (args[0] === "run") { state.runArgs = [...args]; return result(0, id); }
-        if (args[0] === "start") { state.running = true; state.active = state.armed; return result(); }
+        if (args[0] === "start") { state.running = true; return result(); }
         if (args[0] === "ps" && args[1] === "-aq") return result(0, state.existing ? id : "");
-        if (args[0] === "ps" && args[1] === "-q") {
-            state.active = state.armed && state.running;
-            return result(0, state.existing && state.running ? id : "");
-        }
+        if (args[0] === "ps" && args[1] === "-q") return result(0, state.existing && state.running ? id : "");
         if (args[0] === "inspect" && args.includes("{{.State.Running}}")) return result(0, String(state.existing && state.running));
         if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) return result(0, `${id}|${state.running}`);
         if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}|{{.Image}}")) return result(0, `${id}|${state.running}|${identityImageId}`);
         if (args[0] === "inspect" && args.includes("{{json .}}")) {
+            // One that runs is asked right after the last look whether it answers.
+            if (state.armed && state.running && --state.looksBefore === 0) state.active = true;
             const mounts: Array<{ Source: string; Destination: string; Type: string; RW: boolean }> = [];
             const labels: Record<string, string> = {};
             const env: string[] = [];
@@ -266,21 +268,23 @@ function fixture(lifecyclePath: Path, outcomes = [false, false, true], guarded =
                 if (argument === "--label") labels[value.slice(0, value.indexOf("="))] = value.slice(value.indexOf("=") + 1);
                 if (argument === "-e") env.push(value);
             }
-            return result(0, JSON.stringify({ Id: id, Image: identityImageId, State: { Running: state.running }, Mounts: mounts, Config: { Labels: labels, Env: env, User: "ccc" }, HostConfig: { Init: !state.deferred, Devices: [], DeviceRequests: [], GroupAdd: [], Privileged: false } }));
+            return result(0, JSON.stringify({ Id: id, Image: identityImageId, State: { Running: state.running }, Mounts: mounts, Config: { Labels: labels, Env: env, User: "ccc" }, HostConfig: { Init: true, Devices: [], DeviceRequests: [], GroupAdd: [], Privileged: false } }));
         }
-        if (args[0] === "exec" && args[1] === id && args[2] === "sh" && args[4]?.includes('$(id -un)')) {
-            return result(0, `${identity.uid}:${identity.gid}:ccc:/home/ccc`);
-        }
-        if (args.length === 3 && args[0] === "exec" && args[1] === id && args[2] === "true") {
-            if (!guarded) { state.active = false; trace.push(`default-probe:${options?.timeout}`); return result(); }
+        if (asksForUser(args)) {
+            const answer = result(0, `${identity.uid}:${identity.gid}:ccc:/home/ccc`);
+            if (!state.armed || outcomes[state.probes - 1]) return answer;
             const attempt = ++state.probes;
             visit(`probe:${attempt}`, `probe:${args[1]}:${options?.timeout}`);
             state.now += state.probeDuration;
             state.afterProbe?.();
-            return result(outcomes[attempt - 1] && state.probeDuration <= options!.timeout! ? 0 : 1);
+            return outcomes[attempt - 1] && state.probeDuration <= options!.timeout! ? answer : result(1);
         }
         // Successful readiness proceeds to synchronization/proofs, outside the retry trace.
         if (state.active && state.probes > 0 && outcomes[state.probes - 1]) state.active = false;
+        if (args[0] === "exec" && args[2] === "sha256sum") {
+            if (state.asksOneByOne) return result(1);
+            return result(0, args.slice(4).map(place => `${createHash("sha256").update(markers.get(fixtureHost.guestMarker(place)) ?? "fixture").digest("hex")}  ${place}\n`).join(""));
+        }
         if (args[0] === "exec" && args[2] === "cat") {
             if (options?.encoding === null) return { ...result(), stdout: Buffer.from("fixture") };
             return result(0, markers.get(fixtureHost.guestMarker(args[3])) ?? "");
@@ -291,7 +295,6 @@ function fixture(lifecyclePath: Path, outcomes = [false, false, true], guarded =
     docker.startProjectContainer(project, () => {});
     state.existing = true;
     state.running = lifecyclePath !== "restart";
-    state.deferred = lifecyclePath === "deferred";
     state.armed = true;
     state.now = 0;
     trace.length = 0;
@@ -299,7 +302,7 @@ function fixture(lifecyclePath: Path, outcomes = [false, false, true], guarded =
     native.rename.mockClear();
     const guard = vi.fn(() => false);
     const ready = vi.fn();
-    const start = () => docker.startProjectContainer(project, () => {}, { replacementGuard: guarded ? guard : undefined, onReady: ready });
+    const start = () => docker.startProjectContainer(project, () => {}, { replacementGuard: guard, onReady: ready });
     return { state, trace, waits, guard, ready, start };
 }
 
@@ -308,9 +311,9 @@ function assertPreserved() {
         || (call[1][0] === "run" && call[1][1] !== "--rm"))).toEqual([]);
 }
 const successTrace = ["allocate:4", "now:0", "now:0", `probe:${id}:5000`, "now:10", "sleep:75", "now:85", `probe:${id}:5000`, "now:95", "sleep:75", "now:170", `probe:${id}:5000`];
-// Fresh inspection and live mount proof each allocate their bounded retry
-// session only after readiness succeeds; exhaustion retains its original trace.
-const liveProofTrace = ["allocate:4", "allocate:4"];
+// The live mount proof allocates its bounded retry session only after readiness
+// succeeds; exhaustion retains its original trace.
+const liveProofTrace = ["allocate:4"];
 const failureTrace = [...successTrace, "now:180"];
 
 function assertStartupLockFinalized() {
@@ -356,30 +359,55 @@ describe("public startProjectContainer through real exec readiness", () => {
         const stored = new Map([[host.hostMarker(example.marker), "challenge"]]);
         expect(stored.get(host.guestMarker("/project/selected/.ccc-marker"))).toBe("challenge");
     });
-    it.each(["running", "restart", "deferred"] as const)("retries and joins the selected ID on guarded %s", path => {
+    it.each(["running", "restart"] as const)("retries and joins the selected ID on guarded %s", path => {
         const f = fixture(path);
         expect(f.start()).toBe(docker.getContainerName(project));
         expect(f.ready).toHaveBeenCalledExactlyOnceWith(id, { startedByInvocation: path === "restart" });
-        expect(f.trace).toEqual(path === "deferred" ? successTrace : [...successTrace, ...liveProofTrace]);
-        const probes = nativeCalls().filter(call => call[1].length === 3 && call[1][0] === "exec" && call[1][2] === "true");
-        expect(probes.map(call => call.slice(0, 3))).toEqual(Array.from({ length: 3 }, () => ["docker", ["exec", id, "true"], { stdio: ["ignore", "ignore", "ignore"], timeout: 5000, killSignal: "SIGKILL" }]));
+        expect(f.trace).toEqual([...successTrace, ...liveProofTrace]);
+        const probes = nativeCalls().filter(call => asksForUser(call[1]));
+        expect(probes.map(call => call[2])).toEqual(Array.from({ length: 3 }, () => ({ encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL" })));
         expect(f.waits).toHaveLength(2);
         expect(f.waits[0][0]).toBeInstanceOf(Int32Array);
         expect((f.waits[0][0] as Int32Array).byteLength).toBe(4);
         expect(f.waits[1][0]).toBe(f.waits[0][0]);
         expect(f.waits.map(wait => wait.slice(1))).toEqual([[0, 0, 75], [0, 0, 75]]);
         expect(nativeCalls().filter(call => call[1][0] === "start").map(call => call[1])).toEqual(path === "restart" ? [["start", id]] : []);
-        expect(f.guard).toHaveBeenCalledTimes(path === "deferred" ? 1 : 0);
+        expect(f.guard).not.toHaveBeenCalled();
         assertPreserved();
     });
 
-    it.each(["running", "restart", "deferred"] as const)("preserves %s after exhaustion with no join or destructive fallback", path => {
+    /** Each question is a new process, which takes several times as long on Windows. */
+    it.each(["running", "restart"] as const)("asks the engine only what it does not know yet (%s)", path => {
+        const asked = (alone: boolean) => {
+            const f = fixture(path, [true]);
+            f.state.asksOneByOne = alone;
+            f.start();
+            expect(f.ready).toHaveBeenCalledExactlyOnceWith(id, { startedByInvocation: path === "restart" });
+            return nativeCalls().map(([, args]) => args[0] === "exec" ? `exec ${args[args.indexOf(id) + 1]}` : args[0]);
+        };
+        const together = asked(false);
+        expect(together).toEqual([
+            "images", "inspect", "inspect", "image", "run", // the image
+            "ps", "inspect", // the container that is there
+            "ps", "ps", // whether one of an earlier version is left, until none is
+            "inspect",
+            ...(path === "restart" ? ["run", "start", "inspect", "inspect"] : []),
+            "exec sh", "exec sha256sum", "inspect", // who runs in it, and its folders
+            "exec sh", "inspect", // SSH keys
+        ]);
+        // One that does not answer all together is asked for each place, as before.
+        const alone = asked(true);
+        expect(alone.filter(call => call !== "exec cat")).toEqual(together);
+        expect(alone.filter(call => call === "exec cat").length).toBeGreaterThan(5);
+    });
+
+    it.each(["running", "restart"] as const)("preserves %s after exhaustion with no join or destructive fallback", path => {
         const f = fixture(path, [false, false, false]);
-        expect(() => f.start()).toThrow(path === "restart" ? "Restarted container is unavailable" : "automatic destructive recovery was refused");
+        expect(() => f.start()).toThrow(/did not answer.*run the same command again/);
         expect(f.trace).toEqual(failureTrace);
         assertStartupLockFinalized();
         expect(f.ready).not.toHaveBeenCalled();
-        expect(f.guard).toHaveBeenCalledTimes(path === "restart" ? 0 : 1);
+        expect(f.guard).not.toHaveBeenCalled();
         assertPreserved();
     });
 
@@ -393,16 +421,6 @@ describe("public startProjectContainer through real exec readiness", () => {
         expect(f.waits).toEqual([]);
         expect(f.ready).toHaveBeenCalledExactlyOnceWith(id, { startedByInvocation: false });
         expect(f.guard).not.toHaveBeenCalled();
-        assertPreserved();
-    });
-
-    it("uses one default native probe without brief clocks or sleep on an unguarded running container", () => {
-        const f = fixture("running", [true], false);
-        expect(f.start()).toBe(docker.getContainerName(project));
-        expect(f.ready).toHaveBeenCalledExactlyOnceWith(id, { startedByInvocation: false });
-        // Asking the engine reads the clock too, but nothing waits.
-        expect(f.trace.filter(step => !/^(?:allocate|now):/.test(step))).toEqual(["default-probe:5000"]);
-        expect(f.waits).toEqual([]);
         assertPreserved();
     });
 });

@@ -12,7 +12,6 @@ const regularBind: RequiredMountContract = {
     containerPath: "/home/ccc/.claude",
     readonly: false,
     type: "bind",
-    presence: "additive",
     sourceKind: "filesystem",
 };
 
@@ -33,34 +32,22 @@ function verifyRegularBind(
             writable: true,
         }],
         evidence,
-        { policy: "strict" },
     );
 }
 
 describe("bind mount verification", () => {
-    it.each(["strict", "safe-defer"] as const)("honors mandatory daemon identity evidence even for an exact source under %s", policy => {
+    it("honors mandatory daemon identity evidence even for an exact source", () => {
         const path = "/var/run/docker.sock";
-        const contract: RequiredMountContract = { containerPath: path, readonly: false, type: "bind", presence: "core", sourceKind: "daemon" };
+        const contract: RequiredMountContract = { containerPath: path, readonly: false, type: "bind", sourceKind: "daemon" };
         const observed = { sourceState: "present" as const, containerPath: path, type: "bind", writable: true };
         for (const proof of [
             { kind: "verified", via: "daemon" },
             { kind: "mismatch", reason: "foreign daemon" },
             { kind: "retryable", reason: "daemon unavailable" },
         ] as const) {
-            const result = verifyMountSet([contract], [observed], new Map([[path, { sourcePathMatches: true, liveProof: proof }]]), { policy });
+            const result = verifyMountSet([contract], [observed], new Map([[path, { sourcePathMatches: true, liveProof: proof }]]));
             expect(result).toEqual(proof.kind === "verified" ? proof : { ...proof, containerPath: path });
         }
-    });
-    it("defers the write access of earlier versions only while the container runs, and only for the same folder", () => {
-        const owner: RequiredMountContract = { ...regularBind, readonly: true, earlierWritable: true };
-        const verify = (contract: RequiredMountContract, policy: "strict" | "safe-defer", evidence: MountEvidence) => verifyMountSet([contract],
-            [{ sourceState: "present", containerPath: contract.containerPath, type: "bind", writable: true }], new Map([[contract.containerPath, evidence]]), { policy }).kind;
-        const same: MountEvidence = { sourcePathMatches: true, liveProof: { kind: "verified", via: "identity" } };
-        expect(verify(owner, "safe-defer", same)).toBe("deferred");
-        expect(verify(owner, "strict", same)).toBe("mismatch");
-        expect(verify({ ...owner, earlierWritable: false }, "safe-defer", same)).toBe("mismatch");
-        expect(verify(owner, "safe-defer", { ...same, liveProof: { kind: "mismatch", reason: "another folder" } })).toBe("mismatch");
-        expect(verify(owner, "safe-defer", { sourcePathMatches: false })).toBe("mismatch");
     });
     it("accepts a recognized lexical source alias only after live identity proof", () => {
         expect(verifyRegularBind(true, { kind: "verified", via: "identity" }))
@@ -103,7 +90,6 @@ describe("bind mount verification", () => {
                 sourcePathMatches: true,
                 liveProof: { kind: "verified", via: "identity" } as const,
             }]]),
-            { policy: "strict" },
         );
         expect(result).toEqual({
             kind: "mismatch",
@@ -123,13 +109,12 @@ describe("bind mount verification", () => {
                 sourcePathMatches: true,
                 liveProof: { kind: "verified", via: "identity" } as const,
             }]]),
-            { policy: "strict" },
         );
         expect(result.kind).toBe("mismatch");
         expect("reason" in result ? result.reason : "").toContain(reason);
     });
 
-    it("prioritizes a later substitution over an earlier missing additive mount", () => {
+    it("names a later substitution as well as an earlier missing mount", () => {
         const missing = { ...regularBind, containerPath: "/home/ccc/.gemini" };
         const result = verifyMountSet(
             [missing, regularBind],
@@ -138,52 +123,8 @@ describe("bind mount verification", () => {
                 sourcePathMatches: true,
                 liveProof: { kind: "mismatch", reason: "bind marker content changed" },
             }]]),
-            { policy: "safe-defer" },
         );
         expect(result.kind).toBe("mismatch");
-    });
-
-    it.each(["missing-first", "unavailable-first"] as const)("does not authorize repair when a missing core mount accompanies unavailable proof (%s)", order => {
-        const root = { ...regularBind, containerPath: "/project", presence: "core" as const };
-        const missing = { ...root, containerPath: "/project/nested/.git" };
-        const required = order === "missing-first" ? [missing, root] : [root, missing];
-        const observed: ObservedMountContract[] = [{ sourceState: "present", containerPath: root.containerPath, type: "bind", writable: true }];
-        const evidence = new Map<string, MountEvidence>([[root.containerPath, {
-            sourcePathMatches: true, liveProof: { kind: "retryable", reason: "root live proof unavailable" },
-        }]]);
-        expect(verifyMountSet(required, observed, evidence, { policy: "strict" })).toEqual({
-            kind: "mismatch", reason: `missing mount ${missing.containerPath}`, containerPath: missing.containerPath,
-        });
-        expect(verifyMountSet(required, observed, evidence, { policy: "safe-defer" })).toEqual({
-            kind: "retryable", reason: "root live proof unavailable", containerPath: root.containerPath,
-        });
-        evidence.set(root.containerPath, { sourcePathMatches: true, liveProof: { kind: "verified", via: "identity" } });
-        for (const policy of ["strict", "safe-defer"] as const) {
-            expect(verifyMountSet(required, observed, evidence, { policy })).toEqual({
-                kind: "mismatch", reason: `missing mount ${missing.containerPath}`, containerPath: missing.containerPath,
-            });
-        }
-    });
-
-    it.each([
-        ["type", { type: "volume", writable: true }, { sourcePathMatches: true, liveProof: { kind: "retryable", reason: "live proof unavailable" } }],
-        ["access", { type: "bind", writable: false }, { sourcePathMatches: true, liveProof: { kind: "retryable", reason: "live proof unavailable" } }],
-        ["source", { type: "bind", writable: true }, { sourcePathMatches: false, liveProof: { kind: "retryable", reason: "host identity unavailable" } }],
-        ["unreadable source", { type: "volume", writable: true }, { sourcePathUnavailable: true }],
-    ] satisfies Array<[string, { type: string; writable: boolean }, MountEvidence]>)
-    ("keeps unavailable evidence visible despite a same-mount %s mismatch", (_label, shape, facts) => {
-        const observed: ObservedMountContract[] = [{ sourceState: "present", containerPath: regularBind.containerPath, ...shape }];
-        const evidence = new Map([[regularBind.containerPath, facts]]);
-        expect(verifyMountSet([regularBind], observed, evidence, { policy: "strict" }).kind).toBe("mismatch");
-        const deferred = verifyMountSet([regularBind], observed, evidence, { policy: "safe-defer" });
-        expect(deferred.kind).toBe("retryable");
-        expect("containerPath" in deferred && deferred.containerPath).toBe(regularBind.containerPath);
-    });
-
-    it("does not treat malformed mount observations as permission to repair", () => {
-        const malformed: ObservedMountContract[] = [{ sourceState: "invalid", containerPath: regularBind.containerPath, type: "bind", writable: true }];
-        expect(verifyMountSet([regularBind], malformed, new Map(), { policy: "strict" }).kind).toBe("mismatch");
-        expect(verifyMountSet([regularBind], malformed, new Map(), { policy: "safe-defer" }).kind).toBe("retryable");
     });
 
 
@@ -195,7 +136,6 @@ describe("bind mount verification", () => {
                 sourcePathMatches: true,
                 liveProof: { kind: "verified", via: "identity" } as const,
             }]]),
-            { policy: "strict" },
         );
         expect(result).toEqual({
             kind: "mismatch",
@@ -207,12 +147,12 @@ describe("bind mount verification", () => {
     });
 
     it("uses explicit aggregation precedence", () => {
-        const deferred = { kind: "deferred", reason: "missing", containerPath: "/a" } as const;
+        const verified = { kind: "verified", via: "source" } as const;
         const retryable = { kind: "retryable", reason: "not ready", containerPath: "/b" } as const;
         const mismatch = { kind: "mismatch", reason: "wrong", containerPath: "/c" } as const;
-        expect(combineMountVerification(deferred, retryable)).toBe(retryable);
+        expect(combineMountVerification(verified, retryable)).toBe(retryable);
         expect(combineMountVerification(retryable, mismatch)).toBe(mismatch);
-        expect(combineMountVerification(mismatch, deferred)).toBe(mismatch);
+        expect(combineMountVerification(mismatch, verified)).toBe(mismatch);
     });
 });
 
@@ -221,33 +161,31 @@ describe("optional volume mounts", () => {
         containerPath: "/home/ccc/.ccc/labs",
         readonly: false,
         type: "volume",
-        presence: "optional",
+        optional: true,
         sourceKind: "volume",
     };
     const verify = (
         observed: ObservedMountContract[],
         volumeSourceMatches: boolean,
-        policy: "strict" | "safe-defer",
     ) => verifyMountSet(
         [optionalVolume],
         observed,
         new Map<string, MountEvidence>(observed.length ? [[optionalVolume.containerPath, { volumeSourceMatches }]] : []),
-        { policy },
     );
 
-    it.each(["strict", "safe-defer"] as const)("accepts an absent optional volume under %s", (policy) => {
-        expect(verify([], false, policy)).toEqual({ kind: "verified", via: "shape" });
+    it("accepts an absent optional volume", () => {
+        expect(verify([], false)).toEqual({ kind: "verified", via: "shape" });
     });
 
-    it.each(["strict", "safe-defer"] as const)("accepts the exact optional volume when present under %s", (policy) => {
+    it("accepts the exact optional volume when present", () => {
         // The native binding has already established the exact named volume match.
-        expect(verify([{ sourceState: "present" as const, containerPath: "/home/ccc/.ccc/labs", type: "volume", writable: true }], true, policy))
+        expect(verify([{ sourceState: "present" as const, containerPath: "/home/ccc/.ccc/labs", type: "volume", writable: true }], true))
             .toEqual({ kind: "verified", via: "source" });
     });
 
-    it.each(["strict", "safe-defer"] as const)("rejects a different volume, a bind, or read-only access at that path under %s", (policy) => {
-        expect(verify([{ sourceState: "present" as const, containerPath: "/home/ccc/.ccc/labs", type: "volume", writable: true }], false, policy).kind).toBe("mismatch");
-        expect(verify([{ sourceState: "present" as const, containerPath: "/home/ccc/.ccc/labs", type: "bind", writable: true }], false, policy).kind).toBe("mismatch");
-        expect(verify([{ sourceState: "present" as const, containerPath: "/home/ccc/.ccc/labs", type: "volume", writable: false }], true, policy).kind).toBe("mismatch");
+    it("rejects a different volume, a bind, or read-only access at that path", () => {
+        expect(verify([{ sourceState: "present" as const, containerPath: "/home/ccc/.ccc/labs", type: "volume", writable: true }], false).kind).toBe("mismatch");
+        expect(verify([{ sourceState: "present" as const, containerPath: "/home/ccc/.ccc/labs", type: "bind", writable: true }], false).kind).toBe("mismatch");
+        expect(verify([{ sourceState: "present" as const, containerPath: "/home/ccc/.ccc/labs", type: "volume", writable: false }], true).kind).toBe("mismatch");
     });
 });
