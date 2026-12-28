@@ -3,6 +3,8 @@ import { realpath } from "node:fs/promises";
 import { resolve, toNamespacedPath, win32 } from "node:path";
 
 const windows = process.platform === "win32";
+/** Whether a plain path can lead to another computer. */
+export const hasShares = windows;
 const capital = (path: string) => /^[a-z]:/.test(path) ? path[0].toUpperCase() + path.slice(1) : path;
 
 /** The real folder of a path, in one spelling. macOS and Windows open a name in other letter case too, and Git answers with its own form.

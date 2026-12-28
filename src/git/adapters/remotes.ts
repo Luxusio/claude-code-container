@@ -39,10 +39,10 @@ async function remoteCommit(repo: Repository, address: string, target: string, t
 }
 
 /** Where a branch goes that nobody is asked about, and the branch it will be merged into. The remote says itself which one that is.
- *  A merge request is made at `origin` for a branch in there, so the remote that the user pushes to by hand does not count. */
+ *  A merge request is made at `origin` for a branch in there, so another one only counts where there is no `origin`. */
 export async function destination(repo: Repository, branch: string): Promise<{remote: string; base: string}> {
-    const all = await remoteNames(repo), own = await maybe(repo,["config","--get","branch." + branch + ".remote"]);
-    const remote = own && all.includes(own) ? own : all.length === 1 ? all[0] : all.includes("origin") ? "origin" : undefined;
+    const all = await remoteNames(repo), own = all.includes("origin") ? "origin" : await maybe(repo,["config","--get","branch." + branch + ".remote"]);
+    const remote = own && all.includes(own) ? own : all.length === 1 ? all[0] : undefined;
     if (!remote) throw new ServerError("no-remote",all.length ? "원격이 여러 개라 올릴 곳을 정할 수 없습니다." : "이 저장소에는 원격이 없습니다.");
     const base = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(await askRemote(repo,["--symref"],await pushAddress(repo,remote),"HEAD",alone))?.[1];
     if (!base) throw new ServerError("no-branch","원격의 기본 브랜치를 알 수 없습니다.");

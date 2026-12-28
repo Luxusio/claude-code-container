@@ -5,7 +5,9 @@ import { closeSync, fstatSync, openSync, readSync, rm, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
+import { leadsAway } from "../../process/adapters/git-places.js";
 import { endTree } from "../../process-tree.js";
+import { awayText } from "./files.js";
 import type { Closed } from "./links.js";
 
 /**
@@ -164,10 +166,11 @@ const afterTime = (time: number, late: () => void) => {
  */
 export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 1024,timeout = 20000,signal,onData}: Question): Promise<Answer> {
     const base = ["--no-pager",...settings([...never,"core.untrackedCache=false","log.showSignature=false","core.hooksPath=" + devNull,"gc.auto=0","maintenance.auto=false",...config])];
+    const all = environment({LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env}), away = leadsAway(cwd,all);
+    if (away) return Promise.resolve({code:128,out:Buffer.alloc(0),err:awayText(away)});
     return new Promise((ok,fail) => {
         // Its own session: ssh cannot reach the terminal of the server, and Ctrl+C there does not break a clone in half.
-        const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],
-            env:environment({LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env})});
+        const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],env:all});
         const chunks: Buffer[] = [];
         let size = 0, err = "", stopped: Answer["stopped"];
         const stop = (reason: Answer["stopped"]) => {
@@ -241,6 +244,8 @@ export function change(cwd: string, args: New, options?: WriteOptions): Promise<
 export function change(cwd: string, args: Args, options: WriteOptions & {closed: Closed}): Promise<Written>;
 export function change(cwd: string, args: Args, options: WriteOptions = {}): Promise<Written> {
     const {input,env = {},idle = Infinity,timeout = idle === Infinity ? 15 * 60000 : 24 * 3600000,config = [],signal} = options, record = recorder.getStore();
+    const all = environment(env), away = leadsAway(cwd,all);
+    if (away) return Promise.resolve({code:128,output:awayText(away),timedOut:false,cancelled:false});
     const output = sink(), answer = options.answer ? sink() : undefined;
     const release = () => { output.close(); answer?.close(); };
     return new Promise((ok,fail) => {
@@ -248,7 +253,7 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         // Automatic cleanup would drop registrations of working copies that only containers can see.
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
         const child = spawn(hostProgram("git"),["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
-            {cwd,shell:false,windowsHide:true,detached:own,stdio,env:environment(env)});
+            {cwd,shell:false,windowsHide:true,detached:own,stdio,env:all});
         if (child.pid) { record?.begin(cwd,child.pid,options.removes); options.started?.(child.pid); }
         let timedOut = false, cancelled = false, size = 0, last = performance.now(), stopping: Promise<void> | undefined;
         // Windows knows only one way to end a program.
@@ -274,10 +279,10 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
             // Until everything of it has ended, nobody else may change the repository.
             await stopping;
             done();
-            const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
+            const said = answer?.read(0), printed = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
             release();
             // Of a progress line only its last state is worth reading.
-            ok({code,timedOut,cancelled,output:redact(all).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
+            ok({code,timedOut,cancelled,output:redact(printed).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
         });
     });
 }

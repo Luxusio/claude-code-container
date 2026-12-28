@@ -119,6 +119,14 @@ describe("a submodule", () => {
         await f.stage(await f.rows("sub","unstaged"));
         expect(box.git("ls-files","--stage","sub").split(" ")[1]).toBe(before);
     });
+    it("that waits at the update of another branch is no work of the user either", async () => {
+        const sub = join(box.root,"sub");
+        box.git("switch","-qc","side");
+        const second = next("2\n"); inside(sub,"fetch","-q"); inside(sub,"checkout","-q",second); box.git("commit","-qam","update");
+        // The other branch records a commit that the folder does not have.
+        box.git("switch","-q","main"); box.git("update-index","--cacheinfo","160000," + next("3\n") + ",sub"); box.git("commit","-qm","newer");
+        expect(await behind()).toEqual([true]);
+    });
     it("in which the user has gone on is", async () => {
         inside(join(box.root,"sub"),"commit","-q","--allow-empty","-m","own");
         expect(await behind()).toEqual([false]);
@@ -162,7 +170,7 @@ describe("a push", () => {
         box.git("config","branch.main.pushRemote",join(box.home,"fork.git"));
         expect(await place()).toBeUndefined();
     });
-    it("of an automation goes where the merge request is made, unless the branch follows another remote", async () => {
+    it("of an automation goes where the merge request is made, also if the branch follows another remote", async () => {
         for (const name of ["origin","fork"]) box.git("push","-q",name,"main");
         const has = (name: string) => inside(join(box.home,name + ".git"),"branch","--list","job*","--format=%(refname:short)");
         const publish = () => f.services.git!.publish!(f.base.project,f.base.checkout);
@@ -172,7 +180,12 @@ describe("a push", () => {
         expect([has("origin"),has("fork")]).toEqual(["job",""]);
         box.git("switch","-qc","job2"); save("a","3\n"); box.git("config","branch.job2.remote","fork");
         await publish();
-        expect([has("origin"),has("fork")]).toEqual(["job","job2"]);
+        expect([has("origin"),has("fork")]).toEqual(["job\njob2",""]);
+        // Without an `origin` it is the one that the branch follows.
+        box.git("remote","rename","origin","other");
+        box.git("switch","-qc","job3"); save("a","4\n"); box.git("config","branch.job3.remote","fork");
+        await publish();
+        expect([has("origin"),has("fork")]).toEqual(["job\njob2","job3"]);
     });
     it("leaves time for a sign-in, and is not ended while data flows", async () => {
         const timers = vi.spyOn(globalThis,"setTimeout"), waits = () => timers.mock.calls.map(([,time]) => time ?? 0), push = {kind:"push" as const,remote:"origin",target:"main"};
