@@ -19,7 +19,7 @@ export const createToolFeature: FeatureFactory = ({events}) => {
         toolList:reading(z.strictObject({}),async () => ({tools:await list()})),
         /** Whether a tool that its maker offers as an npm package can be installed. */
         toolNpm:reading(z.strictObject({}),async () => ({npm:await npmBy()})),
-        toolChoose:action(z.strictObject({tool:z.enum(tools),file:typed(z.string().trim().min(1).max(4096).transform(inQuotes).refine(isAbsolute),"Enter the full path of the program.").nullable()}),async ({tool,file}) => {
+        toolChoose:action(z.strictObject({tool:z.enum(tools),file:typed(z.string().trim().min(1).max(4096).transform(inQuotes).refine(isAbsolute),"프로그램 파일의 전체 경로를 입력하세요.").nullable()}),async ({tool,file}) => {
             if (file !== null) {
                 const result = await localTools.try(file);
                 if (!("found" in result)) {
