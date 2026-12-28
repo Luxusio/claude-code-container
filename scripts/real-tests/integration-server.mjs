@@ -378,7 +378,7 @@ async function page({connection,project,close}) {
         await server.api("integrationLimitSave",{limit:50});
         await turnOn(server.api,forge);
         await press("연결 추가");
-        await page.waitForFunction(() => [...document.querySelectorAll(".ui-select")].some(e => e.offered.some(o => o.label === "Forge (플러그인)")));
+        await panel.page().waitForFunction(() => [...document.querySelectorAll(".ui-select")].some(e => e.offered.some(o => o.label === "Forge (플러그인)")));
         await pickFrom(panel.getByLabel(/^서비스/),{label:"Forge (플러그인)"});
         await panel.getByLabel(/^주소/).fill("https://bob:pa55word@forge.example");
         await press("저장");
@@ -482,7 +482,7 @@ async function page({connection,project,close}) {
         await tools.getByRole("button",{name:"저장소",exact:true}).click();
         const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
         await repos.getByRole("button",{name:"원격 저장소 추가"}).click();
-        await page.waitForFunction(() => [...document.querySelectorAll(".ui-select")].some(e => e.offered.some(o => o.label === "Forge (연동)")));
+        await services.page().waitForFunction(() => [...document.querySelectorAll(".ui-select")].some(e => e.offered.some(o => o.label === "Forge (연동)")));
         await pickFrom(services,{label:"Forge (연동)"});
         await repos.getByRole("button",{name:"찾기"}).click();
         await repos.getByRole("button",{name:"team/forge-app"}).waitFor();
