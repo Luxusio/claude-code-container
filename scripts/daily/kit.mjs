@@ -4,7 +4,7 @@
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -15,6 +15,8 @@ import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
 
 const require = createRequire(import.meta.url), windows = process.platform === "win32";
+// npm unpacks this program of node-pty without the right to run it. CCC sees to that itself, for its own copy.
+if (process.platform === "darwin") chmodSync(join(dirname(require.resolve("node-pty/package.json")),"prebuilds/darwin-" + process.arch,"spawn-helper"),0o755);
 const pty = require("node-pty"), { Terminal } = require("@xterm/headless");
 const tools = process.env.DAILY_TOOLS, prefix = process.env.DAILY_CCC, out = process.env.DAILY_OUT;
 if (!tools || !prefix || !out) throw new Error("Start the tasks with scripts/daily/run.mjs.");

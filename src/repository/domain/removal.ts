@@ -2,7 +2,10 @@
 export interface WorkFacts {
     locked: boolean;
     operation?: string;
+    /** Without those in `open`. */
     changes: number;
+    /** Files that Git counts as changed only because it cannot read them: another program keeps them from everyone on Windows. */
+    open?: string[];
     unpushed: number;
     submoduleWork: string[];
     /** Folders that stay and use a repository in this one. */
@@ -36,6 +39,7 @@ const checks: [code: string, message: string, applies: (f: RemovalFacts) => bool
     ["environment-unknown","Docker does not say whether a container still uses this folder. Check that it answers, then try again.",f => f.containersUnknown === true],
     ["locked","This worktree is locked. Unlock it with Git first.",f => f.locked],
     ["operation","Finish or abort the running Git operation first.",f => f.operation !== undefined],
+    ["files-open","Another program has a file in this folder open.",f => !!f.open?.length],
     ["dirty","This folder has changes that are not committed.",f => f.changes > 0],
     ["unpushed","This branch has commits that exist nowhere else. Push or merge them first.",f => f.unpushed > 0],
     ["submodule-work","A submodule has changes that are not committed.",f => f.submoduleWork.length > 0],

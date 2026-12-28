@@ -4,6 +4,11 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { assertWorkspaceReady, getWorkspacePath, getWorktreeGitMounts, isWorktreeWorkspace, listWorkspaces } from "../worktree.js";
 import { lostAlsoWithForce } from "../workspace/composition/removal.js";
+import { moveAside } from "../workspace/adapters/quarantine.js";
+import { heldWork } from "../repository/application/held-work.js";
+import { workObjections } from "../repository/domain/index.js";
+import { nativeGit } from "../repository/adapters/git.js";
+import { readLink } from "../git/adapters/files.js";
 import { workInWorkspace } from "../workspace/composition/shared-rules.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
 import { open, remove } from "./helpers/workspace-commands.js";
@@ -347,6 +352,10 @@ it.skipIf(process.platform === "win32")("keeps who may enter a copied folder", a
     expect((await remove(folder,"feature")).errors).toEqual([]);
 });
 
+it("has nothing to say against deleting a workspace that is not there", async () => {
+    expect(await workInWorkspace(repository("work"),at("work--feature"),() => [])).toEqual([]);
+});
+
 it("deletes the workspace of another branch only by the name of that branch", async () => {
     const folder = repository("work"), {path} = await open(folder,"feature-a");
     expect(getWorkspacePath(folder,"feature/a")).toBe(path);
@@ -564,4 +573,22 @@ it.skipIf(process.platform === "win32")("puts a workspace back before it writes 
     expect(existsSync(join(path,"a.txt"))).toBe(true);
     git(folder,"worktree","unlock",path);
     expect((await remove(folder,"feature")).errors).toEqual([]);
+});
+
+it("names the program that has a file open, and not a change that nobody made", async () => {
+    // Git counts a file as changed that it cannot read. Only Windows lets a program keep others from it.
+    const path = repository("shop"), link = readLink(path);
+    if (link.kind !== "repository") throw new Error(link.kind);
+    writeFileSync(join(path,"base.txt"),"unreadable\n");
+    const look = async (names: string[]) => workObjections((await heldWork({...nativeGit,open:async () => names},path,link)).facts).map(o => o.code);
+    expect(await look(["base.txt"])).toEqual(["files-open"]);
+    writeFileSync(join(path,"mine.txt"),"mine\n");
+    expect(await look(["base.txt"])).toEqual(["files-open","dirty"]);
+    expect(await look([])).toEqual(["dirty"]);
+});
+it("says on Windows that another program keeps a folder, and repeats any other error", () => {
+    const fails = (code: string, platform: NodeJS.Platform) => () => moveAside("C:/shop--side","C:/aside",() => { throw Object.assign(new Error(code + ": rename"),{code}); },platform);
+    for (const code of ["EPERM","EBUSY","EACCES"]) expect(fails(code,"win32")).toThrow(/^Another program uses C:\/shop--side .* Close that program/);
+    expect(fails("ENOSPC","win32")).toThrow("ENOSPC: rename");
+    expect(fails("EPERM","linux")).toThrow("EPERM: rename");
 });

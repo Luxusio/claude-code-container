@@ -49,7 +49,7 @@ await task("G1","하루 일",async t => {
 
 async function day(t) {
     const files = {"mise.toml":"[tools]\n"}, shop = t.folder("가게 shop",{git:true,files:{...files,"읽어보기.md":"# 가게\n"}}), notes = t.folder("notes",{git:true,files:{...files,"todo.md":"- none\n"}});
-    const remote = t.folder("팀 저장소.git"), copy = join(t.home,"가게 shop--새-메뉴");
+    const before = new Set(t.running().map(p => p.pid)), remote = t.folder("팀 저장소.git"), copy = join(t.home,"가게 shop--새-메뉴");
     t.git(remote,"init","-q","--bare","-b","main");
     t.git(shop,"remote","add","origin",remote);
     t.git(shop,"push","-q","-u","origin","main");
@@ -168,7 +168,7 @@ async function day(t) {
         await project("가게 shop").click(); await delay(1500); await shot("git-again");
         if (!await git.row("가게 shop--새-메뉴").isVisible()) { if (!await git.panel.isVisible()) await page.getByRole("button",{name:"변경",exact:true}).first().click(); await page.getByRole("button",{name:"크게 보기"}).click(); } await git.rest();
         await git.menu("가게 shop--새-메뉴","제거"); await delay(2500); await shot("remove-copy-2");
-        await git.press("제거").click({timeout:8000}); await git.done(); await until(() => !existsSync(copy),"the folder of the copy is gone"); await shot("copy-removed");
+        await git.press("제거").click({timeout:8000}); await git.done(); await until(() => !existsSync(copy),"the folder of the copy is gone"); assert.ok(!containers(t.home).some(c => c.name === ofCopy),"its container is gone"); await shot("copy-removed");
         await git.menu("새-메뉴","삭제"); await delay(1000); await shot("remove-branch"); if (await git.sheet.isVisible()) await git.press("삭제").click(); await git.done(); await until(() => !t.git(shop,"branch","--list","새-메뉴"),"the branch is gone"); await shot("branch-removed");
     });
     await t.step("both projects leave the list, and the server ends",async () => {
@@ -191,10 +191,10 @@ async function day(t) {
             const [,line] = /```\n(.+)\n```/.exec(text) ?? []; assert.ok(line,text);
             const forced = await command(cwd,line); console.log(forced.text); assert.equal(forced.code,0,forced.text);
         }
-        // The container of the copy that was removed is stopped, and `ccc clean` would take it. Not done here, because that takes the images too.
-        const left = containers(t.home); assert.deepEqual(left.map(c => [c.name,c.state]),[[ofCopy,"exited"]]);
-        const {text} = await command(shop,"ccc clean --dry-run"); console.log(text); assert.ok(text.includes(ofCopy),text);
-        await until(() => !t.running().length,"nothing of CCC runs",45000).catch(error => { throw new Error(t.running().map(p => p.pid + " " + p.command.slice(0,150)).join("\n"),{cause:error}); });
+        assert.deepEqual(containers(t.home).map(c => c.name),[]);
+        // By design two go on: what keeps the output of ended sessions for half an hour, and the one that holds devices.
+        const left = () => t.running().filter(p => !before.has(p.pid) && !/owner-process|broker-entry/.test(p.command));
+        await until(() => !left().length,"nothing of CCC runs",45000).catch(error => { throw new Error(left().map(p => p.pid + " " + p.command.slice(0,150)).join("\n"),{cause:error}); });
         assert.equal(t.git(shop,"status","--porcelain"),""); assert.equal(t.git(shop,"worktree","list","--porcelain").match(/^worktree /gm).length,1);
         assert.deepEqual(readdirSync(t.home).filter(name => name.includes("새-메뉴") || name.startsWith(".ccc-")),[]);
         assert.equal(readFileSync(join(notes,"todo.md"),"utf8"),"- 우유 사기\n");
