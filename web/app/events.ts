@@ -54,6 +54,8 @@ export function createEvents(connection: Connection) {
     return {
         start() {
             if (!connection.online()) missed = true;
+            // The panels began to read when the server was found. What happened since then comes with the first answer.
+            else after = connection.happened();
             void run();
         },
         on(types: string[], handle: Handler) {
