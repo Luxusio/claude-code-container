@@ -12220,7 +12220,7 @@ async function main() {
     }
     if (tool === 'process-inventory') {
         const probeArgs = args[0] === '-WindowStyle' && args[1] === 'Hidden' ? args.slice(2) : args;
-        const posixInventory = probeArgs.length === 2 && probeArgs[0] === '-eo' && probeArgs[1] === 'args=';
+        const posixInventory = probeArgs.join(' ') === '-ww -eo args=';
         const windowsInventory = probeArgs.length === 4 && probeArgs[0] === '-NoProfile' && probeArgs[1] === '-NonInteractive'
             && probeArgs[2] === '-Command' && probeArgs[3] === ${JSON.stringify(brokerEmulatorInventory)};
         if (!posixInventory && !windowsInventory) throw Error('unallocated process inventory operation');
@@ -12565,7 +12565,7 @@ cp.spawn = function(command, args = [], options = {}) {
         }
     }
     const probeArgs = args[0] === '-WindowStyle' && args[1] === 'Hidden' ? args.slice(2) : args;
-    const posixInventory = command === '/bin/ps' && probeArgs.length === 2 && probeArgs[0] === '-eo' && probeArgs[1] === 'args=';
+    const posixInventory = command === '/bin/ps' && probeArgs.join(' ') === '-ww -eo args=';
     const windowsInventory = path.win32.basename(command).toLowerCase() === 'powershell.exe' && probeArgs.length === 4
         && probeArgs[0] === '-NoProfile' && probeArgs[1] === '-NonInteractive' && probeArgs[2] === '-Command'
         && probeArgs[3] === ${JSON.stringify(brokerEmulatorInventory)};
@@ -12779,7 +12779,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             expect(stopped, JSON.stringify(stopped)).toMatchObject({status: 200, body: {ok: true, result: {device: {status: 'stopped', bootReady: false}}}});
             expect(fixture.nativeCalls()).toContainEqual(expect.objectContaining({tool: 'process-inventory', args: process.platform === 'win32'
                 ? ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-Command', brokerEmulatorInventory]
-                : ['-eo', 'args=']}));
+                : ['-ww', '-eo', 'args=']}));
             expect(fixture.records()).toEqual([expect.objectContaining({...fixture.initial, status: 'stopped', bootReady: false, preferences: {keep: 'exact-publication-witness'}})]);
         } finally {await fixture.dispose();}
     });
@@ -12797,7 +12797,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             expect(stopped, JSON.stringify(stopped)).toMatchObject({status: 200, body: {ok: true, result: {device: {status: 'stopped', bootReady: false}}}});
             expect(fixture.nativeCalls()).toContainEqual(expect.objectContaining({tool: 'process-inventory', args: process.platform === 'win32'
                 ? ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-Command', brokerEmulatorInventory]
-                : ['-eo', 'args=']}));
+                : ['-ww', '-eo', 'args=']}));
             expect(fixture.records()).toEqual([expect.objectContaining({...fixture.initial, status: 'stopped', bootReady: false})]);
         } finally {await fixture.dispose();}
     });
