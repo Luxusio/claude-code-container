@@ -25,6 +25,7 @@ function answerTo(request) {
     return {text,out:[{type:"text",text:"답: " + text.split("\n").at(-1).slice(0,60)}]};
 }
 export async function model() {
+    let last = "";
     const server = createServer((req,res) => {
         let body = "";
         req.on("data",d => { body += d; }).on("end",() => {
@@ -32,6 +33,7 @@ export async function model() {
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});
             const request = JSON.parse(body), {text,out} = answerTo(request), stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
+            if (request.tools?.length) last = body;
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};
             const events = [["message_start",{message}],...out.flatMap((c,index) => [["content_block_start",{index,content_block:c.type === "text" ? {type:"text",text:""} : {...c,input:{}}}],
                 ["content_block_delta",{index,delta:c.type === "text" ? {type:"text_delta",text:c.text} : {type:"input_json_delta",partial_json:JSON.stringify(c.input)}}],["content_block_stop",{index}]]),
@@ -45,5 +47,5 @@ export async function model() {
         });
     });
     await new Promise(done => server.listen(0,"127.0.0.1",done));
-    return {port:server.address().port,close() { server.closeAllConnections(); server.close(); }};
+    return {port:server.address().port,/** Whether the last turn told the model of this skill or tool. */ knows:name => last.includes(name),close() { server.closeAllConnections(); server.close(); }};
 }
