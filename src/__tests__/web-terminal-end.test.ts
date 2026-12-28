@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StandInElement, standInPage } from "./helpers/page-elements.js";
 
 interface Drawn { options: {linkHandler: {activate(event: unknown, address: string): void}; macOptionClickForcesSelection?: boolean}; modes: {mouseTrackingMode?: string}; type(data: string): void }
-const {ask,drawn} = vi.hoisted(() => ({ask:vi.fn(async (_question: {text?: string}) => true),drawn:[] as unknown[]}));
+const {ask,drawn} = vi.hoisted(() => ({ask:vi.fn(async (_question: {text?: string; signal?: AbortSignal}) => true),drawn:[] as unknown[]}));
 vi.mock("../../web/app/questions",() => ({ask}));
 vi.mock("@xterm/xterm",() => ({Terminal:class {
     type: (data: string) => void = () => undefined;
@@ -179,4 +179,18 @@ it("opens a link of a program after showing its address", async () => {
     term.options.linkHandler.activate({},"https://example.org/a");
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith("https://example.org/a","_blank","noopener,noreferrer"));
     view.dispose();
+});
+
+it("takes the question about a link away with its terminal", async () => {
+    const {view,term} = await typing(), signal = () => ask.mock.calls.at(-1)![0].signal!;
+    Object.assign(window,{open:vi.fn()});
+    term.options.linkHandler.activate({},"https://example.org/a");
+    await vi.waitFor(() => expect(signal().aborted).toBe(false));
+    view.setVisible(false);
+    expect(signal().aborted).toBe(true);
+    view.setVisible(true);
+    term.options.linkHandler.activate({},"https://example.org/a");
+    expect(signal().aborted).toBe(false);
+    view.dispose();
+    expect(signal().aborted).toBe(true);
 });

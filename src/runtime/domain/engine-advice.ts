@@ -21,8 +21,9 @@ function remoteHost(address: string): string {
     return /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)$/i.test(hostname) ? "" : host;
 }
 const refuses = (said: string) => /permission denied while trying to connect|dial unix [^\n]*: connect: permission denied|pipe\/[^\n]*access is denied/i.test(said);
-/** Colima has one folder for each profile. */
-const colimaProfile = (address: string) => /\/(?:\.colima|\.config\/colima)\/([^/]+)\/docker\.sock$/.exec(address)?.[1];
+/** Colima has one folder for each profile. An older one had the socket of the default profile beside them. */
+const colimaProfile = (address: string) => /\/\.colima\/docker\.sock$/.test(address) ? "default"
+    : /\/(?:\.colima|\.config\/colima)\/([^/]+)\/docker\.sock$/.exec(address)?.[1];
 export function engineCause(said: string, {runtime, address, machine}: Pick<EngineConnection, "runtime" | "address" | "machine">): EngineCause | undefined {
     // First, because the other computer can be the one that refuses.
     if (!machine && remoteHost(address ?? "")) return "remote";

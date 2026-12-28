@@ -7,6 +7,7 @@ import { createTexts } from "../app/drafts";
 import { createReading } from "../app/reading";
 import { mountNotices } from "../inbox/panel";
 import { button, checkbox, details, h, iconButton, menu, row, setButton, textarea, timeText } from "../ui";
+import { unsendable } from "../ui/atoms/input";
 import { dot } from "../ui/atoms/badge";
 import { addIcons } from "../ui/atoms/icon";
 import { atOnce } from "../ui/atoms/toggle";
@@ -26,7 +27,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
     const reading = createReading(app), problem = h("div"), asks = h("div"), live = h("div",{class:"item-live",hidden:true}), title = h("h2"), meta = h("p",{class:"ui-quiet"}), needs = h("div",{class:"item-needs",hidden:true}), body = h("div",{class:"item-body"});
     const steps = h("section",{hidden:true}), ways = h("section"), log = h("section",{class:"item-log"}), options = iconButton("more","작업 메뉴"), pictures = new Map<string,string>();
     let id: string | undefined, visible = false, life = new AbortController(), notices = 0, sending = false;
-    const field = textarea({rows:1,max:8192,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => drawWrite()}), send = iconButton("up","보내기",() => say());
+    const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => drawWrite()}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
     const write = h("div",{class:"item-write"},h("div",{},field,send));
     root.replaceChildren(h("div",{class:"item"},h("div",{class:"item-main"},h("div",{class:"item-top"},button("작업 목록",back,{kind:"quiet",icon:"back"}),options),title,meta,problem,
@@ -87,7 +88,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         write.hidden = !t?.session;
         field.disabled = !runs;
         field.placeholder = runs ? "이 작업에 대해 말하기" : "세션이 끝나서 말할 수 없습니다";
-        setButton(send,{busy:sending,blocked:!runs ? "세션이 끝났습니다." : field.value.trim() ? "" : "할 말을 입력하세요."});
+        setButton(send,{busy:sending,blocked:!runs ? "세션이 끝났습니다." : unsendable(field.value,8192,"할 말을 입력하세요.")});
     }
     const by = (e: Entry, t: TaskRow) => e.by.kind === "user" ? "사용자" : app.sessionName?.(t.project,e.by.session) ?? "에이전트";
     function draw(now: Known | undefined) {
@@ -163,7 +164,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
     field.addEventListener("keydown",event => {
         if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
-        void say();
+        send.click();
     });
     function forget() {
         life.abort();

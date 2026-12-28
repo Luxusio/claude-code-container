@@ -12,6 +12,7 @@ describe("advice for an engine that does not answer", () => {
         ["another computer from a variable", "", { address: "tcp://build.test:2376", chosenBy: "DOCKER_HOST" }, /computer build\.test:2376 \(DOCKER_HOST\).*Remove DOCKER_HOST/],
         ["another computer from a context", "", { address: "ssh://build.test" }, /computer build\.test,.*docker context use default/],
         ["Colima", "", { platform: "darwin", address: "unix:///Users/a/.colima/default/docker.sock" }, /colima start/],
+        ["Colima at its old address", "", { platform: "darwin", address: "unix:///Users/a/.colima/docker.sock" }, /colima start\.$/],
         ["another profile of Colima", "", { platform: "darwin", address: "unix:///Users/a/.config/colima/work/docker.sock" }, /colima start work/],
         ["another computer that refuses the user", refused, { address: "ssh://build.test" }, /build\.test, which refuses your user.*allow your user there/],
         ["a user without the right on a Mac", refused, { platform: "darwin" }, /start it as your own user/],
