@@ -549,8 +549,8 @@ it go on, but new ones do not start there. Then choose, for each container:
   settings are deleted with it. Then run the `ccc rm` command that the refusal prints, and start again. On the page:
   **계정 및 설정 → 실행 환경 → 교체**.
 - **Keep the access**, for trusted work only. Copy what you need here too: the setting keeps the access, not the
-  container. `ccc` recreates a container of an older version without asking, at the latest at the first start after it
-  stopped. On the page a stopped one needs **교체**. Run `ccc docker-access on` in the folder, or turn on
+  container. Once it stopped, `ccc` may have to make a container of an older version anew, and asks before. On the page
+  a stopped one needs **교체**. Run `ccc docker-access on` in the folder, or turn on
   **컨테이너에서 Docker 사용** on the page.
 
 An older `~/.ccc` keeps working where it is, with its logins. See [Files on the host](#files-on-the-host).

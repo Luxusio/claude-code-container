@@ -39,8 +39,7 @@ function socketAccessGuidance(command: string) {
         + "and left the container unchanged.\n"
         + `Copy what you need from it first: files outside the project and the mounted settings are deleted with it. Then run in ${command}\n`
         + "Then retry your original command. To keep the access for trusted work, run ccc docker-access on in this folder instead."
-        + " Copy the files first in that case too: CCC recreates a container made with another image or other settings "
-        + "without asking, at the latest after it stopped.";
+        + " Copy the files first in that case too: once it stopped, CCC may have to make it anew, and asks you before.";
 }
 
 /** A copyable command scoped to the selected workspace, profile and runtime. */
@@ -70,7 +69,7 @@ export function formatContainerLifecycleCommandHint(request: {
 
 /** Errors that CCC raises on purpose. Their message is for the user, and a stack would hide it. They are known by name,
  *  because this command does not load the server that defines them. */
-const expected = ["AgentError", "ContainerEngineUnavailableError", "FolderAttachError", "FolderInUseError", "ProjectError", "ServerError", "TerminalError"];
+const expected = ["AgentError", "ContainerEngineUnavailableError", "ContainerReplacementDeclinedError", "FolderAttachError", "FolderInUseError", "ProjectError", "ServerError", "TerminalError"];
 
 /** The error that CCC raised on purpose, also when a step around it added its own. */
 function cause(error: unknown): unknown {

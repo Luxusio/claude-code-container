@@ -8,6 +8,7 @@ import {createNativeContainerExecPorts} from "../../container/composition/contai
 import {assertBindMountSourceIdentity, captureBindMountSourceIdentity} from "../../container/adapters/container-mount-observations.js";
 import {inspectSessionContainerOwnership} from "../../docker.js";
 import * as nativeRuntime from "../../container-runtime.js";
+import {formatContainerStartupError} from "../../container-restart-guidance.js";
 import {getProjectId} from "../../utils.js";
 import {locksDir} from "../../home-layout.js";
 import {getActiveSessionsForContainer, getSessionsHoldingContainer} from "../../session.js";
@@ -53,7 +54,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         clipboardPortFile: () => "/owned/clipboard.port", clipboardConnection: () => ({}),
         worktreeMounts: () => [], containerName: () => "ccc-repo",
         containerStatus: () => ({exists: true, running: Boolean(options.running), containerId: options.running ? "final-id" : "setup-id", imageId: "image-id"}),
-        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => undefined,
+        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: vi.fn(async () => undefined), prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async setupLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T> { return operation(stateGuard); },
@@ -95,6 +96,43 @@ async function settled<T>(promise: Promise<T>) {
     try { return {ok: true as const, value: await promise}; }
     catch (error) { return {ok: false as const, error}; }
 }
+
+describe("a stopped container that has to be made anew", () => {
+    function outdated() {
+        const f = fixture(), start = f.ports.startContainer, removed = vi.fn(), held = new Set<string>();
+        for (const lock of ["setupLock", "stateLock", "lifecycleLock"] as const) {
+            const take = f.ports[lock] as (...args: unknown[]) => Promise<unknown>;
+            Object.assign(f.ports, {[lock]: async (...args: unknown[]) => { held.add(lock); try { return await take(...args); } finally { held.delete(lock); } }});
+        }
+        f.ports.startContainer = (path, ensure, options) => {
+            options.replacementGuard(() => { options.assertReplacementApproved({containerId: "setup-id", running: false, reason: "image changed"}); removed(); });
+            return start(path, ensure, options);
+        };
+        const ask = vi.fn<ContainerExecPorts<symbol>["askReplacement"]>();
+        f.ports.askReplacement = async replacement => { expect([...held]).toEqual([]); return ask(replacement); };
+        return {...f, ask, removed};
+    }
+
+    it("asks once, without holding a lock, and goes on after a yes", async () => {
+        const f = outdated();
+        f.ask.mockResolvedValue(true);
+        await expect(f.exec("/repo", ["codex"])).resolves.toBe(0);
+        expect(f.ask).toHaveBeenCalledExactlyOnceWith({containerId: "setup-id", running: false, reason: "image changed"});
+        expect(f.removed).toHaveBeenCalledOnce();
+    });
+
+    it.each([[false, true, 1], [undefined, true, 1], [true, false, 0]] as const)("removes nothing and names the ways on: answer %s, interactive %s", async (answer, interactive, asked) => {
+        const f = outdated();
+        f.ask.mockResolvedValue(answer);
+        const result = await settled(f.exec("/repo", ["codex"], {interactive}));
+        expect(f.ask).toHaveBeenCalledTimes(asked);
+        expect(f.removed).not.toHaveBeenCalled();
+        expect(f.ports.launchCommand).not.toHaveBeenCalled();
+        expect(f.ports.cleanupSession).toHaveBeenCalled();
+        const said = formatContainerStartupError(result.ok ? undefined : result.error);
+        expect(said).toMatch(/othing was removed[^]*docker cp setup-id:[^]*docker start setup-id[^]*answer y/);
+    });
+});
 
 describe("setup of a container that runs already", () => {
     /** The records as versions of CCC wrote them, for a process that lives: this one. */

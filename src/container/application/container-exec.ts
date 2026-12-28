@@ -1,5 +1,6 @@
 import type { ToolDefinition } from "../../tooling/domain/index.js";
 import type { RuntimeBindGuard } from "../../runtime/ports/index.js";
+import { ContainerReplacementDeclinedError, ContainerReplacementUnapprovedError, replacementDeclined } from "../domain/container-replacement.js";
 import type { ContainerExecOptions, ContainerExecPorts, ContainerExecReadinessPorts, ContainerExecReplacementPorts, ContainerExecReplacementReason } from "../ports/container-exec.js";
 
 export async function ensureContainerExecSetupAvailable(containerId: string, restart: () => Promise<string> | string, ports: Pick<ContainerExecReadinessPorts, "running" | "restarted">): Promise<string> {
@@ -155,6 +156,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 recreate();
                 return true;
             };
+            let approvedReplacement: string | undefined;
             const invocationStartedContainers = new Set<string>();
             // Once this invocation has observed a ready or positively started
             // target, later readiness retries must retain that exact identity.
@@ -178,6 +180,9 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                             clipboardPortFile: selectedPortFile,
                             profile,
                             replacementGuard: recreate => recreateInsideLifecycleLock(recreate, bindGuard),
+                            assertReplacementApproved: replacement => {
+                                if (replacement.containerId !== approvedReplacement) throw new ContainerReplacementUnapprovedError(replacement);
+                            },
                             onReady: (containerId, handoff) => {
                                 requiresLiveVerification = false;
                                 readyContainerId = containerId;
@@ -218,7 +223,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             // a simultaneous joiner cannot exec while the creator is still installing
             // commands or configuring the container.
             ports.report({ kind: "progress", phase: "setup" });
-            let containerName = await ports.setupLock(sessionContainerPrefix, async () => {
+            const prepare = () => ports.setupLock(sessionContainerPrefix, async () => {
                 startup = ports.prepareContainer();
                 let readyContainerName = await startContainer();
                 await ports.confirmOwnership();
@@ -304,9 +309,19 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                         ports.report({ kind: "ownership-unconfirmed" });
                     } catch { /* A diagnostic must not replace the setup failure. */ }
                 }
-                if (ports.isRestartRequired(error)) throw error;
+                if (ports.isRestartRequired(error) || error instanceof ContainerReplacementUnapprovedError) throw error;
                 throw ports.setupFailure(error);
             });
+            let containerName: string | undefined;
+            while (containerName === undefined) {
+                try { containerName = await prepare(); } catch (error) {
+                    if (!(error instanceof ContainerReplacementUnapprovedError)) throw error;
+                    // No lock is held here: other terminals go on while the user thinks.
+                    const answer = options.interactive === false ? undefined : await ports.askReplacement(error.replacement);
+                    if (!answer) throw new ContainerReplacementDeclinedError(replacementDeclined(error.replacement, answer === false, ports.runtime()));
+                    approvedReplacement = error.replacement.containerId;
+                }
+            }
 
             const clipboard = ports.clipboardConnection(clipboardSelection);
             const resolvedCmd = await attachContainerExecClipboardImage(

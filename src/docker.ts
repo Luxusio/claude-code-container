@@ -1701,7 +1701,7 @@ function startProjectContainerLocked(
     ensureDirs: () => void,
     options: ProjectContainerStartOptions = {},
 ): string {
-    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, onReady, onStarted, onBeforeMutation } = options;
+    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, assertReplacementApproved, onReady, onStarted, onBeforeMutation } = options;
     const initiallyRunningContainerId = options.expectedRunningId;
     if (bindGuard.root !== resolve(cccHome())) throw new Error("Container startup requires the current CCC home's bind-publication guard.");
     const { identity, imageId, existingContainerId } = prepared;
@@ -2122,6 +2122,7 @@ function startProjectContainerLocked(
             managedProjectPath: fullPath,
             initiallyRunningContainerId,
             replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
+            assertReplacementApproved,
             onRecreate,
         });
     } finally { takeStandInAway?.(); }

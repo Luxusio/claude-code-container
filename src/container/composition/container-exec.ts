@@ -6,10 +6,11 @@ import { accountEnvironment } from "../../credentials/domain/session-account.js"
 import { spawnSync } from "child_process";
 import { terminalEnvironment } from "../../tooling/domain/terminal-environment.js";
 import { basename, resolve } from "path";
+import { replacementQuestion } from "../domain/container-replacement.js";
 import type { ContainerExecPorts, ContainerExecReport, ContainerExecReplacementReason } from "../ports/container-exec.js";
 import { finishScript, runContainerCommand, sessionMarker } from "../../container-command.js";
 import { deviceBrokerSharing } from "../../device-broker-sharing.js";
-import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE } from "../../utils.js";
+import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt } from "../../utils.js";
 import { ensureExecClipboard, validateClipboardSelection } from "../../clipboard-server.js";
 import { clipboardPortFile } from "../../home-layout.js";
 import { runtimeCli, runtimeSpawnSync, getRuntimeInvocation, currentNativeRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "../../container-runtime.js";
@@ -154,6 +155,11 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         sessionClaims: getActiveSessionsForContainer,
         holdingClaims: getSessionsHoldingContainer,
         lockName: basename,
+        async askReplacement(replacement) {
+            if (!process.stdin.isTTY || !(process.stdout.isTTY || process.stderr.isTTY)) return undefined;
+            const answer = await prompt(replacementQuestion(replacement), true);
+            return answer === "y" || answer === "yes";
+        },
         async prepareDeviceBroker(path, profile) {
             const result = await ensureHostDeviceBroker({ ...deviceBrokerSharing(), cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],
                 bindHost: DEVICE_BROKER_DEFAULT_HOST, probeHost: DEVICE_BROKER_DEFAULT_HOST, startupTimeoutMs: 2500, keepStarting: true });

@@ -3842,6 +3842,21 @@ describe("docker.ts module exports", () => {
             expect(removedCall).toBeDefined();
         });
 
+        it("removes nothing before the user agreed, although the session guard allows it", () => {
+            mockExistsSync.mockReturnValue(false);
+            mockReplacementRuntime(JSON.stringify({
+                ...JSON.parse(fullCredentialMountsJson()),
+                State: { Running: false },
+                Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
+            }), { identityRunning: false });
+            const refused = new Error("nobody agreed");
+            expect(() => startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: replace => { replace(); return true; },
+                assertReplacementApproved: () => { throw refused; },
+            })).toThrow(refused);
+            expectNoContainerReplacement();
+        });
+
         it("refuses contract-drift replacement when the caller omits the session guard", () => {
             mockExistsSync.mockReturnValue(false);
             const driftMountsJson = JSON.stringify({
