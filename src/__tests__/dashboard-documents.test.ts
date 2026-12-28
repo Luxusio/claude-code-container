@@ -352,7 +352,7 @@ it("settings of an unreadable file come with the problem", async () => {
     writeFileSync(join(home,".ccc/config.json"),damaged);
     const {problem,...expected} = await call("settingsRead");
     expect(problem).toContain("~/.ccc/config.json");
-    await expect(call("settingsSave",{change:{defaultTool:"codex"},expected})).rejects.toThrow();
+    await expect(call("settingsApply",{general:{change:{defaultTool:"codex"},expected},documents:[]})).rejects.toThrow();
     expect(readFileSync(join(home,".ccc/config.json"),"utf8")).toBe(damaged);
 });
 
