@@ -1,6 +1,8 @@
 # The hands and eyes of a person at the desktop of Windows, for A3-windows-app.mjs.
 #   hands.ps1 look <picture>                     takes a picture of the screen, prints every window with what it says
 #   hands.ps1 press <window> <button> [seconds]  waits for a window whose title or text matches and clicks its button
+#   hands.ps1 front <program>                    brings the window of a program to the front, as a click in the taskbar does
+#   hands.ps1 away <program>                     minimizes the windows of a program
 #   hands.ps1 close <program>                    closes the window of a program, as its X does
 #   hands.ps1 front <program or title>           brings a window to the front, as the taskbar or a double click does
 param([string]$Do, [string]$A, [string]$B, [int]$Seconds = 60)
@@ -11,6 +13,7 @@ $ui = [Windows.Automation.AutomationElement]
 $all = [Windows.Automation.Condition]::TrueCondition
 Add-Type -Namespace Native -Name Mouse -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint what, UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint what, uint x, uint y, uint data, UIntPtr extra);
@@ -19,6 +22,9 @@ function Front($window) {
     # Windows lets only the program with the last input bring a window to the front, as a click in the taskbar would.
     [Native.Mouse]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [Native.Mouse]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
     if ($window.Current.NativeWindowHandle) { [void][Native.Mouse]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle) }
+}
+function Click($window, $element) {
+    Front $window
     Start-Sleep -Milliseconds 300
 }
 function Click($window, $element) {
@@ -45,8 +51,14 @@ if ($Do -eq "look") {
     exit 0
 }
 if ($Do -eq "front") {
-    foreach ($w in Windows) { if ((Program $w) -eq $A -or $w.Current.Name -match $A -and $A -match "\^") { Front $w; exit 0 } }
+    for ($end = (Get-Date).AddSeconds($Seconds); (Get-Date) -lt $end; Start-Sleep -Milliseconds 200) {
+        foreach ($w in Windows) { if ((Program $w) -eq $A -or $w.Current.Name -match $A -and $A -match "\^") { Front $w; "to the front: " + $w.Current.Name; exit 0 } }
+    }
     "No window of $A"; exit 1
+}
+if ($Do -eq "away") {
+    foreach ($w in Windows) { if ((Program $w) -eq $A) { [void][Native.Mouse]::ShowWindow([IntPtr]$w.Current.NativeWindowHandle, 6); "away: " + $w.Current.Name } }
+    exit 0
 }
 if ($Do -eq "close") {
     foreach ($w in Windows) { if ((Program $w) -eq $A) { foreach ($e in $w.FindAll("Descendants", $all)) {

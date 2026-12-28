@@ -155,6 +155,16 @@ it("gives what was left to whoever shows the thing under its later name", async 
     other.move("a","b");
     expect(await two.shows("b",other)).toBe("words");
 });
+it("has the words on the disk at every moment while their thing gets another name", async () => {
+    const one = await tab("one");
+    one.drafts.of("a").text = "words"; one.drafts.save(); await settled();
+    const put = rows.put, seen: string[] = [];
+    rows.put = async (client,all) => { await put(client,all); seen.push([...disk.values()].map(w => w.text).join()); };
+    one.drafts.move("a","b"); await settled();
+    rows.put = put;
+    expect(seen).toEqual([JSON.stringify(["talk b",JSON.stringify("words")])]);
+});
+
 it("asks for the same with the same id after the page ended before the answer", async () => {
     const ids: string[] = [], one = await tab("one");
     void one.wish().run("words",id => { ids.push(id); return new Promise(() => { /* the page ends */ }); });

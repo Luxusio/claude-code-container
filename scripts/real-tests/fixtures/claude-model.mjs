@@ -8,8 +8,7 @@ export const pictures = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
 /** Answers of one test, asked before the usual ones: `({text, results, tools, use})` gives the parts of an answer, `{status, message}` for a failure, or nothing. */
 export const replies = [];
-/** A new home in which the CLI asks nothing before its first turn. */
-/** Claude Code names a folder with / on every system. */
+/** A new home in which the CLI asks nothing before its first turn. It names a folder with / on every system. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
     projects:{[folder.replaceAll("\\","/")]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
 export const environment = port => ({ANTHROPIC_BASE_URL:"http://127.0.0.1:" + port,ANTHROPIC_API_KEY:key,DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"});
@@ -59,6 +58,7 @@ function answerTo(request, script) {
 }
 /** `script`: answers for one test. It gets the last words, the results of tools and `use(name,input)`, and returns a text, uses of tools or nothing. */
 export async function model(script) {
+    let last = "";
     const server = createServer((req,res) => {
         let body = "";
         // A character can come in two pieces.
@@ -67,6 +67,7 @@ export async function model(script) {
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});
             const request = JSON.parse(body), {text,out} = answerTo(request,script);
+            if (request.tools?.length) last = body;
             if (out.status) return json(out.status,{type:"error",error:{type:"api_error",message:out.message}});
             const stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};
@@ -82,5 +83,5 @@ export async function model(script) {
         });
     });
     await new Promise(done => server.listen(0,"127.0.0.1",done));
-    return {port:server.address().port,close() { server.closeAllConnections(); server.close(); }};
+    return {port:server.address().port,/** Whether the last turn told the model of this skill or tool. */ knows:name => last.includes(name),close() { server.closeAllConnections(); server.close(); }};
 }
