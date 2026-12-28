@@ -396,6 +396,10 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 if (path === "next") return reply(noted(caller, await nextOf(caller, data?.busy === true, signal)));
                 if (path === "entered") said.entered(caller, z.array(z.string()).max(64).parse(data?.ids));
                 if (path === "refused") said.refused(caller, z.array(z.string()).max(64).parse(data?.ids), data?.unsure === true);
+                if (path === "ended" && data?.reason === "aborted") {
+                    said.stopped(caller);
+                    if (turn !== undefined) ended.set(caller, [...ended.get(caller) ?? [], turn].slice(-20));
+                }
                 reply({});
                 // What waits comes with its next question.
                 return links.get(caller)?.();

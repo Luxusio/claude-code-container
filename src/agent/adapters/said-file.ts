@@ -7,7 +7,7 @@ import { featureDirectory, keepEarlier } from "../../server/adapters/json-store.
 import type { SavedSaid } from "../application/said.js";
 
 export const content = z.object({version:z.literal(2),sessions:z.record(z.string(),z.object({
-    said:z.array(z.object({id:z.string(),text:z.string(),at:z.number(),reach:z.enum(["waiting","handed","unsure","entered","refused","kept"])})),done:z.array(z.string())}))});
+    said:z.array(z.object({id:z.string(),text:z.string(),at:z.number(),reach:z.enum(["waiting","handed","unsure","entered","refused","kept"])})),done:z.array(z.string()),stops:z.array(z.number()).optional()}))});
 
 /** Version 1 knew no refused messages. */
 const current = (value: unknown) => typeof value === "object" && value !== null && "version" in value && value.version === 1 ? {...value,version:2} : value;

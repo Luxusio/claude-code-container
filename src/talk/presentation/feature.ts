@@ -5,7 +5,7 @@ import { commandWords } from "../../slash-words.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
-import { finder } from "../domain/entry.js";
+import { finder, withStops } from "../domain/entry.js";
 import { matching } from "../domain/find.js";
 import { projectFiles } from "../adapters/find.js";
 import { seenFrom } from "../adapters/seen-from.js";
@@ -88,10 +88,10 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
                 const said = outbox?.read(id);
                 services.delegation?.asks(project)?.settle(id,ask => !!ask.use && talk?.entries.some(e => e.id === ask.use && e.kind === "step" && e.state !== "running") === true);
                 const given = shown.of(project,{session:id,conversation});
-                const state = [conversation ?? "",talk?.version ?? 0,said?.listens ?? false,said?.busy ?? false,given.length,given.reduce((n,s) => n + s.files.reduce((m,f) => m + (f.pins?.length ?? 0),0),0),...asksOf(project,id).map(a => a.id.slice(0,8)),...said?.said.map(s => s.id.slice(0,8) + s.reach[0]) ?? []].join(" ").slice(0,4000);
+                const state = [conversation ?? "",talk?.version ?? 0,said?.listens ?? false,said?.busy ?? false,said?.stops.length ?? 0,given.length,given.reduce((n,s) => n + s.files.reduce((m,f) => m + (f.pins?.length ?? 0),0),0),...asksOf(project,id).map(a => a.id.slice(0,8)),...said?.said.map(s => s.id.slice(0,8) + s.reach[0]) ?? []].join(" ").slice(0,4000);
                 if (state === known && Date.now() < until) { await pause(lookMs); continue; }
-                return {state,...(state === known ? {} : {entries:talk?.entries ?? [],more:talk?.more ?? false,missed:talk?.missed ?? 0,shown:given,asks:asksOf(project,id)}),
-                    listens:said?.listens ?? false,busy:said?.busy ?? false,said:said?.said ?? [],entered:said?.entered ?? []};
+                return {state,...(state === known ? {} : {entries:withStops(talk?.entries ?? [],said?.stops ?? []),more:talk?.more ?? false,missed:talk?.missed ?? 0,shown:given,asks:asksOf(project,id)}),
+                    listens:said?.listens ?? false,busy:said?.busy ?? false,said:said?.said ?? [],entered:said?.entered ?? [],taken:said?.taken ?? []};
             }
         }),
         /** A conversation as its tool keeps it, wherever it was held. Needs no session, no project and no sign-in. */

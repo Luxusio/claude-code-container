@@ -43,7 +43,7 @@ export function claudeLine(value: unknown): Told[] {
         return quiet.has(word(part.type)) || word(part.type).endsWith("_tool_result") ? [] : [unknown];
     });
     if (line.type !== "user") return [];
-    const results = parts.filter(p => p.type === "tool_result").map(p => ({ends:word(p.tool_use_id),failed:p.is_error === true}));
+    const results = parts.filter(p => p.type === "tool_result").map(p => ({ends:word(p.tool_use_id),failed:p.is_error === true,...(record(line.permissionDecision).decision === "reject" ? {refused:true} : {})}));
     // What a tool gave back is no message of the user, and neither is what Claude wrote for itself.
     const origin = word(record(line.origin).kind);
     if (results.length || line.isMeta === true && proofOf(line,origin,"") !== "given" || line.isCompactSummary === true) return results;
