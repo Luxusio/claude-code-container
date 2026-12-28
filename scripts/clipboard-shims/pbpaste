@@ -36,6 +36,6 @@ if [ -z "$_ccc_clipboard_pinned" ] && [ -f /run/ccc/clipboard.port ] && [ -r /ru
     esac
 fi
 
-_data=$(curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" "$CCC_CLIPBOARD_URL/clipboard/text" 2>/dev/null) || { echo "pbpaste: clipboard server error" >&2; exit 1; }
+_data=$(curl -sf --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" "$CCC_CLIPBOARD_URL/clipboard/text" 2>/dev/null) || { echo "pbpaste: clipboard server error" >&2; exit 1; }
 [ -n "$_data" ] || { echo "pbpaste: clipboard is empty" >&2; exit 1; }
 printf '%s' "$_data"

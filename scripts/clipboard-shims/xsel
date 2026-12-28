@@ -68,13 +68,13 @@ done
 }
 
 if [ "$OUTPUT" = "1" ]; then
-    _data=$(curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" "$CCC_CLIPBOARD_URL/clipboard/text" 2>/dev/null) || { echo "xsel: clipboard server error" >&2; exit 1; }
+    _data=$(curl -sf --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" "$CCC_CLIPBOARD_URL/clipboard/text" 2>/dev/null) || { echo "xsel: clipboard server error" >&2; exit 1; }
     [ -n "$_data" ] || { echo "xsel: clipboard is empty" >&2; exit 1; }
     printf '%s' "$_data"
     exit 0
 fi
 
-_status=$(curl -fs --connect-timeout 3 --max-time 10 \
+_status=$(curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 \
     -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" \
     -H "Content-Type: text/plain;charset=utf-8" \
     --data-binary @- -o /dev/null -w '%{http_code}' \

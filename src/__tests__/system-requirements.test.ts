@@ -1,4 +1,5 @@
 // The requirements of doc/server/REQ__access-and-data.md that no test of a single area covers.
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
@@ -6,6 +7,7 @@ import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import ts from "typescript";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -17,6 +19,7 @@ import { notes } from "../../web/sessions/create.js";
 import { builtinSteps } from "../automation/adapters/steps.js";
 import { allowHostSocket, hostSocketAllowed } from "../docker-access.js";
 import { noted } from "../failure/adapters/incidents.js";
+import { environment } from "../plugin/adapters/process.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { protectShell } from "../server/adapters/environments.js";
 import { ServerError } from "../server/adapters/errors.js";
@@ -187,6 +190,26 @@ it("gives a plugin only the documented variables", async () => {
         // macOS itself adds the last one to every process.
         expect(names.filter(name => !documented.some(known => known.test(name)) && name !== "__CF_USER_TEXT_ENCODING")).toEqual([]);
     } finally { await s.feature.stop?.(); }
+});
+
+it("lets the Node.js of a plugin use the proxy of the user, except for this computer", async () => {
+    const asked: string[] = [], proxy = createServer((_,response) => response.end("proxy")), own = createServer((_,response) => response.end("own"));
+    for (const server of [proxy,own]) await new Promise<void>(done => server.listen(0,"127.0.0.1",done));
+    // Node.js asks a proxy for a tunnel to the service. This one answers in its place.
+    proxy.on("connect",(request,socket) => { asked.push(request.url!); socket.write("HTTP/1.1 200 OK\r\n\r\n"); proxy.emit("connection",socket); });
+    const at = (server: typeof proxy) => "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const code = `for (const url of ["http://service.invalid/x","${at(own)}/"]) console.log(await fetch(url).then(r => r.text(),() => "none"));`;
+    const run = async (address: string) => {
+        for (const name of ["HTTP_PROXY","http_proxy","HTTPS_PROXY","https_proxy"]) vi.stubEnv(name,address);
+        return (await promisify(execFile)(process.execPath,["--input-type=module","-e",code],{env:environment()})).stdout.split("\n").slice(0,2);
+    };
+    for (const name of ["NO_PROXY","no_proxy"]) vi.stubEnv(name,undefined);
+    try {
+        expect(await run(at(proxy))).toEqual(["proxy","own"]);
+        expect(asked).toEqual(["service.invalid:80"]);
+        // Node.js would not start with this one.
+        expect((await run("proxy.example:8080"))[1]).toBe("own");
+    } finally { for (const server of [proxy,own]) { server.close(); server.closeAllConnections(); } }
 });
 
 /** Sources that write below ~/.ccc/server without a literal name in `jsonStore`, and what they write there. */

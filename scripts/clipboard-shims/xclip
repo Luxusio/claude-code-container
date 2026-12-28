@@ -85,7 +85,7 @@ esac
 
 # Helper: fetch text endpoint, fail if empty
 _fetch_text() {
-    _data=$(curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" "$1" 2>/dev/null) || { echo "xclip: clipboard server error" >&2; exit 1; }
+    _data=$(curl -sf --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" "$1" 2>/dev/null) || { echo "xclip: clipboard server error" >&2; exit 1; }
     [ -n "$_data" ] || { echo "xclip: clipboard is empty" >&2; exit 1; }
     printf '%s' "$_data"
 }
@@ -98,7 +98,7 @@ _png="$(dirname "$0")/ccc-clipboard-png"
 _fetch_binary() {
     _tmp=$(mktemp)
     trap 'rm -f "$_tmp"' EXIT
-    if curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null && [ -s "$_tmp" ]; then
+    if curl -sf --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null && [ -s "$_tmp" ]; then
         "$2" "$_tmp"
     else
         echo "xclip: clipboard is empty or server error" >&2
@@ -135,7 +135,7 @@ case "$TARGET" in
     ""|UTF8_STRING|STRING|text/plain|text/plain\;charset=utf-8|text/plain\;\ charset=utf-8|text/plain\;charset=UTF-8|text/plain\;\ charset=UTF-8) ;;
     *) echo "xclip: only UTF-8 text copy is supported" >&2; exit 1 ;;
 esac
-_status=$(curl -fs --connect-timeout 3 --max-time 10 \
+_status=$(curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 \
     -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" \
     -H "Content-Type: text/plain;charset=utf-8" \
     --data-binary @- -o /dev/null -w '%{http_code}' \
