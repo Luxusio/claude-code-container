@@ -187,8 +187,9 @@ lines(pipe,value => {
                 current.abort();
                 current = new AbortController();
                 const {signal} = current;
-                const trigger = items.get("triggers\n" + id)?.value as {watch(settings: unknown, emit: Emit, signal: AbortSignal): void} | undefined;
-                try { trigger?.watch(message.settings,emitUntil(signal),signal); } catch (error) { problem(error); }
+                const trigger = items.get("triggers\n" + id)?.value as {watch(settings: unknown, emit: Emit, signal: AbortSignal): unknown} | undefined;
+                // It may be written with `async`. Then it fails later.
+                void (async () => trigger?.watch(message.settings,emitUntil(signal),signal))().catch((error: unknown) => { if (!signal.aborted) problem(error); });
             };
             watching.set(n,{id,begin});
             begin();
