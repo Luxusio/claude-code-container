@@ -81,6 +81,8 @@
     "build:packages": "node scripts/workspace-build.mjs build",
     "build:web": "tsc -p web && node scripts/build-web.mjs",
     "assemble:packages": "node scripts/workspace-build.mjs assemble && npm run build:web",
+    "test:go": "go -C scripts/localhost-proxy test ./...",
+    "check:guards": "node scripts/check-guards.mjs",
     "test:packages": "npm run test --workspace @ccc/hyper-v && npm run test --workspace @ccc/device-lab && npm run test --workspace @ccc/device-lab-mcp && node scripts/test-workspace-packages.mjs"
   },
   "engines": {
