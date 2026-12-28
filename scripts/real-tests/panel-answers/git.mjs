@@ -27,6 +27,14 @@ async function begin(t,states = {}) {
 }
 const done = {state:"done",head:"2".repeat(40)};
 
+/** The view for who does not work with Git, with its list of changes. */
+async function simple(t) {
+    await t.page.getByRole("button",{name:"간단히",exact:true}).click();
+    await t.settle();
+    await t.page.locator(".git-graph [role=option]").first().click();
+    await t.settle();
+}
+
 export const parts = {
     async "a commit that ends late clears the message of its own folder, and nothing of the other one"(t) {
         const {message,commit,turn} = await begin(t);
@@ -295,10 +303,26 @@ export const parts = {
         await t.settle();
         // The agent has committed, and the panel has not looked since.
         await t.on("gitPreview",{answer:{ids:{index:"i",head:next,branch:"main"},warnings:[],facts:{files:[row("a.txt")]}}});
+        const refused = async () => {
+            const dialog = t.page.getByRole("dialog");
+            await dialog.getByText(/마지막 커밋이 바뀌었습니다/).waitFor();
+            assert.equal(await dialog.getByRole("button",{name:"커밋",exact:true}).getAttribute("aria-disabled"),"true");
+            assert.equal((await t.calls("gitRun")).length,runs);
+            await t.page.keyboard.press("Escape");
+        };
+        let runs = 0;
         await commit.click();
-        await t.page.getByRole("dialog").getByText(/확인한 뒤 바뀐 내용이 있습니다/).waitFor();
-        assert.equal((await t.calls("gitRun")).length,0);
-        await t.page.keyboard.press("Escape");
+        await refused();
+        // The agent commits while the dialog is open.
+        const files = [row("a.txt")];
+        await t.on("gitPreview",{answer:{ids:{index:"i",head:"1".repeat(40),branch:"main"},warnings:[],facts:{files}}});
+        await t.page.getByRole("button",{name:"확인 후 커밋…"}).click();
+        const go = t.page.getByRole("dialog").getByRole("button",{name:"커밋",exact:true});
+        await t.settle();
+        await go.click();
+        runs = 1;
+        await t.fail((await t.open("gitRun")).number,{code:"changed",details:{now:{ids:{index:"i",head:next,branch:"main"},warnings:[],facts:{files}},differs:["head"]}});
+        await refused();
         await now({one:status("one",{head:next})});
         await t.tell("git.changed",{project});
         await t.page.getByText(/마지막 커밋이 바뀌어/).waitFor();
@@ -342,5 +366,32 @@ export const parts = {
         assert.match(text,/내용/);
         assert.doesNotMatch(text,/dev\/null|b\/a\.txt/);
         assert.equal(text.split("줄 끝에 줄바꿈 없음").length,2,text);
+    },
+    async "saving without the view of all of Git never corrects the last commit"(t) {
+        const {message} = await begin(t), box = t.page.getByRole("checkbox",{name:"마지막 커밋 고치기"}), text = t.page.locator(".git-commit textarea");
+        await t.on("gitCommitDetail",{answer:{sha:"1".repeat(40),parents:[],subject:"지난 일",body:"",files:[]}});
+        await box.check();
+        await t.settle();
+        assert.equal(await message.inputValue(),"지난 일");
+        await simple(t);
+        assert.equal(await text.inputValue(),"");
+        await text.fill("새 일");
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        assert.deepEqual((await t.open("gitRun")).params.request,{kind:"commit",message:"새 일"});
+        await t.page.getByRole("button",{name:"Git 전체 보기",exact:true}).click();
+        assert.equal(await box.isChecked(),false);
+    },
+    async "saving asks first when the folder went to another branch while the files were staged"(t) {
+        const {now} = await begin(t,{one:status("one",{changes:[row("a.txt","unstaged")]})}), moved = {branch:"feature",head:"2".repeat(40)};
+        await simple(t);
+        await t.page.locator(".git-commit textarea").fill("새 일");
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        const stage = await t.open("gitRun");
+        assert.equal(stage.params.request.kind,"stage");
+        await now({one:status("one",{...moved,index:"j"})});
+        await t.on("gitPreview",{answer:{ids:{index:"j",...moved},warnings:[],facts:{branch:"feature",files:[row("a.txt")]}}});
+        await t.answer(stage.number,{state:"done"});
+        await t.page.getByRole("dialog").getByText(/확인한 뒤 바뀐 내용이 있습니다/).waitFor();
+        assert.equal((await t.calls("gitRun")).length,1);
     },
 };
