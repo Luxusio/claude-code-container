@@ -2,9 +2,9 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readLink } from "../git/adapters/files.js";
+import { readLink, slashes } from "../git/adapters/files.js";
 import { hostGit } from "../git/adapters/host-git.js";
 import type { Closed } from "../git/adapters/links.js";
 import { treeOf, treesOf } from "../git/adapters/origins.js";
@@ -172,7 +172,7 @@ describe("a start of Git",() => {
             // The same words as Git's, and a mark at the one that nobody looked for.
             for (const text of [(await ask(list,{cwd})).out.toString(),hostGit("git",[...list],{cwd,encoding:"utf8"}).stdout])
                 expect(text.split("\0\0").map(block => block.replace("\0away","")).sort()).toEqual(real);
-            expect(listWorktrees({cwd})!.map(w => w.path).sort()).toEqual([main,more,tree]);
+            expect(listWorktrees({cwd})!.map(w => resolve(w.path)).sort()).toEqual([main,more,tree]);
         }
         const repo = await openRepository(main);
         git(main,"pack-refs","--all");
@@ -180,8 +180,8 @@ describe("a start of Git",() => {
         expect(await nativeGit.worktrees(common)).toContainEqual({path:far,branch:"far",away:true});
         expect((await change(main,["config","--get","gc.auto"],{closed:main as Closed})).output).toBe("0");
         git(main,"config","core.bare","true");
-        expect(hostGit("git",[...list],{cwd:main,encoding:"utf8"}).stdout.split("\0\0")).toContain("worktree " + main + "\0bare");
-        expect(spawnSync("git",[...list],{cwd:main,encoding:"utf8"}).stdout.split("\0\0")).toContain("worktree " + main + "\0bare");
+        expect(hostGit("git",[...list],{cwd:main,encoding:"utf8"}).stdout.split("\0\0")).toContain("worktree " + slashes(main) + "\0bare");
+        expect(spawnSync("git",[...list],{cwd:main,encoding:"utf8"}).stdout.split("\0\0")).toContain("worktree " + slashes(main) + "\0bare");
         git(main,"config","core.bare","false");
         // Git would look for every copy with these.
         const refused = async (...args: Parameters<typeof ask>[0]) => (await change(main,args,{closed:main as Closed})).output;
