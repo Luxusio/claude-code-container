@@ -70,12 +70,12 @@ export const nativeFolders: Omit<Folders,"tree"> = {
     within(root, folder) {
         const outside = () => new ProjectError("folder-outside","Select a folder inside the project.");
         if (isAbsolute(folder) || folder.includes("\0")) throw outside();
-        let real: string;
-        try { real = realPath(resolve(root,folder)); }
+        let real: string, path: string;
+        try { real = realPath(resolve(root,folder)); path = relative(realPath(root),real); }
         catch { throw new ProjectError("folder-missing","The folder does not exist."); }
-        const path = relative(root,real);
         if (path === ".." || path.startsWith(".." + sep) || isAbsolute(path)) throw outside();
         if (!statSync(real).isDirectory()) throw new ProjectError("folder-invalid","Select a folder.");
-        return real;
+        // The user may have changed only the letter case of the project. All else knows it by the path that is recorded.
+        return join(root,path);
     },
 };

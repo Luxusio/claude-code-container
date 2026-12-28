@@ -358,7 +358,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             if (left(project)) return "정리하지 않았습니다. 정리하려면 저장소 화면에서 다시 누르고 지워지는 내용을 확인하세요.";
             if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return undefined;
             if (!left(project)) show("정리하는 중입니다.");
-            const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,deletesBranch:facts.branchEnd === "deleted"};
+            const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,missing:facts.missing,deletesBranch:facts.branchEnd === "deleted"};
             const {branch} = await write<{branch?: BranchEnd}>(send,"repositoryClean",{project,copy,...seen});
             const ends: Record<BranchEnd,string> = {
                 deleted:" 로컬 브랜치도 지웠습니다.",

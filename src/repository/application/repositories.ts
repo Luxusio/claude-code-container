@@ -512,9 +512,9 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             return {checkout:copyOf(id)!.checkout!};
         },
         /** The answer says what became of the branch. */
-        clean({requestId,project,copy,head,contents,deletesBranch}: {requestId: string; project: string; copy: string} & Omit<Agreed,"missing">) {
-            return operations.run(requestId,JSON.stringify(["repositories.clean",project,copy,head,contents,deletesBranch]),
-                async () => clean(ownCopy(project,copy),{head,contents,deletesBranch}),
+        clean({requestId,project,copy,head,contents,deletesBranch,missing}: {requestId: string; project: string; copy: string} & Agreed) {
+            return operations.run(requestId,JSON.stringify(["repositories.clean",project,copy,head,contents,deletesBranch,missing]),
+                async () => clean(ownCopy(project,copy),{head,contents,deletesBranch,missing}),
                 // The copy is recorded until its removal is complete.
                 async () => copyOf(copy) ? "not-done" : {result:{removed:"",branch:"unknown" as const}});
         },
