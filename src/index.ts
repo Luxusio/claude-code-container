@@ -44,7 +44,7 @@ import { allowHostSocket, hostSocketAllowed, hostSocketAlways } from "./docker-a
 import { concerns, interrupted } from "./workspace/adapters/moves.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, workspaceCurrentBranch, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
 import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
-import { getSessionLockClaimsForProjectFamily, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
+import { getActiveSessionsForProjectFamily, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
 import {
     validateProfileName,
     listProfiles,
@@ -449,7 +449,7 @@ export function withWorkspaceRemovalLifecycleLock<T>(
     force: boolean,
     operation: () => T,
     lifecycleLock: typeof withProjectFamilyLifecycleLock = withProjectFamilyLifecycleLock,
-    activeSessions: typeof getSessionLockClaimsForProjectFamily = getSessionLockClaimsForProjectFamily,
+    activeSessions: typeof getActiveSessionsForProjectFamily = getActiveSessionsForProjectFamily,
 ): T {
     return workspaceCliRemoval.withWorkspaceRemovalLifecycleLock(projectId, force, operation, lifecycleLock, activeSessions);
 }
@@ -566,7 +566,7 @@ async function handleWorktreeRemove(cwd: string, branch: string, force: boolean)
         selectProjectId: () => getProjectId,
         // Held around all of this, because the look at the work before it takes a while.
         selectFamilyLock: () => (_projectId, operation) => operation(),
-        selectClaims: () => getSessionLockClaimsForProjectFamily,
+        selectClaims: () => getActiveSessionsForProjectFamily,
         selectOwnershipAssertion: () => (path, name, source, options) => {
             assertWorkspaceBranch(path, name, spawnSync, source, options);
             return undefined;

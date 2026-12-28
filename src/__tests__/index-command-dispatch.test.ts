@@ -95,7 +95,7 @@ vi.mock("../session.js", async original => ({
         fixture.removalTrace.push("lock"); fixture.removalLocked = true;
         try { return await operation(); } finally { fixture.removalLocked = false; fixture.removalTrace.push("unlock"); }
     },
-    getSessionLockClaimsForProjectFamily: (...args: unknown[]) => fixture.removalClaims(...args),
+    getActiveSessionsForProjectFamily: (...args: unknown[]) => fixture.removalClaims(...args),
 }));
 // What it finds is in workspace-shared-rules.test.ts.
 vi.mock("../workspace/composition/shared-rules.js", () => ({
