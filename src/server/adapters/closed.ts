@@ -14,12 +14,12 @@ const stopping = 5 * 60000;
 export function closedSessions() {
     const store = jsonStore<z.infer<typeof closed>>({file:"sessions/closed.json",version:1,schema:closed,initial:() => ({})});
     return {
-        all:store.read,
+        all:store.look,
         add(project: string, session: string, at: number) { store.update(list => { list[session] = {project,at}; }); },
         remove(session: string) { store.update(list => { delete list[session]; }); },
         /** `listed`: every session of the project, if that is known for certain. */
         of(project: string, listed?: Set<string>): Map<string,number> {
-            const own = Object.entries(store.read()).filter(([,c]) => c.project === project), gone = own.filter(([id]) => listed && !listed.has(id));
+            const own = Object.entries(store.look()).filter(([,c]) => c.project === project), gone = own.filter(([id]) => listed && !listed.has(id));
             if (gone.length) store.update(list => { for (const [id] of gone) delete list[id]; });
             return new Map(own.filter(one => !gone.includes(one)).map(([id,{at}]) => [id,at]));
         },
@@ -31,9 +31,9 @@ export type ClosedSessions = ReturnType<typeof closedSessions>;
 export function laterArchives() {
     const store = jsonStore<z.infer<typeof closed>>({file:"sessions/archive-later.json",version:1,schema:closed,initial:() => ({})});
     return {
-        all:store.read,
+        all:store.look,
         add(project: string, session: string, at: number) { store.update(list => { list[session] = {project,at}; }); },
-        remove(session: string) { if (store.read()[session]) store.update(list => { delete list[session]; }); },
+        remove(session: string) { if (store.look()[session]) store.update(list => { delete list[session]; }); },
     };
 }
 export type LaterArchives = ReturnType<typeof laterArchives>;
@@ -45,21 +45,22 @@ export function restoredSessions() {
         /** Which of them get no attempt (any more). One that a running server saw as lost still gets it after a restart of the computer:
          *  a server can outlive the terminals for a moment while the computer stops. */
         settled(booted: number): Set<string> {
-            return new Set(Object.entries(store.read()).filter(([,r]) => !r.seen || r.at > booted).map(([id]) => id));
+            return new Set(Object.entries(store.look()).filter(([,r]) => !r.seen || r.at > booted).map(([id]) => id));
         },
         /** No server of this version was here before. */
         fresh:() => !existsSync(store.path()),
-        all:store.read,
+        all:store.look,
         note(entries: {id: string; project: string}[], at: number) { store.update(list => { for (const {id,project} of entries) if (!list[id] || list[id].seen) list[id] = {project,at}; }); },
         /** Lost while this server runs: a fault. Opening these again by itself could repeat its cause. */
         lost(project: string, sessions: string[], at: number) {
-            const known = store.read(), added = sessions.filter(id => !Object.hasOwn(known,id));
+            const known = store.look(), added = sessions.filter(id => !Object.hasOwn(known,id));
             if (added.length) store.update(list => { for (const id of added) list[id] ??= {project,at,seen:true}; });
         },
-        /** This server still runs some minutes after such a loss, so the computer did not stop. A restart much later brings nothing back. */
-        stayed(at: number) {
-            const old = (r: {seen?: boolean; at: number}) => r.seen === true && at - r.at > stopping;
-            if (Object.values(store.read()).some(old)) store.update(list => { for (const r of Object.values(list)) if (old(r)) delete r.seen; });
+        /** This server still runs some minutes after such a loss, so the computer did not stop. A restart much later brings nothing back.
+         *  What was lost before the computer started did end with it, and waits for its attempt if that could not be made yet. */
+        stayed(at: number, booted: number) {
+            const old = (r: {seen?: boolean; at: number}) => r.seen === true && r.at > booted && at - r.at > stopping;
+            if (Object.values(store.look()).some(old)) store.update(list => { for (const r of Object.values(list)) if (old(r)) delete r.seen; });
         },
         /** Its attempt was not made. The next server makes it. */
         untried(session: string) { store.update(list => { if (list[session] && !list[session].by) delete list[session]; }); },
@@ -67,11 +68,11 @@ export function restoredSessions() {
         /** Drops what no list shows any more. */
         prune(project: string, listed: Set<string>, now: number) {
             const old = ([id,r]: [string,{project: string; at: number; by?: string}]) => r.project === project && now - r.at > settled && !listed.has(id) && !(r.by && listed.has(r.by));
-            if (Object.entries(store.read()).some(old)) store.update(list => { for (const one of Object.entries(list)) if (old(one)) delete list[one[0]]; });
+            if (Object.entries(store.look()).some(old)) store.update(list => { for (const one of Object.entries(list)) if (old(one)) delete list[one[0]]; });
         },
         /** The session that goes on with each one, by the earlier session. */
         followed(project: string): Map<string,string> {
-            return new Map(Object.entries(store.read()).flatMap(([id,r]) => r.project === project && r.by ? [[id,r.by] as const] : []));
+            return new Map(Object.entries(store.look()).flatMap(([id,r]) => r.project === project && r.by ? [[id,r.by] as const] : []));
         },
     };
 }

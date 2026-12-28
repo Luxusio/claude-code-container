@@ -8,7 +8,8 @@ export type BrokerAndroidLiveAvds =
     | { ok: true; names: ReadonlyMap<string, string> }
     | { ok: false; reason: BrokerAndroidFailureReason; detail: string; names?: ReadonlyMap<string, string> };
 export type BrokerAndroidAvdProcesses =
-    | { ok: true; active: boolean }
+    /** `serials`: where the processes of the AVD were told to answer. */
+    | { ok: true; active: boolean; serials?: readonly string[] }
     | { ok: false; reason: BrokerAndroidFailureReason; error: string; detail: string };
 
 export type BrokerAndroidCreatePortAllocation =
@@ -41,7 +42,12 @@ export interface BrokerAndroidEmulatorLifecyclePorts<Effect, Receipt> {
     readonly livePorts: () => BrokerAndroidLivePorts | PromiseLike<BrokerAndroidLivePorts>;
     readonly liveAvds: () => BrokerAndroidLiveAvds | PromiseLike<BrokerAndroidLiveAvds>;
     readonly avdProcesses: (name: string, timeoutMs?: number, registeredName?: boolean) => BrokerAndroidAvdProcesses | PromiseLike<BrokerAndroidAvdProcesses>;
+    /** Ends the emulator processes of the AVD without asking them. */
+    readonly endAvdProcesses: (name: string, options: {timeoutMs: number; outputLimit: number}) => BrokerAndroidProviderResult<Receipt> | PromiseLike<BrokerAndroidProviderResult<Receipt>>;
+    /** The last that the emulator launched here wrote, or "". */
+    readonly launchOutput: () => string;
     readonly ownedAvdName: (name: string, ownerId: string) => boolean;
+    readonly avdOfAnotherOwner: (name: string | null, ownerId: string) => boolean;
     readonly approvedAvdRoot: (recordedRoot: unknown) => string | null;
     readonly avdArtifacts: (ownerId: string, root: string) => { name: string }[] | PromiseLike<{ name: string }[]>;
     readonly removeAvdArtifacts: (name: string, ownerId: string, root: string, verifyInactive: () => boolean | PromiseLike<boolean>) => { removed: unknown } | PromiseLike<{ removed: unknown }>;
@@ -57,6 +63,7 @@ export interface BrokerAndroidEmulatorLifecyclePorts<Effect, Receipt> {
 export interface BrokerAndroidPreparationPorts<Runtime, Effect> {
     captureRuntime(): Runtime;
     ownedAvdName(name: string, ownerId: string): boolean;
+    avdOfAnotherOwner(name: string | null, ownerId: string): boolean;
     prepareCreate(request: {avdName: string; systemImage: string; deviceProfile?: string}): BrokerAndroidPreparation<Effect>;
     prepareStatus(runtime: Runtime, serial: string): BrokerAndroidPreparation<Effect>;
     prepareStop(runtime: Runtime, serial: string): BrokerAndroidPreparation<Effect>;

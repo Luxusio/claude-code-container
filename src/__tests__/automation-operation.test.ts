@@ -249,7 +249,7 @@ it("shows one notice for a limit, says what kind it is, and announces a finished
 
 it("waits for room when no further session can be kept or opened, and then starts exactly one",async () => {
     const s = await serve(), rule = enable(s,manual([shell()])), {start:begin} = context.sessions;
-    for (const code of ["history-full","limit","restart-needed","busy","owner-not-started","undelivered","older-server","owner-unresponsive"]) {
+    for (const code of ["history-full","limit","restart-needed","busy","owner-not-started","owner-library-missing","undelivered","older-server","owner-unresponsive"]) {
         const before = sessions.length;
         context.sessions.start = async () => { throw Object.assign(new Error("Remove sessions first."),{code}); };
         const run = await start(s,rule);
@@ -814,6 +814,16 @@ it("keeps only the newest time of a schedule behind a run that goes on",async ()
     expect([state(s,first),state(s,byHand)]).toEqual(["done","answer"]);
 });
 
+it("leaves a scheduled run in the line that the user let go on after a pause",async () => {
+    const s = await serve(), clocked = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("a","ask",{question:"?"})]});
+    const tick = async () => { clock += 300000; s.round(); await s.engine.idle(); clock += 1000; };
+    await tick(); await tick();
+    const own = () => runsOf(s,clocked).sort((a,b) => a.createdAt - b.createdAt), second = own()[1].id;
+    s.engine.pause(second); s.engine.resume(second);
+    await tick();
+    expect(own().map(r => state(s,r.id))).toEqual(["answer","queued","queued"]);
+});
+
 it.each(["retry","wait"] as const)("leaves a scheduled run that has worked in the line when the next time comes (%s)",async kind => {
     const s = await serve(), clocked = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("w","fake/write"),step("a","ask",{question:"?"})]});
     const tick = async () => { clock += 300000; s.round(); await s.engine.idle(); clock += 1000; };
@@ -828,4 +838,24 @@ it.each(["retry","wait"] as const)("leaves a scheduled run that has worked in th
     s.engine.answer(second,"a#1",{text:"끝"});
     await s.engine.idle();
     expect([state(s,first),state(s,own()[3].id)]).toEqual(["answer","queued"]);
+});
+
+it.each([["soon"],[{reason:"later",key:"x"}],[{reason:"approval",key:"x",question:"?"}],[{reason:"time",key:"x",until:"tomorrow"}],[{reason:"answer",key:"x",choices:"yes"}]])("fails a step whose wait nothing can end, so the user can go on (%j)",async wait => {
+    const s = await serve(), rule = enable(s,manual([step("w","fake/write")]));
+    lookup.mockResolvedValue("not-done");
+    execute.mockResolvedValueOnce({wait} as never);
+    const run = await start(s,rule);
+    expect(state(s,run)).toBe("failed");
+    s.engine.retry(run,"w",1);
+    await s.engine.idle();
+    expect(state(s,run)).toBe("done");
+});
+
+it("looks again when a step waits for a time that it did not name",async () => {
+    const s = await serve(), rule = enable(s,manual([step("w","fake/write")]));
+    execute.mockResolvedValueOnce({wait:{reason:"time",key:"x"}});
+    const run = await start(s,rule);
+    expect(state(s,run)).toBe("time");
+    await later(s,900001);
+    expect(state(s,run)).toBe("done");
 });

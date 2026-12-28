@@ -15,12 +15,14 @@ import { openElsewhere, shortAgo, talkName, toolName } from "./parts/state";
 import { bare } from "../ui/atoms/bare";
 
 /** `project`: it is connected. `loose`: it stands for no project of the user, for example a folder that an app made for one conversation. */
-export interface TalkFolder extends KnownFolder { checkout?: string; loose?: true; talks: FoundTalk[] }
+export interface TalkFolder extends KnownFolder { checkout?: string; loose?: true; talks: FoundTalk[]; older?: true }
 type Answer = Answers["conversationFolders"];
 /** A project with all rows below it. */
 export interface Block { path: string; rows: HTMLElement[] }
 interface Placed { folder: TalkFolder; talk: FoundTalk }
 
+/** The server gives no more than these. */
+export const olderWords = "폴더마다 최근 대화 200개까지만 보입니다.";
 /** So many conversations of one project, and so many folders that are not connected, stand there before the user asks for all. */
 const few = 3, first = 8;
 /** The list is read again this often while somebody can see it. Reading looks only at what has changed. */
@@ -126,7 +128,8 @@ export function createTalks(app: App, changed: () => void) {
     function rows(key: string, folders: TalkFolder[], query: string, {named = false,alone = false} = {}) {
         const all = placed(folders).filter(p => !p.talk.archived && (named || matches(query)(p))), more = "o:" + key, isAll = !!query || open.has(more);
         const shown = isAll ? all : all.slice(0,few), left = all.length - few;
-        return [...shown.map(p => talkRow(p,alone)),...(!query && left > 0 ? [indented(foldLine(more,isAll ? "접기" : "대화 " + left + "개 더 보기",isAll,() => flip(more)),0,alone ? 9 : 23)] : [])];
+        return [...shown.map(p => talkRow(p,alone)),...(!query && left > 0 ? [indented(foldLine(more,isAll ? "접기" : "대화 " + left + "개 더 보기",isAll,() => flip(more)),0,alone ? 9 : 23)] : []),
+            ...(isAll && folders.some(f => f.older) && (all.length > 0 || named) ? [indented(h("small",{class:"ui-quiet"},olderWords),0,alone ? 9 : 23)] : [])];
     }
     const folders = () => answer?.folders ?? [];
     return {

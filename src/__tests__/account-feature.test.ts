@@ -150,7 +150,7 @@ it("shows what a CLI told about its limits until the reset, and holds only autom
     // Not an address, so it is not shown.
     service.reported!({runtime:"codex"},windows,"<b>");
     expect(await list()).toMatchObject({accounts:[{blocked:{reason:"limit",retryAt:reset},usage:{state:"ready",windows}}],real:[{email:"me@example.com"}]});
-    expect(await service.usageOf!(account)).toEqual({state:"ready",windows});
+    expect(await service.usageOf!(account)).toEqual({state:"ready",windows,checkedAt:expect.any(Number)});
     expect(await service.usageAt!({profile:"work",runtime:"codex"})).toMatchObject({label:"me@example.com",state:"ready",windows});
     expect(await service.usageAt!({profile:"work",runtime:"claude"})).toBeUndefined();
     expect(await service.capacity("work","codex")).toEqual({available:false,reason:"limit",retryAt:reset});

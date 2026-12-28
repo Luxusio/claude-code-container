@@ -57,7 +57,7 @@ export function issuesView(host: Host): View {
     }
     async function agreed(d: Draft) {
         const {issues,complete} = await host.request<Found>("integrationIssues",{connection:d.connection,query:d.query});
-        const text = "지금 조건에 맞는 이슈는 " + issues.length + (complete ? "" : "개 이상") + "입니다. 이 이슈와 앞으로 할당되는 이슈를 한 번에 "
+        const text = "지금 조건에 맞는 이슈는 " + issues.length + (complete ? "개" : "개 이상") + "입니다. 이 이슈와 앞으로 할당되는 이슈를 한 번에 "
             + state!.limit + "개까지 자동으로 시작합니다."
             + (openly(state!.mapping) ? " 이 컴퓨터에서 실행하는 이슈는 CCC가 격리하지 않습니다. 이슈를 쓴 사람의 내용으로 CLI가 내 파일과 로그인을 사용할 수 있습니다." : "");
         return host.confirm({title:"자동 시작",text,action:"자동 시작 사용"});

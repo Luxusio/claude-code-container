@@ -76,6 +76,8 @@ export interface SessionOwnershipPorts {
     setTimer(callback: () => void, milliseconds: number): unknown;
     clearTimer(timer: unknown): void;
     timeoutMs: number;
+    /** For the first answer. The guardian asks the system about itself before that. */
+    readyTimeoutMs: number;
     assertOwnership(binding: SessionOwnershipBinding, receipt: SessionOwnershipReceipt): void;
     publication: SessionOwnershipPublicationPorts;
 }

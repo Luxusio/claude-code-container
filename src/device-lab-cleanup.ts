@@ -240,6 +240,7 @@ function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: nu
                 emulator ??= emulatorAtSerial(adb, serial, device.avdName, timeoutMs);
                 if (emulator === "absent") break;
                 if (emulator === "unknown") { failed("android-emulator-identity-unavailable"); break; }
+                if (!instanceOwned(effect.ownerId, device.avdName)) { failed("android-avd-name-not-owner-scoped"); break; }
             }
             if (effect.kind === "android-emulator-stop") {
                 // It answers before the emulator has saved its state and ended.
@@ -275,7 +276,7 @@ function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: nu
             withSharedMutationLock(windowsSandboxMutationLockFile(), () => {
                 const current = readWindowsSandboxLockStateFile(windowsSandboxLockFile());
                 if (!windowsSandboxClaimMatchesOwnerDevice(effect.ownerId, device, current)) return failed("windows-sandbox-claim-mismatch");
-                stop(commandPath("wsb"), ["stop", "--id", sandboxId], tool => sandboxState(tool, sandboxId, timeoutMs));
+                stop(commandPath("wsb"), ["stop", "--id", sandboxId], tool => sandboxState(tool, sandboxId, timeoutMs), machineStopLimit);
             });
             break;
         }

@@ -7,7 +7,7 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ContributionService } from "../../server/presentation/services.js";
 import { foldersOfContainers } from "../../container/adapters/folders-of-containers.js";
 import { beginContainerFolders, hadContainer, recordEarlierContainers, touch } from "../../container-folders.js";
-import { allowedFolders } from "../../folder-access.js";
+import { rememberedFolders } from "../../folder-access.js";
 import { listProfiles } from "../../profile.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import { copies, readCopy, readFolder, revisionOf } from "../adapters/copies.js";
@@ -115,7 +115,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
             // Sessions of an earlier version, which wrote nothing down.
             for (const {id,checkouts} of context.projects.list(true)) {
                 // The user can also open other folders for the container of a project.
-                const near = checkouts.filter(c => touch(c.path,path) || allowedFolders(c.path).some(f => !f.readonly && touch(f.path,path))).map(c => c.id);
+                const near = checkouts.filter(c => touch(c.path,path) || rememberedFolders(c.path).some(f => !f.readonly && touch(f.path,path))).map(c => c.id);
                 if (near.length && (await context.sessions.list(id)).sessions.some(({refs}) => "environment" in refs && refs.environment === "docker" && refs.checkouts.some(c => near.includes(c)))) return true;
             }
             return asked ? known : undefined;

@@ -36,6 +36,7 @@ export type BrokerAndroidPreparation<Effect> =
 export type BrokerAndroidBoot<Receipt> =
     | {ok: true; ready: boolean; skipped?: boolean; result?: BrokerAndroidProviderResult<Receipt>; attempts?: BrokerAndroidProviderResult<Receipt>[]}
     | {ok: false; ready: false; reason: "probe-unavailable"; error: BrokerAndroidProviderResult<Receipt>; attempts?: BrokerAndroidProviderResult<Receipt>[]}
+    | {ok: false; ready: false; reason: "process-exited"; error: string; attempts?: undefined}
     | {ok: false; ready: false; reason: "deadline-exceeded"; serial: string | null; last?: BrokerAndroidProviderResult<Receipt>; attempts: BrokerAndroidProviderResult<Receipt>[]};
 export interface BrokerAndroidLifecyclePlan<Effect> {
     ownerId?: string; backend?: string; stateKey?: string; command?: string; deviceId?: string;

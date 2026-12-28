@@ -7,13 +7,14 @@ import { listWorktrees } from "./git-queries.js";
 import { commitWithoutRef } from "./lost-commits.js";
 import { sanitizedGitRepositoryEnvironment } from "./repository-identity.js";
 import { workspaceRepositoryNames } from "./repository-scan.js";
+import { gitDataBelow } from "./other-repositories.js";
 import { holdsSubmodules } from "./stale-registration.js";
 import { pasteableArgument, terminalSafe } from "./terminal-text.js";
 
 // Working trees that somebody put into a workspace. They go with its folder, but CCC did not make them for it.
 
-/** `beside`: the working tree of the same repository that belongs to the workspace. */
-interface InnerWorktree { path: string; common: string; beside: string }
+/** `beside`: the working tree of the same repository that belongs to the workspace, or the repository itself. */
+export interface InnerWorktree { path: string; common: string; beside: string }
 
 const ask = (cwd: string, ...args: string[]) => hostGit("git", args, {
     cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], env: sanitizedGitRepositoryEnvironment(), maxBuffer: Number.POSITIVE_INFINITY,
@@ -27,6 +28,13 @@ export function innerWorktrees(sourcePath: string, workspacePath: string): Inner
         own.set(observedRealpath(path), path);
         const link = readLink(path);
         if (link.kind === "worktree" && !repositories.has(link.common)) repositories.set(link.common, path);
+    }
+    // Those of repositories elsewhere. One whose repository goes with the workspace is looked at with it.
+    for (const path of gitDataBelow(workspacePath).links) {
+        const link = readLink(path);
+        if (link.kind === "worktree" && !repositories.has(link.common) && relativePathEscapesRoot(relative(root, observedRealpath(link.common)))) {
+            repositories.set(link.common, link.common);
+        }
     }
     return [...repositories].flatMap(([common, beside]) => (listWorktrees({}, "--git-dir", common) ?? []).flatMap(({ path }) => {
         if (!existsSync(join(path, ".git"))) return [];

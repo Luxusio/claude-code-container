@@ -38,6 +38,8 @@ export const requests = {
     forget:z.strictObject(target),
     /** Owners of earlier versions do not know it. They report no program either. */
     seen:z.strictObject(target),
+    /** Listens on a port of this computer for the CCC server, and leads it to the private socket at `path`. Owners of earlier versions do not know it. */
+    hold:z.strictObject({path:text,port:z.int().min(1).max(65535).optional()}),
     complete:z.strictObject({...target,completed:z.boolean()}),
 };
 export type OwnerRequests = { [K in keyof typeof requests]: z.input<typeof requests[K]> };

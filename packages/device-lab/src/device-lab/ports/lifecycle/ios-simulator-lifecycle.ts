@@ -1,5 +1,5 @@
 import type {BrokerIosLifecycleRequest, BrokerIosProviderResult, BrokerIosCreateResult, BrokerIosPlannedCommand, BrokerIosClaim, BrokerIosPublication, BrokerIosPublicationChange, BrokerIosAuxiliaryFacts, BrokerIosShutdownObservation, BrokerIosConditionalShutdownExecution} from "../../domain/lifecycle/ios-simulator-lifecycle.js";
-export type BrokerIosOwnedTarget = {ok: true; target: string} | {ok: false; error: string; missing: string[]; absent?: boolean};
+export type BrokerIosOwnedTarget = {ok: true; target: string; state?: string | null} | {ok: false; error: string; missing: string[]; absent?: boolean};
 export interface BrokerIosAuxiliaryCleanup {result: BrokerIosAuxiliaryFacts; device: unknown; committed: boolean;}
 /** One prepared native effect at a time; eligibility, publication and recovery stay inward. */
 export interface BrokerIosSimulatorLifecyclePorts<Effect> {

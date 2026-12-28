@@ -35,6 +35,30 @@ function Compress-CccDirectory {
     [System.IO.Compression.ZipFile]::CreateFromDirectory($SourcePath, $PartialPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
     Move-Item -Force -LiteralPath $PartialPath -Destination $DestinationPath
 }
+# Packs the pictures of a recording once and removes them. Also those that a helper before this one left.
+function Save-CccRecording {
+    param([string]$SessionId)
+    $FrameDir = Join-Path $Downloads ($SessionId + '-frames')
+    $ArchivePath = Join-Path $Downloads ($SessionId + '.zip')
+    if (Test-Path -LiteralPath $FrameDir) {
+      if (-not (Get-ChildItem -LiteralPath $FrameDir -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+        @{ sessionId = $SessionId; provider = 'windows-helper-frame-archive'; note = 'No frames captured.' } | ConvertTo-Json | Set-Content -Path (Join-Path $FrameDir 'metadata.json') -Encoding UTF8
+      }
+      Compress-CccDirectory -SourcePath $FrameDir -DestinationPath $ArchivePath
+      Remove-Item -Recurse -Force -LiteralPath $FrameDir -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $ArchivePath) { return $ArchivePath }
+    return $null
+}
+function Stop-CccRecording {
+    param([string]$SessionId)
+    if (-not $Recordings.ContainsKey($SessionId)) { return }
+    $Job = $Recordings[$SessionId].job
+    Stop-Job -Job $Job -ErrorAction SilentlyContinue | Out-Null
+    Wait-Job -Job $Job -Timeout 3 -ErrorAction SilentlyContinue | Out-Null
+    Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue | Out-Null
+    $Recordings.Remove($SessionId)
+}
 function Invoke-CccRequest {
     param([string]$RequestPath)
     $Request = $null
@@ -285,44 +309,21 @@ function Invoke-CccRequest {
           $Response.recording = @{ sessionId = $SessionId; frameDir = $FrameDir; timeLimitSec = $TimeLimitSec; provider = 'windows-helper-frame-archive' }
         }
         'record_status' {
-          $SessionId = $Request.sessionId
-          if ($SessionId -and $Recordings.ContainsKey($SessionId)) {
+          $SessionId = [string]$Request.sessionId
+          if ($SessionId -and $Recordings.ContainsKey($SessionId) -and $Recordings[$SessionId].job.State -eq 'Running') {
             $Entry = $Recordings[$SessionId]
-            if ($Entry.job.State -eq 'Running') {
-              $Response.recording = @{ sessionId = $SessionId; active = $true; state = $Entry.job.State; frameDir = $Entry.frameDir; provider = 'windows-helper-frame-archive' }
-            } else {
-              $ArchivePath = Join-Path $Downloads ($SessionId + '.zip')
-              if (Test-Path $ArchivePath) { Remove-Item -Force -Path $ArchivePath }
-              if (-not (Get-ChildItem -Path $Entry.frameDir -ErrorAction SilentlyContinue | Select-Object -First 1)) {
-                @{ sessionId = $SessionId; provider = 'windows-helper-frame-archive'; note = 'No frames captured before completion.' } | ConvertTo-Json | Set-Content -Path (Join-Path $Entry.frameDir 'metadata.json') -Encoding UTF8
-              }
-              Compress-CccDirectory -SourcePath $Entry.frameDir -DestinationPath $ArchivePath
-              Remove-Job -Job $Entry.job -Force -ErrorAction SilentlyContinue | Out-Null
-              $Recordings.Remove($SessionId)
-              $Response.recording = @{ sessionId = $SessionId; active = $false; state = $Entry.job.State; archivePath = $ArchivePath; provider = 'windows-helper-frame-archive' }
-            }
+            $Response.recording = @{ sessionId = $SessionId; active = $true; state = $Entry.job.State; frameDir = $Entry.frameDir; provider = 'windows-helper-frame-archive' }
           } else {
             # The host may not have received the first answer about a finished recording.
-            $ArchivePath = if ($SessionId) { Join-Path $Downloads ($SessionId + '.zip') } else { $null }
-            $Response.recording = if ($ArchivePath -and (Test-Path -LiteralPath $ArchivePath)) { @{ sessionId = $SessionId; active = $false; state = 'Completed'; archivePath = $ArchivePath; provider = 'windows-helper-frame-archive' } } else { $null }
+            $State = if ($SessionId -and $Recordings.ContainsKey($SessionId)) { [string]$Recordings[$SessionId].job.State } else { 'Completed' }
+            $ArchivePath = if ($SessionId) { Stop-CccRecording $SessionId; Save-CccRecording $SessionId } else { $null }
+            $Response.recording = if ($ArchivePath) { @{ sessionId = $SessionId; active = $false; state = $State; archivePath = $ArchivePath; provider = 'windows-helper-frame-archive' } } else { $null }
           }
         }
         'record_stop' {
-          $SessionId = $Request.sessionId
-          if (-not $SessionId) { throw "No recording active: $SessionId" }
-          $ArchivePath = Join-Path $Downloads ($SessionId + '.zip')
-          if ($Recordings.ContainsKey($SessionId)) {
-            $Entry = $Recordings[$SessionId]
-            Stop-Job -Job $Entry.job -ErrorAction SilentlyContinue | Out-Null
-            Wait-Job -Job $Entry.job -Timeout 3 -ErrorAction SilentlyContinue | Out-Null
-            Remove-Job -Job $Entry.job -Force -ErrorAction SilentlyContinue | Out-Null
-            if (Test-Path $ArchivePath) { Remove-Item -Force -Path $ArchivePath }
-            if (-not (Get-ChildItem -Path $Entry.frameDir -ErrorAction SilentlyContinue | Select-Object -First 1)) {
-              @{ sessionId = $SessionId; provider = 'windows-helper-frame-archive'; note = 'No frames captured before stop.' } | ConvertTo-Json | Set-Content -Path (Join-Path $Entry.frameDir 'metadata.json') -Encoding UTF8
-            }
-            Compress-CccDirectory -SourcePath $Entry.frameDir -DestinationPath $ArchivePath
-            $Recordings.Remove($SessionId)
-          } elseif (-not (Test-Path -LiteralPath $ArchivePath)) { throw "No recording active: $SessionId" }
+          $SessionId = [string]$Request.sessionId
+          $ArchivePath = if ($SessionId) { Stop-CccRecording $SessionId; Save-CccRecording $SessionId } else { $null }
+          if (-not $ArchivePath) { throw "No recording active: $SessionId" }
           $Response.recording = @{ sessionId = $SessionId; active = $false; archivePath = $ArchivePath; provider = 'windows-helper-frame-archive' }
         }
         default { throw "Unknown request type: $($Request.type)" }
@@ -332,12 +333,21 @@ function Invoke-CccRequest {
       $RequestType = if ($Request -and $Request.type) { $Request.type } else { '' }
       $Response = [ordered]@{ id = $RequestId; ok = $false; type = $RequestType; error = $_.Exception.Message }
     }
+    # The host takes a request back when it no longer waits. Whoever renames or removes it first decides.
+    $DonePath = $RequestPath + '.done'
+    try { [System.IO.File]::Move($TakenPath, $DonePath) } catch {
+      if ($Request -and $Request.type -eq 'record_start' -and $Response.ok) {
+        $SessionId = [string]$Response.recording.sessionId
+        Stop-CccRecording $SessionId
+        Remove-Item -Recurse -Force -LiteralPath ([string]$Response.recording.frameDir) -ErrorAction SilentlyContinue
+      }
+      return
+    }
     $ResponsePath = Join-Path $Outbox ($Response.id + '.json')
     $ResponseTempPath = $ResponsePath + '.tmp'
     Write-CccJson -Path $ResponseTempPath -Value $Response
     Move-Item -Force -Path $ResponseTempPath -Destination $ResponsePath
-    # The host removes it, too, when it no longer waits.
-    Remove-Item -Force -LiteralPath $TakenPath -ErrorAction SilentlyContinue
+    Remove-Item -Force -LiteralPath $DonePath -ErrorAction SilentlyContinue
 }
 if ($OnceRequestPath) { Invoke-CccRequest $OnceRequestPath; exit }
 $DaemonMutexHash = [Security.Cryptography.SHA256]::Create()

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { armSessionOwnership, createSessionOwnershipGuardian } from "../../session/application/session-ownership.js";
+import { armSessionOwnership, createSessionOwnershipGuardian, isRecordedGuardian } from "../../session/application/session-ownership.js";
 import {
     captureNativeSessionOwnership, nativeSessionOwnershipMatches, removeCapturedNativeSessionOwnership,
 } from "../../session/adapters/session-ownership.js";
@@ -45,6 +45,7 @@ function parentFixture() {
     const failures: Error[] = [];
     const cleanups: unknown[][] = [];
     const timers = new Map<object, () => void>();
+    const deadlines: number[] = [];
     const messages = new Set<(message: unknown) => void>();
     const losses = new Set<(error: Error) => void>();
     let closed = 0;
@@ -61,9 +62,10 @@ function parentFixture() {
         decodeRuntimeInvocation: validateNativeRuntimeInvocation,
         launch: () => channel,
         cleanup: (ownedBinding, ownedReceipt) => { cleanups.push([ownedBinding, ownedReceipt]); },
-        setTimer(callback, milliseconds) { expect(milliseconds).toBe(30); const timer = {}; timers.set(timer, callback); return timer; },
+        setTimer(callback, milliseconds) { deadlines.push(milliseconds); const timer = {}; timers.set(timer, callback); return timer; },
         clearTimer(timer) { timers.delete(timer as object); },
         timeoutMs: 30,
+        readyTimeoutMs: 40,
         assertOwnership: (ownedBinding, ownedReceipt) => { expect(ownedBinding).toEqual(binding); expect(ownedReceipt).toEqual(receipt); },
         publication: {
             async withLifecycleLock(operation) {
@@ -103,7 +105,7 @@ function parentFixture() {
         },
     };
     return {
-        channel, ports, sent, failures, cleanups, timers, publicationEvents,
+        channel, ports, sent, failures, cleanups, timers, deadlines, publicationEvents,
         setHeld: (value: boolean) => { held = value; },
         isHeld: () => held,
         arm: () => armSessionOwnership(binding, receipt, runtimeInvocation, ports, error => { failures.push(error); }),
@@ -371,6 +373,32 @@ describe("parent ownership handshake", () => {
         expect(f.sent.filter(message => message.type === "release")).toHaveLength(1);
         expect(f.timers.size).toBe(0);
         expect(f.state()).toEqual({ closed: 1, unreferenced: 1, listeners: 0 });
+    });
+
+    it("gives the guardian longer for its first answer than for the others", async () => {
+        const f = parentFixture();
+        const pending = f.arm();
+        f.message({ type: "ready" });
+        const update = (await pending).updateContainerInHeldLifecycleLock(containerId);
+        f.message({ type: "ack", sequence: 1 });
+        await update;
+        expect(f.deadlines).toEqual([40, 30]);
+    });
+
+    it("takes no answer about its own start for no contradiction", () => {
+        const recorded = { pid: 70, startToken: "windows:1" };
+        expect(isRecordedGuardian(recorded, 70, () => null)).toBe(true);
+        expect(isRecordedGuardian(recorded, 70, () => "windows:1")).toBe(true);
+        expect(isRecordedGuardian(recorded, 70, () => "windows:2")).toBe(false);
+        expect(isRecordedGuardian(recorded, 71, () => null)).toBe(false);
+    });
+
+    it("needs no further file of its version once the guardian runs", () => {
+        const read = (file: string) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+        const guardian = read("session-ownership-guardian.ts");
+        // The late import of the roll-back finds what the clean-up has loaded.
+        expect(guardian).toMatch(/message\.type === "ready"\) loadCleaning\(\)/);
+        expect(read("session/composition/session-ownership.ts")).toContain('from "./session-claims.js"');
     });
 
     it("an already queued deadline callback cannot fail an acknowledged READY or handoff", async () => {

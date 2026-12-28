@@ -41,10 +41,12 @@ import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters
 import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
 import { formatContainerStartupError } from "./container-restart-guidance.js";
 import { allowHostSocket, hostSocketAllowed, hostSocketAlways } from "./docker-access.js";
+import { isMissingOrEmpty } from "./workspace/adapters/files.js";
+import { clearEmptiedWorkspace } from "./workspace/composition/creation.js";
 import { concerns, interrupted } from "./workspace/adapters/moves.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, workspaceCurrentBranch, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
 import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
-import { getSessionLockClaimsForProjectFamily, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
+import { getActiveSessionsForProjectFamily, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
 import {
     validateProfileName,
     listProfiles,
@@ -63,6 +65,7 @@ import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNa
 import { parseRuntimeOverride } from "./runtime/domain/container-runtime.js";
 import { devicesCliAsync } from "./device-lab-admin.js";
 import { labsCli } from "./lab-runner-admin.js";
+import { CccError } from "./failure/domain/index.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -207,9 +210,9 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
     delete process.env[linkedCodexVariable];
     const tool = options.tool?.name, named = !prepared && isNamedTool(tool) ? namedProfile(tool, process.env) : undefined;
     if (named) {
-        if (named.choose) throw new Error("CCC does not choose between accounts. Name one of them: " + named.choose.map(name => "CCC_PROFILE=" + name + " ccc " + tool).join(" or "));
+        if (named.choose) throw new CccError("input", "CCC does not choose between accounts. Name one of them: " + named.choose.map(name => "CCC_PROFILE=" + name + " ccc " + tool).join(" or "));
         const wanted = normalizeProfile(named.profile ?? DEFAULT_PROFILE_NAME), name = wanted ?? DEFAULT_PROFILE_NAME;
-        if (!listProfiles().includes(name)) throw new Error(`Unknown profile in ${named.variable}: ${name}. See "ccc profile list".`);
+        if (!listProfiles().includes(name)) throw new CccError("unknown-profile", `Unknown profile in ${named.variable}: ${name}. See "ccc profile list".`);
         profile = wanted;
         options.routed = true;
         console.error(`[ccc] ${tool} profile: ${name}`);
@@ -396,7 +399,8 @@ const workspaceOpen = createWorkspaceOpen({
     projectId: path => getProjectId(path),
     family: (projectId, attempt) => withProjectFamilyLifecycleLockAsync(projectId, attempt),
     validateBranch: branch => { validateBranchName(branch); return undefined; },
-    exists: (cwd, branch) => workspaceExists(cwd, branch),
+    // One that somebody emptied is made again.
+    exists: (cwd, branch) => workspaceExists(cwd, branch) && !isMissingOrEmpty(getWorkspacePath(cwd, branch)),
     hasGitMetadata: cwd => hasGitMetadata(cwd),
     repairRoot: (path, cwd, branch) => withSourceLocks(cwd, async () => { repairWorkspaceRootOwnership(path, cwd, branch); return undefined; }),
     assertOwner: (path, cwd) => { assertWorkspaceRootOwnership(path, cwd); return undefined; },
@@ -427,7 +431,7 @@ const workspaceOpen = createWorkspaceOpen({
     repairContent: (cwd, path, name, branch) => repairBrokenWorktree(cwd, path, name, branch),
     submoduleRepos: cwd => needsSubmoduleSetup(cwd),
     initSubmodules: cwd => withSourceLocks(cwd, async () => { initWithSubmodules(cwd); return undefined; }),
-    create: (cwd, branch) => withSourceLocks(cwd, async () => createWorkspace(cwd, branch)),
+    create: (cwd, branch) => withSourceLocks(cwd, async () => { clearEmptiedWorkspace(cwd, branch); return createWorkspace(cwd, branch); }),
     damage: error => error instanceof DamagedWorkspaceMetadataError ? { message: error.message, repairs: error.repairs } : null,
     repairRegistration: repair => withSourceLocks(repair.sourcePath, async () => repairWorkspaceWorktree(repair)),
     confirm: workspaceOpenPresentation.confirm,
@@ -449,7 +453,7 @@ export function withWorkspaceRemovalLifecycleLock<T>(
     force: boolean,
     operation: () => T,
     lifecycleLock: typeof withProjectFamilyLifecycleLock = withProjectFamilyLifecycleLock,
-    activeSessions: typeof getSessionLockClaimsForProjectFamily = getSessionLockClaimsForProjectFamily,
+    activeSessions: typeof getActiveSessionsForProjectFamily = getActiveSessionsForProjectFamily,
 ): T {
     return workspaceCliRemoval.withWorkspaceRemovalLifecycleLock(projectId, force, operation, lifecycleLock, activeSessions);
 }
@@ -566,7 +570,7 @@ async function handleWorktreeRemove(cwd: string, branch: string, force: boolean)
         selectProjectId: () => getProjectId,
         // Held around all of this, because the look at the work before it takes a while.
         selectFamilyLock: () => (_projectId, operation) => operation(),
-        selectClaims: () => getSessionLockClaimsForProjectFamily,
+        selectClaims: () => getActiveSessionsForProjectFamily,
         selectOwnershipAssertion: () => (path, name, source, options) => {
             assertWorkspaceBranch(path, name, spawnSync, source, options);
             return undefined;
@@ -642,10 +646,10 @@ export function assertRemovableWorkspace(
  * the second — and said nothing at all about a listed repository that was stranded but not
  * locked.
  *
- * So: one line per repository, unlock before prune because prune alone will not clear a locked
- * one, and `-C` on every command because `git worktree unlock` is scoped to the repository
- * that recorded the registration — run in the wrong one of the listed repositories it exits
- * 128, and the sentence that just printed two repositories cannot say "there".
+ * So: a command for each folder that holds the branch, unlock before remove because Git keeps a
+ * locked one, never `prune`, which forgets folders this is not about, and the repository in
+ * every command because `git worktree unlock` is scoped to the repository that recorded the
+ * registration — run in the wrong one of the listed repositories it exits 128, and the sentence that just printed two repositories cannot say "there".
  */
 export function strandedBranchNotice(
     branch: string,
@@ -915,7 +919,8 @@ export async function main(): Promise<void> {
             const eqIdx = kv.indexOf("=");
             if (eqIdx > 0) extraEnv[kv.slice(0, eqIdx)] = kv.slice(eqIdx + 1);
             else console.error(`[ccc] --env needs KEY=VALUE. "${kv}" was ignored.`);
-        } else if (filteredArgs[i] === "--runtime") {
+        } else if (filteredArgs[i] === "--runtime" && !(cmdArgs[0] === "devices" && cmdArgs[1] === "create")) {
+            // A new simulator has a --runtime of its own: the version of iOS.
             try {
                 if (i + 1 >= own) throw new Error("--runtime requires docker or podman");
                 setRuntimeOverride(filteredArgs[++i]);

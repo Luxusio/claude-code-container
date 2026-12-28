@@ -1,3 +1,4 @@
+import { CccError } from "../../failure/domain/index.js";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNativeContainerImagePreparation, distributionImageBuildCommand, distributionImageBuildHint } from "../../container/composition/container-image-preparation.js";
@@ -520,7 +521,7 @@ describe("native and presentation fault identity with no downstream effects", ()
     it("unwinds missing pull without calling a hostile process.exit", () => {
         results.pull = { status: 1 };
         vi.mocked(process.exit).mockImplementation(() => { throw new Error("must not exit the caller"); });
-        expect(thrown(ensureImage)).toEqual(new Error("Failed to pull CCC image; container startup was aborted."));
+        expect(thrown(ensureImage)).toEqual(new CccError("failed", "Failed to pull CCC image; container startup was aborted."));
         expect(process.exit).not.toHaveBeenCalled();
         expect(trace).toEqual([...absentPulled, `error:Error: Failed to pull ${remote}.`, "runtime:docker", `error:${expectedBuildHint("docker")}`]);
     });

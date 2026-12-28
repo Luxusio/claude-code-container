@@ -6,6 +6,7 @@ import "./terminal.css";
 import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
 import { isLetter, windows } from "../app/keys";
+import { ask } from "../app/questions";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
 import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type Line } from "./input";
@@ -39,6 +40,11 @@ const notNow = (text: string): NoticeContent => ({kind:"state",text});
 const outputGone = "이 세션의 출력은 더 이상 남아 있지 않습니다";
 /** How often a window asks for an input that another one may have left. */
 const askEvery = 4000;
+/** A program chose the text of the link, so the user sees where it leads. xterm would ask in English, and its way to open a page fails in the desktop app. */
+async function openLink(address: string) {
+    const {href} = new URL(address);
+    if (await ask({title:"링크를 열까요?",text:"터미널의 프로그램이 표시한 주소입니다.\n" + href,action:"열기"})) window.open(href,"_blank","noopener,noreferrer");
+}
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
 
 /** One terminal on screen. It can be hidden, moved and removed without touching the process. */
@@ -47,7 +53,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const term = new Terminal({allowProposedApi:true,disableStdin:true,scrollback:5000,convertEol:!interactive,
         fontFamily:'"SFMono-Regular", Menlo, Consolas, "D2Coding", "Malgun Gothic", monospace',fontSize:13,lineHeight:1.2,
         // Programs choose their colors for a black or a white terminal. Text stays readable in both themes.
-        theme:terminalTheme(),minimumContrastRatio:4.5});
+        theme:terminalTheme(),minimumContrastRatio:4.5,
+        // xterm passes only http and https on.
+        linkHandler:{activate:(_event,address) => { void openLink(address); }}});
     const offTheme = onTheme(() => {
         const next = terminalTheme();
         if (JSON.stringify(next) !== JSON.stringify(term.options.theme)) term.options.theme = next;
@@ -67,8 +75,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     /** What the session list said last. */
     let listed: State | undefined;
     let asked = 0, asking = false, unsent: Line = false;
-    /** The end of the output when this page asked first or had fallen behind. What is before it was printed earlier, for other sizes. */
-    let goal = 0, started = false;
+    /** The end of the output when this page began to follow it or had fallen behind. What is before it was printed earlier, for other sizes. */
+    let goal = 0, following = false;
     let cursor = 0, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
@@ -99,7 +107,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         ask:() => { abort?.abort(); schedule(0); },
     });
     term.onData(data => {
-        if (!status.owner) return;
+        // A composition without a text ends with an empty input. The server refuses that, and the keys behind it would be lost with it.
+        if (!status.owner || !data) return;
         if (automaticAnswer(data)) {
             // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
             // A program that prints without pause keeps this state, so keys must still get through.
@@ -136,6 +145,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (event.type === "keydown") root.addEventListener("copy",() => { setTimeout(() => term.clearSelection(),0); },{once:true});
         return true;
     }
+    // On a Mac only Option can select while a program takes the mouse. Otherwise it goes on selecting columns.
+    root.addEventListener("mousedown",() => { term.options.macOptionClickForcesSelection = term.modes.mouseTrackingMode !== "none"; },true);
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
@@ -161,7 +172,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const placed = () => visible && !disposed && !document.hidden && root.clientHeight > 0 && root.clientWidth > 0;
     /** xterm pauses while it is hidden and learns only a frame later that it is shown. Resized before that, it keeps the old
      *  height and no longer follows the output. This observer looks at the same element and is called right after the one of xterm. */
-    const seen = new IntersectionObserver(entries => { drawing = entries.at(-1)!.isIntersecting; if (drawing) wake(); });
+    const seen = new IntersectionObserver(entries => { drawing = entries.at(-1)!.isIntersecting; if (drawing) wake(); else following = false; });
     const shown = () => placed() && drawing;
     function fitted() {
         const size = fit.proposeDimensions();
@@ -252,8 +263,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             tell({connected:true,trouble:undefined,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
-            if (end !== undefined && (output.gap || !started)) goal = end;
-            started = true;
+            if (output.gap || !following) {
+                replaying = true;
+                if (end !== undefined) goal = end;
+            }
+            following = true;
             if (!sizes.length && !status.owner) sized(output);
             if (output.gap) {
                 const lost = output.missing ? output.missing.to - output.missing.from : 0;
@@ -292,6 +306,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             else if (!output.data) delay = 40;
         } catch (error) {
             if (disposed || own.signal.aborted) return;
+            following = false;
             const {code} = error as RequestError;
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
@@ -316,7 +331,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     function wake() {
         cancelAnimationFrame(frame);
         clearTimeout(timer);
-        if (!placed()) return abort?.abort();
+        if (!placed()) { following = false; return abort?.abort(); }
         if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
         if (drained) settle();
         void resize();

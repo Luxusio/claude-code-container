@@ -1,3 +1,4 @@
+import { fakeIosScreenshot } from "./helpers/fake-png.js";
 import { isolateDeviceLabTestEnvironment } from "./helpers/device-lab-test-environment.js";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -297,6 +298,8 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS real-device fl
             `appium-http GET /session/${externalReuse.previousSessionId}/timeouts`,
             "appium-http POST /session",
             "appium-http GET /session/IOS-SESSION-2/source",
+            "appium-http POST /session/IOS-SESSION-2/execute/sync",
+            "appium-http GET /session/IOS-SESSION-2/screenshot",
         ]);
         expect(externalReuse.log).not.toContain("appium server --port");
         expect(externalReuse.log).not.toContain("appium-server-sigint");
@@ -319,7 +322,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS real-device fl
         expect(realScreenshot.isError).not.toBe(true);
         expect((realScreenshot.content as Array<{ type: string; data: string; mimeType: string }>)[0]).toEqual({
             type: "image",
-            data: Buffer.from("fake-real-ios-png").toString("base64"),
+            data: fakeIosScreenshot,
             mimeType: "image/png",
         });
 
@@ -330,7 +333,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS real-device fl
         expect(realMobileScreenshot.isError).not.toBe(true);
         expect((realMobileScreenshot.content as Array<{ type: string; data: string; mimeType: string }>)[0]).toEqual({
             type: "image",
-            data: Buffer.from("fake-real-ios-png").toString("base64"),
+            data: fakeIosScreenshot,
             mimeType: "image/png",
         });
 

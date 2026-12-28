@@ -765,7 +765,7 @@ KEEP = "yes"`;
             if (p.endsWith(".claude.json")) {
                 return JSON.stringify({
                     mcpServers: {
-                        "x11-display": { command: "host-x11", args: [] },
+                        "x11-display": { command: "mise", args: ["exec", "node@22", "--", "node", "/opt/ccc/x11-mcp/server.mjs"] },
                     },
                 });
             }
@@ -805,7 +805,7 @@ KEEP = "yes"`;
         expect(codexConfig).not.toContain("mcp_servers.old-bundle");
     });
 
-    it("does not forward the retired host lab MCP name", () => {
+    it("does not forward the retired lab server", () => {
         existsSync.mockImplementation((p: string) => {
             if (p.endsWith(".claude.json")) return true;
             return false;
@@ -814,7 +814,7 @@ KEEP = "yes"`;
             if (p.endsWith(".claude.json")) {
                 return JSON.stringify({
                     mcpServers: {
-                        lab: { command: "host-lab", args: [] },
+                        lab: { command: "node", args: ["/opt/ccc/dist/lab-mcp/server.mjs"] },
                     },
                 });
             }
@@ -826,7 +826,7 @@ KEEP = "yes"`;
         expect(servers["lab"]).toBeUndefined();
     });
 
-    it("does not forward playwright (legacy, removed)", () => {
+    it("forwards servers of the user whose names CCC once used itself", () => {
         existsSync.mockImplementation((p: string) => {
             if (p.endsWith(".claude.json")) return true;
             return false;
@@ -836,18 +836,18 @@ KEEP = "yes"`;
                 return JSON.stringify({
                     mcpServers: {
                         playwright: { command: "npx", args: ["playwright"] },
+                        lab: { command: "host-lab", args: [] },
                     },
                 });
             }
             return "{}";
         });
-        buildMcpConfig();
-        const config = getWrittenConfig();
-        const servers = config.mcpServers as Record<string, unknown>;
-        expect(servers["playwright"]).toBeUndefined();
+        expect(buildMcpConfig()).toEqual(["playwright", "lab"]);
+        expect(getWrittenConfig().mcpServers).toMatchObject({ playwright: { command: "npx", args: ["playwright"] }, lab: { command: "host-lab" } });
+        expect(getWrittenCodexConfig()).toContain("[mcp_servers.playwright]");
     });
 
-    it("returns list of forwarded server names (excludes chrome-devtools and playwright)", () => {
+    it("returns list of forwarded server names (excludes chrome-devtools)", () => {
         existsSync.mockImplementation((p: string) => {
             if (p.endsWith(".claude.json")) return true;
             return false;
@@ -857,7 +857,6 @@ KEEP = "yes"`;
                 return JSON.stringify({
                     mcpServers: {
                         "chrome-devtools": { command: "host-chrome" },
-                        playwright: { command: "npx" },
                         "my-tool": { command: "mytool" },
                         "another-tool": { command: "anothertool" },
                     },
@@ -869,7 +868,6 @@ KEEP = "yes"`;
         expect(forwarded).toContain("my-tool");
         expect(forwarded).toContain("another-tool");
         expect(forwarded).not.toContain("chrome-devtools");
-        expect(forwarded).not.toContain("playwright");
     });
 
     it("returns empty array when no host servers are forwarded", () => {

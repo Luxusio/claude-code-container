@@ -1,3 +1,4 @@
+import { fakeIosScreenshot } from "./helpers/fake-png.js";
 import {afterEach,describe,expect,it} from "vitest";
 import childProcess,{spawn,spawnSync,type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -150,7 +151,7 @@ process.stdout.write(JSON.stringify({found,missing,observed,real,overflow:errorR
         writeFileSync(join(c.homeDir,"stale-ios-session"),"1");expect(await request("GET","/session/IOS-SESSION-1/timeouts")).toEqual({status:404,text:'{"value":{"error":"invalid session id"}}'});expect(existsSync(join(c.homeDir,"stale-ios-session"))).toBe(false);
         expect(await request("GET","/session/IOS-SESSION-1/source")).toEqual({status:200,text:'{"value":"<AppiumAUT><XCUIElementTypeApplication name=\\"Test\\"/></AppiumAUT>"}'});
         writeFileSync(join(c.homeDir,"stale-ios-session-source-fail"),"1");expect(await request("GET","/session/IOS-SESSION-1/source")).toEqual({status:500,text:'{"value":{"error":"source failed"}}'});
-        expect(await request("GET","/session/IOS-SESSION-1/screenshot")).toEqual({status:200,text:'{"value":"'+Buffer.from("fake-real-ios-png").toString("base64")+'"}'});
+        expect(await request("GET","/session/IOS-SESSION-1/screenshot")).toEqual({status:200,text:'{"value":"'+fakeIosScreenshot+'"}'});
         for(const endpoint of ["actions","keys","execute/sync","orientation"])expect(await request("POST","/session/IOS-SESSION-1/"+endpoint,'{"raw":"한글"}')).toEqual({status:200,text:'{"value":null}'});
         expect(await request("POST","/session/IOS-SESSION-1/execute/sync",'{"script":"mobile: activeAppInfo"}')).toEqual({status:200,text:'{"value":{"bundleId":"com.example.Real","name":"Real"}}'});
         const target=join(c.homeDir,"allocated conflict.json");writeFileSync(target,"before");writeFileSync(join(c.homeDir,"fake-ios-real-state-conflict-path"),target);writeFileSync(join(c.homeDir,"fake-ios-real-state-conflict.json"),"after");

@@ -182,7 +182,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         // Another profile in its place would be another login.
         ...(profiles.some(p => p.id === wanted.profile) ? [] : [{value:wanted.profile,label:wanted.profile,blocked:"사용할 수 없음"}])]);
     const ready = project.checkouts.filter(c => c.state === "ready");
-    const before = like?.refs.cwdRef ?? at, offeredFolders = project.checkouts.map(c => ({value:c.id,label:c.path,blocked:c.state === "ready" ? undefined : "폴더 없음"}));
+    const before = like?.refs.cwdRef ?? at, offeredFolders = project.checkouts.map(c => ({value:c.id,label:c.path,blocked:c.state === "ready" ? undefined : c.state === "away" ? "드라이브 응답 없음" : "폴더 없음"}));
     const checkout = select([...offeredFolders,...(before === undefined || project.checkouts.some(c => c.id === before) ? [] : [{value:before,label:"이전 폴더",blocked:"연결이 해제됨"}])]);
     // Another folder in its place would be a surprise, so it stays chosen although nothing can start there.
     if (before !== undefined) checkout.value = before;

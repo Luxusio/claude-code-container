@@ -1,6 +1,24 @@
+import { createIosScreenScales, IOS_SCREEN_INFO, iosPlaceInPoints } from "../domain/ios-screen.mjs";
+import { pngSize } from "./png.mjs";
 import { operationLimitMs, OPERATION_USUAL_MS } from "../domain/operation-limits.mjs";
 
 const IOS_TYPING_MS_PER_CHARACTER = 100;
+
+const PLACE_COMMANDS = new Set(["mobile_tap", "mobile_double_tap", "mobile_long_press", "mobile_swipe", "mobile_drag"]);
+const screenScales = createIosScreenScales();
+
+/** @typedef {(url:string, options:{method:string,body?:string,timeoutMs:number}) => Promise<unknown>} FetchJson */
+/** How many pixels of a screenshot make one point of this session.
+ * @param {FetchJson} fetchJson @param {import("../ports/ios-control-transfer.mjs").IosControlSession} session @param {boolean} [describing] */
+export function iosScreenScale(fetchJson, session, describing) {
+    const url = `${session.serverUrl}/session/${session.sessionId}`;
+    /** @param {Promise<unknown>} response */
+    const value = async response => /** @type {{value?:unknown}|null} */ (await response)?.value;
+    return screenScales(url, {
+        info: () => value(fetchJson(`${url}/execute/sync`, { method: "POST", body: JSON.stringify(IOS_SCREEN_INFO), timeoutMs: OPERATION_USUAL_MS })),
+        picture: async () => pngSize(await value(fetchJson(`${url}/screenshot`, { method: "GET", timeoutMs: OPERATION_USUAL_MS }))),
+    }, describing);
+}
 
 /** @param {import("../domain/ios-control-transfer.mjs").IosControlCommand} command */
 function frameIosControl(command) {
@@ -42,13 +60,14 @@ function iosControlLimitMs(command) {
     const typed = command.name === "mobile_type_text" ? String(text).length * IOS_TYPING_MS_PER_CHARACTER : 0;
     return operationLimitMs(OPERATION_USUAL_MS + (Number(durationMs) || 0) + typed);
 }
-/** @param {(url:string, options:{method:string,body:string,timeoutMs:number}) => Promise<unknown>} fetchJson
+/** @param {FetchJson} fetchJson
  * @param {import("../ports/ios-control-transfer.mjs").IosControlSession} session
  * @param {import("../domain/ios-control-transfer.mjs").IosControlCommand} command
  * @returns {Promise<import("../ports/ios-control-transfer.mjs").IosControlObservation>} */
 export async function performIosControl(fetchJson, session, command) {
-    const request = frameIosControl(command);
     try {
+        const request = frameIosControl(PLACE_COMMANDS.has(command.name)
+            ? { ...command, args: iosPlaceInPoints(command.args, await iosScreenScale(fetchJson, session)) } : command);
         await fetchJson(`${session.serverUrl}/session/${session.sessionId}${request.path}`, {
             method: "POST", body: JSON.stringify(request.body), timeoutMs: iosControlLimitMs(command) });
         return { kind: "succeeded" };

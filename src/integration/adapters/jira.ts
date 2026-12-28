@@ -1,5 +1,5 @@
 import { IntegrationError, isStatusKind, issueKey, issueUrl, sameText, type Connection, type Issue, type StatusKind } from "../domain/index.js";
-import { httpClient, maxPages, plain, readable, timeOf, values, type HttpOptions } from "./http.js";
+import { httpClient, maxPages, plain, readable, timeOf, values, type Call, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
 interface RawIssue { key?: unknown; fields?: Record<string,unknown> }
@@ -26,8 +26,14 @@ const fieldsMs = 10 * 60000;
 export function jira(connection: Connection, token: () => string, options?: HttpOptions): Service & Required<Pick<Service,"me">> {
     const cloud = connection.kind === "jira-cloud";
     const api = "/rest/api/" + (cloud ? "3" : "2");
-    const call = httpClient(connection,connection.baseUrl,() => ({"X-Atlassian-Token":"no-check",
+    const ask = httpClient(connection,connection.baseUrl,() => ({"X-Atlassian-Token":"no-check",
         Authorization:cloud ? "Basic " + Buffer.from((connection.email ?? "") + ":" + token()).toString("base64") : "Bearer " + token()}),options);
+    const whoami = (signal?: AbortSignal) => ask({path:api + "/myself",signal});
+    /** Without a valid sign-in Jira hides an issue instead of refusing it. So nothing counts as gone before the account is sure. */
+    const call = (request: Call) => ask(request).catch(async (error: unknown) => {
+        if (error instanceof IntegrationError && error.code === "not-found") await whoami(request.signal);
+        throw error;
+    });
     let known: {at: number; list: {id: string; name: string}[]} | undefined;
     const now = options?.now ?? Date.now;
 
@@ -56,7 +62,7 @@ export function jira(connection: Connection, token: () => string, options?: Http
         content:line.split(/(https?:\/\/[^\s<>"']+)/).filter(Boolean).map(text => ({type:"text",text,...(/^https?:\/\//.test(text) && URL.canParse(text) ? {marks:[{type:"link",attrs:{href:text}}]} : {})}))}))};
     const asked = (ids: Map<string,string[]>) => [...new Set([...always,...[...ids.values()].flat()])];
     async function me(signal?: AbortSignal) {
-        const {value} = await call({path:api + "/myself",signal});
+        const {value} = await whoami(signal);
         const own = value as RawPerson & {displayName?: unknown}, [id] = values(own?.accountId ?? own?.name ?? own?.key);
         if (!id) throw new IntegrationError("refused","Jira 계정을 확인할 수 없습니다.");
         return {id,name:plain(own.displayName,100) || id};
@@ -120,7 +126,10 @@ export function jira(connection: Connection, token: () => string, options?: Http
                 startAt += list.length;
                 next = typeof page?.nextPageToken === "string" && page.isLast !== true ? page.nextPageToken : undefined;
                 const more = list.length > 0 && (cloud ? next !== undefined : startAt < Number(page?.total ?? 0));
-                if (!more || issues.size >= max || issues.size === before || count >= maxPages) return {issues:[...issues.values()],complete:!more};
+                if (more && issues.size < max && issues.size > before && count < maxPages) continue;
+                // Whatever is missing in a complete answer leaves the queue. A stranger gets a shorter one, too.
+                if (!more) await whoami(signal);
+                return {issues:[...issues.values()],complete:!more};
             }
         },
         async get(key, wanted, signal) {

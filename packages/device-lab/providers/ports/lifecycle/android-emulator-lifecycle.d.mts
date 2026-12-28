@@ -142,6 +142,7 @@ export interface AndroidEmulatorLifecyclePorts<Child extends AndroidEmulatorProc
     deleteOwnedAndroidAvd(avdName: string | undefined, options: { avdRoot: string | null; verifyInactive: () => boolean }): AndroidEmulatorAvdDeletion;
     findAndroidDevice(deviceId: string | undefined): AndroidEmulatorDevice | null | undefined;
     isOwnedAvdName(avdName: unknown): avdName is string;
+    avdOfAnotherOwner(avdName: unknown): boolean;
     isSafeDeviceProfile(deviceProfile: unknown): boolean;
     isSafeProvisionedAvdName(avdName: unknown): boolean;
     isSafeSystemImage(systemImage: unknown): boolean;

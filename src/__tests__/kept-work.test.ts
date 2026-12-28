@@ -227,3 +227,13 @@ it("names the folder on this computer where the container has one", () => {
         "[ccc] x of this session did not get its own name in the profile. It is kept in /home/ccc/.gemini/ccc-kept/1 in the container.",
     ]);
 });
+
+it.each(["/mnt","/run/desktop/mnt/host"])("names the place on a Windows computer as Windows does, for an engine that calls it %s", first => {
+    mounts = [{Destination:"/home/ccc/.claude",Source:first + "/c/Users/me/.claude"}];
+    const platform = process.platform;
+    try {
+        Object.defineProperty(process,"platform",{value:"win32"});
+        reportKept(["/home/ccc/.claude/ccc-kept/1/notes.md"],"this session",docker,"0123456789abcdef");
+    } finally { Object.defineProperty(process,"platform",{value:platform}); }
+    expect(warn.mock.lastCall![0]).toContain("It is kept in c:/Users/me/.claude/");
+});

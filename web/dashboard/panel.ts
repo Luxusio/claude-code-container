@@ -246,7 +246,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     async function widgetSettings(id: string) {
         if (draft?.view !== "visual" || kind !== "dashboard") return;
-        const entry = (draft.doc as DashboardDocument).widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog);
+        const entry = (draft.doc as DashboardDocument).widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog,draft!.doc.id);
         if (next && draft) change(updateWidget(draft.doc as DashboardDocument,id,next));
     }
 

@@ -1,4 +1,4 @@
-import { recordingCopyPending } from "../domain/broker-recording.js";
+import { recordingCopyPending, recordingLostWithMachine, recorderRunsOnHost } from "../domain/broker-recording.js";
 import { cleanupRecord, isPhysicalState, deviceHasRuntimeMetadata, shouldStopOwnerDevice, cleanupFailureCount, ownerCleanupSelection, type PhysicalRecord, type CleanupLeaseGuard, type CleanupOptions, type CleanupDeviceOutcome, type CleanupCommandTarget, type AuxiliaryOutcome, type AuxiliaryCleanup, type CleanupSignal, type CleanupTermination, type CleanupDeviceReport, type CleanupBackendReport, type OwnerCleanupOutcome } from '../domain/broker-owner-cleanup.js';
 import type { BrokerOwnerCleanupPorts, BrokerOwnerAuxiliaryAsyncPorts } from '../ports/broker-owner-cleanup.js';
 export function createBrokerOwnerCleanupApplication<Handle, Receipt>(ports: BrokerOwnerCleanupPorts<Handle, Receipt>) {
@@ -14,7 +14,10 @@ export function createBrokerOwnerCleanupApplication<Handle, Receipt>(ports: Brok
             : {...signal, ok: false, reason: 'recording-artifact-copy-pending', remedy: 'Fetch the video with device_record_video_stop, or repeat with force to go on without it.'};
     }
     function pendingRecordingSignal(recording: PhysicalRecord, force: boolean | undefined): CleanupSignal | null {
-        return recordingCopyPending(recording) ? uncopied({attempted: false, ok: false}, force) : null;
+        if (recordingCopyPending(recording)) return uncopied({attempted: false, ok: false}, force);
+        if (!recordingLostWithMachine(recording)) return null;
+        if (!force) return {attempted: false, ok: false, reason: 'recording-not-fetched', remedy: 'Fetch the video with device_record_video_stop, or repeat with force to lose it.'};
+        return recorderRunsOnHost(recording) ? null : {attempted: false, ok: true, reason: 'recording-ends-with-machine'};
     }
     function settledRecordingSignal(recording: PhysicalRecord, termination: CleanupTermination, force: boolean | undefined): CleanupSignal {
         const signal = settledSignal(termination);

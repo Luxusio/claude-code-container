@@ -15,7 +15,7 @@ const open = ({state,source}: Session) => state === "running" || (state === "unk
 /** 종료 keeps the session in the list. Only 제거 deletes something for good. */
 export const stopLabel = (session: Session) => open(session) ? "종료" : "제거";
 
-const limit = "세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 새 세션을 열 때 보관하지 않은 세션 중 끝난 지 가장 오래된 것이 제거됩니다.";
+const limit = "보관하지 않은 세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 새 세션을 열 때 그중 끝난 지 가장 오래된 것이 제거됩니다.";
 function question(session: Session) {
     const {refs:{runtime},state} = session;
     if (session.source === "external") {

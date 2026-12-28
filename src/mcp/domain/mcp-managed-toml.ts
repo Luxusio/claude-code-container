@@ -1,4 +1,4 @@
-import { RETIRED_X11_MCP_SERVERS } from "./mcp-forward.js";
+import { RETIRED_MCP_SERVERS } from "./mcp-forward.js";
 import type { McpServerConfig } from "./mcp-forward.js";
 
 const CODEX_MANAGED_BEGIN = "# ccc-managed-mcp begin";
@@ -36,14 +36,40 @@ function tomlValue(value: unknown): string | undefined {
 }
 
 /** Codex names the headers differently from Claude, and knows the kind of server by its fields. */
-function forCodex({headers, type: _type, ...server}: McpServerConfig): McpServerConfig {
+function renamed(config: McpServerConfig): McpServerConfig {
+    if (!config.url) return config;
+    const {headers, type: _type, ...server} = config;
     return headers === undefined ? server : {http_headers: headers, ...server};
 }
+/** Claude puts variables into any text. Codex takes a text as it is and reads variables only from fields of their own, so what names a
+ *  variable there moves to them. A variable amid other text has no such field and stays. */
+function forCodex(config: McpServerConfig): McpServerConfig {
+    const server = renamed(config), field = server.url ? "http_headers" : "env", texts = server[field];
+    if (!texts || typeof texts !== "object" || Array.isArray(texts)) return server;
+    const kept: [string, unknown][] = [], fromVariables: Record<string, string> = {}, passed: string[] = [];
+    let bearer: string | undefined;
+    for (const [key, text] of Object.entries(texts)) {
+        const [, scheme, variable] = /^(Bearer +)?\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/i.exec(String(text)) ?? [];
+        if (variable && server.url && scheme && /^authorization$/i.test(key)) bearer = variable;
+        else if (variable && server.url && !scheme) fromVariables[key] = variable;
+        else if (variable && !server.url && variable === key) passed.push(key);
+        else kept.push([key, text]);
+    }
+    if (kept.length === Object.keys(texts).length) return server;
+    const {[field]: _texts, ...others} = server;
+    return {
+        ...(kept.length ? {[field]: Object.fromEntries(kept)} : {}),
+        ...(bearer ? {bearer_token_env_var: bearer} : {}),
+        ...(Object.keys(fromVariables).length ? {env_http_headers: fromVariables} : {}),
+        ...(passed.length ? {env_vars: passed} : {}),
+        ...others,
+    };
+}
+/** What earlier versions of CCC wrote for the same server. */
+const formerly = [renamed, (server: McpServerConfig) => server];
 
-/** `plain`: as before CCC translated anything for Codex. */
-function codexMcpServerBlock(name: string, server: McpServerConfig, plain = false): string {
-    const lines = [`[mcp_servers.${quoteTomlKey(name)}]`];
-    if (server.url && !plain) server = forCodex(server);
+function codexMcpServerBlock(name: string, config: McpServerConfig, translate = forCodex): string {
+    const lines = [`[mcp_servers.${quoteTomlKey(name)}]`], server = translate(config);
     const orderedKeys = ["command", "args", "url", "env", "bearer_token_env_var"];
     const keys = [
         ...orderedKeys.filter((key) => Object.prototype.hasOwnProperty.call(server, key)),
@@ -237,7 +263,7 @@ function programWords(code: string): string[] | undefined {
 }
 
 /** Whether CCC once wrote a server that starts so. A server with one of its names can also be the user's own. */
-const startsForCcc = (words: readonly string[]) => words.some(word => RETIRED_X11_MCP_SERVERS.has(word) || /^\/opt\/ccc\/(?:dist\/)?(?:device-)?lab-mcp\/server\.mjs$/.test(word))
+const startsForCcc = (words: readonly string[]) => words.some(word => RETIRED_MCP_SERVERS.has(word) || /^\/opt\/ccc\/(?:dist\/)?device-lab-mcp\/server\.mjs$/.test(word))
     || words[0] === "mise" && words.some(word => /^chrome-devtools-mcp(?:@latest)?$/.test(word)) && words.some(word => word.endsWith("/usr/bin/chromium"));
 
 /** The block is the end of what CCC writes, so without it the text was cut off. */
@@ -258,7 +284,7 @@ function unchangedServers(block: readonly TomlStatement[], earlier: Record<strin
     }
     return Object.entries(earlier).filter(([server, config]) => {
         const found = tables.get(server)?.trim();
-        return found !== undefined && [codexMcpServerBlock(server, config), codexMcpServerBlock(server, config, true)].includes(found);
+        return found !== undefined && [forCodex, ...formerly].some(translate => codexMcpServerBlock(server, config, translate) === found);
     }).map(([server]) => server);
 }
 /** What others wrote between the marks: every table but those of the servers that CCC wrote there. An earlier CCC did not say which ones,

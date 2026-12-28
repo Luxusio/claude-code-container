@@ -55,7 +55,7 @@ export type IosAccessAppiumEffect =
     | { kind: "server-status"; serverUrl: string; timeoutMs?: number }
     | { kind: "session-status" | "delete-session"; serverUrl: string; sessionId: string }
     | { kind: "create-session"; serverUrl: string; target: string | undefined; deviceName: string; physical: boolean }
-    | { kind: "source" | "screenshot" | "active-app"; serverUrl: string; sessionId: string; timeoutMs?: number };
+    | { kind: "source" | "screenshot" | "active-app"; serverUrl: string; sessionId: string; timeoutMs?: number; /** With places in pixels of a screenshot. */ pixels?: boolean };
 export type IosAccessAppiumResult<Effect extends IosAccessAppiumEffect> =
     Effect extends { kind: "server-status" | "session-status" | "delete-session" } ? undefined :
     Effect extends { kind: "create-session" } ? { sessionId: string | null } :

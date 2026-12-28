@@ -30,7 +30,7 @@ import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult } from "../responses.mjs";
 import { resolveAndroidEmulatorPort, validAndroidEmulatorPort, withAndroidEmulatorPortAllocation } from "../state/android-emulator-port-allocation.mjs";
-import { androidAvdHome, listOwnedAndroidAvdArtifacts, removeOwnedAndroidAvdArtifacts } from "../state/android-avd-storage.mjs";
+import { androidAvdHome, androidAvdNameOfAnotherOwner, listOwnedAndroidAvdArtifacts, removeOwnedAndroidAvdArtifacts } from "../state/android-avd-storage.mjs";
 import { readAndroidAvdIdentity } from "../state/android-avd-identity.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath } from "../state/windows-system-powershell.mjs";
 import { claimAndroidDevice, findAndroidDevice, mutateAndroidDevices, readAndroidDevices, transitionAndroidDevice, updateAndroidDevice } from "../state/android-state.mjs";
@@ -674,6 +674,7 @@ const androidEmulatorLifecycle = createAndroidEmulatorLifecycle({
     deleteOwnedAndroidAvd,
     findAndroidDevice,
     isOwnedAvdName,
+    avdOfAnotherOwner: name => androidAvdNameOfAnotherOwner(name, ownerId()),
     isSafeDeviceProfile,
     isSafeProvisionedAvdName,
     isSafeSystemImage,

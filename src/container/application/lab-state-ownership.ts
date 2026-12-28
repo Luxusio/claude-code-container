@@ -1,5 +1,6 @@
 import type { LabStatePrincipal } from "../domain/lab-state-ownership.js";
 import type { LabStateOwnershipPorts } from "../ports/lab-state-ownership.js";
+import { CccError } from "../../failure/domain/index.js";
 
 export function createLabStateOwnershipPreparation(ports: LabStateOwnershipPorts) {
     for (const name of [
@@ -19,7 +20,7 @@ export function createLabStateOwnershipPreparation(ports: LabStateOwnershipPorts
         if (listed === "unavailable") throw new Error("Unable to inspect lab state volumes.");
         if (listed === "absent") return;
         const users = ports.observeVolumeUsers(volume);
-        if (users !== "idle") throw new Error(`Lab state volume ${volume} may be in use; finish its running work before retrying.`);
+        if (users !== "idle") throw new CccError("in-use", `Lab state volume ${volume} may be in use; finish its running work before retrying.`);
         const scope = ports.captureHelperScope();
         let oldUid = identity.uid;
         let oldGid = identity.gid;

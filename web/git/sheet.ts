@@ -1,7 +1,7 @@
 import type { FileChange, Outcome, Preview, Request } from "../../src/git/domain/model";
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, checkbox, details, dialog, draftOf, field, h, input, loading, notice, setButton } from "../ui";
+import { button, checkbox, details, dialog, draftOf, field, h, input, loading, marked, notice, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
 import { maybeDone } from "./folder";
 import { outputOf } from "./message";
@@ -104,7 +104,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         for (const file of files.slice(0,filesShown)) {
             const lines = await host.diff(file).catch(() => ["(내용을 읽지 못했습니다. 이 창을 닫고 변경 목록에서 확인하세요.)"]);
             if (mine !== generation) return;
-            const box = details(fileText(file),[h("pre",{tabIndex:0},...lines.slice(0,linesShown).map(line => h("span",{class:lineClass(line)},line + "\n")),
+            const box = details(fileText(file),[h("pre",{tabIndex:0},...lines.slice(0,linesShown).map(line => h("span",{class:lineClass(line)},...marked(line + "\n"))),
                 lines.length > linesShown && "…")],true);
             box.classList.add("git-facts","git-change");
             place.append(box);

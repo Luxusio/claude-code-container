@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:f
 import { basename, dirname, join, sep } from "node:path";
 import { cccHome } from "../../home-layout.js";
 import { isHeldOpen, renamePatiently } from "../../server/adapters/patient-rename.js";
+import { drives } from "../../project/adapters/drives.js";
 import { nativeFolders, realPath } from "../../project/adapters/folders.js";
 import { enclosingGitWorkingTree, getWorkspacePath, validateBranchName } from "../../worktree.js";
 import { RepositoryError } from "../domain/index.js";
@@ -30,6 +31,7 @@ async function rename(from: string, to: string) {
 
 export const nativePlaces: Places = {
     exists,
+    isAway:(path, identity) => drives.isAway(path,identity),
     digest,
     canonical:path => nativeFolders.canonical(path).path,
     identity:path => nativeFolders.observe(path),

@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { asWords } from "../../slash-words.js";
+import { onlyWords } from "../../slash-words.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import type { Assistant } from "../application/index.js";
@@ -65,12 +65,12 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
     server.registerTool("start_session",{
         description:"Start a session with one complete task in a project of the user. It runs where the user chose for that project, with the permissions of its CLI. CCC tells you when it is done, stuck or ended.",
         inputSchema:{project:z.uuid(),title:line(80).describe("What it is about, short, in the language of the user."),task:line(limits.text).describe("The whole task. The session knows nothing of this conversation."),
-            same_as:sameAs,tool:z.enum(["claude","codex"]).optional().describe("Default: claude."),request_id:z.uuid().describe("A new UUID for each session. Repeat it only if the answer was lost.")},
-    },async ({project,title,task,tool = "claude",request_id,same_as = []}) => {
+            same_as:sameAs,tool:z.enum(["claude","codex"]).optional().describe("Default: what the user set as their usual tool. Another one only if the user wants it."),request_id:z.uuid().describe("A new UUID for each session. Repeat it only if the answer was lost.")},
+    },async ({project,title,task,tool,request_id,same_as = []}) => {
         projectOf(project);
         assistant.doing("starting");
         await assistant.room();
-        const {session:id,wakes} = await startWork(context,{project,title,text:asWords(task) + howToReport,tool,requestId:request_id,client});
+        const {session:id,wakes} = await startWork(context,{project,title,text:onlyWords(task) + howToReport,tool,requestId:request_id,client});
         assistant.noted({project,session:id,at:Date.now(),...(wakes ? {linked:true} : {})},"started",title,"work:" + request_id);
         return answer({session:id,state:"started",...await repeated(project,"work:" + request_id,same_as)});
     });

@@ -29,7 +29,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
     });
     const changed = (project: string) => { events.publish({type:"environment.chosen",project}); };
     async function open(root: string, path: string, readonly: boolean) {
-        if (!isSameFolder(path,root)) throw new ServerError("folder-not-attached","The folder is gone or leads to another one.");
+        if (!isSameFolder({path},root)) throw new ServerError("folder-not-attached","The folder is gone or leads to another one.");
         // Attached first: a folder that the container does not have must not count as opened.
         await change({root,path,open:true,...(readonly ? {readonly} : {})});
         allowFolder(root,{path,at:Date.now(),...(readonly ? {readonly:true} : {})});
@@ -55,7 +55,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
         const asks = services.delegation?.asks(project), root = projects.resolve(project,own.refs.cwdRef).checkout.path, found = openableFolder(wanted,root);
         if (!asks) return {state:"refused",why:"CCC cannot ask the user now. Try again later."};
         if ("refused" in found) return {state:"refused",why:refusals[found.refused]};
-        const {path} = found, at = placeInContainer(path), before = allowedFolders(root).find(f => f.path === path);
+        const {path} = found, at = placeInContainer(path), before = allowedFolders(root).find(f => f.path === path && isSameFolder(f,root));
         if (before && (readonly || !before.readonly)) return {state:"open",path:at,...(before.readonly ? {access:"read only"} : {})};
         const waits = {state:"asked",next:"The user decides on a card. Go on with what does not need the folder, or end your turn. CCC tells you the decision."};
         const open = asks.read(session).some(a => a.tool === "folder_request" && a.about.folder === path);
@@ -82,7 +82,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
             },async ({path,reason,read_only}) => ({content:[{type:"text" as const,text:JSON.stringify(await request(project,session,path,reason,!!read_only))}]}));
         },
         /** `leaving`: the user took it back, but a container may still have it. */
-        list:(root: string) => [...allowedFolders(root),...leavingFolders(root).map(f => ({...f,leaving:true as const}))],
+        list:(root: string) => [...allowedFolders(root),...leavingFolders(root).map(f => ({...f,leaving:true as const}))].map(({mark:_mark,project:_project,...f}) => f),
         /** Throws while a program in a container still uses it. The folder stays on the list as `leaving` then. */
         async close(project: string, root: string, path: string) {
             takeFolder(root,path);

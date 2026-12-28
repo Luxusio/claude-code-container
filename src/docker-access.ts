@@ -1,7 +1,8 @@
+import { folderMark, isMark, isMarked } from "./container/adapters/folder-mark.js";
 import { readCccConfig, updateCccConfig } from "./home-layout.js";
 import { getProjectId } from "./utils.js";
 
-/** Folders whose containers get the host's Docker socket, by the ID that also names their container. */
+/** Folders whose containers get the host's Docker socket, by the ID that also names their container. Earlier versions kept only the path. */
 const setting = "dockerAccess";
 const chosen = () => {
     const folders = readCccConfig()[setting];
@@ -12,7 +13,16 @@ const chosen = () => {
 export const hostSocketAlways = () => process.env.CCC_DOCKER_SOCKET === "1";
 /** Containers get the host's Docker socket only if the user asks for it. It gives full control over the host.
  *  Without this setting no new work starts in a container that has it. Only files of the host say it, never one of the project. */
-export const hostSocketAllowed = (folder: string) => hostSocketAlways() || Object.hasOwn(chosen(),getProjectId(folder));
+export function hostSocketAllowed(folder: string) {
+    if (hostSocketAlways()) return true;
+    const all = chosen(), id = getProjectId(folder);
+    if (!Object.hasOwn(all,id)) return false;
+    const choice = all[id];
+    if (isMark(choice)) return isMarked(folder,choice);
+    // The choice of an earlier version holds for the folder that is there now, and from now on only for that one.
+    allowHostSocket(folder,true);
+    return true;
+}
 /** Whether any container may have it. */
 export const hostSocketUsed = () => hostSocketAlways() || Object.keys(chosen()).length > 0;
 
@@ -20,7 +30,7 @@ export const hostSocketUsed = () => hostSocketAlways() || Object.keys(chosen()).
 export function allowHostSocket(folder: string, allowed: boolean) {
     updateCccConfig(config => {
         const {[getProjectId(folder)]:_before,...others} = chosen();
-        const folders = allowed ? {...others,[getProjectId(folder)]:folder} : others;
+        const folders = allowed ? {...others,[getProjectId(folder)]:{path:folder,...folderMark(folder)}} : others;
         if (Object.keys(folders).length) config[setting] = folders;
         else delete config[setting];
     });

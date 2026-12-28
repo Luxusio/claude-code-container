@@ -3,6 +3,7 @@ import { lstatSync, realpathSync } from "fs";
 import { dirname, isAbsolute, resolve, sep } from "path";
 import { getCodexDir } from "./utils.js";
 import { bindMountSpec, selinuxRunArgs, getRuntimeInfo, runtimeCli, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "./container-runtime.js";
+import { CccError } from "./failure/domain/index.js";
 import { cccHome } from "./home-layout.js";
 import { beginRuntimeBindCreation, settleRuntimeBindCreation, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
 import type { RuntimeBindGuard } from "./runtime/ports/runtime-bind-authority.js";
@@ -289,7 +290,7 @@ export function assertCodexStateAccessible(containerName: string, profile?: stri
             if (getRuntimeInfo().dockerDesktop) repairWindowsCodexPrivateState(runtimeCli(), containerName, runtimeSpawnSync);
             checked(["exec", "-w", "/home/ccc", containerName, "python3", "-I", "-c", codexStateAccessScript]);
         } catch (error) {
-            throw new Error(`${error instanceof Error ? error.message : error}\nCCC-managed Codex state (${CODEX_DIR}) is inaccessible. Stop containers using it and repair its confirmed previous UID/GID ownership. Project-folder chown does not repair this separate store; CCC will not guess the previous owner.`);
+            throw new CccError("not-permitted", `${error instanceof Error ? error.message : error}\nCCC-managed Codex state (${CODEX_DIR}) is inaccessible. Stop containers using it and repair its confirmed previous UID/GID ownership. Project-folder chown does not repair this separate store; CCC will not guess the previous owner.`);
         }
     });
 }

@@ -18,6 +18,7 @@ export interface QemuLifecyclePorts {
     providerName: string;
     scope(): QemuScope;
     runnerUnavailable(scope:QemuScope): QemuFailure|null;
+    /** A machine that ended by itself is read as stopped. */
     readLab(scope:QemuScope,labId:string): {ok:true;lab:QemuLab}|QemuFailure;
     writeLab(scope:QemuScope,lab:QemuLab): undefined;
     metadataExists(scope:QemuScope,labId:string): boolean;
@@ -33,7 +34,8 @@ export interface QemuLifecyclePorts {
     diskExists(path:string): boolean;
     imageDiskTargetApplication(): {materializeDisk(args:{labId:string;dryRun?:boolean}):QemuMaterializedResult};
     providerStatus(): { [key:string]:unknown;available:boolean;qemu:string|null };
-    launch(input:QemuLaunchInput,scope:QemuScope,status:{available:boolean;qemu:string|null}):QemuLaunchResult;
+    /** `spawned` is called as soon as the process is known, before it is clear that QEMU accepts its arguments. */
+    launch(input:QemuLaunchInput,scope:QemuScope,status:{available:boolean;qemu:string|null},spawned?:(runtime:QemuNativeRuntimeReceipt)=>void):QemuLaunchResult;
     clock(): unknown;
     runtimeId(): string;
     inspectRuntime(runtime:QemuRuntime|null|undefined): {status:"match"|"mismatch"|"exited"|"unavailable"};

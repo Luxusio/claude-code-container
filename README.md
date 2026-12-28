@@ -17,10 +17,13 @@ Single command. Isolated environment. No setup required.
 ### From npm (end users)
 
 ```bash
-npm install -g claude-code-container
+npm install -g --allow-scripts=node-pty claude-code-container
 ```
 
-The package is already built. The postinstall step does nothing for it.
+The package is already built. Its own postinstall step does nothing. On Linux npm compiles
+`node-pty`, the library that opens the sessions of `ccc agent serve`. That needs Python 3,
+`make` and a C++ compiler, and from npm 12 on also the permission in the command above.
+If CCC says that `node-pty` cannot be loaded, run the command again.
 
 ### From source (developers)
 
