@@ -3,10 +3,11 @@ import { beside, whenMoved } from "./float";
 import "./menu.css";
 
 export interface Suggestion { value: string; label?: string }
-/** Offers texts below a field in which the user can write anything. `all`: typing marks the nearest one and hides none. */
-export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {all = false}: {all?: boolean} = {}) {
+/** Offers texts below a field in which the user can write anything. `all`: typing marks the nearest one and hides none, and what was written
+ *  counts unless the user goes to one of them. `near` says which value a text stands for. */
+export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {all = false,near = text => text}: {all?: boolean; near?(text: string): string | undefined} = {}) {
     const list = h("ul",{id:newId(),class:"ui-menu ui-suggest",popover:"manual",attrs:{role:"listbox"}});
-    let shown: Suggestion[] = [], at = -1, still: (() => void) | undefined;
+    let shown: Suggestion[] = [], at = -1, moved = false, still: (() => void) | undefined;
     for (const [name,value] of Object.entries({role:"combobox","aria-autocomplete":"list","aria-expanded":"false","aria-controls":list.id})) field.setAttribute(name,value);
     const isOpen = () => list.matches(":popover-open");
     function turn(next: number, seen = true) {
@@ -37,10 +38,12 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
             h("span",{},s.label ?? s.value))));
         if (!list.isConnected) field.after(list);
         at = -1;
+        moved = false;
         if (!isOpen()) { list.showPopover(); still = whenMoved(field,close); }
         field.setAttribute("aria-expanded","true");
         beside(list,field,{wide:true});
-        if (all) { const near = shown.findIndex(s => s.value >= field.value); turn(near < 0 ? shown.length - 1 : near); }
+        const meant = all ? near(field.value) : undefined;
+        if (meant !== undefined) { const next = shown.findIndex(s => s.value >= meant); turn(next < 0 ? shown.length - 1 : next); }
     }
     // The field keeps the focus while the list is pressed.
     list.addEventListener("pointerdown",event => event.preventDefault());
@@ -54,7 +57,12 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             if (!isOpen()) open(false);
             else turn((at + (event.key === "ArrowDown" ? 1 : at < 0 ? 0 : -1) + length) % length);
-        } else if (event.key === "Enter" && isOpen() && at >= 0) take(shown[at]);
+            moved = isOpen();
+        } else if (event.key === "Enter" && isOpen() && at >= 0 && (moved || !all)) take(shown[at]);
+        else if (event.key === "Enter" && isOpen() && all) {
+            close();
+            field.dispatchEvent(new Event("change",{bubbles:true}));
+        }
         else if (event.key === "Escape" && isOpen()) close();
         else return;
         // Neither for the form nor for the dialog around it.

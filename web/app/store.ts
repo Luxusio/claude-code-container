@@ -67,6 +67,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const loading = new Map<string,{again: boolean; task: Promise<void>}>();
     /** What the last attempt to read the sessions of a project, or under "" the projects, came to. */
     const reads = new Map<string,"read" | "failed">();
+    /** What has been read at least once. A later attempt that fails takes nothing of that away. */
+    const known = new Set<string>();
     let home: Home = {elsewhere:[]};
     try { home = {...home,...JSON.parse(localStorage.getItem("ccc-home") ?? "{}")}; } catch { /* no storage */ }
     let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0;
@@ -91,6 +93,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
                     entry.again = false;
                     await read();
                     reads.set(key,"read");
+                    known.add(key);
                 } while (entry.again);
             } catch (error) {
                 reads.set(key,"failed");
@@ -130,7 +133,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         if (gap || list.some(e => e.type.startsWith("project."))) return void load();
         for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
     });
-    window.addEventListener("hashchange",() => { view = parse(location.hash); changed(); });
+    // Going back can also bring the path of an earlier server, which the connection corrects. No `hashchange` follows that.
+    for (const moved of ["hashchange","popstate"]) window.addEventListener(moved,() => { view = parse(location.hash); changed(); });
     let timer = 0;
     function poll() {
         clearTimeout(timer);
@@ -160,6 +164,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         session: (project?: string, id?: string) => project && id ? sessions.get(project)?.find(s => s.id === id) : undefined,
         /** Whether an empty place in the lists means anything. Without a project it is about the projects. */
         listed: (project = ""): "loading" | "read" | "failed" => reads.get(project) ?? (reads.get("") === "failed" ? "failed" : "loading"),
+        /** Whether the lists tell anything, however the last attempt to read them went. */
+        known: (project = "") => known.has(project),
         /** Whether anything could not be read at the last attempt. */
         failing: () => [...reads.values()].includes("failed"),
         rows: (project: string) => treeRows(sessions.get(project) ?? []),

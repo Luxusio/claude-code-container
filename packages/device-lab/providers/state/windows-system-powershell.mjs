@@ -1,3 +1,4 @@
+import { windowsSystemModulesOnly } from "../domain/process-identity.mjs";
 import { endWindowsProcessTree } from "../domain/windows-process-tree.mjs";
 import { spawnSync } from "child_process";
 import { lstatSync, realpathSync } from "fs";
@@ -69,6 +70,7 @@ export function hiddenWindowsPowerShellArgs(args) {
 export function windowsHandleBoundTerminationScript() {
     return [
         "$ErrorActionPreference = 'Stop'",
+        windowsSystemModulesOnly,
         "$RootPid = [int]$env:CCC_WINDOWS_TERMINATE_PID",
         "$Root = [Diagnostics.Process]::GetProcessById($RootPid)",
         "$StartToken = 'windows:' + $Root.StartTime.ToUniversalTime().ToString('o')",

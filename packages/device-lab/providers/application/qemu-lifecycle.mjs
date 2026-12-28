@@ -112,7 +112,10 @@ function start(args = {}) {
         ? { ok: true, materialized: false, reused: true, lab: loaded.lab }
         : ports.imageDiskTargetApplication().materializeDisk({ labId: loaded.lab.id });
     if (!materialized.ok) return { ok: /** @type {false} */ (false), error: "lab-disk-materialize-failed", materialized };
-    const startLabState = materialized.lab || loaded.lab;
+    // What materializeDisk answers is for display: it has no key path and no guest commands. The stored record has them.
+    const stored = materialized.materialized === true ? ports.readLab(ctx, loaded.lab.id) : loaded;
+    if (!stored.ok) return stored;
+    const startLabState = stored.lab;
     const started = launch(startLabState, ctx, status, false, materialized.materialized === true);
     if (!started.ok) return { ok: /** @type {false} */ (false), error: "lab-start-failed", result: started.presentation };
     const timestamp = ports.clock();

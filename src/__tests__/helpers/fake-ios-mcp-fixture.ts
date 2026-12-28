@@ -2,7 +2,8 @@ import { nodeProviderFixturePreloadSource } from "./node-provider-fixture.js";
 import { deviceLabTestHomeEnvironment } from "./device-lab-test-environment.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, lstatSync, existsSync, openSync, closeSync, fstatSync, readSync, constants as fsConstants } from "fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync, lstatSync, existsSync, openSync, closeSync, fstatSync, readSync, constants as fsConstants } from "fs";
+import { spawnSync } from "child_process";
 import { createHash, randomUUID } from "crypto";
 import { pathToFileURL } from "url";
 import { inspectProcessIdentity, readProcessIdentity } from "@ccc/device-lab/providers/state/process-identity.mjs";
@@ -234,12 +235,18 @@ function instrumentOwnedTransport(owner: Owner): void {
         },
     });
 }
+/** The identity holds the line in the fixed wording, where macOS replaces every letter beyond ASCII, as in the folder of the checkout. */
+function runsOnMacos(pid: number, args: readonly string[]): boolean {
+    if (process.platform !== "darwin" || !/[^ -~]/.test(args.join(""))) return false;
+    const { stdout } = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 5000, env: { LC_ALL: "en_US.UTF-8" } });
+    return stdout?.trim().normalize() === args.join(" ").normalize();
+}
 function captureMcp(owner: Owner): void {
     const pid = owner.transport?.pid;
     if (!pid) return;
     const identity = readProcessIdentity(pid) as Identity | null;
-    const commandHash = nodeInvocationHash([process.execPath, join(repoRoot, "device-lab-mcp/server.mjs")]);
-    if (identity?.commandHash === commandHash) owner.mcp = { pid, identity, commandHash };
+    const args = [process.execPath, join(repoRoot, "device-lab-mcp/server.mjs")];
+    if (identity && (identity.commandHash === nodeInvocationHash(args) || runsOnMacos(pid, args))) owner.mcp = { pid, identity, commandHash: identity.commandHash };
 }
 async function bounded<T>(promise: Promise<T>, deadline: number): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -429,13 +436,13 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (req.method === 'GET' && sessionId && req.url === '/session/' + sessionId) {
+  if (req.method === 'GET' && sessionId && req.url === '/session/' + sessionId + '/timeouts') {
     if (fs.existsSync(stalePath)) {
       fs.unlinkSync(stalePath);
-      send(res, 404, {value: {error: 'stale'}});
+      send(res, 404, {value: {error: 'invalid session id'}});
       return;
     }
-    return send(res, 200, {value: {sessionId}});
+    return send(res, 200, {value: {implicit: 0}});
   }
   if (req.method === 'GET' && sessionId && req.url === '/session/' + sessionId + '/source') {
     if (fs.existsSync(stalePath + '-source-fail')) {
@@ -501,7 +508,10 @@ server.listen(port, '127.0.0.1', () => diagnostic('listening'));
         chmodSync(appiumPath, 0o755);
 
         // The original final loop overwrote xcodebuild's version branch.
-        for (const name of ["appium-xcuitest-driver", "xcodebuild"]) {
+        // Where "appium driver install xcuitest" puts the driver. It has no program.
+        mkdirSync(join(homeDir, ".appium/node_modules/appium-xcuitest-driver"), { recursive: true });
+        writeFileSync(join(homeDir, ".appium/node_modules/appium-xcuitest-driver/package.json"), "{}");
+        for (const name of ["xcodebuild"]) {
             const toolPath = join(binDir, name);
             writeFileSync(toolPath, `#!${process.execPath}
 require('node:fs').appendFileSync(process.env.FAKE_IOS_LOG, ${JSON.stringify(name)} + ' ' + process.argv.slice(2).join(' ') + '\\n');

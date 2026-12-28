@@ -55,3 +55,14 @@ export function forgetRecordedCreations(directory, deviceId, records) {
         for (const { file, note } of own) if (creationIsRecorded(note, recorded)) rmSync(file, { force: true });
     } catch { /* kept */ }
 }
+
+/**
+ * Before a record is removed, by whoever holds the operation of its device: the machine may stay by the user's choice,
+ * and without the record a left-over note would have the next creation remove it.
+ * @param {string} directory @param {Record<string, unknown>} record
+ */
+export function forgetCreationsOf(directory, record) {
+    for (const { file, note } of notes(directory)) {
+        if (creationIsRecorded(note, [record]) || record.simulatorName === note.made.name) rmSync(file, { force: true });
+    }
+}

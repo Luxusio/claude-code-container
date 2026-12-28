@@ -55,6 +55,14 @@ describe("the screens that people look at", () => {
         all.input(second,[{type:"move"}]);
         expect(links[1].send).toHaveBeenCalledWith({type:"move"});
     });
+    it("lets go of a screen that sends on and on without waiting", async () => {
+        const all = views(), id = await open(all), [{signals,close}] = links;
+        for (let i = 0; i < 5000; i++) signals.event({type:"title"});
+        const {items} = await all.read(id,0,0);
+        expect(items.length).toBeLessThan(1100);
+        expect(items.at(-1)).toMatchObject({event:{type:"ended",reason:"lost"}});
+        expect(close).toHaveBeenCalled();
+    });
     it("lets go of a screen whose page is gone, and not while it waits", async () => {
         const all = views(), id = await open(all), waiting = all.read(id,1,10_000);
         await vi.advanceTimersByTimeAsync(9_999);

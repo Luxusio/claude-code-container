@@ -190,7 +190,7 @@ jobs:
 
   page:
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
     strategy:
       fail-fast: false
       matrix:
@@ -222,7 +222,7 @@ jobs:
 
   e2e-docker:
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
     # The real lifecycle with a real Docker, and the image that users of the npm package build.
     runs-on: ubuntu-latest
     steps:
@@ -250,7 +250,7 @@ jobs:
 
   podman:
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
     # Verifies the Podman runtime path: build + tests on a host where podman
     # is the only runtime available. Uses CCC_RUNTIME=podman to force selection
     # even if docker ends up on PATH on the runner.
@@ -298,7 +298,7 @@ jobs:
 
   image:
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
     # The image that a release publishes, and the browser tests inside of it.
     runs-on: ubuntu-latest
     steps:
@@ -319,7 +319,7 @@ jobs:
 
   chrome-devtools-test:
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

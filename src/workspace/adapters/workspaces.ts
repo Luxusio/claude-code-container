@@ -139,7 +139,8 @@ export function listWorkspaces(sourcePath: string): WorkspaceInfo[] {
     const workspaces: WorkspaceInfo[] = [];
 
     for (const name of readdirSync(parent)) {
-        if (!name.startsWith(prefix)) {
+        // What a repair set aside is no workspace.
+        if (!name.startsWith(prefix) || /\.ccc-conflict-\d{4}-\d\d-\d\dT[\d-]+Z$/.test(name)) {
             continue;
         }
 

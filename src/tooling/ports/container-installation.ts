@@ -1,3 +1,5 @@
+import type { NpmToolChange } from "../domain/npm-tool-script.js";
+
 export type ContainerToolFailureReason = "timeout" | "failure";
 export type ContainerToolEffect<Evidence> =
     | { kind: "succeeded" }
@@ -18,6 +20,8 @@ export type NpmWrapperObservation<Evidence> =
 export type NpmCacheObservation<Evidence> =
     | { kind: "ready" }
     | { kind: "missing" }
+    /** It is there and does not run. */
+    | { kind: "broken"; reason: string; evidence: Evidence }
     | { kind: "invalid" }
     | { kind: "failed"; reason: ContainerToolFailureReason; evidence: Evidence };
 export type DependencyObservation<Evidence> =
@@ -46,12 +50,14 @@ export type ContainerToolFailure =
     | { kind: "npm-definition-missing"; toolName: string }
     | { kind: "npm-wrapper-failed"; reason: ContainerToolFailureReason }
     | { kind: "npm-cache-invalid"; command: string }
+    | { kind: "npm-still-broken"; command: string; detail: string }
     | { kind: "uv-probe-failed"; reason: ContainerToolFailureReason }
     | { kind: "mutation-failed"; mutation: ContainerToolMutation; reason: ContainerToolFailureReason; command?: string };
 export type ContainerToolEvent =
     | { kind: "claude-restored"; version: string }
     | { kind: "claude-installing" }
     | { kind: "npm-installing"; command: string }
+    | { kind: "npm-repairing"; command: string; reason: string }
     | { kind: "bubblewrap-installing" }
     | { kind: "uv-installing" };
 
@@ -66,7 +72,7 @@ export interface ContainerToolInstallationPorts<ProbeHandle, Evidence = unknown>
     probeNpmCache(target: string, tool: NpmInstallationDefinition): NpmCacheObservation<Evidence>;
     /** Installs Node 24 where none is installed yet. */
     installNpmRuntime(target: string): ContainerToolEffect<Evidence>;
-    installNpm(target: string, tool: NpmInstallationDefinition): ContainerToolEffect<Evidence>;
+    installNpm(target: string, tool: NpmInstallationDefinition, change: NpmToolChange): ContainerToolEffect<Evidence>;
     writeNpmWrapper(target: string, tool: NpmInstallationDefinition): ContainerToolEffect<Evidence>;
     createBubblewrapSession(target: string): BubblewrapSession<Evidence>;
     probeUv(target: string): DependencyObservation<Evidence>;

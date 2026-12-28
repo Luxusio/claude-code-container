@@ -28,6 +28,7 @@ import { hostname, tmpdir, uptime } from "os";
 import { delimiter, dirname, join, resolve } from "path";
 import { runInNewContext } from "vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noteCreation } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import { createDeviceBrokerServer as createRawDeviceBrokerServer, DEVICE_BROKER_HYPER_V_LIFECYCLE_TIMEOUT_MS, ensureHyperVHostNetworkForSetup, hiddenChildProcessOptions, hiddenProviderCommandEnv, providerCommandSpawn, redactProviderCommandInput, registerDeviceBrokerOwner, waitForBrokerWindowsMinimizeConfirmation, windowsHiddenChildProcessPreloadScript, windowsHiddenVbsLauncherInvocation, windowsHiddenVbsLauncherScript, windowsProcessTreeOutcome, windowsSandboxMinimizeWatchdogArgs, windowsSandboxSessionIdsFromBrokerListOutput, windowsSandboxWindowHandleSnapshotArgs, windowsSandboxWindowHandlesFromOutput } from "@ccc/device-lab/device-lab-broker.js";
 import { deviceLabOwnerId, deviceLabProjectMountPath } from "@ccc/device-lab/device-lab-owner.js";
 import { readDeviceRuntimeProcessIdentity, signalDeviceRuntimeProcess } from "@ccc/device-lab/device-lab-process-identity.js";
@@ -7795,7 +7796,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             expect(readFileSync(context.logPath, "utf8")).toContain(`xcrun devicectl device install app --device ${udid} ${appPath}\n`);
             expect(readFileSync(context.logPath, "utf8")).toContain(`xcrun devicectl device process launch --device ${udid} com.example.Test\n`);
             expect(appiumRequests).toContainEqual({ method: "GET", path: "/status", body: "" });
-            expect(appiumRequests).toContainEqual({ method: "GET", path: "/session/OWNED-IOS-APP", body: "" });
+            expect(appiumRequests).toContainEqual({ method: "GET", path: "/session/OWNED-IOS-APP/timeouts", body: "" });
             expect(appiumRequests).toContainEqual({ method: "POST", path: "/session/OWNED-IOS-APP/execute/sync", body: JSON.stringify({ script: "mobile: terminateApp", args: [{ bundleId: "com.example.Test" }] }) });
         } finally {
             try {
@@ -9812,7 +9813,10 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                 if (scenario.includes("process") || scenario === "both-delayed") expect(processChecks).toBeGreaterThan(1);
                 expect(state().status).toBe("stopped");
                 deleting = true;
+                const operations = join(stateRoot, "operations");
+                noteCreation(operations, deviceId, { name: avdName, nameWasFree: true, root: avdRoot });
                 const deleted = await invoke("device_delete");
+                expect(readdirSync(operations).filter(name => name.endsWith(".creating.json"))).toEqual([]);
                 const deletedBody = await deleted.json();
                 expect(deleted.status, JSON.stringify(deletedBody)).toBe(200);
                 expect(deletedBody.ok).toBe(true);
@@ -10464,7 +10468,9 @@ esac
         expect(secondPath).not.toBe(firstPath);
         expect(firstPath).toMatch(/[a-f0-9]{16}-[a-f0-9]{32}\.vbs$/);
         expect(lstatSync(firstPath)).toEqual(expect.objectContaining({ nlink: 1 }));
-        expect(readFileSync(firstPath, "utf8")).toBe(windowsHiddenVbsLauncherScript(command.executable, command.args));
+        // With the mark, wscript does not read the file in the code page of the computer.
+        expect(readFileSync(firstPath).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xfe]));
+        expect(readFileSync(firstPath, "utf16le").slice(1)).toBe(windowsHiddenVbsLauncherScript(command.executable, command.args));
         expect(() => windowsHiddenVbsLauncherInvocation({ ...command, provider: "../outside" })).toThrow("windows-provider-launcher-provider-invalid");
     });
 

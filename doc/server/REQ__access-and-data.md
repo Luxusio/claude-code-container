@@ -70,6 +70,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `automation/webhook-origins.json` | Address of the server that each sender was told | No |
 | `automation/webhooks.json` | Secret of each webhook | Secret. [A signature cannot be checked without it](../automation/GUIDE__automation-engine.md) |
 | `dashboard/documents.json` | Screens and layouts | No. [Settings of widgets are no secrets](../dashboard/GUIDE__screens-and-inbox.md) |
+| `environment/folder-requests.json` | Folders that a session asked for and the user has not decided about: path, reason, whether to read only | The reason, which the session wrote |
 | `environment/operations.json` | Preparing, stopping and replacing containers: state, time, code of a failure | No |
 | `environment/settings.json` | Chosen environment and profile of each project | No |
 | `plugins/copies/`, `plugins/skills/` | Installed code, and the skills as Claude reads them | No. Skills for a container and for Codex are in the folder of the profile or of Codex |

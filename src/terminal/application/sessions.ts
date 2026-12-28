@@ -1,9 +1,8 @@
 import { ProgramStatus, reportAnswer, type ProgramState } from "../domain/program-status.js";
 import { TerminalReplay } from "../domain/replay.js";
-import { recovered, TerminalError, type SessionRecord, type SessionReferences } from "../domain/session.js";
+import { maxRunning, recovered, TerminalError, type SessionRecord, type SessionReferences } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 
-const maxRunning = 8;
 const maxRetained = 16;
 const maxTotal = 64;
 /** A holder that was silent for longer is taken for a closed window, unless it is known to be open. */

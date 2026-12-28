@@ -13,7 +13,8 @@ import {
     rollbackQuarantinedPath,
 } from "./quarantine.js";
 import { missingWorktreeManagementMatches, type MissingWorktreeRegistrationFence } from "./registration.js";
-import { scanDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
+import { noticeKeptSubmodules } from "./repository-notices.js";
+import { scanSourceDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
 
 export type QuarantinedMissingWorktreeRegistration = {
     fence: MissingWorktreeRegistrationFence;
@@ -70,7 +71,7 @@ export function strandedBranchRegistrations(
                 allowRegisteredWorktrees: true,
                 openingExistingWorkspace: true,
             })
-            : scanDirectory(resolved, { strict: false });
+            : scanSourceDirectory(resolved, { strict: false });
         for (const entry of entries) if (entry.isGitRepo) repositories.push(entry.path);
     } catch {
         // The root alone is still worth checking.
@@ -559,6 +560,12 @@ function removeCapturedDirectoryTree(
     remove(path, tree);
 }
 
+/** Git keeps the submodules of a working tree in its registration, with commits that may be nowhere else. */
+export const holdsSubmodules = (registration: string): boolean => {
+    const modules = join(registration, "modules");
+    return pathExistsStrict(modules) && readdirSync(modules).length > 0;
+};
+
 export function commitQuarantinedMissingWorktreeRegistration(
     registration: QuarantinedMissingWorktreeRegistration,
 ): void {
@@ -571,6 +578,10 @@ export function commitQuarantinedMissingWorktreeRegistration(
         registration.fence.managementIdentity,
         "directory",
     );
+    if (holdsSubmodules(registration.location.path)) {
+        noticeKeptSubmodules(registration.fence.managementIdentity.realpath, registration.location.path);
+        return registration.location.note.forget();
+    }
     registration.location.note.change({ state: "deleting" });
     removeCapturedDirectoryTree(registration.location.path, registration.tree);
     if (pathExistsStrict(registration.location.path)) {

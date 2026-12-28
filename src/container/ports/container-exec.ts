@@ -136,7 +136,9 @@ export interface ContainerPublicationPorts {
 }
 /** The setup of one run of a container, see container/adapters/setup-record.ts. */
 export interface ContainerSetupRecord {
-    complete: boolean;
+    /** "unknown": begun by a CCC of an earlier version, which wrote nothing down, or by nobody. */
+    state: "complete" | "begun" | "unknown";
+    begin(): void;
     /** Writes down that it is finished, unless the container was started again or replaced meanwhile. */
     finish(id: string): void;
 }
@@ -157,7 +159,8 @@ export interface ContainerProvisioningPorts {
     ensureSocketAccess(id: string): void;
     isRestartRequired(error: unknown): boolean;
     attachClipboardImage(path: string, command: string[], options: { enabled: boolean; clipboardUrl?: string; clipboardToken?: string }): Promise<{ args: string[] }>;
-    installProjectTools(target: string, workdir: string): void;
+    /** `false`: it was interrupted. A tool that could not be installed is only reported. */
+    installProjectTools(target: string, workdir: string): boolean | void;
     startClipboardBridge(target: string, connection: ContainerExecClipboardConnection, readiness?: { required: boolean }): void;
 }
 export interface ContainerCommandPorts<Prepared> {

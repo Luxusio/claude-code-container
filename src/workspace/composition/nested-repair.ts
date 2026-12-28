@@ -33,6 +33,7 @@ const nestedWorkspaceRepair = createNestedWorkspaceRepair<WorkspaceRepairNativeA
                     : basename(recordedGitFile) === basename(expectedGitFile)
                         && basename(dirname(recordedGitFile)) === basename(destPath),
     noticePreservedRegistration: preserved => {
+        preserved.registration.location.note.forget();
         process.stderr.write(
             `[ccc] NOTE: Preserved the previous Git worktree registration for ${terminalSafe(preserved.destination)} at ${terminalSafe(preserved.registration.location.path)}. If the old workspace reappears, do not use it until its Git link is repaired.\n`,
         );

@@ -5,6 +5,7 @@
 
 import { prepareWindowsCredentialAccess } from "./credentials/adapters/windows-credential-access.js";
 import { prepareCodexDaemonPackage } from "./codex/adapters/codex-daemon-package.js";
+import { buildNpmToolInstallScript, type NpmToolChange } from "./tooling/domain/npm-tool-script.js";
 import { getNpmTools, getToolByName, type ToolDefinition } from "./tool-registry.js";
 import { prepareOpenCodeDataDirectory } from "./opencode-data-access.js";
 import { runtimeCli, getRuntimeInfo, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "./container-runtime.js";
@@ -723,6 +724,12 @@ function probeDiagnostic(stderr: string | undefined): string {
     return `: ${sanitizeForTerminal(lastLines)}`;
 }
 
+/** A program that breaks off says why in one line among many. */
+function brokenToolReason(stderr: string | undefined): string {
+    const lines = (stderr ?? "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    return sanitizeForTerminal(lines.find(line => /error|cannot|not found|no such|denied/i.test(line)) ?? lines.at(-1) ?? "").slice(0, 300);
+}
+
 /**
  * Build the command `ccc doctor` uses to describe the claude launcher.
  *
@@ -792,27 +799,6 @@ export function buildNpmWrapperProbe(tool: NpmInstallationDefinition): string {
 /** Downloading Node gets its own time limit; an installed one is not updated here. */
 export const NPM_RUNTIME_INSTALL =
     "MISE_OFFLINE=1 ~/.local/bin/mise where node@24 >/dev/null 2>&1 || ~/.local/bin/mise install node@24";
-
-/**
- * Every project's container installs into the same volume. One at a time: npm removes and renames
- * the folders another npm is writing. Who waited finds the tool there and is done.
- */
-export function buildNpmToolInstallScript(tool: NpmInstallationDefinition): string {
-    const [scope, name] = tool.pkg.includes("/") ? tool.pkg.split("/") : ["", tool.pkg];
-    const leftovers = `"$modules/${scope ? `${scope}/` : ""}.${name}-"*`;
-    return `set -e
-mise=~/.local/bin/mise
-data="\${MISE_DATA_DIR:-$HOME/.local/share/mise}"
-exec 9>"$data/.ccc-npm.lock"
-flock -w 280 9 || { echo "Another container is still installing tools; try again shortly." >&2; exit 124; }
-node_dir=$("$mise" where node@24)
-if [ -x "$node_dir/bin/${tool.cmd}" ]; then exit 0; fi
-modules=$("$mise" exec node@24 -- npm root -g)
-rm -rf ${leftovers}
-rm -f "$data/shims/${tool.cmd}"
-"$mise" exec node@24 -- npm install -g ${tool.pkg}
-"$mise" reshim`;
-}
 
 /** `mise ls` also lists what is only configured, for example after an interrupted download. */
 const UV_PROBE = "MISE_OFFLINE=1 ~/.local/bin/mise ls --global --installed 2>/dev/null | grep -q '^uv '";
@@ -895,12 +881,15 @@ case "$status" in
     0) echo READY ;;
     124) echo "Timed out verifying persisted ${tool.cmd}" >&2; exit "$status" ;;
     137) echo "Verification of persisted ${tool.cmd} was killed (exit 137)" >&2; exit "$status" ;;
-    *) echo "Verification of persisted ${tool.cmd} failed (exit $status)" >&2; exit "$status" ;;
+    *) echo BROKEN ;;
 esac`,
             ], { encoding: "utf-8", timeout: 20_000 });
             if (result.error || result.status !== 0) return failed(result);
             const state = result.stdout.trim();
-            return { kind: state === "READY" ? "ready" : state === "MISSING" ? "missing" : "invalid" };
+            if (state === "BROKEN") return { kind: "broken", reason: brokenToolReason(result.stderr), evidence: result };
+            if (state === "READY") return { kind: "ready" };
+            if (state === "MISSING") return { kind: "missing" };
+            return { kind: "invalid" };
         },
         installNpmRuntime: (containerName: string) => {
             const result = runtimeSpawnSync([
@@ -911,10 +900,10 @@ esac`,
             );
             return effect(result);
         },
-        installNpm: (containerName: string, tool: NpmInstallationDefinition) => {
+        installNpm: (containerName: string, tool: NpmInstallationDefinition, change: NpmToolChange) => {
             const result = runtimeSpawnSync([
                     "exec", "-w", "/home/ccc", containerName, "sh", "-c",
-                    boundedContainerMutation(buildNpmToolInstallScript(tool)),
+                    boundedContainerMutation(buildNpmToolInstallScript(tool, change)),
                 ],
                 { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );
@@ -974,6 +963,7 @@ esac`,
                 case "claude-restored": console.error(event.version ? `Reusing claude ${event.version} from the shared volume.` : "Reusing claude from the shared volume."); break;
                 case "claude-installing": console.error("Installing claude (first run)..."); break;
                 case "npm-installing": console.error(`Installing ${event.command}...`); break;
+                case "npm-repairing": console.error(`${event.command} is installed but does not run${event.reason ? ` (${event.reason})` : ""}. Installing it again...`); break;
                 case "bubblewrap-installing": console.error("Installing bubblewrap for Codex..."); break;
                 case "uv-installing": process.stderr.write("\x1b[2m▸ Installing uv (one-time, ~30-60s)...\x1b[0m\n"); break;
             }
@@ -987,6 +977,8 @@ esac`,
                 case "claude-confirmation-failed": throw new Error(`Claude installation left no usable launcher${diagnostic}`);
                 case "npm-definition-missing": throw new Error(`Requested tool ${failure.toolName} has no npm installation definition`);
                 case "npm-wrapper-failed": throw new Error(`Container npm tool probe ${failure.reason === "timeout" ? "timed out" : "failed"}`);
+                case "npm-still-broken": throw new Error(`${failure.command} was installed again and still does not run${failure.detail ? ` (${failure.detail})` : ""}. `
+                    + "Run the same command again later; a newer version may repair it. The other tools work without it.");
                 case "npm-cache-invalid": throw new Error(`Container ${failure.command} cached executable probe returned an invalid result`);
                 case "uv-probe-failed": throw new Error(`Container uv probe ${failure.reason === "timeout" ? "timed out" : "failed"}`);
                 case "mutation-failed": {
@@ -1002,7 +994,7 @@ esac`,
                         "bubblewrap-confirmation": "Codex bubblewrap readiness check after installation",
                         "uv-install": "Container uv installation",
                     };
-                    throw new Error(`${operations[failure.mutation]} ${failure.reason === "timeout" ? "timed out" : "failed"}`);
+                    throw new Error(`${operations[failure.mutation]} ${failure.reason === "timeout" ? "timed out" : "failed"}${diagnostic}`);
                 }
             }
         },

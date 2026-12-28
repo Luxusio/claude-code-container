@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
-import { setTimeout } from "node:timers/promises";
 import { cccHome } from "../../home-layout.js";
+import { isHeldOpen, renamePatiently } from "../../server/adapters/patient-rename.js";
 import { nativeFolders, realPath } from "../../project/adapters/folders.js";
 import { enclosingGitWorkingTree, getWorkspacePath, validateBranchName } from "../../worktree.js";
 import { RepositoryError } from "../domain/index.js";
@@ -20,15 +20,11 @@ function resolved(path: string): string {
 const exists = (path: string) => { try { lstatSync(path); return true; } catch { return false; } };
 
 const wholeMark = ".whole";
-/** On Windows a scanner or an index opens new files for a moment, and their folder cannot be renamed meanwhile. */
 async function rename(from: string, to: string) {
-    for (let attempt = 1; ; attempt++) {
-        try { return renameSync(from,to); }
-        catch (error) {
-            if (!["EPERM","EACCES","EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-            if (attempt === 10) throw new RepositoryError("files-open","Another program uses the new folder " + from + ". It is complete. Close that program, then try again.",{path:from});
-            await setTimeout(attempt * 100);
-        }
+    try { await renamePatiently(from,to); }
+    catch (error) {
+        if (!isHeldOpen(error)) throw error;
+        throw new RepositoryError("files-open","Another program uses the new folder " + from + ". It is complete. Close that program, then try again.",{path:from});
     }
 }
 

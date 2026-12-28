@@ -87,7 +87,7 @@ async function become(entry: string, folder?: string) {
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
     const past = pastTalks({projects,profiles:() => accounts()?.profiles().map(p => p.id) ?? ["default"],report,container:preparedContainer});
-    const sessions = createSessions({projects,owner,entry,report,past,elsewhere:runningCommands(),names,closed,later,restored,lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
+    const sessions = createSessions({projects,owner,entry,report,past,elsewhere:runningCommands(),names,closed,makeRoom:ends.makeRoom,later,restored,lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
         archived:(project,session) => events.publish({type:"session.archived",project,session}),
         extended:(request,hold) => extendedCommand(services.contributions,request,hold)});
     services.delegation = work.service(hosted,hosting);
@@ -164,7 +164,12 @@ async function become(entry: string, folder?: string) {
     /** The user wants no server, so a restart that was just accepted no longer counts. */
     let over!: () => void;
     const ended = new Promise<void>(done => { over = done; });
-    function end() { unwanted = true; void stop().finally(over); }
+    function end() {
+        if (unwanted) return;
+        unwanted = true;
+        // No server follows that could end what the user has closed.
+        void Promise.race([ends.endAll().catch(report),new Promise(done => { setTimeout(done,5000); })]).then(stop).finally(over);
+    }
     try {
         await refresh();
         // The page and other folders must stay usable even if one list cannot be read now.
@@ -178,7 +183,7 @@ async function become(entry: string, folder?: string) {
         publishServer(descriptor);
         // The page asks for them as soon as it opens, and the first look goes through all files.
         void past.everywhere();
-        ends.resume();
+        try { ends.resume(); } catch (error) { report(error); }
         void sessions.archiveLeft().catch(report);
         // The page is there meanwhile and shows them one by one.
         void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:() => { running = true; }}).catch(report);

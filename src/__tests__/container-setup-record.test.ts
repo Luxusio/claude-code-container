@@ -15,33 +15,40 @@ afterEach(() => { rmSync(engine.home, { recursive: true, force: true }); });
 
 it("counts the setup of a container as done only after it was finished", () => {
     // The first session was stopped in the middle: it never called finish.
-    expect(observeContainerSetup(id).complete).toBe(false);
+    expect(observeContainerSetup(id).state).toBe("unknown");
     const second = observeContainerSetup(id);
-    expect(second.complete).toBe(false);
+    expect(second.state).toBe("unknown");
     second.finish(id);
-    expect(observeContainerSetup(id).complete).toBe(true);
+    expect(observeContainerSetup(id).state).toBe("complete");
+});
+
+it("tells a setup that was stopped in the middle from one that nobody wrote down", () => {
+    observeContainerSetup(id).begin();
+    expect(observeContainerSetup(id).state).toBe("begun");
+    container(id, "2026-01-02T00:00:00Z");
+    expect(observeContainerSetup(id).state).toBe("unknown");
 });
 
 it("sets up again after another start or for a container that took the place", () => {
     observeContainerSetup(id).finish(id);
     container(id, "2026-01-02T00:00:00Z");
-    expect(observeContainerSetup(id).complete).toBe(false);
+    expect(observeContainerSetup(id).state).toBe("unknown");
     observeContainerSetup(id).finish(id);
     container("b".repeat(64), "2026-01-02T00:00:00Z");
-    expect(observeContainerSetup("b".repeat(64)).complete).toBe(false);
+    expect(observeContainerSetup("b".repeat(64)).state).toBe("unknown");
 });
 
 it("does not write down a setup whose container was started again meanwhile", () => {
     const setup = observeContainerSetup(id);
     container(id, "2026-01-02T00:00:00Z");
     setup.finish(id);
-    expect(observeContainerSetup(id).complete).toBe(false);
+    expect(observeContainerSetup(id).state).toBe("unknown");
 });
 
 it("sets up again, and writes nothing, when the engine does not answer", () => {
     engine.run.mockReturnValue({ status: 1, stdout: "", stderr: "gone" });
     const setup = observeContainerSetup(id);
-    expect(setup.complete).toBe(false);
+    expect(setup.state).toBe("unknown");
     setup.finish(id);
     expect(existsSync(join(engine.home, "run"))).toBe(false);
 });

@@ -8,7 +8,7 @@ import { nativeOperations } from "../server/composition/operations.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import { client } from "./helpers/repository-client.js";
-import { at, clones, git, home, id, other, photograph, real, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
+import { address, at, clones, git, home, id, other, photograph, real, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 
 useRepositoryHome();
 
@@ -113,10 +113,10 @@ describe("refusals", () => {
         for (const url of ["ext::sh -c x","ext::sh","--upload-pack=x","-u","https://user:pw@host/a/b","https://token@host/a","ssh://-oProxyCommand=x/a","git@-x:a","fd::1","ftp://h/a","https://h/a?x=1"])
             expect((await refusal((async () => repositories.add({requestId:id(),project,url}))())).code,url).toBe("url-invalid");
         expect(clones()).toBe(0);
-        const lost = await refusal(repositories.add({requestId:id(),project,url:"file://" + at("none.git").replaceAll("\\","/")}));
+        const lost = await refusal(repositories.add({requestId:id(),project,url:address(at("none.git"))}));
         expect(lost.code).toBe("remote-unreachable");
         execFileSync(real,["init","-q","--bare",at("empty.git")]);
-        expect((await refusal(repositories.add({requestId:id(),project,url:"file://" + at("empty.git").replaceAll("\\","/")}))).code).toBe("repository-empty");
+        expect((await refusal(repositories.add({requestId:id(),project,url:address(at("empty.git"))}))).code).toBe("repository-empty");
         expect(repositories.list(project)).toHaveLength(1);
     });
 });

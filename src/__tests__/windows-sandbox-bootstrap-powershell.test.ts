@@ -122,7 +122,7 @@ describe.skipIf(!available)("generated Sandbox PowerShell bootstrap", () => {
     it("runs one daemon, permits a one-shot request, and recovers an abandoned daemon mutex", async () => {
         const f = fixture();
         const inbox = join(f.root, "inbox"); const outbox = join(f.root, "outbox");
-        writeFileSync(f.script, windowsHelperScript({ guestInboxDir: inbox, guestOutboxDir: outbox, guestUploadsDir: join(f.root, "uploads"), guestDownloadsDir: f.downloads }));
+        writeFileSync(f.script, mark + windowsHelperScript({ guestInboxDir: inbox, guestOutboxDir: outbox, guestUploadsDir: join(f.root, "uploads"), guestDownloadsDir: f.downloads }));
         const children: ReturnType<typeof spawn>[] = [];
         const ready = join(f.downloads, "ccc-guest-helper.ready.txt");
         const launch = () => { const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-File", f.script], { windowsHide: true, stdio: "ignore" }); children.push(child); return child; };

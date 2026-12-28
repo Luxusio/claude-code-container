@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -6,13 +6,16 @@ import { failed } from "../failure/adapters/incidents.js";
 import { listFolder, readText, writeText } from "../files/adapters/checkout-files.js";
 
 // Another program that shares the folder acts exactly between two steps of CCC.
-const steps = ["create","list","opened","access","rename","write"] as const;
-const between = vi.hoisted(() => ({} as Partial<Record<"create" | "list" | "opened" | "access" | "rename" | "write",() => void>>));
+const steps = ["way","create","list","opened","access","rename","write"] as const;
+const between = vi.hoisted(() => ({} as Partial<Record<"way" | "create" | "list" | "opened" | "access" | "rename" | "write",() => void>>));
 vi.mock("node:fs",async original => {
     const fs = await original<typeof import("node:fs")>();
     const once = (name: (typeof steps)[number]) => { const act = between[name]; between[name] = undefined; act?.(); };
     return {...fs,
-        openSync:(...args: Parameters<typeof fs.openSync>) => { if (args[1] === "wx") once("create"); return fs.openSync(...args); },
+        openSync:(...args: Parameters<typeof fs.openSync>) => {
+            if (args[1] === "wx") once("create");
+            else if (typeof args[1] === "number" && args[1] & constants.O_DIRECTORY) once("way");
+            return fs.openSync(...args); },
         fstatSync:(...args: Parameters<typeof fs.fstatSync>) => {
             const found = fs.fstatSync(...args)!;
             if (found.isFile()) once("opened");
@@ -51,11 +54,28 @@ it.skipIf(process.platform === "win32")("never lists a folder that became a link
     expect(listFolder(root,"conf/deep").entries).toEqual([{name:"rc",kind:"file"}]);
 });
 
+it.skipIf(process.platform === "win32")("opens no folder that a new link on the way leads to", () => {
+    const {revision} = readText(root,"conf/deep/rc");
+    for (const use of [() => listFolder(root,"conf/deep"),() => readText(root,"conf/deep/rc"),() => writeText(root,"conf/deep/rc","chosen by the agent",revision)]) {
+        between.way = swap;
+        expect(use).toThrow(expect.objectContaining({code:"file-link"}));
+        rmSync(join(root,"conf")); renameSync(join(root,"moved"),join(root,"conf"));
+    }
+    expect(readFileSync(join(outside,"deep/rc"),"utf8")).toBe("same");
+});
 it("calls a file or folder missing that another program deletes while it is read", () => {
     between.opened = () => rmSync(join(root,"conf/deep/rc"));
     expect(() => readText(root,"conf/deep/rc")).toThrow(expect.objectContaining({code:"file-missing"}));
     between.list = () => rmSync(join(root,"conf/deep"),{recursive:true});
     expect(() => listFolder(root,"conf/deep")).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+
+it("calls a folder missing that was deleted and made again while it is read, and shows an empty one as empty", () => {
+    between.list = () => { rmSync(join(root,"conf/deep"),{recursive:true}); mkdirSync(join(root,"conf/deep")); };
+    if (process.platform !== "win32") expect(() => listFolder(root,"conf/deep")).toThrow(expect.objectContaining({code:"file-missing"}));
+    between.list = undefined;
+    rmSync(join(root,"conf/deep"),{recursive:true}); mkdirSync(join(root,"conf/deep"));
+    expect(listFolder(root,"conf/deep").entries).toEqual([]);
 });
 
 it.each(["create","access","rename"] as const)("calls the file missing if its folder is deleted while it is saved: %s", step => {

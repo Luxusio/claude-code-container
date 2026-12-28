@@ -157,9 +157,8 @@ RUN git config --global --add safe.directory '*'
 USER root
 # /home/ccc/.codex/packages is the mount point of the ccc-codex-packages volume;
 # owning it here makes Docker initialize a new volume as ccc:ccc.
-RUN mkdir -p /home/ccc/.ccc/labs /home/ccc/.codex/packages /host-stage && \
-    touch /host-stage/gitconfig && \
-    chown -R ccc:ccc /home/ccc/.ccc /home/ccc/.codex /host-stage
+RUN mkdir -p /home/ccc/.ccc/labs /home/ccc/.codex/packages && \
+    chown -R ccc:ccc /home/ccc/.ccc /home/ccc/.codex
 USER ccc
 
 # ============================================================

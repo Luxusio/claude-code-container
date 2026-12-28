@@ -1,5 +1,5 @@
-import { chmodSync, readFileSync, writeFileSync } from "fs";
-import { join } from "path";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { basename, delimiter, join } from "path";
 import { describe, expect, it, vi } from "vitest";
 import { cleanupFakeMacosMcpContext, createFakeMacosMcpContext } from "./helpers/fake-macos-mcp-fixture.js";
 import * as commands from "@ccc/device-lab/providers/commands.mjs";
@@ -16,7 +16,7 @@ const mobileCatalogTools = ["adb", "emulator", "avdmanager", "xcrun", "xcodebuil
 function catalogLookups(log: string) {
     return readFileSync(log, "utf8").trim().split("\n").filter(Boolean)
         .map((line) => JSON.parse(line))
-        .flatMap(({ command, args }) => command === "where" ? [String(args[0])] : command === "/bin/sh" && args?.[0] === "-c"
+        .flatMap(({ command, args, file }) => file ? [basename(file)] : command === "where" ? [String(args[0])] : command === "/bin/sh" && args?.[0] === "-c"
             ? [String(args[1]).replace(/^command -v /, "")] : []);
 }
 function mobileCatalogLookups(log: string) {
@@ -130,7 +130,12 @@ describe("broker-first backend discovery over the MCP wire", () => {
             log = join(home, "discovery-processes.jsonl");
             writeFileSync(log, "");
             const preload = join(home, "trace-discovery.cjs");
-            writeFileSync(preload, `const fs=require('fs'),cp=require('child_process');const original=cp.spawnSync;cp.spawnSync=function(command,args,...rest){fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({command,args})+'\\n');return original.call(this,command,args,...rest)};require('module').syncBuiltinESMExports();`);
+            writeFileSync(preload, `const fs=require('fs'),path=require('path'),cp=require('child_process');const original=cp.spawnSync;
+const tried=process.platform==='win32'?'statSync':'accessSync',look=fs[tried];
+fs[tried]=function(file,...rest){if(path.dirname(String(file))===${JSON.stringify(join(home, "tools"))})fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({file:String(file)})+'\\n');return look.call(this,file,...rest)};
+cp.spawnSync=function(command,args,...rest){fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({command,args})+'\\n');return original.call(this,command,args,...rest)};require('module').syncBuiltinESMExports();`);
+            env.PATH = [join(home, "tools"), process.env.PATH].join(delimiter);
+            env.PATHEXT = ".";
             env.NODE_OPTIONS = `--require=${JSON.stringify(join(home, "isolate-broker-auth.cjs"))} --require=${JSON.stringify(preload)}`;
         } });
         try {
@@ -162,31 +167,26 @@ describe("broker-first backend discovery over the MCP wire", () => {
 
     it.each(["direct", "detailed-broker"])("%s catalog refreshes executables each call and preserves physical-device availability", async (route) => {
         const env: Record<string, string> = {};
-        let statePath = "";
+        let tools = "";
         const context = await createDeviceLabMcpTestContext({ env, setupHome(home) {
-            statePath = join(home, "catalog-executables.json");
-            writeFileSync(statePath, "{}");
-            const preload = join(home, "catalog-executables.cjs");
-            writeFileSync(preload, `const fs=require('fs'),cp=require('child_process');
-const original=cp.spawnSync;
-cp.spawnSync=function(command,args,...rest){
-    const name=command==='where'?args?.[0]:command==='/bin/sh'&&args?.[0]==='-c'?/^command -v (.+)$/.exec(args[1])?.[1]:null;
-    if(['adb','emulator','avdmanager','xcrun','xcodebuild'].includes(name)){const value=JSON.parse(fs.readFileSync(${JSON.stringify(statePath)},'utf8'))[name];return {status:value?0:1,stdout:value?value+'\\n':'',stderr:''};}
-    return original.call(this,command,args,...rest);
-};require('module').syncBuiltinESMExports();`);
-            env.NODE_OPTIONS = `--require=${JSON.stringify(join(home, "isolate-broker-auth.cjs"))} --require=${JSON.stringify(preload)}`;
+            tools = join(home, "tools");
+            env.PATH = tools;
+            env.PATHEXT = ".";
         } });
         try {
             const port = await freePort();
             const args = route === "direct" ? { implicitBroker: false, detail: true }
                 : { implicitBroker: true, detail: true, autolaunch: false, hostCandidates: ["127.0.0.1"], port, timeoutMs: 100 };
-            async function catalog(executables: Record<string, string>) {
-                writeFileSync(statePath, JSON.stringify(executables));
+            const tool = (name: string) => join(tools, name);
+            async function catalog(names: string[]) {
+                rmSync(tools, { recursive: true, force: true });
+                mkdirSync(tools);
+                for (const name of names) writeFileSync(tool(name), "", { mode: 0o755 });
                 const result = json(await context.client.callTool({ name: "devices", arguments: { view: "backends", ...args } }));
                 return (route === "direct" ? result.backends : result.localBackends)
                     .filter((backend: any) => ["android-emulator", "android-device", "ios-simulator", "ios-device"].includes(backend.name));
             }
-            const first = await catalog({ adb: "/sdk/adb", emulator: "/sdk/emulator", avdmanager: "/sdk/avdmanager", xcrun: "/xcode/xcrun" });
+            const first = await catalog(["adb", "emulator", "avdmanager", "xcrun"]);
             expect(first).toHaveLength(4);
             for (const backend of first) {
                 expect(backend).toMatchObject({ available: true, status: "available", missing: [], lazy: true });
@@ -194,21 +194,21 @@ cp.spawnSync=function(command,args,...rest){
             }
             expect(first.find((backend: any) => backend.name === "ios-device")).toMatchObject({
                 host: "macos-host-usb-xcode", creatable: false, attachable: true,
-                tools: { xcrun: "/xcode/xcrun", xcodebuild: null },
+                tools: { xcrun: tool("xcrun"), xcodebuild: null },
             });
-            const second = await catalog({ adb: "/new-sdk/adb", xcodebuild: "/xcode/xcodebuild" });
+            const second = await catalog(["adb", "xcodebuild"]);
             expect(second.find((backend: any) => backend.name === "android-device")).toMatchObject({
-                host: "host-usb-adb", creatable: false, attachable: true, available: true, missing: [], tools: { adb: "/new-sdk/adb" },
+                host: "host-usb-adb", creatable: false, attachable: true, available: true, missing: [], tools: { adb: tool("adb") },
             });
             expect(second.find((backend: any) => backend.name === "android-emulator")).toMatchObject({
                 available: false, status: "missing-prerequisites", missing: ["emulator"],
-                tools: { adb: "/new-sdk/adb", emulator: null, avdmanager: null }, provisioning: { available: false, missing: ["avdmanager"] },
+                tools: { adb: tool("adb"), emulator: null, avdmanager: null }, provisioning: { available: false, missing: ["avdmanager"] },
             });
             for (const name of ["ios-simulator", "ios-device"]) {
                 expect(second.find((backend: any) => backend.name === name)).toMatchObject({ available: false, status: "missing-prerequisites", missing: ["xcrun"], tools: { xcrun: null } });
             }
-            expect(second.find((backend: any) => backend.name === "ios-device").tools.xcodebuild).toBe("/xcode/xcodebuild");
-            expect(await catalog({ adb: "/sdk/adb", emulator: "/sdk/emulator", avdmanager: "/sdk/avdmanager", xcrun: "/xcode/xcrun" })).toEqual(first);
+            expect(second.find((backend: any) => backend.name === "ios-device").tools.xcodebuild).toBe(tool("xcodebuild"));
+            expect(await catalog(["adb", "emulator", "avdmanager", "xcrun"])).toEqual(first);
         } finally { await cleanupDeviceLabMcpTestContext(context); }
     });
 });

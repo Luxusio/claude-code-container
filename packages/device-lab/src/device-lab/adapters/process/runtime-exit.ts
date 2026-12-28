@@ -3,7 +3,7 @@ import { closeSync, constants as fsConstants, openSync, promises as fs, readSync
 import { performance } from "perf_hooks";
 import type { DeviceRuntimeProcessIdentity } from "../../../device-lab-process-identity.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, hiddenWindowsPowerShellArgs, windowsStartTokenExpression } from "../../../windows-system-powershell.js";
-import { fixedPsEnvironment, parseLinuxProcessStat, relateStartTokens } from "../../../../providers/domain/process-identity.mjs";
+import { fixedPsEnvironment, parseLinuxProcessStat, relateStartTokens, windowsSystemModulesOnly } from "../../../../providers/domain/process-identity.mjs";
 
 export type RuntimeExitObservation = "ended" | "still-running" | "unavailable";
 
@@ -81,7 +81,7 @@ function exitWaitContext(expectedIdentity: unknown, timeoutMs: number, options: 
 function exitProbeArgs(identity: DeviceRuntimeProcessIdentity, platform: NodeJS.Platform): string[] {
     return platform === "darwin" ? ["-p", String(identity.pid), "-o", "lstart=", "-o", "state="]
         : hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command",
-            `try { $P = Get-Process -Id ${identity.pid} -ErrorAction Stop; [Console]::Out.Write('windows:' + ${windowsStartTokenExpression("$P")}) } catch { if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId*') { [Console]::Out.Write('ended') } else { exit 2 } }`]);
+            `${windowsSystemModulesOnly}; try { $P = Get-Process -Id ${identity.pid} -ErrorAction Stop; [Console]::Out.Write('windows:' + ${windowsStartTokenExpression("$P")}) } catch { if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId*') { [Console]::Out.Write('ended') } else { exit 2 } }`]);
 }
 
 /** A start that an older version recorded can only be compared in the wording of the caller. */

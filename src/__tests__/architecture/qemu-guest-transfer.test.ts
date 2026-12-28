@@ -12,7 +12,7 @@ function transferPorts(): QemuGuestTransferPorts {
         ownerId: () => "owner", readLab: () => ({ ok: true, lab }), allowedGuestRoots: () => ["/workspace", "/artifacts"],
         pathWithinRoots: (roots, path) => roots.some(root => path === root || path.startsWith(`${root}/`)),
         workspaceRoot: () => "/source", sourcePathFacts: path => ({ sourcePath: path, allowedRoots: ["/source"], withinRoots: true }),
-        workspacePathFacts: () => ({ workspaceDir: "/lab/workspace", insideLab: true }),
+        pushStage: () => "/lab/.push-1",
         defaultPullDestination: (_lab, name) => `/lab/artifacts/${name}`, destinationTimestamp: () => "time",
         resolvePullDestination: () => ({ ok: true, destinationPath: "/lab/artifacts/current" }),
         scanCopySource: path => ({ ok: true, sourceRoot: path, rootIsFile: false, files: [{ absPath: `${path}/file`, relPath: "file", size: 4 }], totalBytes: 4 }),
@@ -25,6 +25,17 @@ function transferPorts(): QemuGuestTransferPorts {
 }
 
 describe("QEMU guest transfer policy", () => {
+    it.each([{ answer: { ok: true }, ok: true }, { answer: { ok: false }, ok: false }, { answer: null, ok: false }])("pushes through a folder of its own, and removes it again: $answer", ({ answer, ok }) => {
+        const ports = transferPorts(), steps: string[] = [];
+        ports.copyPlan = (_plan, destination) => { steps.push(`copy ${destination}`); return { ok: true, destinationPath: destination, files: 1, bytes: 4 }; };
+        ports.transportRunner = () => transport => { steps.push(`push ${transport.stagedPath}`); return answer; };
+        ports.removeDirectory = path => { steps.push(`remove ${path}`); return undefined; };
+        const result = createQemuGuestTransferApplication(ports).push({ labId: "lab", sourcePath: "/source/app", guestPath: "/workspace/app", replace: false });
+        expect(result.ok).toBe(ok);
+        expect(JSON.stringify(result)).not.toContain(".push-");
+        expect(steps).toEqual(["copy /lab/.push-1", "push /lab/.push-1", "remove /lab/.push-1"]);
+    });
+
     it("removes only the allocated pull destination when transport returns null without recording completion", () => {
         const ports = transferPorts();
         ports.transportRunner = () => () => null;

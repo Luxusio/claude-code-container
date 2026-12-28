@@ -1,16 +1,16 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
-import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync, recordedDeviceRuntimeStartEnded } from "@ccc/device-lab/device-lab-process-identity.js";
 import { nativeFolders } from "../../project/adapters/folders.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
 import { correctMarker, digest, fileState, line, readLink, text, within } from "./files.js";
 import { apart, isHook } from "./hooks.js";
 import { read, text as answer } from "./run.js";
-import { bringBack } from "./stopped.js";
+import { bringBack, forget, keepApart, keptOf, MovedOn } from "./stopped.js";
 
 /**
  * Anything that can write in a repository, for example a session in a container, can name programs in its settings, and
@@ -40,10 +40,13 @@ const hint = new RegExp("\\[(http|url|credential|protocol|ssh|transfer|fetch)|in
     + "|program|filter|driver|textconv|external|uploadpack|receivepack|vcs|update|lfs","i");
 const sizeLimit = 1024 * 1024;
 
-export interface Settings { own: Setting[]; user: Set<string>;
+export interface Settings { own: Setting[]; /** In the order in which Git reads them, because an empty value can end a list. */ user: Setting[];
     /** The folder of the hooks, if a setting names one. `own`: only the repository does. */
     hooksPath?: {value: string; own: boolean} }
 const same = (key: string, value: string) => key + "\n" + value;
+const has = (list: Setting[], key: string, value: string) => list.some(entry => entry[0] === key && entry[1] === value);
+/** What counts for a setting with one value: the last word, and that of the repository comes last. */
+export const lastValue = ({own,user}: Settings, key: string) => [...user,...own].filter(entry => entry[0] === key).at(-1)?.[1];
 /** All settings in one moment, those of the repository apart. Undefined if Git refuses the folder. */
 export async function settingsOf(cwd: string): Promise<Settings | undefined> {
     const link = readLink(cwd);
@@ -55,7 +58,7 @@ export async function settingsOf(cwd: string): Promise<Settings | undefined> {
 }
 /** From what `git config --list --show-scope --null` prints. */
 export function settingsFrom(listed: string): Settings {
-    const parts = listed.split("\0"), user = new Set<string>(), own: Setting[] = [];
+    const parts = listed.split("\0"), user: Setting[] = [], own: Setting[] = [];
     let hooksPath: Settings["hooksPath"];
     for (let i = 0; i + 1 < parts.length; i += 2) {
         const entry = parts[i + 1], end = entry.indexOf("\n");
@@ -63,8 +66,8 @@ export function settingsFrom(listed: string): Settings {
         // These options are from CCC itself.
         if (parts[i] === "command") continue;
         const isOwn = ["local","worktree"].includes(parts[i]);
-        if (isOwn) own.push([key,value]); else user.add(same(key,value));
-        if (key === "core.hookspath") hooksPath = {value,own:isOwn && !user.has(same(key,value))};
+        (isOwn ? own : user).push([key,value]);
+        if (key === "core.hookspath") hooksPath = {value,own:isOwn && !has(user,key,value)};
     }
     return {own,user,...(hooksPath ? {hooksPath} : {})};
 }
@@ -98,7 +101,7 @@ export function commandsIn({own,user}: Settings): Setting[] {
         const command = programs.test(key) && value !== "" && (!key.startsWith("submodule.") || value.startsWith("!"));
         // An empty helper only ends the list of those before it. Any other empty value has a meaning, such as "off".
         const connection = connections.test(key) && !programs.test(key);
-        if ((command || connection) && !user.has(same(key,value))) found.set(same(key,value),open(key,value));
+        if ((command || connection) && !has(user,key,value)) found.set(same(key,value),open(key,value));
     }
     return [...found.values()];
 }
@@ -203,22 +206,27 @@ function alone(key: string, value: string) {
 }
 /** The programs that the user has set up for all repositories, for the same reason. */
 export function ownPrograms({user}: Settings, change: (setting: Setting) => Setting = setting => setting): Setting[] {
-    const all = [...user].map((entry): Setting => { const end = entry.indexOf("\n"); return [entry.slice(0,end),entry.slice(end + 1)]; });
-    const helpers = all.filter(([key]) => /^credential\.(.*\.)?helper$/s.test(key));
+    const helpers = user.filter(([key]) => /^credential\.(.*\.)?helper$/s.test(key));
     return [...(helpers.length ? [["credential.helper",""] as const,...helpers] : []),
-        ...all.filter(([key]) => /^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|gpg\.(.*\.)?program)$/s.test(key)).map(change)];
+        ...user.filter(([key]) => /^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|gpg\.(.*\.)?program)$/s.test(key)).map(change)];
 }
 
 /** Settings that name a list of patterns. Git gets a copy of the list. */
 const lists = ["core.excludesfile","core.attributesfile"];
 const escaped = (value: string) => '"' + value.replace(/[\\"]/g,"\\$&").replace(/\n/g,"\\n") + '"';
+function written(key: string, value: string) {
+    const [,section,sub,name] = partsOf(key);
+    return section ? "[" + section + (sub === undefined ? "" : " " + escaped(sub)) + "]\n\t" + name + " = " + escaped(value) + "\n" : "";
+}
+/** The settings of the user for all repositories as they count here, in one file: which others it names can depend on the Git directory. */
+export const userSettings = ({user}: Settings) => user.filter(([key]) => !/^include(if\..*)?\.path$/s.test(key)).map(([key,value]) => written(key,value)).join("");
 /** The text of a settings file, and the lists that it names, by the name of their setting. */
 export interface PrivateFiles { config: string; lists: Map<string,string> }
 export function writeSettings(settings: Setting[], place: string, base: string): PrivateFiles {
     const files: PrivateFiles = {config:"",lists:new Map()};
     for (const [key,value] of settings) {
-        const [,section,sub,name] = partsOf(key);
-        if (!section) continue;
+        const name = partsOf(key)[3];
+        if (!name) continue;
         let used = programs.test(key) ? alone(key,value) : value;
         if (lists.includes(key)) {
             let patterns = "";
@@ -227,7 +235,7 @@ export function writeSettings(settings: Setting[], place: string, base: string):
             files.lists.set(name,patterns);
             used = join(place,name);
         }
-        files.config += "[" + section + (sub === undefined ? "" : " " + escaped(sub)) + "]\n\t" + name + " = " + escaped(used) + "\n";
+        files.config += written(key,used);
     }
     return files;
 }
@@ -263,19 +271,61 @@ export function fillPlace(place: string, common: string, files: PrivateFiles, mo
 export function noteAdded(place: string, args: readonly string[], common: string) {
     if (args[0] === "worktree" && args[1] === "add") writeFileSync(join(place,"adds"),JSON.stringify({path:args.at(-2),common}));
 }
-const isRunning = (pid: number) => probeDeviceRuntimeProcessLiveness(pid) !== "exited";
+/** Notes in `place` that this process works with it. The number is in the name, so the note is there at once and never half written. */
+export function noteProcess(place: string, pid: number) {
+    const note = join(place,"process-" + pid);
+    writeFileSync(note,"");
+    // Tells it from a later process with this number. Nothing waits for the answer.
+    void readStableProcessStartAsync(pid).then(started => {
+        if (!started || !existsSync(note)) return;
+        writeFileSync(join(place,"started"),started);
+        renameSync(join(place,"started"),note);
+    }).catch(() => undefined);
+}
+/** Looking up when a process has started is slow on Windows. */
+const asked = new Map<string,{ended: boolean; at: number}>(), askedFor = 10000;
+/** Whether the process has ended, also if another one has its number by now. */
+function hasEnded(pid: number, started: string) {
+    if (pid === process.pid) return false;
+    if (probeDeviceRuntimeProcessLiveness(pid) === "exited") return true;
+    if (!started) return false;
+    const key = pid + " " + started, last = asked.get(key);
+    if (last && (last.ended || performance.now() - last.at < askedFor)) return last.ended;
+    const ended = recordedDeviceRuntimeStartEnded(pid,started);
+    asked.set(key,{ended,at:performance.now()});
+    return ended;
+}
+/** What an interrupted Git had done in this Git directory, if somebody has gone on there meanwhile. */
+export const keptResult = (directory: string) => keptOf(featureDirectory("git-changes"),directory);
+export function forgetResult(directory: string, id: string) {
+    if (keptResult(directory)?.id === id) forget(featureDirectory("git-changes"),id);
+}
 /** Removes the settings that a killed process left behind: they can hold a login. Answers false as long as its Git still works. */
 export function clearPlaces(folder: string) {
     let isDone = true;
     for (const name of readdirSync(folder)) {
         const pid = Number(/^ccc-git-(?:view|copy|change|merge)-(\d+)-/.exec(name)?.[1]);
-        if (!pid || isRunning(pid)) continue;
-        // Git goes on without the server that started it.
-        let git = 0;
-        try { git = Number(text(join(folder,name,"pid"))); } catch { /* Git had not begun, or this is of another kind. */ }
-        if (git && isRunning(git)) { isDone = false; continue; }
+        if (!pid || pid === process.pid) continue;
+        const processes = new Map([[pid,""]]);
+        try {
+            for (const note of readdirSync(join(folder,name))) {
+                const found = /^process-(\d+)$/.exec(note);
+                if (found) processes.set(Number(found[1]),text(join(folder,name,note)));
+            }
+        } catch { continue; /* It belongs to somebody else, or is just gone. */ }
+        // Git goes on without the server that started it. Until both have ended, there can be something to bring back.
+        if (![...processes].every(([number,started]) => hasEnded(number,started))) {
+            isDone = false;
+            continue;
+        }
         // What Git has done since then is only in here.
-        try { bringBack(join(folder,name)); } catch { isDone = false; continue; }
+        try { bringBack(join(folder,name)); }
+        catch (error) {
+            // Another try would find the same. The user hears of it (`keptOf`).
+            if (error instanceof MovedOn) try { keepApart(join(folder,name)); continue; } catch { /* Tried again later. */ }
+            isDone = false;
+            continue;
+        }
         try {
             const {path,common} = z.object({path:z.string(),common:z.string()}).parse(JSON.parse(text(join(folder,name,"adds"))));
             // Only if it still names this place.
@@ -292,7 +342,9 @@ const clearOnce = (folder: string) => { if (!cleared.has(folder) && clearPlaces(
 export function temporaryPlace(kind: "view" | "copy" | "change" | "merge") {
     const folder = kind === "change" ? featureDirectory("git-changes") : tmpdir();
     clearOnce(folder);
-    return mkdtempSync(join(folder,`ccc-git-${kind}-${process.pid}-`));
+    const place = mkdtempSync(join(folder,`ccc-git-${kind}-${process.pid}-`));
+    if (kind === "change") noteProcess(place,process.pid);
+    return place;
 }
 
 /** What may stand in a private copy. The rest is an alias, names a file whose content is in the list already, would let the repository

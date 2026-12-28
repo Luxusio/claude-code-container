@@ -13,7 +13,6 @@
   "src/plugin/adapters/copies.ts": {
     "chmod": 1,
     "mkdir": 1,
-    "rename": 1,
     "rm": 1,
     "writeFile": 1
   },

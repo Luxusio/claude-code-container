@@ -2,7 +2,7 @@ import {afterEach,describe,expect,it} from "vitest";
 import childProcess,{spawn,spawnSync,type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
 import {existsSync,lstatSync,readFileSync,writeFileSync,unlinkSync} from "node:fs";
-import {join} from "node:path";import {createServer} from "node:net";
+import {join} from "node:path";import {fileURLToPath} from "node:url";import {createServer} from "node:net";
 import {readProcessIdentity,inspectProcessIdentity} from "@ccc/device-lab/providers/state/process-identity.mjs";
 import {nodeProviderFixturePreloadSource} from "./helpers/node-provider-fixture.js";
 import {createFakeIosMcpContext,cleanupFakeIosMcpContext,joinFakeIosFixtureChild,observeFakeIosFixtureAllocation,fakeIosFixtureDiagnostics,TIMEOUT,type FakeIosMcpContext} from "./helpers/fake-ios-mcp-fixture.js";
@@ -69,7 +69,7 @@ describe("actual Node iOS SDK programs",()=>{
         await expect(createFakeIosMcpContext({onAllocated:c=>{allocated=c;},connect:async()=>{throw primary;}})).rejects.toBe(primary);
         expect(allocated).toBeDefined();expect(existsSync(allocated!.homeDir)).toBe(false);expect(existsSync(allocated!.binDir)).toBe(false);assertUnchanged();
     });
-    it("real generated tools use both discovery forms, preserve argv/options/stdin and count caught host fallbacks",{timeout:TIMEOUT},async()=>{
+    it("real generated tools are found, preserve argv/options/stdin and count caught host fallbacks",{timeout:TIMEOUT},async()=>{
         const c=await allocate(),probe=join(c.binDir,"arg-options-control"),preload=join(c.homeDir,"routing-control.cjs");
         writeFileSync(probe,"#!"+process.execPath+"\nconst fs=require('node:fs');process.stdout.write(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),env:process.env.OWNED_OPTION,stdin:fs.readFileSync(0,'utf8')}));if(process.argv[2]==='--wait')setTimeout(()=>{},20000);",{flag:"wx",mode:0o700});
         writeFileSync(preload,nodeProviderFixturePreloadSource(c.binDir),{flag:"wx",mode:0o600});
@@ -78,18 +78,18 @@ const cp=require('node:child_process'),bin=@BIN@,preload=@PRELOAD@,home=@HOME@,n
 const native=cp.spawnSync;let denied=0;const allowed=new Set(['xcrun','arg-options-control'].map(name=>path.join(bin,name)));
 cp.spawnSync=function(command,args,options){if(command!==node||!allowed.has(args[0])){denied++;throw Error('unallocated host command');}return native(command,args,options);};
 require(preload);require('node:module').syncBuiltinESMExports();
-const a=cp.spawnSync('where',['xcrun'],{encoding:'utf8'}),b=cp.spawnSync('/bin/sh',['-c','command -v xcrun'],{encoding:'utf8'}),missing=cp.spawnSync('where',['missing-ios-tool'],{encoding:'utf8'});
+const {programFile}=require(@SEARCH@),found=programFile('xcrun'),missing=programFile('missing-ios-tool');
 const args=@ARGUMENTS@,input=@INPUT@,options={encoding:'utf8',cwd:home,env:{...process.env,OWNED_OPTION:'raw option',PATH:''},input,windowsHide:true,timeout:10000,maxBuffer:4*1024*1024};
 const observed=cp.spawnSync(path.join(bin,'arg-options-control'),args,options),real=cp.spawnSync(path.join(bin,'xcrun'),['simctl','bootstatus','owned'],options);
 const overflow=cp.spawnSync(path.join(bin,'arg-options-control'),args,{...options,maxBuffer:64}),timed=cp.spawnSync(path.join(bin,'arg-options-control'),['--wait'],{...options,timeout:2000});
 const errorRecord=r=>({status:r.status,signal:r.signal,stdout:r.stdout,stderr:r.stderr,error:r.error&&{code:r.error.code,message:r.error.message,path:r.error.path,spawnargs:r.error.spawnargs}});
 const positiveDenials=denied;try{cp.spawnSync('unallocated-ios-command',[],options);}catch{}
-process.stdout.write(JSON.stringify({a,b,missing,observed,real,overflow:errorRecord(overflow),timed:errorRecord(timed),positiveDenials,denied}));
-`.replace("@BIN@",JSON.stringify(c.binDir)).replace("@PRELOAD@",JSON.stringify(preload)).replace("@HOME@",JSON.stringify(c.homeDir)).replace("@ARGUMENTS@",JSON.stringify(["a b","한글",'"quoted"',"C:\\fixture\\end\\"])).replace("@INPUT@",JSON.stringify("raw stdin\n한글"));
+process.stdout.write(JSON.stringify({found,missing,observed,real,overflow:errorRecord(overflow),timed:errorRecord(timed),positiveDenials,denied}));
+`.replace("@SEARCH@",JSON.stringify(fileURLToPath(import.meta.resolve("@ccc/device-lab/program-search.js")))).replace("@BIN@",JSON.stringify(c.binDir)).replace("@PRELOAD@",JSON.stringify(preload)).replace("@HOME@",JSON.stringify(c.homeDir)).replace("@ARGUMENTS@",JSON.stringify(["a b","한글",'"quoted"',"C:\\fixture\\end\\"])).replace("@INPUT@",JSON.stringify("raw stdin\n한글"));
         const actor=spawnSync(process.execPath,["-e",source],{encoding:"utf8",env:env(c),timeout:120000,maxBuffer:4*1024*1024});
         expect({status:actor.status,stderr:actor.stderr,error:actor.error}).toEqual({status:0,stderr:"",error:undefined});
-        const r=JSON.parse(actor.stdout);for(const lookup of [r.a,r.b])expect({status:lookup.status,stdout:lookup.stdout,stderr:lookup.stderr}).toEqual({status:0,stdout:join(c.binDir,"xcrun")+"\n",stderr:""});
-        expect(r.missing.status).toBe(1);expect(r.missing.stdout).toBe("");expect(r.observed.status).toBe(0);
+        const r=JSON.parse(actor.stdout);expect(r.found).toBe(join(c.binDir,"xcrun"));
+        expect(r.missing).toBeNull();expect(r.observed.status).toBe(0);
         expect(JSON.parse(r.observed.stdout)).toStrictEqual({args:["a b","한글",'"quoted"',"C:\\fixture\\end\\"],cwd:c.homeDir,env:"raw option",stdin:"raw stdin\n한글"});
         expect({status:r.real.status,stdout:r.real.stdout,stderr:r.real.stderr}).toEqual({status:0,stdout:"Booted\n",stderr:""});expect(r.positiveDenials).toBe(0);expect(r.denied).toBe(1);
         expect(r.overflow.error).toMatchObject({code:"ENOBUFS",path:process.execPath});expect(r.timed.error).toMatchObject({code:"ETIMEDOUT",path:process.execPath});expect(r.timed.error.spawnargs).toEqual([probe,"--wait"]);expect(r.timed.error.message).toContain("ETIMEDOUT");
@@ -110,8 +110,8 @@ process.stdout.write(JSON.stringify({a,b,missing,observed,real,overflow:errorRec
         result(c,"xcrun",["simctl","launch","owned","com.example.App"],{...ok,stdout:"com.example.App: 123\n"});
         const container=join(c.homeDir,"ios-app-container");result(c,"xcrun",["simctl","get_app_container","owned","bundle"],{...ok,stdout:container+"\n"});expect(lstatSync(container).isDirectory()).toBe(true);
         const screenshot=join(c.homeDir,"screen space 한글.png");result(c,"xcrun",["simctl","io","owned","screenshot",screenshot],ok);expect(readFileSync(screenshot,"utf8")).toBe("fakepng");
-        result(c,"xcodebuild",["-version"],ok);result(c,"appium-xcuitest-driver",["a b","한글",'"quoted"',"C:\\fixture"],ok);
-        const log=readFileSync(c.logPath,"utf8");expect(log).toContain("xcrun simctl create "+name+" device type runtime\n");expect(log).toContain("xcodebuild -version\n");expect(log).toContain('appium-xcuitest-driver a b 한글 "quoted" C:\\fixture\n');
+        result(c,"xcodebuild",["-version"],ok);result(c,"xcodebuild",["a b","한글",'"quoted"',"C:\\fixture"],ok);
+        const log=readFileSync(c.logPath,"utf8");expect(log).toContain("xcrun simctl create "+name+" device type runtime\n");expect(log).toContain("xcodebuild -version\n");expect(log).toContain('xcodebuild a b 한글 "quoted" C:\\fixture\n');
     });
     it.each(["bootstatus","shutdown","delete"])("preserves %s replacement and one-shot failure effect order",{timeout:TIMEOUT},async command=>{
         const c=await allocate(),target=join(c.homeDir,"allocated state.json");
@@ -146,8 +146,8 @@ process.stdout.write(JSON.stringify({a,b,missing,observed,real,overflow:errorRec
         expect(await request("GET","/status")).toEqual({status:200,text:'{"value":{"ready":true}}'});
         const body='{"capabilities":{"alwaysMatch":{"raw":"한글 quote \\"value\\""}}}';
         expect(await request("POST","/session",body)).toEqual({status:200,text:'{"value":{"sessionId":"IOS-SESSION-1"}}'});
-        expect(await request("GET","/session/IOS-SESSION-1")).toEqual({status:200,text:'{"value":{"sessionId":"IOS-SESSION-1"}}'});
-        writeFileSync(join(c.homeDir,"stale-ios-session"),"1");expect(await request("GET","/session/IOS-SESSION-1")).toEqual({status:404,text:'{"value":{"error":"stale"}}'});expect(existsSync(join(c.homeDir,"stale-ios-session"))).toBe(false);
+        expect(await request("GET","/session/IOS-SESSION-1/timeouts")).toEqual({status:200,text:'{"value":{"implicit":0}}'});
+        writeFileSync(join(c.homeDir,"stale-ios-session"),"1");expect(await request("GET","/session/IOS-SESSION-1/timeouts")).toEqual({status:404,text:'{"value":{"error":"invalid session id"}}'});expect(existsSync(join(c.homeDir,"stale-ios-session"))).toBe(false);
         expect(await request("GET","/session/IOS-SESSION-1/source")).toEqual({status:200,text:'{"value":"<AppiumAUT><XCUIElementTypeApplication name=\\"Test\\"/></AppiumAUT>"}'});
         writeFileSync(join(c.homeDir,"stale-ios-session-source-fail"),"1");expect(await request("GET","/session/IOS-SESSION-1/source")).toEqual({status:500,text:'{"value":{"error":"source failed"}}'});
         expect(await request("GET","/session/IOS-SESSION-1/screenshot")).toEqual({status:200,text:'{"value":"'+Buffer.from("fake-real-ios-png").toString("base64")+'"}'});
@@ -155,7 +155,7 @@ process.stdout.write(JSON.stringify({a,b,missing,observed,real,overflow:errorRec
         expect(await request("POST","/session/IOS-SESSION-1/execute/sync",'{"script":"mobile: activeAppInfo"}')).toEqual({status:200,text:'{"value":{"bundleId":"com.example.Real","name":"Real"}}'});
         const target=join(c.homeDir,"allocated conflict.json");writeFileSync(target,"before");writeFileSync(join(c.homeDir,"fake-ios-real-state-conflict-path"),target);writeFileSync(join(c.homeDir,"fake-ios-real-state-conflict.json"),"after");
         expect(await request("DELETE","/session/IOS-SESSION-1")).toEqual({status:200,text:'{"value":null}'});expect(readFileSync(target,"utf8")).toBe("after");expect(existsSync(join(c.homeDir,"fake-ios-real-state-conflict-path"))).toBe(false);
-        expect(await request("GET","/session/IOS-SESSION-1")).toEqual({status:404,text:'{"value":{"error":"unknown route"}}'});
+        expect(await request("GET","/session/IOS-SESSION-1/timeouts")).toEqual({status:404,text:'{"value":{"error":"unknown route"}}'});
         expect(await request("POST","/session","{}")).toEqual({status:200,text:'{"value":{"sessionId":"IOS-SESSION-2"}}'});
         const log=readFileSync(c.logPath,"utf8");expect(log).toContain("appium-session-body "+body+"\n");expect(log).toContain('appium-command-body /session/IOS-SESSION-1/keys {"raw":"한글"}\n');
         const diagnostic=readFileSync(join(c.homeDir,"fake-ios-lifetime.jsonl"),"utf8");expect(Buffer.byteLength(diagnostic)).toBeLessThanOrEqual(8192);expect(diagnostic.trimEnd().split("\n").length).toBeLessThanOrEqual(64);

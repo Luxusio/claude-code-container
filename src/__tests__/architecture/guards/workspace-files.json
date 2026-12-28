@@ -8,7 +8,6 @@
   },
   "src/repository/adapters/places.ts": {
     "rename": 1,
-    "renameSync": 1,
     "rmSync": 1
   },
   "src/repository/adapters/safe-git.ts": {
