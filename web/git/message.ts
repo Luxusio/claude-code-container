@@ -43,12 +43,15 @@ export class Message {
     private choice: Choice = () => true;
     private text = "";
     private code = "";
+    /** How often something was said. */
+    private count = 0;
     /** Readings whose failure the user has heard of. */
     private readonly told = new Set<string>();
     /** What was said about a reading. */
     private readonly said = new Map<string,string>();
     constructor(private readonly app: App, private readonly check: () => unknown) {}
     private show(content: NoticeContent, actions: Parameters<typeof notice>[1], output?: Node) {
+        this.count++;
         this.about = "";
         this.text = content.text;
         this.code = "";
@@ -68,8 +71,12 @@ export class Message {
     /** Says what is running. Returns the end of that, for a result that is not shown here. */
     progress(text: string) {
         this.say(text);
-        const line = this.root.firstChild;
-        return () => { if (this.root.firstChild === line) this.clear(); };
+        return this.present();
+    }
+    /** Clears what is said here now, but nothing that is said later. */
+    present() {
+        const {count} = this;
+        return () => { if (this.count === count) this.clear(); };
     }
     fail(error: unknown, {about = "",again,choice = () => true,repeat = false,why,next:step}: Reading = {}) {
         const shown = explain(error,"",why);

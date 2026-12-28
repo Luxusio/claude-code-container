@@ -114,10 +114,10 @@ describe("existing container application through native composition", () => {
         expect(native.spawn).not.toHaveBeenCalled();
     });
 
-    it("uses captured runtime only for pinned restart, with its output beside the messages of CCC", () => {
+    it("uses captured runtime only for pinned restart, and shows its errors but not the id that it prints", () => {
         const f = fixture({ isRunning: () => false });
         expect(f.lifecycle.run({ containerName: name, debug: true, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
-        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", 2, 2], timeout: 30000, killSignal: "SIGKILL" });
+        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", "ignore", 2], timeout: 30000, killSignal: "SIGKILL" });
         expect(native.runtime).not.toHaveBeenCalled();
         expect(console.error).toHaveBeenNthCalledWith(2, `[ccc:debug] Container ${name} exists, restarting`);
         expect(f.order.slice(-4)).toEqual(["mcp", "ssh", "git", `finish:${id}`]);
@@ -339,7 +339,7 @@ describe("existing container application through native composition", () => {
         native.spawn.mockImplementation(() => { f.order.push("native-start"); return { status: 0 }; });
         expect(f.lifecycle.run({ containerName: name, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
         expect(f.order.slice(-8)).toEqual(["before-start", "native-start", `after-start:${id}`, "live", "mcp", "ssh", "git", `finish:${id}`]);
-        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", 2, 2], timeout: 30000, killSignal: "SIGKILL" });
+        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", "ignore", 2], timeout: 30000, killSignal: "SIGKILL" });
     });
     it("reads required destinations only when reporting a mismatch and safely defers without MCP", () => {
         const f = fixture({ inspectContract: (_id, report) => { report("credential mount changed"); return false; }, identity: vi.fn(() => ({ containerId: id, running: true })) });

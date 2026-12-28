@@ -255,9 +255,10 @@ class GitPanel implements Panel, Git {
         const {status:before,checkout} = this.folder;
         const here = this.choices.now("folder"), said = done ? {text:done} : undefined, left = steps.map(({request}) => request);
         const more = (text = "") => missed && text + " " + missed(left), why = (error: unknown) => more(explain(error)?.text);
+        const settled = this.message.present();
         try {
             const {value,told} = await this.folder.write(steps,{done:outcome => toldOf(outcome,said),why,went:outcome => this.undo.note(checkout,left.shift()!,before,outcome)});
-            if (!told) this.report(value,said);
+            if (!told) this.report(value,settled,said);
             return true;
         } catch (error) {
             // The user wanted it to end.
@@ -271,6 +272,8 @@ class GitPanel implements Panel, Git {
         const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
         let told = false;
         if (options.quick && folder.busy) return this.message.say("다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.");
+        // Not what is said while it runs, for example that another click has to wait.
+        const settled = this.message.present();
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
@@ -294,7 +297,7 @@ class GitPanel implements Panel, Git {
             },
         };
         const all = {...options,done:(outcome: Outcome) => {
-            if (!told) this.report(outcome,options.says?.(outcome));
+            if (!told) this.report(outcome,settled,options.says?.(outcome));
             options.done?.(outcome);
         }};
         if (options.quick) {
@@ -312,9 +315,9 @@ class GitPanel implements Panel, Git {
         }
         this.sheet = openSheet(host,all);
     }
-    private report(outcome: Outcome, said?: Said) {
+    private report(outcome: Outcome, settled: () => void, said?: Said) {
         const {kind,text,next} = resultOf(outcome,said) ?? {};
-        if (text) this.message.say(text,{kind,next}); else this.message.clear();
+        if (text) this.message.say(text,{kind,next}); else settled();
         if (outcome.state === "conflict") this.history.toChanges();
     }
 
