@@ -46,6 +46,7 @@ const asking = z.object({id:z.uuid(),use:z.string().max(200).optional(),tool:z.s
     choices:z.array(z.object({question:z.string().min(1).max(4000),header:z.string().max(200).optional(),many:z.boolean().optional(),
         options:z.array(z.object({label:z.string().min(1).max(1000),description:z.string().max(4000).optional()})).max(12)})).min(1).max(8).optional()});
 const firstLine = z.object({line:z.string().min(1).max(200)});
+const clientPlace = z.object({checkout:z.uuid(),profile:z.string().max(64).optional()});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 export const savedState = z.object({
     port:z.int().min(1).max(65535),
@@ -440,9 +441,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (!caller) {
                 switch (req.url) {
                     case "/open": {
-                        // The user chose where it runs. Its children use the defaults of the project.
+                        // The user chose where it runs. An older client does not say it, and then its children use the defaults of the project.
                         const connected = plugins?.names() ?? [];
-                        const id = registry.open(data.provider, undefined, "docker", undefined, {}, {origin: "user"});
+                        const id = registry.open(data.provider, undefined, "docker", undefined, clientPlace.safeParse(data).data ?? {}, {origin: "user"});
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
                         const admitted = admit(id);
                         naming?.expect(id);

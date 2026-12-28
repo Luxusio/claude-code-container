@@ -21,6 +21,10 @@ import { UnansweredRequest } from "../terminal/domain/session.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+// Whether the CLIs are installed on this computer makes no difference here.
+vi.mock("../tool/adapters/local.js",async original => ({...await original<typeof import("../tool/adapters/local.js")>(),
+    startOf:async () => ({file:process.execPath,args:[]})}));
+
 // Real session, account and project code. The terminal owner and the logins are stand-ins.
 let home: string, logins: StandinLogins, project: string, context: FeatureContext, feature: Feature, agents: ReturnType<typeof coordinator>, sessions: Sessions;
 let invocation: PreparedDocker["invocation"], container: string;
@@ -141,7 +145,7 @@ it("continues exactly the reported conversation, with the account it had, and re
 });
 
 it("lists an agent as unknown until its start is confirmed, and as ended or not at all afterwards", async () => {
-    const {registry} = agents, place = {checkout:context.projects.list()[0].checkouts[0].id};
+    const {registry} = agents, checkout = context.projects.list()[0].checkouts[0].id, place = {checkout,checkouts:[checkout]};
     const state = async (id: string) => (await sessions.list(project)).sessions.find(s => s.id === id)?.state;
     const terminal = registry.open("claude",undefined,"local",undefined,place), own = registry.open("claude");
     expect([await state(terminal),await state(own)]).toEqual(["running","running"]);

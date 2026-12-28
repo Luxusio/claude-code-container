@@ -7,8 +7,8 @@ const answers = [
     /\x1b\[[?>=]?[\d;:]*[cnRtx]/,
     /\x1b\[\?[\d;:]*u/,
     /\x1b\[\??[\d;]+\$y/,
-    // Commands and other texts, up to their end.
-    /\x1b[\]P_^X][^]*?(?:\x07|\x1b\\)/,
+    // Commands and other texts, up to their end. A text cannot hold what ends it, so there is only one way to read several.
+    /\x1b[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)/,
 ];
 const all = new RegExp("^(?:" + answers.map(a => a.source).join("|") + ")+$");
 export const isAutomatic = (input: string) => all.test(input);

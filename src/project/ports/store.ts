@@ -21,4 +21,8 @@ export interface Folders {
     /** Resolves a relative folder. Fails if it leaves the root, including through a link. */
     within(root: string, relative: string): string;
 }
+export interface ProjectFolders extends Folders {
+    /** Takes a folder away that `fresh` or `named` just made, unless something is in it. */
+    discard(path: string): void;
+}
 export interface Clock { id(): string; now(): number }

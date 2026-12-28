@@ -304,11 +304,11 @@ describe("public Docker destructive facade through actual application and compos
         expect(native.cleanup).toHaveBeenCalledExactlyOnceWith(resolve(root), 5000, "work");
     });
 
-    it("passes selected project and profile plus an actual inspector into claim reconciliation before administrative veto", () => {
+    it("passes selected project and profile into claim reconciliation before administrative veto", () => {
         provider(); native.claims.mockReturnValue(["remaining-record"]);
         expect(() => stopProjectContainer(root, "work")).toThrow(/remaining session ownership claim/);
         expect(native.claims).toHaveBeenCalledExactlyOnceWith(`${getProjectId(root)}--p--work`, {
-            projectPath: resolve(root), profile: "work", inspectContainer: expect.any(Function),
+            projectPath: resolve(root), profile: "work",
         });
         expect(native.spawn).not.toHaveBeenCalled(); expect(native.cleanup).not.toHaveBeenCalled();
     });

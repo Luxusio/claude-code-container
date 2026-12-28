@@ -4,6 +4,7 @@ import type { CccConfigPorts } from "../../home/ports/config.js";
 function fixture(text?: string) {
     const trace: unknown[][] = []; let pid = 11;
     const ports: CccConfigPorts = {
+        exclusively(_path, operation) { operation(); },
         resolveConfigPath() { trace.push(["path"]); return "/private/config.json"; },
         resolveHomePath() { trace.push(["home"]); return "/fresh/home"; },
         createDirectory(path, options) { trace.push(["mkdir", path, options]); return undefined; },
@@ -30,6 +31,13 @@ describe("complete config read and update policy", () => {
         const parsed = Object.assign(Object.create({ inherited: true }) as Record<string, unknown>, { own: 1 });
         vi.spyOn(JSON, "parse").mockReturnValue(parsed); const f = fixture("synthetic"); expect(f.config.read()).toBe(parsed); const mutate = vi.fn(config => { expect(config).toBe(parsed); config.own = 2; });
         expect(f.config.update(mutate)).toBeUndefined(); expect(mutate).toHaveBeenCalledTimes(1); expect(parsed.own).toBe(2);
+    });
+    it("reads, changes and saves only while nobody else can", () => {
+        const f = fixture("{}"); let run!: () => void;
+        Object.defineProperty(f.ports, "exclusively", { value(path: string, operation: () => void) { expect(path).toBe("/private/config.json"); run = operation; } });
+        f.config.update(config => { config.value = 1; });
+        expect(f.trace.some(([name]) => name === "read" || name === "write")).toBe(false);
+        run(); expect(f.trace.at(-1)?.[0]).toBe("rename");
     });
     it("publishes callback changes through a private temporary file", () => {
         const f = fixture(); expect(f.config.update(config => { f.trace.push(["mutate"]); config.value = 1; f.pid(22); return { ignored: true }; })).toBeUndefined();

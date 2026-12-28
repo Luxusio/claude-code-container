@@ -25,9 +25,10 @@ export function sessionClosing({owner,closed,client,changed,report,now = Date.no
         ending.add(id);
         try {
             const found = (await listSessions(owner,project)).find(s => s.id === id);
-            if (found?.state !== "running") return;
+            // One whose end nobody knows may still run, so it is ended as well, or shown again if that fails.
+            if (!found || found.state === "exited" || found.state === "lost") return;
             await callAboutListed(owner,"claim",{project,id,client});
-            await owner.call("stop",{project,id,client});
+            await callAboutListed(owner,"stop",{project,id,client});
         } catch (error) {
             // The next server ends it.
             if (over || error instanceof TerminalError && error.code === "closing") return;

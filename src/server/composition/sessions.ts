@@ -4,7 +4,7 @@ import type { Coordinator } from "../../agent/adapters/server.js";
 import { active, hasChannel, isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
-import { openTerminal, removeSession, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
+import { callAboutListed, openTerminal, removeSession, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { Hold } from "../../terminal/application/hold.js";
@@ -14,7 +14,7 @@ import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
-import type { ClosedSessions, RestoredSessions } from "../adapters/closed.js";
+import type { ClosedSessions, LaterArchives, RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { TypedSession } from "../adapters/state.js";
 import type { AccountService, PluginService } from "../presentation/services.js";
@@ -89,6 +89,7 @@ export interface SessionPorts {
     plugins?(): PluginService | undefined;
     names?: SessionNames;
     closed?: ClosedSessions;
+    later?: LaterArchives;
     restored?: RestoredSessions;
     /** Hears of sessions that nobody holds any more. */
     lost?(project: string, sessions: string[]): void;
@@ -117,7 +118,7 @@ interface Start extends ReturnType<typeof resolveFolders> {
 export function createSessions(ports: SessionPorts) {
     const {projects,owner,names} = ports;
     const agentsOf = (project: string) => ports.hosted(project)?.coordinator.registry;
-    const pending = new Map<string,Promise<OwnerReplies["start"]>>();
+    const pending = new Map<string,Promise<OwnerReplies["start"]>>(), deciding = new Map<string,number>();
     const folders = folderHolds(projects,ports.foldersBeingRemoved), talks = conversations(ports);
     const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,elsewhere:ports.elsewhere,names,closed:ports.closed,restored:ports.restored,lost:ports.lost,report:ports.report});
 
@@ -340,16 +341,24 @@ export function createSessions(ports: SessionPorts) {
         try {
             const byId = new Map(kept.map(k => [k.talk.runtime + " " + k.talk.id,k]));
             // Several sessions can have shown one conversation, one after the other. All of them follow.
-            const news = new Map<string,boolean | undefined>();
+            const news = new Map<string,ReturnType<PastTalks["news"]>>(), untold = new Set<string>();
             for (const {session:s,id,place} of endedTalks((await list(project)).sessions)) {
                 const key = place.runtime + " " + id, found = byId.get(key);
                 if (!found || found.talk.environment !== place.environment || found.talk.profile !== place.profile) continue;
                 if (!news.has(key)) news.set(key,ports.past!.news(found));
-                const completed = news.get(key);
+                const completed = news.get(key)?.archived;
                 if (completed === undefined || completed === s.completed) continue;
-                await owner.call("complete",{project,id:s.id,completed});
+                // The user decides about it right now.
+                if (deciding.has(s.id)) { untold.add(key); continue; }
+                try { await callAboutListed(owner,"complete",{project,id:s.id,completed}); }
+                catch (error) {
+                    untold.add(key);
+                    ports.report?.(error);
+                    continue;
+                }
                 ports.archived?.(project,s.id);
             }
+            for (const [key,told] of news) if (!untold.has(key)) told?.known();
         } catch (error) { ports.report?.(error); } // the conversations are listed all the same
     }
     /** Those that no session shows, by folder. */
@@ -365,11 +374,39 @@ export function createSessions(ports: SessionPorts) {
     /** The user archived a session, or took it back, or one that was archived has ended. Its CLI hears of the conversation.
      *  Undefined: there is none, or it is still in use. */
     async function archiveOf(project: string, session: string, completed: boolean): Promise<{inTool: boolean} | undefined> {
-        const found = endedTalks((await list(project)).sessions).find(t => t.session.id === session);
-        return found && ports.past?.setArchived(found.place,found.id,completed);
+        const {later,past} = ports;
+        if (!completed) later?.remove(session);
+        const {sessions} = await list(project), found = endedTalks(sessions).find(t => t.session.id === session);
+        if (completed && sessions.some(s => s.id === session && s.source === "ccc" && !hasEnded(s))) later?.add(project,session,Date.now());
+        if (!found || !past) return undefined;
+        try { return await past.setArchived(found.place,found.id,completed); }
+        catch (error) {
+            // Its session is back already. Without this the next look would archive it again.
+            if (!completed && error instanceof ServerError && error.code === "archive-refused") past.showAnyway(found.place,found.id);
+            throw error;
+        } finally { if (completed) later?.remove(session); }
+    }
+    /** Sessions that were archived while they ran, and that ended while no server did. */
+    async function archiveLeft() {
+        for (const [session,{project}] of Object.entries(ports.later?.all() ?? {})) try {
+            const found = projects.list(true).some(p => p.id === project) ? (await list(project)).sessions.find(s => s.id === session) : undefined;
+            if (!found || found.source !== "ccc" || !found.completed) ports.later?.remove(session);
+            else if (hasEnded(found)) await archiveOf(project,session,true);
+        } catch (error) { ports.report?.(error); }
+    }
+    /** Between the choice of the user and the answer of the CLI nothing else changes whether a session is archived. */
+    function decide(session: string) {
+        deciding.set(session,(deciding.get(session) ?? 0) + 1);
+        return () => {
+            const left = deciding.get(session)! - 1;
+            if (left) deciding.set(session,left);
+            else deciding.delete(session);
+        };
     }
     return {
         archiveOf,
+        archiveLeft,
+        decide,
         archiveTalk:(place: TalkPlace, id: string, archived: boolean) => ports.past?.setArchived(place,id,archived),
         list,
         past,
