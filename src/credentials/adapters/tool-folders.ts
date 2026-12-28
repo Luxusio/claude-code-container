@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, posix } from "node:path";
 import { makeFolders, removeBelow, replaceBelow, within } from "@ccc/safe-files";
@@ -8,8 +8,6 @@ import { ownToolFolder, ownToolsDir } from "../../home-layout.js";
 import { CONTAINER_ENV_VALUE } from "../../utils.js";
 import type { CredentialMount } from "../../tooling/domain/index.js";
 import { isOwnState, isLeftOut, toolFolders, type ToolFolder } from "../domain/tool-folders.js";
-
-export interface ToolBind { hostPath: string; containerPath: string }
 
 export const forgetToolFolders = (profile: string) => { rmSync(ownToolsDir(profile),{recursive:true,force:true}); };
 
@@ -89,18 +87,52 @@ function bring(from: string, to: string, folder: ToolFolder, before: Copied, fir
     return now;
 }
 
-/** Prepares the folder that containers of this profile have in the place of this one of the user, with the present settings of this computer.
- *  Neither a login nor anything else of this computer is shared, so nothing that a tool does here changes what a container needs. */
+/** `shared`: containers of earlier versions have this folder of the computer itself in that place. */
+export interface ToolBind { hostPath: string; containerPath: string; shared?: { hostDir: string; path: string } }
+
+/** The folder that a new container of this profile gets in the place of this one of the user. Neither a login nor anything else of this
+ *  computer is shared, so nothing that a tool does here changes what a container needs. */
 export function toolBind({hostDir,containerDir}: CredentialMount, hostPath: string, profile?: string): ToolBind {
-    const folder = toolFolders[hostDir];
     // A profile with settings of its own has a folder that no tool on this computer reads. CCC in a container passes on what that one has.
-    if (!folder || hostPath !== join(homedir(),hostDir) || process.env.container === CONTAINER_ENV_VALUE) return {hostPath,containerPath:containerDir};
-    const root = ownToolsDir(profile), own = ownToolFolder(hostDir,profile), record = join(root,"copied",hostDir.replaceAll("/","-") + ".json");
+    if (!toolFolders[hostDir] || hostPath !== join(homedir(),hostDir) || process.env.container === CONTAINER_ENV_VALUE) return {hostPath,containerPath:containerDir};
+    const own = ownToolFolder(hostDir,profile);
     mkdirSync(own,{recursive:true,mode:0o700});
-    if (!folder.empty) {
-        mkdirSync(join(root,"copied"),{recursive:true,mode:0o700});
-        const first = !stateOf(record), before = copiedBefore(record), after = bring(hostPath,own,folder,before,first);
-        if (first || JSON.stringify(after) !== JSON.stringify(before)) writeJsonFileAtomically(record,after);
+    return {hostPath:own,containerPath:containerDir,shared:{hostDir,path:hostPath}};
+}
+const noteOf = (container: string, profile?: string) => join(ownToolsDir(profile),"shared",container);
+const recordOf = (hostDir: string, profile?: string) => join(ownToolsDir(profile),"copied",hostDir.replaceAll("/","-") + ".json");
+/** Brings the present settings of this computer into the own folders. Call it when a container is made or used that has these folders, never for one
+ *  that still shares those of the computer. Conversations come along for the first container, and for one made in the place of one that shared them. */
+export function copyToolSettings(binds: readonly ToolBind[], container: string, profile?: string): void {
+    const shared = !!stateOf(noteOf(container,profile));
+    for (const {hostPath,shared:from} of binds) {
+        const folder = from && toolFolders[from.hostDir];
+        if (!folder || folder.empty) continue;
+        const record = recordOf(from.hostDir,profile);
+        mkdirSync(join(record,".."),{recursive:true,mode:0o700});
+        const isNew = !stateOf(record), before = copiedBefore(record), after = bring(from.path,hostPath,folder,before,isNew || shared);
+        if (isNew || JSON.stringify(after) !== JSON.stringify(before)) writeJsonFileAtomically(record,after);
     }
-    return {hostPath:own,containerPath:containerDir};
+}
+/** What a container that exists has to have. One that was made with the folder of the computer goes on with that one. `source` only tells which
+ *  of the two places of CCC to look for. The caller proves that the container has it. */
+export function earlierToolBind(bind: ToolBind, source: unknown, profile = "default"): ToolBind {
+    if (!bind.shared || typeof source !== "string") return bind;
+    const isOwn = source.replaceAll("\\","/").toLowerCase().endsWith(("/tools/" + profile + "/home/" + bind.shared.hostDir).toLowerCase());
+    return isOwn ? bind : {hostPath:bind.shared.path,containerPath:bind.containerPath};
+}
+/** This container goes on with the folders of the computer. Returns whether that is new. */
+export function noteShared(container: string, profile?: string): boolean {
+    const note = noteOf(container,profile);
+    if (stateOf(note)) return false;
+    mkdirSync(join(note,".."),{recursive:true,mode:0o700});
+    writeFileSync(note,"",{mode:0o600});
+    return true;
+}
+/** Another container is there in its place, with everything that was copied for it. */
+export const forgetShared = (container: string, profile?: string) => { rmSync(noteOf(container,profile),{force:true}); };
+/** Whether a container of this profile goes on with the folders of the computer. */
+export function areShared(profile?: string): boolean {
+    const notes = join(ownToolsDir(profile),"shared");
+    return !!stateOf(notes) && readdirSync(notes).length > 0;
 }
