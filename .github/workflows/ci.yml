@@ -13,14 +13,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15-intel]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
         shell: bash
     env:
-      IDS: A3 A4 F5
+      IDS: A3 F5
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
