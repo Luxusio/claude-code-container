@@ -5,9 +5,11 @@ import type { ShownPage } from "./page.js";
  *  which relies on `.brand` and `main>header`, the two parts of that row in web/app/app.css. test/app.mjs measures that
  *  nothing lies under the buttons of the window. */
 const mac = process.platform === "darwin";
+/** Of macOS, in points of the screen. They are 14 high and stand in the middle of the row. */
+const buttons = {x:18,y:17};
 const row = 45, symbols = {light:"#26262b",dark:"#e7e7e8"};
 export const chrome = (dark: boolean): BrowserWindowConstructorOptions => mac
-    ? {titleBarStyle:"hidden",trafficLightPosition:{x:18,y:17}}
+    ? {titleBarStyle:"hidden",trafficLightPosition:buttons}
     : {titleBarStyle:"hidden",titleBarOverlay:{color:"#00000000",symbolColor:symbols[dark ? "dark" : "light"],height:row - 1}};
 
 const moving = `
@@ -17,11 +19,12 @@ const moving = `
 :root:has([popover=auto]:popover-open) :is(.brand,main>header){app-region:no-drag}
 @media(max-width:830px){body.menu>main>header{app-region:no-drag}}
 `;
-/** Without the side bar the header begins at the left edge: closed by the user, or in a narrow window. */
-const left = `
-body>aside>.brand{padding-left:82px}
-body.compact>main>header{padding-left:86px}
-@media(max-width:830px){body>main>header{padding-left:86px}}
+/** Without the side bar the header begins at the left edge: closed by the user, or in a narrow window.
+ *  The buttons keep their size when the page gets another one by the zoom. */
+const left = (zoom: number) => `
+body>aside>.brand{padding-left:${82 / zoom}px}
+body.compact>main>header{padding-left:${86 / zoom}px}
+@media(max-width:830px){body>main>header{padding-left:${86 / zoom}px}}
 `;
 const right = `body>main>header{padding-right:calc(100vw - env(titlebar-area-width,100vw) + 8px)}`;
 
@@ -33,8 +36,11 @@ export function joinTitleBar(window: BrowserWindow, {document}: Pick<ShownPage,"
     function fit() {
         if (!mac) return;
         const full = window.isFullScreen();
-        if (full && room) { void room.then(key => page.removeInsertedCSS(key)).catch(() => undefined); room = undefined; }
-        else if (!full) room ??= add(left);
+        const old = room, factor = page.getZoomFactor();
+        room = full ? undefined : add(left(factor));
+        if (old) void old.then(key => page.removeInsertedCSS(key)).catch(() => undefined);
+        // In a small page the row is lower than the usual place of the buttons.
+        if (!full) window.setWindowButtonPosition({x:buttons.x,y:Math.min(buttons.y,Math.round((buttons.y + 7) * factor) - 7)});
     }
     page.on("did-navigate",(_event,url) => {
         room = undefined;
@@ -60,5 +66,5 @@ export function joinTitleBar(window: BrowserWindow, {document}: Pick<ShownPage,"
             shown = now;
         }
     }
-    return {zoomed:overlay};
+    return {zoomed:() => { if (!mac) overlay(); else if (room) fit(); }};
 }

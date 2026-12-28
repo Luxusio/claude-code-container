@@ -282,7 +282,7 @@ try {
                 const selected = scenario.selected;
                 const prefix = selected === "docker"
                     ? ["--config", join(home, ".docker"), "--host", "unix:///fixture/engine.sock", "--tls=false", "--tlscacert=", "--tlscert=", "--tlskey="]
-                    : ["--remote=false", "--root", join(root, "store"), "--runroot", join(root, "run"), "--storage-driver", "overlay", "--transient-store=false"];
+                    : ["--remote=false", "--root", join(root, "store"), "--runroot", join(root, "run"), "--storage-driver", "overlay"];
                 expected.push([selected, selected === "docker"
                     ? ["--config", join(home, ".docker"), "context", "inspect", "--format", "{{json .}}"]
                     : ["info", "--format", "json"]]);

@@ -249,6 +249,7 @@ function writeVersion(projectRoot) {
     if (written !== source) writeFileSync(utils, written);
 }
 
+/** What runs, and nothing else: every install does this. `npm run typecheck` checks the types of the tests and tools. */
 function buildAll(projectRoot = root) {
     const npmCli = process.env.npm_execpath;
     if (!npmCli) throw new Error("Run the complete build through npm run build.");
@@ -256,10 +257,8 @@ function buildAll(projectRoot = root) {
         const npm = (script) => runNode(projectRoot, [npmCli, "run", script], script);
         buildWorkspacePackagesInside(projectRoot);
         assembleWorkspaceRuntimeInside(projectRoot);
-        npm("test:hyper-v:static");
         runNode(projectRoot, [join(projectRoot, "node_modules/typescript/bin/tsc")], "CLI TypeScript");
         for (const script of [
-            "typecheck:hyper-v:windows:contracts", "typecheck:real-tests", "typecheck:tests", "typecheck:architecture",
             "bundle:hyper-v:windows:library-test", "bundle:hyper-v:windows:library-privileged-test",
             "bundle:hyper-v:windows:network-host-test",
         ]) npm(script);

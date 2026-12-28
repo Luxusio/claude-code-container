@@ -1,3 +1,4 @@
+import { hostSocketAllowed } from "../docker-access.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -15,7 +16,7 @@ const fixture = vi.hoisted(() => ({
     removalLocked: false, removalTrace: [] as string[],
     removalClaims: vi.fn(), removalOwnership: vi.fn(), removalReady: vi.fn(),
     removalIdentity: vi.fn(), removalExists: vi.fn(), removalWorkspace: vi.fn(),
-    removalStranded: vi.fn(), removalRunner: vi.fn(),
+    removalStranded: vi.fn(), removalRunner: vi.fn(), devices: vi.fn(),
     removalLiteralFailure: null as Error | null, removalRefusals: [] as string[],
 }));
 
@@ -67,6 +68,7 @@ vi.mock("../docker.js", async original => ({
     getManagedProjectContainerIdentity: (...args: unknown[]) => fixture.removalIdentity(...args),
     isContainerExists: (...args: unknown[]) => fixture.removalExists(...args),
 }));
+vi.mock("../device-lab-admin.js", () => ({ devicesCliAsync: (...args: unknown[]) => fixture.devices(...args) }));
 vi.mock("../profile-sessions.js", () => ({ liveSessionsOfProfile: (...args: unknown[]) => fixture.liveProfile(...args) }));
 vi.mock("../clean.js", () => ({ cleanContainers: (...args: unknown[]) => fixture.clean(...args) }));
 vi.mock("../profile.js", async original => ({
@@ -95,7 +97,7 @@ vi.mock("../session.js", async original => ({
         fixture.removalTrace.push("lock"); fixture.removalLocked = true;
         try { return await operation(); } finally { fixture.removalLocked = false; fixture.removalTrace.push("unlock"); }
     },
-    getSessionLockClaimsForProjectFamily: (...args: unknown[]) => fixture.removalClaims(...args),
+    getActiveSessionsForProjectFamily: (...args: unknown[]) => fixture.removalClaims(...args),
 }));
 // What it finds is in workspace-shared-rules.test.ts.
 vi.mock("../workspace/composition/shared-rules.js", () => ({
@@ -226,6 +228,14 @@ function expectNoAlternativeEffects(): void {
 }
 
 describe("normalized main command dispatch", () => {
+    it("leaves the --runtime of a new device to that command", async () => {
+        const create = ["devices", "create", "ios-simulator", "phone", "--runtime", "com.apple.CoreSimulator.SimRuntime.iOS-18-0"];
+        fixture.devices.mockResolvedValue(3);
+        await expect(run(["--runtime", "docker", ...create])).rejects.toMatchObject({ status: 3 });
+        expect(fixture.devices.mock.calls[0]?.[0]).toEqual(create.slice(1));
+        expect(fixture.runtime).toHaveBeenCalledExactlyOnceWith("docker");
+    });
+
     it.each([
         ["--runtime", "podman", "profile", "list"],
         ["profile", "--env", "MODE=list", "list"],
@@ -297,13 +307,15 @@ describe("normalized main command dispatch", () => {
         fixture.prompt.mockResolvedValue(answer);
         try {
             // PowerShell drops the first word of `ccc @feature rm -f`.
-            for (const args of [["rm"], ["rm", "-f"]]) await expect(run(args)).rejects.toMatchObject({ status: 1 });
+            for (const args of [["rm"], ["rm", "-f"], ["docker-access", "on"]]) await expect(run(args)).rejects.toMatchObject({ status: 1 });
         } finally { process.stdin.isTTY = terminal; }
-        expect(fixture.prompt).toHaveBeenCalledTimes(isTTY ? 2 : 0);
+        expect(fixture.prompt).toHaveBeenCalledTimes(isTTY ? 3 : 0);
         const said = [...vi.mocked(console.error).mock.calls, ...logs.mock.calls].flat().join("\n");
         expect(said).toContain(folder);
         expect(said).toContain('ccc "@<branch>" rm');
         expect(said).toContain("Nothing was removed");
+        expect(said).toContain("Nothing was changed");
+        expect(hostSocketAllowed(folder)).toBe(false);
         expectNoAlternativeEffects();
     });
 
@@ -648,7 +660,7 @@ describe("actual CLI workspace removal composition", () => {
         await expect(run(["@feature", "rm", "-f"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()[0]).toBe("stderr:Error: Nested repository is not owned by the workspace source");
         expect(outwardTrace()[1]).toContain("-f does not lift this");
-        expect(outwardTrace()[1]).toContain("git worktree prune");
+        expect(outwardTrace()[1]).toContain("run `ccc @<branch>` in the source folder");
         expect(fixture.removalReady).not.toHaveBeenCalled();
         expect(fixture.removalRunner).not.toHaveBeenCalled();
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();
@@ -671,7 +683,7 @@ describe("actual CLI workspace removal composition", () => {
     });
 
     it("reports a stranded-remedy formatter failure after success with one outward exit", async () => {
-        fixture.removalStranded.mockReturnValue([{ repository: "/source/repository", lockedPaths: [] }]);
+        fixture.removalStranded.mockReturnValue([{ repository: "/source/repository", held: [{ path: "/old/tree", locked: false }] }]);
         fixture.removalLiteralFailure = new Error("terminal formatter failed");
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace().slice(-3)).toEqual(["stdout:Workspace removed.", "stderr:Error: terminal formatter failed", "exit:1"]);
@@ -680,18 +692,18 @@ describe("actual CLI workspace removal composition", () => {
         expectOneFailureExit();
     });
 
-    it("renders shell-safe stranded unlock and prune remedies after successful removal", async () => {
+    it("renders shell-safe stranded unlock and remove remedies after successful removal", async () => {
         fixture.removalStranded.mockReturnValue([
-            { repository: "/source/owner's $(repo)", lockedPaths: ["/old/worktree $(touch marker)"] },
-            { repository: "/source/other repo", lockedPaths: [] },
+            { repository: "/source/owner's $(repo)", held: [{ path: "/old/worktree $(touch marker)", locked: true }] },
+            { repository: "/source/other repo", held: [{ path: "/old/tree", locked: false }] },
         ]);
         await run(["@feature", "rm"]);
         expect(output()).toContain("Workspace removed.");
         expect(console.error).toHaveBeenCalledTimes(1);
         const notice = outwardTrace().at(-1)!;
         expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree unlock -- '/old/worktree $(touch marker)'");
-        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree prune");
-        expect(notice).toContain('git -C "/source/other repo" worktree prune');
+        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree remove --force -- '/old/worktree $(touch marker)'");
+        expect(notice).toContain('git -C "/source/other repo" worktree remove --force -- /old/tree');
         expect(fixture.removalTrace.indexOf("stdout:Workspace removed.")).toBeLessThan(fixture.removalTrace.indexOf(notice));
         expect(process.exit).not.toHaveBeenCalled();
         expect(fixture.removalLocked).toBe(false);

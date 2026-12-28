@@ -4,6 +4,7 @@ import type {
     ContainerExistingLifecycleResult,
     ContainerReplacementRequest,
 } from "../ports/container-existing-lifecycle.js";
+import { CccError } from "../../failure/domain/index.js";
 
 export function createContainerExistingLifecycle(ports: ContainerExistingLifecyclePorts) {
     for (const name of [
@@ -93,7 +94,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             throw new Error("Container identity inspection failed; the existing container was preserved.");
         }
         if (initiallyRunningContainerId && listedContainer.containerId !== initiallyRunningContainerId) {
-            throw new Error(
+            throw new CccError("container",
                 "Container observed running at startup became unavailable or changed identity; "
                 + "refusing to create a replacement in the same invocation.",
             );
@@ -111,7 +112,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             ports.assertDeviceSources();
             ports.assertFilesystemSources();
             if (contractMatches === null) {
-                throw new Error(
+                throw new CccError("container",
                     `Container contract verification is temporarily unavailable (${contractMismatchReason}); `
                     + "the existing container was preserved without replacement or join.",
                 );
@@ -122,7 +123,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
                 if (!recreated) {
                     const preservedIdentity = ports.identity(listedContainer.containerId);
                     if (preservedIdentity?.containerId === listedContainer.containerId && !preservedIdentity.running) {
-                        throw new Error(
+                        throw new CccError("container",
                             `Stopped container requires replacement (${contractMismatchReason}), but replacement was not authorized; `
                             + "the stopped container and its retained data were preserved. "
                             + "Close the other CCC sessions of this project and run ccc again.",

@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { relateStartTokens } from "@ccc/device-lab/providers/domain/process-identity.mjs";
+import { endTree } from "../../process-tree.js";
 import { usedRequests } from "../../used-requests.js";
 import { endProcess } from "../application/ending.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
@@ -214,8 +215,10 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
         resume:() => { child.stdout.resume(); },
         async kill() {
             const cleaned = await clean(command);
+            // Windows ends only the program itself, and what it started cannot be found any more after that.
+            if (windows) await endTree(ended ? undefined : pid);
             // Let CCC release its container claim. Its helpers end with it.
-            child.kill("SIGTERM");
+            else child.kill("SIGTERM");
             for (let waited = 0; waited < 5000 && !ended; waited += 50) await new Promise(next => setTimeout(next,50));
             if (!ended) {
                 if (windows) child.kill("SIGKILL");
@@ -227,11 +230,21 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
     };
 }
 
+/** npm compiles the library for Linux when it installs CCC. It leaves that out without permission or without a compiler. */
+function library() {
+    try { return load("node-pty") as typeof import("node-pty"); }
+    catch (error) {
+        if (process.platform !== "linux") throw error;
+        throw new TerminalError("owner-library-missing","The terminal library node-pty cannot be loaded. npm must compile it when it installs CCC: "
+            + "npm install -g --allow-scripts=node-pty claude-code-container\n" + (error as Error).message);
+    }
+}
+
 /** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller. */
 export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
     keepDarwinHelper(directory);
     closeWithoutHelper();
-    const {spawn} = load("node-pty") as typeof import("node-pty"), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
+    const {spawn} = library(), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
     function start({cwd,env,...program}: Command, size: TerminalSize) {
         const {file,args} = alone(program.file,program.args);
         // `ccc` in it finds a terminal that every window can show already.

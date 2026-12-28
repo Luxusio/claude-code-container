@@ -29,7 +29,7 @@ import { joined, operations, short } from "./words";
 import "./icons";
 
 /** Why a folder of the project cannot be read, as short as the list needs it. The message says more once it is chosen. */
-const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음"};
+const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음","folder-away":"드라이브 응답 없음"};
 
 /** The repository further up that has this folder. */
 const insideOf = ({details}: RequestError) => (details as {inside?: string} | undefined)?.inside;
@@ -364,14 +364,13 @@ class GitPanel implements Panel, Git {
     private async follow(before: Status | undefined, own: boolean) {
         const next = this.folder.status!;
         if (!next.running) this.message.idle();
-        this.compare.conflicts.keep(next.changes);
         this.changes.keep(next.changes);
         this.draw();
         this.history.graph.redraw();
-        await Promise.all([
-            this.compare.follow(before,next,own),
-            this.look(before?.refs !== next.refs),
-        ]);
+        const shown = this.compare.follow(before,next,own);
+        // After what is said about the shown file, whose edit is still there.
+        this.compare.conflicts.keep(next.changes);
+        await Promise.all([shown,this.look(before?.refs !== next.refs)]);
     }
     /** Reads what belongs to the state. `moved`: branches, tags or stashes are different. Otherwise only what is still missing. */
     private look(moved: boolean) {

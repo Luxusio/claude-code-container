@@ -164,6 +164,24 @@ echo 'Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker 
     _resetRuntimeCacheForTest();
 });
 
+it.skipIf(process.platform === "win32").each<[string,string,string]>([
+    ["engine-forbidden","unix:///nonexistent","permission denied while trying to connect to the docker API at unix:///nonexistent"],
+    ["engine-remote","tcp://build.test:2376","Cannot connect to the Docker daemon at tcp://build.test:2376. Is the docker daemon running?"],
+    ["engine-colima","unix:///home/a/.colima/default/docker.sock","Cannot connect to the Docker daemon at unix:///home/a/.colima/default/docker.sock. Is the docker daemon running?"],
+    ["engine-context-missing","",'context "gone": context not found: open /x/meta.json: no such file or directory'],
+])("names the cause %s in the start as in the state",(code,host,said) => {
+    const root = join(home,"app"), bin = join(home,"bin");
+    for (const path of [root,bin]) mkdirSync(path);
+    vi.stubEnv("PATH",bin);
+    vi.stubEnv("CCC_RUNTIME","docker");
+    const context = host ? `*"context inspect"*) echo '{"Name":"default","Endpoints":{"docker":{"Host":"${host}"}}}'; exit;;` : "";
+    writeFileSync(join(bin,"docker"),`#!/bin/sh\ncase "$*" in *--version) echo 'version 27.0.0'; exit;; ${context} esac\necho '${said}' >&2; exit 1`,{mode:0o755});
+    _resetRuntimeCacheForTest();
+    expect(observeContainer(root,"default").reason).toBe(code);
+    expect(() => preparedContainer(root,root)).toThrow(expect.objectContaining({code}));
+    _resetRuntimeCacheForTest();
+});
+
 it.skipIf(process.platform === "win32")("starts nothing new in a running container that controls Docker, unless the user allows it", () => {
     const {file,invocation} = standin(), root = join(home,"app");
     mkdirSync(root);

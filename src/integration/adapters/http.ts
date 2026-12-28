@@ -113,6 +113,8 @@ function reason(body: string) {
     } catch { return ""; }
 }
 
+/** Jira names a refused sign-in in this header, and may still answer like to a stranger, who sees nothing. */
+const refusedLogin = /AUTHENTICATED_FAILED|AUTHENTICATION_DENIED/;
 /** GitHub names its second limit, for many requests at once, only in the text. */
 const limitWords = /\brate limit|\babuse detection/i;
 
@@ -167,12 +169,13 @@ export function httpClient(connection: Connection, api: string, headers: () => R
         const {status} = response;
         const next = status >= 300 && status < 400 && call.moved && !write ? within(response.headers.get("location"),url) : undefined;
         if (next && call.moved!.test(next)) return once({...call,path:next,segments:[],moved:undefined});
-        if (status >= 300 && status < 400) throw new IntegrationError("redirected",connection.name + "이 다른 주소로 이동시킵니다. 연결 주소를 확인하세요.");
+        if (status >= 300 && status < 400) throw new IntegrationError("redirected",connection.name + "에서 다른 주소로 이동시킵니다. 연결 주소를 확인하세요.");
         if (status === 429 || (status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after") || limitWords.test(reason(content))))) {
             blockedUntil = Math.min(Math.max(retryTime(response.headers,now()) ?? now() + 60000,now()),now() + 6 * 3600000);
             throw limited(blockedUntil);
         }
-        if (status === 401) throw new IntegrationError("login",connection.name + "의 토큰이 거부되었습니다. 토큰을 확인하세요.");
+        // A change that was carried out stays carried out, whoever it was done as.
+        if (status === 401 || !(write && response.ok) && refusedLogin.test(response.headers.get("x-seraph-loginreason") ?? "")) throw new IntegrationError("login",connection.name + "의 토큰이 거부되었습니다. 토큰을 확인하세요.");
         // The token works, but not for this issue or repository.
         if (status === 403) throw new IntegrationError("refused",connection.name + "에서 볼 권한이 없습니다. 토큰의 권한을 확인하세요.");
         if (status === 404 || status === 410) throw new IntegrationError("not-found",connection.name + "에서 찾을 수 없거나 볼 권한이 없습니다.");

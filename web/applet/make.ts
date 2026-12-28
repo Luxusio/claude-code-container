@@ -7,7 +7,7 @@ import { createReading } from "../app/reading";
 import { toolFor, type Tool } from "../app/tool";
 import { skillName, type Skill } from "../automation/skills";
 import { homes } from "../home/homes";
-import { button, dialog, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
+import { button, dialog, draftOf, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
 import { editApplet, picture } from "./edit";
 import { createSave, widgetType, type Applet, type AppletDraft } from "./model";
 
@@ -91,7 +91,7 @@ export async function makeApplet(app: App, first = ""): Promise<void> {
             } finally { setButton(go,{busy:false}); }
         }},words,h("div",{class:"applet-examples"},...examples.map(e => button(e,() => { words.value = e; check(); words.focus(); }))),
         ...(projects.length > 1 ? [field("프로젝트",at).root] : []),problem,h("div",{class:"ui-actions end"},button("취소",() => close()),go)),list];
-    },{wide:true});
+    },{wide:true,draft:draftOf(first)});
     if (chosen) await addFromSkill(app,chosen.skill,chosen.project);
 }
 

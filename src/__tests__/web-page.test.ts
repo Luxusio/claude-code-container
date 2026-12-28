@@ -175,6 +175,21 @@ it("gives every server a new private path, and only a page with the key learns i
     await stopped(next);
 });
 
+it("serves the pages of every port that an earlier server had to use", async () => {
+    const usual = await ready(), second = await ready({address:usual.address}), third = await ready({address:second.address});
+    // The second one is open still, so the third needs one more.
+    expect(third.address.ports).toEqual([usual.port,third.port,second.port]);
+    for (const page of [usual,second,third]) await stopped(page);
+    const back = await ready({address:third.address});
+    expect(back.origins).toEqual([usual.origin,third.origin,second.origin]);
+    for (const origin of back.origins) expect((await fetch(origin + new URL(back.url).pathname)).status).toBe(200);
+    await stopped(back);
+    const many = [back.port,1,2,3];
+    const last = await ready({address:{...third.address,ports:many}});
+    expect(last.address.ports).toHaveLength(4);
+    await stopped(last);
+});
+
 it("uses another port while the usual one is taken, and returns to it", async () => {
     const usual = await ready(), other = await ready({address:usual.address});
     expect(other.port).not.toBe(usual.port);
@@ -204,8 +219,12 @@ it("uses another port while the usual one is taken, and returns to it", async ()
     mkdirSync(join(home,".ccc/server/state"),{recursive:true,mode:0o700});
     saveAddress(back.address);
     expect(savedAddress()).toEqual(back.address);
+    const file = join(home,".ccc/server/state/page.json"), many = {...back.address,ports:[1,2,3,4]};
+    saveAddress(many);
+    expect(savedAddress()).toEqual(many);
+    // An earlier version reads the first two.
+    expect(JSON.parse(readFileSync(file,"utf8")).ports).toEqual([1,2]);
     if (process.platform === "win32") return;
-    const file = join(home,".ccc/server/state/page.json");
     chmodSync(file,0o644);
     expect(savedAddress()).toBeUndefined();
 });

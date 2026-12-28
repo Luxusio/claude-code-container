@@ -26,7 +26,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const projects = {list:() => [],resolve:() => { throw new TypeError("no " + secret); }} as unknown as Projects;
+const projects = {list:() => [],look:async () => undefined,resolve:() => { throw new TypeError("no " + secret); }} as unknown as Projects;
 function api(actions: Feature["actions"]) {
     return sessionApi({projects,owner:{} as OwnerClient,sessions:{} as Sessions,events:createEvents(Date.now,() => undefined),features:[{actions}],
         changed:async () => undefined});
@@ -97,7 +97,7 @@ it("takes a request that the page built wrongly for a defect, and names only fie
 
 it("tells the user about a name they typed, and does not call that an error of CCC", async () => {
     const id = "3f0e8f4e-3f0c-4a5e-9f53-0d8f4c1f1a11";
-    const call = sessionApi({projects:{list:() => [{id}]} as unknown as Projects,owner:{} as OwnerClient,sessions:{} as Sessions,
+    const call = sessionApi({projects:{list:() => [{id}],look:async () => undefined} as unknown as Projects,owner:{} as OwnerClient,sessions:{} as Sessions,
         events:createEvents(Date.now,() => undefined),changed:async () => undefined});
     for (const name of [" ","x".repeat(201)]) expect(await call({action:"projectRename",project:id,name})).toMatchObject({status:400,
         body:{code:"invalid",kind:"input",message:expect.stringContaining("200자"),details:{field:"name"}}});

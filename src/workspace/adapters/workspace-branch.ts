@@ -132,7 +132,7 @@ function damagedWorkspaceMetadataError(
 ): Error {
     if (registeredPaths.length > 0 && registeredPaths.every(isMissingOrEmpty)) return new DamagedWorkspaceMetadataError(
         `The working trees of ${terminalSafe(workspacePath)} are gone:${registeredPaths.map(path => `\n  ${terminalSafe(path)}`).join("")}`
-        + "\n\nGit still has their branches. Run `ccc @<branch>` in the source folder: it says how to get them back.",
+        + `\n\nGit still has their branches. Run \`ccc ${workspaceMark("<branch>")}\` in the source folder: it says how to get them back.`,
         [],
     );
     const paths = registeredPaths.length > 0 ? registeredPaths : [workspacePath];

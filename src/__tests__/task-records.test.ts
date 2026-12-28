@@ -223,7 +223,8 @@ it("gives a task to the tool the user usually works with", async () => {
 
 it("offers a task that was opened again to a new session, once the earlier one has ended", () => {
     const at = (state: "todo" | "doing", session?: string) => ({shown:{state},session});
-    expect([mayGive(at("todo"),false),mayGive(at("todo","s1"),false),mayGive(at("todo","s1"),true),mayGive(at("doing","s1"),false)]).toEqual([true,true,false,false]);
+    expect([mayGive(at("todo"),false),mayGive(at("todo","s1"),false),mayGive(at("todo","s1"),true),mayGive(at("doing","s1"),false),
+        mayGive({shown:{state:"attention",why:"ended"},session:"s1"},false),mayGive({shown:{state:"attention",why:"blocked"},session:"s1"},false)]).toEqual([true,true,false,false,true,false]);
 });
 
 it("gives a task to one session, however often it is pressed, and to another one after that has ended", async () => {

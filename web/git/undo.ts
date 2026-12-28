@@ -1,4 +1,4 @@
-import type { Outcome, Request, Status } from "../../src/git/domain/model";
+import type { Outcome, References, Request, Status } from "../../src/git/domain/model";
 import type { Git } from "./git";
 
 /** What takes one action back. */
@@ -30,6 +30,17 @@ export function backOf(request: Request, before: Status, {head,branch}: Outcome)
 }
 /** The same thing was asked for, whatever else was said with it. */
 const asks = (request: Request, wanted: Request) => Object.entries(wanted).every(([key,value]) => (request as unknown as Record<string,unknown>)[key] === value);
+/** What the step is about is still there, as far as the lists of now tell. Not every branch is in a long one. */
+function possible(request: Request, refs: References | undefined) {
+    if (!refs) return true;
+    const has = (ref: string) => refs.truncated || refs.branches.some(b => b.ref === ref);
+    switch (request.kind) {
+        case "stash-apply": return refs.stashes.some(s => s.sha === request.stash);
+        case "switch": case "branch-delete": case "branch-rename": return has(request.branch);
+        case "branch-create": return !refs.branches.some(b => b.name === request.name);
+        default: return true;
+    }
+}
 const kept = 30;
 
 /** The last actions made here that can be taken back, for each folder. Taking one back is a request like any other: it is looked at
@@ -51,8 +62,8 @@ export class Undo {
         if (steps.length > kept) steps.shift();
     }
     private get step() {
-        const {checkout,status} = this.git.folder, step = checkout && this.steps.get(checkout)?.at(-1);
-        if (!step || !status || status.operation) return undefined;
+        const {checkout,status,refs} = this.git.folder, step = checkout && this.steps.get(checkout)?.at(-1);
+        if (!step || !status || status.operation || !possible(step.request,refs)) return undefined;
         return !step.at || (step.at.head === status.head && step.at.branch === status.branch) ? step : undefined;
     }
     get label() { return this.step?.label; }

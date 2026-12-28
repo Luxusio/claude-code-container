@@ -170,7 +170,7 @@ it.each(["click", "double_click", "key", "type", "scroll", "cursor_position", "m
         double_click: [undefined, undefined, "left"],
         key: [undefined],
         type: [undefined],
-        scroll: [undefined, undefined, "up", 3],
+        scroll: [undefined, undefined, "up", 1],
         cursor_position: [],
         move: [1, 2],
         drag: [ {

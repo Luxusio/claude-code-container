@@ -1,4 +1,6 @@
 import type { RuntimeName } from "./container-runtime.js";
+import { foreseen } from "./failure/adapters/incidents.js";
+import { CccError } from "./failure/domain/index.js";
 import { DEFAULT_PROFILE_NAME } from "./home/domain/profile-request.js";
 
 /** Expected refusal: the running container cannot be joined or safely replaced. */
@@ -67,27 +69,33 @@ export function formatContainerLifecycleCommandHint(request: {
     return copyable(platform === "win32" ? "PowerShell" : "a POSIX shell", command);
 }
 
-/** Errors that CCC raises on purpose. Their message is for the user, and a stack would hide it. They are known by name,
- *  because this command does not load the server that defines them. */
-const expected = ["AgentError", "ContainerEngineUnavailableError", "ContainerReplacementDeclinedError", "FolderAttachError", "FolderInUseError", "ProjectError", "ServerError", "TerminalError"];
+/** Refusals of CCC that have no code. Their message is for the user as well, and a stack would hide it. They are known by name,
+ *  so that this file does not load what defines them. */
+const refusals = ["ContainerEngineUnavailableError", "ContainerReplacementDeclinedError", "ContainerRestartRequiredError", "ContainerSilentError", "ContainerSocketAccessError",
+    "DamagedWorkspaceMetadataError", "FolderAttachError", "FolderInUseError"];
 
-/** The error that CCC raised on purpose, also when a step around it added its own. */
+/** The error that CCC raised on purpose or foresaw, also when a step around it added its own. */
 function cause(error: unknown): unknown {
-    for (let one = error, depth = 0; one instanceof Error && depth < 5; one = one.cause, depth++) if (expected.includes(one.name)) return one;
+    for (let one = error, depth = 0; one instanceof Error && depth < 5; one = one.cause, depth++) {
+        if (refusals.includes(one.name)) return one;
+        const known = foreseen(one);
+        // What the disk refused says only the message of the step.
+        if (known) return known.code === "disk" && known !== one ? new CccError("disk", `${known.message}\n${(error as Error).message}`) : known;
+    }
     return error;
 }
 
 /** Keep unexpected failures and explicitly requested debug stacks intact. */
 export function formatContainerStartupError(failed: unknown, debug = false, platform = process.platform): unknown {
     const error = debug ? failed : cause(failed);
-    if (!debug && error instanceof Error && expected.includes(error.name)) {
-        const damaged = "code" in error && error.code === "state-unreadable";
-        return `[ccc] ${error.message}${damaged ? "\nRepair this file, or move it to another place. Without it, CCC starts with none of the settings it holds." : ""}`;
-    }
     if (!debug && error instanceof ContainerSocketAccessError) {
         return "[ccc] " + socketAccessGuidance(formatContainerLifecycleCommandHint({
             workspacePath: error.workspacePath, runtime: error.runtime, profile: error.profile, operation: "rm",
         }, platform));
+    }
+    if (!debug && !(error instanceof ContainerRestartRequiredError) && error instanceof Error && (error instanceof CccError || refusals.includes(error.name))) {
+        const damaged = error instanceof CccError && error.code === "state-unreadable";
+        return `[ccc] ${error.message}${damaged ? "\nRepair this file, or move it to another place. Without it, CCC starts with none of the settings it holds." : ""}`;
     }
     if (debug || !(error instanceof ContainerRestartRequiredError)) return error;
     return `[ccc] Container restart required: ${error.reason}.\n`

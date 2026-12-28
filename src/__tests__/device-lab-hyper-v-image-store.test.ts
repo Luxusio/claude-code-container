@@ -243,6 +243,15 @@ describe("Hyper-V image store module", () => {
             expect(existsSync(source)).toBe(true);
         } finally { vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); }
     });
+    it("copies nothing of an image that does not fit on the drive", async () => {
+        const root = mkdtempSync(join(tmpdir(), "ccc-hyper-v-image-space-")), destination = join(root, "store");
+        writeFileSync(join(root, "source.vhdx"), "image bytes");
+        const room = vi.spyOn(fsPromises, "statfs").mockResolvedValue({ bavail: 10 * 1024 ** 3, bsize: 1 } as Awaited<ReturnType<typeof fsPromises.statfs>>);
+        try {
+            await expect(stageLargeRegularFileFromProject(root, join(root, "source.vhdx"), destination, "admission")).rejects.toThrow("hyper-v-host-disk-capacity-exceeded");
+            expect(existsSync(destination)).toBe(false);
+        } finally { room.mockRestore(); rmSync(root, { recursive: true, force: true }); }
+    });
     it.skipIf(process.platform === "win32")("refuses a real regular-to-FIFO replacement before image inspection opens its read descriptor", () => {
         const root = mkdtempSync(join(tmpdir(), "ccc-hyper-v-image-fifo-"));
         const source = fileURLToPath(new URL("../../packages/device-lab/src/device-lab/broker/hyper-v/image-store.ts", import.meta.url));

@@ -165,13 +165,14 @@ export async function commitDetail(repo: Repository, name: string, parent?: stri
 }
 
 const refLimit = 3000;
+const refFormat = "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream)%00%(worktreepath)%00%(committerdate:unix)%00%(contents:subject)%00%(symref)%00";
 export async function references(repo: Repository): Promise<Omit<References,"worktrees">> {
-    const [raw,remotes,stashes] = await Promise.all([
-        text(repo,["for-each-ref","--sort=-committerdate","--format=%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream)%00%(worktreepath)%00%(committerdate:unix)%00%(contents:subject)%00%(symref)%00","refs/heads","refs/remotes","refs/tags"],{limit:16 * 1024 * 1024}),
-        text(repo,["remote"]),stashList(repo)]);
+    const refs = async (...kinds: `refs/${string}`[]) => records(await text(repo,["for-each-ref","--sort=-committerdate",refFormat,...kinds],{limit:16 * 1024 * 1024}),9);
+    // Thousands of newer branches of colleagues must not push the user's own ones out.
+    const [heads,others,remotes,stashes] = await Promise.all([
+        refs("refs/heads"),refs("refs/remotes","refs/tags"),text(repo,["remote"]),stashList(repo)]);
     const branches: Branch[] = [], remote: Branch[] = [], tags: Tag[] = [];
-    const rows = records(raw,9);
-    for (const [ref,sha,peeled,head,upstream,worktree,at,subject,symref] of rows.slice(0,refLimit)) {
+    for (const [ref,sha,peeled,head,upstream,worktree,at,subject,symref] of [...heads.slice(0,refLimit),...others.slice(0,refLimit)]) {
         if (ref.startsWith("refs/tags/")) { tags.push({name:ref.slice(10),ref,sha:peeled || sha,annotated:peeled !== ""}); continue; }
         if (/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) continue;
         const branch: Branch = {name:ref.replace(/^refs\/(heads|remotes)\//,""),ref,sha,at:Number(at),subject:subject.slice(0,300),current:head === "*",...(upstream ? {upstream} : {}),...(worktree ? {worktree} : {}),
@@ -181,7 +182,7 @@ export async function references(repo: Repository): Promise<Omit<References,"wor
     // Counting is only worth its time for the branches a person looks at.
     const tracked = await read(repo,["for-each-ref","--sort=-committerdate","--count=100","--format=%(refname)%00%(upstream:track,nobracket)%00","refs/heads"],{timeout:8000}).then(r => new Map(records(r.out.toString("utf8"),2) as [string,string][]),() => new Map<string,string>());
     for (const b of branches) { const track = tracked.get(b.ref); if (track) b.track = track; }
-    return {branches,remotes:remote,tags,stashes,remoteNames:remotes.split("\n").filter(Boolean),truncated:rows.length > refLimit};
+    return {branches,remotes:remote,tags,stashes,remoteNames:remotes.split("\n").filter(Boolean),truncated:heads.length > refLimit || others.length > refLimit};
 }
 export async function stashList(repo: Repository): Promise<Stash[]> {
     const isThere = async () => await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]) !== undefined;

@@ -499,6 +499,17 @@ describe("container-runtime", () => {
             expect(() => getRuntimeInfo()).toThrow("Open Docker Desktop and wait until it says that the engine is running, then try again.");
         });
 
+        it("says what to do when the engine refuses the user", () => {
+            pinWindowsCaptureEnvironment();
+            process.env.CCC_RUNTIME = "docker";
+            fixtureDockerHost = "npipe:////./pipe/docker_engine";
+            spawnSyncMock
+                .mockReturnValueOnce(result(0, "Docker version 27.1.1\n"))
+                .mockReturnValue({ ...result(1, ""), stderr: "permission denied while trying to connect to the docker API" });
+
+            expect(() => getRuntimeInfo()).toThrow(/Your user may not use Docker\. .*docker-users/);
+        });
+
         it("does not let the Desktop npipe override a successful non-Desktop daemon identity", () => {
             pinWindowsCaptureEnvironment();
             process.env.CCC_RUNTIME = "docker";
@@ -574,8 +585,8 @@ describe("container-runtime", () => {
 
         // A new label on a folder of the user would lock out their other programs and containers.
         it.each([
-            ["docker", "1", undefined, []], ["podman", "1", undefined, open], ["podman", "0", undefined, []],
-            ["podman", "1", "off", []], ["docker", "1", "force", open],
+            ["docker", "1", undefined, open], ["docker", "0", undefined, []], ["podman", "1", undefined, open], ["podman", "0", undefined, []],
+            ["podman", "1", "off", []], ["docker", "1", "off", []], ["docker", "0", "force", open],
         ] as const)("never labels files anew: %s, enforcing=%s, setting=%s", (runtime, enforcing, setting, run) => {
             expect(args(runtime, enforcing, setting)).toEqual({ bind, run });
         });

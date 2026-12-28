@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProjects } from "../project/application/projects.js";
+import { driveWatch } from "../project/adapters/drives.js";
 import { nativeFolders } from "../project/adapters/folders.js";
 import { nativeProjectStore } from "../project/adapters/store.js";
 import { createEvents } from "../server/application/events.js";
@@ -17,7 +18,7 @@ describe("the folder of a session without a project",() => {
     let home = "", made = 0;
     const file = () => join(home,"state","projects.json");
     const open = () => createProjects(nativeProjectStore(file()),{...nativeFolders,tree:() => undefined,discard:rmdirSync},
-        {id:() => `00000000-0000-4000-8000-${String(++made).padStart(12,"0")}`,now:() => new Date(2026,11,3,9).getTime()});
+        {id:() => `00000000-0000-4000-8000-${String(++made).padStart(12,"0")}`,now:() => new Date(2026,11,3,9).getTime()},driveWatch());
     beforeEach(() => {
         home = realpathSync(mkdtempSync(join(tmpdir(),"ccc-loose-")));
         vi.mocked(homedir).mockReturnValue(home);

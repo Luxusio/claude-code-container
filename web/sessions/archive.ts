@@ -13,7 +13,7 @@ import { archiveProject, complete } from "./menu";
 import type { FoundTalk } from "./past";
 import { nameOf, sessionState, talkName, toolName } from "./parts/state";
 import { archiveTalk } from "./talk-archive";
-import { onArchive, openTalk, type TalkFolder } from "./talks";
+import { olderWords, onArchive, openTalk, type TalkFolder } from "./talks";
 
 type Answer = Answers["conversationFolders"];
 /** One thing that was archived: a conversation that a CLI keeps, or a session of CCC. */
@@ -98,6 +98,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
             return item && "a:" + ("session" in item ? item.session.id : item.talk.id);
         };
         keepFocus(list,search,() => { list.replaceChildren(...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),
+            ...(answer?.folders.some(f => f.older) ? [h("p",{class:"ui-quiet"},olderWords)] : []),
             ...(projects.length ? [section("보관한 프로젝트",projects.map(p => row({lead:icon("folder"),title:p.name,tip:p.checkouts.map(c => c.path).join("\n"),
                 open() { app.select({project:p.id}); void store.loadSessions(p.id); },actions:[button("복원",() => doing(p.id,() => archiveProject(app,p)),{data:{key:"r:" + p.id}})]})))] : []),
             ...wanted.map(g => groupOf(g,!!query)),

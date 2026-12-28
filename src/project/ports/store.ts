@@ -1,6 +1,7 @@
-import type { Folder, FolderIdentity, Registry } from "../domain/registry.js";
+import type { Folder, FolderIdentity, KnownFolder, Registry } from "../domain/registry.js";
 
 export interface ProjectStore {
+    /** Only to look at. */
     read(): Registry;
     /** Exclusive across processes. Saves only if the operation returns. */
     update<T>(operation: (registry: Registry) => T): T;
@@ -24,5 +25,14 @@ export interface Folders {
 export interface ProjectFolders extends Folders {
     /** Takes a folder away that `fresh` or `named` just made, unless something is in it. */
     discard(path: string): void;
+}
+/** Drives that do not answer. Looking at a folder there would stop the whole server until the system gives up. */
+export interface Drives {
+    /** Whether this path is on one, by the folders that were asked about or by its identity. */
+    isAway(path: string, identity?: FolderIdentity): boolean;
+    /** Resolves as soon as each drive answered or is known to be away. */
+    look(folders: readonly KnownFolder[]): Promise<void>;
+    /** One went away or is back. Answers with the way to end this. */
+    onChange(listener: () => void): () => void;
 }
 export interface Clock { id(): string; now(): number }

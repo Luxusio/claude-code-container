@@ -68,8 +68,10 @@ describe("simplified public Device Lab API", () => {
     it("does not convert broker failure into an empty successful list", async () => {
         fixture.broken = true;
         const result = await call("devices");
-        expect(result.isError).toBe(true);
-        expect(parse(result).error).toBe("broker-unavailable");
+        expect(parse(result)).toMatchObject({ devices: [{ backend: "x11" }], partial: true, errors: [{ error: "broker-unavailable" }] });
+        const phones = await call("devices", { backend: "android-emulator" });
+        expect(phones.isError).toBe(true);
+        expect(parse(phones).error).toBe("broker-unavailable");
     });
     it("uses the same devices view in a flow", async () => {
         const result = await call("run_flow", { steps: [{ tool: "devices" }] });

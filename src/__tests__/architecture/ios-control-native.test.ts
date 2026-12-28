@@ -1,13 +1,17 @@
 import {describe,expect,it,vi} from "vitest";
 import {performIosControl,createIosSimulatorNative} from "../../../packages/device-lab/providers/adapters/ios-control-transfer.mjs";
 import {iosControlRequest} from "../../../packages/device-lab/providers/domain/ios-control-transfer.mjs";
+import {fakeIosScreenInfo,fakePng} from "../helpers/fake-png.js";
 const session={serverUrl:"http://allocated",sessionId:"session"};
 const command=(name:string,args:object)=>{
     const request=iosControlRequest(name,args);
     if(!request||!("name" in request))throw Error("Expected admitted control intent");
     return request;
 };
-const fetchFixture=()=>vi.fn(async(_url:string,_options:{method:string,body:string,timeoutMs:number})=>({}));
+// One pixel is one point here.
+const fetchFixture=()=>vi.fn(async(url:string,options:{method:string,body?:string,timeoutMs:number})=>url.endsWith("/screenshot")?{value:fakePng(7,390,844).toString("base64")}
+    :options.body?.includes("deviceScreenInfo")?{value:fakeIosScreenInfo}:{});
+const sent=(fetch:ReturnType<typeof fetchFixture>)=>fetch.mock.calls.at(-1)!;
 describe("iOS native control framing",()=>{
     it("frames long press default and explicit zero duration as W3C actions",async()=>{
         for(const durationMs of [undefined,0,1250]){
@@ -19,7 +23,7 @@ describe("iOS native control framing",()=>{
     it.each([["mobile_swipe",300,"swipe"],["mobile_drag",700,"drag"]] as const)("frames %s duration and coordinates",async(name,duration,gesture)=>{
         const fetch=fetchFixture();
         await performIosControl(fetch,session,command(name,{x1:1,y1:2,x2:3,y2:4}));
-        expect(JSON.parse(fetch.mock.calls[0]![1]!.body)).toEqual({actions:[{type:"pointer",id:"finger1",parameters:{pointerType:"touch"},actions:[{type:"pointerMove",duration:0,x:1,y:2},{type:"pointerDown",button:0},{type:"pointerMove",duration,x:3,y:4},{type:"pointerUp",button:0}]}],gesture});
+        expect(JSON.parse(sent(fetch)[1].body!)).toEqual({actions:[{type:"pointer",id:"finger1",parameters:{pointerType:"touch"},actions:[{type:"pointerMove",duration:0,x:1,y:2},{type:"pointerDown",button:0},{type:"pointerMove",duration,x:3,y:4},{type:"pointerUp",button:0}]}],gesture});
     });
     it("splits Unicode into code points for native text entry",async()=>{
         const fetch=fetchFixture();
@@ -37,7 +41,7 @@ describe("iOS native control framing",()=>{
     });
 });
 describe("the time an iOS control request may take",()=>{
-    const limit=async(name:string,args:object)=>{const fetch=fetchFixture();await performIosControl(fetch,session,command(name,args));return fetch.mock.calls[0]![1].timeoutMs;};
+    const limit=async(name:string,args:object)=>{const fetch=fetchFixture();await performIosControl(fetch,session,command(name,args));return sent(fetch)[1].timeoutMs;};
     it("covers what the request itself does on the device",async()=>{
         expect(await limit("mobile_home",{})).toBe(30000);
         expect(await limit("mobile_long_press",{x:1,y:2,durationMs:45000})).toBe(75000);

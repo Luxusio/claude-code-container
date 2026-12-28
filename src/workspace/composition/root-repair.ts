@@ -5,7 +5,7 @@ import { linksWithFile, makeFolder, namesIn, read, removeEmptyFolder, removeLink
 import { throwOnLiveWorkspaceBranchConflict, WorkspaceBranchConflictError } from "../adapters/branch-conflicts.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, assertPathIdentity, captureDirectoryIdentity, captureFileIdentity,
-    capturePathIdentity, type DirectoryIdentity, pathExistsStrict, sameExistingObject, sameObservedPath,
+    capturePathIdentity, type DirectoryIdentity, hasSpellings, pathExistsStrict, sameExistingObject, sameObservedPath,
 } from "../adapters/file-identity.js";
 import {
     captureWorktreeMetadata, normalizeWorktreeMetadataFile, portableWorktreeBackpointer, portableWorktreeGitDirectory,
@@ -101,8 +101,8 @@ const rootWorkspaceRepair = createRootWorkspaceRepair<WorkspaceRepairNativeAutho
     },
     publishWorktreeGitLink: (workspacePath, workspaceIdentity, managementDirectory, managementIdentity, originalIdentity, original) => {
         const portableGitDirectory = portableWorktreeGitDirectory(
-            process.platform === "win32" ? workspaceIdentity.realpath : workspacePath,
-            process.platform === "win32" ? managementIdentity.realpath : managementDirectory,
+            hasSpellings ? workspaceIdentity.realpath : workspacePath,
+            hasSpellings ? managementIdentity.realpath : managementDirectory,
         );
         assertPathIdentity(join(workspacePath, ".git"), original.identity);
         return normalizeWorktreeMetadataFile(
@@ -140,7 +140,7 @@ const rootWorkspaceRepair = createRootWorkspaceRepair<WorkspaceRepairNativeAutho
     },
     temporaryRegistrationPath: (workspacePath, workspaceIdentity, workspaceDigest) => {
         const temporary = join(
-            dirname(process.platform === "win32" ? workspaceIdentity.realpath : workspacePath),
+            dirname(hasSpellings ? workspaceIdentity.realpath : workspacePath),
             `.ccc-register-${workspaceDigest}-${randomBytes(16).toString("hex")}`,
         );
         notedWorkspaces.get(resolve(workspacePath))?.change({ temporary: resolve(temporary) });

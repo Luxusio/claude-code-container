@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome, runDir } from "../../home-layout.js";
-import { readPrivateJson } from "../../private-json.js";
+import { readPrivateJson, remembered } from "../../private-json.js";
 import { open, ProjectError, type Registry } from "../domain/registry.js";
 import type { ProjectStore } from "../ports/store.js";
 import { nativeFolders } from "./folders.js";
@@ -59,7 +59,7 @@ export function nativeProjectStore(file = projectsFile()): ProjectStore {
         return parsed.data;
     }
     return {
-        read,
+        read:remembered(() => file,read),
         update(operation) {
             const directory = dirname(file);
             mkdirSync(directory,{recursive:true,mode:0o700});

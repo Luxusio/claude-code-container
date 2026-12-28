@@ -2,7 +2,8 @@ import type { BlockedReason } from "../../account/domain/index.js";
 import { canonical, isObject, type Json, type JsonObject } from "./json.js";
 import { allSteps, type Definition, type Failure, type StepDefinition } from "./rule.js";
 
-export type Reason = "answer" | "approval" | "limit" | "time" | "event" | "unconfirmed";
+export const reasons = ["answer","approval","limit","time","event","unconfirmed"] as const;
+export type Reason = typeof reasons[number];
 /** What is missing. `setup`: a setting that the user has to change for this run alone. `trust`: the user has not let automations work in the project. `container`: nobody prepared it. `job`: the end of delegated work. */
 export const causes = ["account","login","places","setup","trust","container","plugin","job"] as const;
 export type Cause = typeof causes[number];
@@ -131,6 +132,8 @@ export interface Run {
     paused: boolean;
     /** The user continued it after a failure. */
     retried: boolean;
+    /** The user let it go on after a pause. */
+    resumed?: true;
     ended?: {at: number; outcome: "done" | "stopped" | "cancelled"; message?: string};
     activities: Record<string,Activity>;
 }
@@ -152,7 +155,7 @@ function apply(run: Run, fact: Fact) {
     switch (fact.type) {
         case "admitted": run.admitted = true; return;
         case "paused": run.paused = true; return;
-        case "resumed": run.paused = false; return;
+        case "resumed": run.paused = false; run.resumed = true; return;
         case "ended": run.ended ??= {at:fact.at,outcome:fact.outcome,...(fact.message ? {message:fact.message} : {})}; return;
         case "raised": for (const item of Object.values(run.activities)) if (fact.wait === "failed" ? item.state === "failed" : item.wait?.id === fact.wait) item.raised = true; return;
         case "started": {
@@ -271,7 +274,7 @@ export function lookOf(run: Run) {
 /** Runs that hold one of the places of their rule. A failed run gives its place up until it is continued. */
 export const occupies = (run: Run) => !run.ended && run.admitted && !mainOf(run).some(a => a.state === "failed" || a.state === "waiting" && a.wait?.yields);
 /** Nothing of it has happened yet, and nobody wants it to go on. A run that has worked waits for a place again after an answer or another attempt. */
-export const isUntouched = (run: Run) => !run.ended && !run.admitted && !run.paused && !run.retried && !Object.keys(run.activities).length;
+export const isUntouched = (run: Run) => !run.ended && !run.admitted && !run.paused && !run.resumed && !run.retried && !Object.keys(run.activities).length;
 /** Open runs of one rule that may start now, oldest first. The caller holds the lock of the rule. */
 export function admissible(runs: Run[], limit: number): Run[] {
     const free = limit - runs.filter(occupies).length;

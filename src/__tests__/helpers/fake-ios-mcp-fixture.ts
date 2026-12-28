@@ -1,4 +1,5 @@
 import { nodeProviderFixturePreloadSource } from "./node-provider-fixture.js";
+import { fakeIosScreenInfo, fakeIosScreenshot } from "./fake-png.js";
 import { deviceLabTestHomeEnvironment } from "./device-lab-test-environment.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -451,7 +452,7 @@ const server = http.createServer((req, res) => {
     return send(res, 200, {value: '<AppiumAUT><XCUIElementTypeApplication name="Test"/></AppiumAUT>'});
   }
   if (req.method === 'GET' && sessionId && req.url === '/session/' + sessionId + '/screenshot') {
-    return send(res, 200, {value: Buffer.from('fake-real-ios-png').toString('base64')});
+    return send(res, 200, {value: ${JSON.stringify(fakeIosScreenshot)}});
   }
   if (req.method === 'DELETE' && sessionId && req.url === '/session/' + sessionId) {
     const targetPathFile = process.env.HOME + '/fake-ios-real-state-conflict-path';
@@ -473,6 +474,10 @@ const server = http.createServer((req, res) => {
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
       fs.appendFileSync(log, 'appium-command-body ' + req.url + ' ' + body + '\\n');
+      if (body.includes('mobile: deviceScreenInfo')) {
+        send(res, 200, {value: ${JSON.stringify(fakeIosScreenInfo)}});
+        return;
+      }
       if (body.includes('mobile: activeAppInfo')) {
         send(res, 200, {value: {bundleId: 'com.example.Real', name: 'Real'}});
         return;

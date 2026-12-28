@@ -105,7 +105,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if (query && !active.length && !old.length && !before.length && !named) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
         return [contextMenu(h("div",{class:"project"},bare({tip:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => store.show({project:p.id})},
-            icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
+            icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},p.checkouts.some(c => c.state === "away") ? "드라이브 응답 없음" : "폴더 없음"),
             store.listed(p.id) === "failed" && h("small",{class:"warn",tip:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
             stateOf([p,...trees]))),async () => [{label:"새 스레드",data:{action:"new"},run:() => actions.newSession(p.id)},...(await menus()).projectMenu(app,p)]),
             ...active,...before,...past(p.id,old)];

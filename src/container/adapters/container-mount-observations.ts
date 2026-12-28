@@ -3,9 +3,10 @@ import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "os";
 import { basename, dirname, join, normalize, posix, resolve } from "path";
 import { createBelow, readBelow, removeBelow, UnsafeFile } from "@ccc/safe-files";
-import { containerEngineFailureHint, getRuntimeInfo, isContainerHostRemote, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
+import { containerEngineFailureHint, getRuntimeInfo, isContainerHostRemote, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, selinuxRunArgs } from "../../container-runtime.js";
 import { readFromEngine } from "../../runtime/adapters/engine-wait.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
+import { windowsDriveSource } from "../../runtime/domain/windows-source.js";
 import { projectPathsEquivalent } from "../../utils.js";
 import { proveWslBindSourceIdentity } from "../../wsl-bind-source-proof.js";
 import type { LiveSourceProof, MountVerification, ObservedMountContract, RequiredMountContract } from "../../bind-mount-verification.js";
@@ -45,6 +46,9 @@ function cleanupMountVerificationSession(session: MountVerificationSession): voi
     if (cleanupError) throw cleanupError;
 }
 
+/** A file of CCC that shows whether two paths lead to the same folder. */
+export const mountMarkerName = () => `.ccc-mount-identity-${randomBytes(16).toString("hex")}`;
+
 function getDirectoryMountChallenge(
     session: MountVerificationSession,
     expected: BindMountSourceIdentity,
@@ -52,7 +56,7 @@ function getDirectoryMountChallenge(
 ): DirectoryMountChallenge {
     const existing = session.directoryChallenges.get(containerPath);
     if (existing) return existing;
-    const markerName = `.ccc-mount-identity-${randomBytes(16).toString("hex")}`;
+    const markerName = mountMarkerName();
     const challenge = {
         root: expected.realpath,
         markerName,
@@ -285,7 +289,7 @@ function readInheritedProjectMountMarker(containerId: string, markerPath: string
         try {
             result = runner.spawnSync([
                 "run", "--rm", "--pull", "never", "--cidfile", cidPath, "--network", "none", "--read-only",
-                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "0:0",
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ...selinuxRunArgs(), "--user", "0:0",
                 "--workdir", "/", "--env", "LD_PRELOAD=", "--env", "LD_LIBRARY_PATH=",
                 "--volumes-from", `${containerId}:ro`, "--entrypoint", "/usr/bin/cat", helper.imageId, "--", markerPath,
             ], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000, killSignal: "SIGKILL", maxBuffer: 4096 });
@@ -522,8 +526,9 @@ export function projectPathIdentityMatches(left: string, right: string): boolean
 
 function windowsBindSourceIdentity(path: string): string | null {
     const slashed = path.replace(/\\/g, "/").replace(/^\/\/\?\//, "");
-    const desktop = /^\/(?:run\/desktop\/mnt\/host|host_mnt)\/([a-z])\/(.+)$/i.exec(slashed);
-    if (desktop) return `${desktop[1].toLowerCase()}:/${desktop[2]}`.toLowerCase();
+    // Outside of Windows, /mnt/c is a folder like any other.
+    const known = process.platform === "win32" || !slashed.startsWith("/mnt/") ? windowsDriveSource(slashed) : undefined;
+    if (known) return known.toLowerCase();
     const drive = /^([a-z]):\/(.+)$/i.exec(slashed);
     return drive ? `${drive[1].toLowerCase()}:/${drive[2]}`.toLowerCase() : null;
 }

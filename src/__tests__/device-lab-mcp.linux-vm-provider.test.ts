@@ -21,6 +21,7 @@ import {
     importImage,
     labProviderStatus,
     listImages,
+    inspectLab,
     listLabs,
     listTargets,
     materializeDisk,
@@ -546,6 +547,40 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             expect(readFileSync(file, "utf8")).toBe(before);
             expect(existsSync(created.lab.paths.labDir)).toBe(true);
         }
+    });
+
+    it("counts a machine that ended by itself as stopped, everywhere", () => {
+        const root = tempRoot(), env = { CCC_PROFILE: "ended-machine", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready" };
+        const created = createLab({ name: "Ended" }, { env, stateRoot: root }).lab;
+        assert.ok(created);
+        const options = { env, stateRoot: root, qemuPath: "/usr/bin/qemu-system-x86_64", kvmAvailable: true,
+            commandRunner: () => ({ ok: true, pid: 4243, processIdentity: { pid: 4243, startToken: "fixture-birth", commandHash: "fixture-command" } }) };
+        const runtime = runtimeExitFixture(4243);
+        expect(startLab({ labId: created.id }, options).ok).toBe(true);
+        expect(listLabs({ env, stateRoot: root }).labs).toMatchObject([{ runtimeState: "running" }]);
+        runtime.exit();
+        expect(listLabs({ env, stateRoot: root }).labs).toMatchObject([{ runtimeState: "stopped", runtime: null }]);
+        expect(inspectLab({ labId: created.id }, { env, stateRoot: root })).toMatchObject({ ok: true, readiness: { state: "stopped" } });
+        expect(deleteLab({ labId: created.id }, { env, stateRoot: root })).toMatchObject({ ok: true, deleted: true });
+    });
+
+    it.each(["accepts", "refuses"])("knows its process before it is clear that QEMU %s the machine", outcome => {
+        const root = tempRoot(), env = { CCC_PROFILE: "early-record", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready" };
+        const created = createLab({ name: "Early" }, { env, stateRoot: root }).lab;
+        assert.ok(created);
+        const file = join(created.paths.labDir, "lab.json"), child = { pid: 4244, processIdentity: { pid: 4244, startToken: "fixture-birth", commandHash: "fixture-command" } };
+        let during: unknown;
+        const started = startLab({ labId: created.id }, { env, stateRoot: root, qemuPath: "/usr/bin/qemu-system-x86_64", kvmAvailable: true,
+            commandRunner: (_command: string, _args: string[], runOptions: { spawned(value: typeof child): void }) => {
+                runOptions.spawned(child);
+                during = JSON.parse(readFileSync(file, "utf8"));
+                return outcome === "accepts" ? { ok: true, ...child } : { ok: false, error: "runtime-process-ended" };
+            } });
+        expect(during).toMatchObject({ runtimeState: "running", runtime: { ...child, runtimeId: expect.any(String) } });
+        expect(started.ok).toBe(outcome === "accepts");
+        const kept = JSON.parse(readFileSync(file, "utf8"));
+        if (outcome === "accepts") expect(kept).toEqual(during);
+        else expect(kept).toMatchObject({ runtimeState: "stopped", runtime: null });
     });
 
     it("reports unsupported outside the lab-runner profile without requiring user configuration", () => {
@@ -3087,6 +3122,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             commandRunner: () => ({ ok: true, pid: 6666, processIdentity: { pid: 6666, startToken: "fixture-birth", commandHash: "fixture-command" } }),
         });
         expect(started.ok).toBe(true);
+        const runtime = runtimeExitFixture(6666);
         const ready = probeReadiness({ labId: createdLabId }, {
             env,
             stateRoot: root,
@@ -3096,7 +3132,6 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         assert.ok("target" in ready && ready.target);
         expect(ready.target).toEqual(expect.objectContaining({ readiness: "ready" }));
 
-        const runtime = runtimeExitFixture(6666);
         const stopped = stopLab({ labId: createdLabId }, {
             env,
             stateRoot: root,

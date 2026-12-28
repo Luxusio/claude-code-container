@@ -257,6 +257,11 @@ if (mode === 'hold') {
         // Written down for good: the container had the project, whatever became of it.
         const {content} = JSON.parse(readFileSync(join(home, ".ccc", "server", "containers", "folders.json"), "utf8")) as {content: {folders: string[]}};
         expect(content.folders).toContain(realpathSync.native(join(root, "project")));
+        // The folder of the user itself is nowhere in a container, only what the tools of both share in it.
+        const mounted = witnesses().find(w => w.args.some(arg => arg.includes("/home/ccc/.gemini")))!.args.join("\n");
+        expect(mounted).toContain(join(home, ".ccc/tools/default/home/.gemini"));
+        expect(mounted).toContain(join(home, ".gemini/tmp"));
+        expect(mounted).not.toMatch(new RegExp(home + "/(?:\\.gemini|\\.config/opencode|\\.agents|\\.omx)(?:[:,]|$)", "m"));
     });
 
     it("caller SIGKILL and a late native effect leave durable uncertainty that a later successful helper cannot clear", async () => {

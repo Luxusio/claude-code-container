@@ -232,6 +232,17 @@ it("waits with the reason while there is no container, login, limit or room, for
     }
 });
 
+it("tries a chosen account again some hours after it was used up without a word about its reset", async () => {
+    let checkedAt = clock;
+    context.services.environments = {standard:() => ({environment:"docker",profile:"work"}),ready:vi.fn(async () => ({environment:"docker",profile:"work",ready:true}))} as never;
+    context.services.accounts = {capacity:vi.fn(async () => ({available:true})),usageOf:vi.fn(async () => ({state:"ready",windows:[{label:"5h",remaining:0}],checkedAt}))} as never;
+    const s = await serve(), run = await start(s,manual([job({environment:"docker",account:randomUUID()})]));
+    expect(state(s,run)).toMatchObject({status:"limit",wait:{cause:"account"}});
+    checkedAt = clock - 5 * 3600000;
+    context.events.publish({type:"account.changed"}); await s.engine.idle();
+    expect(jobs).toHaveLength(1);
+});
+
 it("starts nothing in a preview, and nothing after a run was cancelled before the start", async () => {
     const s = await serve(), find = vi.spyOn(context.services.delegation!,"find"), draft = manual([job({minutes:5}),step("use","transform",{text:"{{steps.job.answer}}"}),job({profile:"work"},"wrong")]);
     const {steps} = await s.preview(draft,project,{type:"manual",data:{issue:{key:"A-1"}}});

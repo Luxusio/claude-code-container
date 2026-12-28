@@ -106,6 +106,7 @@ vi.mock("../wsl-bind-source-proof.js", () => ({
 }));
 // These tests replace the whole file system, so no profile state can be read.
 vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
+vi.mock("../credentials/adapters/tool-folders.js", () => ({ toolBinds: (mount: { containerDir: string }, hostPath: string) => [{ hostPath, containerPath: mount.containerDir }], forgetToolFolders: () => undefined }));
 vi.mock("../lab-state-ownership.js", () => ({
     prepareLabStateOwnership: (...args: unknown[]) => mockPrepareLabStateOwnership(...args),
 }));
@@ -750,6 +751,20 @@ describe("docker.ts module exports", () => {
                 "/host_mnt/C/Users/Luxus/Project/catchy",
                 "c:/users/luxus/project/catchy",
             )).toBe(true);
+        });
+
+        it("knows the folders of a Windows drive in the machine of Podman, and only on Windows", () => {
+            const same = () => bindSourcePathsEquivalent("/mnt/c/Users/Luxus/Project/catchy", "C:\\Users\\Luxus\\Project\\catchy");
+            const original = process.platform;
+            try {
+                Object.defineProperty(process, "platform", { value: "win32" });
+                expect(same()).toBe(true);
+                expect(bindSourcePathsEquivalent("/mnt/d/Users/Luxus/Project/catchy", "C:\\Users\\Luxus\\Project\\catchy")).toBe(false);
+                expect(bindSourcePathsEquivalent("/mnt/c/Users/Luxus/Project/other", "C:\\Users\\Luxus\\Project\\catchy")).toBe(false);
+                Object.defineProperty(process, "platform", { value: "linux" });
+                expect(same()).toBe(false);
+                expect(bindSourcePathsEquivalent("/mnt/c/work", "/mnt/c/Work")).toBe(false);
+            } finally { Object.defineProperty(process, "platform", { value: original }); }
         });
 
         it("rejects a different Windows bind source", () => {

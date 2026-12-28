@@ -6,6 +6,7 @@ import { explain } from "../app/errors";
 import { setText } from "../app/dom";
 import { page as screen } from "../app/page";
 import { looseFolder } from "../app/loose";
+import { createContainer, said } from "../sessions/container";
 import { createReading } from "../app/reading";
 import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table,
     type Child, type Field, type MenuItem } from "../ui";
@@ -20,6 +21,7 @@ import { effectOf, names, place, type Fact, type Runtime } from "./words";
 type List = Answers["accountList"];
 interface Preview { stamp: string; effects: Fact[] }
 type Change = {kind: string} & Record<string,unknown>;
+interface Folder { id: string; name: string; checkouts: {id: string}[] }
 
 const fixInField = ["invalid","name-taken"];
 /** Only decides when a number is marked. It applies where the setting cannot be read. */
@@ -55,6 +57,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const look = (change: Change) => app.request<Preview>("accountPreview",{change});
     /** Nothing while a field of the form says it. */
     const shownIn = (own?: Field) => (error: unknown): Child => {
+        if (error === said) return undefined;
         const shown = explain(error);
         if (!shown) return undefined;
         if (!own || !(error instanceof RequestError) || !fixInField.includes(error.code)) return notice(shown);
@@ -141,11 +144,32 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const open = projects.filter(p => !p.archived && !p.loose && p.checkouts[0]?.state === "ready");
         return open.find(p => p.id === scope.project) ?? open[0];
     }
+    /** The container of the profile in which the user signs in. The dialog around `root` prepares it, or says why that does not work.
+     *  `local`: signing in on this computer would do as well. */
+    function preparer(local?: () => void) {
+        const root = h("div");
+        let shown = "", container: ReturnType<typeof createContainer> | undefined;
+        function end() { container?.end(); container = undefined; shown = ""; root.replaceChildren(); }
+        async function ready({id,name,checkouts}: Folder, profile: string) {
+            const at = {project:id,checkout:checkouts[0].id,profile}, wanted = JSON.stringify(at);
+            if (wanted === shown) { if (container!.state().state === "blocked") container!.look(); }
+            else {
+                end();
+                container = createContainer(app,name,() => at,() => ({project:id,profile}),{changed:() => undefined,...(local ? {local:() => { end(); local(); }} : {})});
+                shown = wanted;
+                root.append(container.root);
+                container.show(true);
+            }
+            await container!.ensure();
+        }
+        return {root,ready,end};
+    }
     /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. Pressing again goes on where it failed. */
-    function opener() {
-        const folder = createStep<{id: string}>(), starting = createIntent();
-        return async (profile: string, runtime: Runtime, here: boolean, known?: {id: string}) => {
+    function opener(prepared: ReturnType<typeof preparer>) {
+        const folder = createStep<Folder>(), starting = createIntent();
+        return async (profile: string, runtime: Runtime, here: boolean, known?: Folder) => {
             const project = known ?? (await app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => folder("",() => looseFolder(send))})).value;
+            if (!here) await prepared.ready(project,profile);
             const params = {project:project.id,...(here ? {environment:"local"} : {environment:"docker",profile,signIn:true}),runtime,client:screen().terminal.client,cols:100,rows:30};
             const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
                 done:() => "로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",run:send => starting.run(params,requestId => send<{id: string}>("sessionStart",{...params,requestId}))});
@@ -166,12 +190,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const project = await anywhere();
             if (signal.aborted) return;
             at = {...(project ? {project:project.id} : {}),profile};
-            if (await app.confirm({title:names[runtime] + " 로그인",action:"열기",text:steps(runtime,false),signal})) await opener()(profile,runtime,false,project);
+            const prepared = preparer(), openLogin = opener(prepared);
+            void ask({signal,title:names[runtime] + " 로그인",about:profile + " " + runtime,action:"열기",body:[h("p",{class:"ui-quiet"},steps(runtime,false)),prepared.root],failed:shownIn(),
+                submit:() => openLogin(profile,runtime,false,project)}).finally(prepared.end);
         } catch (error) { app.failed(error,{scope:at}); }
     }
     /** A profile holds one login of each service, so another account of the same service gets a profile of its own. */
     function placeFor(data: List, runtime: Runtime): {profile: string; made: boolean} {
-        const taken = (name: string) => data.logins.some(l => l.runtime === runtime && l.source === name), known = data.profiles.map(p => p.name);
+        // An account that is signed out keeps its place, or its next sign-in would find another one there.
+        const taken = (name: string) => [...data.logins.filter(l => l.source === name),...data.accounts.filter(a => a.places.includes(name))].some(l => l.runtime === runtime), known = data.profiles.map(p => p.name);
         if (!taken("default")) return {profile:"default",made:!known.includes("default")};
         for (let n = 2; ; n++) {
             const profile = runtime + "-" + n;
@@ -183,8 +210,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function add(wanted: Runtime = "claude", apart = false) {
         const data = accounts.value()?.data;
         if (!data) return;
-        const project = await anywhere(), here = !apart && await isHere(project), openLogin = opener();
-        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => draw()}), signal = question.next();
+        const project = await anywhere(), prepared = preparer(apart ? undefined : () => { here = true; draw(); }), openLogin = opener(prepared);
+        let here = !apart && await isHere(project);
+        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); draw(); }}), signal = question.next();
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
         function draw() {
@@ -194,14 +222,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             own.hidden = here || profile === "default";
         }
         draw();
-        await ask({signal,title:"계정 추가",about:"",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own],failed:shownIn(),async submit() {
+        await ask({signal,title:"계정 추가",about:"",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own,prepared.root],failed:shownIn(),async submit() {
             const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
             if (!here && made && profile !== "default") {
                 const change = {kind:"create",profile};
                 await apply(change,await look(change),profile + " 프로필 만들기");
             }
             await openLogin(profile,runtime,here,project);
-        }});
+        }}).finally(prepared.end);
     }
 
     function more(label: string, key: string, items: () => MenuItem[]) {
@@ -249,15 +277,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function profileCard(data: List, profile: Profile) {
         const accounts = profile.accounts.map(id => data.accounts.find(a => a.id === id)).filter(a => a !== undefined);
-        const blocked = offered(data,profile).length ? "" : "이 프로필에 이름을 붙일 새 로그인이 없습니다. 먼저 계정을 추가하세요.";
+        const blocked = offered(data,profile).length ? "" : "이 프로필에 이름을 붙일 새 로그인이 없습니다. 먼저 이 프로필의 메뉴에서 로그인하세요.";
         const separate = () => review({kind:"separate",profile:profile.name,separate:!profile.separate},
             profile.name + (profile.separate ? " 설정을 홈 폴더와 공유" : " 설정 분리"));
+        const open = all.filter(runtime => !accounts.some(a => a.runtime === runtime) && !data.logins.some(l => l.runtime === runtime && l.source === profile.name));
         const uses = [...accounts.map(account => accountItem(data,profile,account)),
             ...all.filter(runtime => !accounts.some(a => a.runtime === runtime)).map(runtime => ownLogin(data,profile,runtime))].filter(e => !!e);
         return section(profileName(profile.name),[...uses,!uses.length && h("p",{class:"ui-quiet"},"아직 로그인하지 않았습니다."),
         ],{...(profile.separate ? {hint:"플러그인, Skill, MCP 설정을 따로 씁니다."} : {}),actions:[
             button("계정 연결",() => void connect(data,profile),{blocked,data:{key:"connect:" + profile.name}}),
-            more(profile.name + " 프로필 메뉴","profile:" + profile.name,() => [{label:profile.separate ? "홈 폴더 설정 공유" : "설정 분리",run:separate}])]});
+            more(profile.name + " 프로필 메뉴","profile:" + profile.name,() => [...open.map(runtime => ({label:names[runtime] + " 로그인",run:() => signIn(profile.name,runtime)})),
+                {label:profile.separate ? "홈 폴더 설정 공유" : "설정 분리",run:separate}])]});
     }
     /** Finds the button that was drawn again. If what it was about is gone, the first button of the same card gets the focus. */
     function refocus(gone: HTMLElement) {

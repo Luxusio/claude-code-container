@@ -6,7 +6,7 @@ import { spawn } from "child_process";
 import { EventEmitter } from "events";
 import * as nativeFs from "fs";
 import { chmodSync, existsSync, linkSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "fs";
-import { createServer } from "http";
+import { createServer, request } from "http";
 import { homedir, tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { pathToFileURL } from "url";
@@ -1517,6 +1517,17 @@ try {
             expect(statusPayload.broker.ownerId).toMatch(/^[a-f0-9]{16}$/);
             expect(statusPayload.broker.version).toBe(DEVICE_LAB_VERSION);
             expect(statusPayload.broker.process.pid).toBe(process.pid);
+
+            // Anybody who reaches the port can read this, so it has no paths and no name of the computer.
+            expect(JSON.stringify(statusPayload)).not.toContain(JSON.stringify(homedir()).slice(1, -1));
+            for (const field of ["hostId", "state", "runtime", "persistence"]) expect(statusPayload.broker).not.toHaveProperty(field);
+            const port = Number(new URL(baseUrl).port);
+            const asked = (headers: Record<string, string>) => new Promise<number | undefined>((done, failed) => {
+                request({ host: "127.0.0.1", port, path: "/status", headers }, answer => { answer.resume(); done(answer.statusCode); }).on("error", failed).end();
+            });
+            expect(await asked({ host: `rebound.example:${port}` })).toBe(403);
+            expect(await asked({ origin: "http://localhost:3000" })).toBe(403);
+            for (const host of ["127.0.0.1", "localhost", "[::1]", "host.docker.internal", "172.17.0.1"]) expect(await asked({ host: `${host}:${port}` }), host).toBe(200);
 
             const post = await fetch(`${baseUrl}/status`, { method: "POST" });
             expect(post.status).toBe(405);
@@ -3176,6 +3187,45 @@ try {
         child.emit("exit", 0);
     });
 
+    it("does not end its healthy broker because it was busy itself while the broker started", async () => {
+        const cwd = "/project/broker-busy-caller", ownerId = "abcabcabcabcabca";
+        const child = Object.assign(new EventEmitter(), { pid: 45680, unref: vi.fn() });
+        const answers: Record<string, unknown> = {
+            "/health": { ok: true, name: "ccc-device-broker", mode: "host-broker-daemon" },
+            "/status": { ok: true, broker: { version: DEVICE_LAB_VERSION, process: { pid: child.pid, startToken: `test:${child.pid}` },
+                startedAt: "2026-07-28T00:00:00.000Z", protocolVersion: DEVICE_BROKER_PROTOCOL_VERSION } },
+            "/v1/owner/resolve": { ok: true, result: { ownerId } },
+        };
+        const broker = createServer((req, res) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(answers[req.url!] ?? {})); });
+        await new Promise<void>(resolve => broker.listen(0, "127.0.0.1", resolve));
+        const { port } = broker.address() as { port: number };
+        await new Promise<void>(resolve => broker.close(() => { resolve(); }));
+        const spawned = fakeBrokerPortProcess(child.pid, `node /opt/ccc/dist/index.js devices broker serve --host 127.0.0.1 --port ${port}`);
+        const terminateProcess = vi.fn(() => ({ ok: true }));
+        let started = false;
+        try {
+            const result = await ensureHostDeviceBroker({
+                ownerId, cwd, bindHost: "127.0.0.1", probeHost: "127.0.0.1", port, cliPath: "/opt/ccc/dist/index.js",
+                timeoutMs: 500, startupTimeoutMs: 1500, terminateProcess,
+                portProcessResolver: () => started ? spawned : null,
+                processIdentityReader: () => spawned.processIdentity, processStartTokenReader: () => spawned.processStartToken,
+                spawnImpl: (() => {
+                    setTimeout(() => {
+                        // Another program of the session, such as an installation, takes longer than the broker may take.
+                        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+                        started = true;
+                        broker.listen(port, "127.0.0.1");
+                    }, 20);
+                    return child;
+                }) as never,
+            });
+            expect(result, JSON.stringify(result)).toMatchObject({ ok: true, launched: true, verifiedBrokerPid: child.pid });
+            expect(terminateProcess).not.toHaveBeenCalled();
+        } finally {
+            await new Promise<void>(resolve => broker.listening ? broker.close(() => { resolve(); }) : resolve());
+        }
+    });
+
     it("keeps the event loop responsive while an asynchronous provider command runs", async () => {
         let timerObserved = false;
         const command = defaultProviderCommandRunnerAsync({
@@ -3930,6 +3980,30 @@ try {
             expect(responses.map((response) => response.status)).toEqual([200, 200]);
             expect(maxActive).toBe(1);
         } finally {
+            await close(server);
+            cleanupOwner(ownerId);
+        }
+    });
+
+    it.each(["windows-vm", "linux-vm", undefined])("lists devices (%s) while another device is busy, and holds nothing up", async backend => {
+        const cwd = `/project/broker-inventory-beside-work-${backend}`;
+        const ownerId = deviceLabOwnerId(cwd);
+        let finish!: () => void;
+        const busy = new Promise<void>(resolve => { finish = resolve; });
+        const deviceToolRunner = vi.fn(async () => { await busy; return { status: 200, payload: { ok: true } }; });
+        const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, deviceToolRunner });
+        const baseUrl = await listen(server);
+        writeBrokerDevices(ownerId, "windows", [{ id: "busy", backend: "windows-sandbox", status: "running" }]);
+        const invoke = (params: Record<string, unknown>) => fetch(`${baseUrl}/v1/owners/${ownerId}/rpc`, { method: "POST", headers: ownerRpcHeaders(ownerId),
+            signal: AbortSignal.timeout(5000), body: JSON.stringify({ method: "broker.device.tool.invoke", params }) });
+        const click = invoke({ tool: "device_click", backend: "windows-sandbox", deviceId: "busy", x: 1, y: 1 });
+        try {
+            await vi.waitFor(() => { expect(deviceToolRunner).toHaveBeenCalledOnce(); });
+            const listed = await invoke({ tool: "device_inventory", ...(backend ? { backend } : {}) });
+            expect(listed.status).toBe(200);
+        } finally {
+            finish();
+            await click.catch(() => undefined);
             await close(server);
             cleanupOwner(ownerId);
         }

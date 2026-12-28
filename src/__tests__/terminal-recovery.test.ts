@@ -172,6 +172,14 @@ it("gives a shell neither the terminal nor the agent that the server was started
     expect(env).toEqual({CLAUDE_CODE_USE_BEDROCK:"1",LANG:"C",A:"1",PWD:"/p"});
 });
 
+it("gives a session the proxy of the user, but not for connections to this computer", () => {
+    const local = "127.0.0.1,localhost,host.docker.internal", proxy = {HTTPS_PROXY:"http://proxy:1",LANG:"C"};
+    expect(terminalEnvironment("/p",proxy,false)).toEqual({...proxy,PWD:"/p",no_proxy:local,NO_PROXY:local});
+    // Windows takes both names for one, so there is only the one that the user has.
+    expect(terminalEnvironment("/p",{...proxy,No_Proxy:".corp"},true)).toMatchObject({No_Proxy:".corp," + local});
+    expect(Object.keys(terminalEnvironment("/p",{...proxy,No_Proxy:".corp"},true)).filter(name => /^no_proxy$/i.test(name))).toEqual(["No_Proxy"]);
+});
+
 local("tells a missing, unsafe, damaged and sound private file apart", () => {
     const file = join(home,"x.json");
     expect(readPrivateJson(file)).toEqual({kind:"missing"});

@@ -357,6 +357,12 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
     async function proxyAppiumWebDriverRequest(ownerId: string, params: unknown, waitBudget?: AppiumRequestBudget): Promise<BrokerAppiumRequestOutcome> {
         const parsed = validateAppiumRequestParams(params);
         if (!parsed.ok) return appiumParamError(parsed);
+        let body = parsed.body;
+        if (parsed.path === "/appium/device/install_app") {
+            const appPath = ports.projectFile(String((parsed.body as { appPath?: unknown }).appPath));
+            if (!appPath) return {kind: "refused", reason: "invalid", error: "device-tool-path-outside-project-mount", detail: "Copy the app into the project folder and install it from there."};
+            body = { appPath };
+        }
         let device: unknown;
         try {
             ({ device } = findOwnerAppiumDevice(ownerId, parsed));
@@ -378,7 +384,7 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         const response = await ports.sessionCommand(serverUrl, appium.sessionId, {
             method: parsed.method,
             path: parsed.path,
-            body: parsed.body,
+            body,
         }, timeoutMs);
         if (waitBudget && waitBudget.remaining() <= 0) return appiumRequestBudgetFailure();
         return {kind: response.ok ? "request-completed" : "request-failed", ...(response.ok ? {} : { error: "appium-request-failed" }), ownerId, backend: parsed.backend, stateKey: parsed.stateKey, deviceId: parsed.deviceId, method: parsed.method, path: parsed.path, response};
