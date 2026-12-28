@@ -45,9 +45,12 @@ await task("A6","도구가 없을 때",async t => {
         await page.reload();
         await t.session(page,"가게","shell");
         await page.waitForTimeout(3000);
-        await page.keyboard.type("echo ok-$(1+1)");
+        await page.keyboard.type(t.windows ? "set /a 40+2" : "echo $((40+2))");
         await page.keyboard.press("Enter");
-        await t.sees(page,t.windows ? "ok-2" : "ok-");
+        await t.sees(page,"42");
+        // The panel beside it still offers to begin.
+        await page.getByRole("button",{name:"변경 기록 시작"}).waitFor();
+        assert.equal(await page.getByText("최상위 폴더가 아닙니다").count(),0);
         await t.picture(page,"shell");
     });
     await t.step("the files of the project open",async () => {
