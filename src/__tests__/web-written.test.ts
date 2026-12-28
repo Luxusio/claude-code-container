@@ -89,6 +89,26 @@ it("joins what another tab left with what is written here, and forgets what was 
     await crash();
     expect(await (await tab("three")).shows("a")).toBe("");
 });
+it("brings the words along to the session that goes on, also if the panel or the words come later than its new id", async () => {
+    (await tab("one")).drafts.set("old",{text:"words"});
+    await crash();
+    const two = await tab("two"), {continued} = await import("../../web/app/drafts.js");
+    two.drafts.end();
+    // In whatever order the list has them.
+    continued("new","newest"); continued("old","new");
+    const later = two.more();
+    expect(await two.shows("newest",later)).toBe("words");
+    await crash();
+    // The browser's storage answers after the list of sessions.
+    disk.clear();
+    const three = await tab("three"), again = await import("../../web/app/drafts.js");
+    again.continued("old","new");
+    three.drafts.of("new");
+    disk.set("k",{key:"k",client:"gone",at:1,text:JSON.stringify(["talk old",JSON.stringify("late")])});
+    await three.look();
+    await vi.waitFor(() => { expect(three.moved).toHaveBeenLastCalledWith("new","new"); });
+    expect(three.drafts.of("new").text).toBe("late");
+});
 it("joins what comes in late into the draft that somebody works on already", async () => {
     (await tab("one")).drafts.set("a",{text:"earlier"});
     await crash();
