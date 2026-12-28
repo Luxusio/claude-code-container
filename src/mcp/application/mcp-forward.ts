@@ -32,7 +32,9 @@ export function createMcpConfigRegenerator<ClaudeBinding, CodexBinding>(ports: M
         const forwarded = forwardHostMcpServers(mcpServers, hostServers, ports.ownServers);
         ports.withCodexProfileLock(profile, () => {
             restoreAccess?.();
-            const {binding, existingText} = ports.prepareCodexProfile(profile);
+            const found = ports.prepareCodexProfile(profile);
+            if (!found) return;
+            const {binding, existingText} = found;
             // Codex hands its environment on only by name. Claude hands on all of it.
             const next = renderCodexManagedMcpConfig({...mcpServers,"device-lab":{...managed.deviceLab,env_vars:["CCC_DEVICE_BROKER_PORT"]}}, existingText);
             if (next !== existingText) ports.publishCodexProfile(binding, next);

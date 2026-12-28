@@ -86,14 +86,16 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
             changes.hidden = !number && !failed;
             setText(changes,failed ? "?" : number && number > 99 ? "99+" : number ? text : "");
             if (!git) return;
-            setTip(git,count === "none" ? "변경: 아직 기록하지 않는 폴더입니다" : failed ? "변경: 바뀐 파일 수를 읽지 못했습니다" : number ? "변경: 바뀐 파일 " + text + "개" : "변경");
-            git.ariaLabel = git.title;
+            const words = count === "none" ? "변경: 아직 기록하지 않는 폴더입니다" : failed ? "변경: 바뀐 파일 수를 읽지 못했습니다" : number ? "변경: 바뀐 파일 " + text + "개" : "변경";
+            setTip(git,words);
+            git.ariaLabel = words;
         },
         /** A mark on the message panel, and on the button that hides it. */
         news(some: boolean) {
             for (const own of [more,messages]) own?.classList.toggle("news",some);
-            setTip(more,some ? "더보기: 새 메시지가 있습니다" : "더보기");
-            more.ariaLabel = more.title;
+            const words = some ? "더보기: 새 메시지가 있습니다" : "더보기";
+            setTip(more,words);
+            more.ariaLabel = words;
         },
     };
 }

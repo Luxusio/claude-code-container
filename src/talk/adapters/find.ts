@@ -1,6 +1,6 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { withinSlowly } from "@ccc/safe-files";
 import { openRepository } from "../../git/adapters/repository.js";
 import { text } from "../../git/adapters/run.js";
 
@@ -9,7 +9,11 @@ const longest = 20_000, freshMs = 10_000;
 async function walk(root: string) {
     const found: string[] = [], waiting = [""];
     for (let folder = waiting.shift(); folder !== undefined && found.length < longest; folder = waiting.shift()) {
-        const inside = await readdir(join(root,folder),{withFileTypes:true}).catch((): Dirent[] => []);
+        const inside = await withinSlowly(root,folder,async held => {
+            const names = await readdir(held.at,{withFileTypes:true});
+            held.verify();
+            return names;
+        }).catch((): Dirent[] => []);
         for (const e of inside) {
             if (e.name.startsWith(".") || e.name === "node_modules") continue;
             const path = folder ? folder + "/" + e.name : e.name;

@@ -98,9 +98,10 @@ export function createHyperVDesktopTransferApplication<Console, Stage, Bytes ext
                 expectedNotes: ports.ownershipNotes(ownerId, deviceId, incarnationId),
             };
             const client = ports.createConsole(powershell);
-            const errorResult = (category: DesktopFailureCategory, error: string): DesktopOutcome => ({
+            const errorResult = (category: DesktopFailureCategory, error: string, remedy?: string): DesktopOutcome => ({
                 kind: 'failure', category, facts: {
                     ok: false, error, ownerId, backend: match.backend, deviceId, tool: parsed.tool,
+                    ...(remedy ? { remedy } : {}),
                 },
             });
             return await ports.withConsoleLock(ownerId, match.backend || "", deviceId, async () => {
@@ -160,6 +161,8 @@ export function createHyperVDesktopTransferApplication<Console, Stage, Bytes ext
                             inputMethod = 'guest-x11';
                         }
                         else {
+                            if (/[^\x00-\x7f]/.test(text))
+                                return errorResult("invalid", "hyper-v-console-text-not-ascii", "The Hyper-V console types only ASCII characters into a Windows VM. Write this text to a file with device_upload or device_exec and open it in the guest.");
                             await ports.input(client, {
                                 ...identity, action: "type", text
                             });

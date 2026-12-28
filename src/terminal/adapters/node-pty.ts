@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
+import { relateStartTokens } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { usedRequests } from "../../used-requests.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
@@ -59,6 +60,13 @@ function terminalsLeft() {
         return ["EMFILE","ENFILE"].includes((error as NodeJS.ErrnoException).code ?? "");
     } finally { opened.forEach(fd => closeSync(fd)); }
 }
+
+/** node-pty 1.1.0 for Linux lets a program inherit the terminals of the sessions before it. They would stay open for as long
+ *  as that program runs, also when the owner has ended. Node cannot mark them, so the program starts through a shell that
+ *  closes them and then becomes the program, with the same number and the same start. */
+const bash = process.platform === "linux" ? ["/bin/bash","/usr/bin/bash","/run/current-system/sw/bin/bash"].find(file => existsSync(file)) : undefined;
+const closeInherited = 'for n in /proc/self/fd/*; do n=${n##*/}; if ((n > 2)); then exec {n}>&-; fi; done; exec -- "$@"';
+const alone = (file: string, args: string[]) => bash ? {file:bash,args:["--noprofile","--norc","-p","-c",closeInherited,bash,file,...args]} : {file,args};
 
 /** On macOS node-pty starts every terminal through a program in its own folder. An update replaces or moves that folder
  *  while the owner still runs, and npm may unpack the program without its executable bit. So the owner keeps the program
@@ -153,7 +161,8 @@ async function clean(command: Pick<Command,"cleanup">) {
 const startOf = (pid: number) => windows ? readStableProcessStartAsync(pid).then(started => started ?? undefined,() => undefined) : readStableProcessStart(pid) ?? undefined;
 
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {
-    const child = spawnProcess(command.file,command.args,{cwd:command.cwd,env:command.env,shell:false,detached:!windows,
+    const {file,args} = alone(command.file,command.args);
+    const child = spawnProcess(file,args,{cwd:command.cwd,env:command.env,shell:false,detached:!windows,
         windowsHide:true,stdio:["ignore","pipe","ignore"]});
     let ended = false;
     const finish = (code?: number) => { if (!ended) { ended = true; exit(code); } };
@@ -188,7 +197,8 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
     keepDarwinHelper(directory);
     closeWithoutHelper();
     const {spawn} = load("node-pty") as typeof import("node-pty"), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
-    function start({file,args,cwd,env}: Command, size: TerminalSize) {
+    function start({cwd,env,...program}: Command, size: TerminalSize) {
+        const {file,args} = alone(program.file,program.args);
         // `ccc` in it finds a terminal that every window can show already.
         try { return spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size}); }
         catch (error) {
@@ -254,7 +264,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
 export function survivor(record: Pick<SessionRecord,"pid" | "started">): "alive" | "gone" | "unverifiable" {
     const liveness = probeDeviceRuntimeProcessLiveness(record.pid);
     if (liveness === "exited") return "gone";
-    const started = readStableProcessStart(record.pid);
-    if (!record.started || !started) return "unverifiable";
-    return started === record.started ? "alive" : "gone";
+    // Windows tells the same start in two ways that differ in their last digit.
+    const start = relateStartTokens(record.started,readStableProcessStart(record.pid));
+    return start === "unknown" ? "unverifiable" : start === "same" ? "alive" : "gone";
 }

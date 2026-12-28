@@ -40,4 +40,11 @@ describe("core layer dependency graph", () => {
         expect(findings).toEqual([]);
     });
 
+    it("lets the broker core name only the shared rules of the providers", () => {
+        const boundary = boundaries[3], file = join(boundary.root, "domain/lifecycle/unit.ts");
+        const violations = (name: string) => coreBoundaryViolations(`import { x } from "../../../../providers/domain/lifecycle/${name}.mjs";`, file, boundary);
+        expect(violations("machine-state")).toEqual([]);
+        expect(violations("android-emulator-lifecycle")).toHaveLength(1);
+    });
+
 });

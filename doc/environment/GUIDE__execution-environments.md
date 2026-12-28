@@ -6,7 +6,7 @@ Code: `src/environment`, `web/environments`. Real checks: `scripts/real-tests/en
 
 | Environment | Isolation |
 | --- | --- |
-| Docker | One CCC container per project folder and profile. Mounted are the project folder, the profile, `~/.ssh` (read-only), the SSH agent, the Git identity, and with write access the login folders of all supported tools, also those outside of the profile. The network is open. |
+| Docker | One CCC container per project folder and profile. The project folder is attached after every start, see [Folders](#folders). Mounted are the profile, `~/.ssh` (read-only), the SSH agent, the Git identity, and with write access the login folders of all supported tools, also those outside of the profile. The network is open. |
 | Local | None. Sessions have the rights, files and logins of the user. |
 
 `environmentList` returns a list with a `source`. It holds the two built-in ones. An environment of a plugin is not in it and is given as `<plugin>/<id>` when a session starts. The choice is a global default plus an optional choice per project. It only affects new sessions. A profile is saved only when the user picks one. Until then a project uses the one of all projects, and without that `default`. A picked profile stays saved while Local is chosen, which itself uses none. In the answer, `standard` and `project` are what the user chose, without a profile that nobody picked. `effective` is what follows: its `profile` is the one for Docker, also while its environment is another one. A session stores the environment it started with.
@@ -32,7 +32,7 @@ The writes answer at once with an operation ID. `environment.changed` reports th
 
 - CCC's container code waits synchronously. It runs in `environment-process.js`, never in the server.
 - Preparing is the start of every `ccc` command: same locks, mount checks and worktree protection. It differs in three points. It does not trust or install mise tools, it never replaces an existing container, and it runs no command.
-- Agents of the page only join a container that already runs, like shells. Otherwise the start is refused with `environment-not-ready`, or without a usable Docker with `engine-missing`, `engine-unavailable` or `engine-unsupported`. A running container that can control Docker is refused with `replace-needed`, for shells too, unless the server was started with `CCC_DOCKER_SOCKET=1`. Sessions that are in it already go on. The server hands the container ID to the `ccc` process in `CCC_PREPARED_CONTAINER`. That process never replaces a container. If `CCC_CLAUDE_ACCOUNTS`, `CCC_CODEX_ACCOUNTS` or `CCC_AGY_ACCOUNTS` names another profile, its container may be created or started, but not replaced.
+- Agents of the page only join a container that already runs, like shells. Otherwise the start is refused with `environment-not-ready`, or without a usable Docker with `engine-missing`, `engine-unavailable` or `engine-unsupported`. A running container that can control Docker is refused with `replace-needed`, for shells too, unless Docker access is turned on for the folder. Sessions that are in it already go on. The server hands the container ID to the `ccc` process in `CCC_PREPARED_CONTAINER`. That process never replaces a container. If `CCC_CLAUDE_ACCOUNTS`, `CCC_CODEX_ACCOUNTS` or `CCC_AGY_ACCOUNTS` names another profile, its container may be created or started, but not replaced.
 - After preparing, the process stays and holds an ordinary CCC session claim named `environment`. Other `ccc` commands therefore do not stop the container when their session ends. The process ends with the container, whoever stops it. If Docker does not answer, it keeps asking and does not leave. It uses about 100 MB, its guardian 55 MB.
 - While it holds the claim, `ccc stop` in a terminal needs `--force`.
 - A container that `ccc` in a terminal started is not kept. It stops with its last session, whichever that is. Agents of the page are `ccc` processes and take part in that by themselves, so the server adds no claim for them. A page shell is only a docker client. It gets a claim and, unless the container is kept, a process (`environment-process.js shell`) that waits for its end and then does what every `ccc` command does last. Other sessions hand the duty to stop the container over to it. That process registers about a second after the shell. A `ccc` command that ends in between waits for it for up to 8 seconds. This works without the server. The container stops about a second after its last session, and no event reports that, so the panel reads the state again a few times. It uses about 90 MB, its guardian 55 MB, for each such shell. Neither appears as a session.
@@ -59,7 +59,8 @@ A Docker session sees one connected folder. A request with further folders is re
 
 - `ccc` in a terminal uses the same container. It accepts exactly the mounts it expects and treats any other as unsafe. It would replace a container with more folders or refuse to use it. Allowing unknown mounts there would weaken a protection.
 - Locks, session claims, disconnecting and cleaning up all find a container by its one folder. For the further folders they would not see that sessions still work there.
-- Mounts are fixed when a container is created. Connecting another folder later would need a replacement, which loses files.
+
+The user can open further folders of the computer for a container, see [Folders](#folders). They are not connected folders of the project: no session starts there.
 
 Two ways exist today. A Local agent can use several folders. For Docker, connect the folder that directly contains the repositories and prepare it. Git then works in all of them. The Docker check covers a folder with ordinary repositories and one with linked worktrees.
 
@@ -67,9 +68,20 @@ A folder with both kinds side by side is refused by every `ccc` command. CCC put
 
 A container of a subfolder would be a separate one that the page does not list. To start an agent there, connect the subfolder itself. A shell can open in a subfolder, because it joins the container of the connected folder.
 
+## Folders
+
+A new container is made the same way for every project: `/project` is empty, and no folder of the project is in its settings. After every start CCC attaches the project, its protected Git folders and the folders that the user opened (`container/adapters/attached-folders.ts`).
+
+- A short-lived helper container of the same image does it. It has the rights of the engine and runs only fixed code of CCC. The container of the project gets no further rights.
+- `/project` is in memory, so a restart takes all folders away. Nothing can start in a folder that is not attached. The page then shows the container as stopped, and preparing it attaches them again.
+- What is attached is written to `~/.ccc/run/attached/<container>.json` with the start time. The place and the identity of each folder are checked afterwards. A failure gives `folder-not-attached` or stops the start.
+- An agent in Docker asks with `folder_request`. The user sees the path and the reason, and allows, allows only reading, or refuses. A drive, the home folder, anything around it and the settings of CCC are refused without asking. What was allowed is saved as `folderAccess` in `~/.ccc/config.json`. The page lists it and takes it back. A program with an open file keeps that file until it ends.
+- Containers of earlier versions keep their mounts until they are replaced. With Docker access, with Podman, and where the engine does not let CCC attach, a container is made with its folders as before. Tried with Docker Desktop on Windows only.
+- Fixed when a container is made: image, network, rights, devices and Docker access.
+
 ## Limits
 
-- The Docker socket is connected only if the server was started with `CCC_DOCKER_SOCKET=1`. The page shows this and never sets it. Without it, a container that has the socket gives `replace-needed`, whether it runs or not.
+- The Docker socket is connected only if the user turned it on for the folder (`environmentSocket`, `ccc docker-access on`; saved as `dockerAccess` in `~/.ccc/config.json`), or if the server was started with `CCC_DOCKER_SOCKET=1`. A container keeps what it was made with until it is replaced. While it is off, a container that has the socket gives `replace-needed`, whether it runs or not. In a container without it, `docker` fails and a note names the switch (`docker-access.ts`).
 - A stopped container that no longer matches the image or settings gives `replace-needed` when it is prepared.
 - Only Docker is supported in the page. Podman stays available in the CLI.
 - Ending a session, stopping a container and disconnecting a folder are separate.

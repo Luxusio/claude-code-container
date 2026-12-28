@@ -1,15 +1,20 @@
+import { endedRecording } from "@ccc/device-lab/providers/domain/lifecycle/machine-state.mjs";
+
+export const MACHINE_STOP_LIMIT_MS = 60_000;
+/** The clean-up of a session cannot shut these down. The device broker can. */
+export const VIRTUAL_MACHINE_LEFT_RUNNING = "virtual-machine-left-running";
 export interface CleanupBackend { stateKey: string; name: string }
 export type CleanupRecord = Record<string, unknown> & { id?: string; status?: string };
 export type CleanupCommandResult = { command: string; status: number | null; stderr?: string; stdout?: string };
 export type CleanupDeviceResult = { id: string; backend: string; previousStatus: string; status: "stopped" | "skipped" | "failed"; commands: CleanupCommandResult[]; reason?: string };
 export type OwnedCleanupRuntime = { label: "appium" | "recording" | "runtime"; runtime: Record<string, unknown>; signal: "SIGINT" | "SIGTERM"; signalDirectly: boolean };
 export type CleanupStopEffect =
-    | { kind: "android-recording-stop"; device: CleanupRecord }
-    | { kind: "android-emulator-stop"; device: CleanupRecord }
+    | { kind: "android-recording-stop"; emulator: boolean; device: CleanupRecord }
+    | { kind: "android-emulator-stop"; emulator: true; device: CleanupRecord }
     | { kind: "ios-simulator-stop"; device: CleanupRecord }
     | { kind: "windows-sandbox-stop"; ownerId: string; device: CleanupRecord }
     | { kind: "macos-instance-stop"; device: CleanupRecord };
-export type CleanupStopEffectsResult = { ok: boolean; commands: CleanupCommandResult[] };
+export type CleanupStopEffectsResult = { ok: boolean; commands: CleanupCommandResult[]; reason?: string };
 export type CleanupAllProjectsResult = { ok: boolean; projects: { ownerId: string; results: CleanupDeviceResult[] }[] };
 
 export function windowsSandboxClaimMatchesOwnerDevice(
@@ -37,13 +42,14 @@ export function appiumServerPid(device: CleanupRecord): unknown {
     return appium?.serverPid;
 }
 
-export function recordingPid(device: CleanupRecord): unknown {
-    const recording = device.recording as { pid?: unknown } | null | undefined;
-    return recording?.pid;
+/** One that ended keeps its record until its file was fetched. */
+export function recordingOpen(device: CleanupRecord): boolean {
+    const recording = device.recording as { active?: unknown } | null | undefined;
+    return Boolean(recording) && recording?.active !== false;
 }
 
 export function hasVolatileProcessMetadata(device: CleanupRecord): boolean {
-    return Boolean(device.pid || appiumServerPid(device) || recordingPid(device) || device.recording || device.appium);
+    return Boolean(device.pid || appiumServerPid(device) || recordingOpen(device) || device.appium);
 }
 
 export function ownedCleanupRuntimes(device: CleanupRecord): OwnedCleanupRuntime[] {
@@ -87,27 +93,19 @@ export function lifecycleStopRequired(backend: CleanupBackend, device: CleanupRe
     return true;
 }
 
-export function stoppedDevice(device: CleanupRecord): CleanupRecord {
-    return {
-        ...device,
-        status: "stopped",
-        pid: null,
-        appium: null,
-        recording: null,
-    };
+export function runsOnHyperV(backend: CleanupBackend): boolean {
+    return backend.stateKey === "windows-vm" || backend.stateKey === "linux-vm";
 }
 
-export function cleanedDevice(backend: CleanupBackend, device: CleanupRecord): CleanupRecord {
-    if (backend.stateKey === "android-device" || backend.stateKey === "ios-device") {
-        return {
-            ...device,
-            status: "detached",
-            pid: null,
-            appium: null,
-            recording: null,
-            };
-    }
-    return stoppedDevice(device);
+export function cleanedDevice(backend: CleanupBackend, device: CleanupRecord, endedAt: string): CleanupRecord {
+    return {
+        ...device,
+        status: backend.stateKey === "android-device" || backend.stateKey === "ios-device" ? "detached" : "stopped",
+        pid: null,
+        appium: null,
+        recording: endedRecording(device.recording as { active?: unknown } | null | undefined, endedAt),
+        updatedAt: endedAt,
+    };
 }
 
 export function shouldCleanupDevice(backend: CleanupBackend, device: CleanupRecord): boolean {

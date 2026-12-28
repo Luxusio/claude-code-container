@@ -58,8 +58,9 @@ export function validateGuestTransferPath(value, label, input) {
         ok: true, guestPath: normalized, allowedGuestRoots: allowedRoots
     };
 }
-/** @param {unknown} result @returns {unknown} */
-export function publicGuestTransferResult(result) {
+/** @param {unknown} result @param {string[]} [guestRoots] Folders of the guest that may be named.
+ * @returns {unknown} */
+export function publicGuestTransferResult(result, guestRoots = []) {
     if (!result || typeof result !== "object") {
         return result;
     }
@@ -75,9 +76,12 @@ export function publicGuestTransferResult(result) {
                 .map(([key, entry]) => [key, sanitize(entry)]));
         }
         if (typeof value === "string") {
-            if (/\b(?:ssh|scp|rsync)\b/i.test(value) || /\b(?:token|secret|private|socket)\b/i.test(value) || /\/[^\s"'<>]+/.test(value)) {
-                return "<provider-internal>";
-            }
+            // The reason stays readable. What lies on this side is not shown: paths, keys and passwords.
+            return value
+                .replace(/-----BEGIN[\s\S]*?(?:-----END[^\n]*|$)/g, "<provider-internal>")
+                .replace(/\b(token|secret|password)\b(\s*[=:]\s*)[^\s"'<>]+/gi, "$1$2<provider-internal>")
+                .replace(/\b[A-Za-z]:\\[^\s"'<>,;)]+/g, "<provider-internal>")
+                .replace(/(?<![\w<])\/[^\s"'<>:,;)]+/g, (path) => guestRoots.some((root) => path === root || path.startsWith(`${root}/`)) ? path : "<provider-internal>");
         }
         return value;
     };
@@ -109,4 +113,8 @@ export function withGuestTransferOperation(lab, operation) {
     return {
         ...lab, updatedAt: operation.completedAt, fileOperations: [...fileOperations, operation].slice(-50)
     };
+}
+/** What did not go along, and why. @param {{skipped?:{path:string,reason:string}[]}} plan */
+export function skippedFiles(plan) {
+    return plan.skipped?.length ? { skipped: plan.skipped, warning: `${plan.skipped.length} file(s) were not copied. See skipped.` } : {};
 }

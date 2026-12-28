@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, lstat, readFile, realpath } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
 import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
@@ -36,12 +36,18 @@ export function allow(repo: Repository, id: string) {
     trust(repo.commonDir,repo.refused);
 }
 
+/** The nearest folder further up that has a repository, which then has this folder as well. */
+export async function repositoryAbove(folder: string): Promise<string | undefined> {
+    for (let at = dirname(await realpath(folder)); ; at = dirname(at)) {
+        if (await lstat(join(at,".git")).then(m => m.isFile() || m.isDirectory(),() => false)) return at;
+        if (at === dirname(at)) return undefined;
+    }
+}
+export const noRepository = (inside?: string) => new ServerError("not-a-repository","이 폴더는 Git 저장소의 최상위 폴더가 아닙니다.",inside ? {inside} : undefined);
 /** The folder itself must be the top of a working copy. A repository further up is not used silently. */
 export async function openRepository(folder: string): Promise<Repository> {
-    const none = () => new ServerError("not-a-repository","이 폴더는 Git 저장소의 최상위 폴더가 아닙니다.");
-    const cwd = await realpath(folder);
-    const marker = await lstat(join(cwd,".git")).catch(() => { throw none(); });
-    if (!marker.isFile() && !marker.isDirectory()) throw none();
+    const cwd = await realpath(folder), marker = await lstat(join(cwd,".git")).catch(() => undefined);
+    if (!marker?.isFile() && !marker?.isDirectory()) throw noRepository(await repositoryAbove(cwd));
     const [paths,settings] = await Promise.all([
         read({cwd},["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"],{codes:[0,128]}),
         settingsOf(cwd),

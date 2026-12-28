@@ -24,9 +24,19 @@ export function createDirectRecordingApplication(ports) {
         if (primary.kind === 'thrown') throw primary.error;
         return primary;
     }
+    /** Nothing was recorded, and nothing will come: the record would only keep the device from recording again.
+     * @param {string} id @param {Record} pending @param {string} path @param {{recordingStateCleared?:true}} facts */
+    function lost(id, pending, path, facts) {
+        const cleared = generation.transitionRecordingGeneration(id, pending, null, ports.timestamp());
+        if (!cleared.committed) return failure(`${label} recording state changed while stopping for ${id}; successor state was preserved.`);
+        facts.recordingStateCleared = true;
+        return failure(`${label} recording for ${id} ended without a video: ${path} is missing or empty. A new recording can be started.`);
+    }
     /** @param {unknown} id @param {Record} recording @returns {undefined} */
     function exited(id, recording) {
-        generation.transitionRecordingGeneration(id, recording, { ...recording, active: false, endedAt: ports.timestamp() }, ports.timestamp());
+        // Called when the recorder exits, where nobody could catch it. The next status sees that the process is gone.
+        try { generation.transitionRecordingGeneration(id, recording, { ...recording, active: false, endedAt: ports.timestamp() }, ports.timestamp()); }
+        catch { /* seen later */ }
         return undefined;
     }
     /** @param {ProcessPorts} effects @param {Record} device @returns {Record} */
@@ -237,15 +247,14 @@ export function createDirectRecordingApplication(ports) {
         child.unref();
         /** @type {import('./runtime-generation.mjs').GenerationTransition} */
         let committed;
-        if (ports.kind === 'macos-vm') {
-            try { committed = generation.transitionRecordingGeneration(args.deviceId, previous, recording, ports.timestamp()); }
-            catch (error) {
-                recording = null;
-                const terminated = await terminateNewRecorder(ports, child);
-                const detail = error instanceof Error ? error.message : String(error);
-                return failure(`${label} recording metadata persistence failed for ${args.deviceId}; the new recorder was ${terminated ? 'stopped' : 'sent termination signals'}: ${detail}`);
-            }
-        } else committed = generation.transitionRecordingGeneration(args.deviceId, previous, recording, ports.timestamp());
+        try { committed = generation.transitionRecordingGeneration(args.deviceId, previous, recording, ports.timestamp()); }
+        catch (error) {
+            recording = null;
+            const terminated = await terminateNewRecorder(ports, child);
+            const detail = error instanceof Error ? error.message : String(error);
+            const primary = failure(`${label} recording metadata persistence failed for ${args.deviceId}; the new recorder was ${terminated ? 'stopped' : 'sent termination signals'}: ${detail}`);
+            return stage ? finalizeStage(ports, stage, primary, {}) : primary;
+        }
         if (!committed.committed) {
             if (ports.kind === 'macos-vm') {
                 recording = null;
@@ -329,6 +338,16 @@ export function createDirectRecordingApplication(ports) {
             }
             if (signal.signaled && !await ports.waitExit(previous.pid, 3000)) return failure(`${label} recording did not exit within 3000ms for ${args.deviceId}; state remains active.`);
         }
+        if (ports.kind === 'macos-vm' && target?.kind === 'ssh') {
+            // The recorder of the guest writes the end of the video after it was told to stop.
+            const budget = ports.budget(10000, 250);
+            for (;;) {
+                const guest = ports.observeGuest(target, String(previous.remotePath), Math.max(1, budget.requestTimeout(args.helperTimeoutMs)));
+                if (guest.status === 'absent') break;
+                if (guest.status === 'unavailable' || !(budget.remaining() >= 1)) return failure(`${label} recording could not be confirmed finished in the guest for ${args.deviceId}; recording state and the video in the guest were preserved for retry.`);
+                await budget.pause();
+            }
+        }
         const legacySimulator = ports.kind === 'ios-simulator' && !recordingString(previous, 'stagingPath');
         const claimed = generation.claimRecordingFinalization(args.deviceId, previous, legacySimulator ? {} : { localPath: policy.path }, ports.timestamp());
         const savedPending = claimed.device ? recordingOf(claimed.device) : null;
@@ -355,6 +374,7 @@ export function createDirectRecordingApplication(ports) {
             const copied = ports.copyRecording(target, remote, stage.stagedPath, transferTimeout);
             refused = guard ? guard(pending) : null;
             if (refused) return refused;
+            if (!copied.ok && ports.recordedFile(target, remote, 10000).state === 'missing') return lost(args.deviceId, pending, remote, facts);
             if (!copied.ok) return failure(`Error: ${copied.detail}. ${label} recording remains pending finalization for ${args.deviceId}.`);
             const committed = ports.commitStage(stage);
             if (committed.ok) facts.outputPublished = true;
@@ -378,7 +398,13 @@ export function createDirectRecordingApplication(ports) {
     /** @param {import('../ports/direct-recording.mjs').SimulatorRecordingPorts} effects @param {Record} device @param {Record} previous @param {Record} pending @param {string} path @param {Args} args @returns {Promise<Outcome>} */
     async function finalizeSimulator(effects, device, previous, pending, path, args) {
         const persistent = recordingString(pending, 'stagingPath');
+        const source = persistent || String(previous.localPath), recorded = effects.stagedFile(source);
         const created = persistent ? effects.restoreStage(device, path, persistent) : effects.createStage(device, path, false);
+        if ((recorded.state === 'missing' || recorded.state === 'present' && recorded.bytes === 0)) {
+            /** @type {{recordingStateCleared?:true}} */
+            const facts = {}, primary = lost(args.deviceId, pending, source, facts);
+            return created.ok && facts.recordingStateCleared ? finalizeStage(effects, created.stage, primary, facts) : primary;
+        }
         if (!created.ok) return failure(`${created.message}. ${label} recording remains pending finalization for ${args.deviceId}.`);
         const stage = created.stage;
         let dispose = !persistent;

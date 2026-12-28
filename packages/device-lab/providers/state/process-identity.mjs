@@ -2,7 +2,7 @@ import { execFile, spawnSync } from "child_process";
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath, hiddenWindowsPowerShellArgs } from "./windows-system-powershell.mjs";
-import { compareProcessRecords, fixedPsArguments, fixedPsEnvironment, livenessOfSignal, parseFixedPsFacts, parseLinuxProcessStat, parseWindowsProcessFacts, recordedProcessEnded, relateProcessStart, relateStartTokens, sameProcessRecord, unreadableCommand } from "../domain/process-identity.mjs";
+import { compareProcessRecords, fixedPsArguments, fixedPsEnvironment, livenessOfSignal, parseFixedPsFacts, parseLinuxProcessStat, parseWindowsProcessFacts, processAnswerMs, recordedProcessEnded, relateProcessStart, relateStartTokens, sameProcessRecord, unreadableCommand } from "../domain/process-identity.mjs";
 
 function captureRemainingMs(durationMs, options = {}) {
     const now = options.now || (() => performance.now());
@@ -27,7 +27,7 @@ function captureRemainingMs(durationMs, options = {}) {
     };
 }
 
-function nativeTimeout(remainingMs, cap = 5000) {
+function nativeTimeout(remainingMs, cap = processAnswerMs(process.platform)) {
     return Math.min(cap, Math.floor(remainingMs()));
 }
 
@@ -234,13 +234,13 @@ export async function compareProcess(expected, current, remainingMs = () => 5000
 }
 
 export function readProcessIdentity(pid, options = {}) {
-    const remainingMs = captureRemainingMs(10_000, options);
+    const remainingMs = captureRemainingMs(2 * processAnswerMs(process.platform), options);
     const identity = readNativeProcessIdentity(pid, remainingMs);
     return identity && remainingMs() >= 1 ? identity : null;
 }
 
 export async function readProcessIdentityAsync(pid, options = {}) {
-    const remainingMs = captureRemainingMs(10_000, options);
+    const remainingMs = captureRemainingMs(2 * processAnswerMs(process.platform), options);
     if (!validPid(pid) || !(remainingMs() >= 1)) return null;
     const identity = process.platform === "win32" ? ownOnWindows && isOwnOnWindows(pid) ? { ...ownOnWindows } : keepOwn(await windowsProcessIdentityAsync(pid, remainingMs))
         : process.platform === "linux" ? linuxProcessIdentity(pid, remainingMs)
@@ -251,7 +251,7 @@ export async function readProcessIdentityAsync(pid, options = {}) {
 /** The start of a process alone. `like` is a recorded token to compare with: one of an older version on macOS
  *  is worded as that version did. */
 export function readProcessStartToken(pid, options = {}) {
-    const remainingMs = captureRemainingMs(5000, options), platform = options.platform || process.platform;
+    const platform = options.platform || process.platform, remainingMs = captureRemainingMs(processAnswerMs(platform), options);
     if (!validPid(pid) || !(remainingMs() >= 1)) return null;
     if (platform === "linux") {
         try { return parseLinuxProcessStat(readFileSync(`/proc/${pid}/stat`, "utf-8"))?.startToken ?? null; }
@@ -266,6 +266,15 @@ export function readProcessStartToken(pid, options = {}) {
         : ["-p", String(pid), "-o", "lstart="], { encoding: "utf-8", timeout, killSignal: "SIGKILL", windowsHide: true, ...(fixed ? { env: fixedPsEnvironment } : {}) });
     const value = result.status === 0 ? result.stdout?.trim() : "";
     return value ? `${windows ? "windows" : fixed ? "utc" : "ps"}:${value}` : null;
+}
+
+/** Whether the process that recorded this number and start ended: nobody has the number, or one that started at
+ *  another time. Not being able to tell is no proof. */
+export function recordedStartEnded(pid, startToken) {
+    const liveness = probeProcessLiveness(pid);
+    if (liveness === "exited") return true;
+    return liveness === "alive" && typeof startToken === "string"
+        && relateStartTokens(startToken, readProcessStartToken(pid, { like: startToken })) === "different";
 }
 
 /** Whether a token that somebody recorded names the start that was observed for this process now. */
@@ -308,7 +317,7 @@ export function recordedRuntimeProcessEnded(expected, observation) {
 }
 
 export function refreshOwnedRuntimeProcessIdentity(runtime, options = {}) {
-    const remainingMs = captureRemainingMs(10_000, options);
+    const remainingMs = captureRemainingMs(2 * processAnswerMs(process.platform), options);
     if (!runtime?.processIdentity || !validPid(runtime.pid)) return runtime;
     if (!(remainingMs() >= 1)) return runtime;
     const current = (options.readIdentity || ((pid) => readNativeProcessIdentity(pid, remainingMs)))(runtime.pid);
@@ -338,7 +347,7 @@ function linuxProcessHasEnded(pid) {
 }
 
 export function inspectProcessIdentity(expected, pid, options = {}) {
-    const remainingMs = captureRemainingMs(10_000, options);
+    const remainingMs = captureRemainingMs(2 * processAnswerMs(process.platform), options);
     const unavailable = { status: "unavailable", current: null, liveness: "unknown" };
     if (!validPid(pid) || !(remainingMs() >= 1)) return unavailable;
     const current = (options.readIdentity || ((pid) => readNativeProcessIdentity(pid, remainingMs)))(pid);
@@ -356,7 +365,7 @@ export function inspectProcessIdentity(expected, pid, options = {}) {
 }
 
 export function signalOwnedRuntimeProcess(runtime, signal = "SIGINT", options = {}) {
-    const remainingMs = captureRemainingMs(10_000, options);
+    const remainingMs = captureRemainingMs(2 * processAnswerMs(process.platform), options);
     if (!runtime?.runtimeId || !validPid(runtime.pid) || !runtime.processIdentity) {
         return { attempted: false, signaled: false, reason: "runtime-process-identity-missing" };
     }

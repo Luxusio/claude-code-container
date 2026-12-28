@@ -2,6 +2,7 @@ import { spawn } from "child_process";
 
 import {
     createHyperVWindowsPowerShellSession,
+    HYPER_V_WINDOWS_SESSION_MAX_LINE_BYTES as MAX_LINE_BYTES,
     HYPER_V_WINDOWS_SESSION_READY_MARKER,
     HYPER_V_WINDOWS_SESSION_RESPONSE_PREFIX,
     type HyperVWindowsSession,
@@ -16,7 +17,6 @@ import { hiddenWindowsPowerShellArgs } from "../../../windows-system-powershell.
 // per owner would reintroduce the process-per-flow cost this exists to remove.
 const sessions = new Map<string, HyperVWindowsSession>();
 
-const MAX_LINE_BYTES = 512 * 1024;
 const CLOSE_GRACE_MILLISECONDS = 250;
 
 // The three death events this decision is made from, plus the grace timer that stands in for a

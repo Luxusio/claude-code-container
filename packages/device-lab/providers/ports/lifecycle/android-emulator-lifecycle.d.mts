@@ -127,6 +127,8 @@ export interface AndroidEmulatorLifecyclePorts<Child extends AndroidEmulatorProc
     launchAndroidEmulator(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, input: AndroidEmulatorLifecycleInput): Promise<Child>;
     stopBudget(timeoutMs: number, intervalMs: number): AndroidEmulatorStopBudget;
     observeAndroidEmulator(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, budget: AndroidEmulatorStopBudget): AndroidEmulatorStopObservation;
+    /** Where the AVD answers with its name, whatever port its record holds. */
+    androidAvdSerial(discovery: AndroidEmulatorDiscovery, avdName: string): string | null;
     stopAndroidEmulator(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, budget?: AndroidEmulatorStopBudget): AndroidEmulatorNativeObservation | null;
     stopAndroidRecorder(discovery: AndroidEmulatorDiscovery, device: AndroidEmulatorDevice, budget?: AndroidEmulatorStopBudget): AndroidEmulatorNativeObservation | null;
     androidAvdHome(): string;

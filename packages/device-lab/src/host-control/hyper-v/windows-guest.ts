@@ -3,8 +3,6 @@ import { resolve } from "path";
 
 import {
     type HyperVProviderCommand,
-    type HyperVGuestExecOptions,
-    type HyperVGuestTransferOptions,
     type HyperVGuestProvisionOptions,
 } from "./contracts.js";
 import {
@@ -16,10 +14,8 @@ import {
     jsonScript,
     command,
     isoWriterLines,
-    ownedVmPrelude,
-    guestSessionPrelude,
-    assertGuestPath,
     ownershipMarker,
+    hyperVGuestDnsServers,
 } from "./core.js";
 
 // Fixed name of the first-logon program carried as its own file on the CCC_UNATTEND ISO.
@@ -42,45 +38,9 @@ export const HYPER_V_FIRST_LOGON_LAUNCHER = "powershell.exe -NoLogo -NoProfile -
 // Schema maximum for a single FirstLogonCommands CommandLine value, after XML decoding.
 export const HYPER_V_FIRST_LOGON_COMMAND_LINE_LIMIT = 1024;
 
-export function hyperVGuestExecCommand(options: HyperVGuestExecOptions): HyperVProviderCommand {
-    if (!options.guestCommand || options.guestCommand.length > 4096 || options.guestCommand.includes("\0")) {
-        throw new Error("hyper-v-guest-command-invalid");
-    }
-    const guestCommand = Buffer.from(options.guestCommand, "utf16le").toString("base64");
-    return command(options.executable, jsonScript([
-        ...guestSessionPrelude(options),
-        "try {",
-        `  $GuestCommand = ${psQuote(guestCommand)}`,
-        "  $GuestResult = Invoke-Command -Session $Session -ArgumentList $GuestCommand -ScriptBlock {",
-        "    param($EncodedCommand)",
-        "    $StdoutPath = [IO.Path]::GetTempFileName()",
-        "    $StderrPath = [IO.Path]::GetTempFileName()",
-        "    try {",
-        "      $Process = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',$EncodedCommand) -Wait -PassThru -RedirectStandardOutput $StdoutPath -RedirectStandardError $StderrPath",
-        "      [ordered]@{ status = [int]$Process.ExitCode; stdout = [IO.File]::ReadAllText($StdoutPath); stderr = [IO.File]::ReadAllText($StderrPath) }",
-        "    } finally {",
-        "      Remove-Item -LiteralPath $StdoutPath,$StderrPath -Force -ErrorAction SilentlyContinue",
-        "    }",
-        "  } -ErrorAction Stop",
-        "  $Result = [ordered]@{ ok = $true; status = [int]$GuestResult.status; stdout = [string]$GuestResult.stdout; stderr = [string]$GuestResult.stderr }",
-        "  $Result | ConvertTo-Json -Compress -Depth 5",
-        "} finally {",
-        "  if ($Session) { Remove-PSSession -Session $Session -ErrorAction SilentlyContinue }",
-        "}",
-    ]));
-}
-
-export function hyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions): HyperVProviderCommand {
-    return buildHyperVGuestProvisionCommand(options, false);
-}
-
 // Device Lab owns the secret-bearing credential and OOBE ISO. VM mutations are performed
 // afterward by the typed Hyper-V library, which rechecks the exact owner identity.
 export function hyperVGuestProvisionMediaCommand(options: HyperVGuestProvisionOptions): HyperVProviderCommand {
-    return buildHyperVGuestProvisionCommand(options, true);
-}
-
-function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, mediaOnly: boolean): HyperVProviderCommand {
     assertIdentity(options);
     if (!options.vmId) throw new Error("hyper-v-vm-id-missing");
     if (!options.diskPath) throw new Error("hyper-v-disk-path-missing");
@@ -112,7 +72,7 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
             "if ($NetworkAdapter) {",
             "  Get-NetIPAddress -InterfaceIndex $NetworkAdapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue",
             "  New-NetIPAddress -InterfaceIndex $NetworkAdapter.ifIndex -IPAddress $NetworkAddress -PrefixLength $NetworkPrefixLength -DefaultGateway $NetworkGateway -ErrorAction SilentlyContinue | Out-Null",
-            "  Set-DnsClientServerAddress -InterfaceIndex $NetworkAdapter.ifIndex -ServerAddresses @('1.1.1.1','8.8.8.8') -ErrorAction SilentlyContinue",
+            `  Set-DnsClientServerAddress -InterfaceIndex $NetworkAdapter.ifIndex -ServerAddresses @(${hyperVGuestDnsServers().map((server) => psQuote(server)).join(",")}) -ErrorAction SilentlyContinue`,
             "}",
         ] : []),
         "Remove-Item -LiteralPath 'C:\\Windows\\Panther\\unattend.xml' -Force -ErrorAction SilentlyContinue",
@@ -134,7 +94,7 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
         // The value is this incarnation's ownership marker, not a constant 1. A constant is
         // satisfied by any stale copy of itself, and there is a supported way to produce one:
         // `device_create --source-image` accepts a user-supplied VHDX, and nothing in
-        // hyperVPrepareBaseImageCommand checks for generalization. A base image captured from an
+        // the image preparation checks for generalization. A base image captured from an
         // already-provisioned guest would carry a constant marker into every device made from it,
         // and each one would pass this gate without running anything. Keying it to the incarnation
         // makes a stale value unsatisfiable rather than indistinguishable.
@@ -149,11 +109,13 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
         // Direct host), so no WOW6432Node redirection splits the writer from the reader. If that
         // ever changed the two would read different views and the gate would never open — wrong,
         // but fail-closed.
+        // CCC keeps using the first password, and Windows would let it expire after 42 days.
+        "Set-LocalUser -Name $env:USERNAME -PasswordNeverExpires $true -ErrorAction SilentlyContinue",
         "New-Item -Path 'HKLM:\\SOFTWARE\\ccc' -ErrorAction SilentlyContinue | Out-Null",
         `New-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\ccc' -Name 'FirstLogonCompleted' -Value ${psQuote(ownershipMarker(options.ownerId, options.deviceId, options.incarnationId))} -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null`,
         // Deliberately no `Remove-Item $PSCommandPath`: this program lives on read-only ISO media,
         // so the self-delete could never succeed and only read as a cleanup that was not happening.
-        // The host removes the media in hyperVGuestReadyCommand, after the gate below passes.
+        // The host removes the media when the provisioning step detaches it, after the gate below passes.
     ].join("\r\n");
     if (HYPER_V_FIRST_LOGON_LAUNCHER.length > HYPER_V_FIRST_LOGON_COMMAND_LINE_LIMIT) throw new Error("hyper-v-guest-first-logon-launcher-too-long");
     // Delivered as its own ISO file instead of an inline encoded command line: the program is ASCII
@@ -165,9 +127,8 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
         "  $script:CccProvisionStage = $Stage",
         "  [Console]::Out.WriteLine(('CCC_HYPER_V_STAGE:hyper-v-guest-provision-' + $Stage + '-command-failed'))",
         "}",
-        mediaOnly ? "Set-CccProvisionStage 'input-validation'" : "Set-CccProvisionStage 'vm-lookup'",
+        "Set-CccProvisionStage 'input-validation'",
         "try {",
-        ...(mediaOnly ? [] : ownedVmPrelude(options)),
         `$DiskPath = ${psQuote(diskPath)}`,
         `$CredentialPath = ${psQuote(credentialPath)}`,
         `$ProvisioningMedia = ${psQuote(provisioningMediaPath)}`,
@@ -175,10 +136,6 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
         `$ExpectedUsername = ${psQuote(options.guestUsername)}`,
         `$FirstLogonLauncher = ${psQuote(HYPER_V_FIRST_LOGON_LAUNCHER)}`,
         `$FirstLogonScriptBase64 = ${psQuote(firstLogonScriptBase64)}`,
-        ...(mediaOnly ? [] : [
-            "Set-CccProvisionStage 'vm-state'",
-            "if ($Vm.State -ne 'Off') { throw 'hyper-v-guest-provision-requires-stopped-vm' }",
-        ]),
         "Set-CccProvisionStage 'input-validation'",
         "Assert-NoReparsePath $MediaSourceRoot",
         "$RawInput = $CccCommandInput",
@@ -192,11 +149,6 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
         "$SecurePassword = ConvertTo-SecureString -String $PlainPassword -AsPlainText -Force",
         "$Credential = [System.Management.Automation.PSCredential]::new($ExpectedUsername, $SecurePassword)",
         "$Credential | Export-Clixml -LiteralPath $CredentialPath -Force",
-        ...(mediaOnly ? [] : [
-            "Set-CccProvisionStage 'media-check'",
-            "$ExistingAttachment = @(Get-VMDvdDrive -VM $Vm -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $ProvisioningMedia })",
-            "if ($ExistingAttachment.Count -ne 0) { throw 'hyper-v-guest-provisioning-media-already-attached' }",
-        ]),
         "try {",
         "  Set-CccProvisionStage 'media-content'",
         "  $PasswordXml = [Security.SecurityElement]::Escape($PlainPassword)",
@@ -230,22 +182,6 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
         "  $IsoFiles = $null",
         "  $UnattendBytes = $null",
         "  $FirstLogonBytes = $null",
-        ...(mediaOnly ? [] : [
-            "  Set-CccProvisionStage 'media-attach'",
-            "  try { Add-VMDvdDrive -VM $Vm -Path $ProvisioningMedia -ErrorAction Stop | Out-Null } catch { throw 'hyper-v-guest-provisioning-media-attach-failed' }",
-            "  $OsDisks = @(Get-VMHardDiskDrive -VM $Vm -ErrorAction Stop | Where-Object { [string]$_.Path -eq $DiskPath })",
-            "  if ($OsDisks.Count -ne 1) { throw 'hyper-v-guest-disk-attachment-mismatch' }",
-            "  if ([int]$Vm.Generation -eq 2) {",
-            "    Set-VMFirmware -VM $Vm -EnableSecureBoot On -SecureBootTemplate 'MicrosoftWindows' -FirstBootDevice $OsDisks[0] -ErrorAction Stop",
-            "    $Firmware = Get-VMFirmware -VM $Vm -ErrorAction Stop",
-            "    if ([string]$Firmware.SecureBoot -ne 'On') { throw 'hyper-v-guest-secure-boot-not-enabled' }",
-            "  }",
-            "  else { Set-VMBios -VM $Vm -StartupOrder @('IDE','CD','LegacyNetworkAdapter','Floppy') -ErrorAction Stop }",
-            "  $IntegrationServices = @(Get-VMIntegrationService -VM $Vm -ErrorAction Stop)",
-            "  $IntegrationServices | Where-Object { -not $_.Enabled } | Enable-VMIntegrationService -ErrorAction Stop",
-            "  $DisabledIntegrationServices = @(Get-VMIntegrationService -VM $Vm -ErrorAction Stop | Where-Object { -not $_.Enabled })",
-            "  if ($DisabledIntegrationServices.Count -ne 0) { throw 'hyper-v-guest-integration-services-not-enabled' }",
-        ]),
         "} catch {",
         "  Remove-Item -LiteralPath $CredentialPath -Force -ErrorAction SilentlyContinue",
         "  Assert-NoReparsePath $ProvisioningMedia",
@@ -256,9 +192,7 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
         "  $Provisioning = $null",
         "  $RawInput = $null",
         "}",
-        mediaOnly
-            ? `$Result = [ordered]@{ ok = $true; vmId = ${psQuote(options.vmId)}; vmName = ${psQuote(options.vmName)}; guestUsername = $ExpectedUsername; credentialPath = $CredentialPath; unattendPath = $ProvisioningMedia }`
-            : "$Result = [ordered]@{ ok = $true; vmId = [string]$Vm.Id; vmName = $Vm.Name; guestUsername = $ExpectedUsername; credentialPath = $CredentialPath; unattendPath = $ProvisioningMedia }",
+        `$Result = [ordered]@{ ok = $true; vmId = ${psQuote(options.vmId)}; vmName = ${psQuote(options.vmName)}; guestUsername = $ExpectedUsername; credentialPath = $CredentialPath; unattendPath = $ProvisioningMedia }`,
         "$Result | ConvertTo-Json -Compress -Depth 5",
         "} catch {",
         "  $CccFailure = [string]$_.Exception.Message",
@@ -267,46 +201,4 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
         "}",
     ]);
     return command(options.executable, script, input);
-}
-
-export function hyperVGuestUploadCommand(options: HyperVGuestTransferOptions): HyperVProviderCommand {
-    const localPath = assertPlainPath(options.localPath, "guest-upload-local-path");
-    const remotePath = assertGuestPath(options.remotePath);
-    return command(options.executable, jsonScript([
-        ...guestSessionPrelude(options),
-        `$LocalPath = ${psQuote(localPath)}`,
-        `$RemotePath = ${psQuote(remotePath)}`,
-        "if (-not (Test-Path -LiteralPath $LocalPath -PathType Leaf)) { throw 'hyper-v-guest-upload-source-missing' }",
-        "try {",
-        "  $RemoteParent = [IO.Path]::GetDirectoryName($RemotePath)",
-        "  Invoke-Command -Session $Session -ArgumentList $RemoteParent -ScriptBlock { param($Path) if ($Path) { New-Item -ItemType Directory -Path $Path -Force | Out-Null } } -ErrorAction Stop",
-        "  Copy-Item -LiteralPath $LocalPath -Destination $RemotePath -ToSession $Session -Force -ErrorAction Stop",
-        "  $Bytes = (Get-Item -LiteralPath $LocalPath -ErrorAction Stop).Length",
-        "  $Result = [ordered]@{ ok = $true; localPath = $LocalPath; remotePath = $RemotePath; bytes = [long]$Bytes }",
-        "  $Result | ConvertTo-Json -Compress -Depth 5",
-        "} finally {",
-        "  if ($Session) { Remove-PSSession -Session $Session -ErrorAction SilentlyContinue }",
-        "}",
-    ]));
-}
-
-export function hyperVGuestDownloadCommand(options: HyperVGuestTransferOptions): HyperVProviderCommand {
-    const localPath = assertPlainPath(options.localPath, "guest-download-local-path");
-    const remotePath = assertGuestPath(options.remotePath);
-    const maxBytes = boundedInteger(options.maxBytes ?? 16 * 1024 * 1024, 1, 16 * 1024 * 1024, "guest-download-max-bytes");
-    return command(options.executable, jsonScript([
-        ...guestSessionPrelude(options),
-        `$LocalPath = ${psQuote(localPath)}`,
-        `$RemotePath = ${psQuote(remotePath)}`,
-        "try {",
-        `  $Encoded = Invoke-Command -Session $Session -ArgumentList $RemotePath,([long]${maxBytes}) -ScriptBlock { param($Path,$Limit) if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'hyper-v-guest-download-source-missing' }; $Stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read); try { if ($Stream.Length -gt $Limit) { throw 'hyper-v-guest-download-source-too-large' }; $Buffer = New-Object byte[] ([int]$Stream.Length); $Offset = 0; while ($Offset -lt $Buffer.Length) { $Read = $Stream.Read($Buffer,$Offset,$Buffer.Length-$Offset); if ($Read -le 0) { throw 'hyper-v-guest-download-source-changed' }; $Offset += $Read }; if ($Stream.ReadByte() -ge 0) { throw 'hyper-v-guest-download-source-changed' }; [Convert]::ToBase64String($Buffer) } finally { $Stream.Dispose() } } -ErrorAction Stop`,
-        "  $Payload = [Convert]::FromBase64String([string]$Encoded)",
-        `  if ($Payload.Length -gt ${maxBytes}) { throw 'hyper-v-guest-download-source-too-large' }`,
-        "  [IO.File]::WriteAllBytes($LocalPath,$Payload)",
-        "  $Result = [ordered]@{ ok = $true; localPath = $LocalPath; remotePath = $RemotePath; bytes = [long]$Payload.Length }",
-        "  $Result | ConvertTo-Json -Compress -Depth 5",
-        "} finally {",
-        "  if ($Session) { Remove-PSSession -Session $Session -ErrorAction SilentlyContinue }",
-        "}",
-    ]));
 }

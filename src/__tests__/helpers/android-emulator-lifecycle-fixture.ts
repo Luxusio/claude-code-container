@@ -120,6 +120,7 @@ export function directLifecyclePorts(initial?: AndroidEmulatorDevice) {
             };
         },
         observeAndroidEmulator: () => { trace.push("observe-emulator"); return { kind: "observed", serialPresent: emulatorActive, processActive: emulatorActive }; },
+        androidAvdSerial: () => null,
         stopAndroidEmulator: () => { trace.push("stop-emulator"); emulatorActive = false; return { ok: true, diagnostic: {} }; },
         stopAndroidRecorder: () => { trace.push("stop-recorder"); return { ok: true, diagnostic: {} }; },
         provisionAndroidAvd: () => { trace.push("provision"); return { ok: true, diagnostic: {} }; },
@@ -138,7 +139,7 @@ export function directLifecyclePorts(initial?: AndroidEmulatorDevice) {
     return { ports, child, discovery, trace, transitions, current: () => current, replace: (next: AndroidEmulatorDevice | undefined) => { current = next; }, clockReads: () => clockReads, advanceTime: (milliseconds: number) => { time += milliseconds; }, time: () => time };
 }
 
-export type BrokerAndroidTestEffect = { action: "create" | "start" | "stop" | "delete" | "stop-inventory" | "boot-probe" };
+export type BrokerAndroidTestEffect = { action: "create" | "start" | "stop" | "delete" | "stop-inventory" | "boot-probe"; serial?: string };
 export type BrokerAndroidTestReceipt = { sequence: number; native?: object };
 export type BrokerAndroidTestPorts = BrokerAndroidEmulatorLifecyclePorts<BrokerAndroidTestEffect, BrokerAndroidTestReceipt>;
 
@@ -156,6 +157,7 @@ export function brokerLifecyclePorts(initial: Record<string, unknown> | undefine
         observeBootProbe: async (effect, options) => ({ ...await observeEffect(effect, options), ready: true }),
         metadataObservation: () => ({ ok: true, mode: "noop", provider: "host-broker-state" }),
         prepareStopInventory: () => ({ kind: "ready", effect: { action: "stop-inventory" } }),
+        prepareStopAt: serial => ({ action: "stop", serial }),
         prepareBootProbe: () => ({ kind: "ready", effect: { action: "boot-probe" } }),
         now: () => time,
         sleep: ms => { time += ms; trace.push("sleep:" + ms); return undefined; },
@@ -164,7 +166,7 @@ export function brokerLifecyclePorts(initial: Record<string, unknown> | undefine
         avdHome: () => "/owned-avd",
         validPort: port => typeof port === "number" && port % 2 === 0 && port >= 5554 && port <= 5682,
         livePorts: () => { trace.push("live-ports"); return { ok: true, ports: new Set() }; },
-        liveAvds: () => { trace.push("live-avds"); return { ok: true, names: new Set() }; },
+        liveAvds: () => { trace.push("live-avds"); return { ok: true, names: new Map(["running", "starting"].includes(String(current?.status)) ? [[String(current?.avdName), `emulator-${String(current?.port)}`]] : []) }; },
         avdProcesses: () => { trace.push("processes"); return { ok: true, active: false }; },
         ownedAvdName: (name, owner) => name.startsWith("ccc-" + owner + "-"),
         approvedAvdRoot: () => "/owned-avd",

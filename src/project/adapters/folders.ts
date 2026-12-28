@@ -47,7 +47,12 @@ export const nativeFolders: Omit<Folders,"tree"> = {
     isFresh:path => dirname(path) === realPathOr(looseFolders()),
     named(name) {
         if (/[/\\:*?"<>|\p{Cc}]/u.test(name) || /^\.|[. ]$/.test(name)) throw new ProjectError("name-invalid","This name cannot be the name of a folder.");
-        return numbered(newProjects(),name," ");
+        try { return numbered(newProjects(),name," "); }
+        catch (error) {
+            // Systems count bytes, and most letters outside of English have more than one.
+            if ((error as NodeJS.ErrnoException).code === "ENAMETOOLONG") throw new ProjectError("name-invalid","This name is too long for a folder. Use a shorter one.");
+            throw error;
+        }
     },
     empty(path) { try { return !readdirSync(path).length; } catch { return false; } },
     canonical(path) {

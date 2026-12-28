@@ -19,6 +19,8 @@ import {
 } from "@ccc/device-lab/device-lab-shared-state.js";
 import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
 import { readProcessIdentity } from "@ccc/device-lab/providers/state/process-identity.mjs";
+import { mutationLockIsLocal, type MutationLockRecord } from "@ccc/device-lab/providers/domain/shared-mutation-lock.mjs";
+import { thisMachine } from "@ccc/device-lab/providers/state/this-machine.mjs";
 import { readLockPublicationTimes } from "@ccc/device-lab/providers/adapters/lock-publication-times.mjs";
 import type { LockProcessIdentity } from "../../packages/device-lab/providers/ports/shared-mutation-lock.mjs";
 
@@ -928,19 +930,46 @@ describe("device-lab shared mutation lock", () => {
         }
     });
 
-    it("preserves stale and malformed host locks when automatic reclamation is disabled", () => {
-        for (const contents of ["", JSON.stringify({ token: testToken(), pid: 2147483647, host: hostname() })]) {
-            const file = lockPath();
-            writeFileSync(file, contents);
-            const old = new Date(Date.now() - 5000);
-            utimesSync(file, old, old);
-            const callback = vi.fn();
-            expect(() => withHostSharedMutationLock(file, callback, {
-                waitMs: 1, staleMs: 1, reclaimStale: false,
-            })).toThrow(/Timed out acquiring shared mutation lock/);
-            expect(callback).not.toHaveBeenCalled();
-            expect(readFileSync(file, "utf8")).toBe(contents);
+    it("counts another name for this computer only with the same installation and the same start of the system", () => {
+        const boot = "01234567-89ab-cdef-0123-456789abcdef", later = "11234567-89ab-cdef-0123-456789abcdef";
+        const holder = (facts: Partial<MutationLockRecord>) => ({ token: testToken(), pid: 1, host: "earlier-name", ...facts });
+        const local = (facts: Partial<MutationLockRecord>, now = boot) => mutationLockIsLocal(holder(facts), "name", "linux:one", now);
+        expect(local({ machine: "linux:one", bootId: boot })).toBe(true);
+        expect(local({ machine: "linux:one", bootId: "earlier-name:1000" }, "name:1003")).toBe(true);
+        // A copy of the installation, or this computer after a restart. Nobody can tell which.
+        expect(local({ machine: "linux:one", bootId: later })).toBe(false);
+        expect(local({ machine: "linux:one", bootId: "earlier-name:1000" }, "name:2000")).toBe(false);
+        expect(local({ machine: "linux:one" })).toBe(false);
+        expect(local({ machine: "linux:two", bootId: boot })).toBe(false);
+        expect(local({ bootId: boot })).toBe(false);
+        expect(local({ machine: "linux:two", host: "name" })).toBe(false);
+        expect(local({ host: "name", bootId: later })).toBe(true);
+    });
+
+    it.each([["host", withHostSharedMutationLock], ["provider", withSharedMutationLock]] as const)("%s keeps a lock of another computer and says how the wait can end", (_label, acquire) => {
+        const file = lockPath(), here = thisMachine();
+        for (const machine of [here, "another", undefined]) for (const bootId of ["01234567-89ab-cdef-0123-456789abcdef", undefined]) {
+            const record = JSON.stringify({ token: testToken(), pid: 2147483647, host: "other-name", ...(machine ? { machine } : {}), ...(bootId ? { bootId } : {}) });
+            writeFileSync(file, record);
+            let failure: unknown;
+            try { acquire(file, () => "unexpected", { waitMs: 1, staleMs: 1 }); } catch (error) { failure = error; }
+            expect(failure).toMatchObject({ code: "shared-mutation-lock-timeout", remedy: expect.stringMatching(/2147483647.*"other-name"/) });
+            expect(String(failure)).toContain(`delete ${file}`);
+            expect(readFileSync(file, "utf8")).toBe(record);
         }
+    });
+
+    it("names the process of a holder that left nothing to recognise it by, and asks for nothing if the holder is known", () => {
+        const file = lockPath();
+        writeFileSync(file, JSON.stringify({ token: testToken(), pid: process.pid, host: hostname() }));
+        const failure = () => { try { withSharedMutationLock(file, () => undefined, { waitMs: 1 }); } catch (error) { return error as { remedy?: string }; } return undefined; };
+        expect(failure()?.remedy).toContain(`Process ${process.pid} holds the lock`);
+        rmSync(file);
+        withHostSharedMutationLock(file, () => {
+            const known = failure();
+            expect(known).toMatchObject({ code: expect.any(String) });
+            expect(known?.remedy).toBeUndefined();
+        });
     });
 
     it.each([

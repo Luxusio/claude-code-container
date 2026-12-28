@@ -7,12 +7,13 @@ import { action, reading, typed, type FeatureFactory } from "../../server/presen
 import { finder } from "../domain/entry.js";
 import { matching } from "../domain/find.js";
 import { projectFiles } from "../adapters/find.js";
+import { seenFrom } from "../adapters/seen-from.js";
 import { family, homeId } from "../../project/domain/index.js";
 import { isPicture, nameOf } from "../domain/files.js";
 import { shownLimits } from "../domain/shown.js";
 import { createShown } from "../application/shown.js";
 import { runningContainer } from "../../server/adapters/containers.js";
-import { attached, keepFile, keptFile } from "../adapters/attachments.js";
+import { attached, dropFile, keepFile, keptFile } from "../adapters/attachments.js";
 import { NotShown, readShown, shownStore, type Ground } from "../adapters/shown.js";
 import { createHandover } from "./attach.js";
 import { registerFileTools } from "./tools.js";
@@ -51,6 +52,7 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
             const {name,bytes} = await readShown(await groundOf(project,id),path), {own,path:copy} = keepFile(project,name,bytes);
             return {id:own,name:nameOf(copy),size:bytes.length};
         },
+        drop:(project,file) => { dropFile(project,file.id); },
         changed:(project,session) => { events.publish({type:"talk.shown",project,session}); }});
     services.talk = {
         tools:(server,project,session) => registerFileTools(server,shown,project,session),
@@ -104,13 +106,15 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
         talkAnswer:action(z.strictObject({...session,id:z.uuid(),allow:z.boolean(),answers:z.record(z.string().max(4000),z.string().max(8000)).optional()}),({project,session:own,id,allow,answers}) => plain(() => {
             const asks = services.delegation?.asks(project);
             if (!asks) throw new AgentError("answered","This was answered already.");
-            asks.answer(own,id,{allow,...(answers ? {answers} : {})});
+            return asks.answer(own,id,{allow,...(answers ? {answers} : {})});
         })),
         talkUnsay:action(z.strictObject({...session,requestId:z.uuid()}),({project,session:id,requestId}) => ({taken:saidIn(project).unsay(id,requestId)})),
         /** Files of the folder in which the session works, by a part of their names. */
         talkFind:reading(z.strictObject({...session,query:z.string().max(200)}),async ({project,session:id,query}) => {
             const found = (await sessions.list(project)).sessions.find(s => s.id === id);
-            return {files:found?.source === "ccc" ? matching(await names(projects.resolve(project,found.refs.cwdRef).checkout.path),query) : []};
+            if (found?.source !== "ccc") return {files:[]};
+            const {cwdRef,folder} = found.refs, {checkout,cwd} = projects.resolve(project,cwdRef,folder);
+            return {files:matching(seenFrom(checkout.path,cwd,await names(checkout.path)),query)};
         }),
         /** A picture that the user attached, for a small preview. */
         talkPicture:reading(z.strictObject({project:z.uuid(),path:z.string().max(4096)}),({project,path}) => {

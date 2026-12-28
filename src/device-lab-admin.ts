@@ -1,5 +1,3 @@
-import { createDeviceAdminDelete } from "./device-admin/application/device-admin-delete.js";
-import type { DeviceAdminDeletePorts } from "./device-admin/ports/device-admin-delete.js";
 import { createDeviceAdminDiagnostics } from "./device-admin/application/device-admin-diagnostics.js";
 import { createDeviceAdminSetup } from "./device-admin/application/device-admin-setup.js";
 import type { DiagnosticProbe, DiagnosticRow, HyperVReadiness } from "./device-admin/domain/device-admin-diagnostics.js";
@@ -48,7 +46,6 @@ import type { DeviceAdminOwnerSnapshot } from "./device-admin/ports/device-admin
 import {
     DEVICE_BACKENDS,
     deviceAdminCleanupNativePorts,
-    deviceAdminPhysicalTransitionNativePorts,
     commandPath,
     deviceLabOwnerId,
     hardwareIdForPhysicalDevice,
@@ -56,13 +53,12 @@ import {
     readDevices,
     releaseWindowsSandboxLockForOwner,
     runCommand,
-    stopOwnerDeviceRecord,
     transitionOwnerDeviceRecordWithPhysicalLease,
     withAdminOwnerDeviceOperation,
 } from "./device-lab-cleanup.js";
 import type { Backend, CommandResult, OwnerDeviceMatch, PhysicalLeaseRecord } from "./device-lab-cleanup.js";
 export { DEVICE_BACKENDS, deviceLabOwnerIdentity, deviceLabOwnerId, cleanupOwnerDevices } from "./device-lab-cleanup.js";
-import { existsSync, lstatSync, mkdirSync, realpathSync } from "fs";
+import { existsSync, lstatSync, mkdirSync } from "fs";
 
 import { homedir } from "os";
 import { dirname, join, resolve } from "path";
@@ -94,6 +90,7 @@ import {
 } from "@ccc/device-lab/device-lab/hyper-v-images.js";
 import { deviceBrokerSharing } from "./device-broker-sharing.js";
 import { inspectHyperVUbuntuImageCache } from "@ccc/device-lab/device-lab/broker/hyper-v/image-store.js";
+import { canonicalWindowsPowerShellPath } from "@ccc/device-lab/windows-system-powershell.js";
 import { hyperVLinuxImageBlockers, hyperVLinuxSmokeImageResult } from "@ccc/device-lab/device-lab/hyper-v-linux-image-readiness.js";
 
 import {
@@ -135,33 +132,6 @@ type HyperVSetupHostOptions = {
     ownerId?: string;
 };
 
-const WINDOWS_SYSTEM_POWERSHELL_PATH = "\\\\?\\GLOBALROOT\\SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-
-export function spawnableWindowsExecutablePath(path: string): string | null {
-    if (/^\\\\\?\\[A-Za-z]:\\/.test(path)) return path.slice(4);
-    if (/^[A-Za-z]:\\/.test(path)) return path;
-    return null;
-}
-
-function canonicalWindowsPowerShellPath(testSystemRoot?: string): string | null {
-    const candidate = testSystemRoot
-        ? join(resolve(testSystemRoot), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-        : WINDOWS_SYSTEM_POWERSHELL_PATH;
-    try {
-        assertPlainDirectoryPath(dirname(candidate), "hyper-v-system-powershell");
-        const metadata = lstatSync(candidate);
-        if (!metadata.isFile() || metadata.isSymbolicLink()) return null;
-        const resolved = realpathSync.native(candidate);
-        const executable = testSystemRoot ? resolved : spawnableWindowsExecutablePath(resolved);
-        if (!executable) return null;
-        assertPlainDirectoryPath(dirname(executable), "hyper-v-system-powershell");
-        const resolvedMetadata = lstatSync(executable);
-        return resolvedMetadata.isFile() && !resolvedMetadata.isSymbolicLink() ? executable : null;
-    } catch {
-        return null;
-    }
-}
-
 function assertPlainDirectoryPath(path: string, label: string): void {
     const chain: string[] = [];
     let current = resolve(path);
@@ -193,10 +163,6 @@ function allOwnerIds(): string[] {
 function packageRoot(): string {
     const moduleDir = dirname(fileURLToPath(import.meta.url));
     return dirname(moduleDir);
-}
-
-function findOwnerDevice(ownerId: string, deviceId: string): OwnerDeviceMatch | null {
-    return findOwnerDevices(ownerId, deviceId)[0] || null;
 }
 
 function findOwnerDevices(ownerId: string, deviceId: string): OwnerDeviceMatch[] {
@@ -612,25 +578,6 @@ function formatSnapshotError(action: DeviceSnapshotAction, result: HostDeviceBro
     return `CCC device snapshot ${action} failed: ${error}${detail ? ` - ${detail}` : ""}`;
 }
 
-const deviceAdminDeleteNativePorts: DeviceAdminDeletePorts<Backend, CommandResult> = {
-    ...deviceAdminPhysicalTransitionNativePorts,
-    withRecordLock: withAdminOwnerDeviceOperation,
-    readDevices,
-    sameRecord: isDeepStrictEqual,
-    deleteManagedResource(provider, instance, timeoutMs) {
-        const failure = (stderr: string) => ({ state: "failure" as const,
-            evidence: { command: `${provider} delete ${instance}`, status: null, stdout: "", stderr } });
-        if (!["tart", "vz", "utmctl"].includes(provider)) return failure(`unsupported macOS VM provider: ${provider}`);
-        const executable = commandPath(provider);
-        if (!executable) return failure("command not found");
-        const result = runCommand(executable, ["delete", instance], timeoutMs);
-        if (!result) return { state: "no-result" };
-        return { state: result.status === 0 ? "success" : "failure", evidence: result };
-    },
-    releaseWindowsClaim: (ownerId, backend, device) => { releaseWindowsSandboxLockForOwner(ownerId, backend, device); return undefined; },
-};
-const deviceAdminDelete = createDeviceAdminDelete(deviceAdminDeleteNativePorts);
-
 const deviceAdminInventory = createDeviceAdminInventory({
     backends: DEVICE_BACKENDS,
     resolveOwnerId: deviceLabOwnerId,
@@ -647,56 +594,6 @@ export function deviceLabAllOwnersSnapshot(): { owners: DeviceAdminOwnerSnapshot
     return deviceAdminInventory.allOwnersSnapshot();
 }
 
-export function stopOwnerDevice(deviceId: string, cwd = process.cwd(), profile?: string): { ok: boolean; text: string } {
-    const ownerId = deviceLabOwnerId(cwd, profile);
-    const match = findOwnerDevice(ownerId, deviceId);
-    if (!match) return { ok: false, text: `Device not found for owner ${ownerId}: ${deviceId}\n` };
-
-    const stopped = stopOwnerDeviceRecord(ownerId, match.backend, match.device);
-    if (stopped.status !== "stopped") {
-        const lines = [
-            `failed: ${deviceId}`,
-            `backend: ${match.backend.name}`,
-            `owner: ${ownerId}`,
-            `reason: ${stopped.reason || "device-stop-failed"}`,
-        ];
-        for (const result of stopped.commands) lines.push(`command: ${result.command} -> ${result.status ?? "unknown"}`);
-        return { ok: false, text: `${lines.join("\n")}\n` };
-    }
-
-    const lines = [
-        `stopped: ${deviceId}`,
-        `backend: ${match.backend.name}`,
-        `owner: ${ownerId}`,
-    ];
-    for (const result of stopped.commands) {
-        lines.push(`command: ${result.command} -> ${result.status ?? "unknown"}`);
-    }
-    return { ok: true, text: `${lines.join("\n")}\n` };
-}
-
-export function deleteOwnerDevice(deviceId: string, cwd = process.cwd(), profile?: string): { ok: boolean; text: string } {
-    const ownerId = deviceLabOwnerId(cwd, profile);
-    const match = findOwnerDevice(ownerId, deviceId);
-    if (!match) return { ok: false, text: `Device not found for owner ${ownerId}: ${deviceId}\n` };
-    const deletion = deviceAdminDelete.deleteDevice(ownerId, match.backend, deviceId, match.device);
-    if (!deletion.ok) {
-        if (deletion.reason.startsWith("device-status-")) {
-            return { ok: false, text: `Refusing to delete ${deviceId} while status is ${deletion.reason.slice("device-status-".length)}; run 'ccc devices stop ${deviceId}' first.\n` };
-        }
-        const lines = [`failed: ${deviceId}`, `backend: ${match.backend.name}`, `owner: ${ownerId}`, `reason: ${deletion.reason}`];
-        for (const result of deletion.evidence) lines.push(`command: ${result.command} -> ${result.status ?? "unknown"}`);
-        return { ok: false, text: `${lines.join("\n")}\n` };
-    }
-    const lines = [
-        `deleted: ${deviceId}`,
-        `backend: ${match.backend.name}`,
-        `owner: ${ownerId}`,
-    ];
-    for (const result of deletion.evidence) lines.push(`command: ${result.command} -> ${result.status ?? "unknown"}`);
-    return { ok: true, text: `${lines.join("\n")}\n` };
-}
-
 function deviceAdminPrune() {
     return createDeviceAdminPrune<Backend>({
         get backends() { return DEVICE_BACKENDS; },
@@ -706,6 +603,7 @@ function deviceAdminPrune() {
         sameRecord: (current, expected) => isDeepStrictEqual(current, expected),
         withRecordLock: (ownerId, stateKey, deviceId, decide) => withAdminOwnerDeviceOperation(ownerId, stateKey, deviceId, decide),
         removeRecord: (ownerId, backend, expected) => transitionOwnerDeviceRecordWithPhysicalLease(ownerId, backend, expected, null),
+        releaseWindowsClaim: (ownerId, backend, device) => { releaseWindowsSandboxLockForOwner(ownerId, backend, device); return undefined; },
     });
 }
 
@@ -723,7 +621,8 @@ function formatAllProjectCleanup(result: CleanupAllProjectsResult): string {
         for (const device of project.results) {
             if (device.status === "skipped") {
                 skipped += 1;
-                lines.push(`skipped: ${device.id}  backend=${device.backend}  status=${device.previousStatus}`);
+                lines.push(`skipped: ${device.id}  backend=${device.backend}  status=${device.previousStatus}${device.reason ? `  reason=${device.reason}` : ""}`);
+                if (device.reason) lines.push(`  stop it in its project: ccc devices stop ${device.id}`);
                 continue;
             }
             if (device.status === "failed") {
@@ -905,8 +804,11 @@ function installedMcpSurfaceSmoke(timeoutMs: number, options: SmokeFormatOptions
 function deviceLabWiringDiagnostic(_cwd = process.cwd(), _profile?: string): DeviceLabWiringDiagnostic {
     const stateRoot = join(homedir(), ".ccc/devices");
     const stateExists = existsSync(stateRoot);
-    return { stateRoot, stateExists, context: process.env.container === "docker" ? "container" : "host",
-        environmentRequired: false, ownerResolution: "host-broker-resolve", incomplete: !stateExists };
+    const context = process.env.container === "docker" ? "container" : "host";
+    return { stateRoot, stateExists, context,
+        environmentRequired: false, ownerResolution: "host-broker-resolve", 
+        // On the computer itself the folder comes with the first device.
+        incomplete: context === "container" && !stateExists };
 }
 function semanticHyperVReadiness(readiness: NonNullable<ReturnType<typeof parseHyperVReadiness>>): HyperVReadiness {
     return {
@@ -1371,29 +1273,14 @@ export function devicesCli(args: string[], cwd = process.cwd(), profile?: string
             }
             return 0;
         case "stop": {
-            const deviceId = args[1];
-            if (deviceId === "--all-projects" && args.length === 2) {
+            if (args[1] === "--all-projects" && args.length === 2) {
                 const result = stopAllProjectDevices();
                 (result.ok ? console.log : console.error)(result.text);
                 return result.ok ? 0 : 1;
             }
-            if (!deviceId || args.length !== 2) {
-                console.error("Usage: ccc devices stop <device-id>|--all-projects");
-                return 1;
-            }
-            const result = stopOwnerDevice(deviceId, cwd, profile);
-            (result.ok ? console.log : console.error)(result.text);
-            return result.ok ? 0 : 1;
-        }
-        case "delete": {
-            const deviceId = args[1];
-            if (!deviceId) {
-                console.error("Usage: ccc devices delete <device-id>");
-                return 1;
-            }
-            const result = deleteOwnerDevice(deviceId, cwd, profile);
-            (result.ok ? console.log : console.error)(result.text);
-            return result.ok ? 0 : 1;
+            // The stop of one device goes to the broker.
+            console.error("Usage: ccc devices stop <device-id>|--all-projects");
+            return 1;
         }
         case "prune": {
             if (args.length === 1) {

@@ -10,7 +10,7 @@ export function createTaskLine(app: App) {
     let at: {project: string; session: string} | undefined;
     reading.reader({of:() => at,place:problem,waiting:"",events:["task.changed","session.*","agent.activity","inbox.changed"],about:e => !e.project || e.project === at?.project,
         async read({project,session},signal) {
-            const {tasks} = await app.request<{tasks: TaskRow[]}>("taskList",{project},signal);
+            const {tasks} = await app.request("taskList",{project},signal);
             return tasks.filter(t => t.session === session && t.shown.state !== "done").sort((a,b) => b.changed - a.changed);
         },
         draw(own) {

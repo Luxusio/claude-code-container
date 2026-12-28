@@ -36,19 +36,19 @@ Hyper-V is exposed through `packages/device-lab/src/host-control/hyper-v/index.t
 compatibility facade. Internal callers must import the new boundary directly,
 so obsolete dependency direction cannot survive unnoticed.
 
-Hyper-V host programs are migrated from TypeScript-generated PowerShell to
-package-owned `.ps1` and `.psm1` assets under
-`scripts/host-control/hyper-v/`. TypeScript owns typed request construction,
-identity and path validation, operation selection, and bounded JSON
-serialization. PowerShell reads a versioned JSON request from stdin, rejects
-missing or additional fields, and returns the existing bounded JSON response.
-User-controlled values are data and are never interpolated into executable
-PowerShell source.
+Operations on a running host go through the typed client of `packages/hyper-v`, whose
+one PowerShell program reads a versioned JSON request from stdin, rejects missing or
+additional fields, and returns bounded JSON. User-controlled values are data and are
+never interpolated into executable PowerShell source. Its hash is pinned in
+`packages/hyper-v/src/low-level/powershell-transport.ts`.
 
-Every migrated asset is listed in the typed `powershell-manifest.ts`. Cross-platform
-contract checks run during every build. When PowerShell is available, the
-native `System.Management.Automation` parser validates every script and module;
-the Windows CI lane additionally runs pinned PSScriptAnalyzer and Pester
+The builders that remain here produce the programs without a typed operation: setup,
+readiness, base images, the create prologue and guest provisioning media, plus the
+previews that a dry run prints. A builder without a production caller is removed;
+`src/__tests__/architecture/guard-hyper-v.test.ts` checks that.
+
+When PowerShell is available, the native `System.Management.Automation` parser validates
+every program; the Windows CI lane additionally runs pinned PSScriptAnalyzer and Pester
 versions against PowerShell 5.1. Hyper-V permissions, VM boot, DHCP, and guest
 transport remain real-host E2E concerns, but syntax, contract shape, and pure
 selection logic must fail before Level 3 execution.
@@ -57,10 +57,10 @@ The Hyper-V layer is split into:
 
 - `contracts.ts`: transport-independent types and constants
 - `core.ts`: bounded process execution, PowerShell framing, and shared validation
-- `host.ts` and `vm-create.ts`: host readiness, networking, and VM construction
+- `host.ts`, `vm-create.ts` and `vm-create-prologue.ts`: host readiness, setup, and VM construction
 - `images.ts`: base-image acquisition and validation
 - `windows-guest.ts` and `linux-guest.ts`: guest provisioning and command transport
-- `lifecycle.ts` and `snapshots.ts`: VM lifecycle and checkpoint operations
+- `lifecycle.ts`: previews of the VM lifecycle operations
 - `observations.ts`: bounded parsing of provider output
 - `index.ts`: deliberate package entrypoint
 

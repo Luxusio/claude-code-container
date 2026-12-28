@@ -7,22 +7,9 @@ status: current
 # REQ — Checkpoint observation must tolerate Get-VMSnapshot visibility lag
 
 ## Requirement
-`New-CccVmSnapshot` (packages/device-lab/powershell/Ccc.HyperV.Snapshots.psm1) MUST,
-after `Checkpoint-VM`, tolerate the lag between the checkpoint being created and
-`Get-VMSnapshot` reporting it. The post-create observation MUST re-fetch the VM
-object and bounded-retry the snapshot query until the expected snapshot appears
-(≈10 × 500 ms), BEFORE asserting count/id/name/type:
-
-```
-$Snapshots = @(); $AllSnapshots = @()
-for ($ObsAttempt = 1; $ObsAttempt -le 10; $ObsAttempt++) {
-    $Vm = & $VmReader $Vm.Id
-    $AllSnapshots = @(& $SnapshotReader $Vm)
-    $Snapshots = @($AllSnapshots | Where-Object { $_.Name -eq $SnapshotName })
-    if ($Snapshots.Count -ge 1) { break }
-    Start-Sleep -Milliseconds 500
-}
-```
+The snapshot adapter (packages/device-lab/src/device-lab/broker/hyper-v/snapshots.ts) MUST take the
+identity of a new checkpoint from `Checkpoint-VM -Passthru`, and MUST then tolerate the
+lag until `Get-VMSnapshot` reports that exact ID before it publishes the snapshot.
 
 It MUST NOT create a second checkpoint on a transiently-empty read.
 
@@ -41,22 +28,18 @@ The correct handling is to WAIT for the existing checkpoint to become visible, n
 to create another one.
 
 ## Invariant / consistency
-- The Standard fallback remains EXCEPTION-triggered only (`if ($CheckpointFailure)`),
-  restoring/quarantining the VM CheckpointType as before — it must not be triggered
-  by a transiently-empty observation read.
-- Bounded retry + `$Vm` re-fetch is a legitimate eventual-visibility pattern,
-  consistent with the module's other bounded retries (delete Stop-VM/Remove-VM).
-- Non-masking: after the retry bound, the precise
-  hyper-v-snapshot-observed-{none-created,name-mismatch,duplicate,id,name,type}
-  assertions still fire, so a genuine failure is still identifiable.
+- After the bounded wait the missing checkpoint is still reported, so a genuine
+  failure stays identifiable.
 
 ## Regression coverage
-- Native PowerShell parser (test:hyper-v:powershell) validates the module.
+- `src/__tests__/hyper-v-windows-snapshot-adapter.test.ts`
 
 ## History
 - v1: exception-only fallback; single immediate observation → visibility lag
   produced false `observed-none-created`. Superseded.
 - v2 (WRONG): fell back to Standard on a missing snapshot → duplicated the
   already-created production checkpoint (ambiguous). Reverted.
-- v3 (current): observation re-fetches `$Vm` and bounded-retries until the created
+- v3: observation re-fetches `$Vm` and bounded-retries until the created
   checkpoint is visible; no second checkpoint on an empty read.
+- v4 (current): the typed client gets the ID from `Checkpoint-VM -Passthru` and
+  waits for that exact ID.

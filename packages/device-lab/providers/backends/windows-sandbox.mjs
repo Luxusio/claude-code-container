@@ -483,8 +483,9 @@ function resetWindowsHelperSessionMarkers(helper) {
     }
 }
 
+/** Without a stated encoding PowerShell writes window titles and errors in the code page of the console. */
 function powershellEncodedCommand(script) {
-    return Buffer.from(script, "utf16le").toString("base64");
+    return Buffer.from(`[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n${script}`, "utf16le").toString("base64");
 }
 
 function quoteWindowsProcessArgument(value) {
@@ -950,6 +951,11 @@ async function waitForWindowsSandboxMinimizeConfirmation(resultPath, timeoutMs =
     return { ok: false, result: "", timedOut: true, error: `Windows Sandbox window was not minimized within ${timeoutMs}ms` };
 }
 
+/** Ends a file that served only to hand something over. */
+function discardHelperOutput(path) {
+    try { rmSync(path, { force: true }); } catch { /* the guest may still hold it; it goes with the device */ }
+}
+
 async function windowsHelperRequest(device, type, payload = {}, requestedTimeoutMs = OPERATION_USUAL_MS) {
     const timeoutMs = operationLimitMs(requestedTimeoutMs);
     const deadline = Date.now() + timeoutMs;
@@ -987,6 +993,10 @@ async function windowsHelperRequest(device, type, payload = {}, requestedTimeout
     const id = randomUUID();
     const requestPath = join(helper.inboxDir, `${id}.json`);
     const responsePath = join(helper.outboxDir, `${id}.json`);
+    const discardFiles = () => {
+        for (const path of [requestPath, `${requestPath}.taken`, responsePath, `${responsePath}.tmp`]) discardHelperOutput(path);
+    };
+    const answered = response => { discardFiles(); return { helper, response }; };
     writeFileAtomically(requestPath, JSON.stringify({ id, type, ...payload }, null, 2));
 
     let requestFallback = null;
@@ -997,12 +1007,13 @@ async function windowsHelperRequest(device, type, payload = {}, requestedTimeout
             const parsed = tryReadJsonFile(responsePath);
             if (parsed.ok && parsed.value && typeof parsed.value === "object" && !Array.isArray(parsed.value)
                 && parsed.value.id === id && parsed.value.type === type) {
-                if (Date.now() <= deadline) return { helper, response: parsed.value };
+                if (Date.now() <= deadline) return answered(parsed.value);
                 break;
             }
             lastResponseParseError = parsed.ok ? "response id or type mismatch" : parsed.error;
         }
-        if (!requestFallback && Date.now() >= requestFallbackAt) {
+        // A recording lives in the helper that keeps running. One that answers a single request would lose it.
+        if (!requestFallback && !type.startsWith("record_") && Date.now() >= requestFallbackAt) {
             const discovery = windowsDiscovery();
             if (discovery.available) {
                 requestFallback = await runWindowsHelperRequestOnce(device, helper, discovery.wsb, requestPath, responsePath, deadline - Date.now());
@@ -1013,7 +1024,7 @@ async function windowsHelperRequest(device, type, payload = {}, requestedTimeout
                 const parsed = tryReadJsonFile(responsePath);
                 if (parsed.ok && parsed.value && typeof parsed.value === "object" && !Array.isArray(parsed.value)
                     && parsed.value.id === id && parsed.value.type === type) {
-                    if (Date.now() <= deadline) return { helper, response: parsed.value };
+                    if (Date.now() <= deadline) return answered(parsed.value);
                     break;
                 }
                 lastResponseParseError = parsed.ok ? "response id or type mismatch" : parsed.error;
@@ -1044,10 +1055,7 @@ async function windowsHelperRequest(device, type, payload = {}, requestedTimeout
         requestFallback?.attempts?.length ? `Request exec attempts: ${execAttemptSummary(requestFallback.attempts)}` : "",
     ];
     const error = `Windows Sandbox helper did not respond within ${timeoutMs}ms. ${diagnostics.filter(Boolean).join(" | ")}`;
-    rmSync(requestPath, { force: true });
-    rmSync(`${requestPath}.taken`, { force: true });
-    rmSync(responsePath, { force: true });
-    rmSync(`${responsePath}.tmp`, { force: true });
+    discardFiles();
     return { helper, error, helperDiagnostic: {
         stage: "response-timeout",
         logEvidence: windowsSandboxHelperLogEvidence(helper.downloadsDir),
@@ -1324,6 +1332,7 @@ const windowsDesktopPorts = {
     },
     copyDownload: (source, destination) => {
         const result = copyWindowsSandboxFile(source, destination, "windows-helper-download", WINDOWS_SANDBOX_OUTPUT_LIMIT_BYTES);
+        discardHelperOutput(source);
         return { ok: result.ok, evidence: { kind: "copy", result } };
     },
 };
@@ -1368,7 +1377,7 @@ const windowsAccessPorts = {
             const reason = (carrier && "code" in carrier ? carrier.code : undefined)
                 || (carrier && "message" in carrier ? carrier.message : undefined) || String(error);
             return { kind: "invalid", reason: String(reason) };
-        }
+        } finally { discardHelperOutput(path); }
     },
 };
 const windowsAccess = createDesktopDeviceAccess(windowsAccessPorts);
@@ -1395,7 +1404,11 @@ const windowsRecordingNative = {
         return result.error ? { error: result.error } : { response: result.response, helper: result.helper };
     },
     verifiedArchivePath: (helper, path, name) => verifiedHelperOutputPath(helper, path, name),
-    copyFile: (source, destination) => copyWindowsSandboxFile(source, destination, "windows-helper-recording", WINDOWS_SANDBOX_OUTPUT_LIMIT_BYTES),
+    copyFile: (source, destination) => {
+        const result = copyWindowsSandboxFile(source, destination, "windows-helper-recording", WINDOWS_SANDBOX_OUTPUT_LIMIT_BYTES);
+        if (result.ok) discardHelperOutput(source);
+        return result;
+    },
 };
 const windowsRecording = createDirectRecording(windowsRecordingNative);
 /** @param {import('../domain/direct-recording.mjs').RecordingOutcome|undefined} outcome

@@ -25,7 +25,7 @@ export interface EnvironmentPorts {
     /** Reads only. Runs outside this process, because the container code waits synchronously. */
     observe(place: Place): Promise<Observation>;
     /** Whether new work may start in a container that can control the Docker of this computer. */
-    socketAllowed(): boolean;
+    socketAllowed(place: Place): boolean;
     files(place: Place, container: string): Promise<Files | undefined>;
     /** Starts a process that outlives this server and reports through the operation store. */
     launch(job: Job): void;

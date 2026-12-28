@@ -2641,7 +2641,7 @@ setInterval(() => {}, 1000);
         mkdirSync(join(homeDir, ".ccc/devices/broker"), { recursive: true });
         const foreignRuntime = {
             ownerId: "0000000000000000",
-            pid: 99999999,
+            pid: process.pid,
             host: "127.0.0.1",
             port: 65529,
             managedBy: "device-lab-mcp",
@@ -2681,7 +2681,7 @@ setInterval(() => {}, 1000);
         const requestedPort = await freePort();
         const foreignRuntime = {
             ownerId: "0000000000000000",
-            pid: 99999999,
+            pid: process.pid,
             host: "127.0.0.1",
             port: requestedPort + 1,
             managedBy: "ccc-host",
@@ -3574,6 +3574,8 @@ describe("owned broker child supervision", () => {
             verifiedBrokerProcess: unexpected, invalidateBrokerSetup: unexpected,
             verifiedOwnedLegacyBrokerProcess: unexpected, currentOperation: unexpected,
             setupCacheKey: unexpected, launchOwnedBroker: unexpected, cleanupOwner: unexpected,
+            brokerEnded: () => false, brokerBelongsToHost: () => false, usedByOthers: vi.fn(() => false),
+            joinUsers: vi.fn(() => undefined), callsRunning: () => false,
         };
         return { ports, children, child, runtime, supervision: createBrokerSupervision(ports) };
     }
@@ -3585,6 +3587,66 @@ describe("owned broker child supervision", () => {
         expect(f.ports.terminateBrokerProcess).not.toHaveBeenCalled();
         expect(f.ports.removeBrokerRuntime).not.toHaveBeenCalled();
         expect(f.children.size).toBe(0);
+    });
+
+    it.each(["exit", "shutdown"])("leaves a broker that another server uses to itself at the %s", async way => {
+        const f = fixture();
+        vi.mocked(f.ports.usedByOthers).mockReturnValue(true);
+        if (way === "exit") f.supervision.cleanupOwnedOnExit();
+        else await f.supervision.cleanupOwnedChildren();
+        expect(f.ports.signalChild).not.toHaveBeenCalled();
+        expect(f.ports.terminateBrokerProcess).not.toHaveBeenCalled();
+        expect(f.ports.removeBrokerRuntime).not.toHaveBeenCalled();
+        expect(f.children.size).toBe(0);
+    });
+
+    describe("without an answer of the broker", () => {
+        const none = { available: false as const, selected: null, attempts: [] };
+        function silent() {
+            const f = fixture();
+            const launched = vi.fn(async () => ({ kind: "failed" as const, runtime: null, detail: "stop here", diagnostics: { command: "", args: [], logPath: "" } }));
+            Object.assign(f.ports, {
+                currentOperation: () => undefined, setupCacheKey: () => "", invalidateBrokerSetup: () => undefined,
+                normalizeLaunchOptions: () => ({ host: "127.0.0.1", hostCandidates: ["127.0.0.1"], port: 17373, timeoutMs: 1, launchTimeoutMs: 1, silenceMs: 1, command: "", args: [] }),
+                probeBrokerHealth: vi.fn(async () => none), waitForBrokerHealth: vi.fn(async () => none),
+                terminateVerifiedBrokerRuntime: vi.fn(async () => ({ ok: true })), launchOwnedBroker: launched,
+            });
+            return { ...f, launched, supervision: createBrokerSupervision(f.ports) };
+        }
+
+        it("does not start one in a container, but says where to start it", async () => {
+            const f = silent();
+            f.ports.brokerBelongsToHost = () => true;
+            f.runtime.ownerId = "another";
+            expect(await f.supervision.ensure()).toMatchObject({ ok: false, error: "host-broker-not-answering", remedy: expect.stringContaining("ccc devices broker") });
+            expect(f.launched).not.toHaveBeenCalled();
+            expect(f.ports.removeBrokerRuntime).not.toHaveBeenCalled();
+        });
+
+        it.each(["owner", "another"])("replaces the record of an ended broker of %s", async ownerId => {
+            const f = silent();
+            f.ports.brokerEnded = () => true;
+            f.runtime.ownerId = ownerId;
+            await f.supervision.ensure();
+            expect(f.ports.removeBrokerRuntime).toHaveBeenCalledWith(f.runtime);
+            expect(f.ports.terminateVerifiedBrokerRuntime).not.toHaveBeenCalled();
+            expect(f.launched).toHaveBeenCalledOnce();
+        });
+
+        it("replaces a hung one that nobody else uses", async () => {
+            const f = silent();
+            await f.supervision.ensure();
+            expect(f.ports.terminateVerifiedBrokerRuntime).toHaveBeenCalledWith(f.runtime, 3000, { statusBroker: null, silent: true });
+            expect(f.launched).toHaveBeenCalledOnce();
+        });
+
+        it.each(["another server", "another call"])("waits for one that works for %s", async who => {
+            const f = silent();
+            if (who === "another call") f.ports.callsRunning = () => true;
+            else vi.mocked(f.ports.usedByOthers).mockReturnValue(true);
+            expect(await f.supervision.ensure()).toMatchObject({ ok: false, error: "broker-busy" });
+            expect(f.ports.terminateVerifiedBrokerRuntime).not.toHaveBeenCalled();
+        });
     });
 
     it("does not signal a successor process or erase its runtime evidence", async () => {

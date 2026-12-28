@@ -3,6 +3,14 @@ import type { MenuItem } from "./molecules/menu";
 export type Items = () => MenuItem[] | Promise<MenuItem[]>;
 const isKey = (event: KeyboardEvent) => event.key === "ContextMenu" || event.key === "F10" && event.shiftKey;
 let asked = 0;
+/** Windows asks for the menu of the browser when the menu key goes up. By then the own one is open. */
+function quiet() {
+    const stop = new AbortController(), {signal} = stop;
+    document.addEventListener("contextmenu",event => { event.preventDefault(); event.stopPropagation(); },{capture:true,signal});
+    // Its event comes right after the one of the key.
+    document.addEventListener("keyup",() => { setTimeout(() => stop.abort(),100); },{capture:true,signal});
+    document.addEventListener("pointerdown",() => stop.abort(),{capture:true,signal});
+}
 
 /** Gives an element a menu for the right mouse button, and for the menu key while the focus is in it. Works in every list.
  *  The menu itself comes with the first use, because the first view does without it. */
@@ -19,6 +27,10 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
     }
     element.addEventListener("contextmenu",event => void show(event,{x:event.clientX,y:event.clientY}));
     // Before the browser makes an event of the mouse out of it, which would have no place.
-    element.addEventListener("keydown",event => { if (isKey(event)) void show(event); });
+    element.addEventListener("keydown",event => {
+        if (!isKey(event)) return;
+        if (event.key === "ContextMenu") quiet();
+        void show(event);
+    });
     return element;
 }

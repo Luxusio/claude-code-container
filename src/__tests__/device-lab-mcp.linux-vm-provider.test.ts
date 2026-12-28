@@ -101,6 +101,9 @@ function runtimeExitFixture(pid: number) {
     return { exit: () => { exited = true; } };
 }
 
+/** Each machine keeps the keys of its own guest. */
+const hostKey = (labDir: string) => ["-o", `UserKnownHostsFile="${join(labDir, "known_hosts").replace(/\\/g, "/")}"`];
+
 describe("device-lab Linux VM container-QEMU provider", () => {
     const roots: string[] = [];
 
@@ -163,7 +166,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             boundedSource: () => ({ ok: true, path: null }), resolveSshKey: () => ({ ok: true, path: null }), clock: () => "now",
             removeLabDirectory: unexpected, resolveBaseImage: unexpected, validateDisk: unexpected, diskExists: unexpected,
             imageDiskTargetApplication: unexpected, providerStatus: unexpected, launch: unexpected, runtimeId: unexpected,
-            inspectRuntime: unexpected, waitRuntimeExit: unexpected, legacyKillAvailable: unexpected, legacyKill: unexpected,
+            inspectRuntime: unexpected, waitRuntimeExit: unexpected, requestPowerDown: unexpected, legacyKillAvailable: unexpected, legacyKill: unexpected,
             signalRuntime: unexpected, provisionGuestAgent: unexpected,
         };
         const app = createQemuLifecycleApplication(ports);
@@ -283,6 +286,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             readLab: () => { trace.push("read"); return { ok: true, lab: retained }; },
             inspectRuntime: () => ({ status: "match" }),
             waitRuntimeExit: () => { trace.push("exit-confirmed"); return { exited: true }; },
+            requestPowerDown: unexpected,
             legacyKillAvailable: () => true,
             legacyKill: (pid) => { trace.push(["kill", pid]); return undefined; },
             clock: () => { trace.push("clock"); return "stopped-time"; },
@@ -350,6 +354,30 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         expect(trace).toEqual([["kill", 4242], ["remove", "stopped"]]);
         expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(expect.objectContaining({ runtimeState: "stopped", runtime: null }));
         expect(existsSync(createdLab.paths.labDir)).toBe(true);
+    });
+
+    it.skipIf(process.platform === "win32").each([
+        { guest: "listens", ending: "process.exit(0)", warned: false },
+        { guest: "does not listen", ending: "", warned: true },
+    ])("asks the system of a machine to shut down before it cuts the power, when it $guest", async ({ ending, warned }) => {
+        const root = tempRoot(), env = { CCC_PROFILE: "powerdown", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready" };
+        const lab = createLab({ name: "Power Down" }, { env, stateRoot: root }).lab;
+        assert.ok(lab);
+        const received = join(lab.paths.labDir, "received");
+        const child = spawn(process.execPath, ["-e", `
+            require("node:net").createServer(socket => { socket.write("QEMU monitor\\r\\n(qemu) "); socket.on("error", () => {});
+                socket.on("data", text => { require("node:fs").writeFileSync("received", text); ${ending} }); })
+                .listen("qemu-monitor.sock", () => console.log("ready"));`], { cwd: lab.paths.labDir, stdio: ["ignore", "pipe", "ignore"] });
+        try {
+            await new Promise<void>((ready, failed) => { child.stdout.once("data", () => ready()); child.once("error", failed); });
+            const identity = await runtimeIdentity.waitForProcessIdentity(child.pid, 2000);
+            expect(startLab({ labId: lab.id }, { env, stateRoot: root, qemuPath: "/usr/bin/qemu-system-x86_64", kvmAvailable: true,
+                commandRunner: () => ({ ok: true, pid: child.pid, processIdentity: identity }) }).ok).toBe(true);
+            const stopped = stopLab({ labId: lab.id, timeoutMs: 1500 }, { env, stateRoot: root });
+            expect(stopped).toMatchObject({ ok: true, stopped: true });
+            expect("warning" in stopped).toBe(warned);
+            expect(readFileSync(received, "utf8")).toBe("system_powerdown\n");
+        } finally { child.kill("SIGKILL"); }
     });
 
     it.skipIf(process.platform !== "linux")("stops its same-parent native child synchronously before deleting owned storage", async () => {
@@ -594,7 +622,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         }));
     });
 
-    it("keeps strict force/copy decisions and earlier format files on overwrite", () => {
+    it("keeps strict force/copy decisions and replaces the copy on overwrite", () => {
         const root = tempRoot(), env = { CCC_PROFILE: "import-overwrite" };
         mkdirSync(join(root, "incoming"));
         writeFileSync(join(root, "incoming", "disk.qcow2"), "old-image");
@@ -615,7 +643,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         assert.ok("path" in replacedImage && typeof replacedImage.path === "string");
         const replacedImagePath = replacedImage.path;
         expect(replaced.image).toEqual(expect.objectContaining({ copied: true, format: "raw", sizeBytes: 9, createdAt: "fixed-time", updatedAt: "fixed-time" }));
-        expect(readFileSync(firstImagePath, "utf8")).toBe("old-image");
+        expect(existsSync(firstImagePath)).toBe(false);
         expect(readFileSync(replacedImagePath, "utf8")).toBe("new-image");
         const reference = importImage({ name: "Reference", sourcePath: "incoming/disk.raw", copy: false }, options);
         const referenceImage = reference.image;
@@ -642,10 +670,9 @@ describe("device-lab Linux VM container-QEMU provider", () => {
 
         const blocked = join(root, "owners", ownerId(env), "images", "blocked");
         mkdirSync(join(blocked, "base.raw"), { recursive: true });
-        expect(() => importImage({ name: "Blocked", sourcePath: "incoming/disk.raw" }, {
-            env, stateRoot: root, now: "never",
-        })).toThrow();
-        expect(readdirSync(blocked)).toEqual(["base.raw"]);
+        const beside = importImage({ name: "Blocked", sourcePath: "incoming/disk.raw" }, { env, stateRoot: root, now: "never" });
+        expect(beside.ok).toBe(true);
+        expect(readdirSync(blocked)).toEqual([expect.stringMatching(/^base-[0-9a-f-]{36}\.raw$/), "base.raw", "image.json"]);
 
         const renameBlocked = join(root, "owners", ownerId(env), "images", "rename-blocked");
         mkdirSync(join(renameBlocked, "image.json"), { recursive: true });
@@ -2241,7 +2268,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             expect.objectContaining({ name: "guest-ssh-readiness", status: check, exitStatus: status }),
         ]) }, target: { readiness: state, attachable: ok } });
         expect(execute).toHaveBeenCalledExactlyOnceWith(executable,
-            ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "--", "ccc@127.0.0.1", "test -f /tmp/ready"],
+            [...hostKey(lab.paths.labDir), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "--", "ccc@127.0.0.1", "test -f /tmp/ready"],
             { cwd: lab.paths.labDir, env, timeoutMs: 4321 });
         const returned = JSON.parse(JSON.stringify(response));
         const persisted = JSON.parse(readFileSync(join(lab.paths.labDir, "lab.json"), "utf8")).readiness;
@@ -2404,7 +2431,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             transport: expect.objectContaining({ guestPath: "/artifacts/run", files: 0, bytes: 0 }),
         }));
         expect(calls).toEqual(expect.arrayContaining([
-            expect.objectContaining({ command: "/usr/bin/scp", args: expect.arrayContaining(["ccc@127.0.0.1:/artifacts/run/.", expect.stringContaining("ssh-pull/")]) }),
+            expect.objectContaining({ command: "/usr/bin/scp", args: expect.arrayContaining(["ccc@127.0.0.1:/artifacts/run/.", expect.stringMatching(/\.ssh-pull\.pull-[0-9a-f-]{36}\/$/)]) }),
         ]));
         expect(JSON.stringify(pulled)).not.toContain(JSON.stringify(keyPath).slice(1, -1));
     });
@@ -2442,8 +2469,8 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             const execute = vi.fn((command: string, args: string[], runOptions: { cwd: string; env: Record<string, string | undefined>; timeoutMs: number }) => {
                 const selected = step === "mkdir" || command === receiver;
                 if (action === "pull") {
-                    expect(existsSync(join(destination, "old.txt"))).toBe(false);
-                    writeFileSync(join(destination, ok ? "complete.txt" : "partial.txt"), ok ? "hello" : "partial");
+                    expect(existsSync(join(destination, "old.txt"))).toBe(true);
+                    writeFileSync(join(args.at(-1) ?? "", ok ? "complete.txt" : "partial.txt"), ok ? "hello" : "partial");
                 }
                 return { ok: selected ? ok : true, status: selected ? status : 0, command, args,
                     stdout: `native ${sender}; secondary ${receiver}`,
@@ -2462,19 +2489,19 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             expect(parsed.ok).toBe(ok);
             expect(parsed.result).toEqual(step === "mkdir"
                 ? { ok: false, action: "push", step: "mkdir", result: projected }
-                : { ok, action, kind: "<provider-internal>", result: projected });
+                : { ok, action, kind: expect.any(String), result: projected });
             for (const providerPath of [sender, receiver, keyPath, lab.paths.labDir]) {
                 expect(parsed.result.result.stdout).not.toContain(providerPath);
                 expect(parsed.result.result.stderr).not.toContain(providerPath);
             }
             const runOptions = { cwd: lab.paths.labDir, env, timeoutMs: 4321 };
             const mkdirCall = [sender,
-                ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "--",
+                [...hostKey(lab.paths.labDir), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "--",
                     "ccc@127.0.0.1", "mkdir -p /workspace/app"], runOptions];
             const copyCall = [receiver,
-                ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-P", "2222", "-i", keyPath, "-r", "--",
+                [...hostKey(lab.paths.labDir), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-P", "2222", "-i", keyPath, "-r", "--",
                     ...(action === "push" ? [`${lab.paths.workspaceDir}/.`, "ccc@127.0.0.1:/workspace/app/"]
-                        : ["ccc@127.0.0.1:/artifacts/run/.", `${destination}/`])], { ...runOptions, timeoutMs: 450000 }];
+                        : ["ccc@127.0.0.1:/artifacts/run/.", expect.stringMatching(/\.native-transfer\.pull-[0-9a-f-]{36}\/$/)])], { ...runOptions, timeoutMs: 450000 }];
             expect(execute.mock.calls).toEqual(action === "pull" ? [copyCall] : step === "mkdir" ? [mkdirCall] : [mkdirCall, copyCall]);
             expect(readFileSync(keyPath, "utf8")).toBe("fixture-key");
             if (ok) {
@@ -2486,7 +2513,9 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             } else {
                 expect(parsed.error).toBe(`guest-${action}-failed`);
                 expect(parsed[action === "push" ? "cleanedStagedPath" : "cleanedDestination"]).toBe(true);
-                expect(existsSync(action === "push" ? lab.paths.workspaceDir : destination)).toBe(false);
+                if (action === "push") expect(existsSync(lab.paths.workspaceDir)).toBe(false);
+                else expect(readdirSync(destination)).toEqual(["old.txt"]);
+                expect(readdirSync(lab.paths.artifactsDir).filter(name => name.includes(".pull-"))).toEqual([]);
             }
             const operation = {
                 type: `guest_${action}${ok ? "" : "_failed"}`,
@@ -2570,7 +2599,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         expect(executed).not.toHaveProperty("lab");
         expect(calls).toEqual([expect.objectContaining({
             command: "/usr/bin/ssh",
-            args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "--", "ccc@127.0.0.1", "uname -a"],
+            args: [...hostKey(createdLabDir), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2222", "-i", keyPath, "--", "ccc@127.0.0.1", "uname -a"],
             timeoutMs: 600000,
             cwd: createdLabDir,
         })]);
@@ -2637,7 +2666,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         } else {
             expect(calls).toEqual([{
                 command: nextSsh,
-                args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2244", "-i", keyPath, "--", "ccc@127.0.0.1", "printf 'hello rediscovery'"],
+                args: [...hostKey(lab.paths.labDir), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-p", "2244", "-i", keyPath, "--", "ccc@127.0.0.1", "printf 'hello rediscovery'"],
                 cwd: lab.paths.labDir, env, timeoutMs: 4321,
             }]);
             assert.ok("result" in executed);
@@ -3344,12 +3373,14 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         expect(readFileSync(metadata, "utf8")).toBe(before);
     });
 
-    it("lists snapshots while running but refuses mutation and permits stopped metadata-only snapshots", () => {
+    it("lists snapshots while running but refuses mutation, and makes none without a disk", () => {
         const root = tempRoot(), env = { CCC_PROFILE: "snapshot-metadata", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready" };
         const created = createLab({ name: "Snapshot Metadata" }, { env, stateRoot: root });
         assert.ok(created.lab);
-        const options = { env, stateRoot: root, commandRunner: () => { throw new Error("unexpected disk command"); } };
-        expect(snapshotLab("create", { labId: created.lab.id, snapshotName: "baseline" }, options)).toMatchObject({ ok: true, disk: { diskSnapshot: false } });
+        const options = { env, stateRoot: root, qemuImgPath: "/usr/bin/qemu-img", commandRunner: () => ({ ok: true, status: 0 }) };
+        expect(snapshotLab("create", { labId: created.lab.id, snapshotName: "baseline" }, options)).toMatchObject({ ok: false, error: "disk-image-not-found" });
+        writeFileSync(created.lab.image.diskImage, "disk");
+        expect(snapshotLab("create", { labId: created.lab.id, snapshotName: "baseline" }, options)).toMatchObject({ ok: true, disk: { ok: true } });
         expect(snapshotLab("create", { labId: created.lab.id, snapshotName: "baseline" }, options)).toMatchObject({ ok: false, error: "snapshot-already-exists" });
         expect(snapshotLab("restore", { labId: created.lab.id, snapshotName: "missing" }, options)).toMatchObject({ ok: false, error: "snapshot-not-found" });
         expect(snapshotLab("delete", { labId: created.lab.id, snapshotName: "missing" }, options)).toMatchObject({ ok: false, error: "snapshot-not-found" });
@@ -3523,13 +3554,11 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         });
         expect(pushed).toEqual(expect.objectContaining({
             ok: true,
-            result: expect.objectContaining({ ok: true, copied: true, message: "<provider-internal>" }),
+            result: expect.objectContaining({ ok: true, copied: true, message: "ssh token secret <provider-internal>" }),
             transport: expect.objectContaining({ guestPath: "/workspace/app", files: 2, bytes: 26 }),
         }));
         expect(readFileSync(join(createdLab.paths.workspaceDir, "README.md"), "utf8")).toBe("hello");
-        expect(JSON.stringify(pushed)).not.toContain("secret");
-        expect(JSON.stringify(pushed)).not.toContain("token");
-        expect(JSON.stringify(pushed)).not.toContain("ssh");
+        expect(pushed.result).not.toHaveProperty("args");
         expect(JSON.stringify(pushed)).not.toContain("socket");
         expect(calls).toEqual([
             expect.objectContaining({
@@ -3577,7 +3606,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         ]));
     });
 
-    it("retains the current pull destination when transport throws before recording completion", () => {
+    it("keeps the earlier pull destination when transport throws before recording completion", () => {
         const root = tempRoot();
         const env = { CCC_PROFILE: "guest-throw", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready" };
         const created = createLab({ name: "Guest Throw VM" }, { env, stateRoot: root });
@@ -3603,8 +3632,8 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             },
         }); } catch (error) { observed = error; }
         expect(observed).toBe(fault);
-        expect(existsSync(join(destination, "old.txt"))).toBe(false);
-        expect(readFileSync(join(destination, "partial.txt"), "utf8")).toBe("partial");
+        expect(readdirSync(destination)).toEqual(["old.txt"]);
+        expect(readdirSync(created.lab.paths.artifactsDir)).toEqual(["current"]);
         const persisted = JSON.parse(readFileSync(join(created.lab.paths.labDir, "lab.json"), "utf8"));
         expect(persisted.fileOperations ?? []).toEqual([]);
         expect(persisted.runtimeState).toBe("running");
@@ -3676,7 +3705,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             ok: false,
             error: "guest-push-failed",
             cleanedStagedPath: true,
-            result: { ok: false, message: "<provider-internal>" },
+            result: { ok: false, message: "failed(path=<provider-internal>)" },
         }));
         expect(existsSync(startedLab.paths.workspaceDir)).toBe(false);
         expect(failedPush.lab.fileOperations).toEqual(expect.arrayContaining([
@@ -3701,7 +3730,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             ok: false,
             error: "guest-pull-failed",
             cleanedDestination: true,
-            result: { ok: false, message: "<provider-internal>" },
+            result: { ok: false, message: "scp failed <provider-internal>" },
         }));
         expect(existsSync(partialDestination)).toBe(false);
         expect(failedPull.lab.fileOperations).toEqual(expect.arrayContaining([
@@ -3806,7 +3835,7 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         }));
     });
 
-    it("rejects file symlinks before workspace sync", (context) => {
+    it("leaves file symlinks behind at a workspace sync and names them", (context) => {
         const root = tempRoot();
         const workspace = mkdtempSync(join(tmpdir(), "ccc-lab-linked-workspace-"));
         roots.push(workspace);
@@ -3821,7 +3850,8 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             stateRoot: root,
             allowedWorkspaceRoots: [workspace],
         });
-        expect(link).toEqual(expect.objectContaining({ ok: false, error: "copy-source-symlink-rejected", path: "link.txt" }));
+        expect(link).toMatchObject({ ok: true, skipped: [{ path: "link.txt", reason: "copy-source-symlink-rejected" }] });
+        expect(readdirSync(created.lab?.paths.workspaceDir ?? "")).toEqual(["target.txt"]);
     });
 
     it("rejects secret-looking filenames before workspace sync", () => {

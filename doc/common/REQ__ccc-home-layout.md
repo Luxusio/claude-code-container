@@ -25,7 +25,7 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 │       └── shared/        # .agents, .omx, .gemini of a profile with separate settings
 ├── run/                   # disposable: locks/, clipboard.port, clipboard.starting.v2,
 │                          # clipboard.<12hex>.port, clipboard.<12hex>.starting,
-│                          # clipboard-files/, bin/
+│                          # clipboard-files/, bin/, clipboard.texts (marks of texts from containers)
 ├── server/                # CCC Web, see doc/terminal/REQ__session-server.md
 ├── repositories/          # repositories that CCC Web cloned
 ├── projects/              # folders of projects that began empty in CCC Web

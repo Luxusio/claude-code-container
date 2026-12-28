@@ -3,6 +3,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AutomationTrigger } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { pastEvents } from "../automation/adapters/past-events.js";
 import { sessionStore } from "../automation/adapters/state.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
@@ -346,6 +347,36 @@ it.each(["all","new"])("asks once before it starts more than that, also through 
     await last.open();
     await taken(last);
     expect([runsOf(last,rule).length,question()]).toEqual([choice === "all" ? 42 : 2,[]]);
+});
+
+it("tells the lists which issue is new to them, and that the user wanted the others", async () => {
+    context.services.contributions!.registerBuiltin("work","1",{steps:[{id:"issue.start",title:"시작",effect:"write",input:{type:"object"},output:{type:"object"},execute:async () => ({output:{}})}]});
+    const s = create(), there = many(31), told: [string,boolean | undefined,number | undefined][] = [];
+    context.services.board = {automatic:async (_rule,issue,event,start) => { told.push([issue.key,event.there,event.since]); start(); }};
+    const issue = (id: string) => ({id,data:{connection:"c",issue:{key:"AB-" + id}}});
+    let emit!: Parameters<AutomationTrigger["watch"]>[1];
+    watch.mockImplementation((_settings,own,_signal,tell) => { emit = own; for (const id of there) own(issue(id)); tell!(); });
+    await s.open();
+    const rule = enable(s,{...draft("fake/issues",{query:"x"}),steps:[{id:"start",type:"issue.start",input:{}}]});
+    await taken(s);
+    expect(told).toEqual([]);
+    reply({notice:"n",id:question()[0].source.id,choice:"all"});
+    emit(issue("new"));
+    await taken(s);
+    expect(told.filter(([,old]) => old)).toEqual([]);
+    // Both count from now on, also where the user had started an issue before.
+    expect(told.every(([,,since]) => since === clock)).toBe(true);
+    expect(told.map(([key]) => key).sort()).toEqual([...there,"new"].map(id => "AB-" + id).sort());
+    expect(runsOf(s,rule)).toHaveLength(32);
+});
+
+it("remembers what was there before also where the conditions do not hold", async () => {
+    const s = create();
+    service(many(40));
+    await s.open();
+    const rule = enable(s,{...draft("fake/issues",{query:"x"}),when:[{value:"{{key}}",is:"exists"}]});
+    await taken(s);
+    expect([question(),runsOf(s,rule),pastEvents.read(rule).length]).toEqual([[],[],40]);
 });
 
 it("takes the question back when the rule is turned off, and asks again when it is on", async () => {

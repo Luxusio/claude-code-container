@@ -3,7 +3,8 @@ import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { ServerError } from "./errors.js";
-import { program } from "./program.js";
+import { startOf } from "../../tool/adapters/local.js";
+import { isTool, type Program } from "../../tool/domain/index.js";
 
 /** The commands with which these CLIs archive a conversation themselves. Nobody else changes their files. */
 const commands: Record<string,(id: string, archived: boolean) => string[]> = {
@@ -38,15 +39,15 @@ export interface ToolArchive {
 }
 /** False: that CLI cannot be asked, because it has no such command or is not installed here. Throws if it refused. */
 export async function archiveInTool({runtime,id,archived,container,cwd,env:more}: ToolArchive): Promise<boolean> {
-    if (!Object.hasOwn(commands,runtime)) return false;
+    if (!Object.hasOwn(commands,runtime) || !isTool(runtime)) return false;
     const [name,...args] = commands[runtime](id,archived);
     if (container) {
         await finished(bindNativeRuntimeInvocation(container.invocation).spawn(["exec","-w",container.cwd,container.containerId,name,...args],{stdio:"ignore"}));
         return true;
     }
     const env = {...terminalEnvironment(cwd),...more};
-    let found: ReturnType<typeof program>;
-    try { found = program(name,env); }
+    let found: Program;
+    try { found = await startOf(runtime,cwd); }
     catch (error) {
         if (error instanceof ServerError && error.code === "runtime-missing") return false;
         throw error;

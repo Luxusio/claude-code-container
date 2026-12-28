@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
 import { getRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "../../container-runtime.js";
+import { ATTACHED, FOLDERS_LABEL, hasFolders } from "../../container/adapters/attached-folders.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
 import { getContainerName, getCurrentImageId, inspectSessionContainerOwnership, isDockerRunning } from "../../docker.js";
+import { placeInContainer } from "../../folder-access.js";
 import { locksDir, normalizeProfile } from "../../home-layout.js";
 import { observeActiveSessionsForContainer } from "../../session.js";
 import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
@@ -56,6 +58,13 @@ export function controlsDocker(id: string): boolean | null | undefined {
     const details = inspect(id);
     return details && holdsSocket(details);
 }
+
+/** Whether the project stands in this running container. One that was started without CCC is empty until CCC attaches the folders. */
+export function hasProject(id: string, root: string): boolean | undefined {
+    const details = inspect(id);
+    return details ? projectIsIn(details,root) : undefined;
+}
+const projectIsIn = (details: Inspected, root: string) => details.Config.Labels?.[FOLDERS_LABEL] !== ATTACHED || hasFolders(details.Id,[placeInContainer(root)]);
 
 /** `unread`: its owner should have a name, but that cannot be read. */
 interface ReadClaim extends Claim { unread?: true }
@@ -123,7 +132,8 @@ export function observeContainer(root: string, profile: string, left = false): O
     const details = inspect(found.containerId);
     if (!details) return {state:"unverified",reason:"container-inspection-unavailable",claims,kept};
     const base = details.Config.Labels?.["ccc.identity.base"], current = getCurrentImageId();
-    return {state:found.running ? "running" : "stopped",id:found.containerId,claims,
+    // Preparing an empty one attaches its folders.
+    return {state:found.running && projectIsIn(details,root) ? "running" : "stopped",id:found.containerId,claims,
         // Without the current image nobody can tell. The next preparation fetches it.
         ...(current ? {outdated:base !== current} : {}),
         socket:holdsSocket(details),

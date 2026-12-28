@@ -14,7 +14,7 @@ import { handleMacosTool, listMacosDevices, macosBackend } from "@ccc/device-lab
 import { handleLinuxVmManagementTool, handleLinuxVmTool, linuxVmBackend, listLinuxVmDevices } from "@ccc/device-lab/providers/backends/linux-vm.mjs";
 import { handleWindowsTool, listWindowsDevices, windowsBackend } from "@ccc/device-lab/providers/backends/windows-sandbox.mjs";
 import { listWindowsVmDevices, windowsVmBackend } from "@ccc/device-lab/providers/backends/windows-vm.mjs";
-import { brokerObservation, observeBrokerStatus, observeBrokerBackends, observeBrokerInventory, invokeBrokerLifecycle, ensureMobileSession, observeMobileSessionStatus, executeMobileEffect, observeActiveApp, brokerDeviceTool, brokerPhysical, implicitBrokerProbeOptions, withBrokerOperation } from "./broker.mjs";
+import { brokerObservation, observeBrokerStatus, observeBrokerBackends, observeBrokerInventory, invokeBrokerLifecycle, ensureMobileSession, observeMobileSessionStatus, executeMobileEffect, observeActiveApp, brokerDeviceTool, brokerPhysical, implicitBrokerProbeOptions, withBrokerOperation, cleanupOwnedBrokerChildren } from "./broker.mjs";
 import { ownerId } from "@ccc/device-lab/providers/context.mjs";
 import { currentDisplayTarget, handleDisplayTool } from "@ccc/device-lab/providers/display/x11.mjs";
 import { evaluateDestructivePolicy } from "./policy/destructive.mjs";
@@ -131,6 +131,7 @@ export function brokerLifecycleExecutionTimeout(args) {
 }
 
 export async function startServer() {
+    const running = new Set();
     const server = new Server(
         { name: "device-lab-mcp", version: "0.1.0" },
         { capabilities: { tools: {} } },
@@ -140,9 +141,17 @@ export async function startServer() {
 
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const { name, arguments: args = {} } = request.params;
-        return deviceRequest.request(name, args);
+        const call = deviceRequest.request(name, args);
+        running.add(call);
+        try { return await call; }
+        finally { running.delete(call); }
     });
 
     const transport = new StdioServerTransport();
     await server.connect(transport);
+    // The transport does not notice a client that is gone. A broker of this server would keep both running.
+    process.stdin.once("end", async () => {
+        await Promise.allSettled(running);
+        await cleanupOwnedBrokerChildren();
+    });
 }

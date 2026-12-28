@@ -1,3 +1,4 @@
+import { createIntent, createStep } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { failure } from "../app/failure";
 import { createReading } from "../app/reading";
@@ -22,7 +23,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     root.replaceChildren(h("header",{},h("h2",{},"내 할 일"),count,add),problem,list);
     const found = reading.reader({of:() => homes.key(),place:problem,events:["task.changed","project.*"],every:60000,
         async read(_all,signal) {
-            const [{tasks},{projects}] = await Promise.all([app.request<{tasks: TaskRow[]}>("taskList",{},signal),app.request<{projects: Named[]}>("projectList",{},signal)]);
+            const [{tasks},{projects}] = await Promise.all([app.request("taskList",{},signal),app.request("projectList",{},signal)]);
             // What an agent noted belongs to its own work.
             return {tasks:tasks.filter(t => t.shown.state === "todo" && !t.session && homes.shows(t.project)).sort((a,b) => b.changed - a.changed),
                 projects:projects.map(({id,name,loose}): Named => ({id,name,...(loose ? {loose} : {})}))};
@@ -38,15 +39,15 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         }});
     const {give} = taskActions(app,found);
     async function create() {
-        const projects = (found.value()?.projects ?? []).filter(p => !p.loose), requestId = crypto.randomUUID();
+        const projects = (found.value()?.projects ?? []).filter(p => !p.loose), adding = createIntent(), making = createStep<{id: string}>();
         const title = input({max:200}), place = select([...projects.filter(p => homes.shows(p.id)).map(p => ({value:p.id,label:p.name})),{value:nowhere,label:"프로젝트 없음"}]);
         title.required = true;
-        let own: string | undefined;
         await form({title:"할 일 추가",action:"추가",failed:error => failure(app,error),body:[field("할 일",title).root,field("프로젝트",place).root],
             async submit() {
                 await app.change({about:"할 일 ‘" + title.value + "’",done:() => "추가했습니다.",run:send => found.during(async () => {
-                    const project = place.value === nowhere ? own ??= (await send<{id: string}>("projectLoose")).id : place.value;
-                    await send("taskAdd",{project,title:title.value,requestId});
+                    const project = place.value === nowhere ? (await making("",() => send("projectLoose"))).id : place.value;
+                    const task = {project,title:title.value};
+                    await adding.run(task,requestId => send("taskAdd",{...task,requestId}));
                 })});
             }});
     }

@@ -1,0 +1,212 @@
+{
+  "desktop/src/main.ts": {
+    "fs": 1
+  },
+  "desktop/src/program.ts": {
+    "fs": 1
+  },
+  "desktop/src/server.ts": {
+    "fs": 1
+  },
+  "device-lab-mcp/src/broker.mjs": {
+    "fs": 1
+  },
+  "device-lab-mcp/src/installed-diagnostic.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/commands.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/display/web-live.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/display/x11-live.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/display/x11.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/file-listing.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/policy/files.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/state/android-avd-storage.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/state/android-emulator-port-allocation.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/state/broker-owner-secret.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/state/owner-device-state.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/state/physical-lease-store.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/state/process-identity.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/state/shared-mutation-lock.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/state/windows-system-powershell.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/providers/transfer-file.mjs": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab-broker.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab-file-identity.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab-owner-state.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab-process-identity.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab-project-state.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab-safe-cleanup.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab-shared-state.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/elevated-network-session.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/image-store.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/network.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/operation-journal.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/state.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/vm-create-compensation.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/vm-create-preflight.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/host-control/hyper-v/powershell-assets.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/program-search.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/project-identity.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/version.ts": {
+    "fs": 1
+  },
+  "packages/device-lab/src/windows-system-powershell.ts": {
+    "fs": 1
+  },
+  "src/agent/presentation/cli.ts": {
+    "fs": 1
+  },
+  "src/clipboard-server.ts": {
+    "fs": 1
+  },
+  "src/clipboard-startup-lock.ts": {
+    "fs": 1
+  },
+  "src/codex-state-ownership.ts": {
+    "fs": 1
+  },
+  "src/container-runtime.ts": {
+    "fs": 1
+  },
+  "src/container/composition/host-directories.ts": {
+    "fs": 1
+  },
+  "src/device-lab-admin.ts": {
+    "fs": 1
+  },
+  "src/device-lab-cleanup.ts": {
+    "fs": 1
+  },
+  "src/docker.ts": {
+    "fs": 1
+  },
+  "src/doctor.ts": {
+    "fs": 1
+  },
+  "src/git/presentation/feature.ts": {
+    "fs": 1
+  },
+  "src/home-layout-container-guard.ts": {
+    "fs": 1
+  },
+  "src/home-layout.ts": {
+    "fs": 1
+  },
+  "src/index.ts": {
+    "fs": 1
+  },
+  "src/mcp-forward.ts": {
+    "fs": 1
+  },
+  "src/opencode-data-access.ts": {
+    "fs": 1
+  },
+  "src/plugin/composition/check.ts": {
+    "fs": 1
+  },
+  "src/plugin/composition/error-place.ts": {
+    "fs": 1
+  },
+  "src/plugin/composition/installed.ts": {
+    "fs": 1
+  },
+  "src/plugin/composition/kit.ts": {
+    "fs": 1
+  },
+  "src/private-json.ts": {
+    "fs": 1
+  },
+  "src/profile.ts": {
+    "fs": 1
+  },
+  "src/real-path.ts": {
+    "fs": 1
+  },
+  "src/server/composition/user-server.ts": {
+    "fs": 1
+  },
+  "src/session-lock-liveness.ts": {
+    "fs": 1
+  },
+  "src/session-ownership-guardian.ts": {
+    "fs": 1
+  },
+  "src/talk/presentation/attach.ts": {
+    "fs": 1
+  },
+  "src/terminal/composition/owner-process.ts": {
+    "fs": 1
+  },
+  "src/used-requests.ts": {
+    "fs": 1
+  },
+  "src/worktree.ts": {
+    "fs": 1
+  },
+  "src/wsl-bind-source-proof.ts": {
+    "fs": 1
+  }
+}

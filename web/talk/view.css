@@ -1,6 +1,6 @@
 .session-talk{flex:1;min-height:0;display:flex;justify-content:center;background:var(--bg)}
 .talk-page{display:flex;flex-direction:column;width:min(100%,820px);min-height:0;padding:0 20px 16px}
-.session-talk .talk-log{flex:1;max-height:none;margin:0 -12px;padding:20px 12px 12px}
+.session-talk .talk-log{flex:1;max-height:none;margin:0 -12px;padding:20px 12px 24px}
 .session-talk .talk-turn .ui-details{margin-left:0;color:var(--muted)}
 .talk-turn .talk-steps{display:grid;gap:4px;padding:4px 0 0 18px;list-style:none}
 .talk-steps li{display:flex;gap:8px;min-width:0}.talk-steps li>span{flex:none}.talk-steps code{font-family:var(--mono);color:var(--text-soft)}
@@ -18,10 +18,12 @@ button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;curs
 .talk-names{position:absolute;inset:auto 0 calc(100% + 6px);z-index:5;display:grid;padding:6px;border-radius:var(--radius-card);background:var(--bg-raised);box-shadow:var(--shadow-small)}
 .talk-names button{display:flex;align-items:baseline;gap:10px;min-width:0;padding:6px 10px;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left}
 .talk-names small{min-width:0;color:var(--muted)}.talk-names [aria-selected=true]{background:var(--active)}
+.talk-folder{margin:0;padding:8px 10px;border-radius:var(--radius);background:var(--chip);font:var(--size-small) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .talk-arg{display:grid;gap:2px;min-width:0}.talk-arg small,.talk-option small{color:var(--muted)}
 .talk-arg pre{margin:0;padding:8px 10px;max-height:240px;overflow:auto;border-radius:var(--radius);background:var(--chip);font:var(--size-small) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .talk-choice{display:grid;gap:6px}.talk-option{display:grid;gap:2px;padding:8px 12px;border:1px solid transparent;border-radius:var(--radius-card);background:var(--chip);color:inherit;font:inherit;text-align:left}
 .talk-option[aria-pressed=true]{border-color:var(--focus)}
+.talk-ways{display:flex;flex:none;gap:4px}.talk-ways:empty{display:none}
 .talk-closed{display:flex;align-items:center;gap:12px;min-height:46px}
 .session-talk[data-drop] .talk-write{box-shadow:0 0 0 2px var(--focus)}
 .session-talk [hidden]{display:none!important}
@@ -29,3 +31,19 @@ button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;curs
 
 /* Before and after stand beside each other also where little room is. */
 .talk-row .talk-picture{flex:0 1 320px;min-width:0}.talk-row{flex-wrap:nowrap}.talk-row:has(:nth-child(4)),.talk-row:has(.talk-file){flex-wrap:wrap}.talk-row .talk-picture img{max-width:100%}
+
+/* What did not come from the user stands on the left, on a quiet ground. */
+.talk-wrapped{position:relative;display:grid;gap:10px}
+.talk-told{display:grid;gap:8px;width:fit-content;min-width:0;max-width:100%;box-sizing:border-box;padding:12px 14px;border-radius:var(--radius-group);background:var(--ground)}
+.talk-from{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:var(--size-small)}
+.talk-quote{display:grid;gap:6px;min-width:0;margin:0;padding:0 0 0 12px;border-left:2px solid var(--border-faint);color:var(--text-soft)}
+.talk-long{max-height:15lh;overflow:hidden;mask-image:linear-gradient(black calc(100% - 3lh),transparent)}.talk-long.open{max-height:none;mask-image:none}
+.talk-told .ui-button{justify-self:start;margin-left:-11px}
+.talk-command{font-family:var(--mono);font-size:var(--size-small)}
+.talk-raw{max-height:320px;margin:0;padding:10px 12px;overflow:auto;border-radius:var(--radius);background:var(--chip);font:var(--size-small)/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.talk-pasted{width:min(100%,560px)}.talk-task{display:flex;align-items:center;gap:7px;color:var(--muted)}.talk-wrapped [data-state=failed]{color:var(--yellow)}
+.talk-mine[open]{justify-self:end;width:min(100%,560px)}
+.talk-turn .talk-original{font-size:var(--size-small)}
+/* It takes no room of its own while it is closed. */
+.talk-original:not([open]){position:absolute;inset:100% 0 auto auto;z-index:1}.talk-original:not([open])>summary{min-height:22px;padding-block:0}
+@media(hover:hover){.talk-original:not([open],:focus-within){opacity:0}.talk-turn:hover .talk-original{opacity:1}}

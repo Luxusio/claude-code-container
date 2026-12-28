@@ -39,7 +39,7 @@ const physicalStop = createPhysicalStopApplication({
 const physicalAttachment = createIosPhysicalAttachment({
     readDevices:readIosRealDevices,findDevice:findIosRealDevice,claimDevice:claimIosRealDevice,transitionDevice:transitionIosRealDevice,
     owner:ownerId,deviceId:iosRealDeviceId,appiumPort:appiumPortForDevice,now,nonce:randomUUID,stop:physicalStop,
-    claimLease:claimPhysicalLease,releaseLease:releasePhysicalLease,startHeartbeat:startPhysicalLeaseHeartbeat,releaseWithMutation:releasePhysicalLeaseWithMutation,
+    claimLease:claimPhysicalLease,releaseLease:releasePhysicalLease,renewLease:heartbeatPhysicalLease,startHeartbeat:startPhysicalLeaseHeartbeat,releaseWithMutation:releasePhysicalLeaseWithMutation,
     discover:iosRealDiscovery,inventory:hostIosDevices,
 });
 

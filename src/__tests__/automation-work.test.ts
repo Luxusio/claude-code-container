@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
-import type { RuleDetail } from "../../web/automation/model.js";
-import { answered, begin, blank, content, edited, giveUp, leftBehind, unreadIn } from "../../web/automation/work.js";
+import { sources, type Catalog, type RuleDetail } from "../../web/automation/model.js";
+import { connectionOf } from "../../web/boards/source.js";
+import { answered, begin, blank, content, edited, found, giveUp, leftBehind, unreadIn } from "../../web/automation/work.js";
 
 const rule = (more: Partial<RuleDetail> = {}) => ({id:"r",name:"규칙",enabled:false,revision:1,versions:[],reviewed:[],since:0,problems:[],unread:[],
     definition:blank(),...more}) as unknown as RuleDetail;
@@ -58,4 +59,33 @@ it("hands the example, the project and the secret on to the same rule, and to no
     const w = {...begin({rule:rule(),name:"규칙",draft:blank()}),sample:"1",startIn:"p",secret:{text:"s",shown:true}};
     expect(begin({rule:rule(),name:"규칙",draft:blank()},w)).toMatchObject({sample:"1",startIn:"p",secret:{text:"s"}});
     expect(begin({name:"새 자동화",draft:blank()}).secret).toBeUndefined();
+});
+
+it("tells what a rule that was read again means for the one that is open", () => {
+    const open = () => begin({rule:rule(),name:"규칙",draft:blank()}), other = rule({revision:2,name:"다른 이름"});
+    expect(found(open(),rule())).toBe("same");
+    const moved = open();
+    expect([found(moved,rule({revision:2,enabled:true})),moved.rule!.enabled,edited(moved)]).toEqual(["moved",true,false]);
+    expect(found(open(),other)).toBe("newer");
+    const mine = open();
+    mine.name = "내 이름";
+    expect([found(mine,other),mine.theirs,mine.name,mine.rule!.revision]).toEqual(["both",other,"내 이름",1]);
+    const lost = open();
+    lost.name = "내 이름";
+    lost.sent = content(lost);
+    expect([found(lost,rule({revision:2,name:"내 이름"})),edited(lost),lost.rule!.revision],"its own change, without the answer").toEqual(["moved",false,2]);
+});
+
+it("offers the settings of an automation wherever a value is chosen", () => {
+    const definition = {...blank(),settings:[{name:"limit",title:"한도",value:3},{name:"team",title:"팀",value:"가게"}]} as ReturnType<typeof blank>;
+    expect(sources(definition,0,{operations:[],triggers:[],events:[],codeError:null} as Catalog).filter(s => s.path.startsWith("settings.")))
+        .toEqual([{path:"settings.limit",label:"설정값 › 한도",schema:{type:"integer"}},{path:"settings.team",label:"설정값 › 팀",schema:{type:"string"}}]);
+});
+
+it("finds the connection of an issue list after it was renamed, and on another computer by its name", () => {
+    const here = [{id:"1",name:"새 이름"},{id:"2",name:"회사"}];
+    expect(connectionOf(here,{connection:"1",connectionName:"회사"})?.id).toBe("1");
+    expect(connectionOf(here,{connection:"elsewhere",connectionName:"회사"})?.id).toBe("2");
+    expect(connectionOf(here,{connection:"회사"})?.id,"as it was saved before").toBe("2");
+    expect(connectionOf(here,{connection:"elsewhere"})).toBeUndefined();
 });

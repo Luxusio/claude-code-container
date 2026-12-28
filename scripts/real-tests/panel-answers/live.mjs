@@ -1,0 +1,62 @@
+import { strict as assert } from "node:assert";
+
+const session = id => ({id,project:"p",title:id,state:"running",source:"ccc",mode:"terminal",refs:{runtime:"claude"}});
+const at = session => ({project:"p",session});
+async function begin(t) {
+    await t.state({projects:[{id:"p",name:"p",checkouts:[]}],sessions:[session("a"),session("b")]});
+    await t.on("liveList",{answer:{screens:[{id:"1",kind:"web",title:"앱",address:"http://x"}]}});
+    await t.panel("live",at("a"));
+    await t.settle();
+    return t.page.getByLabel("고칠 점 말하기");
+}
+/** Opens the screen, and answers what was typed into it. */
+async function open(t) {
+    await t.answer((await t.open("liveOpen")).number,{view:"v"});
+    const read = await t.open("liveRead");
+    await t.answer(read.number,{items:[{number:1,event:{type:"ready",kind:"web",width:1280,height:800,resize:false,inspect:false}}]});
+    await t.settle();
+}
+
+export const parts = {
+    async "what to change in the app stays with its session, also when an earlier message ends late"(t) {
+        const words = await begin(t);
+        await words.fill("단추를 키워 줘");
+        await words.press("Enter");
+        const sent = await t.open("messageSend");
+        await t.scope(at("b"));
+        await t.settle();
+        assert.equal(await words.inputValue(),"");
+        await words.fill("단추를 키워 줘");
+        await t.answer(sent.number,{});
+        await t.settle();
+        assert.equal(await words.inputValue(),"단추를 키워 줘");
+        assert.equal(await t.dirty(),true);
+        await t.scope(at("a"));
+        await t.settle();
+        assert.equal(await words.inputValue(),"");
+    },
+    async "letters that need AltGr go to the app as text, without a key that stays down"(t) {
+        await begin(t);
+        await open(t);
+        const press = (key,code,more = {}) => t.page.locator(".live-keys").evaluate((e,[key,code,altGraph]) => e.dispatchEvent(new KeyboardEvent("keydown",{key,code,ctrlKey:altGraph,altKey:altGraph,modifierAltGraph:altGraph,bubbles:true,cancelable:true})),[key,code,!!more.third]);
+        await press("Control","ControlLeft");
+        await press("AltGraph","AltRight",{third:true});
+        await press("@","KeyQ",{third:true});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "liveInput"));
+        while ((await t.calls("liveInput")).some(c => c.open)) { await t.answer((await t.open("liveInput")).number,{}); await t.settle(); }
+        const sent = (await t.calls("liveInput")).flatMap(c => c.params.requests);
+        assert.deepEqual(sent.at(-1),{type:"text",text:"@"});
+        const down = new Set();
+        for (const s of sent) if (s.type === "key") down[s.down ? "add" : "delete"](s.key);
+        assert.equal(down.size,0);
+    },
+    async "after a question of the app is answered the keyboard goes to the app again"(t) {
+        await begin(t);
+        await open(t);
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"question",question:{kind:"confirm",message:"정말요?",value:""}}}]});
+        await t.page.getByRole("button",{name:"확인"}).press("Enter");
+        await t.answer((await t.open("liveRead")).number,{items:[{number:3,event:{type:"question",question:null}}]});
+        await t.settle();
+        assert.equal(await t.page.locator(".live-keys").evaluate(e => e === document.activeElement),true);
+    },
+};

@@ -1,13 +1,15 @@
 import { addWidget, updateWidget } from "../../src/dashboard/domain/index.js";
+import { createIntent, createStep } from "../app/change";
 import { RequestError, type App, type Panel, type Send } from "../app/contract";
 import { failure } from "../app/failure";
+import { page } from "../app/page";
 import { createReading } from "../app/reading";
+import { toolFor, type Tool } from "../app/tool";
 import { skillName, type Skill } from "../automation/skills";
-import { askTrust } from "../automation/trust";
 import { homes } from "../home/homes";
 import { button, dialog, field, h, loading, notice, row, select, setButton, textarea } from "../ui";
-import { editApplet, keep, picture } from "./edit";
-import { widgetType, type AppletDraft } from "./model";
+import { editApplet, picture } from "./edit";
+import { createSave, widgetType, type Applet, type AppletDraft } from "./model";
 
 /** An app that an agent is still designing. It has its place on 홈 already. */
 export interface Making { project: string; session: string; text: string }
@@ -18,21 +20,43 @@ export const place = (send: Send, settings: object) => homes().save(send,doc => 
     const next = addWidget(doc,widgetType,[6,3]);
     return updateWidget(next,next.widgets.at(-1)!.id,{settings});
 });
+const usual = () => toolFor(page().store.options());
+/** Makes one app, however often the user has to press for it, and as it was written the last time. */
+function creator() {
+    const making = createIntent();
+    let made: Applet | undefined, has = "", first = "", saving: ReturnType<typeof createSave> | undefined;
+    return async (send: Send, draft: AppletDraft) => {
+        const now = JSON.stringify(draft);
+        if (!made) {
+            // The server may have it from an attempt whose answer was lost. Then it answers with that one.
+            if (!making.open()) first = now;
+            made = await making.run("",requestId => send<Applet>("appletCreate",{requestId,draft}));
+            has = first;
+            saving = createSave(made);
+        }
+        if (has !== now) {
+            await saving!(send,draft);
+            has = now;
+        }
+        return made.id;
+    };
+}
 /** The skill as an app. What it takes is only known by the hint of its author, so there is one input for all of it. */
-export const fromSkill = ({plugin,skill,command,hint}: Skill, project: string): AppletDraft => ({name:command.slice(0,60),icon:"spark",project,runtime:"claude",work:{skill:{plugin,skill}},
+export const fromSkill = ({plugin,skill,command,hint}: Skill, project: string, runtime: Tool = "claude"): AppletDraft => ({name:command.slice(0,60),icon:"spark",project,runtime,work:{skill:{plugin,skill}},
     inputs:[{name:"입력",kind:"long",optional:true,bare:true,...(hint ? {hint} : {})}]});
 export async function addFromSkill(app: App, skill: Skill, project: string) {
-    const requestId = crypto.randomUUID();
-    await editApplet(app,fromSkill(skill,project),{title:"홈에 앱 추가",action:"홈에 추가",save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
-        async run(send) { const {id} = await keep(app,send,"appletCreate",{requestId,draft}); await place(send,{applet:id}); }})});
+    const create = creator();
+    await editApplet(app,fromSkill(skill,project,usual()),{title:"홈에 앱 추가",action:"홈에 추가",save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
+        async run(send) { await place(send,{applet:await create(send,draft)}); }})});
 }
 
 /** Asks what the app should do. One sentence is enough, and a skill that exists needs none. */
 export async function makeApplet(app: App, first = ""): Promise<void> {
-    let projects: {id: string; name: string}[];
-    try { ({projects} = await app.request<{projects: typeof projects}>("projectList")); } catch (error) { return app.failed(error); }
+    let projects: {id: string; name: string; loose?: true}[];
+    // A folder that CCC made for one conversation goes with it, so an app could not stay there.
+    try { projects = (await app.request("projectList")).projects.filter(p => !p.loose); } catch (error) { return app.failed(error); }
     if (!projects.length) return app.say("먼저 왼쪽에서 프로젝트를 만드세요. 앱은 프로젝트 안에서 일합니다.");
-    const requestId = crypto.randomUUID();
+    const begin = createStep<{session: string}>();
     const chosen = await dialog<{skill: Skill; project: string}>("앱 만들기",close => {
         const problem = h("div"), list = h("div",{class:"applet-skills"}), at = select(projects.map(p => ({value:p.id,label:p.name})),{value:homes().settings().projects?.[0] ?? projects[0].id,onchange:() => void skills()});
         const go = button("만들기",undefined,{kind:"main",submit:true});
@@ -57,13 +81,7 @@ export async function makeApplet(app: App, first = ""): Promise<void> {
             problem.replaceChildren();
             try {
                 await app.change({about:"새 앱",done:() => "AI가 앱을 만들고 있습니다. 홈에서 볼 수 있습니다.",async run(send) {
-                    const ask = {requestId,project,text,runtime:"claude"};
-                    let made: {session: string};
-                    try { made = await send("appletSetup",ask); }
-                    catch (error) {
-                        if (!(error instanceof RequestError && error.code === "trust-needed") || !await askTrust(app,send,error)) throw error;
-                        made = await send("appletSetup",ask);
-                    }
+                    const ask = {project,text,runtime:usual()}, made = await begin(ask,requestId => send("appletSetup",{...ask,requestId}));
                     await place(send,{making:{project,session:made.session,text}});
                 }});
                 close();
@@ -80,16 +98,17 @@ export async function makeApplet(app: App, first = ""): Promise<void> {
 interface State { state?: "running" | "completed" | "failed" | "cancelled" | "unknown"; waiting?: boolean; answer?: string; reason?: string; draft?: AppletDraft }
 /** The place of an app that is being designed. It then shows the app as it will be, and the user decides. */
 export function mountMaking(root: HTMLElement, app: App, making: Making, {replace,remove}: {replace(send: Send, settings: object): Promise<void>; remove(): void}): Panel {
-    const reading = createReading(app), problem = h("div"), body = h("div",{class:"applet-making"}), {project,session,text} = making, requestId = crypto.randomUUID();
+    const reading = createReading(app), problem = h("div"), body = h("div",{class:"applet-making"}), {project,session,text} = making, create = creator();
     const see = () => button("세션 보기",() => app.select({project,session}),{kind:"quiet"});
     const add = (draft: AppletDraft) => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
-        async run(send) { const {id} = await keep(app,send,"appletCreate",{requestId,draft}); await replace(send,{applet:id}); }});
+        async run(send) { await replace(send,{applet:await create(send,draft)}); }});
     root.replaceChildren(h("header",{},h("h2",{},"새 앱")),problem,body);
     reading.reader<Making,State>({of:() => making,place:problem,events:["applet.changed","delegate.changed","session.ended","inbox.changed"],every:15000,
         read:(_of,signal) => app.request<State>("appletSetupState",{project,session},signal),
         draw(s) {
             if (!s) return body.replaceChildren();
-            const {draft} = s;
+            // The agent that designs it says nothing about who will do the work.
+            const draft = s.draft && {...s.draft,runtime:usual()};
             if (draft) return body.replaceChildren(picture(draft),h("div",{class:"applet-foot"},button("버리기",remove,{kind:"quiet"}),
                 button("고치기",() => void editApplet(app,draft,{title:"홈에 앱 추가",action:"홈에 추가",open:true,save:add})),
                 button("홈에 추가",async () => { try { await add(draft); } catch (error) { if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error); } },{kind:"main"})));

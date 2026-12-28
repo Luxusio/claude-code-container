@@ -10,6 +10,8 @@ export type CleanupStopOutcome<Receipt> = (
 export interface CleanupSignal {
     attempted?: boolean;
     ok: boolean;
+    /** The runtime ended, and its record stays. */
+    kept?: boolean;
     [key: string]: unknown;
 }
 export interface CleanupTermination {
@@ -55,6 +57,8 @@ export interface CleanupCommandTarget {
     backend: string;
     stateKey: string;
     deviceId: string;
+    /** Goes on without a video that is still on the device. */
+    force?: boolean;
 }
 export function cleanupRecord(value: unknown): value is PhysicalRecord { return Boolean(value && typeof value === "object" && !Array.isArray(value)); }
 export function isPhysicalState(stateKey: string) { return stateKey === "android-device" || stateKey === "ios-device"; }

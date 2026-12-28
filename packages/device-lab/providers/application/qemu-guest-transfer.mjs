@@ -1,5 +1,5 @@
 import { requireRunningLab, publicLab } from "../domain/qemu-lifecycle.mjs";
-import { normalizeGuestTransferPolicy, validateGuestTransferPath, validateGuestTransferSource, guestPullDestinationName, publicGuestTransferResult, guestTransferSucceeded, withGuestTransferOperation } from "../domain/qemu-guest-transfer.mjs";
+import { normalizeGuestTransferPolicy, validateGuestTransferPath, validateGuestTransferSource, guestPullDestinationName, publicGuestTransferResult, guestTransferSucceeded, skippedFiles, withGuestTransferOperation } from "../domain/qemu-guest-transfer.mjs";
 /** @param {import("../ports/qemu-guest-transfer.mjs").QemuGuestTransferPorts} ports */
 export function createQemuGuestTransferApplication(ports) {
     /** @param {import("../domain/qemu-lifecycle.mjs").QemuLab} lab @param {import("../ports/qemu-guest-transfer.mjs").QemuFileOperation} operation */
@@ -85,7 +85,7 @@ export function createQemuGuestTransferApplication(ports) {
         }
         const result = publicGuestTransferResult(runner({
             ...transport, stagedPath: copied.destinationPath
-        }));
+        }), guest.allowedGuestRoots);
         if (result === null) {
             ports.removeDirectory(copied.destinationPath);
             return {
@@ -126,7 +126,7 @@ export function createQemuGuestTransferApplication(ports) {
         return {
             ok: true, ownerId: ports.ownerId(), lab: publicLab(lab), result, transport: {
                 ...transport, stagedPath: copied.destinationPath
-            }, policy
+            }, policy, ...skippedFiles(plan)
         };
     }
     /** @param {import("../ports/qemu-guest-transfer.mjs").QemuGuestTransferArgs} [args] */
@@ -187,19 +187,21 @@ export function createQemuGuestTransferApplication(ports) {
                 ...preflight, transport, policy
             };
         }
-        if (ports.exists(destination.destinationPath)) {
-            ports.removeDirectory(destination.destinationPath);
-        }
-        ports.ensureDirectory(destination.destinationPath);
-        const result = publicGuestTransferResult(runner(transport));
+        // What was there before stays until everything has arrived and was checked.
+        const stage = ports.pullStage(destination.destinationPath);
+        ports.ensureDirectory(stage);
+        let answer;
+        try { answer = runner({ ...transport, destinationPath: stage }); }
+        catch (error) { ports.removeDirectory(stage); throw error; }
+        const result = publicGuestTransferResult(answer, guest.allowedGuestRoots);
         if (result === null) {
-            ports.removeDirectory(destination.destinationPath);
+            ports.removeDirectory(stage);
             return {
                 ok: false, error: "guest-transport-unavailable", reason: "no-bounded-guest-transport-runner-configured", transport, policy, cleanedDestination: true
             };
         }
         if (!guestTransferSucceeded(result)) {
-            ports.removeDirectory(destination.destinationPath);
+            ports.removeDirectory(stage);
             const failedAt = ports.clock();
             const lab = recordOperation(loaded.lab, {
                 type: "guest_pull_failed",
@@ -212,9 +214,9 @@ export function createQemuGuestTransferApplication(ports) {
                 ok: false, error: "guest-pull-failed", lab: publicLab(lab), result, transport, policy, cleanedDestination: true
             };
         }
-        const plan = ports.scanCopySource(destination.destinationPath, policy);
+        const plan = ports.scanCopySource(stage, policy);
         if (!plan.ok) {
-            ports.removeDirectory(destination.destinationPath);
+            ports.removeDirectory(stage);
             const failedAt = ports.clock();
             const lab = recordOperation(loaded.lab, {
                 type: "guest_pull_failed",
@@ -227,6 +229,8 @@ export function createQemuGuestTransferApplication(ports) {
                 ...plan, lab: publicLab(lab), destinationPath: destination.destinationPath, cleanedDestination: true
             };
         }
+        for (const file of plan.skipped ?? []) ports.removeSkipped(stage, file.path);
+        ports.publishDirectory(stage, destination.destinationPath);
         const completedAt = ports.clock();
         const lab = recordOperation(loaded.lab, {
             type: "guest_pull",
@@ -244,7 +248,8 @@ export function createQemuGuestTransferApplication(ports) {
             transport: {
                 ...transport, files: plan.files.length, bytes: plan.totalBytes
             },
-            policy
+            policy,
+            ...skippedFiles(plan)
         };
     }
     return {
