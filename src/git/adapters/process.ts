@@ -92,7 +92,7 @@ export const commands = {
 
     "status":{kind:"question",options:[outside]}, "diff":{kind:"question",options:[...plain,outside]}, "diff-index":{kind:"question",options:[...plain,outside]},
     "diff-tree":{kind:"question",options:plain}, "log":{kind:"question",options:[...plain,unsigned]}, "rev-list":{kind:"question"}, "ls-files":{kind:"question"},
-    "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "write-tree":{kind:"question"},
+    "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "cat-file --filters":{kind:"question"}, "write-tree":{kind:"question"},
     "ls-remote":{kind:"question"},
 
     "config --replace-all":{kind:"note"}, "config --global":{kind:"note"}, "config --unset-all":{kind:"note"}, "config --rename-section":{kind:"note"}, "config --remove-section":{kind:"note"}, "branch --set-upstream-to":{kind:"note"},

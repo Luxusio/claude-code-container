@@ -114,8 +114,14 @@ await task("C8","팀 저장소의 훅, 서명, LFS, 서브모듈",async t => {
         put(colleague,".husky/pre-commit","echo 검사를 시작합니다\nsleep 20\nnpx lint-staged\n"); theirs("SHOP-20 느린 검사","-A");
         await button("Pull").click();
         await until(async () => await sheet.isVisible() || await op.getByText("확인 필요").isVisible(),"the pull"); await shot("pull");
-        if (await sheet.count()) { await sheet.getByRole("button",{name:"적용",exact:true}).click(); await sheet.waitFor({state:"detached"}); }
-        await allow("ask-again","sleep 20"); await shot("pulled");
+        // There is a commit of my own, so Git merges and starts hooks while the new one is there already. It is asked about before anything moves.
+        await sheet.getByText("훅을 바꿉니다").waitFor(); await sheet.getByRole("button",{name:"내용 보기…"}).click();
+        // It lies above the one of the pull.
+        const question = dialog.last(); await question.getByRole("button",{name:"허용",exact:true}).waitFor(); await shot("ask-again");
+        assert.match(await question.innerText(),/sleep 20/); assert.doesNotMatch(await question.innerText(),/티켓 번호/); assert.notEqual(git("rev-list","--count","HEAD..origin/main"),"0");
+        await question.getByRole("button",{name:"허용",exact:true}).click();
+        await sheet.getByRole("button",{name:"적용",exact:true}).click(); await sheet.waitFor({state:"detached"});
+        await free(); await shot("pulled"); await quiet();
         assert.equal(git("rev-list","--count","HEAD..origin/main"),"0"); assert.match(read(shop,"src/cart.js"),/나중에/);
     });
     await t.step("a slow hook: the page says so, a second press does nothing, and a closed panel loses nothing",async () => {

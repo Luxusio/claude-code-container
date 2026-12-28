@@ -60,7 +60,7 @@ function rewrites([name,what]: Args, commonDir: string, settings: Settings) {
  * can write the real settings and hooks at any time, also while Git runs.
  */
 export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules = []}: Seen, args: Args, withHooks: boolean): Frozen {
-    const used = withHooks ? hooks : noHooks, scripts = contentsOf(used), {own,user} = settings;
+    const used = withHooks ? hooks : noHooks, scripts = contentsOf(used), later = used.later ?? [], {own,user} = settings;
     const place = temporaryPlace("change"), made: string[] = [], continues = goesOn(args);
     // Git would make these in the private folder, and they would be gone with it.
     const need = (name: string) => { const path = join(commonDir,name); if (!existsSync(path)) { mkdirSync(path); made.push(path); } };
@@ -94,8 +94,10 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
         // branch of the main folder when it gets another name: Git puts a file of its own in the place of the link.
         const real = (!linked && rewrites(args,commonDir,settings)) || args[0] === "branch";
         const state = continues ? holdState(place,{cwd,gitDir,commonDir}) : undefined;
-        const start = used.list.length ? hookStarter(used,path => scripts.get(path)!,place) : undefined;
-        for (const hook of used.list) program(join(folder,hook.name),starter(start!(hook),{place,common:commonDir,directory:gitDir,cwd,...(state ? {state} : {})}));
+        // The change can bring a hook that is not there yet.
+        const started = new Set([used,...later.map(({hooks}) => hooks)].flatMap(({list}) => list.map(({name}) => name)));
+        const start = started.size ? hookStarter(used,path => scripts.get(path)!,place) : undefined;
+        for (const name of started) program(join(folder,name),starter(start!(name),{place,common:commonDir,directory:gitDir,cwd,...(state ? {state} : {})}));
         noteAdded(place,args,commonDir);
         // The user can have settings for some Git directories only, and this one is at another path now.
         const all = join(place,"user");
