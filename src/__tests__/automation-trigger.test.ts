@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AutomationTrigger } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -493,6 +493,26 @@ it("keeps what its trigger reported just before it began again, while the rule s
     s.rules.enable(rule,false); s.publishRules();
     await new Promise(done => setTimeout(done,30));
     expect(own()).not.toContain("fake/issues:d");
+    await s.engine.idle();
+});
+
+it("starts for an event from before the last change of the rule although the memory of the rule is damaged", async () => {
+    const {contributions} = context.services, get = contributions!.get.bind(contributions);
+    // Only a trigger of an installed plugin has a revision, and tells when something happened.
+    contributions!.get = ((...args: Parameters<typeof get>) => { const found = get(...args); return found && {...found,plugin:{...found.plugin,revision:"r1"}}; }) as never;
+    const s = create();
+    let emit!: Parameters<AutomationTrigger["watch"]>[1];
+    watch.mockImplementation((...args) => { [,emit] = args; });
+    await s.open();
+    const rule = fake(), at = () => s.rules.read(rule), before = clock + 500;
+    clock += 1000;
+    s.rules.save(rule,at().revision,{name:"규칙",draft:{...s.rules.definitionOf(at())!,limit:7}}); s.rules.activate(rule,at().revision); s.publishRules();
+    mkdirSync(join(home,".ccc/server/automation-events"),{recursive:true});
+    writeFileSync(join(home,".ccc/server/automation-events",rule + ".json"),"{damaged");
+    emit({id:"a",at:before,data:{}});
+    await vi.waitFor(() => expect(runsOf(s,rule).map(r => r.event.id)).toEqual(["fake/issues:a"]));
+    expect(report).toHaveBeenCalled();
+    report.mockReset();
     await s.engine.idle();
 });
 

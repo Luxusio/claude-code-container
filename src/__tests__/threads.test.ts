@@ -226,6 +226,16 @@ it("lets a container take the place of its own decisions only", () => {
     expect(t.decisions(project).map(d => d.id)).toEqual(expect.not.arrayContaining(["d1"]));
 });
 
+it("says that the list is full instead of taking a decision of a container out again at once", () => {
+    const t = withMain(); session("a"); session("b");
+    for (let i = 0; i < limits.decisions; i++) t.decide(project,"a",() => true,{topic:"주제 " + i,text:"x",id:"o" + i});
+    const inside = (id: string) => t.decide(project,"b",() => true,{topic:"새 주제",text:"y",id,confined:true});
+    expect(() => inside("i1")).toThrow(/list of decisions is full/);
+    t.drop(project,"o7"); inside("i2");
+    expect(t.decisions(project).map(d => d.id)).toContain("i2");
+    expect(t.decisions(project)).toHaveLength(limits.decisions);
+});
+
 it("records no second decision about the same topic unless it takes the place of the first", () => {
     const t = withMain(), decide = (id: string, text: string, replaces?: string[]) => t.decide(project,"a",() => true,{topic:id === "d1" ? "실패 알림" : "실패알림.",text,id,replaces});
     decide("d1","하루 한 번"); expect(() => decide("d2","매번")).toThrow(/d1/);

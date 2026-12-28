@@ -814,6 +814,16 @@ it("keeps only the newest time of a schedule behind a run that goes on",async ()
     expect([state(s,first),state(s,byHand)]).toEqual(["done","answer"]);
 });
 
+it("leaves a scheduled run in the line that the user let go on after a pause",async () => {
+    const s = await serve(), clocked = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("a","ask",{question:"?"})]});
+    const tick = async () => { clock += 300000; s.round(); await s.engine.idle(); clock += 1000; };
+    await tick(); await tick();
+    const own = () => runsOf(s,clocked).sort((a,b) => a.createdAt - b.createdAt), second = own()[1].id;
+    s.engine.pause(second); s.engine.resume(second);
+    await tick();
+    expect(own().map(r => state(s,r.id))).toEqual(["answer","queued","queued"]);
+});
+
 it.each(["retry","wait"] as const)("leaves a scheduled run that has worked in the line when the next time comes (%s)",async kind => {
     const s = await serve(), clocked = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("w","fake/write"),step("a","ask",{question:"?"})]});
     const tick = async () => { clock += 300000; s.round(); await s.engine.idle(); clock += 1000; };
