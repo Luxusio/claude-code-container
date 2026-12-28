@@ -23,8 +23,8 @@ Promise. Other public functions and port `19999` remain compatible.
 
 The Go application uses type parameters for the concrete client pointer and
 upstream interface. Native composition binds `*net.TCPConn` and `net.Conn`
-directly, without runtime type assertions or wrapper objects. Three routing
-capabilities supply destination metadata, dialing and native relay. Lifecycle
+directly, without runtime type assertions or wrapper objects. Four routing
+capabilities supply destination metadata, dialing, refusal and native relay. Lifecycle
 policy stays in application; relay supplies only native copy/half-close mechanics.
 The minimal same-package policy, ports and application files are included by the
 existing `COPY scripts/localhost-proxy/ .` and `go build .` closure.
@@ -52,6 +52,14 @@ tries local then host on any error, defers upstream close after successful diali
 and runs the native relay. Close errors remain ignored; defer/panic ordering stays
 the existing behavior. Native relay concurrently copies both directions, applies
 the two existing `CloseWrite` calls and waits. These policies are not uniformized.
+When neither the container nor the host accepts, Go sets `SO_LINGER` 0 before the
+deferred close, so the client gets a reset instead of an empty answer.
+
+**Limit: a closed port looks open to a mere connect.** iptables sends every TCP
+connection to `127.0.0.1` to the proxy, which accepts before it knows whether
+anybody serves the port. `nc -z`, `wait-for-it` and similar checks therefore
+succeed at once in a container with the proxy. Wait for an answer of the server
+instead, for example with `curl --retry 30 --retry-all-errors`.
 
 Native JS connection attempts retain their 3000ms timer, connect/error listener
 order, timer clearing, destruction and raw error identity. Go native dialing
@@ -76,7 +84,13 @@ getter bindings select the current console method before argument interpolation
 and preserve its console receiver. Constructor checks do not invoke these getters.
 The proc probe makes no recursive TCP connection to the transparent proxy.
 
-Entrypoint iptables, daemon startup, network namespaces, runtime selection and
+Containers that share a network namespace share the iptables rule and one daemon.
+Each entrypoint keeps a small loop next to the user command: it runs the daemon,
+and while another container holds the port it looks every two seconds
+(`CCC_PROXY_WATCH_SEC`) and takes over when that one ends. The loop ends with the
+command.
+
+Entrypoint iptables, network namespaces, runtime selection and
 host-reach implementation remain unchanged. The client lifetime repair affects
 the retained TypeScript application only; it adds no network feature, retry,
 port hardening or resource limit.

@@ -40,6 +40,9 @@ func TestRoutingPolicyOrdering(t *testing.T) {
 					if mode == "both-fail" || (mode == "fallback" && attempt == 1) { return upstream, errors.New("any local rejection") }
 					return upstream, nil
 				},
+				refuse: func(owned *traceOwner) {
+					if owned != client { t.Fatal("client identity replaced") }; events = append(events, "refuse")
+				},
 				relay: func(owned *traceOwner, peer *traceOwner) {
 					if owned != client || peer != upstream { t.Fatal("relay identity replaced") }; events = append(events, "relay")
 					if mode == "relay-panic" { panic(raw) }
@@ -51,7 +54,7 @@ func TestRoutingPolicyOrdering(t *testing.T) {
 			switch mode {
 			case "metadata-error", "zero", "self", "metadata-panic":
 			case "connect-panic": want = append(want, "dial:127.0.0.1")
-			case "both-fail": want = append(want, "dial:127.0.0.1", "dial:host.docker.internal")
+			case "both-fail": want = append(want, "dial:127.0.0.1", "dial:host.docker.internal", "refuse")
 			default:
 				want = append(want, "dial:127.0.0.1")
 				if mode == "fallback" { want = append(want, "dial:host.docker.internal") }

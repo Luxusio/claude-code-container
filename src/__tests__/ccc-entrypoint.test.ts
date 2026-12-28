@@ -5,8 +5,10 @@
 // invocation to a state file we can assert on, and reads its desired exit
 // code from env vars the test sets — no real binaries are invoked.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { spawnSync } from 'child_process';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { spawn, spawnSync } from 'child_process';
+import { once } from 'events';
+import { createServer, type AddressInfo } from 'net';
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, chmodSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
@@ -219,8 +221,8 @@ describe.skipIf(!canRunContainerBash)('ccc-entrypoint.sh', () => {
         const state = readFileSync(fx.stateFile, 'utf-8');
         const addCount = (state.match(/ -A /g) ?? []).length;
         expect(addCount).toBe(3);
-        expect(result.stderr).toContain('attempt 1 failed');
-        expect(result.stderr).toContain('attempt 2 failed');
+        expect(result.stderr).toContain('attempt 1 failed (exit 4)');
+        expect(result.stderr).toContain('attempt 2 failed (exit 4)');
         expect(result.stderr).toContain('iptables NAT rule added (attempt 3)');
     });
 
@@ -277,7 +279,7 @@ describe.skipIf(!canRunContainerBash)('ccc-entrypoint.sh', () => {
         expect(result.stderr).toMatch(/\[timing\] proxy_daemon=/);
     });
 
-    it('skips the daemon fork when another container already holds the proxy port', () => {
+    it('starts no daemon while another container already holds the proxy port', () => {
         const result = runEntrypoint(fx, {
             CCC_PROXY_ENABLED: '1',
             MOCK_CHECK_EXIT: '0', // iptables rule already present too
@@ -286,7 +288,7 @@ describe.skipIf(!canRunContainerBash)('ccc-entrypoint.sh', () => {
 
         expect(result.status).toBe(0);
         expect(result.stdout).toContain('CMD_RAN');
-        expect(result.stderr).toMatch(/proxy already listening.*skipping daemon/i);
+        expect(result.stderr).toMatch(/proxy already listening.*taking over when it ends/i);
         // No sudo invocation of the daemon — the fake-proxy was not exec'd.
         const state = readFileSync(fx.stateFile, 'utf-8');
         expect(state).not.toContain('fake-proxy');
@@ -302,7 +304,45 @@ describe.skipIf(!canRunContainerBash)('ccc-entrypoint.sh', () => {
 
         expect(result.status).toBe(0);
         expect(result.stderr).toContain('ccc-proxy daemon started');
-        expect(result.stderr).not.toMatch(/skipping daemon/);
+        expect(result.stderr).not.toMatch(/already listening/);
+    });
+
+    it.skipIf(process.platform !== 'linux')('takes the proxy over when the container that ran it ends, for as long as its own command runs', async () => {
+        // The first container of a shared network.
+        const owner = createServer();
+        owner.listen(0, '127.0.0.1');
+        await once(owner, 'listening');
+        const port = (owner.address() as AddressInfo).port;
+        // Ends at once, as after EADDRINUSE. The next look starts it again.
+        writeFileSync(join(fx.bin, 'fake-proxy'), '#!/bin/bash\necho proxy-started >> "$MOCK_STATE"\n');
+        const starts = () => readFileSync(fx.stateFile, 'utf-8').split('proxy-started').length - 1;
+        const child = spawn('/bin/bash', [ENTRYPOINT, '/bin/sh', '-c', 'echo CMD_RAN; exec sleep 60'], {
+            env: {
+                PATH: `${fx.bin}:/usr/bin:/bin`, MOCK_STATE: fx.stateFile, MOCK_CHECK_EXIT: '0',
+                CCC_PROXY_ENABLED: '1', CCC_PROXY_PORT: String(port), CCC_PROXY_DAEMON: join(fx.bin, 'fake-proxy'),
+                CCC_PROXY_WATCH_SEC: '0.1', CCC_HOST_GITCONFIG_STAGE: join(fx.dir, 'none'),
+            },
+            stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        try {
+            // The command does not wait for the port.
+            expect(String((await once(child.stdout, 'data'))[0])).toBe('CMD_RAN\n');
+            await new Promise(done => setTimeout(done, 500));
+            expect(starts()).toBe(0);
+            await new Promise(done => owner.close(done));
+            await vi.waitFor(() => expect(starts()).toBeGreaterThan(1), 5000);
+            // The entrypoint became the command, so a signal reaches it, and nothing holds its output open.
+            const ended = once(child, 'close');
+            child.kill('SIGTERM');
+            expect((await ended)[1]).toBe('SIGTERM');
+            await new Promise(done => setTimeout(done, 500));
+            const last = starts();
+            await new Promise(done => setTimeout(done, 500));
+            expect(starts()).toBe(last);
+        } finally {
+            owner.close();
+            child.kill('SIGKILL');
+        }
     });
 
     it('copies staged host gitconfig into HOME and re-applies safe.directory baseline', () => {
