@@ -195,8 +195,8 @@ await task("C2","받기와 올리기",async t => {
         assert.equal(there(),here());
     });
     await t.step("a push to a working folder on this computer changes its files",async () => {
-        const shown = join(dirname(remote),"보여 주는 폴더");
-        t.git(dirname(remote),"clone","-q",remote,shown);
+        const shown = join(t.home,"보여 주는 폴더");
+        t.git(t.home,"clone","-q",remote,shown);
         t.git(shown,"config","receive.denyCurrentBranch","updateInstead");
         git("remote","set-url","origin",shown);
         saves("메뉴.md","# 메뉴\n\n빙수\n","빙수 추가");
