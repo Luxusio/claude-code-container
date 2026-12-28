@@ -6,7 +6,7 @@ import {
     type FileIdentity, observedRealpath, pathExistsStrict, sameObservedPath, spellingOfGit,
 } from "./file-identity.js";
 import {
-    captureWorktreeMetadata, normalizeWorktreeMetadataFile, portableWorktreeBackpointer, portableWorktreeGitDirectory,
+    captureWorktreeMetadata, gitDirectoryForRemoval, normalizeWorktreeMetadataFile, portableWorktreeBackpointer,
     worktreeMetadataMatches, type WorktreeMetadataPublication,
 } from "./git-link-files.js";
 import { isSourceWorktreeManagementRoot, isValidWorktree, managementGitdirBackpointer } from "./git-links.js";
@@ -149,7 +149,7 @@ export function removeRegisteredWorktree(
         // two admitted target links, retaining the exact generations for rollback.
         gitFilePublication = normalizeWorktreeMetadataFile(
             join(currentPath, ".git"),
-            `gitdir: ${portableWorktreeGitDirectory(currentIdentity.realpath, managementDirectory)}\n`,
+            `gitdir: ${gitDirectoryForRemoval(currentIdentity.realpath, managementDirectory)}\n`,
             currentGitFile.identity,
             currentGitFile.content,
         );

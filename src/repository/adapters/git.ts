@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -332,6 +332,16 @@ function absoluteLink(path: string) {
     rmSync(back);
     writeFileSync(back,join(path,".git").replaceAll("\\","/") + "\n",{flag:"wx"});
 }
+/**
+ * Git on a Mac starts a relative link at the folder with the syllables of its name put together, and compares the text of the whole path with the place
+ * of the repository. Answers with a function that puts the link back.
+ */
+function wholeLink(path: string): () => void {
+    const file = join(path,".git"), before = readFileSync(file,"utf8"), to = line(file).replace(/^gitdir: /,"");
+    if (isAbsolute(to)) return () => undefined;
+    writeFileSync(file,"gitdir: " + resolve(path,to) + "\n");
+    return () => { if (existsSync(file)) writeFileSync(file,before); };
+}
 export const nativeGit: Git = {
     link:readLink,
     status,
@@ -515,7 +525,9 @@ export const nativeGit: Git = {
             await tryMove(path);
             absoluteLink(path);
         }
-        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path);
+        const putBack = process.platform === "darwin" && path.normalize("NFC") !== path && existsSync(path) ? wholeLink(path) : undefined;
+        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path).catch((error: unknown) => { putBack?.(); throw error; });
+        if (answer.code !== 0) putBack?.();
         // Git for Windows leaves long paths and links to folders behind, some without an error, and forgets the copy all the same.
         if (windows && existsSync(path) && !existsSync(join(path,".git")) && !(await worktrees(args => inside(common,args as Args<"safe">))).some(w => w.path === path)) {
             try { rmSync(path,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }

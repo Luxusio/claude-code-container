@@ -59,6 +59,7 @@ import {
     WorktreeContentConflictError,
     getWorktreeGitMounts,
     containerGitSourceMountPath,
+    gitDirectoryForRemoval,
     portableWorktreeGitDirectory,
     portableWorktreeBackpointer,
     assertWorkspaceBranch,
@@ -8403,6 +8404,11 @@ describe("getWorktreeGitMounts", () => {
         const apart = "/work/가게".normalize("NFD");
         expect(portableWorktreeBackpointer(apart, "darwin")).toBe("/work/가게".normalize("NFC"));
         expect(portableWorktreeBackpointer(apart, "linux")).toBe(apart);
+        // Git would start a relative link at its own spelling of the folder.
+        const directory = `${apart}/repo/.git/worktrees/x`;
+        expect(gitDirectoryForRemoval(`${apart}/repo--x`, directory, "darwin")).toBe(directory);
+        expect(gitDirectoryForRemoval(`${apart}/repo--x`, directory, "linux")).toBe("../repo/.git/worktrees/x");
+        expect(gitDirectoryForRemoval("/work/repo--x", "/work/repo/.git/worktrees/x", "darwin")).toBe("../repo/.git/worktrees/x");
     });
 
     it("normalizes worktree metadata for host and container portability", () => {

@@ -43,6 +43,15 @@ export function portableWorktreeGitDirectory(
     return portableGitDirectory;
 }
 
+/**
+ * For a worktree that is about to be deleted. On a Mac Git starts a relative link at the folder as it spells it, and then compares the text of the whole
+ * path with the place of the repository, whose folders may be spelled otherwise on the disk.
+ */
+export function gitDirectoryForRemoval(gitFileDirectory: string, resolvedGitDirectory: string, platform = process.platform): string {
+    return spellingOfGit(gitFileDirectory, platform) === gitFileDirectory
+        ? portableWorktreeGitDirectory(gitFileDirectory, resolvedGitDirectory, platform) : resolvedGitDirectory;
+}
+
 export function portableWorktreeBackpointer(
     gitFilePath: string,
     platform = process.platform,
