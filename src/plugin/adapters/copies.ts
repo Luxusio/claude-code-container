@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
-import { chmod, lstat, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { readBelow, readTree as readFiles, UnsafeFile } from "@ccc/safe-files";
 import { featureDirectory } from "../../server/adapters/json-store.js";
+import { isHeldOpen, renamePatiently } from "../../server/adapters/patient-rename.js";
 import { checkFiles, checkPath, PluginError, isPrivateFolder, isPrivatePath, limits, listing, formerFile, missingManifest, pluginFile, withoutPrivate, type SourceFile } from "../domain/index.js";
 import type { Copies } from "../ports/index.js";
 
@@ -117,8 +118,13 @@ export const copies: Copies & {directory: typeof folder; verify(plugin: string, 
         try {
             await writeCopy(temporary,files);
             await mkdir(folder(plugin),{recursive:true,mode:0o700});
-            await rm(target,{recursive:true,force:true});
-            await rename(temporary,target);
+            try {
+                await rm(target,{recursive:true,force:true,maxRetries:9,retryDelay:100});
+                await renamePatiently(temporary,target);
+            } catch (error) {
+                if (!isHeldOpen(error)) throw error;
+                throw new PluginError("files-open","다른 프로그램이 플러그인 파일을 사용하고 있어 저장하지 못했습니다. 이 플러그인을 쓰는 프로그램을 닫고 다시 시도하세요.");
+            }
         } finally { await rm(temporary,{recursive:true,force:true}); }
         return revision;
     },
