@@ -105,7 +105,7 @@ await task("E5","계정 두 개",async t => {
             if (!/trust|Yes, I accept/i.test(text)) return false;
             await page.locator(".term-screen:not([hidden]) .xterm-helper-textarea").focus();
             // The answer that leads on is not always the first one.
-            await page.keyboard.press(/Yes/.test(text) && !/[❯›] (\d\. )?Yes/.test(text) ? "ArrowDown" : "Enter");
+            await page.keyboard.press(/Yes/.test(text) && !/[❯›>] (\d\. )?Yes/.test(text) ? "ArrowDown" : "Enter");
             await page.waitForTimeout(1000);
         },"the CLI takes words",180000);
         await t.step("sessions of both accounts side by side never mix them",async () => {
