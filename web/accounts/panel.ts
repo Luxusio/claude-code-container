@@ -36,6 +36,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const advanced = details("고급",[h("div",{class:"acct-top"},
         h("p",{class:"ui-quiet"},"프로필은 로그인과 설정을 나누어 쓰는 묶음입니다. 새 세션을 만들 때 고를 수 있습니다."),button("프로필 만들기",() => void create())),profiles]);
     const adding = button("계정 추가",() => void add(),{icon:"plus",data:{key:"add"}});
+    // Which profile a new account gets depends on the list.
+    adding.style.visibility = "hidden";
     const page = h("div",{class:"acct"},h("div",{class:"acct-top"},h("p",{class:"ui-quiet"},"세션이 쓰는 AI 계정과 남은 사용량입니다."),
         adding),problem,people,advanced);
     root.append(page);
@@ -71,7 +73,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         try { return await form(options); }
         finally {
             editing--;
-            if (opener instanceof HTMLElement && !opener.isConnected && document.activeElement === document.body) refocus(opener);
+            // The browser takes the focus out of a closed dialog only with its next picture.
+            const now = document.activeElement, free = now === document.body || !!now?.closest("dialog:not([open])");
+            if (opener instanceof HTMLElement && !opener.isConnected && free) refocus(opener);
         }
     }
     /** Carries out what the user agreed to. After a lost answer nobody knows whether it happened, so nothing here repeats it. */
@@ -254,7 +258,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // A profile has one Claude login. A sign-in there would end the one of the other account.
         const taken = runtime === "claude" && account?.blocked?.reason === "changed";
         const {email} = real, name = called(real,account);
-        const text = [taken ? "이 프로필에는 지금 다른 Claude 계정이 로그인되어 있습니다. 그 계정을 쓰려면 고급의 계정 연결에서 바꾸고, 두 계정을 함께 쓰려면 새 프로필에 로그인하세요." : problem && problem.text,helps && !profile && elsewhere(runtime),!real.identified && "계정 이름은 이 로그인으로 세션을 한 번 실행하면 나타납니다."];
+        // Elsewhere it works, so only the profile that would refuse it is named.
+        const refused = account && !problem ? data.profiles.filter(p => p.accounts.includes(account.id) && p.blocked?.[runtime]) : [];
+        const text = [taken ? "이 프로필에는 지금 다른 Claude 계정이 로그인되어 있습니다. 그 계정을 쓰려면 고급의 계정 연결에서 바꾸고, 두 계정을 함께 쓰려면 새 프로필에 로그인하세요." : problem && problem.text,helps && !profile && elsewhere(runtime),
+            ...refused.map(p => "프로필 " + p.name + "에서는 쓸 수 없습니다: " + accountProblem(p.blocked![runtime]!).badge + ". 고급의 이 프로필에서 확인하세요."),!real.identified && "계정 이름은 이 로그인으로 세션을 한 번 실행하면 나타납니다."];
         const items = (): MenuItem[] => [...(account ? [{label:"이름 변경",run:() => rename(account)}] : []),
             ...(profile ? [{label:"다시 로그인",run:() => signIn(profile,runtime)}] : [])];
         return accountRow({service:names[runtime],name,detail:[name === email ? undefined : email,
@@ -265,7 +272,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 (account || profile) && more((name ?? names[runtime]) + " 계정 메뉴","real:" + real.key,items)]});
     }
     function accountItem(data: List, profile: Profile, account: Account) {
-        const problem = account.blocked && accountProblem(account.blocked), real = data.real.find(r => r.account === account.id);
+        const blocked = profile.blocked?.[account.runtime], problem = blocked && accountProblem(blocked), real = data.real.find(r => r.account === account.id);
         const release = () => review({kind:"disconnect",profile:profile.name,account:account.id},account.alias + " 연결 해제","연결 해제",true);
         return h("div",{class:"acct-item"},h("b",{},account.alias),
             h("span",{class:"ui-quiet"},[names[account.runtime],real?.email !== account.alias && real?.email].filter(Boolean).join(" · ")),
@@ -283,7 +290,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const blocked = offered(data,profile).length ? "" : "이 프로필에 이름을 붙일 새 로그인이 없습니다. 먼저 이 프로필의 메뉴에서 로그인하세요.";
         const separate = () => review({kind:"separate",profile:profile.name,separate:!profile.separate},
             profile.name + (profile.separate ? " 설정을 홈 폴더와 공유" : " 설정 분리"));
-        const open = all.filter(runtime => !accounts.some(a => a.runtime === runtime) && !data.logins.some(l => l.runtime === runtime && l.source === profile.name));
+        const open = all.filter(runtime => !data.logins.some(l => l.runtime === runtime && l.source === profile.name));
         const uses = [...accounts.map(account => accountItem(data,profile,account)),
             ...all.filter(runtime => !accounts.some(a => a.runtime === runtime)).map(runtime => ownLogin(data,profile,runtime))].filter(e => !!e);
         return section(profileName(profile.name),[...uses,!uses.length && h("p",{class:"ui-quiet"},"아직 로그인하지 않았습니다."),
@@ -313,7 +320,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         };
         const rows = [...data.real].sort((a,b) => all.indexOf(a.runtime) - all.indexOf(b.runtime)).map(real => {
             const alone = !data.real.some(r => r !== real && r.runtime === real.runtime && r.email === real.email);
-            return card("r:" + real.key,[real,data.accounts.find(a => a.id === real.account),warning,alone],
+            return card("r:" + real.key,[real,data.accounts.find(a => a.id === real.account),data.profiles.map(p => [p.name,p.blocked]),warning,alone],
                 () => realRow(data,real,warning,alone));
         });
         const places = data.logins, shown = data.real.map(r => ({...r,usage:undefined}));

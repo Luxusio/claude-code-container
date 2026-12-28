@@ -8,7 +8,8 @@ import type { ServerEvent } from "./contract";
 import type { Options, Project } from "./store";
 
 export interface Account { id: string; runtime: Runtime; alias: string; places: string[]; blocked?: Blocked }
-export interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[] }
+/** `blocked`: why its connected account cannot start a session in this profile now, although it may in another one. */
+export interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[]; blocked?: Partial<Record<Runtime,Blocked>> }
 export interface Login { runtime: Runtime; source: string; stable: boolean; email?: string; account?: string; connected: boolean }
 /** One account at its provider, with every place that holds a login of it. */
 export interface RealAccount { key: string; runtime: Runtime; email?: string; account?: string; places: string[]; identified: boolean; usage?: Remaining }
