@@ -162,7 +162,6 @@ const physicalLeasePorts = {
     iso: milliseconds => new Date(milliseconds).toISOString(),
     claimId: () => randomUUID(),
     read: nativeReadPhysicalLeases,
-    ensure: backend => { ensureLeaseDirectoryChain(backend, true); return undefined; },
     withTransaction: withLeaseTransaction,
     timeout: (backend, hardwareId) => Object.assign(new Error(`Timed out acquiring physical lease observation locks: ${backend}/${hardwareId}`), { code: "shared-mutation-lock-timeout" }),
     schedule: (operation, intervalMs) => ({ handle: setInterval(operation, intervalMs) }),
@@ -172,7 +171,6 @@ const physicalLeasePorts = {
 const directLeases = createPhysicalLeases(physicalLeasePorts);
 
 export const readPhysicalLeases = directLeases.read;
-export const prunePhysicalLeases = directLeases.prune;
 
 export const claimPhysicalLease = directLeases.claim;
 
@@ -183,7 +181,5 @@ export const stopPhysicalLeaseHeartbeat = directLeases.stopHeartbeat;
 export const heartbeatPhysicalLease = directLeases.heartbeat;
 
 export const releasePhysicalLease = directLeases.release;
-
-export const releaseOwnedPhysicalLeaseResidue = directLeases.releaseResidue;
 
 export const releasePhysicalLeaseWithMutation = directLeases.releaseWithMutation;

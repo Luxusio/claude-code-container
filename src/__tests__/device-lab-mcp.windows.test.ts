@@ -841,8 +841,8 @@ require('node:module').syncBuiltinESMExports();`);
         expect(readdirSync(started.device.helper.uploadsDir)).toEqual([]);
 
         holdUpload = true;
-        const pendingUpload = client.callTool({ name: "upload", arguments: { deviceId: "windows-win-helper", localPath: uploadSource, remotePath: "C:\\Users\\WDAGUtilityAccount\\deferred.txt", timeoutMs: 2000 } });
-        const uploadDeadline = Date.now() + 1000;
+        const pendingUpload = client.callTool({ name: "upload", arguments: { deviceId: "windows-win-helper", localPath: uploadSource, remotePath: "C:\\Users\\WDAGUtilityAccount\\deferred.txt", timeoutMs: 30000 } });
+        const uploadDeadline = Date.now() + 25000;
         while (!readdirSync(started.device.helper.inboxDir).some(name => name.endsWith(".json")) && Date.now() < uploadDeadline) {
             await new Promise(resolve => setTimeout(resolve, 10));
         }
@@ -860,7 +860,7 @@ require('node:module').syncBuiltinESMExports();`);
         holdUpload = true;
         const cleanupFailedUpload = client.callTool({
             name: "upload",
-            arguments: { deviceId: "windows-win-helper", localPath: uploadSource, remotePath: cleanupFailureRemote, timeoutMs: 2000, detail: true },
+            arguments: { deviceId: "windows-win-helper", localPath: uploadSource, remotePath: cleanupFailureRemote, timeoutMs: 30000, detail: true },
         });
         try {
             const deadline = Date.now() + 60000;

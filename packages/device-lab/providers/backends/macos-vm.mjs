@@ -528,7 +528,10 @@ function macosHelperCommand(device, subcommand, args = [], timeoutMs) {
     if (bridge.error) return { error: bridge.error };
     const remoteScriptPath = device.helper?.remoteScriptPath || `/tmp/ccc-${device.id}-guest-helper.sh`;
     const command = [shellQuote(remoteScriptPath), subcommand, ...args.map(shellQuote)].join(" ");
-    const result = runHelperCommand(bridge.discovery.ssh, [...sshBaseArgs(device), bridge.target, command], timeoutMs, sshCommandOptions(device));
+    const invoke = () => runHelperCommand(bridge.discovery.ssh, [...sshBaseArgs(device), bridge.target, command], timeoutMs, sshCommandOptions(device));
+    let result = invoke();
+    // The shell of the guest did not find the helper: it was never installed, or a restart of the guest cleared /tmp.
+    if (result.status === 127 && device.status === "running" && provisionMacosGuestHelper(device).ok) result = invoke();
     return { result, remoteScriptPath };
 }
 

@@ -24,6 +24,7 @@ describe("the iPhones of a Mac", () => {
         "Kim's MacBook Pro (12345678-1234-1234-1234-123456789ABC)",
         "Old Mac (15.5) (12345678-1234-1234-1234-123456789ABD)",
         "업무용 (2) (18.5) (00008110-001234567890801E)",
+        "Bob (18.5) (00008110-001234567890802E)",
         "Simulator tester (17.0.1) (00008120-001234567890801E) (Network)",
         "Kim's Apple Watch (11.0) (00008301-001234567890801E)",
         "",
@@ -36,6 +37,7 @@ describe("the iPhones of a Mac", () => {
     it("are found whatever people call them", () => {
         expect(listed.map(({ name, version, connection, availability }) => ({ name, version, connection, availability }))).toEqual([
             { name: "업무용 (2)", version: "18.5", connection: "usb", availability: "available" },
+            { name: "Bob", version: "18.5", connection: "usb", availability: "available" },
             { name: "Simulator tester", version: "17.0.1", connection: "wifi", availability: "available" },
             { name: "Drawer", version: "16.7", connection: "usb", availability: "unavailable" },
         ]);
