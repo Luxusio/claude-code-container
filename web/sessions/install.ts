@@ -1,5 +1,6 @@
 import type { App } from "../app/contract";
 import { commandOf, installs } from "../app/installs";
+import { looseFolder } from "../app/loose";
 import { page } from "../app/page";
 import { button, code, dialog, h } from "../ui";
 import { startSession } from "./start";
@@ -19,7 +20,7 @@ export async function askInstall(app: App, tool: string) {
     const here = "project" in view && store.project(view.project)?.checkouts.some(c => c.state === "ready") ? view.project : undefined;
     try {
         const {value:session,told} = await app.change({about:name + " 설치",done:() => "셸 세션에서 설치를 시작했습니다. 왼쪽 목록에서 여세요.",async run(send) {
-            const project = here ?? (await send<{id: string}>("projectLoose")).id;
+            const project = here ?? (await looseFolder(send)).id;
             const opened = await startSession({project,environment:"local",runtime:"shell"})();
             await send("sessionInput",{project,id:opened.id,client:page().terminal.client,data:command + "\r"});
             await store.load();

@@ -355,6 +355,11 @@ it("takes a plus in a filter of GitLab for a plus", async () => {
     expect(asked()).toBe("C++");
     await gl.search(createdQuery({kind:"gitlab"},"a/b","labels=C++,두 단어",0,at => new Date(at).toISOString()),[],10);
     expect(asked()).toBe("C++,두 단어");
+    // Between two words it stood for a space before, and saved filters mean that.
+    for (const [written,meant] of [["help+wanted","help wanted"],["도움+필요,C++17","도움 필요,C++17"],["c%2B%2B","c++"]]) {
+        await gl.search("labels=" + written,[],10);
+        expect(asked()).toBe(meant);
+    }
 });
 it("asks for the new issues of one place, and refuses to watch everything", () => {
     const at = Date.parse("2026-12-21T00:00:00Z");

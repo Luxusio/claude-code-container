@@ -95,8 +95,9 @@ async function become(entry: string, folder?: string) {
     const page = await startPage({address:savedAddress(),automation:withAutomation()});
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
+    const operations = nativeOperations();
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:hosts.agents,
-        events,operations:nativeOperations(),services,origin:() => page.origin,viewAddress:page.views.address,report,
+        events,operations,services,origin:() => page.origin,viewAddress:page.views.address,report,
         async beforeRemove(folder) {
             const at = projects.find(folder.path);
             if (at && sessions.isStarting(at.project.id,at.checkout.id)) throw new ProjectError("in-use","End the sessions in this folder first.");
@@ -118,7 +119,7 @@ async function become(entry: string, folder?: string) {
         await refresh();
         events.publish({type:"project.changed"});
     }
-    const api = sessionApi({projects,owner,sessions,events,closing:ends,features,agents:project => hosted(project)?.coordinator.registry,changed});
+    const api = sessionApi({projects,owner,sessions,events,closing:ends,features,operations,agents:project => hosted(project)?.coordinator.registry,changed});
     const outside = outsideRequests({server:{id,key,...buildOf(entry)},features,repair,report,async open(path) {
         projects.open(path);
         await changed();

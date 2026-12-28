@@ -13,6 +13,7 @@ import type { Events } from "../application/events.js";
 import type { SessionClosing } from "../composition/closing.js";
 import type { Sessions } from "../composition/sessions.js";
 import { conversationId, talkRuntimes } from "../../agent/domain/conversation.js";
+import { nobodyCanTell, type Operations } from "../application/operations.js";
 import { askBeforeDisconnect, typed, type Feature } from "./feature.js";
 
 const project = {project:z.uuid()};
@@ -31,7 +32,7 @@ const schemas = {
     /** `name`: for a new project. Without it the project is named like its folder. `loose`: only to go on with a conversation that was held without a project. */
     projectOpen:z.strictObject({...path,name:projectName.optional(),loose:z.literal(true).optional()}),
     /** A project with a new empty folder. */
-    projectCreate:z.strictObject({name:projectName}),
+    projectCreate:z.strictObject({name:projectName,/** Missing from a page of an earlier version. */ requestId:z.uuid().optional()}),
     /** A folder for a session without a project. */
     projectLoose:z.strictObject({/** The window that asks. Another one gets a folder of its own. */ client:z.uuid().optional()}),
     projectRename:z.strictObject({...project,name:typed(z.string().trim().min(1).max(200),"프로젝트 이름은 1자부터 200자까지 쓸 수 있습니다.")}),
@@ -109,10 +110,11 @@ export function sessionApi(ports: {
     events: Events;
     closing?: Pick<SessionClosing,"close" | "reopen">;
     features?: Feature[];
+    operations?: Operations;
     changed(): Promise<void>;
     agents?(project: string): Pick<Registry,"list" | "seen" | "typed"> | undefined;
 }) {
-    const {projects,owner,sessions,events,closing,features = []} = ports;
+    const {projects,owner,sessions,events,closing,operations,features = []} = ports;
     const known = (id: string) => {
         if (!projects.list(true).some(p => p.id === id)) throw new ProjectError("unknown-project","Select a registered project.");
     };
@@ -164,11 +166,15 @@ export function sessionApi(ports: {
         projectList:({archived}) => ({projects:projects.shown(archived)}),
         /** `opened`: the folder of the project that this path is. */
         projectOpen:({path,name,loose}) => { const {project,checkout} = projects.open(path,name,loose); return published({...projects.list(true).find(p => p.id === project.id)!,opened:checkout.id}); },
-        async projectCreate({name}) {
-            const project = projects.create(name);
-            // Then 변경 shows from the start what the agents do in there. Without Git it is a folder like any other.
-            await change(project.checkouts[0].path,["init","--quiet"]).catch(() => undefined);
-            return published(project);
+        async projectCreate({name,requestId}) {
+            async function create() {
+                const project = projects.create(name);
+                // Then 변경 shows from the start what the agents do in there. Without Git it is a folder like any other.
+                await change(project.checkouts[0].path,["init","--quiet"]).catch(() => undefined);
+                return project;
+            }
+            // The answer can get lost, and a second request would make a second project with a similar name.
+            return published(await (requestId && operations ? operations.run(requestId,JSON.stringify(["project.create",name]),create,nobodyCanTell) : create()));
         },
         /** One that was made and never used is given again, so that a dialog that was closed leaves nothing behind. */
         async projectLoose({client}) {

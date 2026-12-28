@@ -102,6 +102,13 @@ it("leaves commands that print something and end to the terminal", () => {
     expect([staysOpen("claude",["-p","hi"]),staysOpen("codex",["exec","hi"]),staysOpen("claude",["--version"]),staysOpen("opencode",["run","x"])]).toEqual([false,false,false,false]);
 });
 
+it("finds a command of Claude behind its options, as Claude does", () => {
+    const ends = ["--verbose mcp list","--model opus mcp list","-c mcp list","--debug=mcp mcp list","--settings a.json --verbose update"];
+    const opens = ["--debug mcp list","--mcp-config a.json mcp","--resume mcp","--model mcp","--name update","--verbose -- mcp","--verbose explain mcp"];
+    expect(ends.filter(line => staysOpen("claude",line.split(" ")))).toEqual([]);
+    expect(opens.filter(line => !staysOpen("claude",line.split(" ")))).toEqual([]);
+});
+
 it("runs the typed command again and adds the link of the server before the words of the user", () => {
     const typed = {program:["/node","--x","/ccc.js"],folder:"/a",before:["--env","A=1"],tool:"codex",words:["resume","id"],runtime:"codex",profile:"default",env:{A:"b"},
         client:"",requestId:"",cols:80,rows:24};

@@ -7,6 +7,7 @@ import { nativeFolders } from "../project/adapters/folders.js";
 import { nativeProjectStore } from "../project/adapters/store.js";
 import { createEvents } from "../server/application/events.js";
 import { sessionApi } from "../server/presentation/api.js";
+import { nativeOperations } from "../server/composition/operations.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { createTaskFeature } from "../task/presentation/feature.js";
 
@@ -55,7 +56,7 @@ describe("the folder of a session without a project",() => {
             const sessions = {list:async (project: string) => ({sessions:running.has(project) ? [{id:running.get(project),source:"ccc",state:"exited",refs:{}}] : []}),
                 remove:async ({project}: {project: string}) => { running.delete(project); return {}; }};
             const context = {projects,sessions,events:createEvents(Date.now,vi.fn()),services:{},report} as unknown as FeatureContext;
-            const api = sessionApi({...context,features:[createTaskFeature(context)],changed:async () => undefined} as unknown as Parameters<typeof sessionApi>[0]);
+            const api = sessionApi({...context,features:[createTaskFeature(context)],operations:nativeOperations(),changed:async () => undefined} as unknown as Parameters<typeof sessionApi>[0]);
             return {projects,running,report,async ask(action: string, params: object = {}) {
                 const {status,body} = await api({action,...params});
                 expect(status,JSON.stringify(body)).toBe(200);
@@ -74,6 +75,13 @@ describe("the folder of a session without a project",() => {
             running.set(project,session);
             await ask("sessionForget",{project,id:session});
             expect((await ask("projectList")).projects.map((p: {id: string}) => p.id)).toEqual([next.id]);
+        });
+        it("is made once with a project of its own, also if the answer was lost and the page asks again",async () => {
+            const {ask} = server(), first = await ask("projectCreate",{name:"보고서",requestId});
+            // Another server can have come in between.
+            expect((await server().ask("projectCreate",{name:"보고서",requestId})).id).toBe(first.id);
+            expect((await ask("projectList")).projects).toHaveLength(1);
+            expect((await ask("projectCreate",{name:"보고서",requestId:session})).id).not.toBe(first.id);
         });
         it("is not given to a second window while the first one can still use it",async () => {
             const {ask} = server(), [one,two] = [requestId,session];

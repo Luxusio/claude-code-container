@@ -48,7 +48,10 @@ export async function agentCli(args: string[], entry: string) {
         return response;
     }
     if (action === "open" && (target === "claude" || target === "codex")) {
-        const {id, key, plugins} = await (await post("open", {provider: target,
+        // The page shows it at the folder in which it works, and not at another one of the same project.
+        let checkout: string | undefined;
+        try { checkout = nativeProjects().find(folder)?.checkout.id; } catch { /* Then nobody knows its place. */ }
+        const {id, key, plugins} = await (await post("open", {provider: target, checkout, profile: process.env.CCC_PROFILE || "default",
             process: {pid: process.pid, started: readStableProcessStart(process.pid) ?? undefined}})).json() as {id: string; key: string; plugins?: string[]};
         console.error("CCC session " + id + " (bell signals pending inbox)");
         let news: LocalAnswer["body"] | undefined;

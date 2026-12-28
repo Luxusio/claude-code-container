@@ -55,8 +55,8 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
     }
     /** Agents without a terminal of CCC: opened in the user's own terminal, or a job whose output is no longer kept. */
     function agentsElsewhere(project: string, agents: Agent[], hosted: Terminal[]) {
-        /** A terminal that CCC opened, whose end is known. Those of the user have no folder here. */
-        const isFinished = (a: Agent) => a.mode === "terminal" && agentsOf(project)?.place(a.id)?.checkout !== undefined && (a.over || a.phase === "completed");
+        /** A terminal that CCC opened, whose end is known. */
+        const isFinished = (a: Agent) => a.mode === "terminal" && agentsOf(project)?.place(a.id)?.checkouts !== undefined && (a.over || a.phase === "completed");
         return agents.filter(a => !a.removed && !hosted.some(s => s.id === a.id) && !isFinished(a));
     }
     /** Before the terminals are read: a session that starts meanwhile would look like one of another terminal. */
@@ -141,12 +141,18 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
                 ...(agent ? {agent:link(agent)} : {}),
             };
         });
+        /** Without a folder it is not known where it works. */
+        function placed({id,provider:runtime,parent}: Agent): {runtime: string; parent?: string} | Terminal["refs"] {
+            const {checkout,checkouts = [],folder,profile = "default",environment = "docker"} = agentsOf(project)?.place(id) ?? {};
+            if (checkout === undefined) return {runtime,parent};
+            return {runtime,parent,environment,profile,cwdRef:checkout,checkouts:[...new Set([checkout,...checkouts])],folder,startFolder:undefined,otherFolders:undefined};
+        }
         const others = elsewhere.map(a => ({
             id:a.id,
             project,
             source:"external" as const,
             ...wording(a.id,labels[a.provider],true),
-            refs:{runtime:a.provider,parent:a.parent},
+            refs:placed(a),
             parent:now(a.parent),
             ...relations(a.id),
             state:stateOf(a),

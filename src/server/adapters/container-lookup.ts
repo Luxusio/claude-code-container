@@ -14,10 +14,11 @@ import { ServerError } from "./errors.js";
 const reasons: Record<EngineProblem,string> = {"engine-missing":"Docker is not installed.","engine-unavailable":"Docker is not running. Start it, then try again.","engine-unsupported":"Web terminals support Docker containers only."};
 const refusal = (code: EngineProblem) => new ServerError(code,reasons[code]);
 /** The container engine of this computer, whichever it is. */
-export const engine = (): NativeRuntimeInvocation => getRuntimeInvocation();
+export function engine(): NativeRuntimeInvocation {
+    try { return getRuntimeInvocation(); } catch { throw refusal(engineProblem()); }
+}
 function dockerEngine() {
-    let invocation: NativeRuntimeInvocation;
-    try { invocation = engine(); } catch { throw refusal(engineProblem()); }
+    const invocation = engine();
     if (invocation.runtime !== "docker") throw refusal("engine-unsupported");
     return invocation;
 }

@@ -452,7 +452,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,reviews,starter,watchIssues,mergeRequest,forge,
         creation,beforeLook,room,askReviewers,ruleOf:(run: string) => services.automations?.look?.(run)?.rule,
         config:() => settings.read(),
-        assignments,report,now:Date.now,
+        assignments,report,now:() => Date.now(),
         decide:(issue: Issue, connection: string) => decide(settings.read().mapping,issue,connection),
         async state() {
             const {connections,watches,limit,mapping,revision} = settings.read(), kinds = addedKinds(services.contributions);

@@ -1,5 +1,6 @@
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
+import { createIntent } from "../app/change";
 import type { App } from "../app/contract";
 import { folderName, setText } from "../app/dom";
 import { pluginRuntimes, type Choice } from "../app/plugins";
@@ -7,6 +8,7 @@ import { failure } from "../app/failure";
 import { createFolders } from "../app/folders";
 import { installs, lacking } from "../app/installs";
 import { runtimes } from "../app/labels";
+import { looseFolder } from "../app/loose";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
 import { button, checkbox, choice, details, field, form, h, icon, input, loading, select, setOptions, alterOption, type Select } from "../ui";
@@ -37,7 +39,7 @@ async function chooseFolder(app: App, options: {title: string; note: string; sub
 
 /** One dialog for every new project: a name, and the folder with its files if there is one. Without a folder it gets a new one. */
 export async function createProject(app: App, back?: Element | null) {
-    let made: Opened | undefined, main: (state: Main) => void = () => { /* until the dialog is there */ };
+    let made: Opened | undefined, making = createIntent(), main: (state: Main) => void = () => { /* until the dialog is there */ };
     const source = createSource(app,changed), name = input({max:100,placeholder:"프로젝트 이름",label:"프로젝트 이름",oninput:changed});
     /** The name that came with the folder. It goes with it, unless the user has written another one. */
     let given = "";
@@ -55,7 +57,7 @@ export async function createProject(app: App, back?: Element | null) {
         async submit() {
             const path = source.folder(), called = name.value.trim();
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
-                run:send => path ? send<Opened>("projectOpen",{path,name:called}) : send<Opened>("projectCreate",{name:called})})).value;
+                run:send => path ? send<Opened>("projectOpen",{path,name:called}) : making.run(called,requestId => send<Opened>("projectCreate",{name:called,requestId}))})).value;
             await page().store.load();
         }});
     if (!made) return;
@@ -85,7 +87,7 @@ export async function connectFolder(app: App, project: Project, checkout?: strin
 
 /** A session without a project. It gets an empty folder of its own, which stays there with what is written into it. */
 export async function createLoose(app: App, back?: Element | null) {
-    const {value:project} = await app.change({about:"새 세션",done:() => "새 세션에 쓸 폴더를 만들었습니다.",run:send => send<Project>("projectLoose")});
+    const {value:project} = await app.change({about:"새 세션",done:() => "새 세션에 쓸 폴더를 만들었습니다.",run:send => looseFolder<Project>(send)});
     await page().store.load();
     return createSession(app,project.id,undefined,back);
 }

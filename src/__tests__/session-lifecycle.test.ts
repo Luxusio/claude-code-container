@@ -12,6 +12,7 @@ import { sessionClosing } from "../server/composition/closing.js";
 import { restoreSessions } from "../server/composition/restoring.js";
 import { createSessions, type StartSession } from "../server/composition/sessions.js";
 import { ownerClient } from "../terminal/adapters/owner-client.js";
+import { TerminalError } from "../terminal/domain/session.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
 const local = it.skipIf(process.platform === "win32");
@@ -109,6 +110,19 @@ local("opens the terminals again after a restart, once, in their folder and with
     // Another start of the server finds nothing to do.
     await server().restore();
     expect((await server().list()).map(o => o.id).sort()).toEqual(list.map(o => o.id).sort());
+    expect(report).not.toHaveBeenCalled();
+});
+
+local("leaves a terminal to the next server if this one ends while it opens it", async () => {
+    const first = server();
+    await first.restore();
+    const {id} = await first.sessions.start(shell());
+    await endOwner();
+    const {sessions,restored} = server(), start = vi.fn(async () => { throw new TerminalError("closing",""); });
+    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,client,enabled:() => true,closing:() => false,report});
+    expect(start).toHaveBeenCalledOnce();
+    await server().restore();
+    expect(await server().list()).toEqual([expect.objectContaining({restored:id,state:"running"})]);
     expect(report).not.toHaveBeenCalled();
 });
 

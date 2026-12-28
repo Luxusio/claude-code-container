@@ -1,13 +1,14 @@
 import { getContainerName } from "../../docker.js";
 import { bindNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 import { containerEngine } from "../../server/adapters/containers.js";
+import { ServerError } from "../../server/adapters/errors.js";
 import { getActiveSessionsForProjectFamily } from "../../session.js";
 import { getProjectId } from "../../utils.js";
 
 /** Names of running containers. A stopped or missing engine runs none; one that does not answer is unknown. */
 async function runningContainers(): Promise<string[] | undefined> {
     let engine: NativeRuntimeInvocation;
-    try { engine = await containerEngine(); } catch { return []; }
+    try { engine = await containerEngine(); } catch (error) { return error instanceof ServerError ? [] : undefined; }
     return new Promise(done => {
         const child = bindNativeRuntimeInvocation(engine).spawn(["ps","--format","{{.Names}}"],{stdio:["ignore","pipe","ignore"],windowsHide:true});
         let text = "";

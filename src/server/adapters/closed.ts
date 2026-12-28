@@ -54,6 +54,8 @@ export function restoredSessions() {
             const known = store.read(), added = sessions.filter(id => !Object.hasOwn(known,id));
             if (added.length) store.update(list => { for (const id of added) list[id] ??= {project,at,seen:true}; });
         },
+        /** Its attempt was not made. The next server makes it. */
+        untried(session: string) { store.update(list => { if (list[session] && !list[session].by) delete list[session]; }); },
         by(session: string, next: string) { store.update(list => { if (list[session]) list[session].by = next; }); },
         /** Drops what no list shows any more. */
         prune(project: string, listed: Set<string>, now: number) {

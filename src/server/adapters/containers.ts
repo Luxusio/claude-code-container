@@ -59,10 +59,10 @@ export function containerLookup(open: () => Worker = native, ready = () => requi
         });
         return {asker,answer};
     }
-    /** The user may have chosen another engine since this thread looked for it. A new session must join the present one, and "there is none" is
-     *  said only by a thread that has just looked. */
+    /** The user may have chosen another engine since this thread looked for it. A new session must join the present one, whoever asks for the
+     *  engine wants the present one too, and "there is none" is said only by a thread that has just looked. */
     async function ask(look: Look, place: Place) {
-        if (current && look === "prepared" && isOld(current)) retire(current);
+        if (current && look !== "running" && isOld(current)) retire(current);
         const {asker,answer} = await askOnce(look,place);
         try { return await answer; }
         catch (error) {

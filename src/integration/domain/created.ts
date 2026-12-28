@@ -1,8 +1,9 @@
 import { IntegrationError, type Connection } from "./issue.js";
 
 const day = 86400000, names: Record<string,string> = {github:"저장소 이름을 소유자/이름으로",gitlab:"프로젝트 이름을 그룹/이름으로"};
-/** The filters that a user writes for GitLab, such as `labels=C++&state=opened`. In a form a plus would stand for a space. */
-export const filtersOf = (text: string) => new URLSearchParams(text.trim().replace(/^\?/,"").replaceAll("+","%2B"));
+/** The filters that a user writes for GitLab, such as `labels=C++&state=opened`. In a form a plus stands for a space, as in
+ *  `labels=help+wanted`. That holds between two words. Any other plus belongs to a name. */
+export const filtersOf = (text: string) => new URLSearchParams(text.trim().replace(/^\?/,"").replace(/(?<![\p{L}\p{N}])\+|\+(?![\p{L}\p{N}])/gu,"%2B"));
 /** `dateOf`: a moment as ISO 8601.
  *  The question for the new issues of one place, latest first. It reaches back a week, so nothing is lost while this computer was off.
  *  `more`: conditions in the language of the service. */

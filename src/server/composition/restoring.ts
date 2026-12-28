@@ -2,6 +2,7 @@ import { bootedAt } from "../../system/adapters/booted.js";
 import type { RestoredSessions } from "../adapters/closed.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { Sessions, StartSession } from "./sessions.js";
+import { TerminalError } from "../../terminal/domain/session.js";
 
 type Listed = Extract<Awaited<ReturnType<Sessions["list"]>>["sessions"][number],{source: "ccc"}>;
 interface Ports {
@@ -68,7 +69,11 @@ export async function restoreSessions({projects,sessions,restored,names,client,e
                 if (refs.runtime === "shell") names?.expect(project,opened.id,s.id,true);
                 if ("pinned" in s && s.pinned) names?.pin(project,opened.id,true);
                 await sessions.remove({project,id:s.id});
-            } catch (error) { report(error); }
+            } catch (error) {
+                // This server ends. The start has the ID of the session, so the next server finds it if it took place after all.
+                if (error instanceof TerminalError && error.code === "closing") return restored.untried(s.id);
+                report(error);
+            }
         }
     } catch (error) { report(error); }
     finished?.();
