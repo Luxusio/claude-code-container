@@ -132,8 +132,8 @@ await task("G8","개발자의 하루",async t => {
         await page.locator(".threads [data-action=threads]").click();
         await page.locator(".thread-side").getByText("명령 실행해 줘").first().click();
         await t.picture(page,"yesterday");
-        const field = page.locator(".thread-open").getByLabel("세션에 할 말");
-        await field.click();
+        // Right after such a start CCC may open the whole session, because it does not know its thread yet.
+        await page.getByLabel("세션에 할 말").filter({visible:true}).last().click();
         await page.keyboard.type("이어서 하자");
         await page.keyboard.press("Enter");
         await answer("답: 이어서 하자").waitFor();
@@ -142,7 +142,10 @@ await task("G8","개발자의 하루",async t => {
     });
     await t.step("a copy with a session that runs is not removed, and one without is",async () => {
         // After the computer went off, the talk with Codex goes on too. That work is done.
-        await page.locator(".thread-side").getByRole("button",{name:"스레드 목록"}).click();
+        if (!await page.locator(".thread-side").isVisible()) { t.note("the session opened as a whole after the crash, not as a thread"); await project().click(); }
+        const list = page.locator(".thread-side").getByRole("button",{name:"스레드 목록"}), row = page.locator(".thread-list").getByText("안녕",{exact:true}).first();
+        await until(async () => await list.isVisible() || await row.isVisible(),"the threads");
+        if (await list.isVisible()) await list.click();
         await page.locator(".thread-list").getByText("안녕",{exact:true}).first().click({button:"right"});
         await page.getByRole("menuitem",{name:/^(닫기|종료)$/}).click();
         await wholeGit();

@@ -5,15 +5,26 @@ const working = (box: Element) => {
 };
 /** Whether a press began in the box and goes on. What is drawn anew meanwhile never gets the click. `ended`: called after the click of a press has come. */
 export function pressing(box: HTMLElement, ended: () => void) {
-    let pressed = false;
-    box.addEventListener("pointerdown",() => {
+    let pressed = false, over = new AbortController();
+    box.addEventListener("pointerdown",event => {
+        if (event.button > 0) return;
+        over.abort();
+        over = new AbortController();
         pressed = true;
-        const over = new AbortController();
-        for (const end of ["pointerup","pointercancel"]) window.addEventListener(end,() => {
+        const {signal} = over, end = () => {
             over.abort();
             pressed = false;
             setTimeout(ended);
-        },{signal:over.signal});
+        };
+        window.addEventListener("pointerup",({pointerType}) => {
+            if (pointerType !== "touch") { end(); return; }
+            // The click of a finger comes later, if it comes at all.
+            window.addEventListener("click",end,{signal,capture:true});
+            const none = setTimeout(end,500);
+            signal.addEventListener("abort",() => { clearTimeout(none); });
+        },{signal});
+        // A menu or another window can take the end of a press away.
+        for (const taken of ["pointercancel","contextmenu","blur"]) window.addEventListener(taken,end,{signal});
     });
     return () => pressed;
 }

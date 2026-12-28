@@ -222,7 +222,7 @@ export async function task(id, title, run, options = {}) {
                 // It asks that after Ctrl+C in a command that is a .cmd file, as CCC's own installer makes one.
                 if (windows) { await delay(500); if (/\(Y\/N\)\?\s*$/.test(terminal.screen())) { t.note("Ctrl+C: Windows asks whether to end the batch job"); terminal.enter("Y"); } }
                 for (let left = 10; ; left--) try { await terminal.run("echo back",10000); break; } catch (error) { if (!left) throw error; }
-                 console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
+                console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
                 if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(faults(terminal.screen()))) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),

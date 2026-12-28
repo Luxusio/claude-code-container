@@ -2976,6 +2976,18 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
+        it("goes on with a stopped container that has one folder for all device records", () => {
+            const contract = makeDriftedRunningContract(value => {
+                value.Mounts = value.Mounts.filter(mount => mount.Destination !== "/home/ccc/.ccc/own-devices");
+                value.Mounts.find(mount => mount.Destination.startsWith("/home/ccc/.ccc/devices/owners/"))!.RW = true;
+            }, false);
+            mockReplacementRuntime(contract, { identityRunning: false, startTransitionsToRunning: true });
+            const guard = vi.fn((replace: () => void) => { replace(); return true; });
+            startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => undefined });
+            expect(guard).not.toHaveBeenCalled();
+            expectNoContainerReplacement();
+        });
+
         it("joins a running container with a network of its own on an engine without a virtual machine, and says what is wrong with it", () => {
             vi.spyOn(process, "platform", "get").mockReturnValue("linux");
             _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-native", remote: false, dockerDesktop: false, rootless: false });
