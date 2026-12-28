@@ -5,7 +5,7 @@ import { explain } from "../app/errors";
 import { form, h, notice } from "../ui";
 import { containerActions, type ContainerState } from "./parts/container";
 
-export interface Container { state: ContainerState; reason?: string; id?: string; outdated?: boolean; socket?: boolean; kept?: boolean }
+export interface Container { state: ContainerState; reason?: string; id?: string; empty?: boolean; outdated?: boolean; socket?: boolean; kept?: boolean }
 interface Affected { key: string; title?: string; tool?: string; from: "page" | "terminal"; conversation: "kept" | "lost" | "unknown" }
 export interface Review { container: Container; sessions: Affected[]; files?: {total: number; moved: boolean; groups: {path: string; count: number}[]} | null }
 export interface Consent { container?: string; accepted: string[]; requestId: string }

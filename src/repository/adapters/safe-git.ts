@@ -43,7 +43,7 @@ async function start(args: Args, cwd: string, timeout = 60000, env: NodeJS.Proce
 const look = (common: string, directory = common) => closed({commonDir:common,gitDir:directory},({path,to}) => new RepositoryError("not-permitted",to === undefined
     ? "Git cannot safely write in the Git folder of this repository. Nothing was changed. Delete this or put a real file in its place: " + path
     : "Git would change files outside of this repository through a link in its Git folder. Nothing was changed. "
-        + "Make a change in the Git panel to read and allow the link, or delete it: " + path + " → " + to,{path}));
+        + "Make a change in the Git panel to read and allow the link, or delete it: " + path + " → " + to,{path,...(to === undefined ? {} : {to})}));
 /** With the real settings of a folder, which nobody has checked. Never asks anything. A note goes to the repository in GIT_DIR, or else to a file of CCC. */
 export async function run(args: Args<"safe" | "note">, cwd: string, env?: NodeJS.ProcessEnv) {
     if (ruleOf(args).kind === "note" && env?.GIT_DIR) look(env.GIT_DIR);

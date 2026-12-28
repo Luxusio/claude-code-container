@@ -42,7 +42,7 @@ function execFixture() {
         clipboardPortFile: () => "/fixture/clipboard.port", clipboardConnection: () => ({}),
         worktreeMounts: () => [], containerName: () => "fixture-container",
         containerStatus: () => ({ exists: true, running: true, containerId: "final-id", imageId: "image" }),
-        sessionClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => undefined,
+        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: async () => undefined, prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_id: string, operation: () => Promise<T> | T): Promise<T> {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(false); lifecycleHeld = true;
             try { return await operation(); } finally { lifecycleHeld = false; }
@@ -73,7 +73,7 @@ function execFixture() {
         }),
         setCleanupEnabled: vi.fn<ContainerExecPorts<symbol>["setCleanupEnabled"]>(enabled => { cleanupEnabled = enabled; }), confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T) { return operation(); },
-        containerSetup: () => ({ state: "complete", begin: vi.fn(), finish: vi.fn() }),
+        containerSetup: () => ({ state: "complete", begin: vi.fn(), finish: vi.fn(), postpone: vi.fn() }),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: async () => [],
         setupProxy: vi.fn(), containerRunning: () => true, installTools: vi.fn(), ensureClaude: vi.fn(),
         prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(), syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(),

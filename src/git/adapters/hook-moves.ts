@@ -205,5 +205,7 @@ export const program = fileURLToPath(import.meta.url);
 if (process.argv[1] && basename(process.argv[1]) === basename(program) && realpathSync(process.argv[1]) === realpathSync(program)) {
     // After that the files go to their place when Git has ended.
     const end = Date.now() + 10000;
-    while (!move(process.argv[2],false) && Date.now() < end) await new Promise(next => setTimeout(next,20));
+    const again = () => { if (!move(process.argv[2],false) && Date.now() < end) setTimeout(again,20); };
+    // No await out here: in one file with the others, as in the app, CCC would wait for itself and never start.
+    again();
 }

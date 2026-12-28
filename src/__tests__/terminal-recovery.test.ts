@@ -17,6 +17,9 @@ import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client
 import { localShell, terminalEnvironment } from "../terminal/adapters/shell.js";
 import { gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
+// Where a container reaches this computer depends on the engine, which these tests do without.
+vi.mock("../docker.js",async original => ({...await original<object>(),isDockerDesktop:() => false}));
+
 const local = it.skipIf(process.platform === "win32");
 let home: string, owner: OwnerConnection, projects: Projects, project: string, checkouts: string[];
 const journal = () => join(home,".ccc/server/pty/sessions.json");
@@ -170,7 +173,7 @@ it("gives a shell neither the terminal nor the agent that the server was started
 });
 
 it("gives a session the proxy of the user, but not for connections to this computer", () => {
-    const local = "127.0.0.1,localhost,host.docker.internal", proxy = {HTTPS_PROXY:"http://proxy:1",LANG:"C"};
+    const local = "127.0.0.1,::1,localhost,host.docker.internal", proxy = {HTTPS_PROXY:"http://proxy:1",LANG:"C"};
     expect(terminalEnvironment("/p",proxy,false)).toEqual({...proxy,PWD:"/p",no_proxy:local,NO_PROXY:local});
     // Windows takes both names for one, so there is only the one that the user has.
     expect(terminalEnvironment("/p",{...proxy,No_Proxy:".corp"},true)).toMatchObject({No_Proxy:".corp," + local});

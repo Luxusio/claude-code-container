@@ -5,7 +5,7 @@ import { spawnSync } from "child_process";
 import { existsSync, readdirSync } from "fs";
 import { resolve } from "path";
 import {
-    isDockerRunning,
+    engineTrouble,
     getContainerName,
     isContainerRunning,
     isContainerExists,
@@ -31,7 +31,7 @@ function renderDoctorReport(report: DoctorReport): void {
             case "runtime": {
                 name = "Runtime";
                 const label = check.info.runtime === "podman" ? "Podman" : "Docker";
-                message = check.status === "error" ? `${label} not running`
+                message = check.status === "error" ? `${label} ${check.problem.replace(/^\S+ /, "")} ${check.help}`
                     : `${label} running (v${check.version || "unknown"}, ${check.info.flavor})`;
                 break;
             }
@@ -91,7 +91,7 @@ export function runDoctor(projectPath: string, profile?: string): boolean {
 
     const ports: DoctorPorts = {
         runtimeInfo: () => getRuntimeInfo(),
-        daemonRunning: () => isDockerRunning(),
+        engineTrouble: () => engineTrouble(),
         runtimeVersion: () => {
             const result = spawnSync(runtimeCli(),
                 ["version", "--format", "{{.Server.Version}}"], { encoding: "utf-8" });
