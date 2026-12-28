@@ -97,7 +97,7 @@ const changed = (now: string) => new ServerError("changed","Another program chan
 /** Creates a file that must not exist, for example one that was deleted while the user edited it. Its folder may have gone with it. */
 function create(root: string, path: string, wanted: Buffer, mode?: number) {
     partsOf(path);
-    try { inFolder(() => { createBelow(root,path,wanted,{flush:true,mode}); }); }
+    try { inFolder(() => { createBelow(root,path,wanted,{flush:true,mode,exact:mode !== undefined}); }); }
     catch (error) {
         if (!isOneOf(error,["EEXIST"])) throw error;
         const now = digest(open(root,path).bytes);

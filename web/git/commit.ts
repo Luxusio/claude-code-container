@@ -168,6 +168,8 @@ export class CommitBox {
         await this.git.ask({title:full ? "마지막 커밋 취소" : "마지막 저장 취소",action:full ? "커밋 취소" : "저장 취소",quick:true,request:() => ({kind:"uncommit",commit}),
             says:() => ({text:full ? "커밋을 취소했습니다. 내용은 스테이징에, 메시지는 입력란에 그대로 있습니다." : saved}),done:() => {
                 const isHere = this.place === place;
+                // It was about the commit that is gone now, and its message comes back below.
+                if (isHere && this.amend.checked) this.untick();
                 if ((isHere ? this.message.value : this.drafts.known(place) ?? "").trim()) return;
                 this.drafts.set(place,words);
                 if (!isHere) return;
@@ -176,8 +178,10 @@ export class CommitBox {
                 this.draw();
             }});
         // Who does not see what is staged must not leave anything there. What was there before stays.
-        const files = staged();
-        if (!full && !own && files.length && folder.status?.head !== commit && here())
+        if (full || own || !staged().length || folder.status?.head === commit || !here()) return;
+        const fixed = await folder.onlyStaged(staged()).catch(error => { this.git.failed(error); return undefined; });
+        const files = staged().filter(r => !fixed?.has(r.path));
+        if (fixed && files.length && here())
             await this.git.run({kind:"unstage",files:files.map(r => r.id)},Object.fromEntries(files.map(r => [r.id,r.seen])),saved);
     }
     private forget(place: string, message: string) {

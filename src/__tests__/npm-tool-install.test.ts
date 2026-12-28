@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildNpmWrapperProbe, NPM_RUNTIME_INSTALL, SHARE_MISE_RECORDS } from "../container-setup.js";
+import { buildNpmCacheProbe, buildNpmWrapperProbe, NPM_RUNTIME_INSTALL, SHARE_MISE_RECORDS } from "../container-setup.js";
 import { getNpmTools, getToolByName } from "../tool-registry.js";
 import { buildNpmToolInstallScript } from "../tooling/domain/npm-tool-script.js";
 
@@ -93,6 +93,25 @@ esac
         expect(existsSync(join(home, ".cache/mise/node/24.9.0/incomplete"))).toBe(false);
     });
 
+    it("does not take a Node that another container finished for unfinished because of an old mark here", () => {
+        addNode("24.9.0"); mkdirSync(nodeDir("24.8.0"));
+        for (const version of ["24.9.0", "24.8.0"]) { mkdirSync(join(unfinished(version), ".."), { recursive: true }); writeFileSync(unfinished(version), ""); }
+        expect(run(SHARE_MISE_RECORDS)).toMatchObject({ status: 0, stderr: "" });
+        expect([existsSync(unfinished("24.9.0")), existsSync(unfinished("24.8.0"))]).toEqual([false, true]);
+    });
+
+    it("installs Node and the tool where the only Node was left unfinished", () => {
+        addNode("24.9.0"); addTool("24.9.0");
+        const marks = [unfinished("24.9.0"), join(home, ".cache/mise/node/24.9.0/incomplete")];
+        expect(run(SHARE_MISE_RECORDS).status).toBe(0);
+        for (const mark of marks) { mkdirSync(join(mark, ".."), { recursive: true }); writeFileSync(mark, ""); }
+        expect(run(buildNpmCacheProbe(tool))).toMatchObject({ status: 0, stdout: "MISSING\n" });
+        expect(run(NPM_RUNTIME_INSTALL).status).toBe(0);
+        expect(log()).toEqual(["node"]);
+        expect(marks.map(existsSync)).toEqual([false, false]);
+        expect(run(buildNpmCacheProbe(tool)).stdout).toBe("READY\n");
+    });
+
     it("keeps an earlier whole Node when a newer one was cut off", () => {
         addNode("24.1.0"); mkdirSync(nodeDir("24.9.0"));
         expect(run(NPM_RUNTIME_INSTALL).status).toBe(0);
@@ -125,6 +144,19 @@ esac
         for (let container = 0; container < 2; container++) expect(run(buildNpmToolInstallScript(tool)).status).toBe(0);
         expect(readFileSync(record("24.1.0"), "utf-8")).toBe("ready\n");
         expect(log()).toEqual(["npm-start", "npm-start", "npm-end", "reshim"]);
+    });
+
+    it("goes back to the tool that ran when its update was cut off, without a download", () => {
+        addNode("24.1.0"); addTool("24.1.0", "echo earlier"); addPackage("24.1.0"); writeFileSync(join(home, "cut"), "");
+        expect(run(getNpmUpdate("codex")).signal).toBe("SIGKILL");
+        rmSync(join(nodeDir("24.1.0"), "lib/node_modules/@openai/codex/current")); writeFileSync(join(home, "fail"), "");
+        expect(run(buildNpmToolInstallScript(tool))).toMatchObject({ status: 0, stderr: "" });
+        expect(spawnSync(join(nodeDir("24.1.0"), "bin/codex"), { encoding: "utf-8" }).stdout).toBe("earlier\n");
+        expect(existsSync(join(nodeDir("24.1.0"), "lib/node_modules/@openai/codex/current"))).toBe(true);
+        expect(readFileSync(record("24.1.0"), "utf-8")).toBe("ready\n");
+        rmSync(join(home, "fail"));
+        expect(run(getNpmUpdate("codex")).status).toBe(0);
+        expect(readdirSync(nodeDir("24.1.0")).filter(name => name.startsWith(".ccc"))).toEqual([".ccc-codex"]);
     });
 
     it("keeps a tool that runs when npm refuses its update", () => {

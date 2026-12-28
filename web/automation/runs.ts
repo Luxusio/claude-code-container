@@ -3,6 +3,7 @@ import { accountsNext } from "../accounts/parts/blocked";
 import { RequestError, type App } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { badge, button, details, empty, h, input, notice, section, setButton, timeText, type ButtonOptions, type Child, type Tone } from "../ui";
+import { unsendable } from "../ui/atoms/input";
 import type { Activity, RunDetail, RunSummary } from "./model";
 import { runBadge, runRow } from "./parts/run";
 
@@ -64,10 +65,10 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
         async function answer() {
             await act("automationAnswer",{wait:wait.id,text:replies.get(key) ?? ""});
         }
-        const send = button("답변 보내기",answer,{...first(),blocked:reply.trim() ? "" : missing});
-        const text = input({label:"답변",value:reply,max:8192,placeholder:wait.choices?.length ? "직접 쓰기" : "답변",oninput(v) {
+        const send = button("답변 보내기",answer,{...first(),blocked:unsendable(reply,8192,missing)});
+        const text = input({label:"답변",value:reply,placeholder:wait.choices?.length ? "직접 쓰기" : "답변",oninput(v) {
             if (v) replies.set(key,v); else replies.delete(key);
-            setButton(send,{blocked:v.trim() ? "" : missing});
+            setButton(send,{blocked:unsendable(v,8192,missing)});
         }});
         text.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing) send.click(); });
         return [choices.length > 0 && h("div",{class:"ui-actions"},...choices),h("div",{class:"ui-actions auto-reply"},text,send)];

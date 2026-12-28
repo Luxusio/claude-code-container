@@ -242,7 +242,6 @@ function drawStart(shown: boolean) {
 }
 function draw() {
     const view = store.view(), choice = JSON.stringify([store.visits(),view]);
-    // Going back is no visit, but shows something else too.
     if (chosen !== choice) uncover();
     chosen = choice;
     const asked = "page" in view ? view.page : undefined;

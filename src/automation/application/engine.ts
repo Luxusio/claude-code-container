@@ -1,5 +1,5 @@
 import { blockedReasons } from "../../account/domain/index.js";
-import { callable, control, isControl } from "../domain/control.js";
+import { approval, callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
 import { allSteps, scope, type StepDefinition } from "../domain/rule.js";
 import { admissible, asks, causes, failureOf, isAfter, isUntouched, next, reasons, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
@@ -7,6 +7,8 @@ import { holds, resolve } from "../domain/template.js";
 import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/engine.js";
 import { accepted, completed } from "./input.js";
 
+/** The last time that a date can hold. */
+const lastMoment = 8.64e15;
 const largest = 262144, maxCalls = 200, maxTries = 3, maxFailed = 100, maxHeard = 200;
 /** How long a wait without a time takes at most before the step looks again. That reads numbers and never calls a model. */
 const lookAgain = 900000, noticeAgain = 60000;
@@ -34,9 +36,9 @@ const outcome = (value: unknown): StepOutcome | undefined => isObject(value) && 
 function isWait(value: unknown) {
     if (!isObject(value)) return false;
     const {reason,choices,fixed,until} = value, offered = Array.isArray(choices) ? choices : [];
-    if (!reasons.some(r => r === reason) || until !== undefined && !Number.isFinite(until)) return false;
+    if (!reasons.some(r => r === reason) || until !== undefined && until !== null && !(typeof until === "number" && Math.abs(until) <= lastMoment)) return false;
     if (choices !== undefined && (!Array.isArray(choices) || !offered.every(c => isObject(c) && typeof c.id === "string" && c.id))) return false;
-    return offered.length > 0 || reason !== "approval" && reason !== "unconfirmed" && !(reason === "answer" && fixed);
+    return offered.length > 0 || reason !== "unconfirmed" && !(reason === "answer" && fixed);
 }
 /** Something was written already. Failing or looking it up again would not make its result smaller. */
 function written(value: unknown): {output: Json; note?: string} {
@@ -102,7 +104,7 @@ export function createEngine(ports: EnginePorts) {
     }
     /** `since`: number of events when the attempt began. */
     function suspend(id: string, path: string, given: Omit<Wait,"id">, since = events) {
-        const {reason,question,choices} = given, before = runs.read(id)!, cause = causes.find(c => c === given.cause);
+        const {reason,question} = given, choices = reason === "approval" && !given.choices?.length ? approval : given.choices, before = runs.read(id)!, cause = causes.find(c => c === given.cause);
         const account = blockedReasons.find(r => r === given.account);
         const looks = reason === "limit" || reason === "event";
         const key = id + "|" + path, count = events - since;

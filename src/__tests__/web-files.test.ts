@@ -82,7 +82,8 @@ it("saves only over the version the user edited, keeps encoding marks and mode, 
 
 it.skipIf(process.platform === "win32")("makes a deleted file again with the permissions it had", async () => {
     const {call,at} = setup(), file = join(home,"a/src/한글.ts"), path = "src/한글.ts";
-    for (const wanted of [0o755,0o600]) {
+    // The last two have more than the umask leaves to a new file.
+    for (const wanted of [0o755,0o600,0o664,0o777]) {
         chmodSync(file,wanted);
         const {mode} = await call("fileRead",{...at,path});
         rmSync(file);

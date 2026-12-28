@@ -1,11 +1,11 @@
 import { existsSync, lstatSync, mkdirSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, join } from "path";
-import { overwriteBelow, readBelow, readFileNow, UnsafeFile } from "@ccc/safe-files";
+import { overwriteBelow, readBelow, UnsafeFile } from "@ccc/safe-files";
 import { withCodexConfigLock } from "../../codex-config-lock.js";
 import { getClaudeJsonFile, getCodexConfigFile } from "../../utils.js";
 import { LIVE_WEB_VARIABLE } from "../domain/live-web.js";
-import { longestDocument as longest, readClaudeDocument, withClaudeDocument, writeClaudeDocument } from "./claude-document.js";
+import { longestDocument as longest, readClaudeDocument, textOf, withClaudeDocument, writeClaudeDocument } from "./claude-document.js";
 import { hasClosedServers, isWholeCodexConfig } from "../domain/mcp-managed-toml.js";
 import { readWithCopy, writeWithCopy } from "./kept-copy.js";
 import type { McpConfigRegenerationPorts } from "../ports/mcp-forward.js";
@@ -13,7 +13,7 @@ import type { McpConfigRegenerationPorts } from "../ports/mcp-forward.js";
 /** Observe existence now; defer the native read to the application fallback. */
 function readOptionalDocument(file: string): (() => string) | undefined {
     if (!existsSync(file)) return undefined;
-    return () => readFileNow(file, longest).toString("utf-8");
+    return () => textOf(file);
 }
 
 export function readHostMcpDocument(): (() => string) | undefined {
