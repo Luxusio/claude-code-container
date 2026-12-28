@@ -1961,6 +1961,13 @@ function startProjectContainerLocked(
     verificationMounts = [...requiredOf(foldersLater)];
     const previousDestinations = new Set(Array.isArray(previousContainer?.Mounts)
         ? previousContainer.Mounts.map(mount => mount?.Destination) : []);
+    // An earlier version made it with one folder for all device records, and it goes on with that one.
+    const deviceRecordsInside = !!previousContainer && !previousDestinations.has(CONTAINER_DEVICES_CONTAINER_DIR);
+    if (deviceRecordsInside) {
+        const ownerPlace = `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}`;
+        verificationMounts = verificationMounts.flatMap(mount => mount.containerPath === CONTAINER_DEVICES_CONTAINER_DIR ? []
+            : [mount.containerPath === ownerPlace ? { ...mount, readonly: false, earlierWritable: false } : mount]);
+    }
     if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
         throw new ContainerSocketAccessError(fullPath, cli, profile);
     }
@@ -2157,6 +2164,12 @@ function startProjectContainerLocked(
     } finally { takeStandInAway?.(); }
     if (existingLifecycle.kind === "joined") {
         if (agentNote) console.error(`[ccc] ${agentNote}`);
+        // Its device tools keep their own records in it. The folder around this place belongs to root there.
+        if (deviceRecordsInside) queueHelper(listedContainer.containerId!, (id) => {
+            const made = runtimeSpawnSync(["exec", "--user", "root", id, "install", "-d", "-m", "0700", "-o", "ccc", "-g", "ccc", CONTAINER_DEVICES_CONTAINER_DIR],
+                { stdio: "ignore", timeout: 15_000 });
+            if (made.status !== 0) console.error("[ccc] WARNING: device tools in this container cannot keep records of devices they start themselves.");
+        });
         if (sharedTools.length && noteShared(containerName, profile)) {
             console.error("[ccc] This container goes on using this computer's sign-ins and conversations of Gemini, Antigravity and OpenCode. A new container has its own, "
                 + "so you sign in there once. To make it anew: `ccc rm`, then `ccc`. What was installed or saved in it outside of the project is lost then.");
