@@ -829,3 +829,23 @@ it.each(["retry","wait"] as const)("leaves a scheduled run that has worked in th
     await s.engine.idle();
     expect([state(s,first),state(s,own()[3].id)]).toEqual(["answer","queued"]);
 });
+
+it.each([["soon"],[{reason:"later",key:"x"}],[{reason:"approval",key:"x",question:"?"}],[{reason:"time",key:"x",until:"tomorrow"}],[{reason:"answer",key:"x",choices:"yes"}]])("fails a step whose wait nothing can end, so the user can go on (%j)",async wait => {
+    const s = await serve(), rule = enable(s,manual([step("w","fake/write")]));
+    lookup.mockResolvedValue("not-done");
+    execute.mockResolvedValueOnce({wait} as never);
+    const run = await start(s,rule);
+    expect(state(s,run)).toBe("failed");
+    s.engine.retry(run,"w",1);
+    await s.engine.idle();
+    expect(state(s,run)).toBe("done");
+});
+
+it("looks again when a step waits for a time that it did not name",async () => {
+    const s = await serve(), rule = enable(s,manual([step("w","fake/write")]));
+    execute.mockResolvedValueOnce({wait:{reason:"time",key:"x"}});
+    const run = await start(s,rule);
+    expect(state(s,run)).toBe("time");
+    await later(s,900001);
+    expect(state(s,run)).toBe("done");
+});
