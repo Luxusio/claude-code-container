@@ -1,4 +1,4 @@
-import type { Branch, Request, Status, Worktree } from "../../src/git/domain/model";
+import type { Branch, Followed, Request, Status, Worktree } from "../../src/git/domain/model";
 import { checkbox, field, h, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
 
@@ -41,14 +41,14 @@ export class BranchActions {
                 refresh();
             }})).root]});
     }
-    /** `follow`: the branch that the new one follows. `note`: why the user is asked. */
-    create(from: string, {name = "",follow,change = false,note}: {name?: string; follow?: string; change?: boolean; note?: string} = {}) {
+    /** `follow`: the remote branch that the new one follows. `restore`: what a deleted one followed. `note`: why the user is asked. */
+    create(from: string, {name = "",follow,restore,change = false,note}: {name?: string; follow?: string; restore?: Followed; change?: boolean; note?: string} = {}) {
         let wanted = name, go = change;
         return this.git.ask({
             title:"새 브랜치",
             about:from,
             action:"만들기",
-            request:() => wanted.trim() ? {kind:"branch-create",name:wanted.trim(),from,...(follow ? {follow} : {}),...(go ? {switch:true} : {})} : undefined,
+            request:() => wanted.trim() ? {kind:"branch-create",name:wanted.trim(),from,...(follow ? {follow} : {}),...(restore ? {restore} : {}),...(go ? {switch:true} : {})} : undefined,
             fields:refresh => [
                 ...(note ? [h("p",{},note)] : []),
                 field("이름",input({value:name,code:true,max:250,oninput(text) {
@@ -82,7 +82,7 @@ export class BranchActions {
             danger:true,
             request:() => ({kind:"branch-delete",branch:branch.ref}),
             says:({head = "",upstream}) => ({text:`${branch.name} 브랜치를 삭제했습니다. 마지막 커밋은 ${head}입니다.`,
-                next:{label:"되살리기",run:() => this.create(head,{name:branch.name,follow:upstream})}}),
+                next:{label:"되살리기",run:() => this.create(head,{name:branch.name,restore:upstream})}}),
         });
     }
     /** `pull`: the state of the folder that this is a pull for. `way`: the user has chosen it already. */

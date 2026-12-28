@@ -200,11 +200,40 @@ it("tells what a deleted branch followed, so that it follows the same when it is
     box.git("commit","-q","--allow-empty","-m","2"); box.git("branch","-q","alone");
     // The remote branch went on, but the branch comes back at its own commit.
     await f.go({...push,target:"team"});
-    for (const [name,ref,short] of [["mine","refs/remotes/origin/team","origin/team"],["near","refs/heads/main","main"]]) {
+    // This remote is fetched to a place of another name.
+    box.git("config","remote.fork.url",box.git("remote","get-url","origin")); box.git("config","remote.fork.fetch","+refs/heads/*:refs/remotes/apart/*");
+    box.git("fetch","-q","fork"); box.git("branch","-q","other","--track","apart/team"); box.git("branch","-qf","other",head);
+    for (const [name,remote,merge,short] of [["mine","origin","refs/heads/team","origin/team"],["near",".","refs/heads/main","main"],["other","fork","refs/heads/team","apart/team"]]) {
         const gone = await f.go({kind:"branch-delete",branch:"refs/heads/" + name});
-        expect(gone).toMatchObject({head,upstream:ref});
-        await f.go({kind:"branch-create",name,from:gone.head!,follow:gone.upstream});
+        expect(gone).toMatchObject({head,upstream:{remote,merge}});
+        await f.go({kind:"branch-create",name,from:gone.head!,restore:gone.upstream});
         expect([box.git("rev-parse",name),upstream(name)]).toEqual([head,short]);
     }
     expect((await f.go({kind:"branch-delete",branch:"refs/heads/alone"})).upstream).toBeUndefined();
+    // Without its remote the branch still comes back, because nothing else may lead to its commits.
+    const lost = await f.go({kind:"branch-delete",branch:"refs/heads/other"});
+    box.git("remote","remove","fork");
+    expect(await f.go({kind:"branch-create",name:"other",from:lost.head!,restore:lost.upstream})).toMatchObject({state:"done",note:expect.stringContaining("fork")});
+    expect([box.git("rev-parse","other"),box.git("config","--list").includes("branch.other.")]).toEqual([head,false]);
+});
+
+it("remembers for one branch only that its work goes to a branch of another name", async () => {
+    save("1"); await f.go({...push,target:"team"}); await f.go({kind:"fetch",remote:"origin"});
+    const begin = (name: string) => { box.git("switch","-q","-c",name,"--track","origin/team"); }, meant = async () => (await f.status()).meant;
+    begin("fix"); save("2");
+    expect(await meant()).toBeUndefined();
+    // Without the wish to go on like this it is only this one push.
+    await f.go({kind:"push",remote:"origin",target:"team"});
+    expect(await meant()).toBeUndefined();
+    save("3"); await f.go({kind:"push",remote:"origin",target:"team",upstream:true});
+    expect(await meant()).toBe(true);
+    await f.go({kind:"branch-rename",branch:"refs/heads/fix",name:"repair"});
+    expect(await meant()).toBe(true);
+    // It follows something else now.
+    box.git("branch","-q","--set-upstream-to","main");
+    expect(await meant()).toBeUndefined();
+    box.git("branch","-q","--set-upstream-to","origin/team");
+    // Another branch of the same name is other work.
+    box.git("switch","-q","main"); box.git("branch","-q","-D","repair"); begin("repair");
+    expect(await meant()).toBeUndefined();
 });

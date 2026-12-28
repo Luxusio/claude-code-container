@@ -19,9 +19,9 @@ interface Known { session: {id: string; receives: boolean}; others: {id: string;
 const longest = 8192, codeShown = 200;
 const same = (a: Place, b: Place) => a.version === b.version && a.path === b.path && a.line === b.line && a.removed === b.removed && a.code === b.code;
 const where = ({path,line,removed}: Place) => `${path} ${line}행${removed ? " (지운 줄)" : ""}`;
-/** What the session reads. It has to find the place without this page. */
+/** What the session reads. It has to find the place without this page, on this computer or in a container. */
 export function requestText(notes: readonly Note[], place?: {name: string; path: string}) {
-    return "코드 리뷰에서 나온 수정 요청입니다. 고친 뒤 무엇을 바꿨는지 알려 주세요.\n\n" + (place ? `작업 폴더: ${place.name} (${place.path})\n\n` : "") + notes.map((note,i) =>
+    return "코드 리뷰에서 나온 수정 요청입니다. 고친 뒤 무엇을 바꿨는지 알려 주세요.\n\n" + (place ? `작업 폴더: ${place.name} (이 컴퓨터의 ${place.path}, 컨테이너 안에서는 /project 아래에 있음)\n\n` : "") + notes.map((note,i) =>
         `${i + 1}. ${note.version} — ${where(note)}\n> ${note.code.trim().slice(0,codeShown)}\n${note.words}`).join("\n\n");
 }
 

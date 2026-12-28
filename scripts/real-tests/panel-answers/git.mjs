@@ -418,8 +418,8 @@ export const parts = {
             await t.close();
         }
     },
-    async "a push goes to the followed branch of another name without a question once the user chose it"(t) {
-        await begin(t,{one:status("one",{branch:"fix",upstream:"origin/main",ahead:1,behind:0})});
+    async "a push goes to the followed branch of another name without a question once the user wants it for good"(t) {
+        const {now} = await begin(t,{one:status("one",{branch:"fix",upstream:"origin/main",ahead:1,behind:0})});
         await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
         await t.scope({project,checkout:"two"});
         await t.scope({project,checkout:"one"});
@@ -430,12 +430,21 @@ export const parts = {
         await dialog.getByRole("combobox",{name:"보낼 곳"}).click();
         await t.page.getByRole("option",{name:/^origin\/main/}).click();
         assert.equal(await dialog.getByRole("textbox",{name:"원격 브랜치"}).inputValue(),"main");
+        await dialog.getByRole("checkbox",{name:"이 원격 브랜치를 계속 사용"}).click();
         await t.settle();
         await dialog.getByRole("button",{name:"Push",exact:true}).click();
         const first = await t.open("gitRun");
-        assert.equal(first.params.request.target,"main");
+        assert.deepEqual(first.params.request,{kind:"push",remote:"origin",target:"main"});
         await t.answer(first.number,done);
         await dialog.waitFor({state:"hidden"});
+        await t.settle();
+        // It was for that one time only.
+        await push.click();
+        await dialog.getByRole("combobox",{name:"보낼 곳"}).waitFor();
+        await t.page.keyboard.press("Escape");
+        await dialog.waitFor({state:"hidden"});
+        await now({one:status("one",{branch:"fix",upstream:"origin/main",meant:true,ahead:1,behind:0})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
         await t.settle();
         await push.click();
         const second = await t.open("gitRun");
