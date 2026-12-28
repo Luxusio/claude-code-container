@@ -9,6 +9,7 @@ import { checkOutBranch, committedContent } from "./git-queries.js";
 import { changeMove, forget, inodeOf, isMoved, type Creation, type Move } from "./moves.js";
 import { deleteRest } from "./quarantine.js";
 import { warnDisplacedWorktreeRegistration } from "./repository-notices.js";
+import { emptied } from "./stale-registration.js";
 import { terminalSafeLiteral } from "./terminal-text.js";
 
 // Finishes or undoes what a killed command of CCC left. What is on the disk decides, not how far that command says it was.
@@ -46,11 +47,12 @@ async function completeCheckout(path: string, report: Report) {
     checkOutBranch(path);
 }
 
-/** Deletes the private folder, which holds nothing but at most the half of a copy. */
+/** Deletes the private folder, which holds nothing but at most the half of a copy, or an emptied folder that waited for its end. */
 function finish(move: Noted<Move>) {
     if (there(move.directory)) {
         removeUnfinishedCopies(move.directory);
-        rmdirSync(move.directory);
+        const waiting = readdirSync(move.directory).filter(name => name.startsWith(emptied)).map(name => join(move.directory,name));
+        for (const folder of [...waiting,move.directory]) rmdirSync(folder);
     }
     forget(move);
 }

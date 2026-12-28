@@ -34,7 +34,7 @@ const creation = z.object({kind:z.literal("creation"),...owner,purpose:z.enum(["
     ino:z.string().optional(),
     /** What `.gitmodules` held before `initialize`. */
     earlierModules:z.string().optional()});
-const record = z.discriminatedUnion("kind",[move,creation]);
+export const record = z.discriminatedUnion("kind",[move,creation]);
 export type Move = z.infer<typeof move>;
 export type Creation = z.infer<typeof creation>;
 export type Recorded = (Move | Creation) & {file: string};
