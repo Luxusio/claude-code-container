@@ -262,7 +262,12 @@ it("creates a separate profile also where one was removed that had nothing set a
 
 it("forgets what Codex told once its login goes, a sign-in begins or the profile is removed", async () => {
     createProfile("work"); logins.codex("work");
-    const told = () => { service.reported!({profile:"work",runtime:"codex"},[{label:"주간",remaining:0,reset:Date.now() + hour}],"old@example.com"); };
+    const told = () => {
+        // The clock of the files on Windows can be a little ahead, and then the login would be newer than the report.
+        const before = new Date(Date.now() - 5000);
+        utimesSync(join(home,".ccc/profiles/work/codex/auth.json"),before,before);
+        service.reported!({profile:"work",runtime:"codex"},[{label:"주간",remaining:0,reset:Date.now() + hour}],"old@example.com");
+    };
     const free = {available:true};
     told();
     expect(await service.capacity("work","codex")).toMatchObject({reason:"limit"});
