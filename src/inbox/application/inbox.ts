@@ -98,7 +98,9 @@ export function createInbox(ports: InboxPorts) {
                 const same = notices.find(n => n.key === next.key && n.state === "open");
                 if (same) {
                     const {id,at,revision,read,state,...before} = same;
-                    if (JSON.stringify(normalized(before)) === JSON.stringify(next)) return {notice:same,news:false};
+                    // Where a notice leads is no news to the user.
+                    const said = (n: Incoming) => JSON.stringify({...n,source:{...n.source,about:undefined}});
+                    if (said(normalized(before)) === said(next)) { same.source = next.source; return {notice:same,news:false}; }
                     for (const name of ["text","choices","reply","project","session","origin"] as const) delete same[name];
                     Object.assign(same,next,{at:ports.now(),revision:revision + 1,read:false});
                     return {notice:same,news:true};

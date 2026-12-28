@@ -15,7 +15,8 @@ export interface Notice {
     text?: string;
     choices?: Choice[];
     reply?: boolean;
-    source: {feature: string; id: string};
+    /** `about`: what the page of the feature shows first when the user comes from the notice. */
+    source: {feature: string; id: string; about?: {automation?: string; run?: string}};
     /** The session that caused it on behalf of `session`, or the plugin that sent it. One origin cannot push the notices of others out. */
     origin?: string;
     at: number;
@@ -41,7 +42,7 @@ export function normalized(notice: Incoming): Incoming {
     const {key,kind,project,session,title,text,choices,reply,source,origin} = notice;
     const offered = choices?.length ? choices.slice(0,20).map(c => ({id:c.id,label:cut(c.label,200)})) : kind === "approval" && !reply ? approval : undefined;
     return {key:cut(key,400),kind,...(project ? {project} : {}),...(session ? {session} : {}),title:cut(title.trim() || "알림",200),
-        ...(text?.trim() ? {text:cut(text.trim(),8000)} : {}),...(offered ? {choices:offered} : {}),...(reply ? {reply} : {}),source:{feature:source.feature,id:source.id},...(origin ? {origin} : {})};
+        ...(text?.trim() ? {text:cut(text.trim(),8000)} : {}),...(offered ? {choices:offered} : {}),...(reply ? {reply} : {}),source:{feature:source.feature,id:source.id,...(source.about ? {about:source.about} : {})},...(origin ? {origin} : {})};
 }
 export const needsAnswer = (n: Notice) => n.state === "open" && Boolean(n.choices?.length || n.reply);
 /** Waits for the user: an open question, a problem nobody has looked at, or an answer that got stuck. */

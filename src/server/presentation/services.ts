@@ -269,7 +269,8 @@ export interface NewNotice {
     /** Offered answers. Free text is allowed when `reply` is true. */
     choices?: {id: string; label: string}[];
     reply?: boolean;
-    source: {feature: string; id: string};
+    /** `about`: what the page of the feature shows first when the user comes from the notice. */
+    source: {feature: string; id: string; about?: {automation?: string; run?: string}};
     /** Who caused it, if that can be many times. One origin cannot push the notices of others out. */
     origin?: string;
 }

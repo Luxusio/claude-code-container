@@ -14,6 +14,8 @@ export interface ConditionPorts {
     now?: {phrase?: string; when: Test[]};
     from: Source[];
     words: Wording;
+    /** The automation that it is for. What was chosen in a dialog that was left by accident is there again when the same one is asked again. */
+    about: object;
     /** For conditions that this dialog cannot show. */
     advanced(): void;
 }
@@ -30,24 +32,31 @@ function waysOf(schema: Schema | undefined): Option[] {
     }
 }
 const byHand = "값으로 정하기";
+interface Left { ai: boolean; phrase: string; tests: Comparison[] }
+const leftBy = new WeakMap<object,Map<string,Left>>();
 
 /** Asks when something is done. Nobody has to write a value or a rule by its name. */
-export function askCondition(title: string, {judge,now,from,words,advanced}: ConditionPorts): Promise<Condition | undefined> {
+export function askCondition(title: string, {judge,now,from,words,about,advanced}: ConditionPorts): Promise<Condition | undefined> {
     const usable = from.filter(readable), written0 = now?.when ?? [];
+    const kept = leftBy.get(about) ?? new Map<string,Left>(), name = JSON.stringify([title,judge,now,usable.map(s => s.path)]), left = kept.get(name);
+    leftBy.set(about,kept);
+    kept.delete(name);
+    let present: (() => Left) | undefined;
     return dialog<Condition>(title,close => {
         // One that this dialog cannot take apart is left as it is.
         if (!flat(written0)) return [h("p",{},"여러 조건을 묶어서 만든 조건입니다."),h("div",{class:"ui-actions end"},button("취소",() => close()),
             button("고급에서 고치기",() => { close(); advanced(); },{kind:"main"}))];
         const start = (): Comparison => { const [first] = usable; return first ? fresh(first) : {value:"",is:"equals",to:""}; };
-        const tests: Comparison[] = structuredClone(now?.phrase === undefined && written0.length ? written0 : usable.length ? [start()] : []);
+        const tests: Comparison[] = structuredClone(left ? left.tests : now?.phrase === undefined && written0.length ? written0 : usable.length ? [start()] : []);
         const sourceOf = (test: Comparison) => { const path = wholeReference(written(test.value)); return from.find(s => s.path === path); };
         // Yes or no has only two ways, so `not true` is shown and kept as `false`.
         for (const test of tests) if (test.is === "not-equals" && typeof test.to === "boolean" && kindOf(sourceOf(test)?.schema) === "boolean") Object.assign(test,{is:"equals",to:!test.to});
-        const phrase = input({value:now?.phrase ?? "",max:180,placeholder:"예: 고칠 수 있으면"}), said = field("어떤 경우에 할까요?",phrase,
+        const phrase = input({value:left?.phrase ?? now?.phrase ?? "",max:180,placeholder:"예: 고칠 수 있으면"}), said = field("어떤 경우에 할까요?",phrase,
             {hint:`‘${judge}’ 블록의 AI가 일을 마칠 때 이 말에 맞는지 답합니다. AI도 모르면 나에게 물어봅니다.`});
         const list = h("div",{class:"auto-conditions"}), problem = h("div");
         const which = choice("정하는 방법",[{value:"ai",label:"AI가 판단"},{value:"value",label:byHand}],
-            {name:newId(),value:judge && (now?.phrase !== undefined || !now?.when.length) ? "ai" : "value"});
+            {name:newId(),value:judge && (left?.ai ?? (now?.phrase !== undefined || !now?.when.length)) ? "ai" : "value"});
+        present = () => ({ai:which.value === "ai",phrase:phrase.value,tests});
         function fresh(source: Source): Comparison {
             const value = "{{" + source.path + "}}", kind = kindOf(source.schema), [first] = waysOf(source.schema);
             return kind === "boolean" ? {value,is:"equals",to:true} : {value,is:first.value as Comparison["is"],to:kind === "choice" ? source.schema.enum![0] : ""};
@@ -91,5 +100,5 @@ export function askCondition(title: string, {judge,now,from,words,advanced}: Con
         }
         return [h("form",{method:"dialog",onsubmit(event: SubmitEvent) { event.preventDefault(); done(); }},h("div",{class:"ui-stack"},judge !== undefined && which.root,said.root,list),problem,
             h("div",{class:"ui-actions end"},button("취소",() => close()),button("확인",undefined,{kind:"main",submit:true})))];
-    },{wide:true});
+    },{wide:true,draft:() => keep => { if (keep && present) kept.set(name,present()); }});
 }

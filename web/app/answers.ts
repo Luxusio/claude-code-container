@@ -14,7 +14,7 @@ export interface Login { runtime: Runtime; source: string; stable: boolean; emai
 export interface RealAccount { key: string; runtime: Runtime; email?: string; account?: string; places: string[]; identified: boolean; usage?: Remaining }
 export interface Notice {
     id: string; kind: NoticeKind; state: NoticeState; project?: string; session?: string; title: string; text?: string;
-    choices?: {id: string; label: string}[]; reply?: boolean; feature: string; checkout?: string; at: number; revision: number; read: boolean;
+    choices?: {id: string; label: string}[]; reply?: boolean; feature: string; about?: {automation?: string; run?: string}; checkout?: string; at: number; revision: number; read: boolean;
     answerable: boolean; attention: boolean;
 }
 /** Where a session runs. Without a profile the user has not picked one. */

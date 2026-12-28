@@ -158,7 +158,7 @@ export async function task(id, title, run, options = {}) {
         async browser({width = 1360,height = 900,phone = false} = {}) {
             const browser = await chromium.launch({headless:true,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
             browsers.add(browser);
-            const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
+            const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",timezoneId:"Asia/Seoul",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
             context.setDefaultTimeout(20000);
             return {browser,context,async open(url) {
                 const page = await context.newPage();

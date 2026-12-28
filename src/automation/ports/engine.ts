@@ -84,7 +84,7 @@ export interface EnginePorts {
     /** Lets other work of this process go first. */
     breathe(): Promise<void>;
     /** The user has to act, or no longer has to. False: it could not be stored. */
-    raise(run: Run, notice: {key: string; id: string; kind: "question" | "approval" | "limit" | "completed" | "failed"; title: string; text?: string; choices?: {id: string; label: string}[]; reply?: boolean}): boolean;
+    raise(run: Run, notice: {key: string; id: string; about?: {automation: string}; kind: "question" | "approval" | "limit" | "completed" | "failed"; title: string; text?: string; choices?: {id: string; label: string}[]; reply?: boolean}): boolean;
     close(key: string): void;
     changed(run: Run): void;
     report(error: unknown): void;

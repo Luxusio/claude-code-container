@@ -9,6 +9,8 @@ export function pictureOf(base64, type) {
     return bytes.subarray(1,4).toString("latin1") === "PNG" ? bytes.readUInt32BE(16) + "x" + bytes.readUInt32BE(20) : type;
 }
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
+/** Answers of one test, asked before the usual ones: `({text, results, tools, use})` gives the parts of an answer, `{status, message}` for a failure, or nothing. */
+export const replies = [];
 /** A new home in which the CLI asks nothing before its first turn. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
     // On Windows the CLI writes folders with "/".
@@ -25,6 +27,7 @@ function answerTo(request) {
     const pictures = blocks.flatMap(b => b.type === "tool_result" && Array.isArray(b.content) ? b.content : [b]).filter(b => b.type === "image").map(b => pictureOf(b.source.data,b.source.media_type));
     if (request.tools?.length) seen.push({text,results,pictures,raw});
     if (!request.tools?.length) return {text,out:[{type:"text",text:"제목"}]};
+    for (const reply of replies) { const out = reply({text,results,tools:request.tools.map(t => t.name),use}); if (out) return {text,out}; }
     if (results.length) return {text,out:[{type:"text",text:"결과를 받았습니다. " + results.join(", ")}]};
     if (files.length) return {text,out:files.map((file_path,i) => use("Read",{file_path},i))};
     if (text.includes("명령")) return {text,out:[use("Bash",{command:"touch made-by-claude",description:"파일 만들기"})]};
@@ -39,7 +42,9 @@ export async function model() {
             const json = (status,value) => res.writeHead(status,{"content-type":"application/json"}).end(JSON.stringify(value));
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});
-            const request = JSON.parse(body), {text,out} = answerTo(request), stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
+            const request = JSON.parse(body), {text,out} = answerTo(request);
+            if (out.status) return json(out.status,{type:"error",error:{type:"api_error",message:out.message}});
+            const stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};
             const events = [["message_start",{message}],...out.flatMap((c,index) => [["content_block_start",{index,content_block:c.type === "text" ? {type:"text",text:""} : {...c,input:{}}}],
                 ["content_block_delta",{index,delta:c.type === "text" ? {type:"text_delta",text:c.text} : {type:"input_json_delta",partial_json:JSON.stringify(c.input)}}],["content_block_stop",{index}]]),
