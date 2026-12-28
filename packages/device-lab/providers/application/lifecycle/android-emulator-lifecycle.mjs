@@ -173,6 +173,7 @@ export function createAndroidEmulatorLifecycle(ports) {
         }
 
         const resolvedAvdName = avdName || `${ports.ownerAvdPrefix()}${ports.slug(deviceName)}`;
+        if (ports.avdOfAnotherOwner(resolvedAvdName)) return androidLifecycleRefused(`Android AVD belongs to another project: ${resolvedAvdName}`);
         const shouldCreateAvd = Boolean(createAvd);
         const avdRoot = shouldCreateAvd ? ports.androidAvdHome() : null;
         if (shouldCreateAvd && !ports.isOwnedAvdName(resolvedAvdName)) {
@@ -406,6 +407,7 @@ export function createAndroidEmulatorLifecycle(ports) {
         const { deviceId } = args;
         const recorded = ports.findAndroidDevice(deviceId);
         if (!recorded) return undefined;
+        if (ports.avdOfAnotherOwner(recorded.avdName)) return androidLifecycleRefused(`Android AVD belongs to another project: ${recorded.avdName}`);
         const claim = claimAndroidLifecycle(deviceId, recorded, "stop");
         if (!claim.transition.matched) return androidLifecycleConflict(deviceId, "stop-claim", claim.transition);
 
@@ -512,7 +514,8 @@ export function createAndroidEmulatorLifecycle(ports) {
         if (!claim.transition.matched) return androidLifecycleConflict(deviceId, "delete-claim", claim.transition);
         /** @type {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorDevice | null} */
         let deleteCurrent = null;
-        if (force) {
+        // Of an AVD of another project only the record is dropped.
+        if (force && !ports.avdOfAnotherOwner(device.avdName)) {
             discovery ||= ports.androidDiscovery();
             const budget = ports.stopBudget(30000, 250);
             const admission = observeStop(discovery, device, budget);
