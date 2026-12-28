@@ -889,8 +889,15 @@ function marksOfContainers(): string[] {
         throw error;
     }
 }
+/** Those that could not be written to the disk. They count as long as this server lives. */
+const unwrittenMarks = new Set<string>();
 function rememberTextOfContainer(text: string): void {
-    const mark = markOfText(text), marks = marksOfContainers(), path = containerTexts();
+    const mark = markOfText(text);
+    try { writeMark(mark); unwrittenMarks.delete(mark); }
+    catch { unwrittenMarks.add(mark); } // a full disk is no reason not to copy
+}
+function writeMark(mark: string): void {
+    const marks = marksOfContainers(), path = containerTexts();
     if (marks.at(-1) === mark) return;
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     if (marks.length < 2 * mostContainerTexts) { appendFileSync(path, mark + "\n", { mode: 0o600 }); return; }
@@ -900,7 +907,8 @@ function rememberTextOfContainer(text: string): void {
 }
 /** In doubt it is one. Then it stays a text. */
 function isFromContainer(text: string): boolean {
-    try { return marksOfContainers().includes(markOfText(text)); } catch { return true; }
+    const mark = markOfText(text);
+    try { return unwrittenMarks.has(mark) || marksOfContainers().includes(mark); } catch { return true; }
 }
 
 export function buildImageFileClipboardFallbackFromPaths(
