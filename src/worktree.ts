@@ -11,7 +11,7 @@ export {
     mergeWorktreeBackup,
 } from "./workspace/adapters/content.js";
 export { type DirectoryIdentity } from "./workspace/adapters/file-identity.js";
-export { portableWorktreeGitDirectory, portableWorktreeBackpointer } from "./workspace/adapters/git-link-files.js";
+export { gitDirectoryForRemoval, portableWorktreeGitDirectory, portableWorktreeBackpointer } from "./workspace/adapters/git-link-files.js";
 export { UndeletableRestError, deleteRest } from "./workspace/adapters/quarantine.js";
 export {
     type WorkspaceInfo,

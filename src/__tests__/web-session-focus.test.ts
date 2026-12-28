@@ -5,7 +5,7 @@ import type { Session } from "../../web/app/store.js";
 import { standInPage } from "./helpers/page-elements.js";
 
 const surface = vi.hoisted(() => ({shown:[] as [string | undefined,boolean][]}));
-vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],typing:() => false,setVisible() {},dispose() {},
+vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],typing:() => false,asks:() => false,setVisible() {},dispose() {},
     show(session: {id: string} | undefined, focus = false) { surface.shown.push([session?.id,focus]); }})}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:vi.fn(),forget:vi.fn()}));
 vi.mock("../../web/sessions/work",() => ({createWork:() => ({root:document.createElement("div"),show() {},dispose() {}})}));
