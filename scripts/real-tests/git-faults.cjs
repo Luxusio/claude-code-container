@@ -1024,17 +1024,13 @@ sandbox(async t => {
             const gate = holding(), v = await open({gitStatus:gate.answer},"p:" + id("one")), field = v.panel.locator(".git-commit textarea");
             await t.until(() => gate.waiting,"held");
             await field.fill("my message");
-            const asks = () => v.page.evaluate(() => {
-                const event = new Event("beforeunload",{cancelable:true});
-                window.dispatchEvent(event);
-                return event.defaultPrevented;
-            });
-            assert(await asks(),"unsaved from the start");
             gate.go();
             await v.panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
             await t.delay(300);
             assert.equal(await valueOf(field),"my message");
-            assert(await asks(),"a draft of the folder");
+            // It is the draft of the folder now, and the browser keeps it.
+            await v.page.reload();
+            await t.until(async () => await field.count() && await valueOf(field) === "my message","the message after a reload");
         },
         async "another project or session shows nothing of the former one"() {
             const {git} = one;

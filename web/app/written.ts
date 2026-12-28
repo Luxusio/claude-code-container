@@ -1,46 +1,85 @@
 import { openTabs } from "./client";
-import { longestMs, type Rows } from "./written-rows";
+import type { Rows, Words } from "./written-rows";
 
 /** What the user wrote and nobody has got yet, kept by this browser. It outlives the page, also if that ends without a word: the app is
- *  closed, or the computer goes off. Each tab writes only its own record. What a tab left behind that is gone goes to one that is open. */
-interface Kept { at: number; value: unknown }
+ *  closed, or the computer goes off. Each tab writes only its own rows. What a tab left behind that is gone goes to the one that shows the
+ *  thing it was written for, and waits until one does. */
+interface Kept { key: string; at: number; /** As JSON. */ value: string }
 /** Between two writes, while somebody types. */
 const pauseMs = 100;
-/** The page waits no longer for what was left. That comes in later then. */
+/** The page waits no longer for its own words after a reload. They come in later then. */
 const patienceMs = 1500;
-let own = "", rows: Rows | undefined, /** Counts the changes. */ now = 0, /** What of them is on the disk. */ kept = 0, writing: Promise<void> | undefined;
-/** Taken, and still in the record until whoever took it keeps it or throws it away. */
-let taken = false, isFirst = true;
-/** `left`: of a page that is gone, until something here takes it. `gone`: whose records go away once theirs are in the one of this tab. */
-const mine = new Map<string,Kept>(), left = new Map<string,Kept[]>(), listeners = new Set<() => void>();
-let gone: string[] = [];
+let own = "", rows: Rows | undefined, writing: Promise<void> | undefined, isFirst = true, count = Date.now();
+/** Not on the disk yet: the text of each row, or undefined if it goes. */
+let waiting = new Map<string,{at: number; text: string | undefined}>(), onTheWay: typeof waiting = new Map();
+/** `mine`: somebody here keeps it. `left`: belongs to this tab, and nobody has taken it yet. `others`: of tabs that are gone. */
+const mine = new Map<string,Kept>(), left = new Map<string,Kept[]>(), others = new Map<string,(Words & {value: string})[]>();
+/** Rows whose words were taken from `left`. They go once whoever took them keeps them or throws them away. */
+const taken = new Map<string,string[]>(), claimed = new Set<string>(), claims = new Map<string,Promise<void>>(), listeners = new Set<() => void>();
 
 async function writeAll() {
-    while (rows && kept !== now) {
-        const until = now, over = gone, all = [...[...left].flatMap(([name,values]) => values.map(k => [name,k] as const)),...mine];
-        try { await rows.put(own,all.length ? JSON.stringify(all) : undefined,over); }
-        catch { rows.close(); rows = undefined; return; } // The browser refuses. It is tried again when the window gets the focus.
-        gone = gone.filter(id => !over.includes(id));
-        kept = until;
-        if (kept !== now) await new Promise(done => setTimeout(done,pauseMs));
+    while (rows && waiting.size) {
+        onTheWay = waiting;
+        waiting = new Map();
+        try { await rows.put(own,[...onTheWay].map(([key,row]) => ({key,...row}))); }
+        catch { // The browser refuses. It is tried again when the window gets the focus.
+            waiting = new Map([...onTheWay,...waiting]);
+            rows.close();
+            rows = undefined;
+        }
+        onTheWay = new Map();
+        if (rows && waiting.size) await new Promise(done => setTimeout(done,pauseMs));
     }
 }
 const write = () => writing ??= writeAll().finally(() => { writing = undefined; });
-function changed() { taken = false; now++; void write(); }
+const put = (name: string, {key,at,value}: Kept) => { waiting.set(key,{at,text:JSON.stringify([name,value])}); };
 /** Whether what was written last outlives the page. If not, it asks before it is left. */
-export const isSafe = () => rows !== undefined && kept === now;
+export const isSafe = () => rows !== undefined && !waiting.size && !onTheWay.size;
+/** Waits for the disk, but not long. */
+export const settled = () => Promise.race([write(),new Promise<void>(done => setTimeout(done,500))]);
 /** `undefined`: there is nothing any more. */
 export function keep(name: string, value: unknown) {
-    const before = mine.get(name);
-    if (!taken && (value === undefined ? !before : JSON.stringify(before?.value) === JSON.stringify(value))) return;
-    if (value === undefined) mine.delete(name); else mine.set(name,{at:Date.now(),value});
-    changed();
+    const before = mine.get(name), old = taken.get(name) ?? [], text = value === undefined ? undefined : JSON.stringify(value);
+    if (!old.length && text === before?.value) return;
+    taken.delete(name);
+    for (const key of old) waiting.set(key,{at:0,text:undefined});
+    if (text !== undefined) {
+        const next = {key:before?.key ?? own + " " + count++,at:Date.now(),value:text};
+        mine.set(name,next);
+        put(name,next);
+    } else if (before) {
+        mine.delete(name);
+        waiting.set(before.key,{at:0,text:undefined});
+    }
+    void write();
 }
-/** What was left for this thing, the oldest first. Whoever takes it keeps it from now on. */
+/** What was left for this thing and belongs to this tab, the oldest first. Whoever takes it keeps it from now on. What a tab left that is gone
+ *  is fetched, and `onLeft` tells when it is there. */
 export function take(name: string): unknown[] {
+    void claim(name);
     const found = left.get(name) ?? [];
-    taken = left.delete(name) || taken;
-    return found.sort((a,b) => a.at - b.at).map(k => k.value);
+    if (!left.delete(name)) return [];
+    taken.set(name,[...taken.get(name) ?? [],...found.map(k => k.key)]);
+    return found.sort((a,b) => a.at - b.at).map(k => JSON.parse(k.value) as unknown);
+}
+/** The same, for who can wait. */
+export async function fetched(name: string) { await claim(name); return take(name); }
+/** Waits for what a tab left that is gone. `as`: the name it has from now on. */
+export function claim(name: string, as = name): Promise<void> {
+    const found = others.get(name);
+    if (!found || !rows) return claims.get(name) ?? Promise.resolve();
+    others.delete(name);
+    // Also if it fails, so that nothing comes twice.
+    for (const {key} of found) claimed.add(key);
+    const run = rows.claim(own,found).then(got => {
+        if (!got.length) return;
+        const gained = found.filter(f => got.some(g => g.key === f.key)).map(({key,at,value}) => ({key,at,value}));
+        left.set(as,[...left.get(as) ?? [],...gained]);
+        if (as !== name) { for (const one of gained) put(as,one); void write(); }
+        tell();
+    }).catch(() => undefined).finally(() => { claims.delete(name); });
+    claims.set(name,run);
+    return run;
 }
 /** Whoever kept this is gone, but the page is not. */
 export function leave(name: string) {
@@ -51,36 +90,44 @@ export function leave(name: string) {
 }
 /** What was left for a thing that has another name now, and that nobody has looked at yet. */
 export function rename(from: string, to: string) {
+    void claim(from,to);
     const found = left.get(from);
     if (!found) return false;
     left.delete(from);
     left.set(to,[...left.get(to) ?? [],...found]);
-    changed();
+    for (const one of found) put(to,one);
+    void write();
     return true;
 }
-/** Runs when something was found that another tab left behind. */
+/** Runs when there may be something to take that wasn't there before. */
 export function onLeft(run: () => void) { listeners.add(run); return () => { listeners.delete(run); }; }
+function tell() { for (const run of listeners) run(); }
 
-function parsed(text: string): [string,Kept][] {
+function parsed(text: string): [name: string, value: string] | undefined {
     try {
-        const found: unknown = JSON.parse(text);
-        return Array.isArray(found) ? found.filter((e): e is [string,Kept] => Array.isArray(e) && typeof e[0] === "string" && typeof (e[1] as Kept | undefined)?.at === "number" && Date.now() - (e[1] as Kept).at < longestMs) : [];
-    } catch { return []; }
+        const found = JSON.parse(text) as unknown;
+        return Array.isArray(found) && typeof found[0] === "string" && typeof found[1] === "string" ? [found[0],found[1]] : undefined;
+    } catch { return undefined; }
 }
-/** Takes over what closed tabs left. `client`: of this tab. Two tabs never take the same. */
-export async function takeLeft(client: string, open: () => Promise<Rows>) {
+/** Finds what this tab had before a reload, and what closed tabs left. `client`: of this tab. */
+export async function lookForLeft(client: string, open: () => Promise<Rows>) {
     own = client;
-    const all = navigator.locks.request("ccc-written",async () => {
+    const look = async () => {
         rows ??= await open();
-        const tabs = new Set(await openTabs()), there = (await rows.all()).filter(r => r.client === client ? isFirst : !tabs.has(r.client));
-        const found = there.flatMap(r => parsed(r.text));
+        const all = await rows.all(), tabs = new Set(await openTabs());
+        others.clear();
+        for (const words of all) {
+            const found = claimed.has(words.key) || waiting.has(words.key) ? undefined : parsed(words.text);
+            if (!found) continue;
+            const [name,value] = found;
+            if (words.client === client) {
+                // Of this tab before the reload. Later all of them are known.
+                if (isFirst) left.set(name,[...left.get(name) ?? [],{key:words.key,at:words.at,value}]);
+            } else if (!tabs.has(words.client)) others.set(name,[...others.get(name) ?? [],{...words,value}]);
+        }
         isFirst = false;
-        for (const [name,one] of found) left.set(name,[...left.get(name) ?? [],one]);
-        gone.push(...there.map(r => r.client).filter(id => id !== client));
-        if (there.length) now++;
-        // Whoever comes next finds it in the record of this tab, or still in the old one.
-        await write();
-        if (found.length) for (const run of listeners) run();
-    }).catch(() => undefined); // What is written from now on may still be kept.
-    await Promise.race([all,new Promise(done => setTimeout(done,patienceMs))]);
+        void write();
+        if (left.size || others.size) tell();
+    };
+    await Promise.race([look().catch(() => undefined),new Promise(done => setTimeout(done,patienceMs))]); // What is written from now on may still be kept.
 }

@@ -1,86 +1,105 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import type { Rows, Words } from "../../web/app/written-rows.js";
 
-const open = new Set<string>();
+const open = new Set<string>(), tabs: {isSafe(): boolean}[] = [];
 /** One browser, in which every tab loads the page anew. The page check web-unsent tries the real storage. */
-const disk = new Map<string,string>();
+const disk = new Map<string,Words>();
 let refuses = false;
-const rows = {
-    all:() => Promise.resolve([...disk].map(([client,text]) => ({client,text}))),
-    put(client: string, text: string | undefined, gone: readonly string[]) {
-        if (refuses) return Promise.reject(new Error("full"));
-        for (const id of gone) disk.delete(id);
-        if (text === undefined) disk.delete(client); else disk.set(client,text);
-        return Promise.resolve();
-    },
+const full = () => refuses ? Promise.reject(new Error("full")) : undefined;
+const rows: Rows = {
+    all:() => Promise.resolve([...disk.values()]),
+    put:(client,all) => full() ?? Promise.resolve(all.forEach(({key,at,text}) => { if (text === undefined) disk.delete(key); else disk.set(key,{key,client,at,text}); })),
+    claim:(client,all) => full() ?? Promise.resolve(all.filter(w => disk.get(w.key)?.client === w.client).map(w => { disk.set(w.key,{...w,client}); return w; })),
     close() { /* nothing */ },
 };
-function browser() {
-    disk.clear();
-    refuses = false;
-    vi.stubGlobal("navigator",{locks:{request:(_name: string, run: () => unknown) => Promise.resolve(run()),query:() => Promise.resolve({held:[...open].map(id => ({name:"ccc-client-" + id}))})}});
-}
-const tabs: {isSafe(): boolean}[] = [];
 /** What is written is on the disk a moment later. */
 const settled = () => vi.waitFor(() => { expect(tabs.every(t => t.isSafe())).toBe(true); });
 async function tab(id: string) {
     vi.resetModules();
     open.add(id);
-    const written = await import("../../web/app/written.js"), {createDrafts} = await import("../../web/app/drafts.js");
+    const written = await import("../../web/app/written.js"), {createDrafts} = await import("../../web/app/drafts.js"), {createIntent} = await import("../../web/app/change.js");
     tabs.push(written);
-    const start = () => written.takeLeft(id,() => Promise.resolve(rows));
-    await start();
-    const moved = vi.fn(), more = () => createDrafts<{text: string}>({fresh:() => ({text:""}),written:d => !!d.text,join:(a,b) => { b.text = a.text + "+" + b.text; return b; },moved,
+    const look = () => written.lookForLeft(id,() => Promise.resolve(rows));
+    await look();
+    const moved = vi.fn(), more = () => createDrafts<{text: string}>({fresh:() => ({text:""}),written:d => !!d.text,join:(a,b) => { b.text = a.text ? a.text + (b.text && "+" + b.text) : b.text; return b; },moved,
         kept:{name:"talk",out:d => d.text || undefined,in:v => ({text:String(v)})}}), drafts = more();
-    return {drafts,more,moved,again:start};
+    /** The thing is shown, and words of a closed tab come in a moment later. */
+    const shows = async (thing: string, of = drafts) => { of.of(thing); await new Promise(done => setTimeout(done,5)); return of.of(thing).text; };
+    return {drafts,more,moved,look,shows,wish:() => createIntent(undefined,"talk")};
 }
-beforeEach(() => { tabs.length = 0; open.clear(); browser(); });
+/** All windows are gone at once. */
+async function crash() { await settled(); open.clear(); tabs.length = 0; }
+beforeEach(() => {
+    vi.stubGlobal("navigator",{locks:{query:() => Promise.resolve({held:[...open].map(id => ({name:"ccc-client-" + id}))})}});
+    tabs.length = 0;
+    open.clear();
+    disk.clear();
+    refuses = false;
+});
 
-it("gives what a closed tab had not sent to the next one, once", async () => {
+it("gives what a closed tab had not sent to the next one that shows the thing, once", async () => {
     const one = await tab("one");
     one.drafts.of("a").text = "words";
     one.drafts.save();
-    // An open tab keeps its own.
-    expect((await tab("two")).drafts.known("a")).toBeUndefined();
     await settled();
+    // An open tab keeps its own.
+    expect(await (await tab("two")).shows("a")).toBe("");
     open.delete("one");
-    expect((await tab("three")).drafts.of("a").text).toBe("words");
-    expect((await tab("four")).drafts.known("a")).toBeUndefined();
+    const three = await tab("three");
+    expect(await three.shows("a")).toBe("words");
+    expect(three.moved).toHaveBeenCalledExactlyOnceWith("a","a");
+    expect(await (await tab("four")).shows("a")).toBe("");
+});
+it("gives the words of a closed tab at the first look to who waits for them", async () => {
+    const {drafts} = await tab("a");
+    drafts.set("one",{text:"by hand"});
+    await crash();
+    const later = await tab("b");
+    expect(await later.drafts.fetched("one")).toEqual({text:"by hand"});
+    expect(await later.drafts.fetched("two")).toBeUndefined();
+});
+it("leaves the words of a thing for the window that shows it", async () => {
+    (await tab("one")).drafts.set("a",{text:"for a"});
+    (await tab("two")).drafts.set("b",{text:"for b"});
+    await crash();
+    const [three,four] = [await tab("three"),await tab("four")];
+    expect([await three.shows("a"),await four.shows("b")]).toEqual(["for a","for b"]);
+});
+it("has the words of a page that was only loaded again at once", async () => {
+    (await tab("one")).drafts.set("a",{text:"words"});
+    await crash();
+    expect((await tab("one")).drafts.known("a")?.text).toBe("words");
 });
 it("keeps what was never looked at, over more than one page", async () => {
-    const one = await tab("one");
-    one.drafts.set("a",{text:"words"});
-    for (const id of ["two","three"]) { open.clear(); await tab(id); }
-    await settled();
-    open.clear();
-    expect((await tab("four")).drafts.of("a").text).toBe("words");
+    (await tab("one")).drafts.set("a",{text:"words"});
+    for (const id of ["two","three"]) { await crash(); await tab(id); }
+    await crash();
+    expect(await (await tab("four")).shows("a")).toBe("words");
 });
 it("joins what another tab left with what is written here, and forgets what was sent", async () => {
-    const one = await tab("one");
-    one.drafts.set("a",{text:"earlier"});
+    (await tab("one")).drafts.set("a",{text:"earlier"});
     const two = await tab("two");
     two.drafts.of("a").text = "later";
     two.drafts.save();
     await settled();
     open.delete("one");
-    await two.again();
-    expect(two.drafts.of("a").text).toBe("earlier+later");
+    await two.look();
+    expect(await two.shows("a")).toBe("earlier+later");
     two.drafts.forget("a");
-    await settled();
-    open.clear();
-    expect((await tab("three")).drafts.known("a")).toBeUndefined();
+    await crash();
+    expect(await (await tab("three")).shows("a")).toBe("");
 });
 it("does not bring back what the user removed right after it was found again", async () => {
     (await tab("one")).drafts.set("a",{text:"words"});
-    await settled();
-    open.clear();
+    await crash();
     const two = await tab("two");
+    await two.shows("a");
     two.drafts.of("a").text = "";
     two.drafts.save();
-    await settled();
-    open.clear();
-    expect((await tab("three")).drafts.known("a")).toBeUndefined();
+    await crash();
+    expect(await (await tab("three")).shows("a")).toBe("");
 });
-it("does not lose with a panel what the page still has, and asks only if the browser keeps nothing", async () => {
+it("asks before the page is left as long as the browser keeps nothing", async () => {
     const {drafts} = await tab("one");
     drafts.set("a",{text:"words"});
     // Until it is on the disk, too.
@@ -91,32 +110,49 @@ it("does not lose with a panel what the page still has, and asks only if the bro
     drafts.set("a",{text:"more"});
     await vi.waitFor(() => { expect(drafts.written()).toBe(true); });
 });
+it("does not add the same words again while the browser refuses to write", async () => {
+    (await tab("one")).drafts.set("a",{text:"words"});
+    await crash();
+    const again = await tab("one");
+    await again.shows("a");
+    refuses = true;
+    again.drafts.of("a").text = "words!";
+    again.drafts.save();
+    for (let i = 0; i < 3; i++) { await again.look(); expect(await again.shows("a")).toBe("words!"); }
+});
 it("keeps what was found and shown while something else is written", async () => {
     (await tab("one")).drafts.set("a",{text:"words"});
-    await settled();
-    open.clear();
+    await crash();
     const two = await tab("two");
-    two.drafts.of("a");
+    await two.shows("a");
     two.drafts.set("b",{text:"other"});
-    await settled();
-    open.clear();
-    expect((await tab("three")).drafts.of("a").text).toBe("words");
+    await crash();
+    expect(await (await tab("three")).shows("a")).toBe("words");
 });
 it("leaves alone what another part of the page keeps for the same thing", async () => {
     const one = await tab("one"), other = one.more();
     other.set("a",{text:"words"});
     one.drafts.of("a");
     one.drafts.save();
-    await settled();
-    open.clear();
-    expect((await tab("two")).drafts.of("a").text).toBe("words");
+    await crash();
+    expect(await (await tab("two")).shows("a")).toBe("words");
 });
 it("gives what was left to whoever shows the thing under its later name", async () => {
     (await tab("one")).drafts.set("a",{text:"words"});
-    await settled();
-    open.clear();
+    await crash();
     const two = await tab("two"), other = two.more();
     two.drafts.move("a","b");
     other.move("a","b");
-    expect(other.of("b").text).toBe("words");
+    expect(await two.shows("b",other)).toBe("words");
+});
+it("asks for the same with the same id after the page ended before the answer", async () => {
+    const ids: string[] = [], one = await tab("one");
+    void one.wish().run("words",id => { ids.push(id); return new Promise(() => { /* the page ends */ }); });
+    await vi.waitFor(() => { expect(ids).toHaveLength(1); });
+    await crash();
+    const wish = (await tab("two")).wish(), send = (id: string) => { ids.push(id); return Promise.resolve(); };
+    await wish.run("words",send);
+    await wish.run("words",send);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
 });

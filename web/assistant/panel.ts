@@ -35,7 +35,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
     let found: Page | undefined;
-    const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts();
+    const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => { cards.delete(id); draw(); });
     const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
     const older = button("이전 대화 보기",() => loadOlder(),{kind:"quiet"});
@@ -79,6 +79,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             rules = {...Object.fromEntries(Object.entries(rules).filter(([id]) => !now.entries.some(e => e.kind === "automation" && e.rule === id))),...now.rules};
             names = new Map(now.projects);
             for (const e of known) sending.delete(e.id);
+            // It stands farther up than the page reads.
+            for (const [id,{arrived}] of sending) if (arrived) sending.delete(id);
             save();
             draw();
         }});
@@ -111,7 +113,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     }
     /** What is typed or on its way outlives the page. */
     function save() {
-        const own = [...sending].map(([id,{text,at,failed}]) => ({id,text,at,failed}));
+        const own = [...sending].filter(([,s]) => !s.arrived).map(([id,{text,at,failed}]) => ({id,text,at,failed}));
         keep("assistant",field.value.trim() || own.length ? {draft:field.value,own} : undefined);
     }
     function takeLeft() {
@@ -152,6 +154,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             await app.change({about:"메인 에이전트에게 보낸 메시지",done:() => undefined,run:send => reader.during(async () => {
                 if (!reader.value()?.agreed) await send("assistantAgree");
                 await send("assistantSay",{id,text});
+                const own = sending.get(id);
+                if (own) own.arrived = true;
+                save();
             })});
         } catch (error) {
             // It is said at the message itself.
