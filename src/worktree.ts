@@ -1,9 +1,7 @@
 // src/worktree.ts - Git worktree workspace management for ccc
 
-import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./git/adapters/settings.js";
-import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./git/adapters/process.js";
+import { hostGit as spawnSync } from "./git/adapters/host-git.js";
 import { metadataMounts, type LinkedCheckout } from "./workspace/domain/metadata-mounts.js";
-import { spawnSync as startProgram } from "child_process";
 import { createBrokenWorkspaceRepair } from "./workspace/application/repair-broken.js";
 import { createRootWorkspaceRepair } from "./workspace/application/repair-root.js";
 import { createNestedWorkspaceRepair } from "./workspace/application/repair-nested.js";
@@ -22,7 +20,7 @@ import type { WorktreeAdditionPorts } from "./workspace/ports/worktree-addition.
 export type { RemoveResult } from "./workspace/domain/removal-result.js";
 export type { WorktreeResult, WorktreeRepoResult } from "./workspace/domain/creation-result.js";
 import { createHash, randomBytes } from "crypto";
-import { devNull, tmpdir } from "os";
+import { tmpdir } from "os";
 import {
     chmodSync,
     closeSync,
@@ -62,101 +60,6 @@ import {
     formatWorkspaceSiblingBasename,
     iterateWorkspaceSourceBasenames,
 } from "./workspace/domain/workspace-naming.js";
-
-/** Neither these programs nor the hooks of a repository ever start from here. */
-const NEVER_STARTED = [...neverStarted, `core.hooksPath=${devNull}`].flatMap(setting => ["-c", setting]);
-/** Git commands that, without hooks and without a connection, start no program that settings can name. */
-const PROGRAM_FREE_COMMANDS = new Set([
-    "branch", "config", "init", "ls-files", "read-tree", "remote", "rev-parse", "show-ref", "symbolic-ref", "update-ref",
-    "--git-dir", "worktree add", "worktree list", "worktree repair",
-]);
-
-type GitOptions = { cwd?: string; env?: NodeJS.ProcessEnv };
-
-/** The settings of a folder and which of them name commands that the user has not allowed for the repository `common`. */
-function observeRepositorySettings(cwd: string | undefined, env: NodeJS.ProcessEnv, common: string, prefix = "") {
-    const listed = startProgram("git", [...NEVER_STARTED, "config", "--list", "--show-scope", "--null"], {
-        cwd, env, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024,
-    });
-    if (listed.error || listed.status !== 0) {
-        throw new Error(`Unable to read the Git settings of '${cwd ?? "."}': ${(listed.stderr ?? "").trim() || listed.error?.message}`);
-    }
-    const settings = settingsFrom(listed.stdout);
-    const refused = notAllowed(common, commandsIn(settings).map(([key, ...rest]): Setting => [prefix + key, ...rest]))
-        .map(([key, ...rest]): Setting => [key.slice(prefix.length), ...rest]);
-    return { own: settings.own, refused };
-}
-
-/** Git also looks into populated submodules, with the settings that are there. */
-function refusedSubmoduleFilters(root: string, common: string, prefix = ""): string[] {
-    return trackedGitlinkPaths(root, false).flatMap((name) => {
-        const path = join(root, name);
-        if (!existsSync(join(path, ".git"))) return [];
-        // Git does not enter one whose link leads nowhere, as in a workspace that was moved aside to be removed.
-        // Asked from inside: Git for Windows follows a relative link from the wrong folder when the path has a backslash.
-        const populated = startProgram("git", [...NEVER_STARTED, "rev-parse", "--resolve-git-dir", ".git"], {
-            cwd: path, env: sanitizedGitRepositoryEnvironment(), encoding: "utf-8",
-        });
-        if (populated.error) throw populated.error;
-        if (populated.status !== 0) return [];
-        const { own, refused } = observeRepositorySettings(path, sanitizedGitRepositoryEnvironment(), common, `${prefix}${name}: `);
-        return [...refusedFilters(own, refused), ...refusedSubmoduleFilters(path, common, `${prefix}${name}/`)];
-    });
-}
-
-/** Settings for Git and for every Git that it starts. Through the environment, because a name can contain `=`. */
-function withSettings(env: NodeJS.ProcessEnv, settings: [name: string, value: string][]): NodeJS.ProcessEnv {
-    const result = { ...env };
-    let count = Number(env.GIT_CONFIG_COUNT) || 0;
-    for (const [name, value] of settings) {
-        result[`GIT_CONFIG_KEY_${count}`] = name;
-        result[`GIT_CONFIG_VALUE_${count++}`] = value;
-    }
-    return count ? { ...result, GIT_CONFIG_COUNT: String(count) } : result;
-}
-function withoutFilters(env: NodeJS.ProcessEnv, names: string[]): NodeJS.ProcessEnv {
-    return withSettings(env, [...new Set(names)].flatMap(name =>
-        ([["clean", ""], ["smudge", ""], ["process", ""], ["required", "false"]] as const).map(([setting, value]): [string, string] => [`filter.${name}.${setting}`, value])));
-}
-/** Packages have paths beyond the usual limit of Windows. */
-const withLongPaths = (env: NodeJS.ProcessEnv) => process.platform === "win32" ? withSettings(env, [["core.longpaths", "true"]]) : env;
-
-/**
- * Every Git call of this file goes through here. A session in a container can write the settings and hooks of a repository,
- * and Git would start the programs they name on the host. The rule of git/adapters/settings.ts applies: without hooks, and
- * without commands that the user has not allowed. The page also comes here, without asking.
- */
-const spawnSync = ((command: string, args: string[], options: GitOptions = {}) => {
-    if (command !== "git") return startProgram(command, args, options);
-    // The lists of a large repository outgrow the usual 1 MB, and a cut list would look like a failed command.
-    options = { maxBuffer: Number.POSITIVE_INFINITY, ...options } as GitOptions;
-    const env = withoutCommandAddresses({ ...(options.env ?? process.env) });
-    const start = (environment: NodeJS.ProcessEnv) =>
-        startProgram("git", [...NEVER_STARTED, ...args], { ...options, env: withLongPaths(environment) });
-    if (PROGRAM_FREE_COMMANDS.has(args[0]) || PROGRAM_FREE_COMMANDS.has(`${args[0]} ${args[1]}`)) {
-        // A missing object would otherwise be fetched, with the programs that the settings name.
-        return start({ ...env, GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" });
-    }
-    const located = startProgram("git", [...NEVER_STARTED, "rev-parse", "--git-dir", "--git-common-dir"], { cwd: options.cwd, env, encoding: "utf-8" });
-    if (located.error || located.status !== 0) return located;
-    const cwd = resolve(options.cwd ?? ".");
-    const directories = located.stdout.replace(/\r?\n$/, "").split(/\r?\n/).map((path) => resolve(cwd, path));
-    if (directories.length !== 2) throw new Error(`Unable to locate the Git directory of '${cwd}'.`);
-    const [directory, common] = directories;
-    const { own, refused } = observeRepositorySettings(cwd, env, common);
-    const filters = refusedFilters(own, refused);
-    if (args[0] === "checkout" && filters.length > 0) {
-        console.warn(`[ccc] The settings of this repository name filters that you have not allowed. Files were created without them: ${
-            filters.map(terminalSafe).join(", ")}. Allow them in the Git panel of CCC, then create the workspace again.`);
-    }
-    const entersSubmodules = ["add", "commit", "status", "submodule"].includes(args[0]) && !args.includes("--ignore-submodules=all");
-    const guarded = withoutFilters(env, entersSubmodules ? refusedSubmoduleFilters(cwd, common) : []);
-    // This one writes settings, so it needs the real file.
-    if (args[0] === "submodule") return start(withoutFilters(guarded, filters));
-    // A command that is added from now on has no effect either.
-    const view = { ...guarded, ...viewOf({ directory, common }, cwd, own, refused) };
-    return start(args[0] === "checkout" ? withSettings(view, [withoutSubmodules.split("=") as [string, string]]) : view);
-}) as typeof startProgram;
 
 /** The link itself, not what it leads to. A relative one leads to the same place in the copy. */
 function copyLink(src: string, dest: string): void {
