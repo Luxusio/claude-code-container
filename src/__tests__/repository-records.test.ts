@@ -159,6 +159,8 @@ it("follows a repository to its new address, and only if the same one is there",
     expect((await refusal(fork("a"))).code).toBe("remote-unreachable");
     expect((await refusal(repositories.readdress(project,own,url))).code).toBe("remote-unreachable");
     expect((await refusal(repositories.readdress(project,own,other.url))).code).toBe("address-other");
+    git(folder,"init","-q","--bare",at("new.git"));
+    expect((await refusal(repositories.readdress(project,own,address(at("new.git"))))).code).toBe("repository-empty");
     expect([await now(),git(folder,"for-each-ref"),git(folder,"remote","get-url","origin")]).toEqual([url,branches,url]);
     git(folder,"config","remote.origin.pushurl",url);
     await repositories.readdress(project,own,moved);

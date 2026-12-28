@@ -42,4 +42,59 @@ export const parts = {
         const {params} = await t.open("repositoryFork");
         assert.deepEqual([params.base,params.offline],["main",true]);
     },
+    async "trying an address again takes the one that stands in the form by then"(t) {
+        await begin(t);
+        await t.page.getByRole("button",{name:"추가",exact:true}).click();
+        await t.fail((await t.open("repositoryAdd")).number,{code:"remote-unreachable",kind:"outside"});
+        await t.page.getByLabel("저장소 주소").fill("https://host/b.git");
+        await t.page.getByRole("button",{name:"다시 시도"}).click();
+        assert.equal((await t.open("repositoryAdd")).params.url,"https://host/b.git");
+    },
+    async "a path that leads nowhere is a mistake at its field, and no way back to this panel is offered"(t) {
+        const missing = {failure:{code:"folder-missing",kind:"state"}};
+        await t.on("repositoryList",{answer:{...overview,folders:[{...overview.folders[0],inside:undefined,state:"missing"}]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.on("checkoutConnect",missing);
+        await t.on("repositoryRelink",missing);
+        await t.panel("repositories",{project:"p"});
+        for (const [form,label] of [["내 폴더 연결","폴더 경로"],["새 위치 연결","새 위치"]]) {
+            await t.page.getByRole("button",{name:form}).click();
+            const field = t.page.getByLabel(label);
+            await field.fill("/nowhere");
+            await field.press("Enter");
+            await t.page.locator(".ui-field").filter({has:field}).getByText(/폴더를 찾을 수 없습니다. 경로를 확인하세요/).waitFor();
+            assert.equal(await field.evaluate(e => e === document.activeElement),true);
+            assert.equal(await t.page.locator(".repos-status").innerText(),"");
+            await t.page.getByRole("button",{name:"취소"}).click();
+        }
+    },
+    async "a missing folder that nobody typed is said without a way that leads to this panel"(t) {
+        await begin(t);
+        await t.on("checkoutConnect",{failure:{code:"folder-missing",kind:"state"}});
+        await t.page.getByRole("button",{name:"저장소 폴더 연결"}).click();
+        await t.page.locator(".repos-status").getByText(/폴더를 찾을 수 없습니다/).waitFor();
+        assert.equal(await t.page.getByRole("button",{name:"저장소 열기"}).count(),0);
+    },
+    async "a copy that is being made is not called interrupted, and offers nothing until it is complete"(t) {
+        const copy = {copy:"k",path:"/w/shop--a",branch:"a",state:"planned",missing:false};
+        await t.on("repositoryList",{answer:{folders:[],repositories:[],others:[{...copy,making:true}]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.panel("repositories",{project:"p"});
+        const row = t.page.locator(".repos-folder");
+        await row.getByText("준비하는 중").waitFor();
+        assert.equal(await row.getByRole("button").count(),0);
+        await t.on("repositoryList",{answer:{folders:[],repositories:[],others:[copy]}});
+        await t.tell("repository.changed",{project:"p"});
+        await row.getByText("준비가 중단됨").waitFor();
+        assert.equal(await row.getByRole("button").count(),3);
+    },
+    async "a long name without spaces stays in the panel"(t) {
+        await t.page.setViewportSize({width:380,height:700});
+        const name = "아주긴이름".repeat(20);
+        await t.on("repositoryList",{answer:{folders:[{checkout:"c",path:"/w/" + name,state:"ready",sessions:0,repository:"r",branch:"feature-" + "x".repeat(90),changes:0}],repositories:[{id:"r",kind:"folder",name}],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.panel("repositories",{project:"p"});
+        await t.page.getByRole("button",{name:"작업 사본 만들기"}).click();
+        assert.deepEqual(await t.page.locator(".repos-body").evaluate(e => [...e.querySelectorAll("*")].filter(c => c.getBoundingClientRect().right > innerWidth).map(c => c.tagName + "." + c.className)),[]);
+    },
 };

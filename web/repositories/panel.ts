@@ -14,7 +14,7 @@ interface Folder extends FolderFacts {
     head?: string; branch?: string; ahead?: number; behind?: number; changes?: number; operation?: string; emptySubmodules?: number;
 }
 interface Repository { id: string; kind: "folder" | "managed"; name: string; url?: string }
-interface Other { copy: string; path: string; branch: string; state: string; missing: boolean; /** Its drive does not answer. */ away?: boolean }
+interface Other { copy: string; path: string; branch: string; state: string; missing: boolean; /** Its drive does not answer. */ away?: boolean; /** CCC works on it right now. */ making?: boolean }
 interface Overview { folders: Folder[]; repositories: Repository[]; others: Other[] }
 interface Provider { id: string; title: string }
 interface Candidate { ref: string; sha: string }
@@ -43,8 +43,11 @@ type Hold = <T>(act: () => Promise<T>) => Promise<T>;
 interface Work {
     /** After it went well, and only if the user is still at this panel. What it returns takes the place of the outcome. */
     then?(): string | undefined;
-    /** Only for reading, or for a request that carries its request ID. */
-    repeat?: boolean;
+    /** Only for reading, or for a request that carries its request ID. A form that is still open is sent as it is by then: the user may
+     *  have corrected it. */
+    repeat?: true | {form: Form; asks(): boolean};
+    /** The user typed the path of a folder, so one that is not there is a mistake too. Elsewhere a folder went missing that was there. */
+    typesPath?: boolean;
     /** Where the user can correct this mistake. */
     at?(error: RequestError): Field | undefined;
 }
@@ -74,8 +77,10 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const shown = explain(error);
         if (!shown) return undefined;
         const {next} = shown;
+        // A way that leads to this panel leads nowhere.
+        const way = next?.panel === "repositories" ? undefined : next;
         return notice(shown,{again,check,close:() => show(),
-            next:next && {label:next.label,run:() => app.open(next.panel,next.scope)}});
+            next:way && {label:way.label,run:() => app.open(way.panel,way.scope)}});
     }
     /** A button of this panel. While something runs, the others say that they have to wait. */
     function act(label: string, run: () => unknown, options: ButtonOptions = {}) {
@@ -97,7 +102,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     }
     /** One thing at a time. Buttons come back when the real answer is known. */
     async function work(text: string, run: (hold: Hold, latest: () => boolean) => Promise<Outcome>, options: Work = {}): Promise<void> {
-        const {project} = scope, {repeat = false,at,then} = options;
+        const {project} = scope, {repeat,typesPath = false,at,then} = options;
         if (working || !project) return;
         working = true;
         lock();
@@ -121,13 +126,14 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         // The page has told how a change ended.
         if (disposed || !latest() || scope.project !== project) return;
         const refusal = failed && error instanceof RequestError ? error : undefined;
-        const place = refusal?.kind !== "input" || refusal.code.startsWith("unknown-") ? undefined : at?.(refusal);
+        const isMistake = refusal?.kind === "input" || typesPath && refusal?.code === "folder-missing";
+        const place = !isMistake || refusal.code.startsWith("unknown-") ? undefined : at?.(refusal);
         if (place) {
             place.error(explain(error)?.text);
             place.root.querySelector("input")?.focus();
         }
         const refused = typeof result === "object" && notice(result.content,{close:() => show(),next:result.next});
-        const again = repeat ? () => work(text,run,options) : undefined;
+        const again = repeat ? () => repeat !== true && repeat.asks() ? repeat.form.root.querySelector("form")!.requestSubmit() : work(text,run,options) : undefined;
         // One cause that also stops the reading is said once.
         const known = failed && overview.says(error);
         show(place || known ? "" : failed ? failure(error,{again}) : refused || (result as string | undefined) || "");
@@ -235,7 +241,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 if (asks()) offer(error,from);
                 throw error;
             }
-        },{repeat:true,at({code,details}) {
+        },{repeat:offline ? true : {form:forkForm,asks},at({code,details}) {
             if (!asks()) return undefined;
             const aboutBase = code.startsWith("base-") || code === "default-missing" || (details as {field?: string} | undefined)?.field === "base";
             return aboutBase ? base.field : branch.field;
@@ -272,7 +278,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 await send("repositoryRelink",{project,checkout:folder.checkout,path});
                 if (asks()) close();
                 return "새 위치로 연결했습니다.";
-            },{at:() => asks() ? place.field : undefined});
+            },{typesPath:true,at:() => asks() ? place.field : undefined});
         },[place.field.root]))};
     function openMove(folder: Folder) {
         moving = folder;
@@ -293,7 +299,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             await send("checkoutConnect",{project,path:place});
             if (asks()) close();
             return "폴더를 연결했습니다.";
-        },{at:() => asks() ? path.field : undefined});
+        },{typesPath:true,at:() => asks() ? path.field : undefined});
     }
 
     // A repository that CCC manages
@@ -322,15 +328,16 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     const addForm: Form = {inputs:[url.control,query.control],fields:[url.field,query.field],first:url.control,
         root:formRoot(h("h3",{},"원격 저장소 추가"),entry("추가",() => {
             const address = needed(url.field,url.control,"저장소 주소를 입력하세요.");
-            return address ? addRepository(address) : undefined;
+            return address ? addRepository(address,true) : undefined;
         },[url.field.root]),search)};
-    function addRepository(address: string) {
+    /** `typed`: in the form, and not picked from what a service has. */
+    function addRepository(address: string, typed = false) {
         const {project} = scope, asks = asker();
         return change(address + " 저장소 추가","저장소를 복제하는 중입니다. 크기에 따라 몇 분 걸릴 수 있습니다.",async send => {
             const {name} = await write<{name: string}>(send,"repositoryAdd",{project,url:address});
             if (asks()) close();
             return name + " 저장소를 추가했습니다.";
-        },{repeat:true,at:() => asks() ? url.field : undefined});
+        },{repeat:typed ? {form:addForm,asks} : true,at:() => asks() ? url.field : undefined});
     }
     function offerProviders(providers: Provider[]) {
         setOptions(service,providers.map(({id,title}) => ({value:id,label:title})));
@@ -383,7 +390,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             const ends: Record<BranchEnd,string> = {
                 deleted:" 로컬 브랜치도 지웠습니다.",
                 kept:" 브랜치는 남겼습니다.",
-                unknown:" 브랜치가 남았는지는 확인하지 못했습니다. Git 패널에서 확인하세요.",
+                unknown:" 브랜치가 남았는지는 확인하지 못했습니다. 변경 화면에서 확인하세요.",
             };
             return "작업 사본을 정리했습니다." + (branch ? " " + facts.branch + ends[branch] : "")
                 + (rest ? " " + rest : "");
@@ -428,7 +435,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 unasked = left(project);
                 if (unasked) return undefined;
                 const {branch,path} = error.details as {branch: string; path: string};
-                const text = branch + " 브랜치를 쓰는 폴더가 없습니다. 합칠 폴더 " + path + "를 새로 만듭니다. 이 폴더를 정리할 때까지 다른 폴더에서는 "
+                const text = branch + " 브랜치를 쓰는 폴더가 없습니다. 합칠 폴더를 새로 만듭니다: " + path + ". 이 폴더를 정리할 때까지 다른 폴더에서는 "
                     + branch + " 브랜치로 전환할 수 없습니다.";
                 return await app.confirm({title:"합칠 폴더를 만들까요?",text,action:"만들기"}) ? find(true) : undefined;
             });
@@ -471,10 +478,11 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                     !alone && make("연결 해제",() => disconnect(folder),"quiet"))));
     }
     function otherRow(other: Other) {
-        const make = inRow(other.copy), {path,branch,state,missing,away} = other;
-        const stopped = away ? "드라이브가 응답하지 않음" : missing ? "폴더 없음" : state === "planned" ? "준비가 중단됨" : state === "removing" ? "정리가 중단됨" : undefined;
+        const make = inRow(other.copy), {path,branch,state,missing,away,making} = other;
+        const stopped = making ? "준비하는 중" : away ? "드라이브가 응답하지 않음" : missing ? "폴더 없음" : state === "planned" ? "준비가 중단됨" : state === "removing" ? "정리가 중단됨" : undefined;
         return h("div",{class:"repos-folder"},folderPlace({path,state:"ready"},{title:branch,marks:[stopped ? badge(stopped,"wait") : badge("연결 해제됨")]}),
-            h("div",{class:"ui-actions"},state === "planned" && make("이어서 준비",() => resume(other)),
+            // Nothing can be done with it before it is complete, and the list is read again then.
+            !making && h("div",{class:"ui-actions"},state === "planned" && make("이어서 준비",() => resume(other)),
                 state === "ready" && !missing && !away && make("다시 연결",() => connectFolder(path)),
                 h("div",{class:"repos-apart"},make("정리",() => clean(other.copy,path),"quiet"),
                     make("목록에서 빼기",() => forget(other),"quiet"))));

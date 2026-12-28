@@ -95,6 +95,8 @@ export interface Places {
     /** Folder for a new worktree, beside its source. */
     beside(common: string, branch: string): string;
     branchName(name: string): string;
+    /** Whether the file system has no room for a name in it. */
+    isTooLong(path: string): boolean;
     /** Where a managed original lives. One place per repository. */
     original(key: string, name: string): string;
     /** Runs `fill` on a new folder and moves the finished result into place. Removes what earlier attempts left. */
