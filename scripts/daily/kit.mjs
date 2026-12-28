@@ -129,10 +129,10 @@ export async function task(id, title, run, options = {}) {
                     const mark = "end" + Math.random().toString(36).slice(2,8);
                     // The mark is put together by the shell, so the typed line itself does not hold it.
                     own.enter(windows ? `$LASTEXITCODE = 0; ${command}; "${mark.slice(0,4)}" + "${mark.slice(4)} $LASTEXITCODE $?"` : `${command}; echo "${mark.slice(0,4)}""${mark.slice(4)} $?"`);
-                    const [,code] = await own.sees(new RegExp(mark + " (\\S+)"),timeout), text = own.screen();
+                    const [,code,fine] = await own.sees(new RegExp(mark + " (\\d+)" + (windows ? " (True|False)" : "")),timeout), text = own.screen();
                     // The typed line is there twice if the shell was still starting: what the command printed comes after the last one.
                     const from = text.lastIndexOf(mark.slice(4) + (windows ? " $LASTEXITCODE" : " $?")), at = text.indexOf("\n",from);
-                    return {text:text.slice(at + 1,text.lastIndexOf(mark)).trim(),code:Number(code) || 0};
+                    return {text:text.slice(at + 1,text.lastIndexOf(mark)).trim(),code:Number(code) || (fine === "False" ? 1 : 0)}; // PowerShell has no exit code for a command that it does not know.
                 },
                 close() { terminals.delete(own); if (!ended) { kill(child.pid); try { child.kill(); } catch { /* ended */ } } },
             };
