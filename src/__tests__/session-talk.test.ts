@@ -74,6 +74,21 @@ describe("a line of a conversation file", () => {
     });
 });
 
+it("keeps the words of the user through a long piece of work, and says where steps are left out", () => {
+    const all = talk(3), step = (id: string) => { all.take({id,at:2,kind:"step",tool:"Bash",about:"",state:"running"}); }, ids = () => all.read().entries.map(e => e.id);
+    all.take({id:"asked",at:1,kind:"user",text:"해 줘"});
+    for (const id of ["1","2","3"]) step(id);
+    expect(all.read()).toMatchObject({entries:[{id:"asked"},{id:"1"},{id:"2"},{id:"3"}],more:false});
+    step("4"); step("5");
+    all.take({ends:"4",failed:false});
+    expect(all.read()).toMatchObject({entries:[{id:"asked"},{kind:"note",what:"left"},{id:"3"},{id:"4",state:"done"},{id:"5"}],more:false});
+    // Without the words before them older steps say nothing.
+    for (const id of ["a","b","c"]) all.take({id,at:3,kind:"answer",text:id});
+    expect(ids()).toEqual(["3","4","5","a","b","c"]);
+    all.take({id:"d",at:4,kind:"user",text:"d"});
+    expect(all.read()).toMatchObject({entries:[{id:"b"},{id:"c"},{id:"d"}],more:true});
+});
+
 describe("a conversation file", () => {
     it("is followed while it grows, also within a line and within a letter", async () => {
         const folder = mkdtempSync(join(tmpdir(),"talk-")), path = join(folder,"a.jsonl"); folders.push(folder);

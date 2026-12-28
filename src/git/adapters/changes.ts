@@ -170,7 +170,7 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
 }
 const messageOf = (repo: Repository, sha: string) => text(repo,["log","-1","--no-show-signature","--format=%B",sha,"--"]);
 function sameMessage(one: string, other: string) {
-    const clean = (value: string) => value.replace(/[ \t]+$/gm,"").trim();
+    const clean = (value: string) => value.replace(/(?<![ \t])[ \t]+$/gm,"").trim();
     return clean(one) === clean(other);
 }
 /** After a lost answer: is HEAD exactly the commit that was asked for? */

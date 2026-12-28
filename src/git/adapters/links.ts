@@ -61,7 +61,7 @@ export function askedLinks(strays: Stray[]) {
 /** Whether this Git directory says itself that it belongs to the folder: Git writes that for a working copy and for a submodule. */
 function namesBack(path: string, directory: string) {
     try { if (real(resolve(directory,line(join(directory,"gitdir")))) === join(path,".git")) return true; } catch { /* no working copy */ }
-    try { return [...text(join(directory,"config"),1024 * 1024).matchAll(/^\s*worktree\s*=\s*"?(.*?)"?\s*$/gm)].some(([,to]) => real(resolve(directory,to)) === path); } catch { return false; }
+    try { return [...text(join(directory,"config"),1024 * 1024).matchAll(/^[ \t]*worktree[ \t]*=(.*)$/gm)].some(([,to]) => real(resolve(directory,to.trim().replace(/^"|"$/g,""))) === path); } catch { return false; }
 }
 /**
  * A `.git` that leads to a Git directory elsewhere, which does not know this folder. Whoever can write in the folder can name any
