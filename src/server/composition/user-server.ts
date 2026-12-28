@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { turnLog } from "../../failure/adapters/log-file.js";
-import { noted } from "../../failure/adapters/incidents.js";
+import { noted, reporter } from "../../failure/adapters/incidents.js";
 import { agentsCommit, namesFromPrompt, restoresSessions } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../plugin/composition/session-command.js";
 import { drives } from "../../project/adapters/drives.js";
@@ -62,7 +62,7 @@ async function become(entry: string, folder?: string) {
     const owner = ownerClient();
     const first = folder === undefined ? undefined : projects.open(folder);
     let closing = false;
-    const report = (error: unknown) => noted("Background work",error);
+    const report = reporter(() => closing);
     removeOldBackups(Date.now(),report);
     removeUnsent(Date.now(),report);
     turnLog(loginLog());

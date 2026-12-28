@@ -33,15 +33,16 @@ interface Ports {
 }
 /** What the CLI is asked to do next. */
 export type Order = {op: "prompt"; ids: string[]; text: string; asUser: boolean} | {op: "stop"} | {op: "none"};
-/** `setup`: the CLI runs but does not answer CCC, because it asks something in its own terminal: to trust a folder or to sign in. */
+/** `setup`: the CLI runs but does not answer CCC, mostly because it asks something in its own terminal: to trust a folder or to sign in. */
 export interface Status { state: "off" | "starting" | "setup" | "idle" | "thinking"; doing?: Doing; session?: Place; turns: number; stopped: boolean; /** The entry of the conversation that waits for the user to go on or to try again. */ notice?: string }
 export type Doing = "looking" | "starting" | "writing" | "asking";
 export class AssistantError extends CccError {
     constructor(code: "invalid" | "not-found" | "limit" | "not-agreed" | "conflict", message: string) { super(code,message); this.name = "AssistantError"; }
 }
 
-/** How long a CLI takes to start, and how long it may be silent although it is linked. */
-const patience = 20000, silence = 45000;
+/** After which time without a word of a new CLI the user is sent to its terminal, and how long one may be silent although it is linked.
+ *  A first start always asks there whether the folder is trusted, so the user must not wait for long. */
+const patience = 8000, silence = 45000;
 const maximumWorking = 8, keptWorks = 200, maximumWaiting = 50;
 
 export function createAssistant(ports: Ports) {
@@ -91,6 +92,7 @@ export function createAssistant(ports: Ports) {
             state.update(s => { s.engine = place; if (continued) delete s.fresh; else s.fresh = true; });
             // What the earlier CLI did not begin with goes to this one, except the words of the user: they may have been acted on.
             settle();
+            ports.later(Math.max(0,patience - (now() - opened)) + 100,changed);
             turned({type:"opened"});
             if (!continued && earlier) add({kind:"system",what:"fresh"});
             changed();
