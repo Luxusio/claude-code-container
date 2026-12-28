@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mountMarker } from "../container/domain/mount-marker.js";
+import { mountMarker } from "../mount-marker.js";
 import * as looking from "../git/adapters/repository.js";
 import type { Status } from "../git/domain/model.js";
 import { gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
