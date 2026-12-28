@@ -52,6 +52,7 @@ afterEach(() => {
     http?.close();
     http = undefined;
     box.close();
+    vi.unstubAllEnvs();
 });
 
 const at = (cwd: string) => (...args: string[]) => execFileSync("git",args,{cwd,timeout:60000,env:{...process.env,GIT_EDITOR:undefined},encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
