@@ -9,12 +9,17 @@ export interface Place { cwd: string; view: NodeJS.ProcessEnv }
 /** In a folder that nobody has checked, only a command that starts no program. */
 type Asking = [place: Place, args: Args<"safe" | "question">, options?: ReadOptions] | [place: {cwd: string}, args: Args<"safe">, options?: ReadOptions];
 
+/** Without Git nothing works here, and the user can help that. */
+export function unstarted(error: unknown): never {
+    throw missing(error) ? new ServerError("git-missing","이 컴퓨터에 Git이 없습니다. git-scm.com에서 Git을 설치한 뒤 다시 시도하세요.") : error;
+}
+
 /** A question. Writes nothing in the repository, contacts nobody, and has limited output and time. */
 export async function read(...[place,args,{codes = [0],env,config = [],...options} = {}]: Asking): Promise<Result> {
     const {cwd} = place, seen = "view" in place && !ruleOf(args).real ? place.view : undefined;
     const {code,out,err,stopped} = await ask(args,
         {...options,cwd,config:["core.quotePath=false",...config],env:{GIT_LITERAL_PATHSPECS:"1",GIT_CEILING_DIRECTORIES:dirname(cwd),...seen,...env}})
-        .catch(error => { throw missing(error) ? new ServerError("git-missing","Git을 설치한 뒤 CCC를 다시 시작하세요.") : error; });
+        .catch(unstarted);
     if (stopped === "time") throw new ServerError("git-slow","Git 응답이 너무 늦습니다. 다시 시도하세요.");
     const truncated = stopped === "size";
     if (!truncated && !codes.includes(code ?? -1)) throw new ServerError("git-failed","Git이 저장소를 읽지 못했습니다.");

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { named } from "../../git/adapters/files.js";
 import { hostGit } from "../../git/adapters/host-git.js";
 import { currentRef, currentRefArguments } from "./git-queries.js";
 import { withGitRepositorySelectors } from "./repository-identity.js";
@@ -21,7 +22,7 @@ function lastCommit(checkout: Checkout): string | null {
     const head = askIn(checkout, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
     if (!head.error && head.status === 0) return head.stdout.trim();
     const recorded = checkout.directory ?? /^gitdir: (.+)$/.exec(readFileSync(join(checkout.path, ".git"), "utf-8").trim())?.[1];
-    const log = recorded && join(resolve(checkout.path, recorded), "logs", "HEAD");
+    const directory = recorded && named(checkout.path, recorded), log = directory && join(directory, "logs", "HEAD");
     if (!log || !existsSync(log)) return null;
     const [, before, after] = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) /.exec(readFileSync(log, "utf-8").trimEnd().split("\n").at(-1) ?? "") ?? [];
     // A branch that was deleted in this working tree ends its log with zeros.

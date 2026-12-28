@@ -1,5 +1,6 @@
 import { button, h, iconButton, select, setButton, setOptions, textarea, bare } from "../ui";
 import { createIntent } from "../app/change";
+import { createDrafts } from "../app/drafts";
 import type { Git } from "./git";
 
 /** A line of a file in one version, as the user saw it. */
@@ -13,6 +14,8 @@ export interface Place {
     code: string;
 }
 interface Note extends Place { words: string }
+/** `typing`: is being written, and no note yet. */
+interface Remarks { notes: Note[]; typing?: Note }
 interface Known { session: {id: string; receives: boolean}; others: {id: string; receives: boolean}[] }
 
 /** The server takes no longer message. */
@@ -28,18 +31,22 @@ export function requestText(notes: readonly Note[], place?: {name: string; path:
 /** What the user has to say about lines, collected until it goes to a session as one request. Nothing is sent before the user presses the button. */
 export class Review {
     /** By folder. They stay while the user looks at other commits and folders. */
-    private readonly all = new Map<string,Note[]>();
+    private readonly drafts = createDrafts<Remarks>({fresh:() => ({notes:[]}),written:r => r.notes.length > 0 || !!r.typing,
+        join:(a,b) => ({notes:[...a.notes,...a.typing && b.typing ? [a.typing] : []].filter(n => !b.notes.some(o => same(n,o))).concat(b.notes),typing:b.typing ?? a.typing}),
+        moved:(_,to) => { if (to === this.folder) this.draw(); },
+        kept:{name:"review",out:({notes,typing}) => notes.length || typing ? {notes,typing} : undefined,in:value => value as Remarks}});
     private place: Place | undefined;
     /** The folder of that line. */
     private of = "";
     /** The sessions that can get a message now. Undefined: not known. */
     private receivers: string[] | undefined;
     /** The identity of a message whose answer may have been lost. The server recognizes it if the same is sent again. */
-    private readonly asking = createIntent();
+    private readonly asking = createIntent(undefined,"review");
     private sending = false;
+    private drawn = "";
     private reading = 0;
     private readonly spot = h("p",{class:"ui-quiet"});
-    private readonly words = textarea({label:"의견",placeholder:"무엇을 어떻게 고칠지 적으세요",rows:2,oninput:() => this.enable()});
+    private readonly words = textarea({label:"의견",placeholder:"무엇을 어떻게 고칠지 적으세요",rows:2,oninput:() => { this.type(); this.enable(); }});
     private readonly add = button("의견 추가",() => this.keep(),{kind:"main"});
     private readonly editor = h("div",{class:"git-remark"},this.spot,this.words,h("div",{class:"git-line"},this.add,button("취소",() => this.leave(),{kind:"quiet"})));
     private readonly list = h("ul",{class:"git-remarks",ariaLabel:"남긴 의견"});
@@ -62,9 +69,16 @@ export class Review {
     private get folder() { return this.git.folder.checkout ?? ""; }
     /** The request about the shown folder. The session may work in several ones. */
     private get text() { return requestText(this.notes,this.git.folder.repositories.find(r => r.checkout === this.folder)); }
-    private notesOf(folder: string) { return this.all.get(folder) ?? []; }
+    private notesOf(folder: string) { return this.drafts.known(folder)?.notes ?? []; }
     private get notes() { return this.notesOf(this.folder); }
-    get dirty() { return !!this.words.value.trim() || [...this.all.values()].some(notes => notes.length > 0); }
+    private setNotes(folder: string, notes: Note[]) { this.drafts.of(folder).notes = notes; this.drafts.save(); }
+    private type(words = this.words.value) {
+        if (!this.place) return;
+        this.drafts.of(this.of).typing = words.trim() ? {...this.place,words} : undefined;
+        this.drafts.save();
+    }
+    get dirty() { return this.drafts.written(); }
+    end() { this.drafts.end(); }
     has(place: Place) { return this.notes.some(note => same(note,place)); }
 
     /** The user turned to a line. What was typed for another one is kept for that one. */
@@ -80,18 +94,19 @@ export class Review {
         const {place} = this, words = this.words.value.trim();
         if (!place || !words) return;
         const {of} = this, notes = this.notesOf(of), at = notes.findIndex(note => same(note,place)), note = {...place,words};
-        this.all.set(of,at < 0 ? [...notes,note] : notes.map((n,i) => i === at ? note : n));
+        this.setNotes(of,at < 0 ? [...notes,note] : notes.map((n,i) => i === at ? note : n));
         this.leave(back);
         void this.refresh();
     }
     private leave(back = true) {
+        this.type("");
         this.place = undefined;
         this.words.value = "";
         this.draw();
         if (back) this.git.compare.focus();
     }
     private remove(note: Note) {
-        this.all.set(this.folder,this.notes.filter(n => n !== note));
+        this.setNotes(this.folder,this.notes.filter(n => n !== note));
         this.draw();
     }
     private enable() {
@@ -99,7 +114,20 @@ export class Review {
         const length = this.text.length;
         setButton(this.send,{busy:this.sending,blocked:length > longest ? "한 번에 보내기에는 너무 깁니다. 의견을 줄이거나 나누어 보내세요." : ""});
     }
+    /** What an earlier page was writing goes on where it was. */
+    private resume() {
+        const typing = this.place ? undefined : this.drafts.known(this.folder)?.typing;
+        if (!typing) return;
+        const {words,...place} = typing;
+        this.place = place;
+        this.of = this.folder;
+        this.words.value = words;
+    }
+    /** The folder is only known now, and there may be remarks about it. */
+    arrive() { if (this.drawn !== this.folder) { this.draw(); void this.refresh(); } }
     draw() {
+        this.drawn = this.folder;
+        this.resume();
         const {notes,place,receivers} = this, {app,folder:{scope}} = this.git;
         this.root.hidden = !notes.length && !place;
         this.editor.hidden = !place;
@@ -149,7 +177,7 @@ export class Review {
             const {told} = await app.change({about:`‘${name}’ 세션의 수정 요청`,of:{project,session},shown:() => this.git.folder.visible && this.folder === folder,
                 done:() => said,run:send => this.asking.run([session,text],requestId => send("messageSend",{project,session,text,requestId}))});
             // The user may have added something meanwhile.
-            this.all.set(folder,(this.all.get(folder) ?? []).filter(note => !notes.includes(note)));
+            this.setNotes(folder,this.notesOf(folder).filter(note => !notes.includes(note)));
             if (!told) this.git.message.say(said);
         } catch (error) {
             // In the panel, because a message of the page would lie over the button to send it again.

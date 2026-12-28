@@ -8,8 +8,10 @@ const home = new Set([
     "packages/device-lab/providers/state/process-identity.mjs",
     "packages/device-lab/src/device-lab-process-identity.ts",
 ]);
+/** Programs that try CCC on a real computer. They only ask about processes that they started. */
+const trials = /^scripts\/(?:real-tests|daily)\//;
 const files = sources("src", "packages", "device-lab-mcp", "desktop", "scripts")
-    .filter(file => !home.has(file) && !file.startsWith("scripts/real-tests/"));
+    .filter(file => !home.has(file) && !trials.test(file));
 
 /** `process.kill(pid,0)`, also as `kill(pid,0)` of a given function. */
 function* liveness(tree: ts.SourceFile): Generator<Found> {

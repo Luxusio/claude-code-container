@@ -238,6 +238,21 @@ try {
         ["","","다시 시도","상태 확인","상태 확인,오류 정보 복사"]);
     await shot(page,"toasts-open");
     assert.deepEqual(await faint(page),[],"notices of every kind in both themes");
+    // The line at the bottom in which the user writes stays free, also when it comes later or grows.
+    const under = await page.evaluate(async () => {
+        const line = document.createElement("textarea"), found = [];
+        line.style.cssText = "position:fixed;right:20px;bottom:20px;width:300px;height:30px;box-sizing:border-box";
+        document.body.append(line);
+        for (const height of [30,150]) {
+            line.style.height = height + "px";
+            line.dispatchEvent(new Event("input",{bubbles:true}));
+            await new Promise(done => setTimeout(done,100));
+            found.push(document.querySelector(".ui-toasts").getBoundingClientRect().bottom <= line.getBoundingClientRect().top);
+        }
+        line.remove();
+        return found;
+    });
+    assert.deepEqual(under,[true,true],"a message lies over the line in which the user writes");
     while (await toasts.count()) await toasts.first().getByRole("button",{name:"메시지 닫기"}).click();
     pass("each kind offers only what is safe");
 

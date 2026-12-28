@@ -9,7 +9,7 @@ import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { Hold } from "../../terminal/application/hold.js";
 import type { Origin } from "../../terminal/domain/index.js";
-import { nobody, TerminalError } from "../../terminal/domain/session.js";
+import { maxRunning, nobody, TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { protectShell } from "../adapters/environments.js";
@@ -124,7 +124,7 @@ export function createSessions(ports: SessionPorts) {
     const agentsOf = (project: string) => ports.hosted(project)?.coordinator.registry;
     const pending = new Map<string,Promise<OwnerReplies["start"]>>(), deciding = new Map<string,number>();
     const folders = folderHolds(projects,ports.foldersBeingRemoved), talks = conversations(ports);
-    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,elsewhere:ports.elsewhere,names,closed:ports.closed,restored:ports.restored,lost:ports.lost,report:ports.report});
+    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,asksOf:project => ports.hosted(project)?.coordinator.asks,conversations:talks,elsewhere:ports.elsewhere,names,closed:ports.closed,restored:ports.restored,lost:ports.lost,report:ports.report});
 
     async function checkListed(project: string, session: string) {
         if (!(await list(project)).sessions.some(s => s.id === session)) throw new ServerError("not-found","Refresh the session list.");
@@ -226,6 +226,7 @@ export function createSessions(ports: SessionPorts) {
             : await ports.past?.find(project.id,{runtime,environment,profile,checkout:checkout.id},id);
         if (!found) throw new ServerError("conversation-gone","The CLI no longer keeps this conversation for this folder.");
         if (found.app) throw new ServerError("unsupported","Only the app of this conversation opens it.");
+        if (found.unopenable) throw new ServerError("unsupported","The CLI in the container no longer has this conversation.");
         // Nobody writes to the original then.
         if (copy) return {id,about:found.title};
         // Its CLI says so itself. Two of them would write to one file.
@@ -314,10 +315,21 @@ export function createSessions(ports: SessionPorts) {
             && (request.account === undefined || ports.accounts?.()?.accountOf(id)?.account === request.account);
         if (!isSame) throw new TerminalError("conflict","This request ID already started a different session.");
     }
+    /** What fills the project, so that the user knows what to end: how many run, and the names of those that wait for words, the longest first.
+     *  Nothing if it is all projects together that are full. */
+    async function crowd(project: string, mode: "pty" | "pipe") {
+        const running = (await list(project)).sessions.flatMap(s => s.source === "ccc" && s.mode === mode && s.state === "running" ? [s] : []);
+        if (running.length < maxRunning) return undefined;
+        const resting = running.flatMap(s => s.activity && ["idle","ready"].includes(s.activity.state) ? [{title:s.title,since:s.activity.since}] : []);
+        return {running:running.length,resting:resting.sort((a,b) => a.since - b.since).slice(0,3).map(s => s.title)};
+    }
     /** The place of a closed session is free for the user, although its program goes on for a moment. */
     async function withRoom<T>(project: string, mode: "pty" | "pipe", opens: () => Promise<T>): Promise<T> {
         for (;;) try { return await opens(); }
-            catch (error) { if (!(error instanceof TerminalError) || error.code !== "limit" || !await ports.makeRoom?.(project,mode)) throw error; }
+            catch (error) {
+                if (!(error instanceof TerminalError) || error.code !== "limit") throw error;
+                if (!await ports.makeRoom?.(project,mode)) throw new TerminalError("limit",error.message,error.incident,await crowd(project,mode).catch(() => undefined));
+            }
     }
     async function openOnce(request: StartSession) {
         const earlier = (await terminalsForStart(request.project)).find(s => s.requestId === request.requestId);
@@ -418,6 +430,8 @@ export function createSessions(ports: SessionPorts) {
             try { return ports.closed?.of(project).has(session) === true; }
             catch (error) { ports.report?.(error); return false; }
         },
+        /** What the list shows instead of the owner's own title, by session. */
+        names:(project: string) => names?.read(project) ?? new Map<string,string>(),
         archiveOf,
         archiveLeft,
         decide,
@@ -447,3 +461,5 @@ export function createSessions(ports: SessionPorts) {
     };
 }
 export type Sessions = ReturnType<typeof createSessions>;
+/** For a feature. It is no window: what it opens belongs to the first window that shows it. */
+export const openedByServer = (sessions: Sessions, client: string): Sessions => ({...sessions,start:request => sessions.start({...request,client})});

@@ -12,13 +12,12 @@ import { action, reading, type FeatureFactory } from "../../server/presentation/
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
-import { change } from "../adapters/process.js";
 import { asking, type Plan, type Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, noRepository, openRepository, operation, publicStatus, repositoryAbove, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
-import { changing, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
+import { changing, initialize, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
 import { askedLinks, straysIn } from "../adapters/links.js";
 import { digest } from "../adapters/files.js";
 import { forgetResult, keptResult } from "../adapters/settings.js";
@@ -86,12 +85,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     function around(project: string, checkout: string): Surroundings {
         return {
             async worktrees(repo): Promise<Worktree[]> {
-                const all = await worktrees(repo), paths = all.map(w => w.path);
+                const all = await worktrees(repo), paths = all.filter(w => !w.elsewhere).map(w => w.path);
                 const open = await runningSessions(projects,sessions,paths);
                 // A copy can lie inside another one. A folder belongs to the innermost.
                 const copyOf = (folder: string) => paths.filter(path => inside(path,folder)).sort((a,b) => b.length - a.length)[0];
                 return all.map(found => {
-                    const at = projects.find(found.path);
+                    const at = found.elsewhere ? undefined : projects.find(found.path);
                     const here = open.filter(s => s.folders.some(folder => copyOf(folder) === found.path));
                     return {...found,...(at ? {project:at.project.id,checkout:at.checkout.id} : {}),
                         sessions:here.map(({id,title,project}) => ({id,title,project}))};
@@ -117,7 +116,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             },
             async disconnecting(repo,path) {
                 // Every worktree is a place where a connected folder may have been moved to.
-                const all = projects.located((await worktrees(repo)).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
+                const all = projects.located((await worktrees(repo)).filter(w => !w.elsewhere).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
                 const here = all.filter(c => c.path === path);
                 const own = here.find(c => c.state !== "replaced"), lost = here.filter(c => c.state === "replaced");
                 return () => {
@@ -288,7 +287,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 if (existsSync(join(cwd,".git"))) return;
                 const above = inside ? undefined : await repositoryAbove(cwd);
                 if (above) throw noRepository(above);
-                const {code,output} = await change(cwd,["init","--quiet"]);
+                const {code,output} = await initialize(cwd);
                 if (code !== 0) throw new ServerError("git-refused","변경 기록을 시작하지 못했습니다.",{output});
                 events.publish({type:"project.changed",project});
                 events.publish({type:"git.changed",project});

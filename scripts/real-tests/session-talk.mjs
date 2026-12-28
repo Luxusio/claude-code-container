@@ -132,7 +132,9 @@ await sandbox(async ({serve,home,root}) => {
         const bubbles = await log.locator(".talk-bubble").count(), draft = await field.inputValue();
         await server.api("sessionClose",{project,id});
         await page.getByText("닫는 중 · 곧 종료됩니다").waitFor();
-        await field.waitFor({state:"hidden"});
+        // The files it was given stay in sight, too.
+        await page.locator(".talk-send[aria-disabled=true][aria-description^='지금은']").waitFor();
+        assert.ok(await field.isVisible());
         assert.notEqual(await say(),"taken","a session whose program is about to end takes no message");
         await shot("talk-closing");
         await page.locator(".session-view, .stage, main").getByRole("button",{name:"되살리기"}).first().click();

@@ -30,9 +30,10 @@ sandbox(async t => {
     for (const name of ["a.txt","b.txt"]) writeFileSync(join(one,name),"one " + name + "\n");
     writeFileSync(join(two,"c.txt"),"two c.txt\n");
     writeFileSync(join(one,"mixed.txt"),"l1\nl2\nl3\r\nl4\rx\n");
-    // Stands in for the docker CLI. It knows no container and notes what it was asked.
+    // Stands in for the docker CLI. It knows no container and notes what it was asked. Its engine runs once the file "engine" is there.
     t.program("docker",`const a=process.argv.slice(2);require("node:fs").appendFileSync(process.env.HOME+"/docker.log",a.join(" ")+"\\n");
-if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").includes("context inspect")){console.log(JSON.stringify({Name:"default",Endpoints:{docker:{Host:"unix:///none"}}}))}else{console.error("Error: No such container");process.exit(1)}`);
+if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").includes("context inspect")){console.log(JSON.stringify({Name:"default",Endpoints:{docker:{Host:"unix:///none"}}}))}else if(a.includes("info")&&require("node:fs").existsSync(process.env.HOME+"/engine")){console.log("{}")}
+else{console.error("Error: No such container");process.exit(1)}`);
     let server = await t.serve(one);
     await server.api("projectOpen",{path:two});
     const {projects} = await server.api("projectList");
@@ -277,6 +278,10 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     // The dialog looks at the container again after every refusal. For it the container stays, so that the start itself has to notice.
     delete answers.sessionStart;
     const before = (await sessions("two")).length;
+    // While the engine is off, the start says that.
+    await l("dialog button[type=submit]").click();
+    await l("dialog .ui-notice").getByText(/Docker가 꺼져 있거나 응답하지 않습니다/).waitFor();
+    writeFileSync(t.home + "/engine","");
     await l("dialog button[type=submit]").click();
     await l("dialog .ui-notice").getByText(/컨테이너가 실행 중이 아닙니다/).waitFor();
     assert.equal((await sessions("two")).length,before);

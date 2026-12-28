@@ -47,18 +47,22 @@ const stateBadge = (s: Session) => { const {label,tone} = sessionState(s); retur
 const quiet = (text: string) => h("p",{class:"ui-quiet"},text);
 const options = (names: Record<string,string>) => Object.entries(names).map(([value,label]) => ({value,label}));
 
+interface Choice { runtime: string; mode: string; environment?: string }
+
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     let scope = first, visible = false;
     const {store} = page();
     /** Unsent text of every session. The fields themselves are never drawn again, so an open composition is safe. */
-    const drafts = createDrafts<{message: string; task: string; permit?: Permit}>({
+    const drafts = createDrafts<{message: string; task: string; permit?: Permit; /** With what the user started the child, whose answer never came. */ choice?: Choice}>({
         fresh:() => ({message:"",task:""}),
         written:d => !!(d.message.trim() || d.task.trim() || d.permit),
-        join:(a,b) => ({message:joinTexts(a.message,b.message),task:joinTexts(a.task,b.task),permit:a.permit ?? b.permit}),
+        join:(a,b) => ({message:joinTexts(a.message,b.message),task:joinTexts(a.task,b.task),permit:a.permit ?? b.permit,choice:b.choice ?? a.choice}),
         moved:(_,to) => { if (to === key()) restore(); },
+        kept:{name:"messages",out:d => d.message.trim() || d.task.trim() ? {message:d.message,task:d.task,choice:d.task.trim() ? d.choice : undefined} : undefined,unkept:d => !!d.permit,
+            in(value) { const {message = "",task = "",choice} = (value ?? {}) as Partial<{message: string; task: string; choice: Choice}>; return {message,task,choice}; }},
     });
     /** A repeated attempt with the same content is the same request. */
-    const wishes = createIntents();
+    const wishes = createIntents("messages");
     /** The last question about each result that is shown. An answer to an earlier one does not count. */
     const asked = new Map<string,object>();
     const results = new Map<string,string>(), working = new Set<string>();
@@ -66,12 +70,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const draft = () => drafts.of(key()), edited = () => !!drafts.known(key())?.permit;
 
     const channel = quiet(""), message = textarea({label:"보낼 메시지",placeholder:"이 세션에 보낼 메시지",
-        oninput(value) { draft().message = value; enable(); }});
+        oninput(value) { draft().message = value; drafts.save(); enable(); }});
     const send = button("보내기",() => { void sendMessage(); },{kind:"main"});
     const compose = h("div",{class:"msgs-list"},message,h("div",{class:"ui-actions"},send));
     const messages = h("div",{class:"msgs-list"}), children = h("div",{class:"msgs-list"}), helpers = h("div",{class:"msgs-list"}),
         links = h("div",{class:"msgs-list"});
-    const task = textarea({label:"자식 세션이 할 일",placeholder:"자식 세션이 할 일",oninput(value) { draft().task = value; enable(); }});
+    const task = textarea({label:"자식 세션이 할 일",placeholder:"자식 세션이 할 일",oninput(value) { draft().task = value; drafts.save(); enable(); }});
     const runtime = select(agents.map(value => ({value,label:runtimes[value]})),{label:"도구",onchange:enable});
     const mode = select([{value:"job",label:"한 번 실행"},{value:"terminal",label:"대화형 터미널"}],{label:"방식",onchange:enable});
     const place = select([{value:"",label:"부모와 같은 곳"},...options(places)],{label:"실행 위치"});
@@ -145,6 +149,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const known = drafts.known(key());
         message.value = known?.message ?? "";
         task.value = known?.task ?? "";
+        if (known?.choice) [runtime.value,mode.value,place.value] = [known.choice.runtime,known.choice.mode,known.choice.environment ?? ""];
         if (known?.permit) showPermit(known.permit);
     }
     function enable() {
@@ -291,7 +296,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Removes what was sent, unless the user went on writing. */
     function sent(id: string, field: "message" | "task", text: string) {
         const d = drafts.known(id);
-        if (d?.[field] === text) d[field] = "";
+        if (field === "task" && d) d.choice = undefined;
+        if (d?.[field] === text) { d[field] = ""; drafts.save(); }
         const element = field === "message" ? message : task;
         if (id === key() && element.value === text) element.value = "";
         enable();
@@ -299,14 +305,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function sendMessage() {
         const text = message.value, id = key();
         await act("메시지","보냈습니다.",async (send,target) => {
-            await wishes("message" + id).run(text,requestId => send("messageSend",{...target,text,requestId}));
+            await wishes("message " + id).run(text,requestId => send("messageSend",{...target,text,requestId}));
             sent(id,"message",text);
         });
     }
     async function startChild() {
         const text = task.value, id = key(), choice = {runtime:runtime.value,mode:mode.value,...(place.value ? {environment:place.value} : {})};
+        drafts.of(id).choice = choice;
+        drafts.save();
         await act("작업 위임","시작했습니다.",async (send,target) => {
-            await wishes("task" + id).run([text,choice],requestId => send("delegateStart",{...target,...choice,task:text,requestId}));
+            await wishes("task " + id).run([text,choice],requestId => send("delegateStart",{...target,...choice,task:text,requestId}));
             sent(id,"task",text);
         });
     }

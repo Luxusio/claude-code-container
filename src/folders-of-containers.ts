@@ -1,6 +1,6 @@
 import { text } from "node:stream/consumers";
 import { z } from "zod";
-import { bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, resolveRuntime } from "./container-runtime.js";
+import { bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "./container-runtime.js";
 
 const labels = z.record(z.string(),z.string()).nullish().transform(value => value ?? {});
 const described = z.array(z.object({Config:z.object({Labels:labels}),
@@ -35,4 +35,16 @@ export async function foldersOfContainers(): Promise<string[] | undefined> {
             // As this computer names it, whatever the engine makes of it.
             ...Config.Labels["ccc.project.path"] ? [Config.Labels["ccc.project.path"]] : []]);
     } catch { return undefined; }
+}
+
+/** Containers have it since the other tools got folders of their own there. Earlier ones write in those of this computer. */
+export const ownToolsLabel = "ccc.tools=own";
+/** Whether a container without that label may be left, also when the engine does not answer. */
+export function hasEarlierContainers(): boolean {
+    const count = (...labels: string[]) => {
+        const {status,stdout} = runtimeSpawnSync(["ps","-aq",...["ccc.managed=true",...labels].flatMap(label => ["--filter","label=" + label])],{encoding:"utf8",timeout:10_000,killSignal:"SIGKILL"});
+        return status === 0 ? String(stdout).split(/\s+/).filter(Boolean).length : undefined;
+    };
+    const all = count();
+    return all === undefined || all !== 0 && all !== count(ownToolsLabel);
 }

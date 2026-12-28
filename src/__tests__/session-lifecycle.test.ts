@@ -10,9 +10,9 @@ import { closedSessions, restoredSessions } from "../server/adapters/closed.js";
 import { sessionNames } from "../server/adapters/names.js";
 import { sessionClosing } from "../server/composition/closing.js";
 import { restoreSessions } from "../server/composition/restoring.js";
-import { createSessions, type StartSession } from "../server/composition/sessions.js";
+import { createSessions, openedByServer, type StartSession } from "../server/composition/sessions.js";
 import { ownerClient } from "../terminal/adapters/owner-client.js";
-import { TerminalError } from "../terminal/domain/session.js";
+import { maxRunning, TerminalError } from "../terminal/domain/session.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
 const local = it.skipIf(process.platform === "win32");
@@ -70,10 +70,18 @@ local("ends a closed session only after the time in which the user can take it b
     expect(report).not.toHaveBeenCalled();
 });
 
+local("lets the first window type into what a feature opened, and keeps what a window opened with that window", async () => {
+    const {sessions} = server(), [feature,window,other] = [randomUUID(),randomUUID(),randomUUID()];
+    const opened = await openedByServer(sessions,client).start(shell({client:feature})), own = await sessions.start(shell({client:window}));
+    expect(await owner.call("claim",{project,id:opened.id,client:window,open:[window]})).toMatchObject({lease:expect.any(Number)});
+    for (const id of [opened.id,own.id]) await expect(owner.call("claim",{project,id,client:other,open:[other]})).rejects.toMatchObject({code:"not-owner"});
+});
+
 local("gives the place of a closed session to a new one at once", async () => {
     const {sessions,ends,list} = server(), all = [];
-    for (let i = 0; i < 8; i++) all.push(await sessions.start(shell()));
-    await expect(sessions.start(shell())).rejects.toMatchObject({code:"limit"});
+    for (let i = 0; i < maxRunning; i++) all.push(await sessions.start(shell()));
+    // The refusal says how many run, so that the user knows what to do.
+    await expect(sessions.start(shell())).rejects.toMatchObject({code:"limit",details:{running:maxRunning,resting:[]}});
     ends.close(project,all[2].id);
     ends.close(project,all[1].id);
     expect(await sessions.start(shell())).toMatchObject({state:"running"});

@@ -78,7 +78,7 @@ await sandbox(async ({serve,home,root,env}) => {
         await until(() => existsSync(join(root,"made-by-codex")),"allowed in the terminal");
         console.log("PASS a question answered in the terminal goes away in the conversation");
 
-        await page.locator("input[type=file]").setInputFiles([{name:"요구 사항.txt",mimeType:"text/plain",buffer:Buffer.from("x")}]);
+        await page.locator(".term input[type=file]").setInputFiles([{name:"요구 사항.txt",mimeType:"text/plain",buffer:Buffer.from("x")}]);
         await until(async () => await page.locator(".talk-files .talk-file").count() && !await page.locator(".talk-files").getByText("전달하는 중").count(),"upload");
         await say("이 파일 봐 줘");
         await until(() => seen.some(s => s.includes("이 파일 봐 줘") && /attachments\/.*요구 사항\.txt/.test(s)),"attachment");

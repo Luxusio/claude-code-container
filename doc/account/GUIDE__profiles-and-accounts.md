@@ -83,9 +83,12 @@ It shares nothing with this computer's folder, so what a tool does here never ch
   changed in the same file. What is removed here is removed there.
 - What a container changes stays in that copy. It never comes to this computer.
 - Logins are not copied. The profile keeps its own.
-- Conversations of Gemini and Antigravity are copied once, when the profile gets the folder, so that those from containers go on there. OpenCode has
-  its logins in the same database, so its earlier conversations can only be read. CCC lists those of this computer and of each profile.
-- A link is copied only if it is relative. Files over 32 MB, `~/.gemini/history` and downloaded packages are not copied.
+- Conversations of Gemini and Antigravity are copied when the profile gets the folder, so that those from containers go on there. As long as a container
+  of an earlier version is left, each start also copies what is new, but nothing over a conversation that a container has changed or deleted.
+  Copies keep the time of the original. CCC lists those of this computer and of each profile.
+- OpenCode has its logins in the same database, so its conversations are not copied. CCC lists those that containers of earlier versions held, but
+  cannot open them. `opencode export <id>` on this computer prints one.
+- A link is copied only if it is relative and among the settings. Files over 32 MB, `~/.gemini/history` and downloaded packages are not copied.
 - `ccc profile rm` removes the copy.
 
 ## Separate settings
