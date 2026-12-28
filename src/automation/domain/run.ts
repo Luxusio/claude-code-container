@@ -2,7 +2,8 @@ import type { BlockedReason } from "../../account/domain/index.js";
 import { canonical, isObject, type Json, type JsonObject } from "./json.js";
 import { allSteps, type Definition, type Failure, type StepDefinition } from "./rule.js";
 
-export type Reason = "answer" | "approval" | "limit" | "time" | "event" | "unconfirmed";
+export const reasons = ["answer","approval","limit","time","event","unconfirmed"] as const;
+export type Reason = typeof reasons[number];
 /** What is missing. `setup`: a setting that the user has to change for this run alone. `trust`: the user has not let automations work in the project. `container`: nobody prepared it. `job`: the end of delegated work. */
 export const causes = ["account","login","places","setup","trust","container","plugin","job"] as const;
 export type Cause = typeof causes[number];

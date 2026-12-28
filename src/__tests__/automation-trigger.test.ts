@@ -475,6 +475,27 @@ it("takes the question back when the rule is turned off, and asks again when it 
     expect(question()).toEqual([]);
 });
 
+it("keeps what its trigger reported just before it began again, while the rule stays on", async () => {
+    const s = create(), offered = vi.fn<AutomationTrigger["watch"]>();
+    watch.mockImplementation(offered);
+    await s.open();
+    const rule = fake(), own = () => runsOf(s,rule).map(r => r.event.id), at = () => s.rules.read(rule);
+    offered.mock.lastCall![3]!();
+    const again = () => { s.rules.save(rule,at().revision,{name:"다른 이름",project,draft:{...s.rules.definitionOf(at())!,limit:7}}); s.rules.activate(rule,at().revision); s.publishRules(); };
+    // Both are reported before CCC has taken the first of them.
+    for (const id of ["a","b"]) offered.mock.lastCall![1]({id,data:{}});
+    const {signal} = {signal:offered.mock.lastCall![2]};
+    again();
+    expect(signal.aborted).toBe(true);
+    await vi.waitFor(() => expect(own().sort()).toEqual(["fake/issues:a","fake/issues:b"]));
+    offered.mock.lastCall![3]!();
+    for (const id of ["c","d"]) offered.mock.lastCall![1]({id,data:{}});
+    s.rules.enable(rule,false); s.publishRules();
+    await new Promise(done => setTimeout(done,30));
+    expect(own()).not.toContain("fake/issues:d");
+    await s.engine.idle();
+});
+
 it("goes on with the other events when one cannot be stored, and tries that one again", async () => {
     const s = create();
     let emit!: Parameters<AutomationTrigger["watch"]>[1], tell!: Parameters<AutomationTrigger["watch"]>[3];

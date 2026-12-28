@@ -11,12 +11,13 @@ import type { FeatureContext } from "../server/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** Who may start a rule by its webhook. The real engine, storage and rules. */
+let origins = ["http://127.0.0.1:1"];
 let home: string, s: ReturnType<typeof createAutomations>;
 beforeEach(async () => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
     const fail = (error: unknown) => { throw error; };
-    s = createAutomations({projects:nativeProjects(),events:createEvents(Date.now,fail),origin:() => "http://127.0.0.1:1",report:fail,
+    s = createAutomations({projects:nativeProjects(),events:createEvents(Date.now,fail),origin:() => origins[0],origins:() => origins,report:fail,
         sessions:{list:async () => ({sessions:[]})},services:{contributions:localRegistry()}} as unknown as FeatureContext,Date.now);
     await s.open();
 });
@@ -77,4 +78,12 @@ it("tells nobody whether a rule without a secret exists, also not with the key t
     const empty = [{authorization:"Bearer " + none},{"x-gitlab-token":none},{"x-hub-signature-256":signature(none,body)}];
     for (const rule of [id,randomUUID(),"__proto__"]) for (const headers of empty) expect(await send(rule,headers),rule).toBe(401);
     expect(runs()).toBe(0);
+});
+
+it("calls an address moved only when CCC does not listen there any more", async () => {
+    const {id} = listening();
+    origins = ["http://127.0.0.1:2","http://127.0.0.1:1"];
+    expect(s.webhook.address(id)).toEqual({url:"http://127.0.0.1:2/hooks/automation/" + id,ready:true});
+    origins = ["http://127.0.0.1:2"];
+    expect(s.webhook.address(id)).toMatchObject({before:"http://127.0.0.1:1/hooks/automation/" + id});
 });

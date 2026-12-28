@@ -22,6 +22,8 @@ export interface ListedSession {
 export interface PastTalk { id: string; at: number; title?: string; runtime: string; environment: "local" | "docker"; profile: string; checkout?: string; project?: string; folder?: PlacedFolder; app?: true; open?: true; archived?: true }
 interface Reached {
     prompted(id: string): number | undefined;
+    /** When the user wrote in it last. */
+    wrote(id: string): number | undefined;
     askedByUser(id: string): boolean;
     mayLeaveTo(id: string, environment: string): boolean;
     instruct(id: string, text: string, message: string): unknown;
@@ -253,7 +255,7 @@ export function createThreads(ports: Ports) {
     /** The user wrote in the main session since its turns were filled up last. */
     function refill(project: string, state: State) {
         const {main,filled = 0} = state, registry = ports.registry(project);
-        const at = main && registry?.askedByUser(main.session) ? registry.prompted(main.session) ?? 0 : 0;
+        const at = main && registry ? registry.wrote(main.session) ?? 0 : 0;
         if (at <= filled) return state;
         return store(project).update(s => { s.turns = automaticTurns; s.filled = at; return {...s}; });
     }
@@ -402,6 +404,10 @@ export function createThreads(ports: Ports) {
             const made = store(project).update(s => {
                 const known = s.decisions.find(d => d.id === id);
                 if (known) return known;
+                // A container proves nothing about the user outside of it, so there it takes the place of its own decisions only.
+                const kept = confined ? s.decisions.filter(d => !d.over && !d.inside && (replaces.includes(d.id) || contradicted(s,topic,[]).includes(d))) : [];
+                if (kept.length) throw new ThreadError("not-permitted","This topic has a decision that was recorded outside of a container, and a session in a container cannot replace it: " + JSON.stringify(kept.map(({id,text}) => ({id,text})))
+                    + ". Nothing was recorded. If the user wants to change it, tell them to remove it on the page or to say so in a conversation on this computer.");
                 const against = contradicted(s,topic,replaces);
                 if (against.length) throw new ThreadError("conflict","There is already a decision about this topic: " + JSON.stringify(against.map(({id,text}) => ({id,text})))
                     + ". Nothing was recorded. If it says the same, leave it. Otherwise tell the user about it and ask which one counts. If the new one does, call decision_add again with the old ID in `replaces`.");
@@ -409,7 +415,10 @@ export function createThreads(ports: Ports) {
                 const decision: Decision = {id,topic,text,by,at:now(),...(confined ? {inside:true} : {})};
                 s.decisions.push(decision);
                 // Those that no longer hold go first.
-                while (s.decisions.length > limits.decisions) s.decisions.splice(Math.max(0,s.decisions.findIndex(d => d.over)),1);
+                while (s.decisions.length > limits.decisions) {
+                    const over = s.decisions.findIndex(d => d.over);
+                    s.decisions.splice(over >= 0 ? over : confined ? s.decisions.findIndex(d => d.inside) : 0,1);
+                }
                 return decision;
             });
             ports.changed(project);

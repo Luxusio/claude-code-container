@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Seen } from "../board/domain/index.js";
 import { threadStore } from "../thread/adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../thread/application/index.js";
-import { automaticTurns, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
+import { automaticTurns, limits, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { TalkEntry } from "../talk/domain/entry.js";
 import { createThreadFeature } from "../thread/presentation/feature.js";
@@ -32,7 +32,7 @@ const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,i
 const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now:() => now,time:String,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
     kept:{read},asks:() => [],work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
-    registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
+    registry:of => ({prompted:id => byUser.get(id),wrote:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
     place:() => place,
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
@@ -210,6 +210,20 @@ it("says outside of a container that a decision from inside of one is no proof",
     expect(t.briefing(project,"b",true,undefined,false)).toMatch(/하루 한 번만 보낸다.*recorded in a container/);
     // Those that cannot leave their own container either take it as it is.
     expect(t.briefing(project,"c",true,undefined,true)).toMatch(/하루 한 번만 보낸다(?!.*recorded in a container)/);
+});
+
+it("lets a container take the place of its own decisions only", () => {
+    const t = withMain(); session("a"); session("b");
+    const decide = (id: string, confined: boolean, replaces?: string[], topic = "배포") => t.decide(project,confined ? "b" : "a",() => true,{topic,text:id,id,replaces,confined});
+    decide("d1",false);
+    expect(() => decide("d2",true)).toThrow(/outside of a container/);
+    expect(() => decide("d2",true,["d1"],"다른 말")).toThrow(/outside of a container/);
+    decide("d3",true,undefined,"이름"); decide("d4",true,["d3"],"이름");
+    // Nor by recording so many that the oldest go.
+    for (let i = 0; i < limits.decisions + 3; i++) decide("x" + i,true,undefined,"주제 " + i);
+    expect(t.decisions(project).map(d => d.id)).toContain("d1");
+    decide("d5",false,["d1"]);
+    expect(t.decisions(project).map(d => d.id)).toEqual(expect.not.arrayContaining(["d1"]));
 });
 
 it("records no second decision about the same topic unless it takes the place of the first", () => {

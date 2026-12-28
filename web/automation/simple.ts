@@ -34,11 +34,13 @@ function daysText(days: unknown) {
     if (key === "06") return "주말";
     return list.length ? "매주 " + [...list].sort((a,b) => (a + 6) % 7 - (b + 6) % 7).map(d => letters[d]).join("·") + "요일" : "요일을 고르세요";
 }
+/** The time zone, if the clock of the user shows another time. */
+const elsewhere = (zone: unknown) => typeof zone === "string" && zone && zone !== Intl.DateTimeFormat().resolvedOptions().timeZone ? " (" + zone + " 시간)" : "";
 const lasting = (minutes: number) => minutes % 60 ? minutes + "분" : minutes / 60 + "시간";
 /** When it starts, in the words of the user, and what else is worth knowing about that. */
 export function whenText({trigger:{type,settings}}: Definition, title: (id: string) => string, catalog?: Pick<Catalog,"triggers" | "names">): [string,string] {
     if (type === "schedule") return settings.every !== undefined ? [lasting(Number(settings.every)) + "마다","CCC가 켜져 있는 동안 실행합니다"]
-        : [daysText(settings.days) + " " + String(settings.time ?? ""),"꺼져 있던 동안 놓친 실행은 " + (settings.missed === "skip" ? "건너뜁니다" : "켜졌을 때 한 번 합니다")];
+        : [daysText(settings.days) + " " + String(settings.time ?? "") + elsewhere(settings.zone),"꺼져 있던 동안 놓친 실행은 " + (settings.missed === "skip" ? "건너뜁니다" : "켜졌을 때 한 번 합니다")];
     if (type === "issue.assigned") {
         const seconds = Number(settings.everySeconds) || 300;
         return ["내게 새 이슈가 배정되면",(seconds % 60 ? seconds + "초" : lasting(seconds / 60)) + "마다 확인"];

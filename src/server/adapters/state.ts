@@ -100,7 +100,7 @@ export function withdrawServer(id: string) {
 }
 
 /** Grows with every change of `savedState`, because an earlier version would remove what it does not know. Files without a number are of version 1. */
-export const linksVersion = 2;
+export const linksVersion = 3;
 const linksHead = z.object({version:z.number().default(1)});
 /** Relations and key hashes of a project. Throws `state-newer` or `state-unreadable`, so that nobody takes such a file for a missing one
  *  and writes over the only copy. */

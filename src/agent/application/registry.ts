@@ -56,8 +56,10 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     /** When each session started others lately. */
     const starts = new Map<string, number[]>();
 
+    /** When the user wrote in this session last. An earlier version did not tell their prompts from those of CCC. */
+    const wroteAt = (s: Session | undefined) => s?.wrote ?? s?.prompted ?? 0;
     /** The one rule for a question that waits for the user: nobody answered it, and the user did not go on in the session after it was asked. */
-    const isAwaited = ({session,kind,status,at}: Notice) => status === "new" && asks(kind) && at > (find(session)?.prompted ?? 0);
+    const isAwaited = ({session,kind,status,at}: Notice) => status === "new" && asks(kind) && at > wroteAt(find(session));
     /** A question to the user waits until the user answers it, or types in the session after all. */
     function activityOf(s: Session): Activity | undefined {
         if (!working(s)) return undefined;
@@ -368,14 +370,19 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         }
     }
     return {
-        /** Reported by the hooks of the CLI: the name of an event and of a notification, never a text. */
-        heard(caller: string, event: ActivityEvent, notification?: string, byUser = false, tool?: ToolUse) {
+        /** Reported by the hooks of the CLI: the name of an event and of a notification, never a text. `byUser`: whether the user wrote this prompt.
+         *  An agent of an earlier version does not tell that. Its questions then count as answered, but nothing counts as wanted by the user. */
+        heard(caller: string, event: ActivityEvent, notification?: string, byUser?: boolean, tool?: ToolUse) {
             const s = lookup(caller,caller), before = s.activity?.state;
             if (s.job || !working(s)) return;
             delete s.starting;
             if (event === "UserPromptSubmit") {
-                s.prompted = host.now();
-                s.turn = byUser && s.turn !== "given" ? "user" : "other";
+                const own = byUser !== false && s.turn !== "given", at = host.now();
+                s.wrote = own ? at : wroteAt(s);
+                s.prompted = at;
+                s.turn = own && byUser ? "user" : "other";
+                // The user answered in the terminal, so nobody shows these questions any more.
+                if (own) for (const n of notices) if (n.session === s.id && n.status === "new" && asks(n.kind)) n.status = "closed";
             }
             if (s.assigned) {
                 // Without a report only `stopping` knows what a stop means.
@@ -441,7 +448,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             held.delete(s.id);
             if (task.reported !== undefined) {
                 // The user who went on in it keeps it.
-                if ((s.prompted ?? 0) <= task.reported) dismiss(s);
+                if (wroteAt(s) <= task.reported) dismiss(s);
                 return nothing;
             }
             if (task.cancelled) return nothing;
@@ -520,8 +527,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (!working(s) || !text.trim() || text.length > (choices ? 2200 : 1000)) throw new AgentError("invalid","Ask one short question while the session is open.");
             const pending = notices.filter(n => n.session === caller && n.status === "new");
             const previous = pending.find(n => n.kind === kind && n.text === text);
-            // Typing in the session answered it, see `activityOf`. After that the same words are a new question.
-            const again = previous !== undefined && previous.at <= (s.prompted ?? 0);
+            // Typing in the session answered it. After that the same words are a new question, also one that an earlier server knew.
+            const again = previous !== undefined && !isAwaited(previous);
             if (previous && !again) return previous.id;
             const open = pending.filter(isAwaited).length;
             if (open >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
@@ -731,6 +738,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** When the user last gave this session a prompt. */
         prompted:(id: string) => find(id)?.prompted,
+        /** When the user wrote in it last. Undefined: never, as far as anybody knows. */
+        wrote:(id: string) => wroteAt(find(id)) || undefined,
         /** Whether messages can go between two sessions right now. */
         connected(id: string, other: string) {
             const a = find(id), b = find(other) ?? outside.find(other)?.session;

@@ -95,6 +95,10 @@ it("says the start in words",() => {
         .toEqual(["매일 09:00","매주 월·목요일 09:00","90분마다","2시간마다","내게 새 이슈가 배정되면","직접 시작할 때","제목 session.ended"]);
     expect(whenText({...blank(),trigger:issues()},String)[1]).toBe("5분마다 확인");
 });
+it("names the time zone of a schedule that is not that of the user",() => {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone, say = (zone: string) => whenText({...blank(),trigger:{type:"schedule",settings:{zone,time:"09:00",days:all}}},String)[0];
+    expect([say(here),say(here === "Asia/Seoul" ? "Europe/Paris" : "Asia/Seoul")]).toEqual(["매일 09:00",expect.stringMatching(/^매일 09:00 \((Europe\/Paris|Asia\/Seoul) 시간\)$/)]);
+});
 it("shows how the start of a plugin is set",() => {
     const triggers = [{id:"slack/message",title:"Slack 채널에 새 글이 올라오면",output:{},settings:[{key:"channel",title:"채널 ID",type:"text"},{key:"without",title:"있으면 시작하지 않을 말",type:"text"}]}];
     expect(whenText({...blank(),trigger:{type:"slack/message",settings:{channel:"C0123456"}}},id => triggers.find(t => t.id === id)!.title,{triggers})).toEqual(["Slack 채널에 새 글이 올라오면","채널 ID: C0123456"]);

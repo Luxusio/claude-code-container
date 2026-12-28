@@ -63,7 +63,7 @@ export const savedState = z.object({
         /** Missing for the agents of an earlier version, which report none. */
         assigned:z.object({fields:z.array(z.object({name:z.string(),title:z.string(),type:z.enum(["text","number","boolean","choice"]),choices:z.array(z.string()).optional()})).max(maximumFields),
             at:z.number(),asked:z.boolean().optional(),quiet:z.number().optional(),question:z.string().optional(), asking: z.string().optional(),wrong:z.number().optional(),reported:z.number().optional(),cancelled:z.boolean().optional()}).optional(),
-        activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional(),turn:z.enum(["given","user","other"]).optional(),starting:z.boolean().optional()})).max(256),
+        activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional(),wrote:z.number().optional(),turn:z.enum(["given","user","other"]).optional(),starting:z.boolean().optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
     messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
         reason:z.enum(["ended","unlinked","expired","lost"]).optional(),at:z.number(),changed:z.number(),meaning:z.string(),handed:z.boolean().optional()})).default([]),
@@ -183,8 +183,10 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         sent.set(id, known);
         return order;
     }
-    /** Nobody types into the main agent, so there only a prompt that CCC knows is from the user. Agents of an earlier version do not send what tells it. */
-    const wrote = (id: string, prompt: string | undefined, isMain: boolean) => prompt !== undefined && (sent.get(id)?.get(prompt) ?? !isMain);
+    /** In tenths of a percent, rounded down. Only a limit that is used up completely has nothing left. */
+    const left = (used: number) => used >= 100 ? 0 : Math.max(0.1,Math.floor((100 - used) * 10) / 10);
+    /** Nobody types into the main agent, so there only a prompt that CCC knows is from the user. */
+    const wrote = (id: string, prompt: string, isMain: boolean) => sent.get(id)?.get(prompt) ?? !isMain;
     /** The state that is stored for certain. */
     let previous = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -414,7 +416,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             }
             if (caller && req.url === "/activity") {
                 const {event, type, prompt, tool} = activityEvent.parse(data);
-                registry.heard(caller, event, type, event === "UserPromptSubmit" && wrote(caller, prompt, await main?.is(caller) === true), tool);
+                registry.heard(caller, event, type, event === "UserPromptSubmit" && prompt !== undefined ? wrote(caller, prompt, await main?.is(caller) === true) : undefined, tool);
                 // The hook sends the first line of a prompt only if a name is still missing.
                 return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
             }
@@ -458,7 +460,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (caller && req.url === "/limits") {
                 const {five_hour,seven_day} = limitsEvent.parse(data);
                 const windows = [{label:"5시간",of:five_hour},{label:"주간",of:seven_day}].flatMap(({label,of}) => of
-                    ? [{label,remaining:Math.floor((100 - of.used_percentage) * 10) / 10,...(of.resets_at === undefined ? {} : {reset:of.resets_at * 1000})}] : []);
+                    ? [{label,remaining:left(of.used_percentage),...(of.resets_at === undefined ? {} : {reset:of.resets_at * 1000})}] : []);
                 if (windows.length) limits?.(caller, windows);
                 return reply({});
             }

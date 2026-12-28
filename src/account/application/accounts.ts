@@ -55,7 +55,7 @@ export function createAccounts(ports: AccountPorts) {
     const connected = () => existing(oneEach(connections.read()),profiles.list());
     /** A login that was used up stays so until its reset. */
     function limitOf(measured: Usage): Blocked | undefined {
-        const used = exhausted(measured.windows,ports.now());
+        const used = exhausted(measured.windows,ports.now(),measured.checkedAt);
         return used && {reason:"limit",...(used.until === undefined ? {} : {retryAt:used.until})};
     }
     /** Why this profile cannot start a session now. `account`: the one that is connected to it. */

@@ -4,6 +4,8 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { all, ask, authors, escape, linkTo, problem, readable } from "./client.mjs";
 
 const mark = "ccc_message", hour = 3600;
+/** Seconds that a start looks back when it begins again. */
+const again = 600;
 const channelId = { type: "string", pattern: "^[CGD][A-Z0-9]{5,20}$", title: "채널", "x-ccc-choices": "slack/channel" };
 const time = { type: "string", pattern: "^\\d{9,12}\\.\\d{6}$" };
 const text = { type: "string", title: "내용", minLength: 1, maxLength: 20000 };
@@ -180,23 +182,27 @@ export function activate(context) {
             watched.set(file, me);
             async function follow() {
                 // The first time only what comes from now on counts.
-                let at = load(file)?.at ?? (Date.now() / 1000).toFixed(6), failures = 0, isKnown = false;
+                const known = load(file)?.at;
+                let at = known ?? (Date.now() / 1000).toFixed(6), failures = 0, isKnown = false;
                 save(file, at);
+                // CCC may have ended before it stored what was reported last. It knows the messages it has, so telling them again is safe.
+                let from = known === undefined ? at : (Number(known) - again).toFixed(6);
                 while (!signal.aborted) {
                     let rest = 10;
                     try {
                         const bot = await whoami(signal);
-                        const { found } = await all(context.settings, "conversations.history", { channel, oldest: at }, "messages", { signal, pages: 10 });
+                        const { found } = await all(context.settings, "conversations.history", { channel, oldest: from }, "messages", { signal, pages: 10 });
                         const old = (Date.now() / 1000 - hour).toFixed(6);
                         let late = 0;
-                        for (const m of found.filter(m => m.ts > at).sort((a, b) => a.ts < b.ts ? -1 : 1)) {
+                        for (const m of found.filter(m => m.ts > from).sort((a, b) => a.ts < b.ts ? -1 : 1)) {
                             if (signal.aborted) return;
                             const event = fits(bot, m);
-                            if (event && m.ts < old) late++;
-                            else if (event) emit(event);
-                            at = m.ts;
+                            if (!event || m.ts >= old) { if (event) emit(event); }
+                            else if (m.ts > at) late++;
+                            if (m.ts > at) at = m.ts;
                         }
                         save(file, at);
+                        from = at;
                         if (late) await told("late:" + file, "completed", "Slack에 1시간 넘게 지난 글 " + late + "개가 있습니다", "CCC가 쉬는 동안 온 글이라 자동으로 시작하지 않았습니다: " + linkTo(bot.url, channel, at));
                         failures = 0;
                         isKnown = false;

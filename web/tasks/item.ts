@@ -3,6 +3,7 @@ import type { Entry, Piece } from "../../src/task/domain/index.js";
 import { createIntent } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { runtimes, sessionState, type ShownSession } from "../app/labels";
+import { createTexts } from "../app/drafts";
 import { createReading } from "../app/reading";
 import { mountNotices } from "../inbox/panel";
 import { button, checkbox, details, h, iconButton, menu, row, setButton, textarea, timeText } from "../ui";
@@ -104,7 +105,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         body.replaceChildren(...(t.result ? [h("section",{},h("h3",{},"결과"),h("p",{},t.result))] : []),...(told.length ? [h("p",{class:"ui-quiet"},"에이전트가 정리한 내용"),...told] : []),
             ...(t.evidence?.length ? [h("section",{},h("h3",{},"확인한 방법"),...drawPieces(app,t.project,[{type:"checks",items:t.evidence.map(text => ({text,ok:true}))}],pictures,life.signal))] : []),
             ...(files?.paths.length ? [h("section",{},h("h3",{},"지금 바뀐 파일",h("span",{},String(files.paths.length))),h("ul",{class:"item-files"},...files.paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more! > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
-            ...(mayGive(t,!!session && sessionState(session).life !== "ended") ? [h("section",{},h("p",{class:"ui-quiet"},t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(t),{kind:"main"})))]
+            ...(mayGive(t,!!session && sessionState(session).life !== "ended") ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.why === "ended" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(t),{kind:"main"})))]
                 : !told.length && !t.result ? [h("p",{class:"ui-quiet"},"에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
         steps.hidden = !t.steps.length;
         steps.replaceChildren(h("h3",{},"단계",h("span",{},t.steps.filter(s => s.done).length + "/" + t.steps.length)),...t.steps.map(s => {
@@ -142,6 +143,9 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         return mine;
     }
     const saying = createIntent();
+    /** What was written about each task and not sent. */
+    const drafts = createTexts();
+    const keep = () => { if (id) if (field.value.trim()) drafts.set(id,field.value); else drafts.forget(id); };
     async function say() {
         const t = found.value()?.task, text = field.value.trim();
         if (!t?.session || !text || sending) return;
@@ -151,6 +155,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         try {
             const {told} = await app.change({about:"작업 ‘" + t.title + "’",of:{project:t.project},shown:() => id === asked,done:() => "전달했습니다.",run:send => saying.run(said,requestId => send("messageSend",{...said,requestId}))});
             if (id === asked && field.value.trim() === text) field.value = "";
+            if (asked && drafts.known(asked)?.trim() === text) drafts.forget(asked);
             if (!told) app.say("세션에 전달했습니다.");
         } catch (error) { app.failed(error); }
         finally { sending = false; drawWrite(); }
@@ -166,17 +171,18 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         pictures.clear();
     }
     const panel = reading.panel({});
-    return {...panel,dirty:() => !!field.value.trim() || !!waiting.dirty?.(),
+    return {...panel,dirty:() => !!field.value.trim() || drafts.written() || !!waiting.dirty?.(),
         show(next) {
             if (next === id) return;
             forget();
             life = new AbortController();
+            keep();
             id = next;
-            field.value = "";
+            field.value = (id && drafts.known(id)) ?? "";
             ticks.clear();
             reading.moved();
             waiting.setScope?.({});
         },
         setVisible(next) { visible = next; panel.setVisible(next); waiting.setVisible(visible); },
-        dispose() { forget(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
+        dispose() { forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
 }

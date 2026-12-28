@@ -283,11 +283,16 @@ it("waits for the user while a question is open, whatever the CLI does meanwhile
         registry.respond(first,"main");
         expect(state()).toBe("ready");
         registry.attention(id,"conflict","둘 중 무엇을 고를까요?");
+        const old = registry.notifications().find(n => n.status === "new")!.id, wrote = registry.wrote(id);
+        // CCC hands over a message of another agent. That is no answer of the user.
+        registry.heard(id,"UserPromptSubmit",undefined,false);
+        expect([state(),registry.wrote(id),registry.notifications().find(n => n.id === old)!.status]).toEqual(["waiting",wrote,"new"]);
         // The user answered in the terminal instead.
-        registry.heard(id,"UserPromptSubmit");
-        expect(state()).toBe("working");
+        registry.heard(id,"UserPromptSubmit",undefined,true);
+        expect([state(),registry.notifications().find(n => n.id === old)!.status]).toEqual(["working","closed"]);
+        expect(registry.wrote(id)).toBe(registry.prompted(id));
         // The same words after that are a new question, and the old one is over. Repeated at once they are the same one.
-        const old = registry.notifications().find(n => n.status === "new")!.id, again = registry.attention(id,"conflict","둘 중 무엇을 고를까요?");
+        const again = registry.attention(id,"conflict","둘 중 무엇을 고를까요?");
         expect([again === old,registry.attention(id,"conflict","둘 중 무엇을 고를까요?") === again]).toEqual([false,true]);
         registry.heard(id,"Stop");
         expect(state()).toBe("waiting");
@@ -368,6 +373,12 @@ it("shows a CLI that asks something before its first prompt as waiting, until it
     // What is noticed too late changes nothing.
     host.registry.held(id);
     expect([state(id),host.registry.isStarting(id)]).toEqual(["working",false]);
+});
+
+it("leaves something of a limit that is almost used up", async () => {
+    const heard: LimitWindow[][] = [], {host,url} = await serve({limits:(_session,windows) => void heard.push(windows)}), {key} = host.open("claude");
+    for (const used_percentage of [99.9,99.99,100]) expect((await fetch(url + "/limits",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({five_hour:{used_percentage}})})).ok).toBe(true);
+    expect(heard.map(([w]) => w.remaining)).toEqual([0.1,0.1,0]);
 });
 
 it("takes what a container reports about the user for no proof outside of it", async () => {
