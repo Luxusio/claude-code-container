@@ -131,8 +131,14 @@ async function day(t) {
         // The copy is a new folder for Claude, so it asks once more.
         if (here) { await shot("copy-asks"); 
             const from = Date.now();
-            try { await talk.getByRole("button",{name:"터미널에서 답하기"}).click({timeout:90000}); console.log("     the page says after " + (Date.now() - from) / 1000 + " s that Claude asks"); }
-            catch (error) { await page.getByRole("button",{name:"터미널로 보기"}).click(); await delay(1500); await shot("copy-failed-terminal"); console.log(await t.screen(page)); throw error; }
+            try { await talk.getByRole("button",{name:"터미널에서 답하기"}).click({timeout:30000}); console.log("     the page says after " + (Date.now() - from) / 1000 + " s that Claude asks"); }
+            catch (error) { await page.getByRole("button",{name:"터미널로 보기"}).click(); await delay(1500); await shot("copy-failed-terminal"); console.log(await t.screen(page));
+                const {listed,data} = await page.evaluate(async () => {
+                    const api = body => fetch(location.pathname.replace(/\/$/,"") + "/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(r => r.json());
+                    const {projects} = await api({action:"projectList"}), project = projects[0].id, {sessions} = await api({action:"sessionList",project}), newest = sessions.filter(s => s.source === "ccc").sort((a,b) => b.createdAt - a.createdAt)[0];
+                    return {listed:sessions.map(s => [s.title,s.state,s.activity,s.createdAt]),data:(await api({action:"sessionRead",project,id:newest.id,client:crypto.randomUUID(),after:0,wait:0})).data ?? "nothing"};
+                });
+                console.log("SESSIONS " + JSON.stringify(listed)); console.log("OUTPUT " + JSON.stringify(data.slice(0,12000))); throw error; }
         }
         // Here it knows the repository, and asks once whether it may decide alone from now on. Both have the wanted answer second.
         await t.sees(page,here ? /auto mode as my default|Yes, I trust/ : "Yes, I trust",undefined,30000); await shot("copy-trust");

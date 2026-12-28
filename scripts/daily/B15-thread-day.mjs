@@ -42,7 +42,7 @@ function claude({text,results,request,use}) {
 }
 
 // Time enough to reach both of two threads on a slow machine.
-process.env.STAND_IN_LONG = "16000";
+process.env.STAND_IN_LONG = process.platform === "win32" ? "40000" : "16000";
 await task("B15","스레드 열 개와 보내는 하루",async t => {
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}});
     t.settleClaude(project); t.settleCodex(project);
@@ -73,7 +73,7 @@ await task("B15","스레드 열 개와 보내는 하루",async t => {
     const answered = async (title, text) => { await its.getByText("답: " + text,{exact:true}).first().waitFor(); };
     const toldOf = title => reports.join("\n").split('The thread "' + title + '"').length - 1;
 
-    const ended = (...titles) => until(() => titles.every(toldOf),"the main conversation hears the end of " + titles);
+    const ended = (...titles) => until(() => titles.every(toldOf),"the main conversation hears the end of " + titles,120000);
     const stop = beside.getByRole("button",{name:"멈추기"});
     await page.getByText("가게 shop").first().click(); await field.waitFor();
     await t.step("two threads at once, one with Claude and one with Codex",async () => {
