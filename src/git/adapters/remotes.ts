@@ -28,14 +28,14 @@ function unreached(code: string, message: string, said: Parameters<typeof refuse
 /** With a person there, a program can ask for the sign-in in a browser. Ending it early would only make it ask again. */
 const signIn = 5 * 60000, alone = 60000;
 /** Asks the remote itself, and passes its words on if it does not answer. */
-async function askRemote(repo: Repository, options: string[], address: string, what: string, timeout: number) {
-    const {out,err,code} = await read(repo,["ls-remote",...options,"--",address,what],{timeout,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
+async function askRemote(repo: Repository, options: string[], address: string, what: string, timeout: number, signal?: AbortSignal) {
+    const {out,err,code} = await read(repo,["ls-remote",...options,"--",address,what],{timeout,signal,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
     if (code !== 0) throw unreached("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요.",{output:err.trim(),timedOut:false}," 보낸 내용은 없습니다.");
     return out.toString("utf8");
 }
 /** The local copy of its branches may be old. Empty: the branch does not exist there. */
-async function remoteCommit(repo: Repository, address: string, target: string, timeout = alone) {
-    return (await askRemote(repo,[],address,"refs/heads/" + target,timeout)).split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
+async function remoteCommit(repo: Repository, address: string, target: string, timeout = alone, signal?: AbortSignal) {
+    return (await askRemote(repo,[],address,"refs/heads/" + target,timeout,signal)).split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
 }
 
 /** Where a branch goes that nobody is asked about, and the branch it will be merged into. The remote says itself which one that is. */
@@ -60,9 +60,9 @@ export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Prom
 }
 /** A check of the user that must not be left out in silence, such as the upload of large files by Git LFS. */
 const checksPush = ({hooks}: Repository) => hooks.list.some(({name}) => name === "pre-push");
-export async function push({repo,now}: Context, request: Of<"push">): Promise<Plan> {
+export async function push({repo,now,signal}: Context, request: Of<"push">): Promise<Plan> {
     const remote = await known(repo,request.remote), target = await branchName(repo,request.target), address = await pushAddress(repo,remote);
-    const there = await remoteCommit(repo,address,target,request.unattended ? alone : signIn), here = now.head;
+    const there = await remoteCommit(repo,address,target,request.unattended ? alone : signIn,signal), here = now.head;
     const present = there !== "" && await commitOf(repo,there) !== undefined;
     const ahead = present && here !== "" && await isAncestor(repo,there,here);
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
@@ -83,8 +83,10 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         // The remote takes the update only while its branch is still where the user saw it.
         const other = receiver && receiving(receiver);
         const written = await (request.unattended ? writeWithout : write)(repo,["push","--porcelain","--progress","--no-follow-tags","--recurse-submodules=" + submodules,
-            "--force-with-lease=" + ref + ":" + there,...(other ? [other.option] : []),"--",remote,here + ":" + ref],{idle:sendingSilence}).finally(() => { if (other) finish(other); });
+            "--force-with-lease=" + ref + ":" + there,...(other ? [other.option] : []),"--",remote,here + ":" + ref],{idle:sendingSilence,signal}).finally(() => { if (other) finish(other); });
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
+        // A remote that says nothing would not answer the question either.
+        if (written.cancelled) throw new ServerError("unconfirmed","Push를 멈췄습니다. 그 전에 원격에 도착했을 수도 있습니다. 네트워크를 확인한 뒤 Fetch로 원격의 상태를 확인하세요.",{output:written.output,remote:null});
         if (written.code !== 0) {
             // A refusal of the remote, or something on this computer that stopped the push before anything was sent.
             const clear = mark ? mark[0] === "!" && !mark.includes("[remote failure]") : written.code === 1;

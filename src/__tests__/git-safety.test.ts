@@ -294,6 +294,28 @@ it("finds conflict markers anywhere in a large file", async () => {
     box.put("big",lines.join("\n") + "\n<<<<<< six\nx <<<<<<< inside\n"); expect((await f.preview({kind:"resolve",file:row.id,choice:"file"})).confirm).toBeUndefined();
 });
 
+it.each(["asks","sends"])("ends a push on request while it %s", async when => {
+    let quiet = when === "asks";
+    const held: Socket[] = [], server = createServer(from => {
+        held.push(from); from.on("error",() => {});
+        if (quiet) return;
+        // The first connection asks, and only the one that sends gets no answer.
+        const child = spawn("git",["daemon","--inetd","--export-all","--enable=receive-pack","--base-path=" + box.home]);
+        from.pipe(child.stdin); child.stdout.pipe(from); child.stdin.on("error",() => {});
+    }).listen(0,"127.0.0.1"); await new Promise(r => server.once("listening",r));
+    try {
+        const there = join(box.home,"there"); save("a","1\n"); box.git("clone","-q","--bare",box.root,there); box.git("remote","add","origin",`git://127.0.0.1:${(server.address() as AddressInfo).port}/there`); save("a","2\n");
+        const request = {kind:"push",remote:"origin",target:"main"} as const, seen = quiet ? {} : (await f.preview(request)).ids, before = held.length, id = randomUUID();
+        const pushing = f.run(request,seen,id).catch(e => e);
+        if (!quiet) { await expect.poll(() => held.length).toBe(before + 1); quiet = true; }
+        await expect.poll(() => held.length,{timeout:20000}).toBe(before + (when === "asks" ? 1 : 2));
+        expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:true});
+        const from = performance.now(), {code} = await pushing;
+        expect([code,performance.now() - from < 5000]).toEqual([when === "asks" ? "cancelled" : "unconfirmed",true]);
+        expect(box.git("rev-parse","HEAD~")).toBe(execFileSync("git",["rev-parse","main"],{cwd:there,encoding:"utf8"}).trim());
+    } finally { for (const s of held) s.destroy(); server.close(); }
+});
+
 it("does not let a silent remote hold up local work, and stops it on request", async () => {
     const sockets: Socket[] = [], server = createServer(s => { s.on("error",() => {}); sockets.push(s); }).listen(0,"127.0.0.1"); await new Promise(r => server.once("listening",r));
     try {
