@@ -71,6 +71,8 @@ await task("F4","오래 쓰기",async t => {
     });
     const before = await held();
     t.note("with ten sessions: " + told(before));
+    const claudes = t.running().filter(p => p.command.includes("--plugin-dir")).map(p => memory(p.pid));
+    if (claudes.length) t.note(claudes.length + " Claude programs, usually " + Math.round(middle(claudes)) + " MB each, the largest " + Math.round(Math.max(...claudes)) + " MB");
     await t.step("a day of talking gets no slower",async () => {
         const waits = [];
         const longest = await frozen(async () => { for (let n = 1; n <= turns; n++) waits.push(await turn("오늘의 말 " + n + " " + "가나다라마바사 ".repeat(5).trim())); });
@@ -106,6 +108,17 @@ await task("F4","오래 쓰기",async t => {
         t.note("at the end: " + told(after));
         await page.reload();
         await log.getByText("답: 아직 있니",{exact:true}).waitFor();
+    });
+    await t.step("a full project says how many run and which rest",async () => {
+        const refusal = page.locator("dialog[open]").getByText(/더 열 수 없습니다/);
+        // Shells, because they cost little.
+        for (let n = 0; n < 60 && !await refusal.isVisible(); n++) {
+            const opened = t.session(page,"가게 shop","shell").catch(() => undefined);
+            await Promise.race([opened,refusal.waitFor().catch(() => undefined)]);
+        }
+        assert.match(await refusal.textContent(),/\d+개가 실행 중이라.*종료하세요.*쉬고 있는 세션: ‘/);
+        await t.picture(page,"full");
+        await page.keyboard.press("Escape");
     });
     await t.step("the server ends with Ctrl+C",() => server.stop());
 });
