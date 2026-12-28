@@ -148,17 +148,20 @@ await task("B6","그림과 파일 붙여넣기",async t => {
             await page.getByRole("button",{name:"긴 영상.mp4 빼기"}).click();
             assert.equal(await chips.count(),0);
         });
-        await t.also(name("before a reload with something unsent the page asks"),async () => {
+        await t.also(name("a reload keeps the words and the picture that were not sent"),async () => {
             await choose(red);
             await arrived(1);
-            const asked = page.waitForEvent("dialog",{timeout:5000}), reload = page.reload().catch(() => undefined), question = await asked;
-            assert.equal(question.type(),"beforeunload");
-            await question.accept();
-            await reload;
-            await field.waitFor();
-            // Nothing of it is kept, which is what the question said. A half of it would be worse.
-            assert.deepEqual([await chips.count(),await field.inputValue()],[0,""]);
+            await field.click();
+            await page.keyboard.insertText("아직 안 보낸 말");
+            await delay(1000);
+            await page.reload();
+            await arrived(1);
+            await until(async () => await field.inputValue() === "아직 안 보낸 말","the words are back",10000);
             await t.picture(page,tool + "-reloaded");
+            await field.focus();
+            const before = texts().length;
+            await gives("",[red]);
+            assert.ok(texts().slice(before).some(s => s.includes("아직 안 보낸 말")));
         });
         await t.also(name("a server that starts again keeps what was not sent"),async () => {
             await choose(red);
