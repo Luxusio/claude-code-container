@@ -17,6 +17,11 @@ export const allowedFolders = (project: string): AllowedFolder[] => {
     const own = all()[getProjectId(project)];
     return Array.isArray(own) ? own.filter(isAllowed) : [];
 };
+/** Whether it is still the folder that the user saw. Something in a container may have put a link to another one in its place. */
+export function isSameFolder(path: string, project: string) {
+    const found = openableFolder(path,project);
+    return "path" in found && found.path === path;
+}
 /** Where a folder of the computer stands in a container. Projects have the same names there. */
 export const placeInContainer = (path: string) => "/project/" + getProjectId(path);
 

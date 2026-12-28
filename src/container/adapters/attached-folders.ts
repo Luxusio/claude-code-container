@@ -102,6 +102,13 @@ export function attachFolders(id: string, folders: readonly AttachedFolder[]): v
     record(id,now.started,saved());
 }
 
+/** Changes what stands in a running container and leaves the rest as it is. */
+export function changeAttached(id: string, change: (before: AttachedFolder[]) => AttachedFolder[]): void {
+    const now = look(id);
+    if (!now) throw new FolderAttachError("the container is not running");
+    attachFolders(id,change(recorded(id,now.started).filter(r => now.mounted.has(r.target)).map(({identity:_identity,...folder}) => folder)));
+}
+
 /** Whether CCC attached anything to this container at any time. */
 export const attachedBefore = (id: string) => existsSync(recordFile(id));
 

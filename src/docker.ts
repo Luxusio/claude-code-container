@@ -46,7 +46,7 @@ import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
 import type { AttachedFolder } from "./container/domain/attached-folders.js";
-import { allowedFolders, placeInContainer } from "./folder-access.js";
+import { allowedFolders, isSameFolder, placeInContainer } from "./folder-access.js";
 import { dockerNote, dockerNoteInstall, hostSocketAllowed, hostSocketUsed } from "./docker-access.js";
 import {
     getProjectId,
@@ -1863,8 +1863,8 @@ function startProjectContainerLocked(
     let foldersLater = false;
     const attachAll = (id: string) => {
         const opened = allowedFolders(fullPath).flatMap((folder): AttachedFolder[] => {
-            if (existsSync(folder.path)) return [{ host: folder.path, target: placeInContainer(folder.path), ...(folder.readonly ? { readonly: true } : {}) }];
-            console.error(`[ccc] The folder ${folder.path} is not there now, so it is not connected to the container.`);
+            if (isSameFolder(folder.path, fullPath)) return [{ host: folder.path, target: placeInContainer(folder.path), ...(folder.readonly ? { readonly: true } : {}) }];
+            console.error(`[ccc] The folder ${folder.path} is not there now or leads to another one, so it is not connected to the container.`);
             return [];
         });
         const own = foldersLater ? projectBinds.map((mount): AttachedFolder => ({ host: mount.hostPath, target: mount.containerPath, ...(mount.readonly ? { readonly: true } : {}) })) : [];

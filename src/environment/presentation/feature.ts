@@ -14,6 +14,7 @@ import { requireHelper } from "../../system/adapters/helpers.js";
 import { operationStore, settingsStore } from "../adapters/state.js";
 import { miseFile } from "../adapters/mise.js";
 import { worker, type WorkerLauncher } from "../adapters/worker.js";
+import { folderRequests } from "./folders.js";
 import { createEnvironments } from "../application/environments.js";
 import { repairText } from "../domain/repair.js";
 
@@ -60,7 +61,8 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         report,now:Date.now,
         later(milliseconds,run) { const timer = setTimeout(run,milliseconds); return () => clearTimeout(timer); },
     });
-    context.services.environments = {standard:environments.standard,ready:environments.ready};
+    const folders = folderRequests(context,change => processes.folder(change)), rootOf = (at: {project: string; checkout?: string}) => projects.resolve(at.project,at.checkout).checkout.path;
+    context.services.environments = {standard:environments.standard,ready:environments.ready,tools:folders.tools};
     return {
         actions:{
             environmentList:reading(z.strictObject({project:z.uuid().optional()}),({project}) => environments.list(project)),
@@ -73,7 +75,9 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentState:reading(z.strictObject(target),async input => ({...await environments.state(input),
                 mise:miseFile(projects.resolve(input.project,input.checkout).checkout.path) ?? null,
                 // `socketAlways`: the server was started with it, for all folders. The page cannot take that back.
-                newSocket:environments.socketAllowed(input),socketAlways:hostSocketAlways()})),
+                newSocket:environments.socketAllowed(input),socketAlways:hostSocketAlways(),
+                /** Folders of the computer that the user opened for this container. */ folders:folders.list(rootOf(input))})),
+            environmentFolderClose:action(z.strictObject({...target,path:z.string().min(1).max(4096)}),async ({path,...input}) => { await folders.close(input.project,rootOf(input),path); return {}; }),
             environmentSocket:action(z.strictObject({...target,allowed:z.boolean()}),({allowed,...input}) => {
                 allowHostSocket(projects.resolve(input.project,input.checkout).checkout.path,allowed);
                 events.publish({type:"environment.chosen",project:input.project});

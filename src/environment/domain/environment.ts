@@ -133,6 +133,9 @@ export function changedFiles(output: string, mounts: string[], copied: string[] 
         groups:[...groups].map(([path,count]) => ({path,count})).sort((a,b) => b.count - a.count || (a.path < b.path ? -1 : 1)).slice(0,shown)};
 }
 
+/** Opens or closes one folder of the computer in the running containers of `root`. */
+export interface FolderChange { root: string; path: string; open: boolean; readonly?: boolean }
+
 export const active = (operation?: Operation) => operation?.state === "running";
 const kept = 200;
 /** Keeps one operation per container. Running ones are never dropped. */

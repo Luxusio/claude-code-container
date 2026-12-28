@@ -22,7 +22,7 @@
 .threads .talk-made{display:grid;gap:2px;justify-items:start}.threads .talk-first{margin:auto 0;white-space:pre-line;font-size:inherit;line-height:1.7}.threads .talk-log:has(.talk-first){justify-content:center}
 .threads .talk-tools{flex:none}.threads .talk-tools .ui-picker{min-height:30px;border-radius:15px;padding-inline:10px}
 .thread-asks{flex:none;display:grid;gap:8px;max-height:45%;margin-bottom:10px;overflow:auto}
-.thread-ask{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--yellow-soft)}.thread-ask p,.thread-ask .talk-choice>strong{color:var(--text-strong);font-weight:600}.thread-ask .talk-ask{padding:0;border:0;background:none}
+.thread-ask{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--yellow-soft)}.thread-ask p:not(.ui-quiet),.thread-ask .talk-choice>strong{color:var(--text-strong);font-weight:600}.thread-ask .talk-ask{padding:0;border:0;background:none}
 .thread-from{display:flex;align-items:center;gap:8px;min-width:0;padding:0;border:0;background:none;color:var(--muted);font:inherit;font-size:var(--size-small);text-align:left}.thread-from:hover{color:inherit}
 .thread-words{display:flex;align-items:center;gap:12px}.thread-words p{flex:1;min-width:0;margin:0;overflow-wrap:anywhere}
 .thread-other{margin:8px 8px 0}.thread-missing{padding:0 8px}

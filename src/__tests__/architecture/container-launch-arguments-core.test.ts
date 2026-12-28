@@ -35,6 +35,14 @@ describe("semantic launch plan", () => {
         expect(plan.operations).not.toContainEqual({ kind: "socket" });
         expect(plan.operations).toContainEqual({ kind: "ssh-command" });
     });
+    it("makes a container without the project and says so", () => {
+        const f = fixture(); f.options.foldersLater = true; f.options.extraMounts = [{ hostPath: "/host/worktrees", containerPath: "/repo/worktrees", readonly: true }];
+        const ops = f.app.buildPlan(f.options).operations;
+        expect(ops.filter(op => op.kind === "bind" && ["/guest", "/repo/worktrees"].includes(op.destination))).toEqual([]);
+        expect(ops).toContainEqual(expect.objectContaining({ kind: "tmpfs", destination: "/project" }));
+        expect(ops).toContainEqual({ kind: "execution", workdir: "/project", pidsLimit: "300" });
+        expect(JSON.stringify(ops)).toContain("folders");
+    });
     it("joins the isolated network when one is given", () => {
         const f = fixture(); f.options.isolatedNetwork = "ccc-isolated";
         expect(f.app.buildPlan(f.options).network).toBe("ccc-isolated");

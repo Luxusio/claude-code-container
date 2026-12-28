@@ -6,7 +6,7 @@ Code: `src/environment`, `web/environments`. Real checks: `scripts/real-tests/en
 
 | Environment | Isolation |
 | --- | --- |
-| Docker | One CCC container per project folder and profile. Mounted are the project folder, the profile, `~/.ssh` (read-only), the SSH agent, the Git identity, and with write access the login folders of all supported tools, also those outside of the profile. The network is open. |
+| Docker | One CCC container per project folder and profile. The project folder is attached after every start, see [Folders](#folders). Mounted are the profile, `~/.ssh` (read-only), the SSH agent, the Git identity, and with write access the login folders of all supported tools, also those outside of the profile. The network is open. |
 | Local | None. Sessions have the rights, files and logins of the user. |
 
 `environmentList` returns a list with a `source`. It holds the two built-in ones. An environment of a plugin is not in it and is given as `<plugin>/<id>` when a session starts. The choice is a global default plus an optional choice per project. It only affects new sessions. A profile is saved only when the user picks one. Until then a project uses the one of all projects, and without that `default`. A picked profile stays saved while Local is chosen, which itself uses none. In the answer, `standard` and `project` are what the user chose, without a profile that nobody picked. `effective` is what follows: its `profile` is the one for Docker, also while its environment is another one. A session stores the environment it started with.
@@ -59,13 +59,25 @@ A Docker session sees one connected folder. A request with further folders is re
 
 - `ccc` in a terminal uses the same container. It accepts exactly the mounts it expects and treats any other as unsafe. It would replace a container with more folders or refuse to use it. Allowing unknown mounts there would weaken a protection.
 - Locks, session claims, disconnecting and cleaning up all find a container by its one folder. For the further folders they would not see that sessions still work there.
-- Mounts are fixed when a container is created. Connecting another folder later would need a replacement, which loses files.
+
+The user can open further folders of the computer for a container, see [Folders](#folders). They are not connected folders of the project: no session starts there.
 
 Two ways exist today. A Local agent can use several folders. For Docker, connect the folder that directly contains the repositories and prepare it. Git then works in all of them. The Docker check covers a folder with ordinary repositories and one with linked worktrees.
 
 A folder with both kinds side by side is refused by every `ccc` command. CCC puts a separate working copy beside its source, so that folder is mixed after a fork. Several forks for one issue therefore still need Local or one Docker session per folder.
 
 A container of a subfolder would be a separate one that the page does not list. To start an agent there, connect the subfolder itself. A shell can open in a subfolder, because it joins the container of the connected folder.
+
+## Folders
+
+A new container is made the same way for every project: `/project` is empty, and no folder of the project is in its settings. After every start CCC attaches the project, its protected Git folders and the folders that the user opened (`container/adapters/attached-folders.ts`).
+
+- A short-lived helper container of the same image does it. It has the rights of the engine and runs only fixed code of CCC. The container of the project gets no further rights.
+- `/project` is in memory, so a restart takes all folders away. Nothing can start in a folder that is not attached. The page then shows the container as stopped, and preparing it attaches them again.
+- What is attached is written to `~/.ccc/run/attached/<container>.json` with the start time. The place and the identity of each folder are checked afterwards. A failure gives `folder-not-attached` or stops the start.
+- An agent in Docker asks with `folder_request`. The user sees the path and the reason, and allows, allows only reading, or refuses. A drive, the home folder, anything around it and the settings of CCC are refused without asking. What was allowed is saved as `folderAccess` in `~/.ccc/config.json`. The page lists it and takes it back. A program with an open file keeps that file until it ends.
+- Containers of earlier versions keep their mounts until they are replaced. With Docker access, with Podman, and where the engine does not let CCC attach, a container is made with its folders as before. Tried with Docker Desktop on Windows only.
+- Fixed when a container is made: image, network, rights, devices and Docker access.
 
 ## Limits
 

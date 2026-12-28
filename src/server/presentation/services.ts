@@ -175,6 +175,8 @@ export interface EnvironmentService {
      *  Throws like the start for a choice that never works: `invalid`, `unsupported` (Local with a CCC profile), `archived`, or a folder that is gone. */
     ready(request: {project: string; checkout?: string} & Partial<EnvironmentChoice>): Promise<EnvironmentChoice & ({ready: true}
         | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing" | "replace-needed"; /** For `unavailable`: what a start would be refused with. */ code?: string})>;
+    /** Offers a session its tool to ask for a folder of the computer. The caller has checked who asks. */
+    tools(server: McpServer, project: string, session: string): void;
 }
 
 /** src/plugin */

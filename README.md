@@ -494,7 +494,7 @@ itself, and what was saved with them stays.
 | --- | --- |
 | The server with its Git panel, and plugins | All rights of your account, on this computer |
 | A session on **이 컴퓨터** | All rights of your account. CCC cannot limit it, and the page says so |
-| A session in **Docker** | The container of that folder and profile. It has the project folder, the profile, your SSH keys (read-only) and SSH agent, your Git identity, the login folders of all supported tools (also those outside of the profile) and an open network, see [SSH](#ssh). Agents also get your environment variables |
+| A session in **Docker** | The container of that folder and profile. It has the project folder, folders that you opened for it when an agent asked (**계정 및 설정 → 실행 환경 → 열어 준 폴더** takes them back), the profile, your SSH keys (read-only) and SSH agent, your Git identity, the login folders of all supported tools (also those outside of the profile) and an open network, see [SSH](#ssh). Agents also get your environment variables |
 
 The page never creates, replaces or stops a container by itself. You prepare it, and replacing one first
 shows the affected sessions and the files that get lost. [Execution environments](doc/environment/GUIDE__execution-environments.md)

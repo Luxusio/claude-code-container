@@ -17,7 +17,7 @@ interface List {
     standard: Choice; project: Choice | null; effective: Required<Choice>;
 }
 interface Operation extends ContainerWork { id: string; state: "running" | "done" | "failed" | "unconfirmed"; code?: string; message?: string }
-interface State extends Review { operation: Operation | null; mise: string | null; /** What a new container gets. */ newSocket: boolean; /** The server was started with it, for all folders. */ socketAlways: boolean }
+interface State extends Review { operation: Operation | null; mise: string | null; /** What a new container gets. */ newSocket: boolean; /** The server was started with it, for all folders. */ socketAlways: boolean; /** Folders of the computer that the user opened for it. */ folders?: {path: string; readonly?: true}[] }
 /** A container whose folder is no longer connected or gone. */
 interface Left extends Review { name: string; path: string; profile: string; operation: Operation | null }
 interface Project { id: string; name: string; loose?: true; checkouts: {id: string; path: string; state: string}[] }
@@ -108,6 +108,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** A container is made with this access or without it. Whoever turns it on is told first what it means. */
     const docker = toggle("컨테이너에서 Docker 사용",{onchange:allowSocket}), access = h("div",{class:"env-access"},docker,
         h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
+    const opened = h("div",{class:"env-opened"});
+    function openedFolder({path,readonly}: {path: string; readonly?: true}) {
+        const at = target(), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+        return h("div",{class:"env-left"},h("span",{},path),!!readonly && h("span",{class:"ui-quiet"},"읽기만"),button("거두기",async () => {
+            await app.change({about:name + " 폴더 거두기",of:at,done:() => "폴더를 거뒀습니다. 이미 그 폴더의 파일을 열어 둔 프로그램은 끝날 때까지 쓸 수 있습니다.",run:request => request("environmentFolderClose",{...at,path})});
+            await load();
+        },{data:{key:"folder-" + path}}));
+    }
     async function allowSocket(allowed: boolean) {
         const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
@@ -121,7 +129,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         await load();
     }
     const more = details("자세히",[h("div",{class:"env-body"},calm,notes)]);
-    const box = h("div",{class:"env-body env-container"},h("div",{class:"env-row env-state"},h("strong",{},"컨테이너"),status.root),profileField,problem,facts,access,actions,more);
+    const box = h("div",{class:"env-body env-container"},h("div",{class:"env-row env-state"},h("strong",{},"컨테이너"),status.root),profileField,problem,facts,access,opened,actions,more);
     const view = h("div",{class:"environments"},
         section("새 세션을 실행할 곳",[h("div",{class:"env-body"},choices.all.root,meaning.root,engine)]),
         section("프로젝트별 설정",[h("div",{class:"env-body"},pickers,choices.own.root,ownMeaning.root,wrong,nothing,box)],
@@ -220,6 +228,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(notes,[state?.mise,folders.length > 1,!!state],() => notes.replaceChildren(...state ? further(state,folders.length > 1) : []));
         prepare.hidden = !(now?.state === "none" || now?.state === "stopped" && !now.outdated && !differs(state!));
         access.hidden = !state;
+        const openedNow = state?.folders ?? [];
+        update(opened,[openedNow,target()],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
         const choice = docker.querySelector("input")!;
         if (state && choice.getAttribute("aria-busy") !== "true") { choice.checked = state.newSocket; choice.disabled = state.socketAlways; }
         keep.hidden = !(now?.state === "running" && !now.kept);
