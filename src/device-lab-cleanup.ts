@@ -20,6 +20,7 @@ import { inspectDeviceRuntimeProcessIdentity, recordedDeviceRuntimeProcessEnded,
 import { assertOwnerDeviceStateWritable, readOwnerDeviceStateFile } from "@ccc/device-lab/device-lab-owner-state.js";
 import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePhysicalLease } from "@ccc/device-lab/device-lab-ownership-state.js";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { forgetCreationsOf } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import { reached, sandboxMachineState, simulatorMachineState, tartListArguments, tartMachineState, type MachineState } from "@ccc/device-lab/providers/domain/lifecycle/machine-state.mjs";
 import { windowsSandboxStopGuidValid } from "@ccc/device-lab/providers/domain/lifecycle/windows-sandbox-stop.mjs";
 import { readAndroidAvdIdentity } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
@@ -106,6 +107,11 @@ function mutateDevices(ownerId: string, stateKey: string, updater: (devices: Dev
 function ownerDeviceOperationLockFile(ownerId: string, stateKey: string, deviceId: string): string {
     const key = createHash("sha256").update(deviceId).digest("hex").slice(0, 32);
     return join(dirname(ownerDevicesFile(ownerId, stateKey)), "operations", `${key}.lock`);
+}
+
+/** For a caller that holds the operation of the device and is about to remove its record. */
+export function forgetOwnerDeviceCreations(ownerId: string, stateKey: string, record: DeviceRecord): void {
+    forgetCreationsOf(join(dirname(ownerDevicesFile(ownerId, stateKey)), "operations"), record);
 }
 
 export function withAdminOwnerDeviceOperation<T>(ownerId: string, stateKey: string, deviceId: string, operation: () => T): T {

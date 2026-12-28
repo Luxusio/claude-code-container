@@ -474,6 +474,28 @@ describe("a broker recording that went wrong", () => {
         expect(stopped.recording.localPath).toEqual(expect.any(String));
         expect(device.recording === null).toBe(state === "missing");
     });
+    it("still knows of a part that an earlier stop copied", async () => {
+        const { ports, device } = stoppedFixture();
+        let pulls = 0, found = true;
+        ports.publish = (_owner, _state, _id, _expected, replacement) => { device.recording = replacement; return { found: true, matched: true, currentRecording: replacement, device }; };
+        ports.pullAndroidRecording = async () => pulls++ === 0 ? { ok: true, refusal: null, receipt: {} } : failedPull;
+        ports.recordedFile = async () => found ? { state: "present", bytes: 10 } : { state: "missing" };
+        ports.artifactWhole = () => false; ports.pause = async () => undefined;
+        const app = createBrokerRecordingApplication(ports);
+        expect(await app.stop(owner, request("device_record_video_stop"))).toMatchObject({ kind: "stopped-with-copy-failure" });
+        found = false;
+        expect(await app.stop(owner, { ...request("device_record_video_stop"), localPath: "/private/elsewhere.mp4" })).toMatchObject({
+            kind: "stopped", warning: "recording-file-incomplete", detail: expect.stringContaining(activeRecording.localPath), recording: { localPath: activeRecording.localPath },
+        });
+        expect(device.recording).toBeNull();
+    });
+    it.each([[undefined, 300_000], [540_000, 540_000]])("fetches a video within the time asked for: %s", async (helperTimeoutMs, expected) => {
+        const { ports } = stoppedFixture();
+        const limits: number[] = [];
+        ports.pullAndroidRecording = async (_context, _serial, _remote, _local, timeoutMs) => { limits.push(timeoutMs); return { ok: true, refusal: null, receipt: {} }; };
+        await createBrokerRecordingApplication(ports).stop(owner, { ...request("device_record_video_stop"), helperTimeoutMs });
+        expect(limits[0]).toBe(expected);
+    });
     it("keeps where the video of an ended iOS recorder is until the recording is stopped", async () => {
         const { ports, device } = fixture();
         device.recording = { ...activeRecording, provider: "simctl-recordVideo", remotePath: undefined };

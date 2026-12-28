@@ -13,5 +13,5 @@ export interface CreationNote {
 }
 export function creationNote(value: unknown): CreationNote | null;
 export function creationIsRecorded(note: CreationNote, records: readonly unknown[]): boolean;
-export function simulatorOfCreation(note: CreationNote, simulators: readonly { name?: unknown; udid?: unknown }[], records: readonly unknown[]):
+export function simulatorOfCreation(note: CreationNote, simulators: readonly { name?: unknown; udid?: unknown; state?: unknown }[], records: readonly unknown[]):
     { kind: "absent" } | { kind: "made"; udid: string } | { kind: "unknown" };

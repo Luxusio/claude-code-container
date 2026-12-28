@@ -32,7 +32,7 @@ import { readAndroidAvdIdentity } from "../state/android-avd-identity.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath } from "../state/windows-system-powershell.mjs";
 import { claimAndroidDevice, findAndroidDevice, mutateAndroidDevices, readAndroidDevices, transitionAndroidDevice, updateAndroidDevice } from "../state/android-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
-import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
+import { forgetDeviceCreation, noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
 import { terminateRecordedRuntimeTree, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
@@ -1038,6 +1038,7 @@ async function handleAndroidToolUnlocked(name, args) {
         }
 
         case "device_delete": {
+            forgetDeviceCreation("android", args.deviceId);
             return presentAndroidLifecycleOutcome(await androidEmulatorLifecycle.delete(args));
         }
 

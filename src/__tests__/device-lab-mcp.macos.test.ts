@@ -6,6 +6,7 @@ import { join } from "path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanupFakeMacosMcpContext, createFakeMacosMcpContext, type FakeMacosMcpContext } from "./helpers/fake-macos-mcp-fixture.js";
 import { handleMacosTool, listMacosDevices } from "@ccc/device-lab/providers/backends/macos-vm.mjs";
+import { noteCreation } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import { withOwnerDeviceOperation } from "@ccc/device-lab/providers/state/device-store.mjs";
 import { updateMacosDevice, writeMacosDevices } from "@ccc/device-lab/providers/state/macos-state.mjs";
 import { readProcessIdentity, readProcessIdentityAsync } from "@ccc/device-lab/providers/state/process-identity.mjs";
@@ -323,7 +324,10 @@ describe("macOS VM backend with fake Tart provider", () => {
         expect(newLog).toMatch(/tart run (?:--with-softnet )?ccc-/);
 
         expect((await handleMacosTool("device_stop", { deviceId }))?.isError).not.toBe(true);
+        const operations = join(macosStatePath(), "..", "operations");
+        noteCreation(operations, deviceId, { name: "ccc-kept", nameWasFree: true });
         expect((await handleMacosTool("device_delete", { deviceId }))?.isError).not.toBe(true);
+        expect(readdirSync(operations).filter(name => name.endsWith(".creating.json"))).toEqual([]);
         writeFileSync(logPath, "");
     });
 

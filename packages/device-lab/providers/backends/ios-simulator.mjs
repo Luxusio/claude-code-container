@@ -27,7 +27,7 @@ import { fail, jsonResult, textResult, truncateDiagnosticText } from "../respons
 import { screenshotFileResult } from "../screenshot-file.mjs";
 import { claimIosDevice, findIosDevice, readIosDevices, transitionIosDevice, updateIosDevice } from "../state/ios-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
-import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
+import { forgetDeviceCreation, noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { simulatorOfCreation } from "../domain/lifecycle/unfinished-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
@@ -453,6 +453,7 @@ async function handleIosToolUnlocked(name, args) {
             return presentIosNativeOutcome(await iosSimulatorLifecycle.create(args));
 
         case "device_delete":
+            forgetDeviceCreation("ios", args.deviceId);
             return presentIosNativeOutcome(await iosSimulatorLifecycle.delete(args));
 
 
