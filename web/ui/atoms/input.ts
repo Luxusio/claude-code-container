@@ -28,7 +28,7 @@ export function tooLong(text: string, max: number) {
     return more > 0 ? `한 번에 ${max.toLocaleString("ko-KR")}자까지 보낼 수 있습니다. ${more.toLocaleString("ko-KR")}자를 줄이거나 나누어 보내세요.` : "";
 }
 /** Why a text cannot be sent as it is: it is `missing`, or too long. */
-export const unsendable = (text: string, max: number, missing: string) => tooLong(text,max) || (text.trim() ? "" : missing);
+export const unsendable = (text: string, max: number, missing: string) => tooLong(text.trim(),max) || (text.trim() ? "" : missing);
 export function textarea({rows = 3,...options}: Common & {rows?: number} = {}) {
     const field = h("textarea",{rows,...common(options)});
     if (!options.bare) field.style.minHeight = rows * 20 + 12 + "px";

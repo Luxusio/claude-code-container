@@ -9,8 +9,10 @@ const records = () => join(runDir(), "mount-markers");
 const recordOf = (name: string) => `${process.pid}-${name}`;
 
 export function createMountMarker(root: string, name: string, content: string): void {
-    mkdirSync(records(), { recursive: true, mode: 0o700 });
-    createBelow(records(), recordOf(name), root, { mode: 0o600 });
+    try {
+        mkdirSync(records(), { recursive: true, mode: 0o700 });
+        createBelow(records(), recordOf(name), root, { mode: 0o600 });
+    } catch (error) { throw new Error(`CCC cannot write into its own folder ${records()}`, { cause: error }); }
     try { createBelow(root, name, content, { mode: 0o600 }); }
     catch (error) {
         removeBelow(records(), recordOf(name));

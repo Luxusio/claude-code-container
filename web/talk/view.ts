@@ -206,7 +206,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             } catch (error) {
                 if (signal.aborted) return;
                 // The page says by itself that the server is away. Everything else comes back with the next question.
-                if (first && !held().answer) app.failed(error,{about:"대화를 읽지 못했습니다."});
+                const {store} = page();
+                // The list is older than the server. A new one leads to the session that goes on with this one, or says that it is gone.
+                if (error instanceof RequestError && error.code === "not-found") await store.loadSessions(of.project).catch(() => undefined);
+                if (first && !held().answer && store.session(of.project,of.id)) app.failed(error,{about:"대화를 읽지 못했습니다."});
                 await new Promise(done => setTimeout(done,pause = Math.min(pause * 2,30_000)));
             }
         }
