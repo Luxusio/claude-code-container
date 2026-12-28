@@ -21,4 +21,4 @@ An agent borrows an Android that is as after its first start, does with it what 
 | Starting, saving, turning off | `src/borrow/adapters/android/emulator.ts` |
 | Looking, tapping, installing, log | `src/borrow/adapters/android/phone.ts` |
 
-Checked by `borrow-android.test.ts`, and with a real emulator by `scripts/real-tests/borrow-android.mjs`, which needs the tools of Android.
+Checked by `borrow-android.test.ts`, and with a real emulator by `scripts/real-tests/borrow-android.mjs`, which needs the tools of Android and is not part of the page checks.

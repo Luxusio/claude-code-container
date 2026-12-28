@@ -5774,16 +5774,16 @@
      "agreed": {
       "items": {
        "properties": {
-        "project": {
+        "address": {
          "type": "string"
         },
-        "site": {
+        "project": {
          "type": "string"
         }
        },
        "required": [
         "project",
-        "site"
+        "address"
        ],
        "type": "object"
       },
