@@ -90,7 +90,7 @@ export interface WaitingReview { item: string; repository: string; mark: string;
 export interface BoardService {
     /** An automation wants to start work on this issue by itself. `start` is not called while work goes on that the user has started, nor for
      *  an issue that they have started if the event was `there` already when CCC began to watch, nor again for an event that came before.
-     *  `since`: the event was not there at that time, or the user agreed to it then, so a start before does not count for it.
+     *  `since`: the event was not there at that time, or the user agreed to it then, so a start before does not count for it. Unknown: it counts as new.
      *  The run that it returns is then what the lists show for the issue, unless there is one already. */
     automatic(rule: string, issue: {connection: string; key: string; url?: string}, event: {id: string; there?: boolean; since?: number}, start: () => string | undefined): Promise<void>;
 }
