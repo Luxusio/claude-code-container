@@ -336,7 +336,7 @@ else{console.error("Error: No such container");process.exit(1)}`);
     const owner = t.ownerPid();
     process.kill(owner,"SIGSTOP");
     try {
-        await l(center + " .note").getByText(/터미널 프로세스가 응답하지 않습니다/).waitFor({timeout:40000});
+        await l(center + " .note").getByText(/터미널을 맡은 프로그램이 응답하지 않습니다/).waitFor({timeout:40000});
         assert.equal(await l("footer .line").isHidden(),true);
     } finally { process.kill(owner,"SIGCONT"); }
     await l(center + " .stage[data-owner=true]").waitFor();
