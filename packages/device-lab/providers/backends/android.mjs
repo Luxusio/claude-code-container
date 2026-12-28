@@ -34,6 +34,7 @@ import { claimAndroidDevice, findAndroidDevice, mutateAndroidDevices, readAndroi
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
+import { windowsSystemModulesOnly } from "../domain/process-identity.mjs";
 import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
 import { terminateRecordedRuntimeTree, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
 import { withTargetStatus } from "../status.mjs";
@@ -256,7 +257,7 @@ function androidAvdProcessState(avdName, budget) {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { if ([string]::IsNullOrWhiteSpace([string]$_.CommandLine)) { throw 'android-emulator-process-command-unavailable' }; [string]$_.CommandLine }",
+            windowsSystemModulesOnly + "; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { if ([string]::IsNullOrWhiteSpace([string]$_.CommandLine)) { throw 'android-emulator-process-command-unavailable' }; [string]$_.CommandLine }",
         ], { timeout })
         : run("/bin/ps", ["-eo", "args="], { timeout });
     if (result.status !== 0 || result.error || result.signal || String(result.stderr || "").trim()

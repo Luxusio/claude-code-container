@@ -1,3 +1,4 @@
+import { windowsSystemModulesOnly } from "../providers/domain/process-identity.mjs";
 import { endWindowsProcessTree } from "../providers/domain/windows-process-tree.mjs";
 import { execFile, spawnSync } from "child_process";
 import { lstatSync, promises as fs, realpathSync } from "fs";
@@ -137,6 +138,7 @@ export function canonicalWindowsTasklistPath(testSystemRoot?: string): string | 
 export function windowsHandleBoundTerminationScript(verifyCommandHash = false): string {
     return [
         "$ErrorActionPreference = 'Stop'",
+        windowsSystemModulesOnly,
         "$RootPid = [int]$env:CCC_WINDOWS_TERMINATE_PID",
         ...(verifyCommandHash ? [
             "try { $Root = [Diagnostics.Process]::GetProcessById($RootPid); $PinnedRootHandle = $Root.Handle } catch { exit 5 }",

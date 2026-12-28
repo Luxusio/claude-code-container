@@ -2,7 +2,7 @@ import { execFile, spawnSync, type ChildProcess } from "child_process";
 import { createHash } from "crypto";
 import { promises as fs, readFileSync } from "fs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, hiddenWindowsPowerShellArgs, windowsStartTokenExpression } from "./windows-system-powershell.js";
-import { compareProcessRecords, fixedPsArguments, fixedPsEnvironment, livenessOfSignal, parseFixedPsFacts, parseLinuxProcessStat, parseWindowsProcessFacts, processAnswerMs, recordedProcessEnded, relateProcessStart, relateStartTokens, sameProcessRecord, unreadableCommand } from "../providers/domain/process-identity.mjs";
+import { compareProcessRecords, fixedPsArguments, fixedPsEnvironment, livenessOfSignal, parseFixedPsFacts, parseLinuxProcessStat, parseWindowsProcessFacts, processAnswerMs, recordedProcessEnded, relateProcessStart, relateStartTokens, sameProcessRecord, unreadableCommand, windowsSystemModulesOnly } from "../providers/domain/process-identity.mjs";
 
 export type DeviceRuntimeProcessIdentity = {
     pid: number;
@@ -77,7 +77,7 @@ function identityProbeOptions(timeout: number) {
 /** A normal user may not ask a service or an elevated program for its start. Windows still lists when it was made, to the microsecond. */
 const windowsListedStart = (row: string) => `${row}.CreationDate.ToUniversalTime().ToString('o')`;
 function windowsProcessStartScript(pid: number): string {
-    return `$P = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P) { $S = try { ${windowsStartTokenExpression("$P")} } catch { $null }; `
+    return `${windowsSystemModulesOnly}; $P = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P) { $S = try { ${windowsStartTokenExpression("$P")} } catch { $null }; `
         + `if (-not $S) { $C = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction SilentlyContinue; if ($C.CreationDate) { $S = ${windowsListedStart("$C")} } }; [Console]::Out.Write($S) }`;
 }
 
@@ -99,7 +99,7 @@ function psProcessStartToken(pid: number, platform: NodeJS.Platform, remainingMs
 }
 
 function fixedPsStartToken(pid: number, remainingMs?: () => number): string | null {
-    const timeout = processIdentityProbeTimeoutMs(remainingMs);
+    const timeout = processIdentityProbeTimeoutMs(remainingMs, "darwin");
     if (!timeout) return null;
     const result = spawnSync("/bin/ps", psArgs(pid, "lstart="), { ...identityProbeOptions(timeout), env: fixedPsEnvironment });
     const value = result.status === 0 ? result.stdout?.trim() : "";
@@ -108,7 +108,7 @@ function fixedPsStartToken(pid: number, remainingMs?: () => number): string | nu
 
 /** In the locale and time zone of this program, as older versions recorded it. */
 function callerPsStartToken(pid: number, platform: NodeJS.Platform, remainingMs?: () => number): string | null {
-    const timeout = processIdentityProbeTimeoutMs(remainingMs);
+    const timeout = processIdentityProbeTimeoutMs(remainingMs, platform);
     if (!timeout) return null;
     const result = spawnSync(psExecutable(platform), psArgs(pid, "lstart="), identityProbeOptions(timeout));
     const value = result.status === 0 ? result.stdout?.trim() : "";
@@ -156,7 +156,7 @@ function windowsProcessIdentity(pid: number, remainingMs?: () => number): Device
 }
 
 function windowsProcessIdentityScript(pid: number): string {
-    return `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction SilentlyContinue; $H = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { ${windowsStartTokenExpression("$H")} } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = ${windowsListedStart("$P")} } }; [pscustomobject]$R | ConvertTo-Json -Compress }`;
+    return `${windowsSystemModulesOnly}; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction SilentlyContinue; $H = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { ${windowsStartTokenExpression("$H")} } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = ${windowsListedStart("$P")} } }; [pscustomobject]$R | ConvertTo-Json -Compress }`;
 }
 
 export const windowsProcessIdentityScriptForTest = windowsProcessIdentityScript;
@@ -232,14 +232,14 @@ export async function compareDeviceRuntimeProcess(expected: unknown, current: un
 
 function psProcessIdentity(pid: number, platform: NodeJS.Platform, remainingMs?: () => number): DeviceRuntimeProcessIdentity | null {
     if (platform !== "darwin") return callerPsIdentity(pid, platform, remainingMs);
-    const timeout = processIdentityProbeTimeoutMs(remainingMs);
+    const timeout = processIdentityProbeTimeoutMs(remainingMs, "darwin");
     if (!timeout) return null;
     const result = spawnSync("/bin/ps", fixedPsArguments(pid), { ...identityProbeOptions(timeout), env: fixedPsEnvironment });
     return result.status === 0 ? fixedPsIdentity(pid, result.stdout) : null;
 }
 
 function callerPsIdentity(pid: number, platform: NodeJS.Platform, remainingMs?: () => number): DeviceRuntimeProcessIdentity | null {
-    const timeout = processIdentityProbeTimeoutMs(remainingMs);
+    const timeout = processIdentityProbeTimeoutMs(remainingMs, platform);
     if (!timeout) return null;
     const command = spawnSync(psExecutable(platform), psArgs(pid, "command="), identityProbeOptions(timeout));
     const commandLine = command.status === 0 ? command.stdout?.trim() : "";
