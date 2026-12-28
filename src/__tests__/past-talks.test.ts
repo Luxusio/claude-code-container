@@ -157,6 +157,29 @@ it("knows the folders that apps make for a conversation without a project", asyn
     expect(nativeProjects().open(codexMade,undefined,true).project.loose).toBeUndefined();
 });
 
+it("offers no folder that the system throws away, until the user connects it", async () => {
+    const temporary = join(home,"temp"), tried = join(temporary,"trial/shop"); mkdirSync(tried,{recursive:true});
+    claude(1,"시험",{cwd:tried}); claude(2,"내 일");
+    for (const name of ["TEMP","TMP","TMPDIR"]) vi.stubEnv(name,temporary);
+    expect((await folders()).folders.map(f => f.path)).toEqual([root]);
+    nativeProjects().open(tried);
+    expect((await folders()).folders.map(f => f.path)).toEqual([root,tried]);
+});
+
+it("opens a copy of one that is open elsewhere, and leaves the original to others", async () => {
+    const id = claude(1,"결제 오류");
+    await start({conversation:id,copy:true});
+    expect(open[0].args.slice(-3)).toEqual(["--resume",id,"--fork-session"]);
+    // Until its CLI reports, nobody knows which conversation the copy has. The original stays in the list.
+    expect(talks.size).toBe(0);
+    expect((await list()).map(t => t.id)).toEqual([id]);
+    await start({conversation:id});
+    expect(open).toHaveLength(2);
+    await start({conversation:id,copy:true});
+    expect(open).toHaveLength(3);
+    await expect(start({copy:true})).rejects.toMatchObject({code:"unsupported"});
+});
+
 it("leaves out what Codex copied from Claude, until somebody goes on with the copy", async () => {
     const original = claude(1,"원래 대화"), copied = codex(2,"원래 대화"), orphan = codex(3,"원본이 없는 사본"), path = join(home,".codex/sessions/2026/12/22","rollout-2026-12-21T00-00-00-" + copied + ".jsonl");
     const records = [[original,copied],[randomUUID(),orphan]].map(([from,to]) => ({source_path:"\\\\?\\C:\\x\\" + from + ".jsonl",imported_thread_id:to}));

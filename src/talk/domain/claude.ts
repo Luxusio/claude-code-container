@@ -1,19 +1,21 @@
 import { cut, list, longest, record, word, unknown, type Told } from "./entry.js";
+import { piecesOf, type Proof } from "./wrapped.js";
 
 /** The one argument that tells a person what a tool was used for. */
 const telling = ["file_path","notebook_path","path","command","pattern","query","url","description","skill","prompt","title","thread"];
 const about = (input: Record<string,unknown>) => cut((telling.map(key => word(input[key])).find(Boolean) ?? word(record(list(input.questions)[0]).question)).trim().split("\n")[0],longest.about);
-/** Claude writes what its commands and hooks add into the prompts of the user, in tags of its own. */
-const own = /^\s*<(command-(name|message|args)|local-command-[a-z]+|system-reminder|task-notification|bash-(input|stdout|stderr))\b/;
-
-const plain = (text: string) => text.replace(/&(lt|gt|quot|apos|#39|amp);/g,(_,name: string) => ({lt:"<",gt:">",quot:'"',amp:"&"})[name] ?? "'");
-/** The projects of Claude hand each message over in an envelope, with others that only lead there. What the user wrote in it is the message.
- *  Undefined: nothing in it is from them. */
-function unwrapped(text: string) {
-    if (!/^\s*<(wake reason="|coordinator-relay>)/.test(text)) return text;
-    const all = [...text.matchAll(/<(message|cited)\b([^>]*)>([\s\S]*?)<\/\1>/g)].filter(([,tag,given]) => tag === "message" ? /\bfrom="human"/.test(given) : /\bauthor="user"/.test(given));
-    const own = all.filter(([,,given]) => given.includes('trigger="true"'));
-    return (own.length ? own : all).map(([,,,said]) => plain(said).trim()).join("\n\n") || undefined;
+/** Who sent a message, by the notes of Claude beside it. Undefined: an earlier version, which had none. */
+function proofOf(line: Record<string,unknown>, origin: string, raw: string): Proof | undefined {
+    if (!origin) return undefined;
+    // An app that hands over what the user wrote elsewhere is noted as if they had sent it, but not as typed.
+    return origin !== "human" && origin !== "plugin" || line.promptSource === "sdk" && /^\s*<(wake|coordinator-relay|relay|project_claude_message)\b/.test(raw) ? "given" : "typed";
+}
+/** A message as it stands in the conversation. What only Claude reads is left out. */
+function messageOf(id: string, at: number, texts: string[], given: number, line: Record<string,unknown>, origin: string): Told[] {
+    const raw = texts.join("\n").trim(), files = given ? {files:given} : {}, proof = proofOf(line,origin,raw), pieces = piecesOf(raw,proof);
+    if (!pieces) return raw || given ? [{id,at,kind:"user",text:cut(raw,longest.text),...files}] : [];
+    if (!given && pieces.every(p => p.by === "machine" && p.what === "fixed")) return [];
+    return [{id,at,kind:"wrapped",raw:cut(raw,longest.text),...(proof ? {proof} : {}),...files}];
 }
 
 /** One line of a conversation file of Claude Code. A line that is no part of the conversation says nothing.
@@ -25,6 +27,12 @@ export function claudeLine(value: unknown): Told[] {
     if (line.isSidechain === true) return [];
     if (!id || !Number.isFinite(at)) return isMessage ? [unknown] : [];
     if (isMessage && typeof message.content !== "string" && !Array.isArray(message.content)) return [unknown];
+    const added = record(line.attachment);
+    // What arrives while Claude works does not become a line of its own kind.
+    if (line.type === "attachment" && added.type === "queued_command") {
+        const given = typeof added.prompt === "string" ? [{type:"text",text:added.prompt}] : list(added.prompt);
+        return messageOf(id,at,given.filter(p => p.type === "text").map(p => word(p.text)),given.filter(p => files.has(word(p.type))).length,{promptSource:"queued",...added},word(record(added.origin).kind));
+    }
     if (line.type === "system") return line.subtype === "compact_boundary" ? [{id,at,kind:"note",what:"summary"}] : [];
     const parts = typeof message.content === "string" ? [{type:"text",text:message.content}] : list(message.content);
     if (line.type === "assistant") return parts.flatMap((part,i): Told[] => {
@@ -35,11 +43,11 @@ export function claudeLine(value: unknown): Told[] {
     if (line.type !== "user") return [];
     const results = parts.filter(p => p.type === "tool_result").map(p => ({ends:word(p.tool_use_id),failed:p.is_error === true}));
     // What a tool gave back is no message of the user, and neither is what Claude wrote for itself.
-    if (results.length || line.isMeta === true || line.isCompactSummary === true) return results;
+    const origin = word(record(line.origin).kind);
+    if (results.length || line.isMeta === true && proofOf(line,origin,"") !== "given" || line.isCompactSummary === true) return results;
     // Claude puts words of its own around what a plugin says, also around the words of CCC, and keeps the plain ones beside them.
     const byPlugin = word(record(line.pluginPrompt).text), texts = byPlugin ? [byPlugin] : parts.filter(p => p.type === "text").map(p => word(p.text)), given = parts.filter(p => files.has(word(p.type))).length;
     const strange = parts.filter(p => p.type !== "text" && !files.has(word(p.type))).map(() => unknown);
     if (texts.some(t => t.startsWith("[Request interrupted by user"))) return [{id,at,kind:"note",what:"stopped"}];
-    const text = texts.filter(t => !own.test(t)).flatMap(t => unwrapped(t) ?? []).join("\n").trim();
-    return text || given ? [...strange,{id,at,kind:"user",text:cut(text,longest.text),...(given ? {files:given} : {})}] : strange;
+    return [...strange,...messageOf(id,at,texts,given,line,origin)];
 }

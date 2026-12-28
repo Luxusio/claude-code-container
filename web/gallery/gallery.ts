@@ -12,6 +12,9 @@ import { containerStates, containerStatus, type ContainerState } from "../enviro
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { folderPlace } from "../repositories/parts/folder";
 import { orphansRow, sessionRow } from "../sessions/parts/session";
+import { wrapped } from "../talk/wrapped";
+import "../assistant/panel.css";
+import "../talk/view.css";
 import { helperCard, pathBack, subtaskCard, workToggle } from "../sessions/parts/work";
 import type { ShownSession } from "../sessions/parts/state";
 import "../app/icons";
@@ -109,6 +112,31 @@ const molecules = [
 menu(opener,() => [{label:"이름 바꾸기",icon:"editor",run() { toast("이름 바꾸기"); }},
     {label:"폴더 연결 해제",blocked:"마지막 폴더입니다.",run() { throw new Error("A blocked item ran."); }},{label:"보관",danger:true,run() { toast("보관"); }}]);
 
+/** Made up. Each is a form that Claude Code or Codex writes into its conversations. */
+const relayed = `<relay from="coordinator" session="session_1" current-time="2026-12-22T03:04:00Z">
+  The messages below are picked by the coordinator session.
+  <cited id="m1" author="coordinator" session="session_1" at="2026-12-22T03:00:00Z" where="timeline">
+      **결제 화면을 고쳤습니다.** 정해 주실 것은 하나입니다.
+
+      - **할인 쿠폰:** 한 번에 한 장만 쓰게 했습니다.
+      - \`checkout.ts\`의 시험 12개가 통과했습니다.
+
+      쿠폰을 여러 장 쓰게 할까요?
+  </cited>
+  <cited id="m2" author="user" name="A" at="2026-12-22T03:03:00Z" where="timeline" in_reply_to="m1">
+      ㅇㅇ 세 장까지
+  </cited>
+  <note>
+      The answer is about the coupons. Please allow three, and tell the user when it is installed.
+  </note>
+</relay>`;
+const talkParts = ([["relay",relayed,"given"],["wake",'<wake reason="mention"><project id="p"><thread ts="t"><message trigger="true" from="human" id="1">오늘 배포한 것 정리해 줘</message></thread></project><system-note>12 minutes</system-note></wake>',"given"],
+    ["cross-session",'Another Claude session sent a message:\n<cross-session-message from="uds:x" from-session="local_1" from-name="검색 고치기">\n검색 색인을 고쳐서 \`search-fix\` 브랜치에 올렸습니다. 시험은 **모두 통과**했습니다.\n</cross-session-message>\n\nThis came from another Claude session.',"given"],
+    ["task","<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>npm test (exit code 1)</summary>\n</task-notification>","given"],
+    ["agent","<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent \"Check the texts\" came to rest</summary>\n<result>고칠 곳 두 곳을 찾았습니다.\n\n1. 저장 버튼\n2. 빈 화면</result>\n</task-notification>","given"],
+    ["command","<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>결제 이야기만 남겨</command-args>",undefined],["output","<local-command-stdout>Compacted</local-command-stdout>",undefined],
+    ["shell","<bash-input>git status</bash-input>\n<bash-stdout>On branch main</bash-stdout>",undefined],["pasted",'이 오류 왜 나는지 봐 줘\n<pasted_content id="1">\nTypeError: x is undefined\n    at pay (checkout.ts:12)\n</pasted_content id="1">',"typed"],
+    ["not proven",relayed,undefined]] as const).map(([name,raw,proof]) => part("talk/wrapped: " + name,h("div",{class:"threads session-talk"},h("div",{class:"talk-log"},h("article",{class:"talk-entry talk-turn"},h("div",{class:"talk-wrapped"},...wrapped(raw,proof,text => [h("div",{class:"talk-bubble"},text)])))))));
 const at = Date.UTC(2026,11,22,3,4), states: NoticeState[] = ["answered","delivering","delivered","unconfirmed","undelivered","closed"];
 const nothing = () => { /* example */ }, none = {running:0,waiting:0}, some = {running:3,waiting:1};
 const shown = (id: string, more: Partial<ShownSession> = {}): ShownSession => ({id,source:"ccc",mode:"pty",state:"running",title:"결제 오류 수정",label:"Codex 2",
@@ -136,6 +164,7 @@ const domain = [
     part("sessions/work",wide(pathBack([shown("up",{title:"상위 작업"})],sessions[0],nothing),workToggle(some,true,nothing),
         h("ul",{class:"work-list"},...sessions.map((s,i) => subtaskCard(s,{work:i ? none : some,open:nothing,pin:nothing,...(i < 4 ? {stop:nothing} : {result:"테스트 12개가 통과했습니다."})})),
             helperCard({id:"h",type:"Explore",state:"running"})))),
+    ...talkParts,
     part("automation/run",line(...["queued","running","resumed","paused","failed","done","stopped","cancelled","answer","approval","limit","time","event",
         "unconfirmed"].map(status => runBadge({status})),runBadge({status:"event",wait:{reason:"event",cause:"login"}})),
         runRow({title:"배포 확인",status:"answer",at,open() { /* example */ }})),

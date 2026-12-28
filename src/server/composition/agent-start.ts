@@ -180,6 +180,8 @@ interface AgentIdentity {
     /** The conversation to continue, and the session that had it. */
     resume?: string;
     resumeOf?: string;
+    /** Opens a copy of the conversation in `resume`. */
+    copy?: boolean;
     signIn?: boolean;
 }
 interface PreparedAgent {
@@ -208,15 +210,15 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     catch (error) { noted("Plugins are left out of a session",error); }
     const refs = referencesOf(work,{...work,runtime:provider});
 
-    async function begin({session,key,port,task,resume,resumeOf = forkOf,signIn}: AgentIdentity, hold: Hold): Promise<Command> {
+    async function begin({session,key,port,task,resume,resumeOf = forkOf,copy = forkOf !== undefined,signIn}: AgentIdentity, hold: Hold): Promise<Command> {
         const accounts = ports.accounts?.();
         const account = docker ? await accounts?.assign({session,profile,runtime:provider,account:work.account,resumeOf,signIn}) : undefined;
         if (account) hold.take({never:() => account.failed()});
         // Until its CLI reports, the new session shows the conversation it was opened with. A copy is another conversation.
-        if (resume && !forkOf) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
+        if (resume && !copy) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
         const skills = provider === "antigravity" || main !== undefined ? [] : await ports.plugins?.()?.skills(work.project,session,{provider,environment:docker ? "docker" : "local",profile}) ?? [];
         if (skills.length) hold.take({never:() => ports.plugins?.()?.release(session)});
-        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,
+        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:copy,
             folders:others.map(o => o.cwd),plugins,main,
             ...(provider === "claude" && main === undefined ? {readable:docker ? attachedInContainer : attachmentFolder(work.project)} : {}),
             skills:provider === "claude" ? [...skills,claudeLink(docker ? profile : undefined)] : skills,

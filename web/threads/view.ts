@@ -12,6 +12,7 @@ import type { FoundTalk } from "../sessions/past";
 import { nameOf, sessionState, shortAgo, toolName } from "../sessions/parts/state";
 import { archiveTalk } from "../sessions/talk-archive";
 import { onArchive, openTalk } from "../sessions/talks";
+import { startSession, undecided } from "../sessions/start";
 import { complete, sessionMenu } from "../sessions/menu";
 import { askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
@@ -21,7 +22,7 @@ import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
 import { toolIcon } from "../ui/atoms/icon";
 import { tabs } from "../ui/molecules/tabs";
-import { groups, lineOf, isAsked, madeBy, stateWords, talksHere, type Read, type ShownThread, type State } from "./model";
+import { groups, isElsewhere, lineOf, isAsked, madeBy, stateWords, talksHere, wordOf, type Read, type ShownThread, type State } from "./model";
 import "./view.css";
 
 register("threadSay",{
@@ -37,7 +38,7 @@ interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** On 
 
 /** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
 export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
-    const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>();
+    const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>(), copies = new Map<string,ReturnType<typeof startSession>>();
     let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", listed = "", focusMain = false;
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
     const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
@@ -124,7 +125,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
 
     function threadCard(title: string, how: "started" | "sent", thread?: ShownThread) {
         return h("button",{type:"button",class:"thread-card",disabled:!thread,data:thread ? {thread:thread.id} : {},onclick:() => thread && show(thread)},
-            thread && toolIcon(thread.tool),h("b",{class:"clip"},title),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + stateWords[thread.state] : "시작함"));
+            thread && toolIcon(thread.tool),h("b",{class:"clip"},title),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + wordOf(thread) : "시작함"));
     }
     /** Goes on in the program itself. */
     function openThere(thread: ShownThread) {
@@ -134,6 +135,23 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const at = thread.talk ?? {runtime:own!.refs.runtime,environment:own!.refs.environment as "local" | "docker",profile:own!.refs.profile ?? "default",checkout:own!.refs.cwdRef};
         const {folder} = thread, talk = {...at,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.open ? {open:true as const} : {})};
         return void (folder ? openTalk(app,{...folder,talks:[]},talk) : import("../sessions/past").then(({continueTalk}) => continueTalk(app,project!,{...talk,checkout:talk.checkout ?? project!.checkouts[0].id}))).catch(error => { app.failed(error); });
+    }
+    /** For a conversation that another program has open. */
+    function waysOn(thread: ShownThread) {
+        const again = {label:"다시 확인",run:() => threads.refresh()}, {talk:at} = thread;
+        if (at?.checkout === undefined) return [again];
+        const {runtime,environment,profile,checkout} = at, of = thread.project ?? project!.id;
+        // One wish opens one copy, also if its answer was lost.
+        const start = copies.get(thread.id) ?? startSession({project:of,checkout,environment,runtime,profile,conversation:thread.id,copy:true});
+        copies.set(thread.id,start);
+        return [{label:"사본으로 이어가기",title:"지금까지의 대화를 복사해 새 스레드로 엽니다. 원래 대화는 그대로 둡니다.",async run() {
+            try {
+                const {value:made,told} = await app.change({about:"사본으로 이어가기",of:{project:of},done:() => "사본을 새 스레드로 열었습니다.",run:start});
+                copies.delete(thread.id);
+                await threads.refresh();
+                if (!told && place().thread === thread.id) { place().thread = made.id; draw(true); }
+            } catch (error) { if (!undecided(error)) copies.delete(thread.id); app.failed(error); }
+        }},again];
     }
     function show(thread: ShownThread) {
         if (!talksHere(thread)) return openThere(thread);
@@ -156,7 +174,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     function threadRow(thread: ShownThread) {
         const {state} = thread, line = lineOf(thread), title = thread.title || toolName(thread.tool) + " 대화", more = iconButton("more",title + " 더보기",undefined,{data:{action:"thread-more"}});
         const at = placeOf(thread), row = contextMenu(h("div",{class:"thread-row",data:{state}},
-            h("button",{type:"button",class:"thread-main-button",title:[toolName(thread.tool),title,line,at?.tip].filter(Boolean).join("\n"),data:{thread:thread.id},ariaLabel:[title,at?.text,toolName(thread.tool),stateWords[state],line].filter(Boolean).join(", "),onclick:() => show(thread)},
+            h("button",{type:"button",class:"thread-main-button",title:[toolName(thread.tool),title,line,at?.tip].filter(Boolean).join("\n"),data:{thread:thread.id},ariaLabel:[title,at?.text,toolName(thread.tool),wordOf(thread),line].filter(Boolean).join(", "),onclick:() => show(thread)},
                 toolIcon(thread.tool),h("span",{class:"thread-name"},h("b",{class:"clip"},title),placeMark(at)),
                 state === "waiting" || state === "working" ? h("i",{class:"dot " + state,attrs:{"aria-hidden":"true"}}) : h("small",{},shortAgo(thread.at)),
                 h("small",{class:"clip thread-line"},line + (thread.steps && state === "working" ? " · " + thread.steps.done + "/" + thread.steps.all : ""))),more),() => actions(thread));
@@ -178,7 +196,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (!read) return void list.replaceChildren(threads.failure() ? "" : h("div",{class:"ui-loading",attrs:{role:"status"}},h("div",{class:"ui-skeleton",data:{shape:"rows"},attrs:{"aria-hidden":"true"}},...Array.from({length:4},() => h("i"))),h("p",{},"스레드를 불러오는 중")));
         list.replaceChildren(...(read.threads.length ? groups(read.threads).flatMap(({state,threads:own}) => {
             const isFolded = state === "done" && !done;
-            const heading = state === "done" ? Object.assign(button(stateWords.done + " " + own.length,() => { place().done = !done; draw(); },{kind:"quiet",data:{action:"done-threads"}}),{ariaExpanded:String(!isFolded)}) : h("h2",{},stateWords[state as State]);
+            const heading = state === "done" ? Object.assign(button(stateWords.done + " " + own.length,() => { place().done = !done; draw(); },{kind:"quiet",data:{action:"done-threads"}}),{ariaExpanded:String(!isFolded)}) : h("h2",{},stateWords[state]);
             return [heading,...(isFolded ? [] : own.map(threadRow))];
         }) : [empty("아직 스레드가 없습니다. 메인 대화에서 할 일을 말하거나 새 스레드를 시작하세요.")]),...(others.length ? [h("h2",{},"터미널"),...others.map(terminalRow)] : []),...(read.incomplete ? [h("p",{class:"ui-quiet thread-missing"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []));
         if (focused) list.querySelector<HTMLElement>(`[data-thread="${CSS.escape(focused)}"]`)?.focus();
@@ -237,12 +255,12 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (!isOpen) delete place().thread;
         if (!thread) return void beside.show(undefined,false);
         const own = isAsked(thread) ? undefined : sessionOf(thread.session), known = kept.get(thread.id), leave = () => { delete place().thread; draw(); };
-        const words = JSON.stringify([thread.id,thread.title,thread.state,thread.session]);
+        const words = JSON.stringify([thread.id,thread.title,wordOf(thread),thread.session]);
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
             const more = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}});
             head.replaceChildren(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",title:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(placeOf(thread))].filter(m => m !== undefined),
-                h("small",{class:thread.state === "waiting" ? "thread-waits" : ""},stateWords[thread.state]),more,h("span",{class:"thread-narrow"},back()));
+                h("small",{class:thread.state === "waiting" ? "thread-waits" : ""},wordOf(thread)),more,h("span",{class:"thread-narrow"},back()));
             menu(more,() => { const latest = current(); return latest ? actions(latest) : []; });
         }
         askedNote.hidden = !isAsked(thread);
@@ -251,7 +269,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         readAt.set(thread.id,version);
         if (!own && (!known || isOld)) void app.request<Kept>("threadTalk",{project:of.id,thread:thread.id}).then(answer => { kept.set(thread.id,answer); if (project?.id === of.id) draw(); },error => { app.failed(error); });
         beside.show(own,true,focus,{key:"thread " + thread.id,project:thread.project ?? of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:known?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : "아직 나눈 대화가 없습니다",
-            ...(isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : thread.open && !thread.runs ? {cannot:"이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요."} : {}),
+            ...(isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : isElsewhere(thread) ? {cannot:"다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
             ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),say:(id,text) => say(of.id,{thread:thread.id},id,text)});
     }
     function draw(intoThread = false) {

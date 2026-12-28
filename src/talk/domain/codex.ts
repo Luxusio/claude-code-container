@@ -1,4 +1,5 @@
 import { cut, list, longest, record, word, unknown, type Told } from "./entry.js";
+import { piecesOf } from "./wrapped.js";
 
 function about(input: string) {
     let given: Record<string,unknown> = {};
@@ -21,6 +22,9 @@ function done(item: Record<string,unknown>, at: number): Told[] {
     if (item.type === "McpToolCall") return step("mcp__" + word(item.server) + "__" + word(item.tool),item.arguments ?? {});
     return word(item.tool) ? step(word(item.tool),item.arguments ?? {}) : [];
 }
+/** Instructions that Codex puts into messages of the user. Any other tag may be what the user wrote about. */
+const forCodex = new RegExp("^\\s*(?:# AGENTS\\.md instructions|</?image\\b|<(?:" + ["environment_context","user_instructions","INSTRUCTIONS","codex_internal_context","skills_instructions","apps_instructions","plugins_instructions","model_instructions","recommended_plugins",
+    "permissions","collaboration_mode","turn_aborted","subagent_notification","model_switch","model_catalog_change","multi_agent_mode","multi_agent_role","command_sessions","app-context","codex_apps_client_time_context","heartbeat_instructions","realtime_conversation","skill","tools"].join("|") + ")\\b)");
 /** One line of a conversation file of Codex. `number`: its place in the file, because these lines have no ID of their own. */
 export function codexLine(value: unknown, number: number): Told[] {
     const line = record(value), item = record(line.payload), at = Date.parse(word(line.timestamp)), id = "line:" + number;
@@ -40,7 +44,9 @@ export function codexLine(value: unknown, number: number): Told[] {
     if (!Array.isArray(item.content)) return [unknown];
     const parts = list(item.content), texts = parts.map(p => word(p.text)), files = parts.filter(p => p.type === "input_image").length;
     if (item.role === "assistant") return texts.join("").trim() ? [{id,at,kind:"answer",text:cut(texts.join("\n"),longest.text)}] : [];
-    // Codex puts its own instructions into messages of the user, in tags or below a heading.
-    const text = texts.filter(t => !/^\s*(<[a-z_]+|# AGENTS\.md)/.test(t)).join("\n").trim();
-    return item.role === "user" && (text || files) ? [{id,at,kind:"user",text:cut(text,longest.text),...(files ? {files} : {})}] : [];
+    const text = texts.filter(t => !forCodex.test(t)).join("\n").trim(), given = files ? {files} : {}, pieces = piecesOf(text);
+    if (item.role !== "user" || !text && !files || pieces?.every(p => p.by === "machine" && p.what === "fixed")) return [];
+    // Codex takes conversations over from Claude, with the summaries that Claude wrote for itself.
+    if (text.startsWith("This session is being continued from a previous conversation")) return [{id,at,kind:"note",what:"summary"}];
+    return [pieces ? {id,at,kind:"wrapped",raw:cut(text,longest.text),...given} : {id,at,kind:"user",text:cut(text,longest.text),...given}];
 }
