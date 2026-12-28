@@ -10,14 +10,14 @@ interface Acts { decide(allow: boolean, answers?: Record<string,string>): Promis
 const keys: Record<string,string> = {Enter:"Enter 키",Escape:"Esc 키",Tab:"Tab 키"};
 const quoted = (name = "") => name ? "‘" + (name.length > 60 ? name.slice(0,60) + "…" : name) + "’" : "표시한 곳";
 /** What a step does, in the order in which it is read. */
-function wordsOf({do:action,name,text = ""}: Planned): {line: string; typed?: string} {
+function wordsOf({do:action,name,text = ""}: Planned, isPhone: boolean): {line: string; typed?: string} {
     switch (action) {
         case "tap": return {line:quoted(name) + " 누르기"};
         case "type": return text ? {line:quoted(name) + "에 쓰기",typed:text} : {line:quoted(name) + " 비우기"};
         case "choose": return {line:quoted(name) + "에서 " + quoted(text) + " 고르기"};
         case "key": return {line:(name ? quoted(name) + "에서 " : "") + (keys[text] ?? text + " 키") + " 누르기"};
         case "scroll": return {line:text === "up" ? "위로 넘기기" : "아래로 넘기기"};
-        case "back": return {line:"뒤로 가기"};
+        case "back": return {line:isPhone ? "뒤로 가기" : "이전 페이지로 가기"};
         case "answer": return {line:"사이트가 묻는 " + quoted(name) + "에 " + (text === "yes" ? "‘확인’" : "‘취소’") + " 누르기"};
     }
 }
@@ -71,7 +71,7 @@ function shot(ask: Ask, index: number, steps: Planned[], numbered: boolean, {pic
 }
 /** What an agent wants to do in the signed-in browser. The user agrees to exactly this. */
 export function actCard(ask: Ask, acts: Acts) {
-    const {address,reason,steps:given,pictures} = ask.about, steps = JSON.parse(given) as Planned[], isOne = steps.length === 1, all = steps.map(wordsOf);
+    const {address,reason,steps:given,pictures} = ask.about, steps = JSON.parse(given) as Planned[], isOne = steps.length === 1, all = steps.map(s => wordsOf(s,ask.about.device === "phone"));
     const line = ({line,typed}: ReturnType<typeof wordsOf>) => [h("span",{},line),typed !== undefined && h("pre",{},...marked(typed))];
     return card(ask,h("div",{class:"talk-why"},h("strong",{},"AI가 " + hostOf(address) + "에서 내 계정으로 아래 일을 해도 될까요?"),said(reason)),
         ...Array.from({length:Number(pictures)},(_,i) => shot(ask,i,steps,!isOne,acts)),

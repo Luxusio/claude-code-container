@@ -5835,6 +5835,72 @@
    "type": "array"
   }
  },
+ "borrow/phones.json": {
+  "1": {
+   "items": {
+    "properties": {
+     "agreed": {
+      "items": {
+       "properties": {
+        "address": {
+         "type": "string"
+        },
+        "project": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "project",
+        "address"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "at": {
+      "type": "number"
+     },
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "own": {
+      "items": {
+       "properties": {
+        "app": {
+         "type": "string"
+        },
+        "first": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "app",
+        "first"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "serial": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "serial",
+     "at",
+     "agreed",
+     "own"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
  "containers/folders.json": {
   "1": {
    "properties": {
