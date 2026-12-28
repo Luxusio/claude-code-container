@@ -7,6 +7,8 @@ export interface NoticeContent {
     kind: NoticeKind;
     title?: string;
     text: string;
+    /** What the program that failed has written. Its reason comes last, so that is what the user sees first. */
+    output?: string;
     /** Number of the entry in the log. */
     incident?: string;
     /** Doing the same again cannot help. */
@@ -30,7 +32,7 @@ async function copyText(text: string) {
 }
 /** `strip`: along the edge of what it is about, such as a terminal or an editor, and as low as its text allows. */
 export function notice(content: NoticeContent, {again,check,next,close}: NoticeActions = {}, {strip = false}: {strip?: boolean} = {}) {
-    const {kind,title,text,incident,copy,useless} = content;
+    const {kind,title,text,output,incident,copy,useless} = content;
     const copied = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const actions: Child[] = [
         ...[next ?? []].flat().map(({label,run,data}) => button(label,() => run(),{data})),
@@ -45,5 +47,6 @@ export function notice(content: NoticeContent, {again,check,next,close}: NoticeA
     return h("div",{class:"ui-notice " + kind + (strip ? " strip" : ""),attrs:{role:kind === "defect" ? "alert" : "status"}},
         title && h("strong",{},title,incident && h("code",{},incident)),
         h("p",{},text),
+        output && h("pre",{class:"ui-output",tabIndex:0},h("code",{},output)),
         actions.some(Boolean) && h("div",{class:"ui-actions"},...actions));
 }

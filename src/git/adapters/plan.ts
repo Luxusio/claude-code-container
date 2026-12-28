@@ -54,11 +54,8 @@ export async function aftermath(repo: Repository, before: Snapshot, otherwise = 
 }
 
 /** Git refused and changed nothing that matters. Its own words go to the user only, never into a saved record. */
-export function refused(code: string, message: string, {output,timedOut}: Pick<Written,"output" | "timedOut">) {
-    if (timedOut) return new ServerError(code,"시간이 너무 오래 걸려 중단했습니다. " + message,{output});
-    // Git says it in the language of the user, and the page shows that below.
-    return new ServerError(code,output.trim() && !/세요[.,]/.test(message) ? message + " 아래에 나온 이유를 해결한 뒤 다시 시도하세요." : message,{output});
-}
+export const refused = (code: string, message: string, {output,timedOut}: Pick<Written,"output" | "timedOut">) =>
+    new ServerError(code,timedOut ? "시간이 너무 오래 걸려 중단했습니다. " + message : message,{output});
 export async function must(repo: Trusted, args: Args<"change" | "note">, code: string, message: string, options?: WriteOptions) {
     const written = await write(repo,args,options);
     if (written.code !== 0) throw refused(code,message,written);
