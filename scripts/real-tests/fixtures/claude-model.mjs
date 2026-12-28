@@ -4,8 +4,7 @@ import { createServer } from "node:http";
 /** What the CLI sent. Of files that it read only the kinds of their parts are kept. */
 export const seen = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
-/** A new home in which the CLI asks nothing before its first turn. */
-/** Claude Code keeps its projects under their path with "/", on Windows too. */
+/** A new home in which the CLI asks nothing before its first turn. It keeps projects under their path with "/", on Windows too. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
     projects:{[process.platform === "win32" ? folder.replaceAll("\\","/") : folder]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
 export const environment = port => ({ANTHROPIC_BASE_URL:"http://127.0.0.1:" + port,ANTHROPIC_API_KEY:key,DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"});
