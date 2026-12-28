@@ -34,7 +34,7 @@ export async function gitOf(page, name) {
         },
     };
     await page.locator(".tree .project").filter({hasText:name}).first().click();
-    await page.getByRole("button",{name:"변경"}).click();
+    await page.getByRole("button",{name:"변경",exact:true}).click();
     await panel.getByRole("button",{name:"Git 전체 보기"}).click();
     await panel.locator(".git-refs [role=option]").first().waitFor();
     return git;
