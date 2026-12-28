@@ -2,8 +2,6 @@ import "@ccc/device-lab/program-search.js";
 import { writeSync } from "fs";
 import { processStartToken, sessionLockLiveness } from "./session-lock-liveness.js";
 import { createSessionOwnershipGuardian, isRecordedGuardian } from "./session/application/session-ownership.js";
-// Loaded now: an update can replace the files of this version long before the clean-up.
-import { cleanupCapturedNativeSessionOwnership } from "./session/composition/session-ownership.js";
 import { assertNativeSessionOwnership, rollbackCapturedNativeSessionOwnership, validateNativeSessionOwnership } from "./session/composition/session-ownership-native.js";
 import { decodeNativeSessionRuntimeInvocation } from "./session/adapters/session-ownership.js";
 import { createNativeSessionClaimObservationStore } from "./session/adapters/session-claim-observation.js";
@@ -59,6 +57,9 @@ function finish(status: 0 | 1 = 0, error?: unknown): void {
     finishing = true;
     if (pendingSends === 0) process.exit(exitStatus);
 }
+// Loaded from the start, because an update can replace the files of this version long before the clean-up. READY does not wait for it.
+const cleaning = import("./session/composition/session-ownership.js");
+cleaning.catch(() => { /* The clean-up reports it. */ });
 const guardian = createSessionOwnershipGuardian({
     decodeRuntimeInvocation: decodeNativeSessionRuntimeInvocation,
     async validate(binding, receipt, runtimeInvocation) {
@@ -89,6 +90,7 @@ const guardian = createSessionOwnershipGuardian({
     },
     rollback: rollbackCapturedNativeSessionOwnership,
     async cleanup(binding, receipt, containerId, runtimeInvocation) {
+        const { cleanupCapturedNativeSessionOwnership } = await cleaning;
         await cleanupCapturedNativeSessionOwnership(binding, receipt, containerId, runtimeInvocation);
     },
     send(message) {
