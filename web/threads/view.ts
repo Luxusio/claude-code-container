@@ -312,7 +312,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const state = isGone ? "" : wordOf(thread), words = JSON.stringify([thread.id,thread.title,state,thread.session]);
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
-            for (const old of [...head.children].slice(0,-2)) old.remove();
+            while (head.firstChild !== headMore) head.firstChild!.remove();
             headMore.before(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",tip:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(placeOf(thread))].filter(m => m !== undefined),
                 h("small",{class:state && thread.state === "waiting" ? "thread-waits" : ""},state));
             headMore.hidden = isGone;
