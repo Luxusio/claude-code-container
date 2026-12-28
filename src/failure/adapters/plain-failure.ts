@@ -1,9 +1,13 @@
 import { appendFileSync } from "node:fs";
 import { inspect } from "node:util";
 import { turnLog } from "./log-file.js";
+import { CccError } from "../domain/index.js";
 
-const text = (error: unknown) => (error instanceof Error ? error.message : String(error))
-    .split("\n").map(line => line.trim()).filter(Boolean).slice(0, 3).join(" ").slice(0, 400);
+/** What a program said can be long, and its beginning tells enough. CCC's own words end with what the user can do. */
+function text(error: unknown): string {
+    const lines = (error instanceof Error ? error.message : String(error)).split("\n").map(line => line.trim()).filter(Boolean);
+    return error instanceof CccError ? lines.join(" ") : lines.slice(0, 3).join(" ").slice(0, 400);
+}
 
 /** The failure that matters. What went wrong while CCC cleaned up after it follows in the list. */
 export function firstFailure(error: unknown): unknown {

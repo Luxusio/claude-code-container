@@ -38,13 +38,13 @@ export interface ContainerExistingLifecyclePorts {
     synchronize(id: string): undefined;
     /** Answers what the engine said if it refused. Throws if nobody knows whether the container runs now. */
     start(id: string): string | undefined;
-    /** Throws unless the engine can start a container now, from the image that a new one would have. */
-    assertNewOneCanStart(): undefined;
+    /** Throws unless the engine can start a container now, with everything that a new one would get. `reason`: why there has to be one. */
+    assertNewOneCanStart(reason: string): undefined;
     stop(id: string): undefined;
     remove(id: string): undefined;
     report(event: { kind: "matches" | "starting"; name: string } | { kind: "recreating" | "restarting"; reason: string }): undefined;
-    /** The running container can neither be used nor changed now. */
-    refuseRunning(reason: string): never;
+    /** The running container can neither be used nor changed now. `restart`: once it stands still it can be used again. */
+    refuseRunning(reason: string, remedy: "anew" | "restart"): never;
     /** The stopped container cannot be used, and another session keeps it from being changed. */
     refuseStopped(reason: string): never;
     /** Nobody knows enough about this container to use or change it. */

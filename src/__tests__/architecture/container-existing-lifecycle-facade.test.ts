@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
 import type { ContainerFitness } from "../../container/domain/container-fitness.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { createNativeContainerExistingLifecycle } from "../../container/composition/container-existing-lifecycle.js";
@@ -53,7 +52,7 @@ function fixture(running: boolean, fitness: ContainerFitness = use, context: Par
         return result;
     });
     engine();
-    const lifecycle = createNativeContainerExistingLifecycle(ports, { imageId: "sha256:new", projectPath: "/fixture/project", profile: "work",
+    const lifecycle = createNativeContainerExistingLifecycle(ports, { tryNewOne: (run: (args: readonly string[], answered: () => void) => void) => { run(["run", "--rm", "new"], step("answered")); }, projectPath: "/fixture/project", profile: "work",
         beforeStart: step("before start"), beforeStop: step("before stop"), beforeRemove: step("before removal"), ...context });
     const run = (allowed = true) => lifecycle.run({ containerName: "name", debug: true, replacementGuard: change => { if (allowed) change(); return allowed; },
         assertReplacementApproved: () => {}, ...(running ? { initiallyRunningContainerId: id } : {}) });
@@ -86,9 +85,9 @@ describe("the container of a project, with the commands of the engine", () => {
     it("stops and removes for a new one without force, each after what CCC keeps of it", () => {
         const f = fixture(true, anew);
         expect(f.run()).toEqual({ kind: "continue-to-create" });
-        expect(f.state.order).toEqual(["before stop", "stop", "before removal", "rm"]);
+        expect(f.state.order).toEqual(["answered", "before stop", "stop", "before removal", "rm"]);
         expect(native.spawn.mock.calls.map(call => call.slice(1))).toEqual([
-            [["run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "/bin/true", "sha256:new"], { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000, killSignal: "SIGKILL" }],
+            [["run", "--rm", "new"], { stdio: ["ignore", "ignore", "pipe"], timeout: 600_000, killSignal: "SIGKILL" }],
             [["stop", id], { ...quiet, timeout: 30_000 }], [["rm", id], { ...quiet, timeout: 120_000 }]]);
         expect(console.error).toHaveBeenCalledWith("Recreating container (it may do everything)...");
     });
@@ -133,11 +132,25 @@ describe("the container of a project, with the commands of the engine", () => {
         const failure = new Error("not kept"), fail = () => { throw failure; };
         const f = fixture(name === "beforeStop", name === "beforeStart" ? use : anew, { [name]: fail });
         expect(() => f.run()).toThrow(failure);
-        expect(f.state.order).toEqual([]);
+        expect(f.state.order.filter(step => step !== "answered")).toEqual([]);
+    });
+
+    it("keeps the old one when the engine refuses the trial of a new one, with its words and what to do", () => {
+        for (const [answer, says, answered] of [
+            [{ status: 125, stderr: "Mounts denied: /w\nRun 'docker run --help' for more information" }, /Mounts denied: \/w\n.*left as they are\. Put right what is named above/s, true],
+            [{ status: 127, stderr: "exec: \"docker-init\": not found" }, /Install catatonit, then try again/, true],
+            [{ status: null, error: new Error("timed out") }, /cannot go on \(it may do everything\), and podman cannot start a new one either\. .*Restart podman/, false],
+        ] as const) {
+            const f = fixture(true, anew);
+            native.spawn.mockImplementation((_cli: string, [command]: string[]) => { expect(command).toBe("run"); return answer; });
+            expect(() => f.run()).toThrow(says);
+            expect(f.state.order).toEqual(answered ? ["answered"] : []);
+        }
     });
 
     it("says how to go on when it can be neither used nor changed", () => {
-        expect(() => fixture(true, anew).run(false)).toThrow(ContainerRestartRequiredError);
+        expect(() => fixture(true, anew).run(false)).toThrow(expect.objectContaining({ name: "ContainerRestartRequiredError", remedy: "anew" }));
+        expect(() => fixture(true, { kind: "restart", reason: "another folder is there" }).run(false)).toThrow(expect.objectContaining({ remedy: "restart" }));
         expect(() => fixture(false, anew).run(false)).toThrow(/another CCC session may still need it.*Close the other CCC sessions/);
         expect(() => fixture(true, { kind: "leave", reason: "the engine said nothing" }).run()).toThrow(/left as it is, because the engine said nothing\..*podman cp a{12}:.*ccc rm.*podman rm -f a{12}/);
     });

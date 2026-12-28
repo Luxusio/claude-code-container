@@ -165,10 +165,10 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         familyLock: withProjectFamilyLifecycleLockAsync,
         acquireOwnership: acquireHostSessionOwnership,
         inspectSessionContainer: inspectSessionContainerOwnership,
-        verifyStoppedSessionContainerForReplacement(path, _profile, exactOldId, guard) {
+        verifySessionContainerForReplacement(path, exactOldId, guard, startedHere) {
             if (!/^[a-f0-9]{64}$/i.test(exactOldId)) return false;
             const observed = getManagedProjectContainerIdentity(exactOldId, path, guard);
-            return observed?.containerId === exactOldId && !observed.running;
+            return observed?.containerId === exactOldId && (startedHere || !observed.running);
         },
         ensureClipboard: () => ensureExecClipboard(getCurrentSessionOwnershipReceipt()),
         validateClipboard: validateClipboardSelection,
@@ -341,7 +341,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         familyLock: (path, operation) => inRuntime(() => ports.familyLock(path, operation)),
         acquireOwnership: (request, inspect) => inRuntime(() => ports.acquireOwnership(request, inspect)),
         inspectSessionContainer: (path, profile) => inRuntime(() => ports.inspectSessionContainer(path, profile)),
-        verifyStoppedSessionContainerForReplacement: (...args) => inRuntime(() => ports.verifyStoppedSessionContainerForReplacement(...args)),
+        verifySessionContainerForReplacement: (...args) => inRuntime(() => ports.verifySessionContainerForReplacement(...args)),
         ensureClipboard: () => inRuntime(ports.ensureClipboard),
         clipboardConnection: selection => inRuntime(() => ports.clipboardConnection(selection)),
         validateClipboard: (selection, guard) => inRuntime(() => ports.validateClipboard(selection, guard)),

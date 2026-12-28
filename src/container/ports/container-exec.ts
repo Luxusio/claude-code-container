@@ -87,7 +87,8 @@ export interface ContainerOwnershipPorts {
     familyLock<T>(projectId: string, operation: () => Promise<T> | T): Promise<T>;
     acquireOwnership(request: SessionAcquisitionRequest, inspect: (request: SessionAcquisitionRequest) => SessionAcquisitionInspection): Promise<SessionAcquisitionResult>;
     inspectSessionContainer(path: string, profile?: string): SessionContainerInspection;
-    verifyStoppedSessionContainerForReplacement(projectPath: string, profile: string | undefined, exactOldId: string, bindGuard: RuntimeBindGuard): boolean;
+    /** `startedHere`: this invocation started it, so nobody else needs it for running. */
+    verifySessionContainerForReplacement(projectPath: string, exactOldId: string, bindGuard: RuntimeBindGuard, startedHere: boolean): boolean;
 }
 export interface ContainerClipboardPorts {
     ensureClipboard(): Promise<ClipboardSelection | null>;
@@ -136,7 +137,9 @@ export interface ContainerLifecyclePorts {
     /** Answers the port of the device broker for this session, unless it is the one that every container knows. */
     prepareDeviceBroker(path: string, profile?: string): Promise<number | undefined>;
     /** `existing`: a container that is there. It keeps its own image, so none is pulled or built for it. */
-    prepareContainer(existing?: string): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void };
+    prepareContainer(existing?: string): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void;
+        /** Throws unless a new container of this project could start now. Changes no container. */
+        tryNewOne(path: string, ensureDirectories: () => void, options: Pick<ContainerStartOptions, "mounts" | "profile" | "bindGuard">): void };
     stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T>;
     lifecycleLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
     setupLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;

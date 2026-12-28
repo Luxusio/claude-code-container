@@ -3224,6 +3224,35 @@ describe("docker.ts module exports", () => {
                     expect(onRecreate).toHaveBeenCalledOnce();
                 });
 
+            it.each(["108", "36"])("goes on when /dev/kvm of this computer has another group than %s now", group => {
+                const state = engine(true, found => { without(found, "/var/run/docker.sock"); found.HostConfig.GroupAdd = [group]; });
+                mockStatSync.mockReturnValue({ gid: 992 });
+                start(agreed(state));
+                expect(state.steps).toEqual([]);
+                expect(vi.mocked(console.error).mock.calls.flat().join()).toContain("may not start virtual machines");
+            });
+
+            it("tries a new one with everything that a real one gets, as nobody's container", () => {
+                const state = engine(false, found => { without(found, "/var/run/docker.sock"); found.HostConfig.Privileged = true; });
+                start(agreed(state));
+                const runs = spawnSyncMock.mock.calls.map(call => call[1] as string[]).filter(args => args[0] === "run");
+                const [trial, real] = [runs.find(args => args[1] === "--rm")!, runs.find(args => args[1] === "-d")!];
+                const pairs = (args: string[], flag: string) => args.flatMap((arg, i) => arg === flag ? [args[i + 1]] : [])
+                    // The link to the agent belongs to the container that is there. A trial gets the agent itself, if there is one.
+                    .filter(value => !value.includes("ssh-agent"));
+                for (const flag of ["-v", "--mount", "--tmpfs", "--network", "--device", "--group-add", "--cap-add", "--security-opt", "-e"]) expect(pairs(trial, flag)).toEqual(pairs(real, flag));
+                expect(trial).toContain("--init");
+                expect(trial.filter(arg => ["--name", "--label", "-d"].includes(arg))).toEqual([]);
+                expect(trial.slice(-3)).toEqual(["--entrypoint", "/bin/true", real.at(-1)]);
+            });
+
+            it("only tries a new one when no more is asked, whatever the old one is like", () => {
+                const state = engine(false, found => { without(found, "/var/run/docker.sock"); }, { attempt: () => makeResult(125, "", "Mounts denied") });
+                const startup = prepareProjectContainerStartup();
+                expect(() => { startup.tryNewOne(projectPath, ensureDirs, { bindGuard: mockRuntimeBindGuard }); }).toThrow(/Mounts denied.*left as they are/s);
+                expect(state.steps).toEqual([]);
+            });
+
             it("may write where it only reads now, for as long as it runs", () => {
                 const change = (found: Found) => { without(found, "/var/run/docker.sock"); at(found, "/home/ccc/.ssh").RW = true; };
                 const state = engine(true, change);
@@ -3306,7 +3335,7 @@ describe("docker.ts module exports", () => {
             it("stays, without a question, when the engine can start nothing at all", () => {
                 const broken = () => makeResult(127, "", "OCI runtime create failed\n\nRun 'docker run --help' for more information\n");
                 const state = engine(false, undefined, { start: broken, attempt: broken }), options = agreed(state);
-                expect(() => start(options)).toThrow(/cannot start a new one either:\nOCI runtime create failed\n.*left as they are\. Restart docker/);
+                expect(() => start(options)).toThrow(/cannot start a new one either:\nOCI runtime create failed\n.*left as they are\. Put right what is named above.*restart docker/s);
                 expect(options.assertReplacementApproved).not.toHaveBeenCalled();
                 expect(state).toMatchObject({ removed: false, created: false });
             });

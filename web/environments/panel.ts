@@ -252,9 +252,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // The state of the container says that it has to be replaced, and the button stands there.
         const told = operation?.code === "replace-needed" && state && refused(state);
         if (operation && !told && (operation.state === "failed" || operation.state === "unconfirmed")) {
-            const about = explainCode(operation.code ?? "prepare-failed"), again = operation.code === "replace-needed" && now?.id;
+            const about = explainCode(operation.code ?? "prepare-failed");
+            const next = operation.code === "replace-needed" && now?.id ? {label:"교체 내용 확인",run:() => ask("replace")}
+                : operation.code === "container-restart" && now?.state === "running" ? {label:"컨테이너 중지",run:() => ask("stop")} : undefined;
             const ended = about.kind === "unsure" ? about : {...about,title:"지난 " + containerActions[operation.action] + " 작업을 끝내지 못했습니다"};
-            const said = notice(ended,{check:load,...(again ? {next:{label:"교체 내용 확인",run:() => ask("replace")}} : {})});
+            const said = notice(ended,{check:load,...(next ? {next} : {})});
             const why = whyFailed(operation);
             if (why) said.append(h("p",{},why));
             // What Docker or CCC said, for whoever wants to look for the cause.
