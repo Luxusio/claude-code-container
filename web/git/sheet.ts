@@ -195,7 +195,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             const result = await host.preview(request);
             if (mine !== generation) return;
             preview = result;
-            const news = old && newsOf(old,result), now = sent && !options.danger && !news && plain(result);
+            // Nobody pressed for an address that was not on the screen yet: a session can change it, and what runs here counts as agreed.
+            const news = old && newsOf(old,result), now = sent && !options.danger && !news && !result.facts.remoteUrl && plain(result);
             old = undefined;
             sent = false;
             draw(news);
