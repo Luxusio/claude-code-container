@@ -141,6 +141,8 @@ export interface ContainerSetupRecord {
     begin(): void;
     /** Writes down that it is finished, unless the container was started again or replaced meanwhile. */
     finish(id: string): void;
+    /** It ran to its end and something of it failed: due again, but not beside other sessions, which work in the container already. */
+    postpone(id: string): void;
 }
 export interface ContainerProvisioningPorts {
     containerSetup(id: string): ContainerSetupRecord;
