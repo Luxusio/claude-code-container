@@ -1,4 +1,5 @@
 import { kindOf } from "../../src/failure/domain/index.js";
+import { meansFiles } from "../app/pasted";
 
 /** Problems the user has to know about. Input is never sent a second time. `unknown`: it is being checked. `undecided`: nobody can tell. */
 export type InputProblem = "undelivered" | "unknown" | "undecided" | "too-large" | "offline" | "image";
@@ -7,7 +8,7 @@ export interface InputPorts {
     /** Stores an image where the program can read it, and returns what to paste for it. */
     image(image: Blob): Promise<string>;
     /** Time for the program to take one image before the next one arrives. */
-    settle(): Promise<void>;
+    settle(ms?: number): Promise<void>;
     problem(kind: InputProblem, error?: unknown): void;
     /** Nothing is typed until the terminal was asked: about `doubt`, if there is one, and then who has the input right. */
     ask(): void;
@@ -16,7 +17,8 @@ export interface InputPorts {
 export interface Doubt { sequence: number; lease: number; typed: boolean; dropped: boolean }
 /** `typed` is false for what the terminal sends by itself. The user never hears about its loss. */
 interface Item { data: string | Blob; typed: boolean }
-const maxPending = 131072, chunk = 4096;
+/** A person pastes whole logs, as into any terminal. What waits for a server that is away has an end all the same. */
+const maxPending = 2 * 1024 * 1024, chunk = 4096, apart = 200;
 
 /** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
 export function createInput(ports: InputPorts) {
@@ -24,15 +26,21 @@ export function createInput(ports: InputPorts) {
     let lease: number | undefined, sequence = 0, running = false, clock = 0, since = 0;
     let doubt: Doubt | undefined;
     let ready = true;
+    /** The last text was put together from several keys, and when it was delivered. */
+    let together = false, burst = -apart;
     /** The newest claim that this window knows of. */
     let newest = 0;
 
     const typedWaits = () => items.some(item => item.typed);
     function next(): Item {
         if (typeof items[0].data !== "string") return items.shift()!;
+        together = false;
         let text = "", typed = false;
         while (typeof items[0]?.data === "string" && text.length < chunk) {
+            // Programs take keys that arrive together for a paste, and an Enter among them for a new line of it.
+            if (text === "\r" || text && items[0].data === "\r") break;
             const item = items.shift()!;
+            if (text) together = true;
             text += item.data as string;
             typed ||= item.typed;
         }
@@ -80,8 +88,18 @@ export function createInput(ports: InputPorts) {
         running = true;
         try {
             while (lease !== undefined && items.length) {
+                const early = items[0].data === "\r" ? burst + apart - performance.now() : 0;
+                if (early > 0) {
+                    burst = -apart;
+                    await ports.settle(early);
+                    continue;
+                }
                 const {data,typed} = next();
-                if (typeof data === "string") { if (!await deliver(data,typed)) break; continue; }
+                if (typeof data === "string") {
+                    if (!await deliver(data,typed)) break;
+                    if (together) burst = performance.now();
+                    continue;
+                }
                 let text: string;
                 try { text = await ports.image(data); }
                 catch (error) { ports.problem("image",error); continue; }
@@ -169,18 +187,17 @@ export type Input = ReturnType<typeof createInput>;
 // eslint-disable-next-line no-control-regex
 export const pastedText = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,"");
 
-/** What a paste means. Office programs add a picture of the copied text, and the text is what the user wants then.
- *  A copied image file comes with its own name as text. */
+export const isImage = (file: {type: string}) => file.type.startsWith("image/");
+
+/** What a paste means. A terminal takes text and images. */
 export function pastedContent<T extends {name: string; type: string}>(text: string, files: T[]): {text: string} | {images: T[]} {
-    const images = files.filter(f => f.type.startsWith("image/")), names = new Set(files.map(f => f.name));
-    const lines = text.split(/[\r\n]+/).filter(line => line.trim());
-    const onlyNames = lines.every(line => names.has(line.split("/").at(-1)!));
-    return images.length && onlyNames ? {images} : {text};
+    const images = files.filter(isImage);
+    return images.length && meansFiles(text,files) ? {images} : {text};
 }
 
 /** What xterm sends by itself: answers to questions of the program and reports about the focus
  *  and about a mouse that moves without a pressed button. Never a key.
- *  The answer about the cursor is missing here, because Shift+F3 looks the same. */
+ *  The answer about the cursor is missing here, because Shift+F3 looks the same. The terminal knows when it was asked. */
 // eslint-disable-next-line no-control-regex
 const automatic = /^\x1b(?:\[[IO]|\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
 export const automaticAnswer = (data: string) => automatic.test(data);

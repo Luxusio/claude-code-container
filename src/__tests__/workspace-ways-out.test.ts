@@ -4,9 +4,14 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { assertWorkspaceReady, getWorkspacePath, getWorktreeGitMounts, isWorktreeWorkspace, listWorkspaces } from "../worktree.js";
 import { lostAlsoWithForce } from "../workspace/composition/removal.js";
+import { moveAside } from "../workspace/adapters/quarantine.js";
+import { heldWork } from "../repository/application/held-work.js";
+import { workObjections } from "../repository/domain/index.js";
+import { nativeGit } from "../repository/adapters/git.js";
+import { readLink } from "../git/adapters/files.js";
 import { workInWorkspace } from "../workspace/composition/shared-rules.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
-import { open, remove } from "./helpers/workspace-commands.js";
+import { open, remove, words } from "./helpers/workspace-commands.js";
 
 // Whatever somebody did in a workspace or its source, there is a way on that CCC names, and it works.
 useRepositoryHome();
@@ -14,7 +19,7 @@ const several = (name: string) => { for (const part of ["front","back"]) reposit
 const refusal = (work: Promise<unknown>) => work.then(() => { throw new Error("It was not refused."); },(error: Error) => error.message);
 const registered = (folder: string) => git(folder,"worktree","list","--porcelain").match(/^worktree /gm)?.length;
 /** Runs a command that a message names, as the user would paste it. */
-const paste = (command: string) => { git(at(),...command.replace(/^git /,"").match(/"[^"]*"|'[^']*'|\S+/g)!.map(word => word.replace(/^(["'])(.*)\1$/,"$2"))); };
+const paste = (command: string) => { git(at(),...words(command).slice(1)); };
 
 it.each([false,true])("makes and deletes a workspace with links beside the repositories, force %j", async force => {
     const folder = several("work"), workspace = getWorkspacePath(folder,"feature");
@@ -276,6 +281,8 @@ describe("other working trees of the same repositories", () => {
     function fromContainer(source: string, tree: string, below: string) {
         const directory = join(source,".git/worktrees/tree");
         writeFileSync(join(directory,"gitdir"),`/project/work--feature-0123/${below}/.git\n`);
+        // Git hides this file on Windows, and there a hidden one cannot be written over.
+        rmSync(join(tree,".git"));
         writeFileSync(join(tree,".git"),"gitdir: /project/work-4567/.git/worktrees/tree\n");
         return directory;
     }
@@ -345,6 +352,10 @@ it.skipIf(process.platform === "win32")("keeps who may enter a copied folder", a
     const {path} = await open(folder,"feature");
     expect(["keys","open","fixed"].map(name => (statSync(join(path,name)).mode & 0o777).toString(8))).toEqual(["700","755","755"]);
     expect((await remove(folder,"feature")).errors).toEqual([]);
+});
+
+it("has nothing to say against deleting a workspace that is not there", async () => {
+    expect(await workInWorkspace(repository("work"),at("work--feature"),() => [])).toEqual([]);
 });
 
 it("deletes the workspace of another branch only by the name of that branch", async () => {
@@ -564,4 +575,22 @@ it.skipIf(process.platform === "win32")("puts a workspace back before it writes 
     expect(existsSync(join(path,"a.txt"))).toBe(true);
     git(folder,"worktree","unlock",path);
     expect((await remove(folder,"feature")).errors).toEqual([]);
+});
+
+it("names the program that has a file open, and not a change that nobody made", async () => {
+    // Git counts a file as changed that it cannot read. Only Windows lets a program keep others from it.
+    const path = repository("shop"), link = readLink(path);
+    if (link.kind !== "repository") throw new Error(link.kind);
+    writeFileSync(join(path,"base.txt"),"unreadable\n");
+    const look = async (names: string[]) => workObjections((await heldWork({...nativeGit,open:async () => names},path,link)).facts).map(o => o.code);
+    expect(await look(["base.txt"])).toEqual(["files-open"]);
+    writeFileSync(join(path,"mine.txt"),"mine\n");
+    expect(await look(["base.txt"])).toEqual(["files-open","dirty"]);
+    expect(await look([])).toEqual(["dirty"]);
+});
+it("says on Windows that another program keeps a folder, and repeats any other error", () => {
+    const fails = (code: string, platform: NodeJS.Platform) => () => moveAside("C:/shop--side","C:/aside",() => { throw Object.assign(new Error(code + ": rename"),{code}); },platform);
+    for (const code of ["EPERM","EBUSY","EACCES"]) expect(fails(code,"win32")).toThrow(/^Another program uses C:\/shop--side .* Close that program/);
+    expect(fails("ENOSPC","win32")).toThrow("ENOSPC: rename");
+    expect(fails("EPERM","linux")).toThrow("EPERM: rename");
 });

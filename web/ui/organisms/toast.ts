@@ -21,6 +21,27 @@ function place(messages: HTMLElement) {
     // Opened again so that it lies above a dialog that came later.
     if (messages.matches(":popover-open")) messages.hidePopover();
     messages.showPopover();
+    keepClear();
+}
+/** Above the field at the bottom, in which the user may be writing, and above what a page marks with `data-clear` beside it. */
+function keepClear() {
+    if (!region?.matches(":popover-open")) return;
+    region.style.bottom = "";
+    if (region.parentNode !== document.body) return;
+    const {left,right,bottom} = region.getBoundingClientRect();
+    // A field that is larger is no line to write in, but the work itself.
+    const lines = [...document.querySelectorAll("textarea,[data-clear]")].filter(f => f.checkVisibility({opacityProperty:true,visibilityProperty:true})).map(f => f.getBoundingClientRect())
+        .filter(r => r.width > 40 && r.height > 0 && r.height < 240 && r.left < right && r.right > left).sort((a,b) => b.bottom - a.bottom);
+    let end = bottom;
+    // From the bottom up, because what is above one line may lie over the next.
+    for (const r of lines) if (r.top < end && r.bottom > end - 60) end = r.top - 20;
+    if (end !== bottom) region.style.bottom = String(Math.round(innerHeight - end)) + "px";
+}
+let drawing = false;
+function soon() {
+    if (drawing) return;
+    drawing = true;
+    requestAnimationFrame(() => { drawing = false; keepClear(); });
 }
 function moveOn() { if (region?.childElementCount) place(region); }
 
@@ -30,6 +51,12 @@ export function toast(content: string | Node, {stay = false,key}: ToastOptions =
         region = h("div",{class:"ui-toasts",popover:"manual",attrs:{role:"region","aria-label":"메시지"}});
         // Not for the dialog around it, which may run something with Enter.
         region.addEventListener("keydown",event => event.stopPropagation());
+        // The field comes, goes and grows while a message stays.
+        for (const event of ["focusin","input","click"]) document.addEventListener(event,soon,{passive:true});
+        addEventListener("resize",keepClear);
+        // Another page comes without the user doing anything, for example after its session was closed.
+        const changes = new MutationObserver(all => { if (region?.childElementCount && all.some(c => !region!.contains(c.target))) soon(); });
+        changes.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["hidden","class","style"]});
     }
     if (key !== undefined) open.get(key)?.();
     let timer = 0;

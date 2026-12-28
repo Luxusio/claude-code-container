@@ -128,7 +128,7 @@ describe("opening again what ended with the computer",() => {
     const lost = () => ({id:randomUUID(),project,source:"ccc",state:"lost",mode:"pty",createdAt:1,cols:80,rows:24,refs:{environment:"local",runtime:"shell",profile:"default",cwdRef:randomUUID(),checkouts:[]}});
     function restoring(all: ReturnType<typeof lost>[], start: (request: {requestId: string}) => unknown, closing = () => false) {
         const report = vi.fn(), sessions = {list:async () => ({sessions:all}),start:vi.fn(async (request: any) => start(request)),remove:async () => ({})};
-        return {report,sessions,run:() => restoreSessions({projects:() => [project],sessions:sessions as never,restored:restoredSessions(),client,enabled:() => true,closing,report,booted:async () => 0})};
+        return {report,sessions,run:() => restoreSessions({projects:() => [project],sessions:sessions as never,restored:restoredSessions(),enabled:() => true,closing,report,booted:async () => 0})};
     }
     it("gives the next server those that this one did not get to",async () => {
         const all = [lost(),lost(),lost()];
@@ -152,7 +152,7 @@ describe("opening again what ended with the computer",() => {
             losses.lost(id,found.map(s => s.id));
             return {sessions:found};
         }
-        const run = () => restoreSessions({projects:() => [project,good],sessions:{list,start:started,remove:async () => ({})} as never,restored,client,enabled:() => true,closing:() => false,report,
+        const run = () => restoreSessions({projects:() => [project,good],sessions:{list,start:started,remove:async () => ({})} as never,restored,enabled:() => true,closing:() => false,report,
             now:() => now,finished:found => { losses.begin(found); },booted:async () => 7});
         await run();
         all = undefined;
@@ -180,13 +180,20 @@ describe("opening again what ended with the computer",() => {
             now += 86400000; losses.look();
             expect(restored.all()[old.id]).toEqual({project,at:first ? 1000000 : now});
         }
-        await restoreSessions({projects:() => [project],sessions:{list:async () => ({sessions:[old]}),start} as never,restored,client,enabled:() => true,closing:() => false,report,booted:async () => 7});
+        await restoreSessions({projects:() => [project],sessions:{list:async () => ({sessions:[old]}),start} as never,restored,enabled:() => true,closing:() => false,report,booted:async () => 7});
         expect(start).not.toHaveBeenCalled();
     });
     it("opens nothing that an earlier version showed as lost, also if a project could not be read at the first start",async () => {
         const report = vi.fn(), finished = vi.fn();
-        await restoreSessions({projects:() => [project],sessions:{list:async () => { throw new Error("x"); }} as never,restored:restoredSessions(),client,enabled:() => true,closing:() => false,report,finished,booted:async () => 7});
+        await restoreSessions({projects:() => [project],sessions:{list:async () => { throw new Error("x"); }} as never,restored:restoredSessions(),enabled:() => true,closing:() => false,report,finished,booted:async () => 7});
         expect([finished.mock.calls,report.mock.calls.length]).toEqual([[[{booted:7,unread:new Set([project]),first:true}]],1]);
+    });
+    it("tells which lost sessions go on, so that nobody has to look after them",async () => {
+        const all = [lost(),lost()], goesOn = vi.fn();
+        await restoring([],() => ({})).run();
+        const {sessions,report} = restoring(all,({requestId}) => { if (requestId === all[0].id) throw new Error("x"); return {id:randomUUID()}; });
+        await restoreSessions({projects:() => [project],sessions:sessions as never,restored:restoredSessions(),enabled:() => true,closing:() => false,report,goesOn,booted:async () => 0});
+        expect(goesOn.mock.calls).toEqual([[all[1].id]]);
     });
     it("tries each only once",async () => {
         const all = [lost()];

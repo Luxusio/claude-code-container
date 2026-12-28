@@ -1,1 +1,1 @@
-export type { Ask } from "./asks.js";
+export type { Ask, Decision } from "./asks.js";

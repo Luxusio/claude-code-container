@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, statSync, truncateSync, writeFileSync } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, open, rename } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isElsewhere, realPath } from "../../real-path.js";
 import { RepositoryError, type GitLink } from "../../repository/domain/index.js";
@@ -16,6 +16,15 @@ export async function fileState(cwd: string, path: string) {
         const s = await lstat(join(cwd,path),{bigint:true});
         return [s.mode,s.size,s.mtimeNs,s.ctimeNs,s.ino].join(".");
     } catch { return "missing"; }
+}
+const program = /\.(exe|dll|node|com|scr|ocx)$/i;
+/** Whether Windows keeps this file from being replaced, because another program has it open or runs it. Git would go on without
+ *  it, some commands even without an error, and what stays would look like an edit of the user. */
+export async function isHeld(path: string) {
+    const refused = (error: NodeJS.ErrnoException) => error.code === "EBUSY";
+    // To its own name: this asks for the same right as deleting and changes nothing, not even a date.
+    if (await rename(path,path).then(() => false,refused)) return true;
+    return program.test(path) && await open(path,"r+").then(async file => { await file.close(); return false; },refused);
 }
 /** A session can put a pipe or a device where Git keeps a small file. Opening one normally would stop the whole server. */
 export function text(path: string, limit = 65536) {
@@ -54,6 +63,9 @@ export function readLink(path: string): GitLink {
         return back && back === real(marker) ? {kind:"worktree",common,directory} : {kind:"broken",reason:"path-mismatch"};
     } catch { return {kind:"broken",reason:"path-mismatch"}; }
 }
+
+/** The answer in place of Git's own. */
+export const awayText = (away: string) => "fatal: The Git files of this folder lead to another computer. Correct or remove this entry, then try again: " + clear(away);
 
 /** Text out of a repository for the user to read. A hidden sign must not push a part out of sight or change the order. */
 export const clear = (value: string) => value.replace(/[\p{Cc}\p{Cf}]/gu,sign => sign === "\n" || sign === "\t" ? sign : "\\u" + sign.codePointAt(0)!.toString(16).padStart(4,"0"));

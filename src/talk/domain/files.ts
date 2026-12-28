@@ -6,6 +6,8 @@ export function filesIn(said: string): {text: string; paths: string[]} {
     if (!paths.length || !lines.slice(at + 1).every(l => l.startsWith("- /") || /^- [A-Za-z]:\\/.test(l))) return {text:said,paths:[]};
     return {text:lines.slice(0,at).join("\n").trimEnd(),paths};
 }
+/** What the user said, without empty lines around it. Pasted code keeps the indentation of its first line. */
+export const spoken = (text: string) => text.trimEnd().replace(/^(?:[^\S\n]*\n)+/,"");
 /** The same words with the same files, wherever the copies lie that an agent reads. CCC names each file by a folder of its own. */
 export function sameWords(said: string) {
     const {text,paths} = filesIn(said.trim());

@@ -4,6 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {expect, it} from "vitest";
 import {deviceLabTestHomeEnvironment} from "../helpers/device-lab-test-environment.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const compositionUrl = new URL("../../../dist/container/composition/container-exec.js", import.meta.url).href;
 const sessionUrl = new URL("../../../dist/session.js", import.meta.url).href;
@@ -15,7 +16,7 @@ const runtimeUrl = new URL("../../../dist/container-runtime.js", import.meta.url
 const invocationPortUrl = new URL("../../../dist/runtime/ports/container-runtime-invocation.js", import.meta.url).href;
 const bindAuthorityUrl = new URL("../../../dist/runtime/adapters/runtime-bind-authority.js", import.meta.url).href;
 
-it.each(["sole", "live-peer", "unknown-peer"] as const)("emitted missing-mount repair respects %s claims and preserves real Git work and scratch", async scenario => {
+it.each(["sole", "live-peer", "unknown-peer"] as const)("emitted replacement respects %s claims and preserves real Git work and scratch", async scenario => {
     const root = mkdtempSync(join(tmpdir(), "ccc-running-mount-repair-"));
     const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
     const child = spawn(process.execPath, ["--input-type=module", "-e", `
@@ -45,11 +46,13 @@ const retained=[join(project,'tracked.txt'),join(project,'untracked.txt'),join(p
 const before=git('-C',project,'status','--porcelain=v1'),common=git('-C',project,'rev-parse','--git-common-dir');
 assert.match(before,/tracked.txt/);assert.match(before,/untracked.txt/);
 const id='a'.repeat(64),executable=join(root,'private-runtime'),effects=[];
-let running=true,intents=0,migrations=0,callbacks=0,stoppedProof=false;
+let running=true,intents=0,migrations=0,callbacks=0;
 cp.spawnSync=(command,argv,options)=>{
  if(command!==executable)return originalSpawnSync(command,argv,options);
  const args=argv.slice(argv.indexOf('--tlskey=')+1);
- assert.equal(options.shell,false);assert.deepEqual(args,[args[0],id]);
+ assert.equal(options.shell,false);
+ if(args[0]==='run'){assert.deepEqual(args.slice(-2),['/bin/true','new-image']);return {status:0,stderr:''};}
+ assert.deepEqual(args,[args[0],id]);
  if(args[0]==='stop'){assert.equal(intents,1);assert.equal(running,true);running=false;effects.push('stop');}
  else if(args[0]==='diff') return {status:0,stdout:''};
  else {assert.equal(args[0],'rm');assert.equal(running,false);assert.equal(migrations,1);effects.push('rm');}
@@ -64,16 +67,13 @@ runtime._setRuntimeInvocationForTest({version:1,runtime:'docker',executable,
  selectors:Object.fromEntries(NATIVE_RUNTIME_SELECTOR_KEYS.map(key=>[key,null]))});
 const {createNativeContainerExistingLifecycle}=await import(new URL('./container/composition/container-existing-lifecycle.js',${JSON.stringify(sessionUrl)}));
 const {containerExecReplacementBlockReason}=await import(${JSON.stringify(applicationUrl)});
-const noop=()=>{},reason='missing mount /project/catchy-secrets/duribun-mockup/.git';
+const noop=()=>{},reason='it has another folder of this computer at /project';
 const lifecycle=createNativeContainerExistingLifecycle({
  listContainer:()=>({known:true,containerId:id}),identity:()=>({containerId:id,running}),
- managedIdentity:(target,path)=>{assert.equal(target,id);assert.equal(path,project);if(!running)stoppedProof=true;return {containerId:id,running};},
- assertProjectSources:noop,assertDeviceSources:noop,assertFilesystemSources:noop,
- inspectContract:(_id,report)=>{report(reason);return false;},verifyBeforeSetup:()=>{throw new Error('unexpected setup of old container');},
- safeToDefer:(_id,report)=>{report(reason);return false;},isRunning:()=>running,canExec:()=>true,canExecAfterBriefRetry:()=>true,
- deviceSourcesMatch:()=>true,syncMcp:noop,fixSsh:noop,syncGit:noop,finish:()=>{throw new Error('unexpected join of old container');}
-},{startCli:'docker',requiredMountDestinations:()=>['/project/catchy-secrets/duribun-mockup/.git'],projectPath:project,
- beforeStop(){intents++;effects.push('intent');},beforeRemove(){assert.equal(stoppedProof,true);migrations++;effects.push('retained-state');}});
+ managedIdentity:target=>{assert.equal(target,id);return {containerId:id,running};},
+ assertSources:noop,fitness:()=>({kind:'anew',because:'access',reason}),synchronize:noop,finish:()=>{throw new Error('unexpected join of old container');}
+},{projectPath:project,imageId:'new-image',
+ beforeStop(){intents++;effects.push('intent');},beforeRemove(){assert.equal(running,false);migrations++;effects.push('retained-state');}});
 const replacementGuard=operation=>{
  const veto=containerExecReplacementBlockReason('fixture','fixture',own,id,{
   claims:()=>readdirSync(claims),lockName:basename,status:()=>({exists:true,running,containerId:id,imageId:'image'})});
@@ -81,7 +81,7 @@ const replacementGuard=operation=>{
 };
 const log=console.log;console.log=()=>{};
 let result,failure;
-try{result=lifecycle.run({containerName:'fixture',managedProjectPath:project,initiallyRunningContainerId:id,replacementGuard,
+try{result=lifecycle.run({containerName:'fixture',assertReplacementApproved:noop,initiallyRunningContainerId:id,replacementGuard,
  onRecreate(){callbacks++;}});}catch(error){failure=error;}finally{console.log=log;}
 if(scenario==='sole'){assert.equal(failure,undefined);assert.deepEqual(result,{kind:'continue-to-create'});
  assert.deepEqual(effects,['intent','stop','retained-state','rm']);assert.equal(callbacks,1);}
@@ -156,7 +156,7 @@ Object.assign(ports, {
  verifyStoppedSessionContainerForReplacement: () => false,
  ensureClipboard: async () => null, validateClipboard: async selected => selected,
  clipboardPortFile: () => '/owned/clipboard.port', clipboardConnection: () => ({}),
- worktreeMounts: () => [], containerName: () => 'ccc-isolated-exec',
+ assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => 'ccc-isolated-exec',
  containerStatus: () => ({exists: true, running: true, containerId: 'pinned-id', imageId: 'image'}),
  sessionClaims: () => ['session.lock'], lockName: () => 'session.lock', prepareDeviceBroker: async () => {},
  prepareContainer: () => { prepared(); return {start: (...args) => {
@@ -189,7 +189,7 @@ setTimeout(() => {
 const result = await waiter;
 await owner;
 console.log(JSON.stringify({result, timerRan, ownerReleased, waiterEntered}));
-`], {cwd: root, env: {...process.env, HOME: root, USERPROFILE: root, CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
+`], {cwd: root, env: {...process.env, ...trialHome(root), CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
     let stdout = "", stderr = "";
     child.stdout.on("data", data => { stdout += String(data); });
     child.stderr.on("data", data => { stderr += String(data); });
@@ -274,7 +274,7 @@ const ports = {
  verifyStoppedSessionContainerForReplacement: () => false,
  ensureClipboard: async () => null, validateClipboard: async selected => selected,
  clipboardPortFile: () => join(root, 'clipboard.port'), clipboardConnection: () => ({}),
- worktreeMounts: () => [], containerName: () => 'ccc-isolated-library',
+ assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => 'ccc-isolated-library',
  containerStatus: () => ({exists: true, running: reused, containerId: target, imageId: 'fake-image'}),
  sessionClaims: () => ['owned-session.lock'], lockName: () => 'owned-session.lock', prepareDeviceBroker: async () => {},
  stateLock: async operation => operation(), lifecycleLock: async (_prefix, operation) => operation(),
@@ -331,7 +331,7 @@ console.log(JSON.stringify({
  claimExists: existsSync(claim), cleared: cleanup.getCurrentSession().lockFile === null,
  unrelated: readFileSync(unrelated, 'utf8'), commandCalls, restoreCalls, disposalCalls
 }));
-`], {cwd: root, env: {...process.env, HOME: root, USERPROFILE: root, CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
+`], {cwd: root, env: {...process.env, ...trialHome(root), CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
     let stdout = "", stderr = "";
     child.stdout.on("data", data => { stdout += String(data); });
     child.stderr.on("data", data => { stderr += String(data); });
@@ -406,7 +406,7 @@ cp.spawnSync=(command,argv,options)=>{
  if(args[0]==='rm') {assert.deepEqual(args,['rm',oldId]); removed=true; return {status:0};}
  if(args[0]==='stop') {assert.deepEqual(args,['stop',nextId]); stopped=true; return {status:0};}
  if(args[0]==='--version') return {status:0,stdout:'Docker version 27.1.1\\n'};
- if(args[0]==='info') return {status:0,stdout:args.includes('{{json .SecurityOptions}}')?'[]\\n':'Linux\\n'};
+ if(args[0]==='info') return {status:0,stdout:JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] })};
  throw new Error('unexpected private runtime operation: '+args[0]);
 };
 syncBuiltinESMExports();
@@ -438,7 +438,7 @@ const acquire=ports.acquireOwnership, begin=ports.beginSessionStartupInHeldLifec
 Object.assign(ports,{
  ensureRuntime:noop,resolveProject:()=>project,ensureDirectories:noop,ensureProjectTools:async()=>{},debugEnabled:()=>false,
  terminalReady:()=>false,tool:()=>undefined,isWorktreeWorkspace:()=>false,
- ensureClipboard:async()=>null,validateClipboard:async selected=>selected,worktreeMounts:()=>[],prepareDeviceBroker:async()=>{},
+ ensureClipboard:async()=>null,validateClipboard:async selected=>selected,assertReadable(){},worktreeMounts:()=>[],prepareDeviceBroker:async()=>{},
  containerName:()=> 'fixture-project',containerStatus:()=>retryScenario?{exists:false,running:false,containerId:null,imageId:null}:{exists:true,running:false,containerId:oldId,imageId:'old-image'},
  inspectSessionContainer:scenario==='stopped-upgrade'?(...args)=>docker.inspectSessionContainerOwnership(...args):()=>({known:true,containerId:retryScenario?null:oldId,running:false}),
  async acquireOwnership(...args){
@@ -449,7 +449,7 @@ Object.assign(ports,{
    return result;
  },
  beginSessionStartupInHeldLifecycleLock(){mutationIntents++;begin();},
- prepareContainer:policy=>{assert.equal(policy,undefined);return {start(...args){
+ prepareContainer:policy=>{assert.equal(policy,retryScenario?undefined:oldId);return {start(...args){
    if(retryScenario) {
      if(++retryStarts===1){args[2].onBeforeMutation();args[2].onStarted(oldId);args[2].onReady(oldId,{startedByInvocation:true});return 'fixture-project';}
      expectedAtRetry=args[2].expectedRunningId;
@@ -460,16 +460,11 @@ Object.assign(ports,{
        &&beforeRetry.observation.pending===null;
      const unexpected=()=>{throw new Error('retry reached a forbidden existing-container effect');};
      const lifecycle=createContainerExistingLifecycle({
-       listContainer:()=>({known:true,containerId:null}),isRunning:()=>false,
-       identity:unexpected,managedIdentity:unexpected,assertProjectSources:unexpected,
-       assertDeviceSources:unexpected,assertFilesystemSources:unexpected,inspectContract:unexpected,
-       verifyBeforeSetup:unexpected,safeToDefer:unexpected,canExec:unexpected,canExecAfterBriefRetry:unexpected,
-       deviceSourcesMatch:unexpected,syncMcp:unexpected,fixSsh:unexpected,syncGit:unexpected,
-       start:unexpected,stop:unexpected,remove:unexpected,reportContractMismatch:unexpected,
-       reportContractMatch:unexpected,reportRestart:unexpected,reportRecreation:unexpected,
-       reportDeferred:unexpected,throwUnsafeDefer:unexpected,finish:unexpected,
+       listContainer:()=>({known:true,containerId:null}),identity:unexpected,managedIdentity:unexpected,assertSources:unexpected,
+       fitness:unexpected,synchronize:unexpected,start:unexpected,stop:unexpected,remove:unexpected,report:unexpected,
+       refuseRunning:unexpected,refuseStopped:unexpected,leave:unexpected,finish:unexpected,
      });
-     assert.deepEqual(lifecycle.run({containerName:'fixture-project',initiallyRunningContainerId:args[2].expectedRunningId,replacementGuard:args[2].replacementGuard}),{kind:'continue-to-create'});
+     assert.deepEqual(lifecycle.run({containerName:'fixture-project',initiallyRunningContainerId:args[2].expectedRunningId,replacementGuard:args[2].replacementGuard,assertReplacementApproved:unexpected}),{kind:'continue-to-create'});
      runtime.runtimeSpawnSync(['run','--name','unexpected-retry-target'],{encoding:'utf8',timeout:1});
      throw new Error('retry creation dispatched without its previous target');
    }
@@ -522,7 +517,7 @@ while(Date.now()<until){if(sessionLockLiveness(guardianClaim)==='stale')break;aw
 assert.equal(sessionLockLiveness(guardianClaim),'stale','owned guardian identity did not exit');
 console.log(JSON.stringify({retained,pending,mutationIntents,markerRead,removed,stopped,claimsRetired:true,
  ...(retryScenario?{retryStarts,secondDispatches,expectedAtRetry,ownTargetAtRetry}:{})}));
-`], {cwd: root, env: {...process.env, HOME: root, USERPROFILE: root, CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
+`], {cwd: root, env: {...process.env, ...trialHome(root), CCC_HOME: undefined, CCC_PROFILE: undefined}, stdio: ["ignore", "pipe", "pipe"]});
     let stdout = "", stderr = "";
     child.stdout.on("data", data => { stdout += String(data); }); child.stderr.on("data", data => { stderr += String(data); });
     const completed = new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });

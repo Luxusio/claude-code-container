@@ -1,3 +1,4 @@
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 import { workspaceMark } from "../workspace/adapters/workspace-command.js";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { gitFixturePath, isolateGitFixture, overwriteGitFixtureFile } from "./helpers/git-fixture.js";
@@ -59,6 +60,7 @@ import {
     WorktreeContentConflictError,
     getWorktreeGitMounts,
     containerGitSourceMountPath,
+    gitDirectoryForRemoval,
     portableWorktreeGitDirectory,
     portableWorktreeBackpointer,
     assertWorkspaceBranch,
@@ -4109,9 +4111,8 @@ describe("createWorkspace (unified mode)", () => {
                 stdio: "pipe",
             },
         ).stdout.trim();
-        expect(mounts.some(({ hostPath, presence }) => (
+        expect(mounts.some(({ hostPath }) => (
             hostPath === resolve(sourceSubmodule, submoduleCommonGitDirectory)
-            && presence === "core"
         ))).toBe(true);
 
         const removed = removeWorkspace(tmpDir, "feature");
@@ -8399,6 +8400,17 @@ describe("getWorktreeGitMounts", () => {
             .toThrow("absolute path");
     });
 
+    it("writes backpointers on a Mac as Git writes them, with the syllables put together", () => {
+        const apart = "/work/가게".normalize("NFD");
+        expect(portableWorktreeBackpointer(apart, "darwin")).toBe("/work/가게".normalize("NFC"));
+        expect(portableWorktreeBackpointer(apart, "linux")).toBe(apart);
+        // Git would start a relative link at its own spelling of the folder.
+        const directory = `${apart}/repo/.git/worktrees/x`;
+        expect(gitDirectoryForRemoval(`${apart}/repo--x`, directory, "darwin")).toBe(directory);
+        expect(gitDirectoryForRemoval(`${apart}/repo--x`, directory, "linux")).toBe("../repo/.git/worktrees/x");
+        expect(gitDirectoryForRemoval("/work/repo--x", "/work/repo/.git/worktrees/x", "darwin")).toBe("../repo/.git/worktrees/x");
+    });
+
     it("normalizes worktree metadata for host and container portability", () => {
         const repoPath = join(tmpDir, "portable-source");
         initRepo(repoPath);
@@ -8422,7 +8434,6 @@ describe("getWorktreeGitMounts", () => {
         expect(mounts.some((mount) => (
             mount.hostPath === join(repoPath, ".git")
             && mount.containerPath === "/project/portable-source/.git"
-            && mount.presence === "core"
         ))).toBe(true);
         const managementDirectory = resolve(
             wtPath,
@@ -8433,7 +8444,7 @@ describe("getWorktreeGitMounts", () => {
             === "/project/portable-source/.git/worktrees/portable-source--feat/gitdir"
         ));
         expect(compatibilityMount).toBeDefined();
-        expect(compatibilityMount).toMatchObject({ presence: "core", readonly: true });
+        expect(compatibilityMount).toMatchObject({ readonly: true });
         expect(readFileSync(compatibilityMount!.hostPath, "utf-8")).toBe(
             "/project/portable-source--feat-id/.git\n",
         );
@@ -8483,7 +8494,7 @@ describe("getWorktreeGitMounts", () => {
         const mounts = getWorktreeGitMounts(f.workspace, true, "/project/compatibility");
         expect(lstatSync(f.compatibility).isFile()).toBe(true);
         expect(readFileSync(f.compatibility, "utf-8")).toBe("/project/compatibility/.git\n");
-        expect(mounts.find(mount => mount.hostPath === f.compatibility)).toMatchObject({ presence: "core", readonly: true });
+        expect(mounts.find(mount => mount.hostPath === f.compatibility)).toMatchObject({ readonly: true });
         expect(readFileSync(join(f.management, "gitdir"))).toEqual(registration);
         expect(() => getWorktreeGitMounts(f.workspace, true, "/project/compatibility")).not.toThrow();
         expect(readdirSync(f.management).filter(name => name.startsWith(".ccc-worktree-quarantine-"))).toEqual([]);
@@ -10626,9 +10637,7 @@ cp.spawnSync = function(command, args, options) {
     let status = 0;
     if (capture) stdout = JSON.stringify({ Name: "default", Endpoints: { docker: { Host: ${JSON.stringify(runtimeEndpoint)} } } });
     else if (key === JSON.stringify(["--version"])) stdout = "Docker version 27.1.1";
-    else if (key === JSON.stringify(["info", "--format", "{{.OperatingSystem}}"])) stdout = "Linux";
-    else if (key === JSON.stringify(["info", "--format", "{{json .SecurityOptions}}"])) stdout = "[]";
-    else if (key === JSON.stringify(["info"])) stdout = "isolated fixture";
+    else if (key === JSON.stringify(["info", "--format", "{{json .}}"])) stdout = JSON.stringify({ ID: "isolated fixture", OperatingSystem: "Linux", SecurityOptions: [] });
     else if (key === JSON.stringify(["ps", "-a", "--format", "{{.Names}}"])) status = process.env.CCC_FIXTURE_INVENTORY === "available" ? 0 : 1;
     else throw new Error("Unexpected runtime command: " + key);
     return { pid: 0, status, signal: null, stdout, stderr: "", output: [null, stdout, ""] };
@@ -10644,8 +10653,7 @@ require("node:module").syncBuiltinESMExports();
             }),
             ["GIT_ALLOW_PROTOCOL", "file"],
             // Keep lifecycle locks and any migration state inside this fixture too.
-            ["HOME", root],
-            ["USERPROFILE", root],
+            ...Object.entries(trialHome(root)),
             ["PATH", [runtimeBin, process.env.PATH ?? ""].join(delimiter)],
             ["DOCKER_CONFIG", runtimeConfig],
             ["CCC_RUNTIME", "docker"],
@@ -10681,7 +10689,7 @@ require("node:module").syncBuiltinESMExports();
                 .toEqual([runtimeExecutable, ...runtimePrefix]);
         }
         const calls = boundCalls.map(call => ["docker", ...call.slice(runtimePrefix.length + 1)]);
-        expect(calls, output).toContainEqual(["docker", "info"]);
+        expect(calls, output).toContainEqual(["docker", "info", "--format", "{{json .}}"]);
         expect(calls, output).toContainEqual(["docker", "ps", "-a", "--format", "{{.Names}}"]);
         expect(output).toContain("Removing workspace");
         if (inventoryAvailable) {
@@ -11670,12 +11678,13 @@ describe("pasteableArgument", () => {
         ["a Windows path without a space", "C:\\dev\\proj", '"C:\\dev\\proj"'],
         ["a UNC path", "\\\\server\\share\\repo", "'\\\\server\\share\\repo'"],
         ["a path with a quote and an expander", "/project/it's$HOME/api", "'/project/it'\\''s$HOME/api'"],
+        ["a path with a mark of the shell history", "/project/new!/api", "'/project/new!/api'"],
         ["a path with a cmd variable", "/project/%USERPROFILE%/api", "/project/%USERPROFILE%/api"],
     ] as const;
 
     // These quoting contracts run on every host, including hosts without a POSIX shell.
     it.each(cases)("quotes %s without changing its text", (_label, value, expected) => {
-        expect(pasteableArgument(value)).toBe(expected);
+        expect(pasteableArgument(value, "linux")).toBe(expected);
     });
 
     it("hands every quoted argument to an available POSIX shell unchanged", (context) => {
@@ -11703,7 +11712,7 @@ describe("pasteableArgument", () => {
         }
         // Scripts travel through stdin: Windows launchers can reparse a quoted -c argument.
         // One shell parses every case, with NUL framing preserving each result exactly.
-        const script = ["set -e", ...cases.map(([, value]) => `printf '%s\\0' ${pasteableArgument(value)}`)].join("\n") + "\n";
+        const script = ["set -e", ...cases.map(([, value]) => `printf '%s\\0' ${pasteableArgument(value, "linux")}`)].join("\n") + "\n";
         const invocation = `${shell.command} ${shell.args.join(" ")}`;
         const ran = spawnSync(shell.command, shell.args, {
             input: script, encoding: "utf-8", stdio: "pipe",
@@ -11719,7 +11728,7 @@ describe("pasteableArgument", () => {
     });
 
     it("does not put an expanding value inside double quotes", () => {
-        expect(pasteableArgument("/project/$(id)/api")).toBe("'/project/$(id)/api'");
+        expect(pasteableArgument("/project/$(id)/api", "linux")).toBe("'/project/$(id)/api'");
     });
 });
 

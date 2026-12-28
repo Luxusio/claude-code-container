@@ -3,13 +3,16 @@ import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isHeld } from "../../git/adapters/files.js";
 import type { Args } from "../../git/adapters/process.js";
 import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
+import { connectionProblem } from "../../git/domain/connection.js";
 import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
+import { drives } from "../../project/adapters/drives.js";
 import type { Git, Status } from "../ports/index.js";
-import { movedBack, tryMove } from "./moving.js";
-import { clone, correctMarker, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
+import { movedBack, tryMove, wholeLink } from "./moving.js";
+import { clone, correctMarker, explain, line, linked, named, output, readLink, real, run, slashes, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
 const query = (common: string, args: Args<"safe" | "note">) => run(args,common,{GIT_DIR:common});
@@ -19,11 +22,9 @@ const change = (common: string, args: Args) => view({directory:common,common},un
 const remotes = {GIT_ALLOW_PROTOCOL:"file:http:https:ssh"};
 
 function remoteFailure(err: string) {
-    const reason = explain(err);
-    // Git repeats the address, which can contain any word and number, and a folder of this computer can refuse access as well.
-    if (/authentication failed for|could not read (username|password) for|terminal prompts disabled|the requested url returned error: 40[13]\b|permission denied \([a-z,-]+\)|^remote: .*access denied/im.test(err))
-        return new RepositoryError("login-required","Git has no working login for this repository. Sign in with your usual Git or SSH setup, then try again.");
-    if (/host key verification failed/i.test(err)) return new RepositoryError("host-unknown","SSH does not know this server yet. Connect to it once in a terminal and check its key.");
+    const reason = explain(err), problem = connectionProblem(err);
+    if (problem === "login-required") return new RepositoryError("login-required","Git has no working login for this repository. Sign in with your usual Git or SSH setup, then try again.");
+    if (problem === "host-unknown") return new RepositoryError("host-unknown","SSH does not know this server yet. Connect to it once in a terminal and check its key.");
     return new RepositoryError("remote-unreachable","The remote repository could not be read. " + reason);
 }
 
@@ -87,12 +88,12 @@ async function lonely({read}: View, tips: string[], places: string[], limit: num
     return {unpushed,commits};
 }
 const worktrees = async (read: Read) => (await worktreeList(read))
-    .map(({path,branch}) => ({path:real(path) ?? path,branch:branch?.replace(/^refs\/heads\//,"")}));
+    .map(({path,branch,away}) => ({path:away ? path : real(path) ?? path,branch:branch?.replace(/^refs\/heads\//,""),...(away ? {away} : {})}));
 /** The remote had these at the last fetch, also one in the background by `git maintenance`. */
 const remote = ["--remotes","--glob=refs/prefetch"];
 /** Folders that work with a repository and would be left without it. Asked with the private settings, because the real
  *  ones of a submodule name its folder, and Git stops if that is gone. */
-const users = async ({read}: View) => (await worktrees(read)).slice(1).filter(w => existsSync(w.path)).map(w => w.path);
+const users = async ({read}: View) => (await worktrees(read)).slice(1).filter(w => w.away || existsSync(w.path)).map(w => w.path);
 /** Git takes objects that it cannot read for missing ones. With those of its own refs it fails here instead. */
 const readableRefs = ({read}: View) => read(["rev-list","--max-count=1","--all","--"]);
 /**
@@ -280,7 +281,8 @@ async function foreign(git: View, path: string, commit: string) {
         if (mode === "120000" && stat.isSymbolicLink()) {
             const target = readlinkSync(join(path,name),{encoding:"buffer"});
             if (createHash(sha.length === 40 ? "sha1" : "sha256").update("blob " + target.length + "\0").update(target).digest("hex") !== sha) changed.add(name);
-        } else if (mode.startsWith("100") && stat.isFile()) check.push(name); else changed.add(name);
+        // Where Git makes no links (core.symlinks) it writes a file with the target in its place.
+        } else if ((mode.startsWith("100") || mode === "120000") && stat.isFile()) check.push(name); else changed.add(name);
     }
     // As the commit has it, or as a filter or a line ending setting of the user wrote it. A filter that fails proves nothing.
     for (let i = 0; i < check.length; i += 200) {
@@ -340,6 +342,14 @@ export const nativeGit: Git = {
             if (kind === "repository" || kind === "worktree") return at;
             if (at === dirname(at)) return undefined;
         }
+    },
+    open:async path => {
+        if (process.platform !== "win32") return [];
+        const rows = (await within(path,git => git.read(["status","--porcelain=v2","-z","--no-renames","--untracked-files=no","--ignore-submodules=all"]))).split("\0");
+        // Staged ones are changes in any case.
+        const names = rows.filter(row => row.startsWith("1 .M ")).map(row => row.split(" ").slice(8).join(" ")), found: string[] = [];
+        for (const name of names) if (await isHeld(join(path,name))) found.push(name);
+        return found;
     },
     emptySubmodules:async path => existsSync(join(path,".gitmodules")) ? submodules(path,await within(path,git => entries(git.read))).filter(name => !readdirSync(join(path,name)).length).length : 0,
     operation,
@@ -415,7 +425,11 @@ export const nativeGit: Git = {
         const here = new Set(await firsts("--branches","--remotes","--tags"));
         return (await firsts(there)).some(commit => here.has(commit));
     },url),
-    async setOrigin(common, url) { output(await query(common,["config","--replace-all","remote.origin.url",url])); },
+    async setOrigin(common, url, former) {
+        const push = found(await query(common,["config","--get","remote.origin.pushurl"]));
+        if (push !== undefined && former(push)) output(await query(common,["config","--unset-all","remote.origin.pushurl"]));
+        output(await query(common,["config","--replace-all","remote.origin.url",url]));
+    },
     async candidates(common, text) {
         // Git on macOS stores names in composed form, whatever the keyboard or the page sent.
         const name = text.normalize("NFC");
@@ -443,7 +457,7 @@ export const nativeGit: Git = {
     async followers(common, name) {
         return (await inside(common,["for-each-ref","--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)","refs/heads"])).split("\n").filter(Boolean).flatMap(row => {
             const [ref,sha,upstream,...path] = row.split("\t"), folder = path.join("\t");
-            return ref === "refs/heads/" + name || upstream === "refs/remotes/origin/" + name ? [{ref,sha,...(folder ? {path:real(folder) ?? folder} : {})}] : [];
+            return ref === "refs/heads/" + name || upstream === "refs/remotes/origin/" + name ? [{ref,sha,...(folder ? {path:named(common,folder) ?? folder} : {})}] : [];
         });
     },
     async branch(common, name) {
@@ -476,6 +490,8 @@ export const nativeGit: Git = {
             await read(["worktree","add","--quiet","--no-checkout",path,branch]);
             correctMarker(path,common);
         });
+        // A look meanwhile may have noted it as never asked.
+        drives.answered({path});
     },
     async complete(directory) {
         // The Git process of an ended server may still be writing files here.
@@ -506,7 +522,9 @@ export const nativeGit: Git = {
             await tryMove(path);
             absoluteLink(path);
         }
-        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path);
+        const putBack = process.platform === "darwin" && path.normalize("NFC") !== path && existsSync(path) ? wholeLink(path) : undefined;
+        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),slashes(path)],10 * 60000,path).catch((error: unknown) => { putBack?.(); throw error; });
+        if (answer.code !== 0) putBack?.();
         // Git for Windows leaves long paths and links to folders behind, some without an error, and forgets the copy all the same.
         if (windows && existsSync(path) && !existsSync(join(path,".git")) && !(await worktrees(args => inside(common,args as Args<"safe">))).some(w => w.path === path)) {
             try { rmSync(path,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }

@@ -41,7 +41,7 @@ async function chooseFolder(app: App, options: {title: string; about: string; no
 
 /** One dialog for every new project: a name, and the folder with its files if there is one. Without a folder it gets a new one. */
 export async function createProject(app: App, back?: Element | null) {
-    let made: Project | undefined, making = createIntent(), main: (state: Main) => void = () => { /* until the dialog is there */ };
+    let made: Project | undefined, isKnown = false, making = createIntent(), main: (state: Main) => void = () => { /* until the dialog is there */ };
     const source = createSource(app,changed), name = input({max:100,placeholder:"프로젝트 이름",label:"프로젝트 이름",oninput:changed});
     /** The name that came with the folder. It goes with it, unless the user has written another one. */
     let given = "";
@@ -58,12 +58,17 @@ export async function createProject(app: App, back?: Element | null) {
         failed:error => folderFailure(app,error),
         async submit() {
             const path = source.folder(), called = name.value.trim();
+            // The news of a new project can arrive before the answer that made it.
+            const before = new Set(page().store.projects().map(p => p.id));
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
                 run:send => path ? send<Project>("projectOpen",{path,name:called}) : making.run(called,requestId => send<Project>("projectCreate",{name:called,requestId}))})).value;
+            isKnown = before.has(made.id);
             page().store.put(made);
             await page().store.load();
         }});
     if (!made) return;
+    // It keeps its own name, whatever was just written.
+    if (isKnown) app.say("이미 추가한 폴더라서 ‘" + made.name + "’ 프로젝트를 열었습니다.");
     // Whoever adds a project wants to work in it. Its main conversation is there without a question before it.
     app.select({project:made.id});
 }
@@ -136,7 +141,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
         if (held) choice.focus();
     }).catch(error => waiting.replaceChildren(failure(app,error,{again:read,check:read}) ?? ""));
     void read();
-    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 세션",about:project.id,action:"시작",back,body:[body],
+    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 스레드",about:project.id,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
         prepare:() => choice?.prepare(),
         submit:() => choice?.submit(),
@@ -146,7 +151,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     const {session,asked} = choice?.started() ?? {};
     if (accepted && session) return app.select({project:project.id,session:session.id});
     // Closing the dialog does not take back a request that is on its way.
-    asked?.then(s => app.say("취소하기 전에 " + s.title + " 세션이 시작되었습니다. 왼쪽 목록에서 열거나 종료하세요.","error"),error => {
+    asked?.then(s => app.say("취소하기 전에 " + s.title + " 세션이 시작되었습니다. 프로젝트의 스레드 목록에서 열거나 종료하세요.","error"),error => {
         if (!undecided(error)) return;
         app.failed(error,{check:() => store.loadSessions(project.id)});
         void store.loadSessions(project.id);
@@ -309,7 +314,10 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         update();
     }
     // A tool was installed or removed while the dialog is open.
-    const offTools = app.onEvents(["tools.changed"],() => void page().store.loadOptions().then(now => { ({missing} = now); draw(); },() => undefined));
+    const lookAgain = () => void page().store.loadOptions().then(now => { const before = missing.join(); ({missing} = now); if (before !== missing.join()) draw(); },() => undefined);
+    const offTools = app.onEvents(["tools.changed"],lookAgain);
+    // Nobody tells of a tool that the user installs outside of CCC, so whoever comes back from there finds it.
+    window.addEventListener("focus",lookAgain);
     let start: (() => Promise<Session>) | undefined, session: Session | undefined, asked: Promise<Session> | undefined;
     runtime.root.addEventListener("change",() => { named = true; tool = runtime.value; });
     environment.addEventListener("change",() => { open = replaced = false; why.hidden = true; wanted.environment = environment.value; });
@@ -347,6 +355,6 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         },
         started:() => ({session,asked}),
         /** The dialog was closed. */
-        end() { container.end(); offTools(); },
+        end() { container.end(); offTools(); window.removeEventListener("focus",lookAgain); },
     };
 }

@@ -9,7 +9,7 @@ import { isLetter, windows } from "../app/keys";
 import { ask } from "../app/questions";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
-import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type Line } from "./input";
+import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, pastedContent, pastedText, type Line } from "./input";
 import { inputProblem, readProblem } from "./texts";
 import { terminalTheme } from "./theme";
 
@@ -27,7 +27,8 @@ export interface TerminalStatus { state: State | "gone" | "connecting"; owner: b
     /** The server has said whether this window may type. Before, `owner` says nothing about other windows. */
     answered: boolean;
     /** Why nothing is known now. */ trouble?: NoticeContent;
-    /** What happened to the last input or to the output. */ note?: NoticeContent }
+    /** What happened to the last input or to the output. */ note?: NoticeContent;
+    /** Nothing of the output is there any more. */ empty?: boolean }
 export interface TerminalPorts {
     request: App["request"];
     image(project: string, session: string, image: Blob): Promise<{path: string}>;
@@ -67,16 +68,20 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     // Programs count an emoji as two columns. Counted as one, everything behind it on the line is out of place.
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
-    const listeners = new Set<() => void>(), sent = new Set<() => void>();
+    const listeners = new Set<() => void>(), sent = new Set<() => void>(), printed = new Set<() => void>();
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true,answered:false};
     /** Code of the failure that is shown. The same one again brings no news. */
     let failure = "";
     /** The note that the last input is being checked. */
     let checking: NoticeContent | undefined;
+    /** The user chose this terminal before the page had room for it. It takes the keyboard then, if they are still where they were. */
+    let chosen: {from: Element | null} | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
     /** What the session list said last. */
     let listed: State | undefined;
     let asked = 0, asking = false, unsent: Line = false;
+    /** What xterm sends next is the place of the cursor, and no key. */
+    let cursorAsked = false;
     /** The end of the output when this page began to follow it or had fallen behind. What is before it was printed earlier, for other sizes. */
     let goal = 0, following = false;
     let cursor = 0, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
@@ -101,7 +106,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         send:(data,lease,sequence) => ports.request("sessionInput",{...holder,data,lease,sequence}),
         image:async image => droppedPath((await ports.image(project,id,image)).path,term.modes.bracketedPasteMode),
         // Programs collect a paste for a moment. Two images in one collection would become one text.
-        settle:() => wait(400),
+        settle:(ms = 400) => wait(ms),
         problem(kind,error) {
             tell({note:inputProblem(kind,error)});
             if (kind === "unknown") checking = status.note;
@@ -111,7 +116,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     term.onData(data => {
         // A composition without a text ends with an empty input. The server refuses that, and the keys behind it would be lost with it.
         if (!status.owner || !data) return;
-        if (automaticAnswer(data)) {
+        const tellsCursor = cursorAsked;
+        cursorAsked = false;
+        if (tellsCursor || automaticAnswer(data)) {
             // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
             // A program that prints without pause keeps this state, so keys must still get through.
             if (!replaying) input.report(data);
@@ -123,20 +130,47 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (before && !unsent) for (const listener of [...sent]) listener();
         input.push(data);
     });
-    // The question about the cursor. Its answer cannot be told from a key, so it is not even asked.
-    for (const prefix of ["","?"]) term.parser.registerCsiHandler({...(prefix ? {prefix} : {}),final:"n"},() => replaying);
+    // The question about the cursor. Its answer looks like a key, so an old question is not even asked, and xterm answers a new one right after this.
+    for (const prefix of ["","?"]) term.parser.registerCsiHandler({...(prefix ? {prefix} : {}),final:"n"},([about]) => {
+        cursorAsked = !replaying && about === 6 && !term.options.disableStdin;
+        return replaying;
+    });
+    const takes = () => status.owner && status.state === "running";
+    const refused = () => { tell({note:notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
+    /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
+    function give(files: readonly Blob[]) {
+        const images = files.filter(isImage);
+        tell({note:images.length < files.length ? notNow("터미널에는 그림만 넣을 수 있습니다. 다른 파일은 대화로 보기에서 첨부하거나 파일의 경로를 입력하세요.") : undefined});
+        for (const image of images) input.push(image);
+    }
+    /** Ctrl+Shift+V, the paste key of terminals, is "paste as plain text" to a browser: the event says nothing of a picture. */
+    async function pasteUntold() {
+        let images: Blob[];
+        try { images = await Promise.all((await navigator.clipboard.read()).flatMap(item => { const type = item.types.find(t => t.startsWith("image/")); return type === undefined ? [] : [item.getType(type)]; })); }
+        catch { return; } // The clipboard is empty, or the user does not let the page read it.
+        if (disposed || !images.length) return;
+        if (takes()) give(images); else refused();
+    }
     root.addEventListener("paste",event => {
-        const content = pastedContent(event.clipboardData?.getData("text/plain") ?? "",Array.from(event.clipboardData?.files ?? []));
+        const files = Array.from(event.clipboardData?.files ?? []), content = pastedContent(event.clipboardData?.getData("text/plain") ?? "",files);
         event.preventDefault();
         event.stopPropagation();
-        if (!status.owner || status.state !== "running") return tell({note:notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")});
-        if ("images" in content) {
-            for (const image of content.images) input.push(image);
-            return;
-        }
+        if (!takes()) return refused();
+        if ("images" in content) return give(content.images);
         const text = pastedText(content.text);
         if (text) term.paste(text);
+        else if (files.length) give(files);
+        else void pasteUntold();
     },true);
+    root.addEventListener("dragover",event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
+    root.addEventListener("drop",event => {
+        const files = Array.from(event.dataTransfer?.files ?? []);
+        if (!files.length) return;
+        event.preventDefault();
+        if (!takes()) return refused();
+        term.focus();
+        give(files);
+    });
     /** Ctrl+C copies what is selected and otherwise reaches the program, as in other terminals of Windows. Ctrl+V pastes.
      *  The browser does both if xterm leaves the key alone. */
     function edits(event: KeyboardEvent) {
@@ -297,6 +331,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             }
             // A window that types has its own size already, and the program follows it.
             if (output.data) await print(output.data,!status.owner || cursor < goal ? sizes : []);
+            if (output.data) for (const listener of [...printed]) listener();
             cursor = output.cursor;
             if (end === undefined ? output.data.length < 60000 : cursor >= goal) replaying = false;
             if (sizes.length && !status.owner && cursor >= goal) sized(output);
@@ -320,7 +355,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
                 const note: NoticeContent | undefined = code === "owner-absent" && !cursor ? {kind:"info",text:outputGone + "."} : undefined;
-                tell({state:code === "not-found" ? "gone" : listed && listed !== "running" ? listed : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note} : {})});
+                tell({state:code === "not-found" ? "gone" : listed && listed !== "running" ? listed : "lost",owner:false,connected:true,trouble:undefined,...(note ? {note,empty:true} : {})});
                 // What became of the last input says more than the missing output.
                 input.revoke(input.mark());
                 ports.ended();
@@ -342,6 +377,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         clearTimeout(timer);
         if (!placed()) { following = false; return abort?.abort(); }
         if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
+        if (chosen) {
+            if (document.activeElement === chosen.from || document.activeElement === document.body) term.focus();
+            chosen = undefined;
+        }
         if (drained) settle();
         void resize();
         void read();
@@ -353,16 +392,25 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         status: () => status,
         /** The line that was being typed has gone to the program, or the user dropped it. */
         onSent(listener: () => void) { sent.add(listener); return () => { sent.delete(listener); }; },
+        /** The program has printed something. */
+        onPrinted(listener: () => void) { printed.add(listener); return () => { printed.delete(listener); }; },
+        /** What is on the screen now, and where its last line ends, in pixels from the top. */
+        screen() {
+            const {active} = term.buffer, lines = Array.from({length:term.rows},(_,i) => active.getLine(active.baseY + i)?.translateToString(true) ?? "");
+            const height = (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
+            return {text:lines.join("\n"),end:lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0) * height};
+        },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
         setVisible(next: boolean) {
             if (!next) looking.abort();
             else if (looking.signal.aborted) looking = new AbortController();
             visible = next;
+            if (!next) chosen = undefined;
             wake();
         },
         wake,
-        focus() { if (opened) term.focus(); },
+        focus() { if (opened && placed()) term.focus(); else chosen = {from:document.activeElement}; },
         /** A line was begun here and not handed over. */
         typing: () => unsent === true && status.state === "running",
         /** The keyboard follows only a user who is still where they asked for it. */
@@ -405,6 +453,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             offTheme();
             seen.disconnect();
             listeners.clear();
+            printed.clear();
             term.dispose();
             root.remove();
         },

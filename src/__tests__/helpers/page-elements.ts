@@ -15,6 +15,7 @@ export class StandInElement extends EventTarget {
         this.children = [];
         this.append(...nodes);
     }
+    before(...nodes: StandInElement[]) { for (const n of nodes) this.parent?.insertBefore(n,this); }
     after(...nodes: StandInElement[]) {
         if (!this.parent) return;
         for (const n of nodes) n.parent = this.parent;
@@ -34,6 +35,7 @@ export class StandInElement extends EventTarget {
     setAttribute(name: string, value: string) { this.attributes.set(name,value); }
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     removeAttribute(name: string) { this.attributes.delete(name); }
+    toggleAttribute(name: string, on = !this.attributes.has(name)) { if (on) this.attributes.set(name,""); else this.attributes.delete(name); return on; }
     get classList() {
         const names = () => this.className.split(" ").filter(Boolean);
         return {

@@ -225,8 +225,8 @@ sandbox(async t => {
     await button("교체").click();
     await question.getByText("컨테이너를 교체할까요?").waitFor();
     await question.getByText("Antigravity · 웹 · 다시 이어서 열 수 없습니다").waitFor();
-    await question.getByText("Antigravity 대화 기록과 작업 파일은 먼저 ~/.gemini/ccc-kept로 옮깁니다.").waitFor();
-    await question.getByText("사라지는 임시 파일 3개").waitFor();
+    await question.getByText("Antigravity 대화 기록과 작업 파일은 먼저 이 프로필의 컨테이너가 함께 쓰는 ~/.gemini/ccc-kept로 옮깁니다.").waitFor();
+    await question.getByText("사라지는 파일 3개").waitFor();
     await look("replace","dialog");
     // Nobody chose a profile here. "work" is the one of the project in Docker, also while its sessions start on this computer.
     await question.getByText("app · 프로필 work",{exact:true}).waitFor();
@@ -322,7 +322,7 @@ sandbox(async t => {
     t.program("claude",'process.stdout.write("asked: "+(process.argv.at(-1).includes("docker 명령을 찾지 못했습니다")?"no docker":"other")+"\\r\\n");setInterval(()=>{},1000);');
     await refresh({container:{state:"unavailable",reason:"engine-forbidden"}});
     await panel.getByText("sudo usermod").waitFor();
-    await button("AI에게 맡기기").waitFor();
+    await button("Docker 문제를 AI에게 맡기기").waitFor();
     await look("no-right");
     await page.setViewportSize({width:400,height:900});
     await look("no-right-narrow");
@@ -330,7 +330,7 @@ sandbox(async t => {
     await page.setViewportSize({width:1280,height:1000});
     await refresh({container:{state:"unavailable",reason:"engine-missing"}});
     await look("no-docker");
-    await button("AI에게 맡기기").click();
+    await button("Docker 문제를 AI에게 맡기기").click();
     await page.getByText("asked: no docker").first().waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"repair.png")});
     console.log("PASS an agent is asked to get Docker to work, in a session that the user sees");

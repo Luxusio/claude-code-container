@@ -3,6 +3,7 @@ import {afterEach,describe,expect,it} from "vitest";
 import childProcess,{spawn,spawnSync,type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
 import {existsSync,lstatSync,readFileSync,writeFileSync,unlinkSync} from "node:fs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 import {join} from "node:path";import {fileURLToPath} from "node:url";import {createServer} from "node:net";
 import {readProcessIdentity,inspectProcessIdentity} from "@ccc/device-lab/providers/state/process-identity.mjs";
 import {nodeProviderFixturePreloadSource} from "./helpers/node-provider-fixture.js";
@@ -11,7 +12,7 @@ import {createFakeIosMcpContext,cleanupFakeIosMcpContext,joinFakeIosFixtureChild
 const contexts:FakeIosMcpContext[]=[],children:ChildProcess[]=[];
 async function allocate(realSdk=false){const context=await createFakeIosMcpContext(realSdk?{}:{connect:async()=>undefined});contexts.push(context);return context;}
 async function until(test:()=>boolean){const end=Date.now()+10000;while(!test()){if(Date.now()>=end)throw Error("portable fixture readiness10s");await new Promise(resolve=>setTimeout(resolve,20));}}
-function env(c:FakeIosMcpContext){return {...process.env,HOME:c.homeDir,FAKE_IOS_LOG:c.logPath,FAKE_IOS_CONTAINER_ROOT:join(c.homeDir,"ios-app-container")};}
+function env(c:FakeIosMcpContext){return {...process.env,...trialHome(c.homeDir),FAKE_IOS_LOG:c.logPath,FAKE_IOS_CONTAINER_ROOT:join(c.homeDir,"ios-app-container")};}
 function tool(c:FakeIosMcpContext,name:string,args:string[],input="raw stdin\n한글"){
     const file=join(c.binDir,name),st=lstatSync(file);expect(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1).toBe(true);
     expect(readFileSync(file,"utf8").split("\n",1)[0]).toBe("#!"+process.execPath);

@@ -15,8 +15,10 @@ const progress: Record<Exclude<NoticeState,"open">,[text: string, tone: Tone]> =
 
 /** The color of a notice: what it is about while it is open, afterwards how it went. */
 export const noticeTone = (kind: NoticeKind, state: NoticeState) => state === "open" ? kindTones[kind] : progress[state][1];
+/** An automation that waits goes on by itself. That is no limit that something ran into. */
+export const kindText = ({kind,feature}: {kind: NoticeKind; feature?: string}) => feature === "automation" && kind === "limit" ? "기다리는 중" : noticeKinds[kind];
 /** First line of a notice, wherever one is shown. */
-export const noticeHead = ({kind,state,title,at}: {kind: NoticeKind; state: NoticeState; title: string; at: number}) => h("header",{class:"notice-head"},
-    dot(noticeTone(kind,state)),h("h3",{},title),h("span",{class:"ui-quiet"},noticeKinds[kind]),time(at));
+export const noticeHead = ({kind,state,title,at,feature}: {kind: NoticeKind; state: NoticeState; title: string; at: number; feature?: string}) => h("header",{class:"notice-head"},
+    dot(noticeTone(kind,state)),h("h3",{},title),h("span",{class:"ui-quiet"},kindText({kind,feature})),time(at));
 /** What became of the answer. Nothing while the notice waits for one. */
 export const noticeProgress = (state: NoticeState) => state === "open" ? undefined : h("p",{class:"notice-progress " + progress[state][1]},progress[state][0]);

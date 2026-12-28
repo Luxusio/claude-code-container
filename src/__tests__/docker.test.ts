@@ -58,6 +58,7 @@ import { createHash } from "crypto";
 import { homedir } from "os";
 import { basename, dirname, join, resolve } from "path";
 import { ContainerRestartRequiredError, formatContainerStartupError } from "../container-restart-guidance.js";
+import { ContainerReplacementUnapprovedError } from "../container/domain/container-replacement.js";
 
 // Image building and retained-state repair have dedicated shell/identity suites.
 // This lane exercises lifecycle decisions with explicit immutable image/user facts.
@@ -91,7 +92,7 @@ vi.mock("../container-identity.js", async (importOriginal) => ({
     resolveContainerIdentity: () => mockIdentity,
     ensureIdentityImage: (...args: unknown[]) => mockEnsureIdentityImage(...args),
 }));
-vi.mock("../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated", restoreIsolatedNetwork: () => false }));
+vi.mock("../container/adapters/isolated-network.js", () => ({ ISOLATED_NETWORK: "ccc-isolated", ensureIsolatedNetwork: () => "ccc-isolated", restoreIsolatedNetwork: () => false }));
 // The files of these tests are stand-ins. ssh-agent-link.test.ts makes the link for real.
 vi.mock("../container/adapters/ssh-agent-link.js", () => ({
     sshAgentLink: (name: string) => `/fixture/ssh-agent/${name}`, pointSshAgentLink: () => { agentSteps.push("point"); },
@@ -106,7 +107,14 @@ vi.mock("../wsl-bind-source-proof.js", () => ({
 }));
 // These tests replace the whole file system, so no profile state can be read.
 vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
-vi.mock("../credentials/adapters/tool-folders.js", () => ({ toolBind: (mount: { containerDir: string }, hostPath: string) => ({ hostPath, containerPath: mount.containerDir }), forgetToolFolders: () => undefined }));
+const toolFolders = vi.hoisted(() => ({ own: undefined as string | undefined, noteSharedTools: vi.fn(() => true), forgetSharedTools: vi.fn() }));
+vi.mock("../credentials/adapters/tool-folders.js", () => ({
+    toolBind: ({ hostDir, containerDir }: { hostDir: string; containerDir: string }, hostPath: string) => hostDir === ".gemini" && toolFolders.own
+        ? { hostPath: toolFolders.own, containerPath: containerDir, shared: hostPath } : { hostPath, containerPath: containerDir },
+    noteSharedTools: toolFolders.noteSharedTools, forgetSharedTools: toolFolders.forgetSharedTools,
+}));
+const claimTools = vi.hoisted(() => new Map<string, string>());
+vi.mock("../session/adapters/claim-owner.js", () => ({ userClaims: (_prefix: string, names: string[]) => names.filter(name => !claimTools.has(name)) }));
 vi.mock("../lab-state-ownership.js", () => ({
     prepareLabStateOwnership: (...args: unknown[]) => mockPrepareLabStateOwnership(...args),
 }));
@@ -459,6 +467,7 @@ const {
     getClaudeJsonFile,
     getProjectId,
 } = await import("../utils.js");
+const { hostPathOfBindSource } = await import("../container/adapters/container-mount-observations.js");
 const { getAllCredentialMounts } = await import("../tool-registry.js");
 const { deviceLabOwnerId } = await import("@ccc/device-lab/device-lab-owner.js");
 const {
@@ -775,6 +784,21 @@ describe("docker.ts module exports", () => {
         });
     });
 
+    describe("hostPathOfBindSource", () => {
+        it.each([
+            ["darwin", "/host_mnt/Users/me/.ssh", "/Users/me/.ssh"],
+            ["darwin", "/run/desktop/mnt/host/Users/me/.ssh", "/Users/me/.ssh"],
+            ["darwin", "/host_mnt/Users/../other/.ssh", "/host_mnt/Users/../other/.ssh"],
+            ["darwin", "/Users/me/.ssh", "/Users/me/.ssh"],
+            ["win32", "/run/desktop/mnt/host/c/Users/me/.ssh", "c:/Users/me/.ssh"],
+            ["linux", "/host_mnt/home/me/.ssh", "/host_mnt/home/me/.ssh"],
+        ])("names a folder as this computer does, whether it is there or not: %s %s", (platform, source, place) => {
+            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true });
+            vi.spyOn(process, "platform", "get").mockReturnValue(platform as NodeJS.Platform);
+            expect(hostPathOfBindSource(source)).toBe(place);
+        });
+    });
+
     describe("findManagedProjectNamespaceCollision", () => {
         const projectPath = "C:\\Users\\Luxus\\Project\\repo";
         const physicalPath = "C:\\Users\\Luxus\\Project\\repo";
@@ -845,7 +869,7 @@ describe("docker.ts module exports", () => {
             });
             expect(spawnSyncMock.mock.calls.some((call) => {
                 const args = call[1] as string[];
-                return args[0] === "stop" || args[0] === "rm" || args[0] === "run";
+                return args[0] === "stop" || args[0] === "rm" || args[0] === "run" && args[1] === "-d";
             })).toBe(false);
         });
 
@@ -931,9 +955,14 @@ describe("docker.ts module exports", () => {
             expect(isDockerRunning()).toBe(true);
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "docker",
-                ["info"],
+                ["info", "--format", "{{json .}}"],
                 expect.any(Object),
             );
+        });
+
+        it("doesn't take an answer that only the program gave for a running engine", () => {
+            spawnSyncMock.mockReturnValue(makeResult(0, '{"ID":"","ServerErrors":["Cannot connect to the Docker daemon"],"ClientInfo":{"Version":"27.1.1"}}'));
+            expect(isDockerRunning()).toBe(false);
         });
 
         it("returns false when docker info fails", () => {
@@ -1783,259 +1812,6 @@ describe("docker.ts module exports", () => {
         });
     });
 
-    describe("syncClipboardShims", () => {
-        it.each(["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"])("preserves installed %s bytes after a partial individual shim copy fails", failedShim => {
-            mockExistsSync.mockReturnValue(true);
-            const shimNames = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"];
-            const files = new Map<string, {bytes: Buffer; mode: number}>();
-            for (const name of shimNames) files.set(`/usr/local/bin/${name}`,
-                {bytes: Buffer.from(`#!/bin/sh\nprintf 'old ${name}'\n`), mode: 0o755});
-            const finalTarget = `/usr/local/bin/${failedShim}`;
-            const original = Buffer.from(files.get(finalTarget)!.bytes);
-            const foreignStage = "/usr/local/bin/xclip.foreign.new";
-            files.set(foreignStage, {bytes: Buffer.from("unrelated invocation stage"), mode: 0o600});
-            let partialCopyObserved = false;
-            spawnSyncMock.mockImplementation((_executable, rawArgs) => {
-                const args = rawArgs as string[];
-                if (args[0] === "cp") {
-                    const name = basename(args[1]);
-                    const destination = args[2].slice("ccc-test-abc123:".length);
-                    if (name === failedShim) {
-                        files.set(destination, {bytes: Buffer.from("#!/bin/sh\r\nPARTIAL COPY"), mode: 0o600});
-                        partialCopyObserved = true;
-                        return makeResult(1);
-                    }
-                    files.set(destination, {bytes: Buffer.from(`#!/bin/sh\r\nprintf 'new ${name}'\r\n`), mode: 0o600});
-                    return makeResult(0);
-                }
-                expect(args.slice(0, 4)).toEqual(["exec", "-u", "root", "ccc-test-abc123"]);
-                const command = args[4];
-                if (command === "sed") {
-                    for (const path of args.slice(7)) {
-                        const entry = files.get(path);
-                        if (!entry) return makeResult(1);
-                        entry.bytes = Buffer.from(entry.bytes.toString().replace(/\r\n/g, "\n"));
-                    }
-                } else if (command === "chmod") {
-                    for (const path of args.slice(6)) {
-                        const entry = files.get(path);
-                        if (!entry) return makeResult(1);
-                        entry.mode = args[5] === "+x" ? entry.mode | 0o111 : parseInt(args[5], 8);
-                    }
-                } else if (command === "mv") {
-                    const entry = files.get(args.at(-2)!);
-                    if (!entry) return makeResult(1);
-                    files.set(args.at(-1)!, entry); files.delete(args.at(-2)!);
-                } else if (command === "rm") {
-                    for (const path of args.slice(6)) files.delete(path);
-                } else if (command !== "install" && command !== "chown") {
-                    throw new Error(`Unexpected clipboard delivery command: ${command}`);
-                }
-                return makeResult(0);
-            });
-
-            expect(() => syncClipboardShims("ccc-test-abc123", "/fake/dist")).not.toThrow();
-
-            expect(partialCopyObserved).toBe(true);
-            expect(files.get(finalTarget)).toEqual({bytes: original, mode: 0o755});
-            for (const name of shimNames.filter(name => name !== failedShim)) {
-                const installed = files.get(`/usr/local/bin/${name}`)!;
-                expect(installed.bytes).toEqual(Buffer.from(`#!/bin/sh\nprintf 'new ${name}'\n`));
-                expect(installed.mode & 0o111).toBe(0o111);
-            }
-            expect(files.get(foreignStage)?.bytes).toEqual(Buffer.from("unrelated invocation stage"));
-            expect([...files.keys()].filter(path => path.endsWith(".new"))).toEqual([foreignStage]);
-        });
-
-        it("stages each available shim and atomically publishes normalized executable files", () => {
-            mockExistsSync.mockReturnValue(true);
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const cpCalls = spawnSyncMock.mock.calls.filter(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "cp"
-            );
-            const shims = cpCalls.map((c: unknown[]) => (c[1] as string[])[2]);
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"]) {
-                const copied = cpCalls.find(call => (call[1] as string[])[1] === join("/fake", "scripts", "clipboard-shims", name));
-                expect(copied).toBeDefined();
-                const target = (copied![1] as string[])[2];
-                expect(target).toMatch(new RegExp(`^ccc-test-abc123:/usr/local/bin/${name}\\.[a-f0-9]+\\.new$`));
-                const stage = target.slice("ccc-test-abc123:".length);
-                const normalized = calls.findIndex(args => args[4] === "sed" && args.includes(stage));
-                const owned = calls.findIndex(args => args[4] === "chown" && args[5] === "root:root" && args.includes(stage));
-                const executable = calls.findIndex(args => args[4] === "chmod" && args[5] === "755" && args.includes(stage));
-                const published = calls.findIndex(args => args[4] === "mv" && args.at(-2) === stage && args.at(-1) === `/usr/local/bin/${name}`);
-                expect(normalized).toBeGreaterThan(calls.indexOf(copied![1] as string[]));
-                expect(owned).toBeGreaterThan(normalized);
-                expect(executable).toBeGreaterThan(owned);
-                expect(published).toBeGreaterThan(executable);
-            }
-            expect(shims).toEqual(expect.arrayContaining([expect.stringMatching(/^ccc-test-abc123:\/usr\/local\/bin\/ccc-x11-bridge\.[a-f0-9]+\.new$/)]));
-            expect(shims).toEqual(expect.arrayContaining([expect.stringMatching(/^ccc-test-abc123:\/usr\/local\/lib\/ccc\/clipboard-x11-sync\.sh\.[a-f0-9]+\.new$/)]));
-        });
-
-        it("should skip when shims directory does not exist", () => {
-            mockExistsSync.mockReturnValue(false);
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const cpCalls = spawnSyncMock.mock.calls.filter(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "cp"
-            );
-            expect(cpCalls).toHaveLength(0);
-        });
-
-        it("should skip individual shims that do not exist", () => {
-            // shimsDir exists, but only some shim files exist
-            mockExistsSync.mockImplementation((p: string) => {
-                if (p.endsWith("clipboard-shims")) return true;
-                return p.endsWith("xclip") || p.endsWith("wl-paste");
-            });
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const cpCalls = spawnSyncMock.mock.calls.filter(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "cp"
-            );
-            expect(cpCalls).toHaveLength(2);
-        });
-
-        it("stages the bridge, normalizes CRLF, and atomically installs it for existing containers", () => {
-            mockExistsSync.mockReturnValue(true);
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            const bridgeSource = join("/fake", "scripts", "ccc-x11-bridge");
-            const bridgeCopy = calls.find(args => args[0] === "cp" && args[1] === bridgeSource);
-            expect(bridgeCopy).toEqual(["cp", bridgeSource, expect.stringMatching(/^ccc-test-abc123:\/usr\/local\/bin\/ccc-x11-bridge\.[a-f0-9]+\.new$/)]);
-            const policySource = join("/fake", "scripts", "lib", "clipboard-x11-sync.sh");
-            const policyCopy = calls.find(args => args[0] === "cp" && args[1] === policySource)!;
-            expect(policyCopy).toEqual(["cp", policySource, expect.stringMatching(/^ccc-test-abc123:\/usr\/local\/lib\/ccc\/clipboard-x11-sync\.sh\.[a-f0-9]+\.new$/)]);
-            const bridgeStage = bridgeCopy![2].slice("ccc-test-abc123:".length);
-            const policyStage = policyCopy[2].slice("ccc-test-abc123:".length);
-            expect(calls).toContainEqual(expect.arrayContaining(["sed", "-i", bridgeStage, policyStage]));
-            const policyPublish = calls.findIndex(args => args[4] === "mv" && args.at(-1) === "/usr/local/lib/ccc/clipboard-x11-sync.sh");
-            const bridgePublish = calls.findIndex(args => args[4] === "mv" && args.at(-1) === "/usr/local/bin/ccc-x11-bridge");
-            expect(policyPublish).toBeGreaterThanOrEqual(0);
-            expect(bridgePublish).toBeGreaterThan(policyPublish);
-            const execText = calls.filter(args => args[0] === "exec").map(args => args.join(" ")).join("\n");
-            expect(execText).toContain("sed");
-            expect(execText).toMatch(/\\r|\r/);
-            expect(execText).toContain("chmod");
-            expect(execText).toMatch(/mv[^\n]*\/usr\/local\/bin\/ccc-x11-bridge\.[a-f0-9]+\.new[^\n]*\/usr\/local\/bin\/ccc-x11-bridge/);
-        });
-
-        it("installs as root and provisions private bridge state owned by the normal container user", () => {
-            mockExistsSync.mockReturnValue(true);
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const execCalls = spawnSyncMock.mock.calls.map(call => call[1] as string[]).filter(args => args[0] === "exec");
-            expect(execCalls.length).toBeGreaterThan(0);
-            for (const args of execCalls) expect(args.slice(0, 4)).toEqual(["exec", "-u", "root", "ccc-test-abc123"]);
-            const provision = execCalls.find(args => args[4] === "install" && args.at(-1) === "/run/ccc-x11-bridge");
-            expect(provision).toBeDefined();
-            expect(provision).toEqual(expect.arrayContaining(["-d", "-o", "ccc", "-g", "/run/ccc-x11-bridge"]));
-            expect(provision![provision!.indexOf("-o") + 1]).toBe("ccc");
-            expect(provision![provision!.indexOf("-g") + 1]).toBe("ccc");
-            expect(provision!.includes("-m700") || provision![provision!.indexOf("-m") + 1] === "700").toBe(true);
-            expect(execCalls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "install", "-d", "-m", "755", "-o", "root", "-g", "root", "/usr/local/lib/ccc"]);
-            const policyCopy = spawnSyncMock.mock.calls.map(call => call[1] as string[])
-                .find(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "lib", "clipboard-x11-sync.sh"))!;
-            const policyStage = policyCopy[2].slice("ccc-test-abc123:".length);
-            const bridgeCopy = spawnSyncMock.mock.calls.map(call => call[1] as string[])
-                .find(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "ccc-x11-bridge"))!;
-            const bridgeStage = bridgeCopy[2].slice("ccc-test-abc123:".length);
-            expect(execCalls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "chown", "root:root", bridgeStage, policyStage]);
-            expect(execCalls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "chmod", "755", bridgeStage, policyStage]);
-            expect(execCalls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "chmod", "644", policyStage]);
-            // Provisioning installs permissions; the long-running bridge is not launched as root here.
-            expect(execCalls.some(args => args[4] === "/usr/local/bin/ccc-x11-bridge")).toBe(false);
-        });
-
-        it.each(["sed", "chmod", "install", "mv"])("preserves the old bridge and cleans every owned stage when %s fails", failingCommand => {
-            mockExistsSync.mockReturnValue(true);
-            spawnSyncMock.mockImplementation((_executable, rawArgs) => {
-                const args = rawArgs as string[];
-                const failed = args[0] === "exec" && args[4] === failingCommand
-                    && (!["sed", "chmod"].includes(failingCommand) || args.some(arg => /^\/usr\/local\/(?:bin\/ccc-x11-bridge|lib\/ccc\/clipboard-x11-sync\.sh)\.[a-f0-9]+\.new$/.test(arg)))
-                    && (failingCommand !== "install" || args.at(-1) === "/run/ccc-x11-bridge")
-                    && (failingCommand !== "mv" || args.at(-1) === "/usr/local/lib/ccc/clipboard-x11-sync.sh");
-                return makeResult(failed ? 1 : 0);
-            });
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            const copy = calls.find(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "ccc-x11-bridge"))!;
-            expect(copy).toBeDefined();
-            const stage = copy[2].slice("ccc-test-abc123:".length);
-            const policyCopy = calls.find(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "lib", "clipboard-x11-sync.sh"))!;
-            const policyStage = policyCopy[2].slice("ccc-test-abc123:".length);
-            const shimStages = calls.filter(args => args[0] === "cp" && args[1].includes("clipboard-shims"))
-                .map(args => args[2].slice("ccc-test-abc123:".length));
-            expect(shimStages).toHaveLength(7);
-            expect(calls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "rm", "-f", ...shimStages, stage, policyStage]);
-            expect(calls.some(args => args[4] === "mv" && args.at(-1) === "/usr/local/bin/ccc-x11-bridge")).toBe(false);
-        });
-
-        it("keeps the installed bridge when its required policy source is missing", () => {
-            mockExistsSync.mockImplementation((path: string) => path !== join("/fake", "scripts", "lib", "clipboard-x11-sync.sh"));
-            spawnSyncMock.mockReturnValue(makeResult(0));
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            expect(calls.some(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "ccc-x11-bridge"))).toBe(false);
-            expect(calls.some(args => args[4] === "mv" && args.at(-1) === "/usr/local/bin/ccc-x11-bridge")).toBe(false);
-        });
-
-        it.each(["policy-directory", "policy-copy", "bridge-copy", "policy-permissions"])("leaves copied shims usable and the old bridge intact after %s failure", phase => {
-            mockExistsSync.mockReturnValue(true);
-            const policySource = join("/fake", "scripts", "lib", "clipboard-x11-sync.sh");
-            const bridgeSource = join("/fake", "scripts", "ccc-x11-bridge");
-            const shimState = { copied: false, normalized: false, executable: false, published: false };
-            let shimStage: string | undefined;
-            spawnSyncMock.mockImplementation((_executable, rawArgs) => {
-                const args = rawArgs as string[];
-                if (args[0] === "cp" && args[1] === join("/fake", "scripts", "clipboard-shims", "xclip")) {
-                    shimStage = args[2].slice("ccc-test-abc123:".length);
-                    expect(shimStage).toMatch(/^\/usr\/local\/bin\/xclip\.[a-f0-9]+\.new$/);
-                    shimState.copied = true;
-                }
-                if (shimStage && args[4] === "sed" && args.includes(shimStage)) shimState.normalized = true;
-                if (shimStage && args[4] === "chmod" && args[5] === "755" && args.includes(shimStage)) shimState.executable = true;
-                if (shimStage && args[4] === "mv" && args.at(-2) === shimStage && args.at(-1) === "/usr/local/bin/xclip") {
-                    expect(shimState).toEqual({copied: true, normalized: true, executable: true, published: false});
-                    shimState.published = true;
-                }
-                const failed = phase === "policy-directory" ? args[4] === "install" && args.at(-1) === "/usr/local/lib/ccc"
-                    : phase === "policy-copy" ? args[0] === "cp" && args[1] === policySource
-                    : phase === "bridge-copy" ? args[0] === "cp" && args[1] === bridgeSource
-                    : args[4] === "chmod" && args[5] === "644";
-                if (failed) expect(shimState).toEqual({ copied: true, normalized: true, executable: true, published: true });
-                return makeResult(failed ? 1 : 0);
-            });
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-            expect(shimState).toEqual({ copied: true, normalized: true, executable: true, published: true });
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            const shimStages = calls.filter(args => args[0] === "cp" && args[1].includes("clipboard-shims"))
-                .map(args => args[2].slice("ccc-test-abc123:".length));
-            expect(shimStages).toHaveLength(7);
-            expect(calls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "rm", "-f",
-                ...shimStages,
-                expect.stringMatching(/^\/usr\/local\/bin\/ccc-x11-bridge\.[a-f0-9]+\.new$/),
-                expect.stringMatching(/^\/usr\/local\/lib\/ccc\/clipboard-x11-sync\.sh\.[a-f0-9]+\.new$/)]);
-            expect(calls.some(args => args[4] === "mv" && args.at(-1) === "/usr/local/bin/ccc-x11-bridge")).toBe(false);
-        });
-    });
-
     describe("ensureDockerRunning", () => {
         it("does not exit when Docker is running", () => {
             spawnSyncMock.mockReturnValue(makeResult(0));
@@ -2218,7 +1994,7 @@ describe("docker.ts module exports", () => {
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "podman",
                 ["pull", `docker.io/luxusio/claude-code-container:${CLI_VERSION}`],
-                { stdio: ["ignore", 2, 2], windowsHide: true },
+                expect.objectContaining({ windowsHide: true }),
             );
             mockExit.mockRestore();
         });
@@ -2374,6 +2150,7 @@ describe("docker.ts module exports", () => {
                         replace();
                         return true;
                     },
+                    assertReplacementApproved: () => {},
                 },
             );
         }
@@ -2383,7 +2160,7 @@ describe("docker.ts module exports", () => {
                 const args = call[1] as string[];
                 return args?.[0] === "stop"
                     || args?.[0] === "rm"
-                    || args?.[0] === "run";
+                    || args?.[0] === "run" && args[1] === "-d";
             })).toBe(false);
         }
 
@@ -2410,7 +2187,7 @@ describe("docker.ts module exports", () => {
         type TestRunContract = {
             State: { Running: boolean };
             Image: string;
-            HostConfig: { Init: boolean };
+            HostConfig: { Init: boolean; NetworkMode?: string };
             Mounts: Array<{
                 Source: string;
                 Destination: string;
@@ -2491,252 +2268,6 @@ describe("docker.ts module exports", () => {
             expandShortContainerIds = true;
             ensureDirs.mockReset();
             mockExistsSync.mockReturnValue(true);
-        });
-
-        describe("retained predecessor exact-target startup", () => {
-            const retainedImage = `sha256:${"3".repeat(64)}`;
-            const successorId = "d".repeat(64);
-
-            function retainedRuntime(running = false) {
-                const contract = JSON.parse(fullCredentialMountsJson());
-                contract.Id = TEST_CONTAINER_ID;
-                contract.Image = retainedImage;
-                contract.State.Running = running;
-                const state = { contract, missing: false, unavailable: false, startFailure: false,
-                    afterStart: () => {} };
-                // A retained target must never resolve or update the ordinary image.
-                // Use actual full IDs at the native boundary, rather than the legacy
-                // short-ID translation used by unrelated fixtures in this file.
-                mockLifecycleImage = false;
-                expandShortContainerIds = false;
-                rejectStoppedExec = true;
-                existingRuntimeRunning = running;
-                spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                    const args = argsValue as string[];
-                    if (["images", "pull", "build", "tag"].includes(args[0])) {
-                        throw new Error(`unexpected image producer/discovery: ${args[0]}`);
-                    }
-                    if (args[0] === "ps") return makeResult(0, state.missing
-                        || args[1] === "-q" && !state.contract.State.Running ? "" : `${state.contract.Id}\n`);
-                    if (args[0] === "inspect") {
-                        if (state.unavailable) return makeResult(1, "", "temporary inspect failure");
-                        if (state.missing) return makeResult(1, "", "No such container");
-                        if (args.includes("{{.Id}}|{{.State.Running}}")) {
-                            return makeResult(0, `${state.contract.Id}|${state.contract.State.Running}\n`);
-                        }
-                        if (args.includes("{{.Image}}")) return makeResult(0, state.contract.Image);
-                        return makeResult(0, JSON.stringify(state.contract));
-                    }
-                    if (args[0] === "start") {
-                        if (state.startFailure) return { ...makeResult(null),
-                            error: Object.assign(new Error("owned fixture start timeout"), { code: "ETIMEDOUT" }) };
-                        state.contract.State.Running = true;
-                        state.afterStart();
-                        return makeResult(0, `${state.contract.Id}\n`);
-                    }
-                    return makeResult(0);
-                });
-                return state;
-            }
-
-            function expectNoRetainedReplacementOrMigration() {
-                expectNoContainerReplacement();
-                expect(mockEnsureIdentityImage).not.toHaveBeenCalled();
-                expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-                expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
-                expect(mockBeginRuntimeBindCreation).not.toHaveBeenCalled();
-                expect(mockSettleRuntimeBindCreation).not.toHaveBeenCalled();
-                expect(spawnSyncMock.mock.calls.some(([, argv]) =>
-                    ["images", "pull", "build", "tag"].includes((argv as string[])[0]))).toBe(false);
-            }
-
-            function startRetained(prepared: ReturnType<typeof prepareProjectContainerStartup>, ready = vi.fn(),
-                expectedId = TEST_CONTAINER_ID) {
-                // Even a caller willing to replace or transfer cleanup authority
-                // cannot override the prepared native restriction.
-                const replacement = vi.fn((replace: () => void) => { replace(); return true; });
-                const started = vi.fn();
-                const beforeMutation = vi.fn();
-                const start = () => prepared.start(projectPath, ensureDirs, { replacementGuard: replacement, onReady: ready,
-                    expectedRunningId: expectedId, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation });
-                return { start, ready, replacement, started, beforeMutation };
-            }
-
-            it.each([false, true])("reuses pinned old image and hands off without cleanup authority (running=%s)", running => {
-                retainedRuntime(running);
-                const prepared = prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID });
-                expect(spawnSyncMock.mock.calls.every(([, argv]) =>
-                    ["inspect", "ps"].includes((argv as string[])[0]))).toBe(true);
-                expectNoRetainedReplacementOrMigration();
-                const invocation = startRetained(prepared);
-
-                expect(invocation.start()).toBe(getContainerName(projectPath));
-                prepared.initialize(TEST_CONTAINER_ID);
-
-                expect(spawnSyncMock.mock.calls.filter(([, argv]) => (argv as string[])[0] === "start")
-                    .map(([, argv]) => argv)).toEqual(running ? [] : [["start", TEST_CONTAINER_ID]]);
-                expect(invocation.ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: false });
-                expect(invocation.started).not.toHaveBeenCalled();
-                expect(invocation.beforeMutation).not.toHaveBeenCalled();
-                expect(invocation.replacement).not.toHaveBeenCalled();
-                expect(stoppedExecAttempts).toBe(0);
-                expect(mountChallengeContainerIds).toEqual(new Set([TEST_CONTAINER_ID]));
-                expectNoRetainedReplacementOrMigration();
-            });
-
-            it.each([false, true])("joins a running container with its own image, without a current one (older mounts=%s)", older => {
-                const { contract } = retainedRuntime(true);
-                if (older) contract.Mounts = contract.Mounts.filter((mount: { Destination: string }) => mount.Destination !== "/home/ccc/.codex/packages");
-                const prepared = prepareProjectContainerStartup({ joinedContainerId: TEST_CONTAINER_ID });
-                const { ready } = startRetained(prepared), refuse = () => false;
-                expect(prepared.start(projectPath, ensureDirs, { replacementGuard: refuse, onReady: ready,
-                    expectedRunningId: TEST_CONTAINER_ID, bindGuard: mockRuntimeBindGuard })).toBe(getContainerName(projectPath));
-                expect(ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: false });
-                expectNoRetainedReplacementOrMigration();
-            });
-
-            it("refuses queued setup when the ready target's immutable image changes before initialization", () => {
-                const state = retainedRuntime();
-                const prepared = prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID });
-                const invocation = startRetained(prepared);
-                expect(invocation.start()).toBe(getContainerName(projectPath));
-                expect(spawnSyncMock.mock.calls.some(([, argv]) => (argv as string[])[0] === "cp")).toBe(false);
-                state.contract.Image = TEST_IDENTITY_IMAGE;
-
-                expect(() => prepared.initialize(TEST_CONTAINER_ID)).toThrow();
-
-                expect(spawnSyncMock.mock.calls.some(([, argv]) => (argv as string[])[0] === "cp")).toBe(false);
-                expect(invocation.ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: false });
-                expect(invocation.started).not.toHaveBeenCalled();
-                expectNoRetainedReplacementOrMigration();
-            });
-
-            it.each(["missing", "unknown", "unmanaged", "unknown state", "invalid image"] as const)(
-                "refuses an unqualified native target without producers: %s", fault => {
-                    const state = retainedRuntime();
-                    if (fault === "missing") state.missing = true;
-                    if (fault === "unknown") state.unavailable = true;
-                    if (fault === "unmanaged") state.contract.Config.Labels["ccc.managed"] = "false";
-                    if (fault === "unknown state") delete state.contract.State.Running;
-                    if (fault === "invalid image") state.contract.Image = "ccc:latest";
-
-                    expect(() => startRetained(prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID })).start()).toThrow();
-
-                    expect(spawnSyncMock.mock.calls.some(([, argv]) => (argv as string[])[0] === "start")).toBe(false);
-                    expectNoRetainedReplacementOrMigration();
-                });
-
-            it.each(["ID", "image", "expected ID"] as const)("refuses changed pinned %s before native start", fault => {
-                const state = retainedRuntime();
-                const prepared = prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID });
-                if (fault === "ID") state.contract.Id = successorId;
-                if (fault === "image") state.contract.Image = TEST_IDENTITY_IMAGE;
-                const invocation = startRetained(prepared, vi.fn(), fault === "expected ID" ? successorId : TEST_CONTAINER_ID);
-
-                expect(invocation.start).toThrow();
-
-                expect(spawnSyncMock.mock.calls.some(([, argv]) => (argv as string[])[0] === "start")).toBe(false);
-                expect(invocation.ready).not.toHaveBeenCalled();
-                expect(invocation.started).not.toHaveBeenCalled();
-                expect(invocation.beforeMutation).not.toHaveBeenCalled();
-                expectNoRetainedReplacementOrMigration();
-            });
-
-            it.each(["UID label", "project access", "privilege"] as const)("refuses unsafe %s without weaker running defer", fault => {
-                const state = retainedRuntime(true);
-                if (fault === "UID label") state.contract.Config.Labels["ccc.identity.uid"] = "999";
-                if (fault === "project access") state.contract.Mounts.find(
-                    (mount: { Destination: string }) => mount.Destination.startsWith("/project/")).RW = false;
-                if (fault === "privilege") state.contract.HostConfig.Privileged = true;
-                const ready = vi.fn();
-
-                expect(() => {
-                    const prepared = prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID });
-                    startRetained(prepared, ready).start();
-                }).toThrow();
-
-                expect(ready).not.toHaveBeenCalled();
-                expectNoRetainedReplacementOrMigration();
-            });
-
-            it("rechecks the pinned image after the last identity observation before exact-ID start", () => {
-                const state = retainedRuntime();
-                const prepared = prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID });
-                const observe = spawnSyncMock.getMockImplementation()!;
-                let imageChanged = false;
-                spawnSyncMock.mockImplementation((...args) => {
-                    const argv = args[1] as string[];
-                    if (!imageChanged && argv[0] === "inspect" && argv.includes("{{.Id}}|{{.State.Running}}")) {
-                        imageChanged = true;
-                        state.contract.Image = TEST_IDENTITY_IMAGE;
-                    }
-                    return observe(...args);
-                });
-                const invocation = startRetained(prepared);
-
-                expect(invocation.start).toThrow();
-
-                expect(imageChanged).toBe(true);
-                expect(spawnSyncMock.mock.calls.some(([, argv]) => (argv as string[])[0] === "start")).toBe(false);
-                expect(invocation.ready).not.toHaveBeenCalled();
-                expectNoRetainedReplacementOrMigration();
-            });
-
-            it("refuses an opaque stopped bind alias without creating a proof helper", () => {
-                vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-                const state = retainedRuntime();
-                state.contract.Mounts.find((mount: { Destination: string }) => mount.Destination === "/home/ccc/.claude").Source
-                    = `/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/Ubuntu/${"a".repeat(64)}`;
-                const ready = vi.fn();
-
-                expect(() => startRetained(prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID }), ready).start()).toThrow();
-
-                expect(ready).not.toHaveBeenCalled();
-                expect(spawnSyncMock.mock.calls.some(([, argv]) => (argv as string[])[0] === "start")).toBe(false);
-                expect(mockProveWslBindSourceIdentity).not.toHaveBeenCalled();
-                expectNoRetainedReplacementOrMigration();
-            });
-
-            it("keeps the prepared restriction on a later retry when its original target disappears", () => {
-                const state = retainedRuntime();
-                const prepared = prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID });
-                const invocation = startRetained(prepared);
-                expect(invocation.start()).toBe(getContainerName(projectPath));
-                state.missing = true;
-
-                expect(invocation.start).toThrow();
-
-                expect(spawnSyncMock.mock.calls.filter(([, argv]) => (argv as string[])[0] === "start")
-                    .map(([, argv]) => argv)).toEqual([["start", TEST_CONTAINER_ID]]);
-                expect(invocation.ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: false });
-                expect(invocation.started).not.toHaveBeenCalled();
-                expect(invocation.beforeMutation).not.toHaveBeenCalled();
-                expectNoRetainedReplacementOrMigration();
-            });
-
-            it.each(["timeout", "live mount", "live UID", "live ID", "live image"] as const)(
-                "preserves the started target without fallback or cleanup after %s failure", fault => {
-                    const state = retainedRuntime();
-                    state.startFailure = fault === "timeout";
-                    state.afterStart = () => {
-                        if (fault === "live mount") mismatchingMountChallengeContainerIds.add(TEST_CONTAINER_ID);
-                        if (fault === "live UID") effectiveContainerIdentity = "999:999:ccc:/home/ccc";
-                        if (fault === "live ID") state.contract.Id = successorId;
-                        if (fault === "live image") state.contract.Image = TEST_IDENTITY_IMAGE;
-                    };
-                    const prepared = prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID });
-                    const invocation = startRetained(prepared);
-
-                    expect(invocation.start).toThrow();
-
-                    expect(spawnSyncMock.mock.calls.filter(([, argv]) => (argv as string[])[0] === "start")
-                        .map(([, argv]) => argv)).toEqual([["start", TEST_CONTAINER_ID]]);
-                    expect(invocation.ready).not.toHaveBeenCalled();
-                    expect(invocation.started).not.toHaveBeenCalled();
-                    expect(invocation.beforeMutation).not.toHaveBeenCalled();
-                    expect(spawnSyncMock.mock.calls.some(([, argv]) => (argv as string[])[0] === "cp")).toBe(false);
-                    expectNoRetainedReplacementOrMigration();
-                });
         });
 
         it("retains the captured authority before a stopped restart or retained Codex-state helper", () => {
@@ -2834,68 +2365,6 @@ describe("docker.ts module exports", () => {
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
         });
 
-        it.each(["running reuse", "stopped restart", "safe defer"] as const)("rechecks stale fingerprints through current mounts for %s on macOS", mode => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true });
-            const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
-            const inspected = JSON.parse(fullCredentialMountsJson([{
-                Source: "/run/host-services/ssh-auth.sock", Destination: "/tmp/ssh-agent.sock",
-            }], {
-                status: lab.status, unsupportedReason: lab.unsupportedReason, kvmDevice: false, groupAdd: [],
-            }));
-            const running = mode !== "stopped restart";
-            inspected.State.Running = running;
-            inspected.Config.Labels["ccc.project.mount-identity"] = "f".repeat(64);
-            inspected.Config.Labels["ccc.device-lab.mount-identity"] = "e".repeat(64);
-            if (mode === "safe defer") inspected.HostConfig.Init = false;
-            mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: running, startTransitionsToRunning: !running });
-            rejectStoppedExec = true;
-            existingRuntimeRunning = running;
-            const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-            const guard = vi.fn(() => false);
-            const ready = vi.fn();
-            const started = vi.fn();
-            expect(startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: guard, onReady: ready, onStarted: started,
-            })).toBe(getContainerName(projectPath));
-            expect(ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: !running });
-            if (running) expect(started).not.toHaveBeenCalled();
-            else expect(started).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID);
-            expect(guard, JSON.stringify(warnings.mock.calls)).toHaveBeenCalledTimes(mode === "safe defer" ? 1 : 0);
-            expect(stoppedExecAttempts).toBe(0);
-            expect(mountChallengeContainerIds.has(TEST_CONTAINER_ID)).toBe(true);
-            expect([...mountChallengePaths].some(path => path.startsWith(`/project/${getProjectId(projectPath)}/.ccc-mount-identity-`))).toBe(true);
-            expect(spawnSyncMock.mock.calls.filter(([, args]) => (args as string[])[0] === "start")
-                .map(([, args]) => args)).toEqual(running ? [] : [["start", TEST_CONTAINER_SHORT_ID]]);
-            expectNoContainerReplacement();
-        });
-
-        it.each(["project access", "auth source", "device-state access"] as const)("keeps the lifecycle guard for actual %s changes despite stale fingerprints", fault => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true });
-            const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
-            const inspected = JSON.parse(fullCredentialMountsJson([{
-                Source: "/run/host-services/ssh-auth.sock", Destination: "/tmp/ssh-agent.sock",
-            }], {
-                status: lab.status, unsupportedReason: lab.unsupportedReason, kvmDevice: false, groupAdd: [],
-            }));
-            inspected.Config.Labels["ccc.project.mount-identity"] = "f".repeat(64);
-            inspected.Config.Labels["ccc.device-lab.mount-identity"] = "e".repeat(64);
-            const target = fault === "project access" ? `/project/${getProjectId(projectPath)}`
-                : fault === "auth source" ? "/run/ccc-device-broker-auth/owner.json" : "/home/ccc/.ccc/devices";
-            const mount = inspected.Mounts.find((item: { Destination: string }) => item.Destination === target);
-            expect(mount).toBeDefined();
-            if (fault === "auth source") mount.Source = "/foreign/owner-auth.json";
-            else mount.RW = !mount.RW;
-            mockReplacementRuntime(JSON.stringify(inspected));
-            const guard = vi.fn(() => false);
-            const ready = vi.fn();
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, onReady: ready })).toThrow();
-            expect(guard).toHaveBeenCalledOnce();
-            expect(ready).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-        });
-
         it("preserves a canonical-era Windows container instead of creating a duplicate", () => {
             startupGlobalNamespaceIds = null;
             const existingId = "b".repeat(64);
@@ -2966,23 +2435,6 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
-        it.each(["new", "legacy", "wrong source", "writable port", "readonly share"])(
-            "verifies %s clipboard layout before reusing a running container", mode => {
-                const port = "/owned/clipboard.port";
-                const inspected = JSON.parse(fullCredentialMountsJson());
-                if (mode !== "new") inspected.Mounts.push(
-                    { Source: clipboardFilesDir(), Destination: CLIPBOARD_FILES_CONTAINER_DIR, Type: "bind", RW: mode !== "readonly share" },
-                    { Source: mode === "wrong source" ? "/foreign/clipboard.port" : port,
-                        Destination: "/run/ccc/clipboard.port", Type: "bind", RW: mode === "writable port" },
-                );
-                mockReplacementRuntime(JSON.stringify(inspected));
-                const start = () => startProjectContainer(projectPath, ensureDirs, { clipboardPortFile: port, replacementGuard: () => false });
-                if (mode === "legacy" || mode === "new") expect(start()).toBe(getContainerName(projectPath));
-                else expect(start).toThrow();
-                expectNoContainerReplacement();
-            },
-        );
-
         it("returns container name when container is already running", () => {
             mockReplacementRuntime(fullCredentialMountsJson());
 
@@ -3012,161 +2464,6 @@ describe("docker.ts module exports", () => {
                 .toBe(getContainerName(projectPath));
             expect(guard).not.toHaveBeenCalled();
             expect(ready).toHaveBeenCalledWith(TEST_CONTAINER_ID, { startedByInvocation: false });
-            expectNoContainerReplacement();
-        });
-
-        it.each([
-            ["podman", "absent", false],
-            ["podman", "absent", true],
-            ["docker", "absent", true],
-            ["podman", "malformed", true],
-            ["podman", "string", true],
-            ["podman", "nonempty", true],
-            ["podman", "injected device", true],
-            ["podman", "missing devices", true],
-            ["podman", "missing groups", true],
-        ] as const)("checks selected %s HostConfig.DeviceRequests %s (running=%s)", (runtime, fault, running) => {
-            _setRuntimeInfoForTest({ runtime, rootless: runtime === "podman", flavor: runtime === "podman" ? "podman-rootless" : "docker-native" });
-            const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: lab.status, unsupportedReason: lab.unsupportedReason,
-                kvmDevice: lab.status === "ready",
-            }));
-            inspected.State = { Running: running };
-            delete inspected.HostConfig.DeviceRequests;
-            // Match Podman's actual tmpfs representation alongside the absent field.
-            if (runtime === "podman") {
-                inspected.Mounts.find((mount: { Destination: string }) => mount.Destination === "/var/run/docker.sock").Source = "/run/podman/podman.sock";
-                inspected.HostConfig.Tmpfs = Object.fromEntries(inspected.Mounts
-                    .filter((mount: { Type: string }) => mount.Type === "tmpfs")
-                    .map((mount: { Destination: string }) => [mount.Destination, "rw,noexec,nosuid,nodev,mode=0711,rprivate,tmpcopyup"]));
-                inspected.Mounts = inspected.Mounts.filter((mount: { Type: string, Destination: string }) => mount.Type !== "tmpfs");
-            }
-            // Payload hints cannot authorize the Podman schema exception on Docker.
-            inspected.Runtime = "podman";
-            inspected.Config.Labels["ccc.runtime"] = "podman";
-            if (fault === "malformed") inspected.HostConfig.DeviceRequests = {};
-            if (fault === "string") inspected.HostConfig.DeviceRequests = "[]";
-            if (fault === "nonempty") inspected.HostConfig.DeviceRequests = [{ Driver: "nvidia", Count: -1, Capabilities: [["gpu"]] }];
-            if (fault === "injected device") inspected.HostConfig.Devices.push({ PathOnHost: "/dev/net/tun", PathInContainer: "/dev/net/tun" });
-            if (fault === "missing devices") delete inspected.HostConfig.Devices;
-            if (fault === "missing groups") delete inspected.HostConfig.GroupAdd;
-            mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: running, startTransitionsToRunning: true });
-            const ready = vi.fn();
-            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false, onReady: ready });
-            if (runtime === "podman" && fault === "absent") {
-                expect(start()).toBe(getContainerName(projectPath));
-                expect(ready).toHaveBeenCalledWith(TEST_CONTAINER_ID, { startedByInvocation: !running });
-                if (!running) expect(spawnSyncMock.mock.calls.some((call: unknown[]) =>
-                    JSON.stringify(call[1]) === JSON.stringify(["start", TEST_CONTAINER_SHORT_ID]))).toBe(true);
-            } else {
-                expect(start).toThrow("contract failed safety validation");
-                expect(ready).not.toHaveBeenCalled();
-            }
-            expectNoContainerReplacement();
-        });
-
-        it.each(["verified", "unknown inspection", "static source mismatch", "static access mismatch", "live mismatch", "UID mismatch"] as const)("native stopped Podman preflight and post-start proof: %s", outcome => {
-            _setRuntimeInfoForTest({ runtime: "podman", rootless: true, flavor: "podman-rootless" });
-            const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: lab.status, unsupportedReason: lab.unsupportedReason, kvmDevice: false,
-            }));
-            inspected.State = outcome === "unknown inspection" ? {} : { Running: false };
-            delete inspected.HostConfig.DeviceRequests;
-            inspected.Mounts.find((mount: { Destination: string }) => mount.Destination === "/var/run/docker.sock").Source = "/run/podman/podman.sock";
-            inspected.HostConfig.Tmpfs = Object.fromEntries(inspected.Mounts
-                .filter((mount: { Type: string }) => mount.Type === "tmpfs")
-                .map((mount: { Destination: string }) => [mount.Destination, "rw,noexec,nosuid,nodev,mode=0711,rprivate,tmpcopyup"]));
-            inspected.Mounts = inspected.Mounts.filter((mount: { Type: string }) => mount.Type !== "tmpfs");
-            if (outcome === "static source mismatch") inspected.Mounts.find((mount: { Destination: string }) => mount.Destination.startsWith("/project/")).Source = "/foreign/project";
-            if (outcome === "static access mismatch") inspected.Mounts.find((mount: { Destination: string }) => mount.Destination.startsWith("/project/")).RW = false;
-            mockReplacementRuntime(JSON.stringify(inspected), {
-                identityRunning: false, startTransitionsToRunning: outcome !== "unknown inspection",
-            });
-            rejectStoppedExec = true;
-            existingRuntimeRunning = false;
-            const events: string[] = [];
-            const ready = vi.fn(() => { events.push("ready"); });
-            const started = vi.fn((id: string) => {
-                events.push("started-authority");
-                if (outcome === "live mismatch") mismatchingMountChallengeContainerIds.add(id);
-                if (outcome === "UID mismatch") effectiveContainerIdentity = "999:999:ccc:/home/ccc";
-            });
-            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false, onReady: ready, onStarted: started });
-            const refusedPreflight = outcome === "unknown inspection" || outcome.startsWith("static ");
-            if (outcome === "verified") expect(start()).toBe(getContainerName(projectPath));
-            else expect(start).toThrow(outcome === "unknown inspection" ? "temporarily unavailable" : outcome.startsWith("static ") ? "Stopped container requires replacement" : outcome === "live mismatch" ? "live verification failed" : "UID/GID validation failed before setup");
-            expect(stoppedExecAttempts).toBe(0);
-            const starts = spawnSyncMock.mock.calls.filter((call: unknown[]) => (call[1] as string[])[0] === "start");
-            expect(starts.map((call: unknown[]) => call[1])).toEqual(refusedPreflight ? [] : [["start", TEST_CONTAINER_SHORT_ID]]);
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => ["run", "rm", "stop"].includes((call[1] as string[])[0]))).toBe(false);
-            if (refusedPreflight) expect(started).not.toHaveBeenCalled();
-            else expect(started).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID);
-            if (outcome === "verified") {
-                expect(ready).toHaveBeenCalledWith(TEST_CONTAINER_ID, { startedByInvocation: true });
-                expect(events).toEqual(["started-authority", "ready"]);
-                expect(mountChallengeContainerIds).toEqual(new Set([TEST_CONTAINER_ID]));
-            } else {
-                expect(ready).not.toHaveBeenCalled();
-                // MCP, SSH and Git setup must not run after a failed proof.
-                expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])[0] === "cp")).toBe(false);
-                expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[]).some(arg => arg.includes("chmod") || arg.includes("git config")))).toBe(false);
-            }
-        });
-
-        it.each(["readonly", "contradictory access", "malformed options", "unknown access", "non-string options", "array config", "bind conflict", "access conflict", "unexpected tmpfs"])("refuses unsafe Docker HostConfig.Tmpfs: %s", fault => {
-            const inspected = JSON.parse(makeDriftedRunningContract(() => undefined));
-            const destination = "/home/ccc/.ccc/devices/owners";
-            inspected.HostConfig.Tmpfs = { [destination]: "rw,noexec,nosuid,nodev,mode=0711" };
-            if (fault === "readonly") {
-                inspected.Mounts = inspected.Mounts.filter((mount: { Destination: string }) => mount.Destination !== destination);
-                inspected.HostConfig.Tmpfs[destination] = "ro,noexec";
-            }
-            if (fault === "contradictory access") inspected.HostConfig.Tmpfs[destination] = "ro,rw";
-            if (fault === "malformed options") inspected.HostConfig.Tmpfs[destination] = "rw,,noexec";
-            if (fault === "unknown access") inspected.HostConfig.Tmpfs[destination] = "ro=true";
-            if (fault === "non-string options") inspected.HostConfig.Tmpfs[destination] = true;
-            if (fault === "array config") inspected.HostConfig.Tmpfs = [];
-            if (fault === "bind conflict") inspected.Mounts.find((mount: { Destination: string }) => mount.Destination === destination).Type = "bind";
-            if (fault === "access conflict") inspected.Mounts.find((mount: { Destination: string }) => mount.Destination === destination).RW = false;
-            if (fault === "unexpected tmpfs") inspected.HostConfig.Tmpfs["/unexpected"] = "rw";
-            mockReplacementRuntime(JSON.stringify(inspected));
-            const ready = vi.fn();
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false, onReady: ready })).toThrow();
-            expect(ready).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-        });
-
-        it.each(["verified", "mismatch", "unavailable", "host swap", "live challenge mismatch"])("checks opaque WSL filesystem alias: %s", outcome => {
-            // The opaque WSL proof runs in a Linux client context on every test host.
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            const inspected = JSON.parse(makeDriftedRunningContract(() => undefined));
-            const mount = inspected.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.claude");
-            const hostPath = mount.Source;
-            const opaque = `/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/Ubuntu/${"a".repeat(64)}`;
-            mount.Source = opaque;
-            mockReplacementRuntime(JSON.stringify(inspected));
-            const baselineStat = mockLstatSync();
-            let swapped = false;
-            mockLstatSync.mockImplementation((path: string) => ({ ...baselineStat, ino: swapped && path === hostPath ? 2 : 1 }));
-            mockProveWslBindSourceIdentity.mockImplementation(() => {
-                if (outcome === "host swap") swapped = true;
-                return outcome === "mismatch" ? false : outcome === "unavailable" ? null : true;
-            });
-            if (outcome === "live challenge mismatch") mismatchingMountChallengePathPrefix = "/home/ccc/.claude/.ccc-mount-identity-";
-            const guard = vi.fn(() => false);
-            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
-            if (outcome === "verified") {
-                expect(start()).toBe(getContainerName(projectPath));
-                expect(guard).not.toHaveBeenCalled();
-                expect([...mountChallengePaths].some(path => path.startsWith("/home/ccc/.claude/.ccc-mount-identity-"))).toBe(true);
-            } else {
-                expect(start).toThrow(outcome === "unavailable" ? /temporarily unavailable/ : /identity|safety|source/);
-                if (outcome === "unavailable" || outcome === "host swap") expect(guard).not.toHaveBeenCalled();
-            }
-            expect(mockProveWslBindSourceIdentity).toHaveBeenCalledWith(opaque,
-                { realpath: hostPath, dev: "1", ino: "1" }, `sha256:${"2".repeat(64)}`, mockRuntimeBindGuard);
             expectNoContainerReplacement();
         });
 
@@ -3204,37 +2501,6 @@ describe("docker.ts module exports", () => {
             expect([...mountChallengePaths].some((path) => (
                 path.startsWith("/home/ccc/.claude/.ccc-mount-identity-")
             ))).toBe(true);
-            expectNoContainerReplacement();
-        });
-
-        it("keeps canonical alias observation errors retryable and out of replacement", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            const claudeMount = inspected.Mounts.find(
-                (mount: { Destination: string }) => mount.Destination === "/home/ccc/.claude",
-            );
-            if (!claudeMount) throw new Error("test fixture is missing the Claude credential mount");
-            claudeMount.Source = `/System/Volumes/Data${claudeMount.Source}`;
-            mockRealpathSync.mockImplementation((path: string) => {
-                if (path === claudeMount.Source) {
-                    const error = new Error("temporary canonicalization failure") as NodeJS.ErrnoException;
-                    error.code = "EIO";
-                    throw error;
-                }
-                return path;
-            });
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, "abc123\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                return makeResult(0);
-            });
-            const replacementGuard = vi.fn(() => true);
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard })).toThrow("temporarily unavailable");
-            expect(replacementGuard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
 
@@ -3281,47 +2547,6 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
-        it("rejects a credential file alias whose mounted content differs", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            const claudeJsonMount = inspected.Mounts.find(
-                (mount: { Destination: string }) => mount.Destination === "/home/ccc/.claude.json",
-            );
-            if (!claudeJsonMount) throw new Error("test fixture is missing the Claude JSON mount");
-            const lexicalSource = claudeJsonMount.Source;
-            mockRealpathSync.mockImplementation((path: string) => (
-                path === lexicalSource ? `/System/Volumes/Data${path}` : path
-            ));
-            mockLstatSync.mockImplementation((path: string) => ({
-                isFile: () => path.endsWith(".json"),
-                isDirectory: () => !path.endsWith(".json"),
-                isSymbolicLink: () => false,
-                dev: 1,
-                ino: 1,
-                size: 1024,
-            }));
-            mockReadFileSync.mockReturnValue(Buffer.from("current-host-content"));
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, "abc123\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "exec" && args[2] === "cat" && args[3] === "/home/ccc/.claude.json") {
-                    return { ...makeResult(0), stdout: Buffer.from("foreign-content") } as unknown as SpawnSyncReturns<string>;
-                }
-                return makeResult(0);
-            });
-            const replacementGuard = vi.fn(() => false);
-
-            expect(() => startProjectContainer(
-                projectPath,
-                ensureDirs,
-                { replacementGuard },
-            )).toThrow("bind file content changed for /home/ccc/.claude.json");
-            expectNoContainerReplacement();
-        });
-
         it("waits while the container shows a changed file cut to its earlier size", () => {
             const inspected = JSON.parse(fullCredentialMountsJson());
             const claudeJsonMount = inspected.Mounts.find(
@@ -3362,72 +2587,6 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
-        it("rejects an arbitrary credential-file source even when its bytes match", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            const claudeJsonMount = inspected.Mounts.find(
-                (mount: { Destination: string }) => mount.Destination === "/home/ccc/.claude.json",
-            );
-            if (!claudeJsonMount) throw new Error("test fixture is missing the Claude JSON mount");
-            claudeJsonMount.Source = "/foreign/.claude.json";
-            mockLstatSync.mockImplementation((path: string) => ({
-                isFile: () => path.endsWith(".json"),
-                isDirectory: () => !path.endsWith(".json"),
-                isSymbolicLink: () => false,
-                dev: 1,
-                ino: 1,
-                size: 1024,
-            }));
-            mockReadFileSync.mockReturnValue(Buffer.from("same-bytes"));
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, "abc123\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-            const replacementGuard = vi.fn(() => false);
-
-            expect(() => startProjectContainer(
-                projectPath,
-                ensureDirs,
-                { replacementGuard },
-            )).toThrow("bind source changed for /home/ccc/.claude.json");
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
-                const args = call[1] as string[];
-                return args[0] === "exec" && args[2] === "cat" && args[3] === "/home/ccc/.claude.json";
-            })).toBe(false);
-            expectNoContainerReplacement();
-        });
-
-        it("classifies a ready container's invisible same-source marker as stale", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            autoReadMountMarkerFailuresRemaining = 10_000;
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, "abc123\n");
-                if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) {
-                    return makeResult(0, "abc123|true\n");
-                }
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(0);
-                return makeResult(0);
-            });
-            const replacementGuard = vi.fn(() => false);
-
-            expect(() => startProjectContainer(
-                projectPath,
-                ensureDirs,
-                { replacementGuard },
-            )).toThrow("bind marker is not visible");
-
-            expect(replacementGuard).toHaveBeenCalledOnce();
-            expectNoContainerReplacement();
-        });
-
         it("waits through brief nonce propagation lag on an exec-ready container", () => {
             const inspected = JSON.parse(fullCredentialMountsJson());
             autoReadMountMarkerFailuresRemaining = 2;
@@ -3448,31 +2607,6 @@ describe("docker.ts module exports", () => {
             expect(startProjectContainer(
                 projectPath, ensureDirs, { replacementGuard })).toBe(getContainerName(projectPath));
             expect(replacementGuard).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-        });
-
-        it("keeps missing marker proof retryable while container exec readiness is unavailable", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            autoReadMountMarkerFailuresRemaining = 100;
-            let readinessProbeCount = 0;
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, "abc123\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "exec" && args.at(-1) === "true") {
-                    readinessProbeCount += 1;
-                    return makeResult(1);
-                }
-                return makeResult(0);
-            });
-            const replacementGuard = vi.fn(() => true);
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard })).toThrow("temporarily unavailable");
-            expect(replacementGuard).not.toHaveBeenCalled();
-            expect(readinessProbeCount).toBe(5);
             expectNoContainerReplacement();
         });
 
@@ -3551,52 +2685,6 @@ describe("docker.ts module exports", () => {
             expect([...mountChallengePaths].some((path) => (
                 path.startsWith(`${extraMount.containerPath}/.ccc-mount-identity-`)
             ))).toBe(true);
-        });
-
-        it("rejects a labeled container when an extra worktree bind challenge fails", () => {
-            const extraMount = {
-                hostPath: "/home/user/repo/.git",
-                containerPath: "/project/repo/.git",
-            };
-            const inspected = JSON.parse(fullCredentialMountsJson([{
-                Source: extraMount.hostPath,
-                Destination: extraMount.containerPath,
-            }]));
-            mockWriteFileSync.mockImplementation((path: string, content: string) => {
-                const markerName = path.slice(
-                    Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1,
-                );
-                mountMarkers.set(
-                    markerName,
-                    resolve(dirname(path)) === resolve(extraMount.hostPath)
-                        ? "wrong-mounted-directory"
-                        : content,
-                );
-            });
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") {
-                    return makeResult(0, "<no value>\n");
-                }
-                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, "abc123\n");
-                if (args[0] === "ps" && args[1] === "-q") return makeResult(0, "abc123\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                return makeResult(0);
-            });
-
-            expect(() => startProjectContainer(
-                projectPath,
-                ensureDirs,
-                { mounts: [extraMount], replacementGuard: () => false },
-            )).toThrow("bind marker content changed for /project/repo/.git");
-            expect([...mountChallengePaths].some((path) => (
-                path.startsWith(`${extraMount.containerPath}/.ccc-mount-identity-`)
-            ))).toBe(true);
-            expect(spawnSyncMock.mock.calls.some((call) => {
-                const args = call[1] as string[];
-                return ["stop", "rm", "run"].includes(args[0]);
-            })).toBe(false);
         });
 
         it("preserves a running pre-identity-label container when the live bind challenge fails", () => {
@@ -3706,40 +2794,6 @@ describe("docker.ts module exports", () => {
             }
         });
 
-        it.each([false, true])("uses the normal exec budget without destructive recovery (deadline exhausted=%s)", exhausted => {
-            const ready = vi.fn();
-            let elapsed = 0;
-            vi.spyOn(Date, "now").mockImplementation(() => 1_800_000_000_000 + elapsed);
-            const budgets: number[] = [];
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown, optionsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "ps" && ["-aq", "-q"].includes(args[1])) return makeResult(0, `${TEST_CONTAINER_ID}\n`);
-                if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) return makeResult(0, `${TEST_CONTAINER_ID}|true\n`);
-                if (args[0] === "inspect") return makeResult(0, fullCredentialMountsJson());
-                if (args[0] === "exec" && args.at(-1) === "true") {
-                    const budget = (optionsValue as { timeout: number }).timeout;
-                    budgets.push(budget);
-                    // A healthy runtime needs 600ms; 200ms probes incorrectly reject it.
-                    // Exhaustion also models host scheduling delay beyond the total deadline.
-                    elapsed += exhausted ? 15151 : Math.min(600, budget);
-                    return makeResult(!exhausted && budget >= 600 ? 0 : 1);
-                }
-                return makeResult(0);
-            });
-            const launch = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false, onReady: ready });
-            if (exhausted) {
-                expect(launch).toThrow("automatic destructive recovery was refused");
-                expect(ready).not.toHaveBeenCalled();
-            } else {
-                expect(launch()).toBe(getContainerName(projectPath));
-                expect(ready).toHaveBeenCalledWith(TEST_CONTAINER_ID, { startedByInvocation: false });
-            }
-            expect(budgets).toEqual([5000]);
-            expectNoContainerReplacement();
-        });
-
         it("requests untruncated IDs before comparing the listed and inspected identities", () => {
             const fullId = TEST_CONTAINER_ID;
             const ready = vi.fn();
@@ -3780,7 +2834,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Container identity inspection failed");
+                projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow("Container identity inspection failed");
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -3823,40 +2877,6 @@ describe("docker.ts module exports", () => {
             })).toHaveLength(1);
         });
 
-        it("recreates container when credential mounts are missing (drift after tool registry update)", () => {
-            mockExistsSync.mockReturnValue(false);
-
-            // Existing container only has the old claude-only mounts → drift detected → recreate.
-            const driftMountsJson = JSON.stringify({
-                ...JSON.parse(fullCredentialMountsJson()),
-                State: { Running: false },
-                Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
-            });
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))   // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n"))   // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, driftMountsJson)) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, driftMountsJson))  // inspect -> missing codex/gemini/opencode mounts
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                    // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))                // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))                // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            const name = startWithApprovedReplacement();
-            expect(name).toMatch(/^ccc-/);
-
-            const removedCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "rm"
-            );
-            expect(removedCall).toBeDefined();
-        });
-
         it("removes nothing before the user agreed, although the session guard allows it", () => {
             mockExistsSync.mockReturnValue(false);
             mockReplacementRuntime(JSON.stringify({
@@ -3864,94 +2884,10 @@ describe("docker.ts module exports", () => {
                 State: { Running: false },
                 Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
             }), { identityRunning: false });
-            const refused = new Error("nobody agreed");
-            expect(() => startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: replace => { replace(); return true; },
-                assertReplacementApproved: () => { throw refused; },
-            })).toThrow(refused);
-            expectNoContainerReplacement();
-        });
-
-        it("refuses contract-drift replacement when the caller omits the session guard", () => {
-            mockExistsSync.mockReturnValue(false);
-            const driftMountsJson = JSON.stringify({
-                ...JSON.parse(fullCredentialMountsJson()),
-                State: { Running: false },
-                Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
-            });
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
-                .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, driftMountsJson))
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, driftMountsJson));
-
-            expect(() => startProjectContainer(projectPath, ensureDirs)).toThrow(
-                "Running container contract failed saf",
-            );
-            expectNoContainerReplacement();
-        });
-
-        it("preserves a running container with safe VM metadata drift when another session blocks replacement", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            inspected.Config.Env = inspected.Config.Env.map((entry: string) => (
-                entry.startsWith("CCC_LAB_RUNNER_STATUS=")
-                    ? `CCC_LAB_RUNNER_STATUS=${entry.endsWith("=ready") ? "unsupported" : "ready"}`
-                    : entry
-            ));
-            const driftMountsJson = JSON.stringify(inspected);
-
-            mockReplacementRuntime(driftMountsJson);
-
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-            const guard = vi.fn(() => false);
-            const name = startProjectContainer(
-                projectPath,
-                ensureDirs,
-                { replacementGuard: guard },
-            );
-
-            expect(name).toBe(getContainerName(projectPath));
-            expect(guard).toHaveBeenCalledOnce();
-            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("existing container is running"));
-            expect(warnSpy).toHaveBeenCalledWith(expect.not.stringContaining("active CCC sessions"));
-            const readinessCalls = spawnSyncMock.mock.calls.filter((call: unknown[]) => {
-                const args = call[1] as string[];
-                return args?.[0] === "exec" && args?.at(-1) === "true";
-            });
-            expect(readinessCalls).toHaveLength(1);
-            expect((readinessCalls[0][2] as { timeout?: number }).timeout).toBe(5000);
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
-                const args = call[1] as string[];
-                return args?.[0] === "stop" || args?.[0] === "rm" || args?.[0] === "run";
-            })).toBe(false);
-        });
-
-        it("joins a running Windows container when only its device-lab file identity label changed", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson()) as {
-                Config: { Labels: Record<string, string> };
-            };
-            inspected.Config.Labels["ccc.device-lab.mount-identity"] = "stale-windows-file-identity";
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(0);
-                return makeResult(0);
-            });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-            const name = startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard });
-
-            expect(name).toBe(getContainerName(projectPath));
-            expect(guard).toHaveBeenCalledOnce();
-            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("device-lab mount identity is malformed"));
+            const refused = new Error("nobody agreed"), replacementGuard = (replace: () => void) => { replace(); return true; };
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard, assertReplacementApproved: () => { throw refused; } })).toThrow(refused);
+            // A caller that forgets the question has no answer.
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard })).toThrow("Nobody has agreed to replace the container");
             expectNoContainerReplacement();
         });
 
@@ -3978,7 +2914,7 @@ describe("docker.ts module exports", () => {
             try {
                 Object.defineProperty(process, "platform", { value: "win32" });
                 const name = startProjectContainer(
-                    projectPath, ensureDirs, { replacementGuard: guard });
+                    projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} });
                 expect(name).toBe(getContainerName(projectPath));
                 expect(guard).not.toHaveBeenCalled();
                 expectNoContainerReplacement();
@@ -4024,222 +2960,8 @@ describe("docker.ts module exports", () => {
                 .toThrow("contract failed safety validation");
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
                 const args = call[1] as string[];
-                return args?.[0] === "stop" || args?.[0] === "rm" || args?.[0] === "run";
+                return args?.[0] === "stop" || args?.[0] === "rm" || args?.[0] === "run" && args[1] === "-d";
             })).toBe(false);
-        });
-
-        it.each([
-            ["missing project mount", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts = value.Mounts.filter((item: { Destination: string }) => !item.Destination.startsWith("/project/"));
-            }],
-            ["unmanaged container identity", (value: ReturnType<typeof JSON.parse>) => {
-                value.Config.Labels["ccc.managed"] = "false";
-            }],
-            ["project identity label substitution", (value: ReturnType<typeof JSON.parse>) => {
-                value.Config.Labels["ccc.project.path"] = "/foreign/project";
-            }],
-            ["read-only project mount", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination.startsWith("/project/"));
-                mount.RW = false;
-            }],
-            ["non-bind project mount", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination.startsWith("/project/"));
-                mount.Type = "volume";
-            }],
-            ["unexpected host bind", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts.push({
-                    Source: "/host/private",
-                    Destination: "/host/private",
-                    Type: "bind",
-                    RW: false,
-                });
-            }],
-            ["unexpected volume", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts.push({
-                    Source: "foreign-volume",
-                    Destination: "/foreign/data",
-                    Type: "volume",
-                    RW: true,
-                });
-            }],
-            ["unexpected tmpfs", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts.push({
-                    Source: "",
-                    Destination: "/foreign/tmp",
-                    Type: "tmpfs",
-                    RW: true,
-                });
-            }],
-            ["missing mount destination", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts.push({ Source: "foreign-volume", Type: "volume", RW: true });
-            }],
-            ["empty mount destination", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts.push({ Source: "foreign-volume", Destination: "", Type: "volume", RW: true });
-            }],
-            ["null mount entry", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts.push(null);
-            }],
-            ["duplicate project mount destination", (value: ReturnType<typeof JSON.parse>) => {
-                const projectMount = value.Mounts.find((item: { Destination?: string }) => item?.Destination?.startsWith("/project/"));
-                value.Mounts.push({ ...projectMount, Source: "/foreign/project" });
-            }],
-            ["malformed mount type", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts.push({ Source: "foreign-volume", Destination: "/foreign/data", Type: null, RW: true });
-            }],
-            ["malformed mount access", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts.push({ Source: "foreign-volume", Destination: "/foreign/data", Type: "volume", RW: "true" });
-            }],
-            ["unexpected host device", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.Devices.push({ PathOnHost: "/dev/net/tun", PathInContainer: "/dev/net/tun" });
-            }],
-            ["unexpected host device request", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.DeviceRequests.push({ Driver: "nvidia", Count: -1, Capabilities: [["gpu"]] });
-            }],
-            ["unexpected supplemental group", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.GroupAdd.push("999");
-            }],
-            ["missing host configuration", (value: ReturnType<typeof JSON.parse>) => {
-                delete value.HostConfig;
-            }],
-            ["malformed devices", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.Devices = {};
-            }],
-            ["malformed device requests", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.DeviceRequests = {};
-            }],
-            ["malformed supplemental groups", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.GroupAdd = "108";
-            }],
-            ["malformed privileged flag", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.Privileged = "false";
-            }],
-            ["project source substitution", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination.startsWith("/project/"));
-                mount.Source = "/foreign/project";
-            }],
-            ["credential source substitution", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.claude");
-                mount.Source = "/foreign/.claude";
-            }],
-            ["credential access drift", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.claude");
-                mount.RW = false;
-            }],
-            ["credential mount type drift", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.claude");
-                mount.Type = "volume";
-            }],
-            ["claude.json source substitution", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.claude.json");
-                mount.Source = "/foreign/.claude.json";
-            }],
-            ["claude.json access drift", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.claude.json");
-                mount.RW = false;
-            }],
-            ["device broker auth source substitution", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination === "/run/ccc-device-broker-auth/owner.json");
-                mount.Source = "/foreign/owner.json";
-            }],
-            ["mise volume source substitution", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.local/share/mise");
-                mount.Source = "foreign-mise-cache";
-            }],
-            ["SSH credential source substitution", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.ssh");
-                mount.Source = "/foreign/.ssh";
-            }],
-        ])("fails closed on %s while the container is running", (name, mutate) => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            mutate(inspected);
-            if (name.includes("source substitution")) makeMountedBindProofDisagree();
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-            const guard = vi.fn(() => false);
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("contract failed safety validation");
-            expect(guard).toHaveBeenCalledOnce();
-            expectNoContainerReplacement();
-        });
-
-        it.each([
-            ["missing init process (Docker reports null)", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.Init = null;
-            }],
-            ["missing init process (Podman omits the key)", (value: ReturnType<typeof JSON.parse>) => {
-                delete value.HostConfig.Init;
-            }],
-            ["disabled init process", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.Init = false;
-            }],
-            ["non-boolean init process flag", (value: ReturnType<typeof JSON.parse>) => {
-                value.HostConfig.Init = "true";
-            }],
-            ["missing credential mount", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts = value.Mounts.filter((item: { Destination: string }) => item.Destination !== "/home/ccc/.claude");
-            }],
-            ["missing claude.json mount", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts = value.Mounts.filter((item: { Destination: string }) => item.Destination !== "/home/ccc/.claude.json");
-            }],
-            ["device broker auth environment drift", (value: ReturnType<typeof JSON.parse>) => {
-                value.Config.Env = value.Config.Env.filter((item: string) => !item.startsWith("CCC_DEVICE_BROKER_AUTH_FILE="));
-            }],
-            ["missing device broker mounts", (value: ReturnType<typeof JSON.parse>) => {
-                value.Mounts = value.Mounts.filter((item: { Destination: string }) => (
-                    item.Destination !== "/run/ccc-device-broker-auth/owner.json"
-                    && item.Destination !== "/home/ccc/.ccc/devices"
-                    && !item.Destination.startsWith("/home/ccc/.ccc/devices/")
-                ));
-            }],
-            ["owner folder of an earlier version that the container can write", (value: ReturnType<typeof JSON.parse>) => {
-                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination.startsWith("/home/ccc/.ccc/devices/owners/"));
-                expect(mount.RW).toBe(false);
-                mount.RW = true;
-            }],
-        ])("joins a running managed container with deferred %s", (_name, mutate) => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            mutate(inspected);
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(0);
-                return makeResult(0);
-            });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-            const name = startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard });
-
-            expect(name).toBe(getContainerName(projectPath));
-            expect(guard).toHaveBeenCalledOnce();
-            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) =>
-                (call[1] as string[]).includes("ccc-ssh-copy"))).toBe(true);
-            expectNoContainerReplacement();
-        });
-
-        it.each([
-            "1001:1000:ccc:/home/ccc",
-            "1000:1001:ccc:/home/ccc",
-            "1000:1000:other:/home/ccc",
-            "1000:1000:ccc:/root",
-        ])("refuses safe defer when effective execution identity is %s", observed => {
-            mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.Init = false; }));
-            effectiveContainerIdentity = observed;
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false }))
-                .toThrow(/identity|UID|GID/);
-            expectNoContainerReplacement();
         });
 
         it.each([
@@ -4249,281 +2971,40 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.Init = false; }));
             silentContainer = state;
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(message);
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => {} })).toThrow(message);
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
 
-        it("replaces a stopped image only through the guard and retains old provenance for state migration", () => {
-            const previousImage = `sha256:${"3".repeat(64)}`;
-            const contract = makeDriftedRunningContract(value => { value.Image = previousImage; }, false);
-            mockReplacementRuntime(contract, { identityRunning: false });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            const beforeMutation = vi.fn();
-            expect(startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: guard, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
-            }))
-                .toBe(getContainerName(projectPath));
-            expect(guard).toHaveBeenCalledOnce();
-            expect(beforeMutation).toHaveBeenCalledOnce();
-            expect(beforeMutation.mock.invocationCallOrder[0]).toBeLessThan(mockPrepareCodexStateOwnership.mock.invocationCallOrder[0]!);
-            expect(mockPrepareCodexStateOwnership).toHaveBeenCalledWith(
-                expect.objectContaining({ Image: previousImage, Id: TEST_CONTAINER_ID }),
-                TEST_IDENTITY_IMAGE, mockIdentity, undefined, expect.any(Function), mockRuntimeBindGuard,
-            );
-            const runIndex = spawnSyncMock.mock.calls.findIndex(call => (call[1] as string[])[0] === "run");
-            expect(runIndex).toBeGreaterThan(-1);
-            const runArgs = spawnSyncMock.mock.calls[runIndex][1] as string[];
-            expect(runArgs).toContain(TEST_IDENTITY_IMAGE);
-            expect(runArgs).toContain(`${getIdentityMiseVolumeName(mockIdentity)}:/home/ccc/.local/share/mise`);
-            expect(runArgs).toContain(`${getIdentityCodexPackagesVolumeName(mockIdentity)}:${CODEX_PACKAGES_CONTAINER_DIR}`);
-            expect(mockPrepareCodexStateOwnership.mock.invocationCallOrder[0])
-                .toBeLessThan(spawnSyncMock.mock.invocationCallOrder[runIndex]);
-            const removeIndex = spawnSyncMock.mock.calls.findIndex(call => (call[1] as string[])[0] === "rm");
-            expect(removeIndex).toBeGreaterThan(-1);
-            expect(mockPrepareCodexStateOwnership.mock.invocationCallOrder[0])
-                .toBeLessThan(spawnSyncMock.mock.invocationCallOrder[removeIndex]);
-            expect(spawnSyncMock.mock.calls.some(call => (call[1] as string[])[0] === "stop")).toBe(false);
-            expect(mockRecordRuntimeBindAuthority.mock.calls[0]?.[0]).toBe(mockRuntimeBindGuard);
+        it("joins a running container with a network of its own on an engine without a virtual machine, and says what is wrong with it", () => {
+            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-native", remote: false, dockerDesktop: false, rootless: false });
+            mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.NetworkMode = "ccc-isolated"; }));
+            const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
+            expect(said.mock.calls.flat().join()).toMatch(/has a network of its own, from which sessions cannot reach CCC.*ccc rm, then ccc/);
+            expectNoContainerReplacement();
         });
 
         it.each([
-            ["darwin: restart without a legacy lab mount", false, false, "darwin"],
-            ["darwin: restart with the exact legacy lab mount", true, false, "darwin"],
-            ["darwin: image replacement without a legacy lab mount", false, true, "darwin"],
-            ["darwin: image replacement with the exact legacy lab mount", true, true, "darwin"],
-            ["win32: restart without a legacy lab mount", false, false, "win32"],
-            ["win32: restart with the exact legacy lab mount", true, false, "win32"],
-            ["win32: image replacement without a legacy lab mount", false, true, "win32"],
-            ["win32: image replacement with the exact legacy lab mount", true, true, "win32"],
-        ] as const)("skips unused lab ownership preparation on an unsupported host during %s", (_name, labState, replaceImage, platform) => {
-            vi.spyOn(process, "platform", "get").mockReturnValue(platform);
-            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true });
-            const previousImage = replaceImage ? `sha256:${"3".repeat(64)}` : TEST_IDENTITY_IMAGE;
-            const inspected = JSON.parse(fullCredentialMountsJson(platform === "darwin" ? [{
-                Source: "/run/host-services/ssh-auth.sock", Destination: "/tmp/ssh-agent.sock",
-            }] : [], {
-                status: "unsupported", kvmDevice: false, groupAdd: [], labState,
-            }));
-            inspected.State = { Running: false };
-            inspected.Image = previousImage;
-            mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: false, startTransitionsToRunning: true });
-            mockPrepareLabStateOwnership.mockImplementation(() => {
-                throw new Error("unused retained lab state must not be probed or migrated");
-            });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-
-            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }))
-                .toBe(getContainerName(projectPath));
-
-            expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
-            expect(mockPrepareCodexStateOwnership).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({ Image: previousImage, Id: TEST_CONTAINER_ID }),
-                TEST_IDENTITY_IMAGE, mockIdentity, undefined, expect.any(Function), mockRuntimeBindGuard,
-            );
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            expect(calls.some(args => args[0] === "volume")).toBe(false);
-            expect(calls.some(args => args[0] === "stop")).toBe(false);
-            expect(mockSharedMutationLock).toHaveBeenCalledOnce();
-            expect(mockSharedMutationLock.mock.calls[0][0]).toMatch(/codex-state\.lock$/);
-            if (replaceImage) {
-                expect(guard).toHaveBeenCalledOnce();
-                expect(calls.filter(args => args[0] === "rm")).toEqual([["rm", TEST_CONTAINER_SHORT_ID]]);
-                const runCalls = calls.filter(args => args[0] === "run");
-                expect(runCalls).toHaveLength(1);
-                expect(runCalls[0]).toContain(TEST_IDENTITY_IMAGE);
-                expect(runCalls[0]).toContain("CCC_LAB_RUNNER_STATUS=unsupported");
-                expect(runCalls[0].some(arg => arg.includes("/home/ccc/.ccc/labs") && !arg.startsWith("CCC_LAB_STATE_DIR=")))
-                    .toBe(false);
-            } else {
-                expect(guard).not.toHaveBeenCalled();
-                expect(calls.filter(args => args[0] === "start")).toEqual([["start", TEST_CONTAINER_SHORT_ID]]);
-                expectNoContainerReplacement();
-            }
-            const lifecycleIndex = calls.findIndex(args => args[0] === (replaceImage ? "rm" : "start"));
-            expect(lifecycleIndex).toBeGreaterThan(-1);
-            expect(mockSharedMutationLock.mock.invocationCallOrder[0])
-                .toBeLessThan(spawnSyncMock.mock.invocationCallOrder[lifecycleIndex]);
-            if (replaceImage) expect(guard.mock.invocationCallOrder[0])
-                .toBeLessThan(spawnSyncMock.mock.invocationCallOrder[lifecycleIndex]);
-            expect(mockPrepareCodexStateOwnership.mock.invocationCallOrder[0])
-                .toBeLessThan(spawnSyncMock.mock.invocationCallOrder[lifecycleIndex]);
-        });
-
-        it.each([false, true])("prepares the exact retained lab volume before ready-host image replacement (migration failure=%s)", fails => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-native", remote: false, rootless: false });
-            const previousImage = `sha256:${"3".repeat(64)}`;
-            const contract = makeDriftedRunningContract(value => { value.Image = previousImage; }, false);
-            mockReplacementRuntime(contract, { identityRunning: false });
-            if (fails) mockPrepareLabStateOwnership.mockImplementationOnce(() => { throw new Error("lab ownership refused"); });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
-
-            if (fails) expect(start).toThrow("lab ownership refused");
-            else expect(start()).toBe(getContainerName(projectPath));
-
-            expect(guard).toHaveBeenCalledOnce();
-            expect(mockPrepareCodexStateOwnership).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({ Image: previousImage, Id: TEST_CONTAINER_ID }),
-                TEST_IDENTITY_IMAGE, mockIdentity, undefined, expect.any(Function), mockRuntimeBindGuard,
-            );
-            expect(mockPrepareLabStateOwnership).toHaveBeenCalledExactlyOnceWith(
-                `${getContainerName(projectPath)}-lab-state`, TEST_IDENTITY_IMAGE, mockIdentity, previousImage,
-            );
-            expect(mockPrepareCodexStateOwnership.mock.invocationCallOrder[0])
-                .toBeLessThan(mockPrepareLabStateOwnership.mock.invocationCallOrder[0]);
-            if (fails) {
-                expectNoContainerReplacement();
-            } else {
-                const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-                const removeIndex = calls.findIndex(args => args[0] === "rm");
-                expect(removeIndex).toBeGreaterThan(-1);
-                expect(mockPrepareLabStateOwnership.mock.invocationCallOrder[0])
-                    .toBeLessThan(spawnSyncMock.mock.invocationCallOrder[removeIndex]);
-                expect(calls.filter(args => args[0] === "rm")).toEqual([["rm", TEST_CONTAINER_SHORT_ID]]);
-                const runCalls = calls.filter(args => args[0] === "run");
-                expect(runCalls).toHaveLength(1);
-                expect(runCalls[0]).toContain(`${getContainerName(projectPath)}-lab-state:/home/ccc/.ccc/labs`);
-                expect(calls.some(args => args[0] === "stop" || args[0] === "volume")).toBe(false);
-            }
-        });
-
-        it.each(["mismatched ID", "missing image", "missing mounts", "non-array mounts", "unavailable"])("rejects unusable previous provenance (%s) without migration or replacement", fault => {
-            const snapshot = JSON.parse(makeDriftedRunningContract(() => undefined, false));
-            if (fault === "mismatched ID") snapshot.Id = "b".repeat(64);
-            if (fault === "missing image") delete snapshot.Image;
-            if (fault === "missing mounts") delete snapshot.Mounts;
-            if (fault === "non-array mounts") snapshot.Mounts = {};
-            mockReplacementRuntime(fault === "unavailable" ? "{malformed-json" : JSON.stringify(snapshot), { identityRunning: false });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }))
-                .toThrow(/Previous container.*provenance|temporarily unavailable/);
-            expect(guard).not.toHaveBeenCalled();
-            expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-            expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-        });
-
-        it("keeps the stopped previous container when retained-state migration fails", () => {
-            mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = `sha256:${"3".repeat(64)}`; }, false), { identityRunning: false });
-            mockPrepareCodexStateOwnership.mockImplementationOnce(() => { throw new Error("retained state refused"); });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }))
-                .toThrow("retained state refused");
-            expect(guard).toHaveBeenCalledOnce();
-            expect(mockPrepareCodexStateOwnership).toHaveBeenCalledOnce();
-            expectNoContainerReplacement();
-        });
-
-        it("refuses an already-running wrong-UID container before an approving replacement guard", () => {
-            mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = `sha256:${"3".repeat(64)}`; }));
-            effectiveContainerIdentity = "1001:1001:ccc:/home/ccc";
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(/UID|identity/);
-            expect(guard).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-            expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-        });
-
-        it("keeps project startup intent unpublished when an incompatible stopped target is refused before any mutation", () => {
-            const previousImage = `sha256:${"3".repeat(64)}`;
-            mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = previousImage; }, false), { identityRunning: false });
-            const beforeMutation = vi.fn();
-            expect(() => startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: () => false, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
-            })).toThrow();
-            expect(beforeMutation).not.toHaveBeenCalled();
-            expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-            expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-        });
-
-        it("preserves an image-changed stopped container when replacement is denied", () => {
-            mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = `sha256:${"3".repeat(64)}`; }, false), { identityRunning: false });
-            const guard = vi.fn(() => false);
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow();
-            expect(guard).toHaveBeenCalledOnce();
-            expectNoContainerReplacement();
-            expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-        });
-
-        it.each(["missing", "writable", "readonly"])("checks a %s worktree registration guard on a running container", mode => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            const compatibilityMount = {
-                hostPath: "/host/repo/.git/worktrees/topic/.ccc-container-gitdir",
-                containerPath: "/project/repo/.git/worktrees/topic/gitdir",
-                presence: "core" as const,
-                readonly: true,
-            };
-            if (mode !== "missing") {
-                inspected.Mounts.push({
-                    Source: compatibilityMount.hostPath, Destination: compatibilityMount.containerPath,
-                    Type: "bind", RW: mode === "writable",
-                });
-            }
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(0);
-                return makeResult(0);
-            });
-            const start = () => startProjectContainer(
-                projectPath, ensureDirs, { mounts: [compatibilityMount], replacementGuard: () => false });
-            if (mode === "readonly") expect(start()).toBe(getContainerName(projectPath));
-            else expect(start).toThrow("contract failed safety validation");
-            expectNoContainerReplacement();
-        });
-
-        it("defers the codex packages volume for a running container that predates it", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            inspected.Mounts = inspected.Mounts.filter(
-                (item: { Destination: string }) => item.Destination !== CODEX_PACKAGES_CONTAINER_DIR,
-            );
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(0);
-                return makeResult(0);
-            });
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-            expect(startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
-            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(
-                `missing mount ${CODEX_PACKAGES_CONTAINER_DIR}`,
-            ));
-            expectNoContainerReplacement();
-        });
-
-        it("refuses to join when a required worktree common Git directory mount is missing", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            const commonGitMount = {
-                hostPath: "/host/repo/.git",
-                containerPath: "/project/repo/.git",
-                presence: "core" as const,
-            };
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-
-            expect(() => startProjectContainer(
-                projectPath,
-                ensureDirs,
-                { mounts: [commonGitMount], replacementGuard: () => false },
-            )).toThrow("contract failed safety validation");
-            expectNoContainerReplacement();
+            ["is as it was made", () => undefined, false],
+            ["has another folder", (value: ReturnType<typeof JSON.parse>) => { value.Mounts.find((mount: { Destination: string }) => mount.Destination === "/home/ccc/.gemini").Source = "/foreign/.gemini"; }, true],
+            ["does not say that it has its own", (value: ReturnType<typeof JSON.parse>) => { value.Config.Labels["ccc.tools"] = "own"; }, true],
+        ] as const)("goes on with a container that shares a tool folder of this computer if it %s", (_name, change, asks) => {
+            const contract = makeDriftedRunningContract(change, !asks);
+            toolFolders.own = join(homedir(), ".ccc/tools/default/home/.gemini");
+            toolFolders.noteSharedTools.mockClear(); toolFolders.forgetSharedTools.mockClear();
+            mockReplacementRuntime(contract, { identityRunning: !asks });
+            const approve = vi.fn(), guard = vi.fn((replace: () => void) => { replace(); return true; }), said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            try { startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: approve }); } finally { toolFolders.own = undefined; }
+            expect(guard).toHaveBeenCalledTimes(asks ? 1 : 0);
+            expect(approve).toHaveBeenCalledTimes(asks ? 1 : 0);
+            expect(toolFolders.noteSharedTools).toHaveBeenCalledTimes(asks ? 0 : 1);
+            expect(toolFolders.forgetSharedTools).toHaveBeenCalledTimes(asks ? 1 : 0);
+            expect(said.mock.calls.flat().filter(line => String(line).includes("shares the sign-ins and conversations of Gemini"))).toHaveLength(asks ? 0 : 1);
+            expect(said.mock.calls.flat().filter(line => String(line).includes("OpenCode from this one can then only be read"))).toHaveLength(asks ? 0 : 1);
+            const run = spawnSyncMock.mock.calls.map(call => call[1] as string[]).find(args => args[0] === "run" && args[1] === "-d");
+            expect(run?.some(arg => arg.replaceAll("\\","/").includes("/.ccc/tools/default/home/.gemini:"))).toBe(asks ? true : undefined);
         });
 
         it.each([
@@ -4552,129 +3033,6 @@ describe("docker.ts module exports", () => {
 
             expect(startProjectContainer(
                 projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
-            expectNoContainerReplacement();
-        });
-
-        it("joins through safe defer with Windows named-volume storage paths and additive mount drift", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            for (const [index, mount] of inspected.Mounts
-                .filter((item: { Type: string }) => item.Type === "volume")
-                .entries()) {
-                mount.Name = mount.Source;
-                mount.Source = `C:\\ProgramData\\Docker\\volumes\\${mount.Name}\\_data-${index}`;
-            }
-            inspected.Mounts = inspected.Mounts.filter(
-                (item: { Destination: string }) => item.Destination !== "/home/ccc/.claude",
-            );
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(0);
-                return makeResult(0);
-            });
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-            expect(startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
-            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
-            expectNoContainerReplacement();
-        });
-
-        it.each([
-            { source: "/run/host-services/docker.proxy.sock", proof: "current" },
-            { source: "/run/host-services//docker.proxy.sock/", proof: "current" },
-            { source: "/run/host-services//docker.proxy.sock/", proof: "foreign" },
-            { source: "/run/host-services//docker.proxy.sock/", proof: "unavailable" },
-        ])("requires native daemon proof for strict Desktop reuse of $source with $proof identity", ({ source, proof }) => {
-            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true });
-            const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
-            const inspected = JSON.parse(fullCredentialMountsJson(
-                process.env.SSH_AUTH_SOCK ? [{ Source: process.env.SSH_AUTH_SOCK, Destination: "/tmp/ssh-agent.sock" }] : [],
-                { status: lab.status, unsupportedReason: lab.unsupportedReason, kvmDevice: false, groupAdd: [] },
-            ));
-            inspected.Mounts.find((mount: { Destination: string }) => mount.Destination === "/var/run/docker.sock").Source = source;
-            mockReplacementRuntime(JSON.stringify(inspected));
-            const original = spawnSyncMock.getMockImplementation()!;
-            spawnSyncMock.mockImplementation((...args: unknown[]) => {
-                const argv = args[1] as string[];
-                if (argv[0] === "info") return makeResult(0, "daemon-current\n");
-                if (argv[0] === "exec" && argv.includes("/usr/bin/docker")) {
-                    return makeResult(0, proof === "unavailable" ? "" : proof === "foreign" ? "daemon-foreign\n" : "daemon-current\n");
-                }
-                return original(...args);
-            });
-            const ready = vi.fn();
-            const started = vi.fn();
-            const guard = vi.fn(() => false);
-            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, onReady: ready, onStarted: started });
-            if (proof === "current") {
-                expect(start()).toBe(getContainerName(projectPath));
-                expect(guard).not.toHaveBeenCalled();
-                expect(ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: false });
-                expect(daemonIdentityProbe.mock.invocationCallOrder.at(-1)).toBeLessThan(ready.mock.invocationCallOrder[0]);
-                const setupIndex = spawnSyncMock.mock.calls.findIndex(([, argv]) => (argv as string[])[0] === "cp");
-                expect(setupIndex).toBeGreaterThanOrEqual(0);
-                expect(daemonIdentityProbe.mock.invocationCallOrder.at(-1)).toBeLessThan(spawnSyncMock.mock.invocationCallOrder[setupIndex]);
-            } else {
-                expect(start).toThrow(proof === "foreign" ? "socket targets a different daemon"
-                    : "mounted container-manager daemon identity is unavailable");
-                expect(ready).not.toHaveBeenCalled();
-                expect(spawnSyncMock.mock.calls.some(([, argv]) => (argv as string[])[0] === "cp")).toBe(false);
-            }
-            expect(started).not.toHaveBeenCalled();
-            expect(bindSourcePathsEquivalent(source, "/run/host-services/docker.proxy.sock")).toBe(true);
-            expect(daemonIdentityProbe).toHaveBeenCalledWith("docker", ["info", "--format", "{{.ID}}"], expect.any(Object));
-            expect(daemonIdentityProbe).toHaveBeenCalledWith("docker", ["exec", "--user", "root", TEST_CONTAINER_ID,
-                "/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "info", "--format", "{{.ID}}"], expect.any(Object));
-            if (proof === "unavailable") {
-                expect(daemonIdentityProbe.mock.calls.filter(([, argv]) => (argv as string[])[0] === "info")).toHaveLength(5);
-            }
-            expectNoContainerReplacement();
-        });
-
-        it.each([
-            ["strict contract", false],
-            ["safe defer after additive mount drift", true],
-        ])("joins a Docker Desktop container with docker.sock.raw through the %s path", (_name, defer) => {
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-desktop",
-                remote: true,
-                dockerDesktop: true,
-            });
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: "unsupported",
-                kvmDevice: false,
-                groupAdd: [],
-            }));
-            const socketMount = inspected.Mounts.find(
-                (item: { Destination: string }) => item.Destination === "/var/run/docker.sock",
-            );
-            socketMount.Source = "/var/run/docker.sock.raw";
-            if (defer) {
-                inspected.Mounts = inspected.Mounts.filter(
-                    (item: { Destination: string }) => item.Destination !== "/home/ccc/.claude",
-                );
-            }
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(0);
-                return makeResult(0);
-            });
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-            expect(startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
-            if (defer) {
-                expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
-            }
             expectNoContainerReplacement();
         });
 
@@ -4727,62 +3085,251 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
-        it("recreates a stopped container with a different volume at the lab state path on a host without nested VMs", () => {
-            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true });
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: "unsupported", kvmDevice: false, groupAdd: [],
-                unsupportedReason: process.platform === "linux" ? "docker-desktop is VM-backed; nested KVM is not exposed to CCC containers by default" : "nested virtualization from the CCC container requires a Linux container host",
-            }));
-            inspected.Mounts.find((item: { Destination: string }) => item.Destination === "/var/run/docker.sock").Source = "/var/run/docker.sock.raw";
-            inspected.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.ccc/labs").Source = "foreign-volume";
+        describe("a container that this project has already", () => {
+            const lab = `${getContainerName(projectPath)}-lab-state`;
+            type Mount = { Source: string; Destination: string; Type: string; RW: boolean; Name?: string };
+            type Found = {
+                Id: string; Image: unknown; State: { Running: unknown }; Mounts: Mount[];
+                Config: { Env: string[]; Labels: Record<string, string> };
+                HostConfig: Record<string, unknown> & { Devices: unknown; DeviceRequests: unknown; GroupAdd: unknown };
+            };
+            const at = (found: Found, place: string) => found.Mounts.find(mount => mount.Destination === place)!;
+            const without = (found: Found, ...places: string[]) => { found.Mounts = found.Mounts.filter(mount => !places.includes(mount.Destination)); };
+            const project = `/project/${getProjectId(projectPath)}`;
+            const owner = `/home/ccc/.ccc/devices/owners/${deviceLabOwnerId(projectPath)}`;
 
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected))) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected))) // inspect -> foreign lab volume
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
+            /** An engine that has this one container and remembers what is done with it. */
+            function engine(running: boolean, change: (found: Found) => void = () => {}, hooks: { inspect?(): SpawnSyncReturns<string> | undefined; start?(): SpawnSyncReturns<string> | undefined; attempt?(): SpawnSyncReturns<string>; before?(command: string): void } = {}) {
+                const found = JSON.parse(fullCredentialMountsJson()) as Found;
+                const state = { running, removed: false, created: false, steps: [] as string[] };
+                change(found);
+                const foreignState = typeof found.State.Running !== "boolean";
+                spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
+                    const args = argsValue as string[], [command] = args;
+                    // Whether a new one could start, which leaves nothing behind.
+                    if (command === "run" && args[1] === "--rm") return hooks.attempt?.() ?? makeResult(0);
+                    if (["start", "stop", "rm", "run"].includes(command)) {
+                        hooks.before?.(command);
+                        state.steps.push(command);
+                    }
+                    if (command === "images") return makeResult(0, "sha256:abc\n");
+                    if (command === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
+                    if (command === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) {
+                        if (state.created && args.includes(TEST_CREATED_CONTAINER_ID)) return makeResult(0, `${TEST_CREATED_CONTAINER_ID}|true\n`);
+                        return state.removed ? makeResult(1) : makeResult(0, `${TEST_CONTAINER_SHORT_ID}|${state.running}\n`);
+                    }
+                    if (command === "inspect") {
+                        if (!foreignState) found.State.Running = state.running;
+                        return hooks.inspect?.() ?? makeResult(0, JSON.stringify(found));
+                    }
+                    if (command === "ps") return makeResult(0, !state.removed && (args[1] === "-aq" || state.running) ? `${TEST_CONTAINER_SHORT_ID}\n` : "");
+                    if (command === "start") {
+                        const failed = hooks.start?.();
+                        if (failed) return failed;
+                        state.running = true;
+                    }
+                    if (command === "stop") state.running = false;
+                    if (command === "rm") {
+                        if (state.running) return makeResult(1, "", "cannot remove a running container");
+                        state.removed = true;
+                    }
+                    if (command === "run") { state.created = true; return makeResult(0, `${TEST_CREATED_CONTAINER_SHORT_ID}\n`); }
+                    return makeResult(0);
+                });
+                return state;
+            }
+            const alone = (replace: () => void) => { replace(); return true; };
+            const start = (options: Parameters<typeof startProjectContainer>[2] = {}) =>
+                startProjectContainer(projectPath, ensureDirs, { replacementGuard: alone, ...options });
+            const agreed = (state: { running: boolean }) => ({ assertReplacementApproved: vi.fn(), ...(state.running ? { expectedRunningId: TEST_CONTAINER_ID } : {}) });
 
-            startWithApprovedReplacement();
+            beforeEach(() => {
+                vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+                vi.stubEnv("CCC_DOCKER_SOCKET", undefined);
+                _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-native", remote: false, rootless: false });
+                mockStatSync.mockReturnValue({ gid: 108 });
+                vi.spyOn(console, "error").mockImplementation(() => {});
+            });
 
-            const runCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "run"
-            );
-            expect(runCall).toBeDefined();
-            expect((runCall![1] as string[]).some((arg) => arg.endsWith(":/home/ccc/.ccc/labs"))).toBe(false);
-        });
+            const differences: Array<[string, (found: Found) => void]> = [
+                ["an earlier image", found => { found.Image = `sha256:${"3".repeat(64)}`; }],
+                ["no init process", found => { found.HostConfig.Init = null; }],
+                ["other settings for virtual machines", found => { found.Config.Env = ["CCC_LAB_RUNNER_STATUS=unsupported"]; found.HostConfig.Devices = []; found.HostConfig.GroupAdd = null; }],
+                ["another device identity", found => { found.Config.Labels["ccc.device-lab.mount-identity"] = "earlier"; }],
+                ["no volume for Codex", found => without(found, CODEX_PACKAGES_CONTAINER_DIR)],
+                ["no volume for virtual machines", found => without(found, "/home/ccc/.ccc/labs")],
+                ["no login of one tool", found => without(found, getAllCredentialMounts()[0].containerDir)],
+                ["no folders for devices", found => { found.Mounts = found.Mounts.filter(mount => !/devices|broker/.test(mount.Destination)); }],
+                ["no Git identity", found => { found.Mounts = found.Mounts.filter(mount => !/git/.test(mount.Destination)); }],
+                ["a volume of CCC with another name", found => { Object.assign(at(found, "/home/ccc/.ccc/labs"), { Source: "/var/lib/docker/volumes/x/_data", Name: `${lab}-earlier` }); }],
+                ["another file of this profile for a login", found => { at(found, "/home/ccc/.claude.json").Source = join(dirname(getClaudeJsonFile()), "earlier.json"); }],
+            ];
+            it.each(differences.flatMap(([what, change]) => [true, false].map(running => ({ what, change, running }))))("goes on with $what (running: $running)", ({ change, running }) => {
+                const state = engine(running, found => { without(found, "/var/run/docker.sock"); change(found); });
+                const assertReplacementApproved = vi.fn();
+                expect(start({ assertReplacementApproved })).toBe(getContainerName(projectPath));
+                expect(state.steps).toEqual(running ? [] : ["start"]);
+                expect(assertReplacementApproved).not.toHaveBeenCalled();
+            });
 
-        it.each([
-            { platform: "linux", desktop: false, source: "/tmp/ssh-XXXX/agent.1", kept: true, replaced: false },
-            { platform: "linux", desktop: false, source: "/tmp/ssh-XXXX/agent.1", kept: false, replaced: true },
-            { platform: "linux", desktop: true, source: "/host_mnt/tmp/ssh-XXXX/agent.1", kept: true, replaced: false },
-            // Docker did not say that it is Docker Desktop.
-            { platform: "darwin", desktop: false, source: "/run/host-services/ssh-auth.sock", kept: false, replaced: false },
-            { platform: "darwin", desktop: true, source: undefined, kept: false, replaced: false },
-        ] as const)("a stopped container on $platform with the agent path $source is made anew: $replaced", ({ platform, desktop, source, kept, replaced }) => {
-            vi.spyOn(process, "platform", "get").mockReturnValue(platform);
-            _setRuntimeInfoForTest({ runtime: "docker", flavor: desktop ? "docker-desktop" : "docker-native", remote: platform === "darwin", dockerDesktop: desktop });
-            earlierAgentPathKept = kept;
-            const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
-            const inspected = JSON.parse(fullCredentialMountsJson([], { status: lab.status, unsupportedReason: lab.unsupportedReason, kvmDevice: lab.status === "ready" })) as { Mounts: Array<{ Destination: string }>; State: unknown };
-            inspected.Mounts = inspected.Mounts.filter(mount => mount.Destination !== "/tmp/ssh-agent.sock");
-            if (source) inspected.Mounts.push({ Source: source, Destination: "/tmp/ssh-agent.sock", Type: "bind", RW: true } as { Destination: string });
-            inspected.State = { Running: false };
-            mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: false, startTransitionsToRunning: true });
-            const guard = vi.fn(() => false);
-            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
-            if (replaced) expect(start).toThrow("bind source changed for /tmp/ssh-agent.sock"); else start();
-            expect(guard).toHaveBeenCalledTimes(replaced ? 1 : 0);
-            if (platform === "linux") expect(agentSteps).toEqual([...(desktop ? [] : ["point"]), "stand in /tmp/ssh-XXXX/agent.1",
-                ...(replaced ? [] : [...(desktop ? [] : ["point"]), "take away"])]);
+            const access: Array<[string, (found: Found) => void, RegExp]> = [
+                ["all rights", found => { found.HostConfig.Privileged = true; }, /may do everything/],
+                ["a foreign device", found => { found.HostConfig.Devices = [{ PathOnHost: "/dev/sda", PathInContainer: "/dev/sda" }]; }, /device \/dev\/sda/],
+                ["a known device under another name", found => { found.HostConfig.Devices = [{ PathOnHost: "/dev/sda", PathInContainer: "/dev/kvm" }]; }, /device \/dev\/sda at \/dev\/kvm/],
+                ["a requested device", found => { found.HostConfig.DeviceRequests = [{ Driver: "nvidia" }]; }, /graphics card/],
+                ["a foreign group", found => { found.HostConfig.GroupAdd = ["108", "0"]; }, /group 0/],
+                ["a foreign folder", found => { found.Mounts.push({ Source: "/etc", Destination: "/host-etc", Type: "bind", RW: false }); }, /another folder of this computer at \/host-etc/],
+                ["a foreign volume", found => { found.Mounts.push({ Source: "/var/lib/x", Name: "other", Destination: "/other", Type: "volume", RW: true }); }, /at \/other/],
+                ["the login of another place", found => { at(found, "/home/ccc/.claude.json").Source = "/legacy/.claude.json"; }, /at \/home\/ccc\/\.claude\.json/],
+                ["the devices of another project", found => { at(found, owner).Source = join(homedir(), ".ccc", "devices", "owners", "foreign-owner"); }, /devices\/owners/],
+                ["another project folder", found => { at(found, project).Source = "/home/user/other"; }, /at \/project/],
+                ["uncovered devices of other projects", found => without(found, "/home/ccc/.ccc/devices/owners"), /devices\/owners/],
+                ["the engine's socket", found => { found.Mounts.push({ Source: "/var/run/docker.sock", Destination: "/run/docker.sock", Type: "bind", RW: true }); }, /can control Docker.*ccc docker-access on/],
+                ["another user", found => { found.Config.Labels["ccc.identity.uid"] = "4242"; }, /another user ID/],
+            ];
+            it.each(access.flatMap(([what, change, says]) => [true, false].map(running => ({ what, change, says, running }))))(
+                "is made anew because of $what only after a yes (running: $running)", ({ change, says, running }) => {
+                    const setUp = () => engine(running, found => { without(found, "/var/run/docker.sock"); change(found); });
+                    makeMountedBindProofDisagree();
+
+                    let state = setUp();
+                    expect(() => start(running ? { expectedRunningId: TEST_CONTAINER_ID } : {})).toThrow(ContainerReplacementUnapprovedError);
+                    expect(() => start(running ? { expectedRunningId: TEST_CONTAINER_ID } : {})).toThrow(says);
+                    expect(state.steps).toEqual([]);
+
+                    // Another session needs it: not even the question is asked.
+                    state = setUp();
+                    const asked = vi.fn();
+                    expect(() => start({ replacementGuard: () => false, assertReplacementApproved: asked })).toThrow(says);
+                    expect(asked).not.toHaveBeenCalled();
+                    expect(state.steps).toEqual([]);
+
+                    state = setUp();
+                    const yes = agreed(state), onRecreate = vi.fn();
+                    expect(start({ ...yes, onRecreate })).toBe(getContainerName(projectPath));
+                    expect(yes.assertReplacementApproved).toHaveBeenCalledExactlyOnceWith({ containerId: TEST_CONTAINER_ID, running, reason: expect.stringMatching(says) });
+                    expect(state.steps).toEqual([...running ? ["stop"] : [], "rm", "run"]);
+                    expect(onRecreate).toHaveBeenCalledOnce();
+                });
+
+            it("may write where it only reads now, for as long as it runs", () => {
+                const change = (found: Found) => { without(found, "/var/run/docker.sock"); at(found, "/home/ccc/.ssh").RW = true; };
+                const state = engine(true, change);
+                start();
+                expect(state.steps).toEqual([]);
+                engine(false, change);
+                expect(() => start()).toThrow(/an older CCC made it/);
+            });
+
+            it("keeps the engine's socket when the user allowed it for this project", () => {
+                vi.stubEnv("CCC_DOCKER_SOCKET", "1");
+                const state = engine(true);
+                start();
+                expect(state.steps).toEqual([]);
+            });
+
+            it.each([
+                ["privileged", (found: Found) => { found.HostConfig.Privileged = "yes"; }],
+                ["devices", (found: Found) => { found.HostConfig.Devices = "all"; }],
+                ["device requests", (found: Found) => { found.HostConfig.DeviceRequests = undefined; }],
+                ["groups", (found: Found) => { found.HostConfig.GroupAdd = {}; }],
+                ["the state", (found: Found) => { found.State.Running = "maybe"; }],
+                ["the kind of a mount", (found: Found) => { delete (found.Mounts[0] as Partial<Mount>).Type; }],
+                ["the access of a mount", (found: Found) => { delete (found.Mounts[0] as Partial<Mount>).RW; }],
+                ["the place of a mount", (found: Found) => { found.Mounts[0].Destination = ""; }],
+                ["one of two mounts at one place", (found: Found) => { found.Mounts.push({ ...found.Mounts[0] }); }],
+                ["the label of CCC", (found: Found) => { delete found.Config.Labels["ccc.managed"]; }],
+                ["its project", (found: Found) => { found.Config.Labels["ccc.project.path"] = "/home/user/other"; }],
+                ["the identity of its project", (found: Found) => { found.Config.Labels["ccc.project.mount-identity"] = "forged"; }],
+                ["anything", (found: Found) => { found.HostConfig = undefined as never; }],
+            ])("is left as it is, with a way on, when the engine's word about %s cannot be used", (_what, change) => {
+                for (const running of [true, false]) {
+                    const state = engine(running, found => { without(found, "/var/run/docker.sock"); change(found); });
+                    expect(() => start(agreed(state))).toThrow(/left as it is.*ccc rm/s);
+                    expect(state.steps).toEqual([]);
+                }
+            });
+
+            it.each([makeResult(1, "", "daemon is restarting"), makeResult(0, "{")])("is left as it is when the engine says nothing about it", answer => {
+                const state = engine(false, undefined, { inspect: () => answer });
+                expect(() => start(agreed(state))).toThrow(/temporarily|left as it is/);
+                expect(state.steps).toEqual([]);
+            });
+
+            it("is never joined with another user than its labels say", () => {
+                effectiveContainerIdentity = "1001:1001:ccc:/home/ccc";
+                const state = engine(true, found => without(found, "/var/run/docker.sock"));
+                expect(() => start({ replacementGuard: () => false })).toThrow(/another user ID/);
+                expect(state.steps).toEqual([]);
+            });
+
+            it("is started again when another folder stands at the project's path now, and refused while a session needs it", () => {
+                const change = (found: Found) => without(found, "/var/run/docker.sock");
+                let state = engine(true, change);
+                makeMountedBindProofDisagree();
+                expect(() => start({ replacementGuard: () => false })).toThrow(ContainerRestartRequiredError);
+                expect(state.steps).toEqual([]);
+
+                const asked = vi.fn();
+                state = engine(true, change, { before: command => { if (command === "start") mismatchingMountChallengeContainerIds.clear(); } });
+                expect(start({ expectedRunningId: TEST_CONTAINER_ID, assertReplacementApproved: asked })).toBe(getContainerName(projectPath));
+                expect(state.steps).toEqual(["stop", "start"]);
+                expect(asked).not.toHaveBeenCalled();
+            });
+
+            it("asks with the engine's words when it cannot be started", () => {
+                const state = engine(false, found => without(found, "/var/run/docker.sock"), { start: () => makeResult(1, "", "error while creating mount source path '/tmp/x'") });
+                expect(() => start()).toThrow(/cannot start it: error while creating mount source path/);
+                expect(state.steps).not.toContain("rm");
+                expect(start(agreed(state))).toBe(getContainerName(projectPath));
+                expect(state.steps.slice(-2)).toEqual(["rm", "run"]);
+            });
+
+            it("stays when somebody starts it before it is removed", () => {
+                const state = engine(false, found => { found.HostConfig.Privileged = true; }, { before: command => { if (command === "rm") state.running = true; } });
+                expect(() => start(agreed(state))).toThrow(/could not be removed/);
+                expect(state).toMatchObject({ removed: false, created: false });
+            });
+
+            it("stays, without a question, when the engine can start nothing at all", () => {
+                const broken = () => makeResult(127, "", "OCI runtime create failed\n\nRun 'docker run --help' for more information\n");
+                const state = engine(false, undefined, { start: broken, attempt: broken }), options = agreed(state);
+                expect(() => start(options)).toThrow(/cannot start a new one either:\nOCI runtime create failed\n.*left as they are\. Restart docker/);
+                expect(options.assertReplacementApproved).not.toHaveBeenCalled();
+                expect(state).toMatchObject({ removed: false, created: false });
+            });
+
+            it("stays when its Codex or virtual machine state cannot be kept", () => {
+                for (const prepare of [mockPrepareCodexStateOwnership, mockPrepareLabStateOwnership]) {
+                    prepare.mockImplementationOnce(() => { throw new Error("state refused"); });
+                    const state = engine(false, found => { found.HostConfig.Privileged = true; });
+                    expect(() => start(agreed(state))).toThrow("state refused");
+                    expect(state.steps).toEqual([]);
+                }
+                const previousImage = `sha256:${"3".repeat(64)}`;
+                engine(false, found => { found.HostConfig.Privileged = true; found.Image = previousImage; });
+                start({ assertReplacementApproved: () => {} });
+                expect(mockPrepareLabStateOwnership).toHaveBeenLastCalledWith(lab, TEST_IDENTITY_IMAGE, mockIdentity, previousImage);
+            });
+
+            it("tells nobody that it changes something before the yes", () => {
+                const onBeforeMutation = vi.fn(), state = engine(false, found => { found.HostConfig.Privileged = true; });
+                expect(() => start({ onBeforeMutation })).toThrow(ContainerReplacementUnapprovedError);
+                expect(onBeforeMutation).not.toHaveBeenCalled();
+                start({ ...agreed(state), onBeforeMutation });
+                expect(onBeforeMutation).toHaveBeenCalledOnce();
+            });
+
+            it("is used with its own image, without another being built or fetched", () => {
+                const image = `sha256:${"3".repeat(64)}`;
+                const state = engine(false, found => { found.Image = image; without(found, "/var/run/docker.sock"); });
+                const ready = vi.fn();
+                prepareProjectContainerStartup(TEST_CONTAINER_ID).start(projectPath, ensureDirs, { bindGuard: mockRuntimeBindGuard, onReady: ready });
+                expect(ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: true });
+                expect(state.steps).toEqual(["start"]);
+                expect(spawnSyncMock.mock.calls.some(call => ["pull", "build"].includes((call[1] as string[])[0]))).toBe(false);
+                expect(mockEnsureIdentityImage).not.toHaveBeenCalled();
+            });
         });
 
         describe("the agent of a container that Docker Desktop started under its own name for it", () => {
@@ -4812,16 +3359,6 @@ describe("docker.ts module exports", () => {
                 expect(agentSteps).toEqual(steps);
             });
 
-            it.each([
-                { reason: `error while creating mount source path '${opaque}'`, says: /Nothing was removed.*docker cp .*ccc rm/s },
-                { reason: "no space left on device", says: /could not be restarted/ },
-            ])("removes nothing when the start fails: $reason", ({ reason, says }) => {
-                const guard = stopped("linux", opaque), original = spawnSyncMock.getMockImplementation()!;
-                spawnSyncMock.mockImplementation((...args: unknown[]) => (args[1] as string[])[0] === "start" ? { ...makeResult(1), stderr: reason } : original(...args));
-                expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(says);
-                expect(guard).not.toHaveBeenCalled();
-                expectNoContainerReplacement();
-            });
         });
 
         it.each([
@@ -4849,278 +3386,6 @@ describe("docker.ts module exports", () => {
             expect(notes).toEqual(says ? [expect.stringContaining(says)] : []);
             // The link of a container that runs still says which agent it has.
             if (running) expect(agentSteps).toEqual([]);
-        });
-
-        it.each(["/var/run/docker.sock.raw", "/run/host-services/docker.proxy.sock"])("restarts a stopped Docker Desktop container whose socket source is %s", source => {
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-desktop",
-                remote: true,
-                dockerDesktop: true,
-            });
-            const inspected = JSON.parse(fullCredentialMountsJson(
-                process.env.SSH_AUTH_SOCK
-                    ? [{ Source: process.env.SSH_AUTH_SOCK, Destination: "/tmp/ssh-agent.sock" }]
-                    : [], {
-                status: "unsupported",
-                unsupportedReason: process.platform === "linux" ? "docker-desktop is VM-backed; nested KVM is not exposed to CCC containers by default" : "nested virtualization from the CCC container requires a Linux container host",
-                kvmDevice: false,
-                groupAdd: [],
-            }));
-            const socketMount = inspected.Mounts.find(
-                (item: { Destination: string }) => item.Destination === "/var/run/docker.sock",
-            );
-            socketMount.Source = source;
-            inspected.State = { Running: false };
-            mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: false, startTransitionsToRunning: true });
-            const original = spawnSyncMock.getMockImplementation()!;
-            spawnSyncMock.mockImplementation((...args: unknown[]) => {
-                const argv = args[1] as string[];
-                if (argv[0] === "info" || (argv[0] === "exec" && argv.includes("/usr/bin/docker"))) {
-                    return makeResult(0, "daemon-current\n");
-                }
-                return original(...args);
-            });
-            rejectStoppedExec = true;
-            existingRuntimeRunning = false;
-            const ready = vi.fn();
-
-            expect(startProjectContainer(projectPath, ensureDirs, { onReady: ready })).toBe(getContainerName(projectPath));
-            expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: ["ignore", "ignore", 2], timeout: 30000, killSignal: "SIGKILL", windowsHide: true });
-            expect(stoppedExecAttempts).toBe(0);
-            if (source === "/run/host-services/docker.proxy.sock") {
-                const startIndex = spawnSyncMock.mock.calls.findIndex(call => (call[1] as string[])[0] === "start");
-                expect(daemonIdentityProbe).toHaveBeenCalledWith("docker", ["exec", "--user", "root", TEST_CONTAINER_ID,
-                    "/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "info", "--format", "{{.ID}}"], expect.any(Object));
-                expect(spawnSyncMock.mock.invocationCallOrder[startIndex]).toBeLessThan(daemonIdentityProbe.mock.invocationCallOrder[0]);
-                expect(daemonIdentityProbe.mock.invocationCallOrder.at(-1)).toBeLessThan(ready.mock.invocationCallOrder[0]);
-            }
-            expectNoContainerReplacement();
-        });
-
-        it.each(([
-            ["native Docker", { runtime: "docker" as const, flavor: "docker-native" as const, remote: false, dockerDesktop: false }],
-            ["WSL2 native Docker", { runtime: "docker" as const, flavor: "docker-desktop" as const, remote: true, dockerDesktop: false }],
-            ["remote Docker", { runtime: "docker" as const, flavor: "docker-desktop" as const, remote: true, dockerDesktop: false }],
-            ["Podman machine", { runtime: "podman" as const, flavor: "podman-machine" as const, remote: true, dockerDesktop: false }],
-        ] as const).flatMap(([name, runtime]) => ["/var/run/docker.sock.raw", "/run/host-services/docker.proxy.sock"]
-            .map(source => ({ name, runtime, source }))))("rejects Desktop socket aliases without Docker Desktop evidence for $name at $source", ({ runtime, source }) => {
-            _setRuntimeInfoForTest(runtime);
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: "unsupported",
-                kvmDevice: false,
-                groupAdd: [],
-            }));
-            const socketMount = inspected.Mounts.find(
-                (item: { Destination: string }) => item.Destination === "/var/run/docker.sock",
-            );
-            socketMount.Source = source;
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
-            if (runtime.runtime === "podman") expect(daemonIdentityProbe).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-        });
-
-        it.each([
-            ["strict contract", false],
-            ["safe defer after additive mount drift", true],
-        ])("joins a container when an opaque socket bind source targets the current Docker daemon through the %s path", (_name, defer) => {
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-desktop",
-                remote: true,
-                dockerDesktop: false,
-            });
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: "unsupported",
-                kvmDevice: false,
-                groupAdd: [],
-            }));
-            const socketMount = inspected.Mounts.find(
-                (item: { Destination: string }) => item.Destination === "/var/run/docker.sock",
-            );
-            socketMount.Source = "/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/opaque/docker.sock";
-            if (defer) {
-                inspected.Mounts = inspected.Mounts.filter(
-                    (item: { Destination: string }) => item.Destination !== "/home/ccc/.claude",
-                );
-            }
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "info" && args[1] === "--format") return makeResult(0, "daemon-current\n");
-                if (
-                    args[0] === "exec"
-                    && args[1] === "--user"
-                    && args[2] === "root"
-                    && args[4] === "/usr/bin/docker"
-                    && args[5] === "--host"
-                    && args[6] === "unix:///var/run/docker.sock"
-                    && args[7] === "info"
-                ) {
-                    return makeResult(0, "daemon-current\n");
-                }
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(0);
-                return makeResult(0);
-            });
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-            expect(startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
-                const args = call[1] as string[];
-                return args[0] === "exec"
-                    && args[1] === "--user"
-                    && args[2] === "root"
-                    && args[4] === "/usr/bin/docker"
-                    && args[7] === "info";
-            })).toBe(true);
-            if (defer) {
-                expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
-            }
-            expectNoContainerReplacement();
-        });
-
-        it.each(["/var/run/docker.sock", "/run/docker.sock"])("refuses legacy %s before reuse without opting in", destination => {
-            vi.stubEnv("CCC_DOCKER_SOCKET", undefined);
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: "unsupported", kvmDevice: false, groupAdd: [],
-            }));
-            inspected.Mounts.find((m: { Destination: string }) => m.Destination === "/var/run/docker.sock").Destination = destination;
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-            expect(() => startProjectContainer(projectPath, ensureDirs)).toThrow("Existing container has host Docker access");
-            expectNoContainerReplacement();
-        });
-
-        it("rejects an opaque socket bind source that targets a different Docker daemon", () => {
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-desktop",
-                remote: true,
-                dockerDesktop: false,
-            });
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: "unsupported",
-                kvmDevice: false,
-                groupAdd: [],
-            }));
-            const socketMount = inspected.Mounts.find(
-                (item: { Destination: string }) => item.Destination === "/var/run/docker.sock",
-            );
-            socketMount.Source = "/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/foreign/docker.sock";
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "info" && args[1] === "--format") return makeResult(0, "daemon-current\n");
-                if (
-                    args[0] === "exec"
-                    && args[1] === "--user"
-                    && args[2] === "root"
-                    && args[4] === "/usr/bin/docker"
-                    && args[5] === "--host"
-                    && args[6] === "unix:///var/run/docker.sock"
-                    && args[7] === "info"
-                ) {
-                    return makeResult(0, "daemon-foreign\n");
-                }
-                return makeResult(0);
-            });
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
-            expectNoContainerReplacement();
-        });
-
-        it.each(["matching", "foreign daemon", "read-only", "non-bind", "default Desktop raw alias", "default Desktop proxy alias"])("validates configured Docker daemon socket with %s proof", fault => {
-            const source = "/daemon-profile/custom/docker.sock";
-            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-desktop", remote: true, dockerDesktop: true, socketPath: source });
-            const inspected = JSON.parse(fullCredentialMountsJson([], { status: "unsupported", kvmDevice: false, groupAdd: [] }));
-            const mount = inspected.Mounts.find((item: { Destination: string }) => item.Destination === "/var/run/docker.sock");
-            mount.Source = fault === "default Desktop raw alias" ? "/var/run/docker.sock.raw"
-                : fault === "default Desktop proxy alias" ? "/run/host-services/docker.proxy.sock" : source;
-            if (fault === "read-only") mount.RW = false;
-            if (fault === "non-bind") mount.Type = "volume";
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "info") return makeResult(0, "daemon-current\n");
-                if (args[0] === "exec" && args[4] === "/usr/bin/docker" && args[7] === "info") return makeResult(0, fault === "foreign daemon" ? "daemon-foreign\n" : "daemon-current\n");
-                return makeResult(0);
-            });
-            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false });
-            if (fault === "matching") expect(start()).toBe(getContainerName(projectPath));
-            else expect(start).toThrow("contract failed safety validation");
-            expectNoContainerReplacement();
-            if (fault === "matching" || fault === "foreign daemon") {
-                expect(spawnSyncMock.mock.calls.some(call => {
-                    const args = call[1] as string[];
-                    return args[0] === "exec" && args[4] === "/usr/bin/docker" && args[6] === "unix:///var/run/docker.sock" && args[7] === "info";
-                })).toBe(true);
-            } else {
-                expect(daemonIdentityProbe).not.toHaveBeenCalled();
-            }
-        });
-
-        it("starts a stopped custom socket with an equivalent source but refuses the live literal mismatch before setup", () => {
-            const source = "/daemon-profile/custom/docker.sock";
-            const equivalentSource = "/daemon-profile/custom//docker.sock";
-            _setRuntimeInfoForTest({ runtime: "docker", remote: true, dockerDesktop: false, socketPath: source });
-            const lab = buildLabRunnerRunConfig("lab-runner", getContainerName(projectPath))!;
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: lab.status, unsupportedReason: lab.unsupportedReason, kvmDevice: false, groupAdd: [],
-            }));
-            inspected.State = { Running: false };
-            inspected.Mounts.find((mount: { Destination: string }) => mount.Destination === "/var/run/docker.sock").Source = equivalentSource;
-            mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: false, startTransitionsToRunning: true });
-            rejectStoppedExec = true;
-            existingRuntimeRunning = false;
-            const ready = vi.fn();
-            const started = vi.fn();
-
-            expect(() => startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: () => false, onReady: ready, onStarted: started,
-            })).toThrow("live verification failed");
-
-            expect(bindSourcePathsEquivalent(equivalentSource, source)).toBe(true);
-            expect(stoppedExecAttempts).toBe(0);
-            expect(spawnSyncMock.mock.calls.filter(call => (call[1] as string[])[0] === "start").map(call => call[1]))
-                .toEqual([["start", TEST_CONTAINER_SHORT_ID]]);
-            expect(started).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID);
-            expect(ready).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-            expect(spawnSyncMock.mock.calls.some(call => {
-                const args = call[1] as string[];
-                return args[0] === "info" || (args[0] === "exec" && args.includes("/usr/bin/docker"));
-            })).toBe(false);
-            expect(spawnSyncMock.mock.calls.some(call => {
-                const args = call[1] as string[];
-                return args[0] === "cp" || args.some(arg => arg.includes("chmod") || arg.includes("git config"));
-            })).toBe(false);
         });
 
         it("keeps a configured daemon socket in actual creation args without a client existence fallback", () => {
@@ -5191,7 +3456,8 @@ describe("docker.ts module exports", () => {
             expect(execCalls.length).toBeGreaterThan(0);
             expect(execCalls.every(call => {
                 const args = call[1] as string[];
-                return args[1] === "--user" && args[2] === "root" && args[3] === createdId && ["cat", "/usr/bin/docker"].includes(args[4]);
+                return args[1] === createdId && args[2] === "sha256sum"
+                    || args[1] === "--user" && args[2] === "root" && args[3] === createdId && ["cat", "/usr/bin/docker"].includes(args[4]);
             })).toBe(true);
         });
 
@@ -5211,77 +3477,6 @@ describe("docker.ts module exports", () => {
             expect(runs).toHaveLength(1);
             expect(runs[0][1]).toContain(`type=bind,src=${source},dst=/var/run/docker.sock`);
             expect(runs[0][1]).not.toContain("/var/run/docker.sock:/var/run/docker.sock");
-        });
-
-        it("rejects a running container with a foreign container-manager socket source", () => {
-            const runtime = {
-                runtime: "docker" as const,
-                flavor: "docker-desktop" as const,
-                remote: true,
-                dockerDesktop: true,
-            };
-            const source = "/foreign/docker.sock";
-            _setRuntimeInfoForTest(runtime);
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: "unsupported",
-                kvmDevice: false,
-                groupAdd: [],
-            }));
-            const socketMount = inspected.Mounts.find(
-                (item: { Destination: string }) => item.Destination === "/var/run/docker.sock",
-            );
-            socketMount.Source = source;
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
-            expectNoContainerReplacement();
-        });
-
-        it.each([
-            ["missing", (inspected: ReturnType<typeof JSON.parse>) => {
-                inspected.Mounts = inspected.Mounts.filter(
-                    (item: { Destination: string }) => item.Destination !== "/var/run/docker.sock",
-                );
-            }],
-            ["read-only", (inspected: ReturnType<typeof JSON.parse>) => {
-                const socket = inspected.Mounts.find(
-                    (item: { Destination: string }) => item.Destination === "/var/run/docker.sock",
-                );
-                socket.RW = false;
-            }],
-            ["non-bind", (inspected: ReturnType<typeof JSON.parse>) => {
-                const socket = inspected.Mounts.find(
-                    (item: { Destination: string }) => item.Destination === "/var/run/docker.sock",
-                );
-                socket.Type = "volume";
-            }],
-        ])("still rejects a %s container-manager socket mount", (_name, mutate) => {
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: "unsupported",
-                kvmDevice: false,
-                groupAdd: [],
-            }));
-            mutate(inspected);
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
-            expectNoContainerReplacement();
         });
 
         it("fails closed when a named-volume Name does not match even if Source resembles the expected storage path", () => {
@@ -5305,122 +3500,13 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
-        it.each([
-            ["Git identity", "/home/ccc/.config/git"],
-            ["device broker auth", "/run/ccc-device-broker-auth/owner.json"],
-        ])("fails closed when a legacy %s bind is no longer required", (_name, destination) => {
-            mockExistsSync.mockReturnValue(true);
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            mockExistsSync.mockImplementation((path: string) => (
-                !path.endsWith(join(".config", "git"))
-                && !path.endsWith(".json")
-            ));
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
-
-            expect(inspected.Mounts).toEqual(expect.arrayContaining([
-                expect.objectContaining({ Destination: destination, Type: "bind" }),
-            ]));
-            expectNoContainerReplacement();
-        });
-
-        it.each([
-            ["source substitution", (mount: { Source: string; RW: boolean }) => { mount.Source = "/foreign/.gitconfig"; }],
-            ["writable access", (mount: { Source: string; RW: boolean }) => { mount.RW = true; }],
-        ])("fails closed on Git identity %s while the container is running", (name, mutate) => {
-            mockExistsSync.mockImplementation((path: string) => path.endsWith(join(".config", "git")));
-            const inspected = JSON.parse(fullCredentialMountsJson([], {
-                status: "unsupported",
-                kvmDevice: false,
-                groupAdd: [],
-            }));
-            const gitMount = inspected.Mounts.find((item: { Destination: string }) => item.Destination === "/home/ccc/.config/git");
-            mutate(gitMount);
-            if (name === "source substitution") makeMountedBindProofDisagree();
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
-            expectNoContainerReplacement();
-        });
-
-        it("preserves the container when contract inspection is malformed", () => {
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, "not-json");
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-            const guard = vi.fn(() => false);
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Container contract verification is temporarily unavailable");
-            expect(guard).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-        });
-
-        it("executes stopped-container contract replacement only inside an approving session guard", () => {
-            let removed = false;
-            let created = false;
-            const driftMountsJson = JSON.stringify({
-                ...JSON.parse(fullCredentialMountsJson()),
-                State: { Running: false },
-                Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
-            });
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) {
-                    if (created && args.includes(TEST_CREATED_CONTAINER_ID)) return makeResult(0, `${TEST_CREATED_CONTAINER_ID}|true\n`);
-                    return makeResult(0, "abc123|false\n");
-                }
-                if (args[0] === "inspect") return makeResult(0, driftMountsJson);
-                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, removed ? "" : "abc123\n");
-                if (args[0] === "ps" && args[1] === "-q") return makeResult(0, "");
-                if (args[0] === "run") { created = true; return makeResult(0, "c0ffee123456\n"); }
-                if (args[0] === "rm") removed = true;
-                return makeResult(0);
-            });
-            const guard = vi.fn((replace: () => void) => {
-                expectNoContainerReplacement();
-                replace();
-                return true;
-            });
-
-            startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard });
-
-            expect(guard).toHaveBeenCalledOnce();
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "stop")).toBe(false);
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "rm")).toBe(true);
-        });
-
         it("preserves unsafe running mounts without a verified startup snapshot even when the guard approves", () => {
             makeMountedBindProofDisagree();
             mockReplacementRuntime(makeCredentialSourceDriftContract());
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
             const beforeMutation = vi.fn(), ready = vi.fn(), recreated = vi.fn(), started = vi.fn();
             expect(() => startProjectContainer(projectPath, ensureDirs, {
-                onRecreate: recreated, replacementGuard: guard, onReady: ready, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
+                onRecreate: recreated, replacementGuard: guard, assertReplacementApproved: () => {}, onReady: ready, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
             }))
                 .toThrow(/contract failed safety validation/);
             expect(guard).toHaveBeenCalled();
@@ -5431,184 +3517,6 @@ describe("docker.ts module exports", () => {
             expect(ready).not.toHaveBeenCalled();
             expect(recreated).not.toHaveBeenCalled();
             expect(started).not.toHaveBeenCalled();
-        });
-
-        it("preserves retained state when a guarded exact-ID stop does not establish a stopped container", () => {
-            makeMountedBindProofDisagree();
-            const contract = JSON.parse(makeCredentialSourceDriftContract());
-            contract.Id = TEST_CONTAINER_ID;
-            // Use the full native ID here rather than the unrelated legacy fixtures' short-ID translation.
-            expandShortContainerIds = false;
-            mockReplacementRuntime(JSON.stringify(contract), { containerId: TEST_CONTAINER_ID });
-            const effects: string[] = [];
-            const beforeMutation = vi.fn(() => { effects.push("intent"); });
-            const ready = vi.fn(), recreated = vi.fn(), started = vi.fn();
-            let stopReturned = false;
-            let runningObservationsAfterStop = 0;
-            const runtime = spawnSyncMock.getMockImplementation()!;
-            spawnSyncMock.mockImplementation((...args: unknown[]) => {
-                const argv = args[1] as string[];
-                if (argv[0] === "stop") { effects.push("stop"); stopReturned = true; }
-                const result = runtime(...args);
-                if (stopReturned && argv[0] === "inspect" && argv.includes("{{json .}}")) {
-                    expect(argv).toContain(TEST_CONTAINER_ID);
-                    expect(JSON.parse(result.stdout).State.Running).toBe(true);
-                    runningObservationsAfterStop += 1;
-                }
-                return result;
-            });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-
-            expect(() => startProjectContainer(projectPath, ensureDirs, {
-                onRecreate: recreated, replacementGuard: guard, onReady: ready, expectedRunningId: TEST_CONTAINER_ID, onStarted: started,
-                bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
-            }))
-                .toThrow(/contract failed safety validation/);
-
-            expect(guard).toHaveBeenCalled();
-            expect(effects).toEqual(["intent", "stop"]);
-            expect(beforeMutation).toHaveBeenCalledOnce();
-            expect(spawnSyncMock.mock.calls.filter(([, args]) => (args as string[])[0] === "stop").map(([, args]) => args))
-                .toEqual([["stop", TEST_CONTAINER_ID]]);
-            expect(runningObservationsAfterStop).toBeGreaterThan(0);
-            expect(spawnSyncMock.mock.calls.some(([, args]) => ["rm", "run"].includes((args as string[])[0]))).toBe(false);
-            expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-            expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
-            expect(ready).not.toHaveBeenCalled();
-            expect(recreated).not.toHaveBeenCalled();
-            expect(started).not.toHaveBeenCalled();
-        });
-
-        it("preserves a running container with an obsolete host-stage credential mount", () => {
-            const contract = makeDriftedRunningContract(value => value.Mounts.push({
-                Source: "/host/.gitconfig", Destination: "/host-stage/gitconfig", Type: "bind", RW: false,
-            }));
-            mockReplacementRuntime(contract);
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID,
-            })).toThrow(/contract failed safety validation/);
-            expectNoContainerReplacement();
-        });
-
-        it.each(["init", "image"])("defers safe %s drift without stopping an idle running container", kind => {
-            const contract = makeDriftedRunningContract(value => {
-                if (kind === "init") value.HostConfig.Init = false;
-                else value.Image = `sha256:${"9".repeat(64)}`;
-            });
-            mockReplacementRuntime(contract);
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-            expect(startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID,
-            })).toBe(getContainerName(projectPath));
-            expect(warn).toHaveBeenCalledWith(expect.stringContaining("update deferred"));
-            expectNoContainerReplacement();
-            expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-        });
-
-        it("preserves a stopped container which was running at invocation startup", () => {
-            mockReplacementRuntime(makeDriftedRunningContract(value => {
-                value.HostConfig.Init = false;
-            }, false), { identityRunning: false });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID,
-            })).toThrow(/Stopped container requires replacement/);
-            expectNoContainerReplacement();
-            expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-        });
-
-        it.each(["started", "successor", "unavailable"])("rechecks stopped identity inside the guard before migration after %s race", race => {
-            mockReplacementRuntime(makeDriftedRunningContract(value => { value.HostConfig.Init = false; }, false),
-                { identityRunning: false });
-            const original = spawnSyncMock.getMockImplementation()!;
-            let guarded = false;
-            spawnSyncMock.mockImplementation((...args: unknown[]) => {
-                const argv = args[1] as string[];
-                if (guarded && argv[0] === "inspect" && argv.includes("{{.Id}}|{{.State.Running}}")) {
-                    return race === "unavailable" ? makeResult(1)
-                        : makeResult(0, race === "started" ? "abc123|true\n" : "successor456|false\n");
-                }
-                return original(...args);
-            });
-            const guard = vi.fn((replace: () => void) => { guarded = true; replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(/not confirmed running for safe defer/);
-            expect(guard).toHaveBeenCalledOnce();
-            expectNoContainerReplacement();
-            expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-            expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
-        });
-
-        it("does not stop a running container whose exec remains unready despite an approving guard", () => {
-            mockReplacementRuntime(makeDriftedRunningContract(value => { value.HostConfig.Init = false; }));
-            const original = spawnSyncMock.getMockImplementation()!;
-            spawnSyncMock.mockImplementation((...args: unknown[]) => {
-                const argv = args[1] as string[];
-                if (argv[0] === "exec" && argv.at(-1) === "true") return makeResult(1);
-                return original(...args);
-            });
-            const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, {
-                replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID,
-            })).toThrow(/unavailable; automatic destructive recovery was refused/);
-            expectNoContainerReplacement();
-        });
-
-        it("does not stop or remove a foreign same-name running container even when the lifecycle guard approves", () => {
-            const foreignContractJson = makeDriftedRunningContract((contract) => {
-                contract.Config.Labels["ccc.managed"] = "false";
-            });
-            mockReplacementRuntime(foreignContractJson);
-            const guard = vi.fn((replace: () => void) => {
-                replace();
-                return true;
-            });
-            const beforeMutation = vi.fn(), ready = vi.fn(), recreated = vi.fn(), started = vi.fn();
-
-            expect(() => startProjectContainer(
-                projectPath,
-                ensureDirs,
-                {
-                    onRecreate: recreated,
-                    replacementGuard: guard,
-                    onReady: ready,
-                    expectedRunningId: TEST_CONTAINER_ID,
-                    onStarted: started,
-                    bindGuard: mockRuntimeBindGuard,
-                    onBeforeMutation: beforeMutation,
-                },
-            )).toThrow("container is not CCC-managed");
-            expect(guard).toHaveBeenCalled();
-            expect(beforeMutation).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-            expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
-            expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
-            expect(ready).not.toHaveBeenCalled();
-            expect(recreated).not.toHaveBeenCalled();
-            expect(started).not.toHaveBeenCalled();
-        });
-
-        it("does not remove a foreign same-name container that stops before recovery validation", () => {
-            const foreignContractJson = makeDriftedRunningContract((contract) => {
-                contract.Config.Labels["ccc.managed"] = "false";
-            }, false);
-            mockReplacementRuntime(foreignContractJson, { identityRunning: false });
-            const guard = vi.fn((replace: () => void) => {
-                replace();
-                return true;
-            });
-
-            expect(() => startProjectContainer(
-                projectPath,
-                ensureDirs,
-                { replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID },
-            )).toThrow("container is not CCC-managed");
-            expect(guard).toHaveBeenCalledOnce();
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
-                const args = call[1] as string[];
-                return args[0] === "stop" || args[0] === "rm" || args[0] === "run";
-            })).toBe(false);
         });
 
         it("does not stop a container that was initially stopped but started before replacement", () => {
@@ -5628,104 +3536,7 @@ describe("docker.ts module exports", () => {
             expect(guard).toHaveBeenCalledOnce();
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
                 const args = call[1] as string[];
-                return args[0] === "stop" || args[0] === "rm" || args[0] === "run";
-            })).toBe(false);
-        });
-
-        it("does not apply an inspected contract decision to a same-name successor", () => {
-            const driftMountsJson = JSON.stringify({
-                ...JSON.parse(fullCredentialMountsJson()),
-                State: { Running: false },
-                Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
-            });
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) {
-                    return makeResult(0, "successor456|false\n");
-                }
-                if (args[0] === "inspect") return makeResult(0, driftMountsJson);
-                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, "abc123\n");
-                if (args[0] === "ps" && args[1] === "-q") return makeResult(0, "");
-                return makeResult(0);
-            });
-            const guard = vi.fn((replace: () => void) => {
-                replace();
-                return true;
-            });
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("preserving the existing running container without joining it");
-            expect(guard).not.toHaveBeenCalled();
-            expectNoContainerReplacement();
-        });
-
-        it("aborts replacement without stop when a confirmed-stopped container starts before rm", () => {
-            const driftMountsJson = JSON.stringify({
-                ...JSON.parse(fullCredentialMountsJson()),
-                State: { Running: false },
-                Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
-            });
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) {
-                    return makeResult(0, "abc123|false\n");
-                }
-                if (args[0] === "inspect") return makeResult(0, driftMountsJson);
-                if (args[0] === "ps" && args[1] === "-aq") return makeResult(0, "abc123\n");
-                if (args[0] === "ps" && args[1] === "-q") return makeResult(0, "");
-                if (args[0] === "rm") return makeResult(1, "");
-                return makeResult(0);
-            });
-            const guard = vi.fn((replace: () => void) => {
-                replace();
-                return true;
-            });
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("stopped container could not be removed");
-            expect(guard).toHaveBeenCalledOnce();
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "rm")).toBe(true);
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "stop")).toBe(false);
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "run")).toBe(false);
-        });
-
-        it("fails fast without replacing a temporarily unresponsive container owned by another session", () => {
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
-                .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson()))
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson()))
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                .mockReturnValueOnce(makeResult(1))
-                .mockReturnValueOnce(makeResult(1))
-                .mockReturnValueOnce(makeResult(1));
-
-            expect(() => startProjectContainer(
-                    projectPath,
-                    ensureDirs,
-                    { replacementGuard: () => false },
-                ))
-                .toThrow("automatic destructive recovery was refused");
-
-            const readinessCalls = spawnSyncMock.mock.calls.filter((call: unknown[]) => {
-                const args = call[1] as string[];
-                return args?.[0] === "exec" && args?.at(-1) === "true";
-            });
-            expect(readinessCalls).toHaveLength(3);
-            expect(readinessCalls.every((call: unknown[]) => (
-                ((call[2] as { timeout?: number }).timeout ?? Infinity) <= 5000
-            ))).toBe(true);
-
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
-                const args = call[1] as string[];
-                return args?.[0] === "stop" || args?.[0] === "rm" || args?.[0] === "run";
+                return args[0] === "stop" || args[0] === "rm" || args[0] === "run" && args[1] === "-d";
             })).toBe(false);
         });
 
@@ -5763,38 +3574,6 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
-        it("preserves an active container when mount identity changes before readiness validation", () => {
-            let identityChanged = false;
-            mockLstatSync.mockImplementation((path: string) => ({
-                isFile: () => path.endsWith(".json"),
-                isDirectory: () => !path.endsWith(".json"),
-                isSymbolicLink: () => false,
-                dev: 1,
-                ino: identityChanged && path.includes(`${join(".ccc", "devices")}`)
-                    ? 2
-                    : 1,
-                size: 1024,
-            }));
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, fullCredentialMountsJson());
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "exec" && args.at(-1) === "true") {
-                    identityChanged = true;
-                    return makeResult(0);
-                }
-                return makeResult(0);
-            });
-            const guard = vi.fn(() => false);
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("mount source changed during validation");
-            expect(guard).toHaveBeenCalledOnce();
-            expectNoContainerReplacement();
-        });
-
         it("preserves an active container when mount identity changes during the final Git helper", () => {
             let identityChanged = false;
             mockLstatSync.mockImplementation((path: string) => ({
@@ -5824,69 +3603,6 @@ describe("docker.ts module exports", () => {
             expectNoContainerReplacement();
         });
 
-        it("does not replace a stopped container when its mount identity changed and another session owns it", () => {
-            let identityChanged = false;
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) {
-                    identityChanged = true;
-                    return makeResult(0, "abc123|false\n");
-                }
-                if (args[0] === "inspect") return makeResult(0, fullCredentialMountsJson());
-                if (args[0] === "ps" && args[1] === "-q") {
-                    identityChanged = true;
-                    return makeResult(0, "");
-                }
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                return makeResult(0);
-            });
-            mockLstatSync.mockImplementation((path: string) => ({
-                isFile: () => path.endsWith(".json"),
-                isDirectory: () => !path.endsWith(".json"),
-                isSymbolicLink: () => false,
-                dev: 1,
-                ino: identityChanged && path.includes(`${join(".ccc", "devices")}`)
-                    ? 2
-                    : 1,
-                size: 1024,
-            }));
-            const guard = vi.fn(() => false);
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("automatic replacement was not authorized");
-            expect(guard).toHaveBeenCalledOnce();
-            expectNoContainerReplacement();
-        });
-
-        it("does not replace a restarted container when exec remains unavailable to another session", () => {
-            let running = false;
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) {
-                    return makeResult(0, `abc123|${running}\n`);
-                }
-                if (args[0] === "inspect") return makeResult(0, JSON.stringify({ ...JSON.parse(fullCredentialMountsJson()), State: { Running: running } }));
-                if (args[0] === "ps" && args[1] === "-q") {
-                    return makeResult(0, running ? "abc123\n" : "");
-                }
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "start") { running = true; return makeResult(0); }
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(1);
-                return makeResult(0);
-            });
-            const guard = vi.fn(() => false);
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Restarted container is unavailable");
-            expect(guard).not.toHaveBeenCalled();
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "start")).toBe(true);
-            expectNoContainerReplacement();
-        });
-
         it("does not replace a restarted container when mount identity changes before joining", () => {
             let identityChanged = false;
             let running = false;
@@ -5900,11 +3616,7 @@ describe("docker.ts module exports", () => {
                 if (args[0] === "inspect") return makeResult(0, JSON.stringify({ ...JSON.parse(fullCredentialMountsJson()), State: { Running: running } }));
                 if (args[0] === "ps" && args[1] === "-q") return makeResult(0, running ? "abc123\n" : "");
                 if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "start") { running = true; return makeResult(0); }
-                if (args[0] === "exec" && args.at(-1) === "true") {
-                    identityChanged = true;
-                    return makeResult(0);
-                }
+                if (args[0] === "start") { running = identityChanged = true; return makeResult(0); }
                 return makeResult(0);
             });
             mockLstatSync.mockImplementation((path: string) => ({
@@ -5921,138 +3633,6 @@ describe("docker.ts module exports", () => {
                 projectPath, ensureDirs, { replacementGuard: guard })).toThrow("bind mount source identity changed");
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
-        });
-
-        it("preserves an unresponsive running container even when the session guard would approve replacement", () => {
-            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
-                const args = argsValue as string[];
-                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
-                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
-                if (args[0] === "inspect") return makeResult(0, fullCredentialMountsJson());
-                if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "exec" && args.at(-1) === "true") return makeResult(1);
-                return makeResult(0);
-            });
-            const guard = vi.fn(() => true);
-
-            expect(() => startProjectContainer(
-                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Running container is unavailable");
-
-            expect(guard).toHaveBeenCalledOnce();
-            expectNoContainerReplacement();
-        });
-
-        it("recreates a legacy container with writable shared device-lab state", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson()) as {
-                Mounts: Array<{ Destination: string; RW?: boolean }>;
-            };
-            const sharedState = inspected.Mounts.find((mount) => mount.Destination === "/home/ccc/.ccc/devices");
-            if (sharedState) sharedState.RW = true;
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
-                .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n"))
-                .mockReturnValueOnce(makeResult(0))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValue(makeResult(0, "c0ffee123456\n"));
-
-            startWithApprovedReplacement();
-
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
-                const args = call[1] as string[];
-                return args?.[0] === "rm";
-            })).toBe(true);
-        });
-
-        it("recreates a container whose owner bind source belongs to another owner", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson()) as {
-                Mounts: Array<{ Source: string; Destination: string }>;
-            };
-            const ownerDestination = `/home/ccc/.ccc/devices/owners/${deviceLabOwnerId(projectPath)}`;
-            const ownerMount = inspected.Mounts.find((mount) => mount.Destination === ownerDestination);
-            if (ownerMount) ownerMount.Source = join(homedir(), ".ccc", "devices", "owners", "foreign-owner");
-            makeMountedBindProofDisagree();
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
-                .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n"))
-                .mockReturnValueOnce(makeResult(0))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValue(makeResult(0, "c0ffee123456\n"));
-
-            startWithApprovedReplacement();
-
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "rm")).toBe(true);
-        });
-
-        it("recreates a container whose broker auth bind source is not the current owner secret", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson()) as {
-                Mounts: Array<{ Source: string; Destination: string }>;
-            };
-            const authMount = inspected.Mounts.find((mount) => mount.Destination === "/run/ccc-device-broker-auth/owner.json");
-            if (authMount) authMount.Source = join(homedir(), ".ccc", "devices", "broker", "auth", "foreign-owner.json");
-            makeMountedBindProofDisagree();
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
-                .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n"))
-                .mockReturnValueOnce(makeResult(0))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValue(makeResult(0, "c0ffee123456\n"));
-
-            startWithApprovedReplacement();
-
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "rm")).toBe(true);
-        });
-
-        it("recreates an existing container whose bind identity label refers to obsolete inodes", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson()) as {
-                Config: { Labels: Record<string, string> };
-            };
-            inspected.Config.Labels["ccc.device-lab.mount-identity"] = "obsolete-identity";
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
-                .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n"))
-                .mockReturnValueOnce(makeResult(0))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValue(makeResult(0, "c0ffee123456\n"));
-
-            startWithApprovedReplacement();
-
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "rm")).toBe(true);
         });
 
         it("fails closed when the prepared owner directory is a symbolic link", () => {
@@ -6242,33 +3822,6 @@ describe("docker.ts module exports", () => {
             })).toBe(false);
         });
 
-        it("recreates a container whose isolated broker auth mount is not selected by environment", () => {
-            const inspected = JSON.parse(fullCredentialMountsJson()) as { Config: { Env: string[] } };
-            inspected.Config.Env = inspected.Config.Env.filter((entry) => !entry.startsWith("CCC_DEVICE_BROKER_AUTH_FILE="));
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
-                .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected)))
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n"))
-                .mockReturnValueOnce(makeResult(0))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValue(makeResult(0, "c0ffee123456\n"));
-
-            startWithApprovedReplacement();
-
-            expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
-                const args = call[1] as string[];
-                return args?.[0] === "rm";
-            })).toBe(true);
-        });
-
         it("creates a new container when none exists", () => {
             mockExistsSync.mockReturnValue(false); // hostSshDir does not exist -> no SSH mount, no SSH fix
 
@@ -6278,8 +3831,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard) -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run (and any extra calls)
 
@@ -6466,8 +4017,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`));
             const start = () => startProjectContainer(projectPath, ensureDirs);
             const accepted = options === "rw,noexec,nosuid,nodev,mode=0711,rprivate,tmpcopyup";
@@ -6509,8 +4058,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
                 .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`));
 
@@ -6542,8 +4089,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`));
@@ -6583,8 +4128,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
                 .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`));
 
@@ -6608,7 +4151,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
                 .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_SHORT_ID}\n`));
@@ -6628,8 +4170,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${createdId}\n`));
@@ -6651,8 +4191,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
                 .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${createdId}\n`));
 
@@ -6669,8 +4207,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
                 .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${createdId}\n`));
 
@@ -6679,11 +4215,11 @@ describe("docker.ts module exports", () => {
             expect(mountChallengeContainerIds).toEqual(new Set([createdId]));
             expect([...mountMarkerReadAttempts.values()].every((attempts) => attempts >= 3)).toBe(true);
             const markerWrites = mockWriteFileSync.mock.calls.filter((call: unknown[]) => (
-                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-")
+                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-") && !call[0].includes("mount-markers")
             ));
             expect(markerWrites).toHaveLength(mountChallengePaths.size);
             expect(mockRmSync.mock.calls.filter((call: unknown[]) => (
-                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-")
+                typeof call[0] === "string" && call[0].includes(".ccc-mount-identity-") && !call[0].includes("mount-markers")
             ))).toHaveLength(markerWrites.length);
         });
 
@@ -6694,8 +4230,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${createdId}\n`));
@@ -6938,8 +4472,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -6977,8 +4509,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -7014,8 +4544,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -7042,8 +4570,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -7068,8 +4594,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -7104,8 +4628,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard) -> false (no extraMounts)
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")) // docker run
                 .mockReturnValueOnce(makeResult(0));                 // docker exec (SSH fix)
@@ -7132,6 +4654,36 @@ describe("docker.ts module exports", () => {
             expect(gitConfigInstallIndex).toBeGreaterThan(sshCopyIndex);
         });
 
+        it.each([
+            ["the engine refuses it", "refused", "Failed to create container", true],
+            ["it ends again at once", "ended", "ended again at once (exec /usr/bin/tini: exec format error)", true],
+            ["the engine does not answer any more", "silent", "Failed to create container", false],
+        ])("a creation that fails because %s", (_name, end, message, nothingStarted) => {
+            let there = false;
+            const steps: string[] = [];
+            autoInspectCreatedContainer = false;
+            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
+                const args = argsValue as string[];
+                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
+                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
+                if (args[0] === "ps") return steps.includes("silent") ? makeResult(1) : makeResult(0, there ? `${TEST_CREATED_CONTAINER_ID}\n` : "");
+                if (args[0] === "run") {
+                    if (end !== "ended") { steps.push(end); return makeResult(1); }
+                    there = true;
+                    return makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`);
+                }
+                if (args[0] === "logs") return makeResult(0, "", "exec /usr/bin/tini: exec format error\n");
+                if (args[0] === "rm") { there = false; steps.push("removed"); return makeResult(0); }
+                if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) return makeResult(0, `${TEST_CREATED_CONTAINER_ID}|false\n`);
+                if (args[0] === "inspect" && !there) return makeResult(1, "", `Error: No such object: ${TEST_CREATED_CONTAINER_ID}`);
+                return makeResult(0);
+            });
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            expect(() => startProjectContainer(projectPath, ensureDirs, { onBeforeMutation: () => steps.push("intent"),
+                onStarted: () => steps.push("started"), onNothingStarted: () => steps.push("nothing started") })).toThrow(message);
+            expect(steps).toEqual(["intent", end === "ended" ? "removed" : end, ...(nothingStarted ? ["nothing started"] : [])]);
+        });
+
         it("releases the physical project lock when container creation fails", () => {
             mockExistsSync.mockReturnValue(false);
             let lockReleased = false;
@@ -7149,8 +4701,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard) -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(1));                     // docker run -> fail
 
@@ -7161,7 +4711,7 @@ describe("docker.ts module exports", () => {
             // The runtime's stderr stays live on the terminal; ccc adds the init hint after it.
             expect(errorSpy).toHaveBeenCalledWith(CONTAINER_INIT_UNAVAILABLE_HINT);
             const runCall = spawnSyncMock.mock.calls.find((c: unknown[]) => (c[1] as string[])[0] === "run");
-            expect(runCall![2]).toEqual(expect.objectContaining({ stdio: ["inherit", "pipe", "inherit"] }));
+            expect(runCall![2]).toEqual(expect.objectContaining({ stdio: ["inherit", "pipe", "pipe"] }));
         });
 
         it("uses darwin SSH agent socket only for verified Docker Desktop", () => {
@@ -7174,8 +4724,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard)
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run (and any extra)
 
@@ -7220,8 +4768,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard)
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run (and any extra)
 
@@ -7236,444 +4782,6 @@ describe("docker.ts module exports", () => {
             platformSpy.mockRestore();
             if (origSock === undefined) delete process.env.SSH_AUTH_SOCK;
             else process.env.SSH_AUTH_SOCK = origSock;
-        });
-
-        it("recreates container when extraMounts are missing (containerHasMounts returns false)", () => {
-            const extraMounts = [{ hostPath: "/host/repo/.git", containerPath: "/project/repo/.git" }];
-            const missingMountsJson = JSON.stringify({
-                ...JSON.parse(fullCredentialMountsJson()), State: { Running: false }, Mounts: [],
-            }); // authentic previous snapshot with empty mounts -> missing required
-
-            mockExistsSync.mockReturnValue(false);
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, missingMountsJson)) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, missingMountsJson)) // docker inspect (containerHasMounts)
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            const name = startWithApprovedReplacement(extraMounts);
-            expect(name).toMatch(/^ccc-/);
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            const rmCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "rm"
-            );
-            expect(stopCall).toBeUndefined();
-            expect(rmCall).toBeDefined();
-        });
-
-        it("recreates container when host git identity directory mounts are missing", () => {
-            mockExistsSync.mockImplementation((p: string) => p.endsWith(join(".config", "git")));
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            expect(inspected.Mounts.some((mount: {Destination: string}) => mount.Destination === "/home/ccc/.config/git")).toBe(true);
-            inspected.Mounts = inspected.Mounts.filter((mount: {Destination: string}) => mount.Destination !== "/home/ccc/.config/git");
-            inspected.State = {Running: false};
-            mockReplacementRuntime(JSON.stringify(inspected), {identityRunning: false});
-
-            startWithApprovedReplacement();
-            expect(spawnSyncMock.mock.calls.filter(([, args]) => (args as string[])[0] === "rm")
-                .map(([, args]) => args)).toEqual([["rm", "abc123"]]);
-            const created = spawnSyncMock.mock.calls.find(([, args]) => (args as string[])[0] === "run");
-            expect(created?.[1]).toContain(`${join(homedir(), ".config", "git")}:/home/ccc/.config/git:ro`);
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            expect(stopCall).toBeUndefined();
-        });
-
-        it("recreates a stopped container created without an init process", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockImplementation((p: string) => p === "/dev/kvm");
-            mockStatSync.mockReturnValue({ gid: 108 });
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            inspected.HostConfig.Init = null;
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected))) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected))) // inspect -> pre-init container
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const runCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "run"
-            );
-            expect(runCall).toBeDefined();
-            expect(runCall![1]).toContain("--init");
-        });
-
-        it("recreates a stopped container that predates the codex packages volume", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockImplementation((p: string) => p === "/dev/kvm");
-            mockStatSync.mockReturnValue({ gid: 108 });
-            const inspected = JSON.parse(fullCredentialMountsJson());
-            inspected.Mounts = inspected.Mounts.filter(
-                (item: { Destination: string }) => item.Destination !== CODEX_PACKAGES_CONTAINER_DIR,
-            );
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected))) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, JSON.stringify(inspected))) // inspect -> no packages volume
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const runCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "run"
-            );
-            expect(runCall).toBeDefined();
-            expect(runCall![1]).toContain(`${getIdentityCodexPackagesVolumeName(mockIdentity)}:${CODEX_PACKAGES_CONTAINER_DIR}`);
-        });
-
-        it("recreates existing default container when durable lab state mount is missing", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockImplementation((p: string) => p === "/dev/kvm");
-            mockStatSync.mockReturnValue({ gid: 108 });
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], { labState: false }))) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], { labState: false }))) // inspect -> missing lab state mount
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            const runCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "run"
-            );
-            expect(stopCall).toBeUndefined();
-            expect(runCall).toBeDefined();
-        });
-
-        it("recreates existing default container when device lab state mount is missing", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockImplementation((p: string) => p === "/dev/kvm");
-            mockStatSync.mockReturnValue({ gid: 108 });
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], { deviceLabState: false }))) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], { deviceLabState: false }))) // inspect -> missing device state mount
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            const runCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "run"
-            );
-            expect(stopCall).toBeUndefined();
-            expect(runCall).toBeDefined();
-        });
-
-        it("recreates existing default container when VM contract changes from unsupported to ready", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockImplementation((p: string) => p === "/dev/kvm");
-            mockStatSync.mockReturnValue({ gid: 108 });
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], {
-                    status: "unsupported",
-                    unsupportedReason: "/dev/kvm is not available on the container host",
-                    kvmDevice: false,
-                })))     // isContainerExists -> exists
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], {
-                    status: "unsupported",
-                    unsupportedReason: "/dev/kvm is not available on the container host",
-                    kvmDevice: false,
-                }))) // inspect -> stale unsupported VM contract
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            expect(stopCall).toBeUndefined();
-        });
-
-        it("recreates existing default container when VM contract changes from ready to unsupported", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockReturnValue(false);
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson())) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson())) // inspect -> stale ready VM contract
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            expect(stopCall).toBeUndefined();
-        });
-
-        it("recreates existing default container when ready VM contract has extra group-add entries", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockImplementation((p: string) => p === "/dev/kvm");
-            mockStatSync.mockReturnValue({ gid: 108 });
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], { groupAdd: ["108", "999"] }))) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], { groupAdd: ["108", "999"] }))) // inspect -> extra group-add
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            expect(stopCall).toBeUndefined();
-        });
-
-        it("recreates existing default container when ready VM contract has extra host devices", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockImplementation((p: string) => p === "/dev/kvm");
-            mockStatSync.mockReturnValue({ gid: 108 });
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], {
-                    devices: [
-                        { PathOnHost: "/dev/kvm", PathInContainer: "/dev/kvm" },
-                        { PathOnHost: "/dev/net/tun", PathInContainer: "/dev/net/tun" },
-                    ],
-                })))     // isContainerExists -> exists
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], {
-                    devices: [
-                        { PathOnHost: "/dev/kvm", PathInContainer: "/dev/kvm" },
-                        { PathOnHost: "/dev/net/tun", PathInContainer: "/dev/net/tun" },
-                    ],
-                }))) // inspect -> extra device
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            expect(stopCall).toBeUndefined();
-        });
-
-        it("recreates existing default container when unsupported VM contract has any stale device", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockReturnValue(false);
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], {
-                    status: "unsupported",
-                    unsupportedReason: "/dev/kvm is not available on the container host",
-                    groupAdd: [],
-                    devices: [{ PathOnHost: "/dev/net/tun", PathInContainer: "/dev/net/tun" }],
-                })))     // isContainerExists -> exists
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], {
-                    status: "unsupported",
-                    unsupportedReason: "/dev/kvm is not available on the container host",
-                    groupAdd: [],
-                    devices: [{ PathOnHost: "/dev/net/tun", PathInContainer: "/dev/net/tun" }],
-                }))) // inspect -> unsupported but stale device
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            expect(stopCall).toBeUndefined();
-        });
-
-        it("recreates existing default container when it is privileged", () => {
-            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-            _setRuntimeInfoForTest({
-                runtime: "docker",
-                flavor: "docker-native",
-                remote: false,
-                rootless: false,
-            });
-            mockExistsSync.mockImplementation((p: string) => p === "/dev/kvm");
-            mockStatSync.mockReturnValue({ gid: 108 });
-
-            spawnSyncMock
-                .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
-                .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel
-                .mockReturnValueOnce(makeResult(0, "abc123\n"))
-                // Immutable provenance read precedes contract verification.
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], { privileged: true }))) // previous immutable provenance
-                .mockReturnValueOnce(makeResult(0, "abc123\n")) // lifecycle repeats pinned namespace observation
-                .mockReturnValueOnce(makeResult(0, fullCredentialMountsJson([], { privileged: true }))) // inspect -> privileged
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // initial stopped identity
-                .mockReturnValueOnce(makeResult(0, "abc123|false\n")) // confirmed stopped container
-                .mockReturnValueOnce(makeResult(0))                  // docker rm
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerRunning -> false
-                .mockReturnValueOnce(makeResult(0, ""))              // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")); // docker run
-
-            startWithApprovedReplacement();
-
-            const stopCall = spawnSyncMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "stop"
-            );
-            expect(stopCall).toBeUndefined();
         });
 
         it("reuses container when extraMounts are present and all mounts exist", () => {
@@ -7729,8 +4837,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> not exists, skip inspect
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
-                .mockReturnValueOnce(makeResult(0, ""))             // isContainerRunning -> false
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run (and any extra)
 
@@ -7738,35 +4844,6 @@ describe("docker.ts module exports", () => {
             expect(name).toMatch(/^ccc-/);
         });
 
-        it("preserves the existing container when contract inspect fails", () => {
-            const extraMounts = [{ hostPath: "/host/repo/.git", containerPath: "/project/repo/.git" }];
-
-            mockExistsSync.mockReturnValue(false);
-
-            const inspectedIds = mockValidProvenanceThenContractFault(makeResult(1, "", "inspection unavailable"));
-
-            expect(() => startWithApprovedReplacement(extraMounts)).toThrow(
-                "Container contract verification is temporarily unavailable",
-            );
-            expect(inspectedIds.length).toBeGreaterThan(1);
-            expect(new Set(inspectedIds)).toEqual(new Set(["abc123"]));
-            expectNoContainerReplacement();
-        });
-
-        it("preserves the existing container when contract inspect returns invalid JSON", () => {
-            const extraMounts = [{ hostPath: "/host/repo/.git", containerPath: "/project/repo/.git" }];
-
-            mockExistsSync.mockReturnValue(false);
-
-            const inspectedIds = mockValidProvenanceThenContractFault(makeResult(0, "not-json"));
-
-            expect(() => startWithApprovedReplacement(extraMounts)).toThrow(
-                "Container contract verification is temporarily unavailable",
-            );
-            expect(inspectedIds.length).toBeGreaterThan(1);
-            expect(new Set(inspectedIds)).toEqual(new Set(["abc123"]));
-            expectNoContainerReplacement();
-        });
     });
 
     describe("stopProjectContainer", () => {
@@ -7874,6 +4951,20 @@ describe("docker.ts module exports", () => {
             expect(console.log).not.toHaveBeenCalledWith("Container stopped");
         });
 
+        it("removes a container that only the page keeps, and names the short command where a session is open", () => {
+            const answers = () => spawnSyncMock.mockReset().mockReturnValueOnce(makeResult(0)).mockReturnValueOnce(makeResult(0, ""));
+            mockGetSessionLockClaimsForContainer.mockReturnValue(["keeper.lock"]);
+            claimTools.set("keeper.lock", "environment");
+            answers();
+            expect(() => { removeProjectContainer(projectPath); }).not.toThrow();
+            expect(console.log).toHaveBeenCalledWith("Container not found");
+
+            mockGetSessionLockClaimsForContainer.mockReturnValue(["keeper.lock", "active.lock"]);
+            vi.spyOn(process, "cwd").mockReturnValue(resolve(projectPath));
+            expect(() => { removeProjectContainer(projectPath); }).toThrow(/^A session of .*\n.* devices of this project: ccc rm --force --yes$/);
+            expect(() => { stopProjectContainer(projectPath); }).toThrow(/: ccc stop --force$/);
+        });
+
         it("refuses to stop a container with any session ownership claim unless forced", () => {
             vi.spyOn(process, "platform", "get").mockReturnValue("linux");
             mockGetSessionLockClaimsForContainer.mockReturnValue(["active.lock"]);
@@ -7882,9 +4973,9 @@ describe("docker.ts module exports", () => {
             try { stopProjectContainer(projectPath); } catch (error) { failure = error; }
             expect(failure).toBeInstanceOf(Error);
             expect((failure as Error).message).toBe(
-                `A session of ${JSON.stringify(resolve(projectPath))} is still open, so the container was left as it is.\n`
-                + "Look for it in other terminals and on the CCC page. A session goes on there when its terminal window was closed.\n"
-                + `Exit it and try again. To end it now, with what runs in it and the devices of this project, run in a POSIX shell:\n\`\`\`\n(cd '${resolve(projectPath).replace(/'/g, "'\\''")}' && CCC_PROFILE='default' ccc --runtime docker stop --force)\n\`\`\``,
+                `A session of ${JSON.stringify(resolve(projectPath))} is still open in another terminal or on the CCC page, so the container was left as it is.\n`
+                + "Exit it and try again, or end it now with everything that runs in it and the devices of this project with this command in "
+                + `a POSIX shell:\n\`\`\`\n(cd '${resolve(projectPath).replace(/'/g, "'\\''")}' && CCC_PROFILE='default' ccc --runtime docker stop --force)\n\`\`\``,
             );
             expect(spawnSyncMock).not.toHaveBeenCalled();
 

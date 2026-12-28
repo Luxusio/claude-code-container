@@ -3,6 +3,7 @@ import type { Definition, Problem, Review, Rule, StepDefinition } from "../../sr
 import type { Activity, RunEvent, Status, Wait } from "../../src/automation/domain/run.js";
 import type { Sent } from "../../src/automation/domain/trigger.js";
 import { fits, inferred, schemaAt, type Schema } from "../../src/automation/domain/schema.js";
+import { references } from "../../src/automation/domain/template.js";
 import type { Option } from "../ui";
 import type { Names } from "./names";
 
@@ -18,7 +19,7 @@ export interface Catalog {
 }
 export type Choice = {id: string; label: string};
 export type Choices = Record<"checkouts" | "repositories" | "profiles" | "accounts",Choice[]>;
-export interface RuleSummary { id: string; name: string; project?: string; enabled: boolean; active?: number; changed: boolean; trigger?: string; /** When its latest run began. */ last?: number; next?: number; open: number; failed: number;
+export interface RuleSummary { id: string; name: string; project?: string; enabled: boolean; active?: number; changed: boolean; trigger?: string; /** Its latest run. */ last?: {id: string; /** When it began. */ at: number; status: Status; wait?: Wait}; next?: number; open: number; failed: number;
     /** Why it cannot start by itself now. */
     trouble?: string;
     /** A step needs a project, and only the user can name it at the start. */
@@ -77,10 +78,21 @@ function firstLine({type,input}: StepDefinition) {
 }
 export const titleOf = (catalog: Pick<Catalog,"operations">, s: StepDefinition) => s.title || firstLine(s) || blockNames[s.type] || (catalog.operations.find(o => o.id === s.type)?.title ?? s.type);
 export const without = (title: string) => title.replace(/\s*\([^()]*\)$/,"");
+/** What a button of 홈 gives to the automation behind it. Its own trigger, a start by hand, says nothing about that. */
+const anIssue: Schema = {type:"object",properties:{issue:{type:"object",title:"이슈",properties:{key:{type:"string",title:"이슈 키"},title:{type:"string",title:"제목"},url:{type:"string",title:"주소"}}}}};
+const anApp: Schema = {type:"object",properties:{app:{type:"object",title:"앱",properties:{ask:{type:"string",title:"입력한 내용"},input:{type:"string",title:"입력한 내용"}}}}};
+/** The place on 홈 that starts this automation, if it needs what only that place knows. */
+export function startedFrom(d: Definition): "issue" | "app" | undefined {
+    if (d.trigger.type !== "manual") return undefined;
+    const used = [...d.steps,...d.failed ?? []].flatMap(s => references(s.input)).concat(references(d.when as unknown as Json ?? null));
+    return used.some(path => path.startsWith("issue.")) ? "issue" : used.some(path => path.startsWith("app.")) ? "app" : undefined;
+}
 export interface Source { path: string; label: string; schema: Schema }
 /** Values a step may connect to: the event and the steps before it. */
 export function sources(d: Definition, before: number, catalog: Catalog): Source[] {
-    const event = d.trigger.type === "event" ? catalog.events.find(e => e.type === d.trigger.settings.event)?.output : catalog.triggers.find(t => t.id === d.trigger.type)?.output;
+    const from = startedFrom(d);
+    const event = from === "issue" ? catalog.triggers.find(t => t.id === "issue.assigned")?.output ?? anIssue : from === "app" ? anApp
+        : d.trigger.type === "event" ? catalog.events.find(e => e.type === d.trigger.settings.event)?.output : catalog.triggers.find(t => t.id === d.trigger.type)?.output;
     const found: Source[] = [], outputs = new Map<string,Schema>();
     const leaves = (schema: Schema, path: string, label: string, depth = 0) => {
         found.push({path,label,schema});

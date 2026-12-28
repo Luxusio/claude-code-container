@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 // The coordinator emits this graph after all writers stop. Never substitute a
 // Vitest source import: these cases own the actual Node/native composition.
@@ -72,8 +73,7 @@ else if (command === 'system') out([{ Name: choice.alias, Default: true, URI: ch
   TLSCA: join(root, 'references', 'ca.pem'), TLSCert: join(root, 'references', 'cert.pem'), TLSKey: join(root, 'references', 'key.pem') }]);
 else if (command === 'info') {
   if (args.at(-1) === 'json') out({ host: { serviceIsRemote: mode === 'podman-remote' }, store: { graphRoot: join(root, 'store-a'), runRoot: join(root, 'run-a'), graphDriverName: 'overlay', graphOptions: {}, transientStore: false } });
-  else if (args.includes('{{.OperatingSystem}}')) out('Fixture Linux\n');
-  else if (args.includes('{{json .SecurityOptions}}')) out('[]');
+  else if (args.includes('{{json .}}')) out({ ID: 'fixture-daemon-a', OperatingSystem: 'Fixture Linux', SecurityOptions: [] });
   else if (args.includes('{{.Host.Security.Rootless}}')) out('false');
   else if (args.includes('{{.ID}}')) out('fixture-daemon-a\n');
 }
@@ -242,19 +242,20 @@ late('direct-command');
 assert.equal(await withCaptured(() => runContainerCommand(runtime, ['exec', id, 'direct literal $(never shell)'], true)), 0);
 // Prepare actual native lifecycle facades while A is owned, then invoke their
 // returned operations after leaving the initial scope and clearing global cache.
+let fitness;
+const request = {containerName: 'same-name', replacementGuard: replace => {replace(); return true;}, assertReplacementApproved: noop};
 const lifecycle = withCaptured(() => createNativeContainerExistingLifecycle({
   listContainer: () => ({known: true, containerId: id}), identity: () => ({containerId: id, running: readA().running}),
-  managedIdentity: () => ({containerId: id, running: readA().running}), assertProjectSources: noop, assertDeviceSources: noop,
-  assertFilesystemSources: noop, inspectContract: () => true, verifyBeforeSetup: noop, safeToDefer: () => true,
-  isRunning: () => readA().running, canExec: () => true, canExecAfterBriefRetry: () => true, deviceSourcesMatch: () => true,
-  syncMcp: noop, fixSsh: noop, syncGit: noop, finish: noop,
-}, {startCli: runtime, requiredMountDestinations: () => [], projectPath: project}));
+  managedIdentity: () => ({containerId: id, running: readA().running}), assertSources: noop,
+  fitness: () => fitness ?? {kind: 'use', running: readA().running}, synchronize: noop, finish: noop,
+}, {projectPath: project}));
 let state = readA(); state.running = false; writeA(state);
 late('restart');
-assert.deepEqual(lifecycle.run({containerName: 'same-name'}), {kind: 'joined', containerId: id});
+assert.deepEqual(lifecycle.run(request), {kind: 'joined', containerId: id});
 state = readA(); state.running = false; writeA(state);
 late('remove-stopped');
-assert.equal(lifecycle.replace({containerName: 'same-name', expectedContainerId: id, reason: 'fixture replacement', replacementGuard: replace => {replace(); return true;}}), true);
+fitness = {kind: 'anew', because: 'access', reason: 'fixture replacement'};
+assert.deepEqual(lifecycle.run(request), {kind: 'continue-to-create'});
 state = readA(); state.exists = true; state.running = true; writeA(state);
 const destructive = createNativeContainerDestructiveLifecycle({
   resolvePath: value => value, projectId: () => 'fixture-project', containerName: () => 'same-name',
@@ -484,7 +485,7 @@ describe.skipIf(process.platform === "win32")("emitted ordinary native invocatio
             const result = spawnSync(process.execPath, ["--input-type=module", "-e", consumer], {
                 cwd: root, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024,
                 input: "yes\n",
-                env: {PATH: join(root, "a"), HOME: join(root, "home"), USERPROFILE: join(root, "home"),
+                env: {PATH: join(root, "a"), ...trialHome(join(root, "home")),
                     TMPDIR: join(root, "tmp"), LANG: "C.UTF-8", TZ: "UTC", container: undefined,
                     CCC_HOME: undefined, CCC_PROFILE: undefined, CCC_RUNTIME: undefined, VITEST: undefined,
                     DOCKER_CONTEXT: "fixture-alias", DOCKER_HOST: undefined, DOCKER_CONFIG: join(root, "home", ".docker"),

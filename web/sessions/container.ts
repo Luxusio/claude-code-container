@@ -3,12 +3,12 @@ import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
 import { repairable, repairLabel, repairs } from "../environments/repair";
 import type { Review } from "../environments/end";
-import { phases, problems } from "../environments/words";
+import { phases, problems, whyFailed } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
-import { button, h, leaveDialog } from "../ui";
+import { button, details, h, leaveDialog } from "../ui";
 import { undecided } from "./start";
 
-interface Preparation { id: string; action: string; state: string; phase: string; code?: string }
+interface Preparation { id: string; action: string; state: string; phase: string; code?: string; message?: string }
 const working: Record<string,string> = {prepare:"컨테이너를 준비하는 중입니다.",stop:"컨테이너를 중지하는 중입니다.",replace:"컨테이너를 교체하는 중입니다."};
 /** Why a start does not go on, if the state below the choice says it already. */
 export const said = new Error("The state of the container says why.");
@@ -17,7 +17,7 @@ export const said = new Error("The state of the container says why.");
  *  `name` is the project, `target` the container, `place` leads to it with only what the user chose.
  *  `local` chooses the way that needs nothing, where there is one. The start itself checks again. */
 export function createContainer(app: App, name: string, target: () => {project: string; checkout: string; profile: string}, place: () => Scope,
-    tell: {changed(state: Container): void; local?(): void}) {
+    tell: {changed(state: Container): void; local?(): void; /** What follows on the preparation, for a place that is no dialog. */ after?: string}) {
     const text = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
     const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
@@ -64,11 +64,11 @@ export function createContainer(app: App, name: string, target: () => {project: 
     function refuse(next: Container, engine?: string) {
         const environments = engine === undefined ? [offer("실행 환경 열기","environments",settings)] : !repairable(engine) ? []
             : [offer(repairLabel,"repair",({currentTarget}) => { if (leaveDialog(currentTarget as Element)) void repair(target().project); })];
-        show(next,offer("다시 확인","check",look),...environments,...instead());
+        show(next,offer("다시 확인","check",() => { look(true); }),...environments,...instead());
     }
     /** The container is of an earlier version or has other settings. Only the user may replace it. */
     const outdated = (next: Container) => { show(next,offer("컨테이너 교체","replace",() => replace().catch((error: unknown) => { refuse(refusal(error)); })),
-        offer("다시 확인","check",look),...instead()); };
+        offer("다시 확인","check",() => { look(true); }),...instead()); };
     /** Forgets answers that are on their way, and the start that waits for them. */
     function leave() {
         clearTimeout(timer);
@@ -94,11 +94,13 @@ export function createContainer(app: App, name: string, target: () => {project: 
             refuse(refusal(error));
         }
     }
-    function look() {
+    /** `pressed`: by the user, who has to see that something was checked also if the answer is there at once and says the same. */
+    function look(pressed = false) {
         clearTimeout(timer);
         turn++;
         show(checking);
-        void ask(app.request<Ready>("environmentReady",{...target(),environment:"docker"}),answer => {
+        const asked = app.request<Ready>("environmentReady",{...target(),environment:"docker"});
+        void ask(pressed ? Promise.allSettled([asked,new Promise(done => setTimeout(done,600))]).then(() => asked) : asked,answer => {
             const next = containerOf(answer);
             if (next.state === "working") return follow();
             if (next.state === "blocked" && answer.reason === "replace-needed") return outdated(next);
@@ -130,12 +132,16 @@ export function createContainer(app: App, name: string, target: () => {project: 
         void ask(progress(target()),({operation}) => {
             if (operation?.state === "running") {
                 const phase = phases[operation.phase] ?? operation.phase;
-                const text = (working[operation.action] ?? working.prepare) + " " + phase + ". 이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.";
+                const text = (working[operation.action] ?? working.prepare) + " " + phase + ". " + (tell.after ?? "이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.");
                 show({state:"working",label:"준비 중",text},...instead());
                 timer = setTimeout(follow,1000);
             } else if (operation?.code === "replace-needed") outdated(unusable(problems["replace-needed"]));
-            else if (operation?.action === "prepare" && operation.state !== "done")
-                refuse({...unusable(problems[operation.code ?? ""] ?? problems["prepare-failed"]),label:"준비 필요"});
+            else if (operation?.action === "prepare" && operation.state !== "done") {
+                const why = whyFailed(operation);
+                refuse({...unusable([problems[operation.code ?? ""] ?? problems["prepare-failed"],why].filter(Boolean).join(" ")),label:"준비 필요",
+                    // What Docker or CCC said, as in the execution environments.
+                    ...(!why && operation.message ? {trouble:details("자세히",[h("p",{class:"ui-quiet"},operation.message)])} : {})});
+            }
             else look();
         });
     }
@@ -143,7 +149,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
         if (state.state === "checking" || state.state === "working") waiting = {done,failed}; else done();
     });
     return {
-        root,look,settings,
+        root,look:() => { look(); },settings,
         state:() => state,
         /** Asks only when the container is another one. */
         show(docker: boolean) {

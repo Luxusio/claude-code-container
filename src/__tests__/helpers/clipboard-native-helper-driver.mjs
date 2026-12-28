@@ -3,6 +3,7 @@ import {createHash} from "node:crypto";
 import {chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync} from "node:fs";
 import {basename, dirname, join, resolve} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 // Only ends a hang. A compiler whose caches are empty takes five seconds even on a computer with little to do.
 const limit = 60_000;
@@ -91,7 +92,7 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
     const stages = () => existsSync(bin) ? readdirSync(bin).filter(name => name.startsWith(".clipboard-helper-")) : [];
     const probe = fileURLToPath(new URL("./clipboard-native-helper-probe.cjs", import.meta.url));
     const child = spawn(process.execPath, ["--require", probe, entry, "--serve", "--parent-publisher"], {
-        env: {...process.env, HOME: home, USERPROFILE: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        env: {...process.env, ...trialHome(home), PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
             CCC_CLIPBOARD_NATIVE_HELPER_LOG: log, CCC_CLIPBOARD_NATIVE_HELPER_SUBSTITUTE: kind === "substitute-bin" ? "1" : "0"},
         stdio: ["ignore", "ignore", "ignore", "ipc"], cwd: area,
     });

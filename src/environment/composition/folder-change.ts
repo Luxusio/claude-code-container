@@ -1,3 +1,4 @@
+import { tooDeep } from "../../container/domain/folder-depth.js";
 import { changeAttached, FolderInUseError } from "../../container/adapters/attached-folders.js";
 import { getContainerIdentity, getContainerName, isContainerExists, withProjectContainerStateLockAsync } from "../../docker.js";
 import { placeInContainer } from "../../folder-access.js";
@@ -7,6 +8,8 @@ import type { FolderChange } from "../domain/environment.js";
 
 /** Opens or closes a folder of the computer in the running containers of a project. Others get or miss it at their next start. */
 export async function changeFolder({root,path,open,readonly}: FolderChange): Promise<number> {
+    const deep = open ? tooDeep(path) : undefined;
+    if (deep) throw new Error(deep.message.split("\n")[0] + " Move it to a shorter path.");
     const target = placeInContainer(path);
     return withProjectContainerStateLockAsync(() => {
         let changed = 0;

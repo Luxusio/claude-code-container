@@ -87,6 +87,7 @@ import { Agent as HttpAgent, createServer, request as httpRequest, type Incoming
 import { createServer as createTcpServer, isIP } from "net";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
+import { cccHome } from "../providers/state/ccc-home.mjs";
 import { fileURLToPath, pathToFileURL } from "url";
 import { createBrokerStartup, createHostBrokerLogFile } from "./device-lab/broker/launch/index.js";
 import { isDeepStrictEqual } from "util";
@@ -874,11 +875,11 @@ export type HostDeviceBrokerOwnerRpcResult = {
 };
 
 function brokerRoot(): string {
-    return join(homedir(), ".ccc/devices");
+    return join(cccHome(), "devices");
 }
 
 function brokerPrivateRoot(): string {
-    return join(homedir(), ".ccc/device-broker-private");
+    return join(cccHome(), "device-broker-private");
 }
 
 function brokerRuntimeFile(env: NodeJS.ProcessEnv): string {
@@ -7389,7 +7390,7 @@ type NativeHyperVProvisionMedia = ReturnType<typeof hyperVGuestProvisionMediaCom
 
 function nativeHyperVConnection(normalized: NormalizedBrokerOptions, provider: "powershell" | "ssh"): NativeHyperVConnection | null {
     const executable = provider === "ssh"
-        ? providerExecutable("ssh", normalized)
+        ? providerExecutable("ssh.exe", normalized) || providerExecutable("ssh", normalized)
         : providerExecutable("powershell.exe", normalized) || providerExecutable("pwsh", normalized) || providerExecutable("powershell", normalized);
     return executable ? { executable } : null;
 }
@@ -11757,7 +11758,7 @@ export function formatDeviceBrokerStatus(options: DeviceBrokerOptions = {}, verb
     if (wiringIncomplete) {
         lines.push(
             "warning: device-lab container wiring is incomplete; the host-backed device state mount is unavailable from this container.",
-            "remedy: restart or recreate ccc from the host so the project container has /home/ccc/.ccc/devices mounted.",
+            "remedy: on the host, run ccc rm and then ccc. The new project container has /home/ccc/.ccc/devices mounted. What was installed or saved in this one outside of the project is lost then.",
         );
     }
     return `${lines.join("\n")}\n`;

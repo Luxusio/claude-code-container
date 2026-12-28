@@ -23,7 +23,7 @@ type BranchEnd = "deleted" | "kept" | "unknown";
 interface Facts {
     path: string; branch: string; head?: string; branchEnd?: BranchEnd; missing: boolean; unpushed: number;
     submoduleWork: string[]; users: string[]; unreadable: string[]; nested: string[];
-    files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; contents: string; release?: string;
+    files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; /** They stand still and go with the folder. */ containers?: string[]; contents: string; release?: string;
     /** Sessions that may work in the folder: CCC cannot find a folder that they were started with. */
     unlocated: {title: string; project: string}[];
     objections: {code: string}[];
@@ -244,7 +244,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
 
     // The new address of a repository that CCC cloned
     let moved: Repository | undefined;
-    const target = typing("새 주소","https://host/group/name.git","같은 저장소인지 확인한 뒤 바꿉니다. 작업 폴더와 브랜치는 그대로 둡니다. 이 저장소를 쓰는 다른 프로젝트에도 적용됩니다.");
+    const target = typing("새 주소","https://host/group/name.git","같은 저장소인지 확인한 뒤 바꿉니다. 작업 폴더와 로컬 브랜치는 그대로 두고, 원격 브랜치는 새 주소의 것으로 바뀝니다. 이 저장소를 쓰는 다른 프로젝트에도 적용됩니다.");
     const addressTitle = h("h3");
     const addressForm: Form = {inputs:[target.control],fields:[target.field],first:target.control,root:formRoot(addressTitle,entry("바꾸기",() => {
         const repository = moved, {project} = scope, asks = asker(), url = needed(target.field,target.control,"저장소 주소를 입력하세요.");
@@ -352,7 +352,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return {content:{kind:"state",title:"아직 정리할 수 없습니다",text:lines.join("\n")},
             next:inGit ? {label:"변경 열기",run:() => openGit(project,folder.checkout)} : undefined};
     }
-    function losses({path,branch,branchEnd,missing,ignored,ignoredCount,tags,unlocated}: Facts) {
+    function losses({path,branch,branchEnd,missing,ignored,ignoredCount,tags,unlocated,containers = []}: Facts) {
         const ends: Record<BranchEnd,{text: string; tone: Tone}> = {
             deleted:{text:"CCC가 만든 " + branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치나 태그에 남아 있습니다.",tone:"wait"},
             kept:{text:branch + " 브랜치는 남습니다.",tone:"good"},
@@ -363,11 +363,12 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         if (ignoredCount) items.push({tone:"bad",text:"Git이 무시하는 파일 " + ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: "
             + ignored.slice(0,20).join(", ") + (ignoredCount > 20 ? " 외 " + (ignoredCount - 20) + "개" : "")});
         if (tags.length) items.push({tone:"bad",text:"다른 곳에 없는 다음 커밋도 함께 지워지고 되찾을 수 없습니다: " + tags.join(", ")});
+        if (containers.length) items.push({tone:"bad",text:"이 폴더에서 쓰던 멈춘 컨테이너도 함께 지웁니다. 그 안에 따로 설치한 프로그램과 파일은 사라집니다: " + containers.join(", ")});
         if (unlocated.length) items.push({tone:"bad",text:"작업 폴더를 찾을 수 없는 세션이 이 폴더에서 작업하고 있을 수 있습니다: "
             + some(unlocated.map(({title,project}) => title + " (프로젝트 " + project + ")")) + ". 그렇다면 정리하지 말고 먼저 그 세션을 끝내세요."});
         return effects(items);
     }
-    const openGit = (project: string | undefined, checkout: string) => app.open("git",{project,checkout});
+    const openGit = (project: string | undefined, checkout: string, merge?: string) => app.open("git",{project,checkout,...(merge ? {merge} : {})});
     function clean(copy: string, path: string, folder?: Folder) {
         const {project} = scope;
         return change(path + " 작업 사본","정리할 수 있는지 확인하는 중입니다.",async send => {
@@ -378,13 +379,14 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return undefined;
             if (!left(project)) show("정리하는 중입니다.");
             const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,missing:facts.missing,deletesBranch:facts.branchEnd === "deleted"};
-            const {branch} = await write<{branch?: BranchEnd}>(send,"repositoryClean",{project,copy,...seen});
+            const {branch,left:rest} = await write<{branch?: BranchEnd; left?: string}>(send,"repositoryClean",{project,copy,...seen});
             const ends: Record<BranchEnd,string> = {
                 deleted:" 로컬 브랜치도 지웠습니다.",
                 kept:" 브랜치는 남겼습니다.",
                 unknown:" 브랜치가 남았는지는 확인하지 못했습니다. Git 패널에서 확인하세요.",
             };
-            return "작업 사본을 정리했습니다." + (branch ? " " + facts.branch + ends[branch] : "");
+            return "작업 사본을 정리했습니다." + (branch ? " " + facts.branch + ends[branch] : "")
+                + (rest ? " " + rest : "");
         });
     }
     /** For a copy that cannot be cleaned up, or whose folder the user wants to keep. Asks nothing outside, so it always works. */
@@ -434,8 +436,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             return found && found.branch + " 폴더를 찾았습니다. Git에서 이 폴더를 열고 " + found.source + " 브랜치를 합친 뒤 작업 사본을 정리하세요.";
         },{then() {
             if (!found) return undefined;
-            openGit(project,found.checkout);
-            return found.branch + " 폴더를 Git에 열었습니다. 거기서 " + found.source + " 브랜치를 합친 뒤 이 작업 사본을 정리하세요.";
+            openGit(project,found.checkout,found.source);
+            return found.branch + " 폴더를 Git에 열고 " + found.source + " 브랜치를 합칠지 물었습니다. 합친 뒤에는 이 작업 사본을 정리하세요.";
         }});
     }
     function resume({copy,path}: Other) {

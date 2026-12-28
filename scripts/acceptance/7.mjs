@@ -16,6 +16,7 @@ import { availableParallelism, homedir, loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { changes, children, coldLoad, earlier, frames, frameText, history, idle, idleText, load, median, memory, memoryText, present, processText, usage } from "./7-measure.mjs";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 const older = process.env.BEFORE ? resolve(process.env.BEFORE) : undefined, rounds = Number(process.env.ROUNDS || 3);
 process.chdir(join(dirname(fileURLToPath(import.meta.url)),"../.."));
@@ -62,7 +63,7 @@ let home;
 await sandbox(async t => {
     home = t.home;
     const one = t.folder("one"), two = t.folder("two"), l = selector => page.locator(selector);
-    const count = history(one,t.home,commits), git = (...args) => execFileSync("/usr/bin/git",args,{cwd:one,env:{PATH:"/usr/bin:/bin",HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
+    const count = history(one,t.home,commits), git = (...args) => execFileSync("/usr/bin/git",args,{cwd:one,env:{PATH:"/usr/bin:/bin",...trialHome(t.home),GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
     const server = await t.serve(one), serverPid = children(process.pid)[0], {browser} = await t.browser(), page = await present.open(t,browser,server.url);
     let shots = 0;
     const picture = async name => { if (pictures) await page.screenshot({path:join(pictures,String(++shots).padStart(2,"0") + "-" + name + ".png")}); };
@@ -79,7 +80,7 @@ await sandbox(async t => {
         await l("dialog input[name=path]").fill(two);
         await l("dialog [data-action=use-folder]").click();
         await l("dialog button[type=submit]").click();
-        await l("dialog").getByRole("heading",{name:"two에 새 세션"}).waitFor();
+        await l("dialog").getByRole("heading",{name:"two에 새 스레드"}).waitFor();
         await page.keyboard.press("Escape");
         await l("dialog").waitFor({state:"detached"});
         await l(".overview h1").getByText("two").waitFor();

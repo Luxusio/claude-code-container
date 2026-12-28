@@ -1,6 +1,6 @@
+import { lstatSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import { z } from "zod";
 import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
 import { containerEngineCause, getRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "../../container-runtime.js";
@@ -9,22 +9,14 @@ import { containerChanges } from "../../container/adapters/container-changes.js"
 import { containerGitConfig, writtenGitConfig } from "../../container/domain/git-config.js";
 import { askEngine, getContainerName, getCurrentImageId, inspectSessionContainerOwnership } from "../../docker.js";
 import { placeInContainer } from "../../folder-access.js";
-import { locksDir, normalizeProfile } from "../../home-layout.js";
+import { normalizeProfile } from "../../home-layout.js";
 import { observeActiveSessionsForContainer } from "../../session.js";
-import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
-import { captureNativeSessionOwnership } from "../../session/adapters/session-ownership.js";
+import { claimOwner, type ClaimOwner } from "../../session/adapters/claim-owner.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
-import { sessionClaimPrefix } from "../../session/domain/session-claims.js";
-import { sessionLockOwner } from "../../session/domain/session-lock.js";
+import { internal, keeper, sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import { getProjectId } from "../../utils.js";
 import { changedFiles, type Claim, type EngineProblem, type Files, type Observation } from "../domain/environment.js";
 
-/** Tool name of the claim that keeps a prepared container running. */
-export const keeper = "environment";
-/** Tool name of the claim that stops the container after a shell of the page. The shell has a claim of its own. */
-export const pageShell = "page-shell";
-/** Claims of CCC itself. They are no sessions of the user. */
-export const internal = (tool?: string) => tool === keeper || tool === pageShell;
 /** Claim names contain nothing secret, but the page only needs to repeat what it was shown. */
 export const claimKey = (name: string) => createHash("sha256").update(name).digest("hex").slice(0,20);
 export const containerPrefix = (root: string, profile: string) => sessionClaimPrefix(getProjectId(root),normalizeProfile(profile));
@@ -66,23 +58,11 @@ export function hasProject(id: string, root: string): boolean | undefined {
 }
 const projectIsIn = (details: Inspected, root: string) => details.Config.Labels?.[FOLDERS_LABEL] !== ATTACHED || hasFolders(details.Id,[placeInContainer(root)]);
 
-/** `unread`: its owner should have a name, but that cannot be read. */
-interface ReadClaim extends Claim { unread?: true }
-/** Who holds this container, from the claims every ccc command writes. Changes none of them. */
+type ReadClaim = Claim & ClaimOwner;
+/** Who holds this container. */
 export function readClaim(prefix: string, name: string): ReadClaim {
     const session = name.slice(prefix.length + 2,-".lock".length);
-    const claim: ReadClaim = {key:claimKey(name),...(z.uuid().safeParse(session).success ? {session} : {})};
-    try {
-        const receipt = captureNativeSessionOwnership(join(locksDir(),name));
-        claim.pid = receipt.ownerPid;
-        const found = createNativeSessionClaimObservationStore().read(receipt,{prefix});
-        const tool = found?.observation.binding.toolName;
-        if (tool) claim.tool = tool;
-        // Only a monitored claim has a file beside it that names the tool. That of a shell of the page has none.
-        const {ownershipKind} = sessionLockOwner(Buffer.from(receipt.bytes,"base64").toString("utf8")) ?? {};
-        if (!found && ownershipKind === "monitored") claim.unread = true;
-    } catch { claim.unread = true; }
-    return claim;
+    return {key:claimKey(name),...(z.uuid().safeParse(session).success ? {session} : {}),...claimOwner(prefix,name)};
 }
 /** Whether the page keeps the container. Undefined: a claim that cannot be read may be the one that does. */
 function isKept(claims: ReadClaim[]) {
@@ -90,9 +70,14 @@ function isKept(claims: ReadClaim[]) {
     return claims.some(c => c.unread) ? undefined : false;
 }
 
+/** Also yes for a folder that nobody may look at now. Only a clear no says that it is gone. */
+export function isThere(folder: string): boolean {
+    try { return lstatSync(folder,{throwIfNoEntry:false}) !== undefined; } catch { return true; }
+}
 /** The container of a folder that is gone or no longer connected. Only the labels CCC gave it can still prove whose it is. */
-export function leftContainer(root: string, profile: string): {containerId: string; running: boolean} | null | undefined {
-    const details = inspect(getContainerName(root,normalizeProfile(profile)));
+export const leftContainer = (root: string, profile: string) => leftWithName(root,getContainerName(root,normalizeProfile(profile)));
+export function leftWithName(root: string, name: string): {containerId: string; running: boolean} | null | undefined {
+    const details = inspect(name);
     if (!details) return details;
     const labels = details.Config.Labels;
     return labels?.["ccc.managed"] === "true" && labels["ccc.project.path"] === root ? {containerId:details.Id,running:details.State.Running} : undefined;
@@ -110,7 +95,7 @@ export function dockerProblem(said: string): EngineProblem {
 export function engineProblem(failure: unknown): EngineProblem {
     if (failure instanceof ContainerEngineUnavailableError && failure.lostContext) return "engine-context-missing";
     let runtime: string;
-    try { runtime = resolveRuntime(); } catch { return "engine-missing"; }
+    try { runtime = resolveRuntime(); } catch { return dockerProblem(""); }
     return runtime === "docker" ? dockerProblem("") : "engine-unsupported";
 }
 

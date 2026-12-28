@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "crypto";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join, normalize, posix, resolve } from "path";
-import { createBelow, readBelow, removeBelow, UnsafeFile } from "@ccc/safe-files";
+import { readBelow, UnsafeFile } from "@ccc/safe-files";
 import { containerEngineFailureHint, getRuntimeInfo, isContainerHostRemote, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, selinuxRunArgs } from "../../container-runtime.js";
 import { readFromEngine } from "../../runtime/adapters/engine-wait.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
@@ -14,7 +14,9 @@ import type { ContainerMountSourceFacts, ContainerMountVerificationPorts } from 
 import type { RuntimeBindGuard } from "../../runtime/ports/runtime-bind-authority.js";
 import { beginRuntimeBindCreation, settleRuntimeBindCreation } from "../../runtime/adapters/runtime-bind-authority.js";
 import { sameFile } from "../../file-identity.js";
+import { mountMarker } from "../../mount-marker.js";
 import { cccHome } from "../../home-layout.js";
+import { createMountMarker, removeMountMarker } from "./mount-markers.js";
 
 const CONTAINER_MANAGER_SOCKET = "/var/run/docker.sock";
 const PROJECT_MOUNT_IDENTITY_LABEL = "ccc.project.mount-identity";
@@ -28,27 +30,35 @@ type DirectoryMountChallenge = {
 type MountVerificationSession = {
     directoryChallenges: Map<string, DirectoryMountChallenge>;
     containerExecReady?: boolean;
+    /** What the container showed when it was asked for all places at once: the checksum by the path in it. */
+    shown: Map<string, string>;
+    /** A signal, for example of a closed window, ends the command in the middle of a check. */
+    onExit(): void;
 };
 
 function createMountVerificationSession(): MountVerificationSession {
-    return { directoryChallenges: new Map() };
+    const session: MountVerificationSession = {
+        directoryChallenges: new Map(), shown: new Map(),
+        onExit() { try { cleanupMountVerificationSession(session); } catch { /* Nobody is left to hear it. */ } },
+    };
+    return session;
 }
 
 function cleanupMountVerificationSession(session: MountVerificationSession): void {
     let cleanupError: unknown;
     for (const challenge of session.directoryChallenges.values()) {
         try {
-            removeBelow(challenge.root, challenge.markerName);
+            removeMountMarker(challenge.root, challenge.markerName);
         } catch (error) {
             cleanupError ??= error;
         }
     }
     session.directoryChallenges.clear();
+    process.off("exit", session.onExit);
     if (cleanupError) throw cleanupError;
 }
 
-/** A file of CCC that shows whether two paths lead to the same folder. */
-export const mountMarkerName = () => `.ccc-mount-identity-${randomBytes(16).toString("hex")}`;
+export const mountMarkerName = () => mountMarker(randomBytes(16).toString("hex"));
 
 function getDirectoryMountChallenge(
     session: MountVerificationSession,
@@ -63,11 +73,12 @@ function getDirectoryMountChallenge(
         markerName,
         markerContent: randomBytes(32).toString("hex"),
     };
-    try { createBelow(challenge.root, markerName, challenge.markerContent, { mode: 0o600 }); }
+    try { createMountMarker(challenge.root, markerName, challenge.markerContent); }
     catch (error) {
         if (["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new UnwritableFolder(expected.realpath, { cause: error });
         throw error;
     }
+    if (!session.directoryChallenges.size) process.once("exit", session.onExit);
     session.directoryChallenges.set(containerPath, challenge);
     return challenge;
 }
@@ -141,9 +152,7 @@ export type RequiredContainerMount = {
     containerPath: string;
     readonly?: boolean;
     type?: "bind" | "tmpfs" | "volume";
-    presence: "core" | "additive" | "optional";
-    perLogin?: boolean;
-    earlierWritable?: boolean;
+    optional?: true;
     sourceProof?:
         | {
             kind: "filesystem";
@@ -355,6 +364,31 @@ function isCutToEarlierSize(seen: unknown, current: Buffer): boolean {
     return Buffer.isBuffer(seen) && seen.length > 0 && seen.length < current.length && current.subarray(0, seen.length).equals(seen);
 }
 
+const checksum = (content: string | Buffer) => createHash("sha256").update(content).digest("hex");
+const shownAlready = (session: MountVerificationSession, path: string, expected: string | Buffer) => session.shown.get(path) === checksum(expected);
+
+/** Asks the container for all its places in one command. Whatever is not shown as expected is asked for by itself afterwards, which also finds the reason. */
+function showTogether(containerId: string, places: Array<{ hostPath: string; containerPath: string; identity: BindMountSourceIdentity }>, session: MountVerificationSession): undefined {
+    const paths = places.flatMap(({ hostPath, containerPath, identity }) => {
+        const same = () => observeBindMountSourceIdentity(hostPath, identity).kind === "verified";
+        try {
+            if (!same()) return [];
+            if (lstatSync(identity.realpath).isFile()) return [containerPath];
+            const { markerName } = getDirectoryMountChallenge(session, identity, containerPath);
+            return same() ? [posix.join(containerPath, markerName)] : [];
+        } catch { return []; }
+    // The program writes the names of others in another way.
+    }).filter(path => !/[\\\r\n]/.test(path));
+    if (paths.length < 2) return undefined;
+    const result = runtimeSpawnSync(["exec", containerId, "sha256sum", "--", ...paths],
+        { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000, killSignal: "SIGKILL" });
+    for (const line of String(result.stdout ?? "").split("\n")) {
+        const [, sum, path] = /^([a-f0-9]{64}) [ *](.+)$/.exec(line) ?? [];
+        if (sum && path) session.shown.set(path, sum);
+    }
+    return undefined;
+}
+
 function proveContainerSeesCurrentBindSource(
     containerId: string,
     hostPath: string,
@@ -381,7 +415,9 @@ function proveContainerSeesCurrentBindSource(
             const challenge = getDirectoryMountChallenge(session, expected, containerPath);
             const markerIdentity = observeBindMountSourceIdentity(hostPath, expected);
             if (markerIdentity.kind !== "verified") return markerIdentity;
-            const result = readMarker(containerId, posix.join(containerPath, challenge.markerName));
+            const markerPath = posix.join(containerPath, challenge.markerName);
+            const result = shownAlready(session, markerPath, challenge.markerContent)
+                ? { status: 0, stdout: challenge.markerContent } : readMarker(containerId, markerPath);
             let containerExecReady = false;
             if (result.error || result.signal || result.status !== 0) {
                 session.containerExecReady ??= canExec(containerId, 200);
@@ -412,7 +448,8 @@ function proveContainerSeesCurrentBindSource(
                     killSignal: "SIGKILL",
                 },
             );
-            let result = readMounted();
+            let result: ReturnType<typeof readMounted> | { status: 0; stdout: Buffer; stderr?: undefined; error?: undefined; signal?: undefined }
+                = shownAlready(session, containerPath, expectedContent) ? { status: 0, stdout: expectedContent } : readMounted();
             // The program that starts next would read the cut file as well, so it has to wait.
             const isCut = () => result.status === 0 && isCutToEarlierSize(result.stdout, expectedContent);
             const sleeper = new Int32Array(new SharedArrayBuffer(4));
@@ -568,6 +605,13 @@ function nativeMacDockerDesktopBindSource(path: string): NativeMacDockerDesktopB
         return { kind: "mismatch" };
     }
     return { kind: "candidate", hostPath };
+}
+
+/** The place on this computer that an engine means, which may have a name of its own for it. Nothing has to be there. */
+export function hostPathOfBindSource(source: string): string {
+    const mac = nativeMacDockerDesktopBindSource(source);
+    if (mac.kind === "candidate") return mac.hostPath;
+    return process.platform === "win32" ? windowsDriveSource(source) ?? source : source;
 }
 
 type FilesystemAliasVerification = "match" | "mismatch" | "retryable";
@@ -742,10 +786,8 @@ export function createNativeContainerMountObservations(context: NativeContainerM
         containerPath: required.containerPath,
         readonly: required.readonly,
         type: required.type,
-        presence: required.presence,
+        ...(required.optional ? { optional: true } : {}),
         sourceKind: required.type === "volume" ? "volume" as const : required.sourceProof?.kind ?? "none" as const,
-        ...(required.perLogin ? { perLogin: true } : {}),
-        ...(required.earlierWritable ? { earlierWritable: true } : {}),
     }));
 
     function requiredAt(path: string): RequiredContainerMount {
@@ -840,7 +882,11 @@ export function createNativeContainerMountObservations(context: NativeContainerM
             );
         },
         proveDaemon: () => containerManagerSocketTargetsCurrentDockerDaemon(context.containerId),
-        resetAttempt: () => { session.containerExecReady = undefined; },
+        resetAttempt: () => { session.containerExecReady = undefined; session.shown.clear(); },
+        prepareFilesystems: paths => showTogether(context.containerId, paths.flatMap(path => {
+            const required = requiredByPath.get(path);
+            return required?.sourceProof?.kind === "filesystem" ? [{ hostPath: required.hostPath, containerPath: path, identity: required.sourceProof.identity }] : [];
+        }), session),
         cleanup: () => cleanupMountVerificationSession(session),
         inspectCreated() {
             const inspected = inspectContainerJsonOnce(context.containerId) as {
@@ -866,6 +912,7 @@ export function createNativeContainerMountObservations(context: NativeContainerM
         observeSource: path => runWithNativeRuntimeInvocation(invocation, () => ports.observeSource(path)),
         observeHostIdentity: path => runWithNativeRuntimeInvocation(invocation, () => ports.observeHostIdentity(path)),
         proveFilesystem: (path, finalAttempt) => runWithNativeRuntimeInvocation(invocation, () => ports.proveFilesystem(path, finalAttempt)),
+        prepareFilesystems: paths => runWithNativeRuntimeInvocation(invocation, () => ports.prepareFilesystems(paths)),
         proveDaemon: () => runWithNativeRuntimeInvocation(invocation, ports.proveDaemon),
         inspectCreated: () => runWithNativeRuntimeInvocation(invocation, ports.inspectCreated),
         requiresFinalDaemonProof: () => runWithNativeRuntimeInvocation(invocation, ports.requiresFinalDaemonProof),

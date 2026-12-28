@@ -12,7 +12,7 @@ interface Act { label: string; blocked?: string; start?(again?: string): Promise
 export function issueRow({key,title,status,url,progress:p}: Issue, {label,blocked = "",start,open}: Act, grouped = false) {
     const actions = p && !p.over ? grouped && p.state === "doing" ? [p.steps && ring(p.steps.done / p.steps.all,{label:`${p.steps.all}단계 중 ${p.steps.done}단계 끝남`})]
             : [button(p.state === "attention" ? "확인" : "열기",open,{kind:"quiet",data:{key:key + ":open"}})]
-        : p ? [button("열기",open,{kind:"quiet",data:{key:key + ":open"}}),button("다시 시작",() => start?.(p.run),{kind:"quiet",blocked,data:{key:key + ":start"}})]
+        : p ? [button("열기",open,{kind:"quiet",data:{key:key + ":open"}}),button("다시 시작",() => start?.(p.run ?? ""),{kind:"quiet",blocked,data:{key:key + ":start"}})]
         : [button(label,() => start?.(),{blocked,data:{key:key + ":start"}})];
     return row({title,tip:title,stacked:true,detail:[key,p ? said(p,grouped && p.state === "doing" && !!p.steps) : statusText(status)].filter(Boolean).join(" · "),tone:p ? states[p.state].tone : "off",data:{issue:key},
         ...(p && grouped ? {open} : {href:url}),actions});

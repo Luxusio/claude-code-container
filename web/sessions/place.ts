@@ -1,4 +1,4 @@
-import { engineCauseCodes, engineCauses } from "../../src/environment/domain/engine-causes.js";
+import { engineCauseCodes, engineCauses, isRepairable } from "../../src/environment/domain/engine-causes.js";
 import { engines } from "../environments/words";
 
 /** What the main button says, and why it cannot be pressed now. */
@@ -26,6 +26,8 @@ const blocked: Record<string,[text: string, instead: string]> = {
     "replace-needed":[engines["replace-needed"],"기존 컨테이너를 교체해야 해"],
     "profile-missing":["이 프로필이 없습니다. 위의 변경을 눌러 다른 프로필을 고르세요.","저장한 프로필이 없어"],
 };
+/** Whether a start was refused because of its container. Then the state of the container says why, and what the user can do or choose instead. */
+export const lacksContainer = (code: string | undefined) => code === "environment-not-ready" || code === "engine-unsupported" || isRepairable(code);
 export const checking: Container = {state:"checking",label:"확인 중",text:""};
 export const unusable = (text: string, instead = "컨테이너를 사용할 수 없어"): Container => ({state:"blocked",label:"지금 사용할 수 없음",text,instead});
 

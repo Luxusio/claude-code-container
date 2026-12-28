@@ -6,7 +6,8 @@ import { createReading } from "../app/reading";
 import type { Catalog } from "../dashboard/widgets";
 import { trackers } from "../integrations/model";
 
-register("board",{disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
+register("board",{beginning:{text:"연동 화면에서 이 이슈의 세션을 여는 중입니다. 열리면 여기에도 표시됩니다.",next:{label:"연동 열기",panel:"integrations"}},
+    disabled:{text:"꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.",next:{label:"자동화 열기",panel:"automation"}}});
 
 export interface Issue { key: string; title: string; status: string; url: string; progress?: Progress }
 export interface Setup { text: string; action?: {label: string; run(): void} }

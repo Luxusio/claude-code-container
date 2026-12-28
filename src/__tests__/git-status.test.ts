@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { mountMarker } from "../mount-marker.js";
 import * as looking from "../git/adapters/repository.js";
 import type { Status } from "../git/domain/model.js";
 import { gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -25,6 +26,12 @@ it("does not take another repository in the folder for a change, nor for a list 
     box.put("a","2\n");
     expect((await f.status()).changes.map(row => row.path)).toEqual(["a"]);
     expect((await summary()).dirty).toBe(true);
+});
+
+it("does not take the file with which CCC checks a container for a change of the user", async () => {
+    save("a","1\n");
+    box.put(mountMarker("0".repeat(32)),"x"); box.put("mine","1\n");
+    expect((await f.status()).changes.map(row => row.path)).toEqual(["mine"]);
 });
 
 it.runIf(process.platform === "linux")("counts files whose name is not UTF-8 apart from a list that was cut", async () => {

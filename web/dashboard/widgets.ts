@@ -52,7 +52,7 @@ function usageOf({provider,profile,state,blocked,windows}: Quota, warning: numbe
 const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[]> = {
     recentSessions:({rows = [],unread},app) => list(rows.map(r => {
         const {tone,label} = stateOf(r as never);
-        return row({title:joined(r.title,r.projectName),detail:joined(label,r.createdAt && when(Number(r.createdAt))),tone,
+        return row({title:text(r.title),stacked:true,detail:joined(label,r.projectName,r.createdAt && when(Number(r.createdAt))),tone,
             open:() => app.select({project:text(r.project),session:text(r.id)})});
     }),unread ? "읽은 프로젝트에는 아직 세션이 없습니다." : "아직 세션이 없습니다."),
     attention:({notices = []},app) => list(notices.filter(n => n.attention).map(n => row({title:n.title,detail:when(n.at),

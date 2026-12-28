@@ -9,6 +9,7 @@ import {fileURLToPath, pathToFileURL} from "node:url";
 import {createRequire} from "node:module";
 import {prepareRuntimeBindHome, withRuntimeBindGuard} from "../runtime/adapters/runtime-bind-authority.js";
 import {readDeviceRuntimeProcessStartToken} from "@ccc/device-lab/device-lab-process-identity.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 // Use the coordinator's genuinely emitted closure, not hand-transpiled modules
 // with an invented bind predicate. C/dist is rebuilt after Source/test freeze.
@@ -87,7 +88,7 @@ else if(action==='policy'){
     });
     function start(action: string, more: NodeJS.ProcessEnv = {}) {
         const child = spawn(process.execPath, [driver, action, ...(action === "retire" ? [portFile] : [])], {cwd: root,
-            env: {...process.env, HOME: home, USERPROFILE: home, CCC_HOME: undefined, CCC_PROFILE: undefined, NODE_OPTIONS: undefined, VITEST: undefined, DISPLAY: undefined, WAYLAND_DISPLAY: undefined, ...more},
+            env: {...process.env, ...trialHome(home), CCC_HOME: undefined, CCC_PROFILE: undefined, NODE_OPTIONS: undefined, VITEST: undefined, DISPLAY: undefined, WAYLAND_DISPLAY: undefined, ...more},
             stdio: ["ignore", "pipe", "pipe", "ipc"]});
         children.push(child); let stdout = "", stderr = "";
         childDiagnostics.set(child, () => stderr.slice(-2048));

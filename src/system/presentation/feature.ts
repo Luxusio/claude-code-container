@@ -5,7 +5,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { nobodyCanTell } from "../../server/application/operations.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
-import { installation, readiness, serverProcess } from "../adapters/installation.js";
+import { currentEntry, installation, readiness, serverProcess } from "../adapters/installation.js";
 import { loginItem } from "../adapters/login-item.js";
 import { createUpdate } from "../application/update.js";
 import type { Held, LiveSession } from "../domain/update.js";
@@ -57,14 +57,15 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
                 return {sessions:[]};
             });
             ended += sessions.filter(s => s.state === "exited").length;
-            return sessions.filter(s => s.state === "running").map(s => ({id:s.id,project:project.id,projectName:project.name,title:s.title}));
+            const names = listed.names(project.id);
+            return sessions.filter(s => s.state === "running").map(s => ({id:s.id,project:project.id,projectName:project.name,title:names.get(s.id) ?? s.title}));
         }));
         return known ? {live:lists.flat(),ended} : undefined;
     }
     const loginState = async () => login ? await login.state().catch(() => "unknown" as const) : "unsupported" as const;
     const update = createUpdate({
-        installed:() => installation(entry),
-        ready:options.ready ?? (() => readiness(serverProcess(entry))),
+        installed:() => installation(currentEntry(entry)),
+        ready:options.ready ?? (() => readiness(serverProcess(currentEntry(entry)))),
         owner:ownerFacts,
         sessions:held,
         async retireOwner() {

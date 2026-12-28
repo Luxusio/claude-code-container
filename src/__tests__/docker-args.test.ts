@@ -1,3 +1,4 @@
+import { CONTAINER_SHAPE } from "../container/domain/container-fitness.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "fs";
@@ -447,6 +448,24 @@ describe("buildDockerRunArgs — structure", () => {
 // 3. Volume mounts — completeness
 // ===========================================================================
 describe("buildDockerRunArgs — volume mounts", () => {
+    it("has these places. Before you change this list: can a container without the change go on? If not, raise CONTAINER_SHAPE and LOWEST_SHAPE", () => {
+        const args = buildDockerRunArgs(makeOpts());
+        const places = args.flatMap((flag, index) => flag === "-v" ? [args[index + 1].replace(/:ro$/, "").split(":").at(-1)!]
+            : flag === "--tmpfs" ? [args[index + 1].split(":")[0]]
+            : flag === "--mount" ? [/(?:dst|target)=([^,]+)/.exec(args[index + 1])![1]] : []);
+        expect(places.sort()).toMatchInlineSnapshot(`
+          [
+            "/home/ccc/.claude",
+            "/home/ccc/.claude.json",
+            "/home/ccc/.claude/ide",
+            "/home/ccc/.codex/packages",
+            "/home/ccc/.local/share/mise",
+            "/project/myproject-abc123",
+          ]
+        `);
+        expect(extractLabels(args)["ccc.shape"]).toBe(String(CONTAINER_SHAPE));
+    });
+
     it("persists the project mount identity contract as a runtime label", () => {
         const labels = extractLabels(buildDockerRunArgs(makeOpts()));
         expect(labels["ccc.project.mount-identity"]).toBe("project-identity-digest");

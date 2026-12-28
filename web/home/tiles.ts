@@ -73,6 +73,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         async notices() {
             const {mountNotices} = await import("../inbox/panel");
             return (root,app,_scope,tell) => mountNotices(root,app,{
+                sessions:true,
                 count:number => tell({value:String(number),caption:"확인할 일"}),
                 // The conversation asks this itself, and a list its own issues.
                 shows:n => homes.shows(n.project) && !(n.feature === "assistant" && talking) && !(n.session && covers("widget:").has(n.session)),

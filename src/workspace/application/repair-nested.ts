@@ -287,7 +287,7 @@ export function createNestedWorkspaceRepair<A extends WorkspaceRepairAuthority>(
                 ));
                 if (staleFence) {
                     const recordedGitFile = ports.managementGitdirBackpointer(
-                        ports.join(staleFence.managementIdentity.realpath, "gitdir"),
+                        ports.join(staleFence.managementIdentity.realpath, "gitdir"), destPath,
                     );
                     const expectedGitFile = ports.join(destPath, ".git");
                     const sameName = ports.staleDestinationNameMatches(recordedGitFile, expectedGitFile, destPath);

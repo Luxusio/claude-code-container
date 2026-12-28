@@ -1,4 +1,4 @@
-import { assign, chooseBase, isSame, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type GitLink, type Repository } from "../domain/index.js";
+import { assign, chooseBase, isSame, leftText, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type GitLink, type LeftContainer, type Repository } from "../domain/index.js";
 import type { Git, Ports, ProjectView } from "../ports/index.js";
 import type { Agreed, BranchCheck, BranchEnd, LookOptions, Seen, WorkingCopies } from "./working-copies.js";
 
@@ -64,8 +64,8 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
      *  and in a managed repository no other folder either: a worktree that the user connects there is one of a task too. */
     const sharedOf = (members: Member[]) => members.find(m => m.copy ? m.copy.shared : m.repository?.kind !== "managed");
     /** Nothing is made, taken back or forgotten while nobody can look at the folder. */
-    function reachable(path: string, identity?: Copy["identity"]) {
-        if (places.isAway(path,identity)) throw new RepositoryError("folder-away","The drive of the folder " + path + " does not answer. Connect it again, then try again.",{path});
+    function reachable(path: string) {
+        if (places.isAway(path)) throw new RepositoryError("folder-away","The drive of the folder " + path + " does not answer. Connect it again, then try again.",{path});
     }
     function usable({checkout,link}: Member) {
         if (checkout.state === "away") reachable(checkout.path);
@@ -225,7 +225,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     /** The user deleted this copy with Git. What is noted about it must not keep a new one from its place. */
     async function forgetLost({path,id}: Copy) {
         const lost = store.read().copies.find(c => c.path === path && c.id !== id && c.state === "ready");
-        if (!lost || places.isAway(path,lost.identity) || places.exists(path)) return;
+        if (!lost || places.isAway(path) || places.exists(path)) return;
         const common = store.read().repositories.find(r => r.id === lost.repository)?.common;
         if (common && places.exists(common) && (await git.worktrees(common)).some(w => w.path === path)) return;
         store.update(records => { records.copies = records.copies.filter(c => c.id !== lost.id); });
@@ -298,13 +298,16 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     function original(address: string): Promise<{repository: Repository; fresh: boolean}> {
         const remote = parseRemote(address);
         return exclusive("clone-" + places.digest(remote.key),async () => {
-            const directory = places.original(remote.key,remote.name);
             const known = store.read().repositories.find(r => r.key === remote.key);
             if (known && places.exists(known.common)) return {repository:known,fresh:false};
             if (known && store.read().copies.some(c => c.repository === known.id)) checked(known);
-            const here = git.link(directory);
-            const moved = here.kind === "repository" && store.read().repositories.find(r => r.kind === "managed" && r.common === here.common && r.key !== remote.key);
-            if (moved) throw new RepositoryError("address-changed","The repository from this address was moved to " + moved.url + ". Add it with that address.",{url:moved.url});
+            // The repository that was cloned from here follows another address by now. Whether it is still the same one here nobody knows.
+            const isMoved = (path: string) => {
+                const here = git.link(path);
+                return here.kind === "repository" && store.read().repositories.some(r => r.kind === "managed" && r.common === here.common && r.key !== remote.key);
+            };
+            let directory = places.original(remote.key,remote.name);
+            for (let n = 2; isMoved(directory); n++) directory = places.original(remote.key + " " + n,remote.name);
             const fresh = !places.exists(directory);
             if (fresh) await places.publish(directory,async partial => {
                 const {defaultBranch} = await git.clone(remote.url,partial);
@@ -329,7 +332,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             if (isTaken) throw new RepositoryError("address-taken","CCC already has another original of the repository at " + remote.url + ".");
             if (!await git.serves(repository.common,remote.url)) throw new RepositoryError("address-other","Another repository is at " + remote.url + ".");
             const {defaultBranch} = await git.refresh(repository.common,remote.url);
-            await git.setOrigin(repository.common,remote.url);
+            await git.setOrigin(repository.common,remote.url,url => { try { return parseRemote(url).key === repository.key; } catch { return false; } });
             store.update(records => {
                 const known = records.repositories.find(r => r.id === repository.id);
                 if (known) Object.assign(known,{key:remote.key,url:remote.url,name:remote.name,defaultBranch});
@@ -396,7 +399,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         }
     }
     async function examine(copy: Copy) {
-        reachable(copy.path,copy.identity);
+        reachable(copy.path);
         const {common} = store.read().repositories.find(r => r.id === copy.repository)!;
         const planned = copy.state === "planned";
         const missing = !places.exists(copy.path);
@@ -440,7 +443,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         const {status,facts,files,branch,branchEnd} = seen;
         return {copy:copy.id,path:copy.path,branch,head:status?.head,base:copy.base,branchEnd,
             ...facts,files:[...files ?? [],...seen.hidden].slice(0,20),commits:seen.commits,
-            ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,tags:seen.tags,contents:seen.contents,
+            ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,tags:seen.tags,containers:seen.containers,contents:seen.contents,
             unlocated:seen.unlocated.map(({title,projectName}) => ({title,project:projectName})),
             submodules:seen.submodules,release:seen.release,objections:objections(facts)};
     }
@@ -456,11 +459,11 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         // Waiting for the lock would remove the copy as soon as it is complete.
         if (making.has(copy.id)) throw stillMaking();
         const repository = store.read().repositories.find(r => r.id === copy.repository)!;
-        const branch = await guarded(repository,async (): Promise<BranchEnd | undefined> => {
+        const done = await guarded(repository,async (): Promise<{end?: BranchEnd; containers: LeftContainer[]}> => {
             // Waiting for the lock takes a while, and the user may have moved the folder meanwhile.
             observe(copy.project);
             const current = copyOf(copy.id);
-            if (!current) return undefined;
+            if (!current) return {containers:[]};
             const {path} = current;
             const connection = projects.located([path]).find(p => p.id === copy.project)?.checkouts.find(c => c.id === current.checkout);
             return folders.vacate(path,async () => {
@@ -468,15 +471,16 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 const {removal,refused} = folders.clear(repository.common,seen,agreed,
                     {unfinished:state === "planned",begun:state === "removing",deletion:seen.deletion});
                 if (refused) throw new RepositoryError(refused.code,refused.message,report(current,seen));
-                const end = await folders.remove(removal);
+                const {end,containers} = await folders.remove(removal);
                 // The last connection of a project stays and shows that its folder is gone.
                 if (connection) projects.release(copy.project,connection.id,connection.identity);
                 store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
-                return removal.deletion ? end : seen.branchEnd;
+                return {end:removal.deletion ? end : seen.branchEnd,containers};
             });
         });
         ports.changed(copy.project);
-        return {removed:copy.path,branch};
+        const left = leftText(done.containers);
+        return {removed:copy.path,branch:done.end,...(left === undefined ? {} : {left})};
     }
 
     return {
@@ -555,7 +559,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 throw new RepositoryError("busy","This working copy is being removed right now. Wait until that has ended.");
             store.update(records => { records.copies = records.copies.filter(c => c.id !== id); });
             ports.changed(project);
-            if (!places.isAway(copy.path,copy.identity) && !places.exists(copy.path)) return {left:"nothing"};
+            if (!places.isAway(copy.path) && !places.exists(copy.path)) return {left:"nothing"};
             return {left:copy.state === "removing" ? "rest" : "folder"};
         },
         /** Checks that the new folder really is the same repository. Never changes Git links. */
@@ -614,7 +618,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             const connected = new Set(members.map(m => m.checkout.id));
             return {folders,repositories:repositories.filter(r => members.some(m => m.repository?.id === r.id)).map(({id,kind,name,url}) => ({id,kind,name,url})),
                 /** Made by CCC, but interrupted or disconnected. */
-                others:copies.filter(c => c.project === project && !connected.has(c.checkout ?? "")).map(c => ({copy:c.id,path:c.path,branch:c.branch,state:c.state,...(places.isAway(c.path,c.identity) ? {missing:false,away:true} : {missing:!places.exists(c.path)}),
+                others:copies.filter(c => c.project === project && !connected.has(c.checkout ?? "")).map(c => ({copy:c.id,path:c.path,branch:c.branch,state:c.state,...(places.isAway(c.path) ? {missing:false,away:true} : {missing:!places.exists(c.path)}),
                     /** CCC works on it right now, so there is nothing to continue. */
                     ...(making.has(c.id) ? {making:true} : {})}))};
         },

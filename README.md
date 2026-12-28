@@ -35,7 +35,8 @@ npm run install:global
 ```
 
 The installer never starts `sudo` itself. If `/usr/local/bin` is not writable, it stops and
-prints `sudo npm run install:global`. To uninstall: `npm run uninstall:global`.
+prints the command with `sudo` to type. To uninstall: `npm run uninstall:global`.
+A container image that already exists stays; `npm run install:global -- --image` makes a new one.
 See [Getting started (Korean)](doc/system/GUIDE__getting-started.md) for the first start,
 updates and going back.
 
@@ -188,8 +189,8 @@ Inside a CCC project container, `ccc devices broker status`,
 `ccc devices backends`, and `ccc devices smoke` also validate the device-lab
 container wiring. If the container was created by an older CCC build, these
 commands report whether `/home/ccc/.ccc/devices` is missing, then print the
-recovery action: restart CCC from the host so the project container is recreated
-with the shared device state mount. Owner identity is resolved through the host
+recovery action: run `ccc rm` and then `ccc` on the host, so that the project gets a new
+container with the shared device state mount. Owner identity is resolved through the host
 broker instead of injected into the container as an environment variable. This
 diagnostic is non-starting; it does not create emulators, simulators,
 sandboxes, VMs, Appium sessions, or provider processes. `ccc devices smoke`
@@ -480,7 +481,7 @@ ccc agent serve            # prints a private link, open it in Chrome
 
 **Anyone with this link can run commands with your OS account.** Keep it private. There is one server
 per user. Running the command in another folder adds that folder as a project. The link changes when the
-server restarts: open pages reconnect by themselves, and running the command again prints the present link.
+server restarts: open pages reconnect by themselves while its port is free, and running the command again prints the present link.
 
 | On the page | |
 | --- | --- |
@@ -553,8 +554,7 @@ it go on, but new ones do not start there. Then choose, for each container:
   settings are deleted with it. Then run the `ccc rm` command that the refusal prints, and start again. On the page:
   **계정 및 설정 → 실행 환경 → 교체**.
 - **Keep the access**, for trusted work only. Copy what you need here too: the setting keeps the access, not the
-  container. Once it stopped, `ccc` may have to make a container of an older version anew, and asks before. On the page
-  a stopped one needs **교체**. Run `ccc docker-access on` in the folder, or turn on
+  container. Run `ccc docker-access on` in the folder, or turn on
   **컨테이너에서 Docker 사용** on the page.
 
 An older `~/.ccc` keeps working where it is, with its logins. See [Files on the host](#files-on-the-host).

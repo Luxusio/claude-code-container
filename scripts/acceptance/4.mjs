@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isolatedDocker } from "./4-docker.mjs";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 process.chdir(join(dirname(fileURLToPath(import.meta.url)),"../.."));
 process.env.PW ||= "/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core";
@@ -58,7 +59,7 @@ let box, kept;
 await sandbox(async t => {
     home = t.home;
     const {until} = t, at = (...p) => join(home,...p), put = (path,text) => writeFileSync(path,text);
-    const git = (cwd, ...args) => execFileSync("/usr/bin/git",args,{cwd,env:{HOME:home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1",GIT_OPTIONAL_LOCKS:"0"},encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
+    const git = (cwd, ...args) => execFileSync("/usr/bin/git",args,{cwd,env:{...trialHome(home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1",GIT_OPTIONAL_LOCKS:"0"},encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
     put(at(".gitconfig"),"[user]\n name = 김 개발\n email = dev@example.invalid\n[init]\n defaultBranch = main\n");
     // The two repositories: a folder of the user with work in progress, and one on a remote that CCC manages.
     const shop = t.folder("shop"), origin = at("service.git"), mate = at("mate");
@@ -77,7 +78,7 @@ await sandbox(async t => {
 
     try { box = isolatedDocker(home,t.program); }
     catch (error) { return report("NOT VERIFIED","The whole scenario, because it needs a real container","real",error.message); }
-    const env = {HOME:home,CCC_PROFILE:"default",PATH:at("bin") + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",...box.env};
+    const env = {...trialHome(home),CCC_PROFILE:"default",PATH:at("bin") + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",...box.env};
     let server, browser, kill, page;
     try {
         // Server, browser and page -------------------------------------------------------------------------------------

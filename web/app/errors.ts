@@ -14,7 +14,8 @@ export function placeOfNext({scope: asked}: Next, scope?: Scope): Scope | undefi
 export interface Explained extends NoticeContent { kind: Kind; title: string; next?: Next }
 /** What happened and what to do next. A function gets what the server added to the failure. */
 export type Words = string | ((details: Record<string,unknown>) => string);
-interface Entry { text: Words; next?: Next }
+/** Without a text only the step is its own, and the message of the server is shown. */
+interface Entry { text?: Words; next?: Next }
 
 const titles: Record<Kind,string> = {input:"입력을 확인하세요",state:"지금은 할 수 없습니다",outside:"요청을 끝내지 못했습니다",unsure:"처리됐는지 확인하지 못했습니다",defect:"CCC 내부 오류"};
 /** What the user can do now, for a text that does not say it. Such a text comes from the server or from a plugin. */
@@ -26,8 +27,10 @@ const ways: Record<Kind,string> = {
     defect:"계속되면 CCC를 다시 시작하세요.",
 };
 /** Whether a text says what to do, or that nothing is left to do. A test holds every text of the page to that. */
-export const saysWay = (text: string) => /세요(?=[.,\s)]|$)|할 일은 없습니다/.test(text);
-const withWay = (text: string, kind: Kind, next?: Next) => next || saysWay(text) ? text : text + (/[.!?)]$/.test(text) ? " " : /\n/.test(text) ? "\n" : ". ") + ways[kind];
+export const saysWay = (text: string) => /세요(?=[.,:\s)]|$)|할 일은 없습니다/.test(text);
+const withWay = (text: string, {kind,next,output}: Pick<Explained,"kind" | "next" | "output">) => next || saysWay(text) ? text
+    // The program has said what it wants, and waiting does not give it that.
+    : text + (/[.!?)]$/.test(text) ? " " : /\n/.test(text) ? "\n" : ". ") + (output && kind === "outside" ? "아래에 나온 이유를 확인해 고친 뒤 다시 시도하세요." : ways[kind]);
 /** For a code that nobody wrote a text for. */
 const general: Record<Kind,string> = {
     input:"입력하거나 고른 내용을 확인한 뒤 다시 시도하세요.",
@@ -111,7 +114,7 @@ const cancelled = (error: unknown) => error instanceof RequestError ? error.code
  *  `about` comes before the text of every kind. `why` replaces that text, for a place that knows more about the object. */
 export function explain(error: unknown, about = "", why?: string): Explained | undefined {
     const shown = describe(error);
-    return shown && {...shown,text:(about && about + " ") + (why === undefined ? shown.text : withWay(why,shown.kind,shown.next))};
+    return shown && {...shown,text:(about && about + " ") + (why === undefined ? shown.text : withWay(why,shown))};
 }
 function describe(error: unknown): Explained | undefined {
     if (cancelled(error) || wasTold(error)) return undefined;
@@ -128,7 +131,8 @@ function describe(error: unknown): Explained | undefined {
     const own = registered(action,code), step = Object.hasOwn(steps,code) ? steps[code] : undefined, way = own?.next ?? (typeof step === "function" ? step(details) : step);
     const next = way && error.about ? {...way,scope:{...placeOf(error.about),...way.scope}} : way;
     const title = kind === "outside" ? titlesByCode.find(([start]) => code.startsWith(start))?.[1] ?? titles.outside : titles[kind];
-    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),kind,next),...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
+    const output = typeof details.output === "string" && details.output ? {output:details.output} : {};
+    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),{kind,next,...output}),...output,...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
 }
 /** One sentence about a refusal. `own`: what its feature says about the code. */
 export function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown> = {}) {
@@ -141,4 +145,4 @@ export function textOf(own: Words | undefined, code: string, kind: Kind, origina
     return say(Object.hasOwn(common,code) ? common[code] : general[kind] + " (" + code + ")");
 }
 /** Whether a code has more than the general sentence of its kind. */
-export const hasText = (code: string) => Object.hasOwn(common,code) || [...features.values()].some(texts => Object.hasOwn(texts,code));
+export const hasText = (code: string) => Object.hasOwn(common,code) || [...features.values()].some(texts => Object.hasOwn(texts,code) && (typeof texts[code] !== "object" || texts[code].text !== undefined));

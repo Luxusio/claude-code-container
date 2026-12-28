@@ -1,12 +1,13 @@
 import "@ccc/device-lab/program-search.js";
 import { writeSync } from "fs";
 import { processStartToken, sessionLockLiveness } from "./session-lock-liveness.js";
-import { createSessionOwnershipGuardian, isRecordedGuardian } from "./session/application/session-ownership.js";
+import { createSessionOwnershipGuardian, isRecordedGuardian, SessionOwnerGoneError } from "./session/application/session-ownership.js";
 import { assertNativeSessionOwnership, rollbackCapturedNativeSessionOwnership, validateNativeSessionOwnership } from "./session/composition/session-ownership-native.js";
 import { decodeNativeSessionRuntimeInvocation } from "./session/adapters/session-ownership.js";
 import { createNativeSessionClaimObservationStore } from "./session/adapters/session-claim-observation.js";
 import { sessionClaimPrefix } from "./session/domain/session-claims.js";
 import { getProjectId } from "@ccc/device-lab/project-identity.js";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 
 const ownerPid = Number(process.argv[2]);
 if (!process.send || !process.connected || !Number.isSafeInteger(ownerPid) || ownerPid <= 0) {
@@ -47,6 +48,9 @@ function failureEvidence(error: unknown, depth = 0): object {
     if (error.cause !== undefined) evidence.cause = failureEvidence(error.cause, depth + 1);
     return evidence;
 }
+/** What Node reports if the other end of the channel has closed. */
+const closedCodes = ["EPIPE", "ECONNRESET", "EOF", "ERR_IPC_CHANNEL_CLOSED", "ERR_IPC_DISCONNECTED"];
+const isClosed = (error: unknown) => closedCodes.includes((error as NodeJS.ErrnoException | undefined)?.code ?? "");
 function finish(status: 0 | 1 = 0, error?: unknown): void {
     if (status === 1) {
         exitStatus = 1;
@@ -57,9 +61,18 @@ function finish(status: 0 | 1 = 0, error?: unknown): void {
     finishing = true;
     if (pendingSends === 0) process.exit(exitStatus);
 }
-let cleaning: Promise<typeof import("./session/composition/session-ownership.js")> | undefined;
+let cleaning: Promise<typeof import("./session/composition/session-ownership.js") & typeof import("./container/adapters/mount-markers.js")> | undefined;
 /** Loaded right after READY, which must not wait for it: an update can replace the files of this version long before the clean-up. */
-const loadCleaning = () => cleaning ??= import("./session/composition/session-ownership.js");
+const loadCleaning = () => cleaning ??= Promise.all([import("./session/composition/session-ownership.js"), import("./container/adapters/mount-markers.js")])
+    .then(([sessions, markers]) => ({ ...sessions, ...markers }));
+/** A killed parent leaves the files with which it checked its mounts. One that still lives removes its own. */
+async function andMarkers(work: Promise<void>) {
+    try { await work; }
+    finally {
+        const { removeMountMarkersOf } = await loadCleaning();
+        if (probeDeviceRuntimeProcessLiveness(ownerPid) === "exited") removeMountMarkersOf(ownerPid);
+    }
+}
 const guardian = createSessionOwnershipGuardian({
     decodeRuntimeInvocation: decodeNativeSessionRuntimeInvocation,
     async validate(binding, receipt, runtimeInvocation) {
@@ -88,15 +101,15 @@ const guardian = createSessionOwnershipGuardian({
             throw new Error("Session ownership guardian IPC parent does not match its owner.");
         }
     },
-    rollback: rollbackCapturedNativeSessionOwnership,
+    rollback: (binding, receipt) => andMarkers(rollbackCapturedNativeSessionOwnership(binding, receipt)),
     async cleanup(binding, receipt, containerId, runtimeInvocation) {
         const { cleanupCapturedNativeSessionOwnership } = await loadCleaning();
-        await cleanupCapturedNativeSessionOwnership(binding, receipt, containerId, runtimeInvocation);
+        await andMarkers(cleanupCapturedNativeSessionOwnership(binding, receipt, containerId, runtimeInvocation));
     },
     send(message) {
         return new Promise<void>((resolve, reject) => {
             if (!process.connected) {
-                reject(new Error("Session ownership guardian IPC is closed."));
+                reject(new SessionOwnerGoneError("Session ownership guardian IPC is closed."));
                 return;
             }
             pendingSends++;
@@ -106,7 +119,9 @@ const guardian = createSessionOwnershipGuardian({
                 if (settled) return;
                 settled = true;
                 clearTimeout(timer);
-                if (error) { exitStatus = 1; reject(error); } else resolve();
+                if (!error) resolve();
+                else if (isClosed(error)) reject(new SessionOwnerGoneError("Session ownership guardian IPC is closed.", { cause: error }));
+                else { exitStatus = 1; reject(error); }
                 if (!error && message.type === "ready") loadCleaning().catch(() => { /* The clean-up reports it. */ });
                 pendingSends--;
                 if (finishing && pendingSends === 0) process.exit(exitStatus);

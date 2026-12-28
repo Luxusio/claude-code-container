@@ -3,12 +3,14 @@
 .session-talk .talk-log{flex:1;max-height:none;margin:0 -12px;padding:20px 12px 24px}
 .session-talk .talk-turn .ui-details{margin-left:0;color:var(--muted)}
 .talk-turn .talk-steps{display:grid;gap:4px;padding:4px 0 0 18px;list-style:none}
-.talk-steps li{display:flex;gap:8px;min-width:0}.talk-steps li>span{flex:none}.talk-steps code{font-family:var(--mono);color:var(--text-soft)}
+.talk-steps li{display:flex;gap:8px;min-width:0}.talk-steps li>span{flex:none}.talk-steps code:has(>.clip){display:flex}.talk-steps code>.clip{flex:0 1 auto;min-width:3ch}.talk-steps code{font-family:var(--mono);color:var(--text-soft)}
 .talk-doing{flex:none}
 .session-talk .talk-write textarea{flex:1;max-height:220px;padding:5px 0;border:0;outline:0;background:none;field-sizing:content}
-.talk-files,.talk-given{display:flex;flex-wrap:wrap;gap:8px}.talk-files{padding:0 4px 8px}.talk-given{justify-content:flex-end;max-width:80%}
+.talk-files,.talk-given{display:flex;flex-wrap:wrap;gap:8px}.talk-files{padding:0 4px 8px}.talk-given{justify-content:flex-end;align-items:flex-end;max-width:80%}
 .talk-file{display:flex;align-items:center;gap:6px;max-width:260px;min-height:36px;padding:3px 10px;border-radius:var(--radius-group);background:var(--chip);font-size:var(--size-small)}
 .talk-file img{width:36px;height:36px;border-radius:var(--radius);object-fit:cover}.talk-files .talk-file{padding:4px 4px 4px 6px}
+/* Why a file did not arrive must not push its name away. */
+.talk-file:has(>.warn){max-width:min(100%,520px)}.talk-file:has(>.warn)>.clip{flex:none;max-width:180px}
 button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;cursor:pointer}button.talk-file:hover{background:var(--active)}
 .talk-shown{display:grid;gap:8px;margin:0}.talk-shown figcaption{color:var(--muted);font-size:var(--size-small)}.talk-row{display:flex;flex-wrap:wrap;gap:8px}
 .talk-said{display:grid;gap:4px;padding-left:32px}

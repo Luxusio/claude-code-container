@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { dockerFront } from "./docker-front.mjs";
+import { trialHome } from "./trial-home.cjs";
 
 const {section} = createRequire(import.meta.url)("./web-support.cjs");
 
@@ -45,7 +46,7 @@ dockerFront(bin,{docker:realDocker,image:current,volumes,socket,label:"ccc.envir
 writeFileSync(join(root,"mise.toml"),`[hooks]\nenter = "touch /tmp/mise-ran-hook"\n[env]\n_.source = "./leak.sh"\nX = "{{exec(command='touch /tmp/mise-ran-exec; echo x')}}"\n`);
 writeFileSync(join(root,"leak.sh"),"touch /tmp/mise-ran-source\n");
 
-const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",DOCKER_HOST:"unix://" + realpathSync("/var/run/docker.sock"),
+const env = {...trialHome(home),PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",DOCKER_HOST:"unix://" + realpathSync("/var/run/docker.sock"),
     CCC_DEVICE_BROKER_AUTO_START:"0",CCC_DISABLE_PROXY:"1",CCC_RUNTIME:"docker"};
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 async function until(check, what, timeout = 30000) {
@@ -414,7 +415,10 @@ try {
     await server.post("environmentStopLeft",{name:lost.name,container:lost.container.id,accepted:[],requestId:randomUUID()});
     await until(() => docker("inspect",lost.container.id,"--format","{{.State.Running}}") === "false","end of the lost container",60000);
     await until(async () => !(await server.post("environmentLeft")).containers.length,"empty list");
-    await server.post("repositoryClean",{project,copy:listed,requestId:randomUUID()});
+    const seen = await server.post("repositoryInspect",{project,copy:listed});
+    assert.deepEqual(seen.containers,[lost.name]);
+    await server.post("repositoryClean",{project,copy:listed,requestId:randomUUID(),contents:seen.contents});
+    assert.equal(docker("ps","-aq","--filter","name=^" + lost.name + "$"),"","its container went with it");
     assert(!(await server.post("projectList")).projects[0].checkouts.some(c => c.id === copy.checkout));
     target = shared;
     container = (await server.post("environmentState",target)).container.id;

@@ -128,6 +128,10 @@ vi.mock("../session.js", async original => {
             pending: { kind: "startup", generation: nextGeneration, sequence, containerId: null, cleanupEnabled: false }, ownStarted: null });
         actual.setSessionCleanupEnabled(false);
     },
+    withdrawSessionStartupInHeldLifecycleLock: () => {
+        const nextGeneration = String(++generation);
+        write({ ...current().observation, generation: nextGeneration, pending: null });
+    },
     recordSessionOwnStartInHeldLifecycleLock: (id: string) => {
         const previous = current().observation;
         const nextGeneration = String(++generation);

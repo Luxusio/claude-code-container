@@ -1,8 +1,8 @@
-import { isSame, objections, releaseFirst, RepositoryError, type Copy, type GitLink, type WorkFacts } from "../domain/index.js";
+import { isSame, objections, releaseFirst, RepositoryError, type Copy, type GitLink, type LeftContainer, type WorkFacts } from "../domain/index.js";
 import type { Ports } from "../ports/index.js";
 import { heldWork, type Links } from "./held-work.js";
 
-type Needed = Pick<Ports,"git" | "places" | "store" | "projects" | "sessionsIn" | "outsideUsers" | "holdFolder" | "beforeRemove" | "removals">;
+type Needed = Pick<Ports,"git" | "places" | "store" | "projects" | "sessionsIn" | "outsideUsers" | "holdFolder" | "beforeRemove" | "removals" | "containers">;
 export interface LookOptions {
     /** Leave out what is behind the links, for example of a folder that is not the expected one. */
     links?: Links;
@@ -30,7 +30,8 @@ export interface BranchCheck { end?: BranchEnd; deletion?: Spare }
 class Cleared {
     /** An object that only looks the same is refused. */
     protected readonly cleared = true;
-    constructor(readonly common: string, readonly path: string, readonly folder?: {force: boolean}, readonly deletion?: Spare) {}
+    constructor(readonly common: string, readonly path: string, readonly folder?: {force: boolean}, readonly deletion?: Spare,
+        readonly containers: ReadonlyMap<string,string[]> = new Map()) {}
 }
 export type Removal = Cleared;
 /** What the user was shown before agreeing. */
@@ -45,7 +46,7 @@ export interface ClearOptions {
 }
 type Decision = {removal: Removal; refused?: undefined} | {removal?: undefined; refused: {code: string; message: string}};
 /** Place, making, inspection and removal of working copies, for the Git panel and the repositories alike. */
-export function createWorkingCopies({git,places,store,projects,sessionsIn,outsideUsers,holdFolder,beforeRemove,removals}: Needed) {
+export function createWorkingCopies({git,places,store,projects,sessionsIn,outsideUsers,holdFolder,beforeRemove,removals,containers}: Needed) {
     const place = (common: string, branch: string) => places.beside(common,branch);
     /** Whether this folder is the copy, wherever it was moved. A path alone does not tell: another folder can be there now. */
     const isCopy = (copy: Copy, folder: string, link: GitLink) => isSame(copy.identity,places.identity(folder))
@@ -94,7 +95,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         const work: WorkFacts = held?.facts ?? {locked:false,changes:0,unpushed:0,submoduleWork:registered?.work ?? [],
             users:registered?.users ?? [],unreadable:registered?.unreadable ?? [],nested:[]};
         const common = links?.common ?? gone;
-        const worktrees = common === undefined ? [] : (await git.worktrees(common)).map(w => w.path);
+        const worktrees = common === undefined ? [] : (await git.worktrees(common)).filter(w => !w.away).map(w => w.path);
         // A connected folder can be here although its project still has the place where it was before.
         const known = [path,...worktrees];
         const all = connections(known), own = knownAs(path,all);
@@ -116,14 +117,22 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
             const users = await outsideUsers(folder);
             if (users === "unknown") containersUnknown = true; else outside += users;
         }
+        // By the path that the folder had when they were made. Somebody else may have a folder and containers there now.
+        const {copies} = store.read(), copy = copyAt(path), ownIds = new Set(own.connections.map(c => c.id));
+        const isFree = (folder: string) => !places.isAway(folder) && !places.exists(folder) && !all.some(c => c.recorded === folder && !ownIds.has(c.id))
+            && !copies.some(c => c.path === folder && c.id !== copy?.id);
+        const before = own.folders.filter(f => f.path === path).flatMap(f => f.earlier).filter(isFree);
+        const stopped = containersUnknown ? undefined : await containers?.stopped([...new Set([path,...before])]);
+        const names = [...stopped?.values() ?? []].flat();
         const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.lost ?? registered?.lost ?? []].sort();
         return {[looked]:true as const,path,registration:registered !== undefined,
             status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
             /** Edited files that Git was told not to look at. */
             hidden:rest?.hidden ?? [],
             /** Files that Git ignores, and commits that are lost with their submodule or clone. The user has to see all of
-             *  them, and the sessions that may work here although CCC cannot find a folder of theirs. `contents` changes with any. */
-            ignored,tags,unlocated,contents:places.digest(JSON.stringify([ignored,tags,unlocated.map(s => s.id).sort()])),
+             *  them, the sessions that may work here although CCC cannot find a folder of theirs, and the containers that go with
+             *  the folder. `contents` changes with any. */
+            ignored,tags,unlocated,contents:places.digest(JSON.stringify([ignored,tags,unlocated.map(s => s.id).sort(),...(names.length ? [names] : [])])),containers:names,stopped,
             /** Sessions of CCC. `facts` counts those of others too. */
             sessions,
             /** How the connected folders below can be released, and the project that has no other folder than this one. */
@@ -250,7 +259,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
             const moved = !facts.missing && (!status || (!begun && status.head !== agreed.head));
             // Ignored files and some commits are deleted with the folder, and only the user can know whether an unlocated session
             // works in it. The user must have agreed to exactly these.
-            const unseen = seen.ignored.length + seen.tags.length + seen.unlocated.length > 0 && seen.contents !== agreed.contents;
+            const unseen = seen.ignored.length + seen.tags.length + seen.unlocated.length + seen.containers.length > 0 && seen.contents !== agreed.contents;
             // The user was told that the branch stays.
             const untold = agreed.deletesBranch === false && deletion !== undefined;
             if (otherwise || moved || unseen || untold)
@@ -258,16 +267,19 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
             // Git itself refuses changed and untracked files, unless forced. It cannot do that for submodules, which `look` checked.
             const force = seen.submodules || unfinished || begun;
             const folder = facts.missing && !seen.registration ? undefined : {force};
-            return {removal:new Cleared(common,path,folder,deletion)};
+            return {removal:new Cleared(common,path,folder,deletion,seen.stopped)};
         },
-        /** Deletes the folder, and its branch only with the permission for that. Answers what became of that branch. */
-        async remove({common,path,folder,deletion}: Removal): Promise<BranchEnd | undefined> {
+        /** Deletes the folder with its containers, and its branch only with the permission for that.
+         *  Answers what became of that branch, and the containers that stay. */
+        async remove({common,path,folder,deletion,containers:stopped}: Removal): Promise<{end?: BranchEnd; containers: LeftContainer[]}> {
             if (folder) await removeFolder(common,path,folder.force,deletion?.at);
-            if (!deletion) return undefined;
+            const left: LeftContainer[] = [];
+            for (const [place,names] of stopped) left.push(...await containers!.discard(place,names));
+            if (!deletion) return {containers:left};
             // Removing the folder can take minutes, so the other places of the commits are looked up again.
             const now = await checkBranch(common,deletion.name,path,deletion.at);
-            if (!now.deletion) return now.end;
-            return await git.deleteBranch(common,now.deletion.name,now.deletion.at) ? "deleted" : "kept";
+            if (!now.deletion) return {end:now.end,containers:left};
+            return {end:await git.deleteBranch(common,now.deletion.name,now.deletion.at) ? "deleted" : "kept",containers:left};
         },
         /** Makes a new branch and folder, and can take back exactly what it made. */
         maker(common: string) {

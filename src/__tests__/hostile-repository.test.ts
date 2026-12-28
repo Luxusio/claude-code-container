@@ -376,6 +376,7 @@ it("starts none of its programs for the repositories, which leave them out witho
     set(join(common,"config"),[...silent(),...named(),...connecting(http.url)].filter(([key]) => !key.startsWith("filter.")));
     hooks(join(common,"hooks"),"own-");
     ran();
+    expect((await go("repositoryAddress",{project,repository:added.value.repository,url:http.url + "/server.git"})).code).toBe("done");
     const forked = await go("repositoryFork",{project,requestId:requestId(),repository:added.value.repository,base:"side",branch:"task"});
     expect(forked.code).toBe("done");
     const {checkout,path} = forked.value, {folders} = (await go("repositoryList",{project})).value, {copy} = folders.find((x: {checkout: string}) => x.checkout === checkout);
@@ -393,6 +394,9 @@ it("starts none of its programs for the repositories, which leave them out witho
     expect((await go("repositoryForget",{project,copy:listed.copy})).code).toBe("done");
     expect(existsSync(second.value.path)).toBe(true);
     expect((await go("repositoryClean",{project,copy,requestId:requestId(),head,contents})).code).toBe("done");
+    // The same repository at a new address. What its settings make of that address does not count.
+    cpSync(join(box.home,"server.git"),join(box.home,"moved.git"),{recursive:true});
+    expect((await go("repositoryAddress",{project,repository:added.value.repository,url:http.url + "/moved.git"})).code).toBe("done");
     expect((await go("repositoryProviders",{})).code).toBe("done");
     expect((await go("repositorySearch",{provider:"none",query:""})).code).toBe("unknown-provider");
     expect([...passed].sort()).toEqual([...names].sort());
@@ -423,6 +427,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
         nativeGit:{
             link:() => nativeGit.link(box.root),
             status:() => nativeGit.status(box.root),
+            open:() => nativeGit.open(box.root),
             enclosing:() => nativeGit.enclosing(join(box.root,"sub module")),
             firstCommit:() => nativeGit.firstCommit(box.root),
             emptySubmodules:() => nativeGit.emptySubmodules(box.root),
@@ -435,6 +440,12 @@ it("starts none of its programs for any single use of Git by repositories, integ
             clone:() => nativeGit.clone(server,join(box.home,"--clone of it")),
             origin:() => nativeGit.origin(common),
             refresh:() => nativeGit.refresh(common,server),
+            serves:async () => expect(await nativeGit.serves(common,server)).toBe(true),
+            setOrigin:async () => {
+                at(box.root)("config","remote.origin.pushurl",server);
+                await nativeGit.setOrigin(common,server,url => url === server);
+                expect(at(box.root)("config","--get-regexp","^remote\\.origin\\.(push)?url$")).toBe("remote.origin.url " + server);
+            },
             candidates:() => nativeGit.candidates(common,"side"),
             ancestor:() => nativeGit.ancestor(common,main,"main"),
             worktrees:() => nativeGit.worktrees(common),
@@ -543,7 +554,8 @@ it("knows every file that starts Git or uses the part that does",() => {
         .toEqual(["credentials/adapters/host-git-config.ts","credentials/adapters/system-line-ends.ts","git/adapters/host-git.ts","git/adapters/process.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting. The workspaces of `ccc` in a terminal use no other part than `host-git.js`.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/).filter(path => !path.startsWith("workspace/")))
-        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts",
+        // `index.ts` only asks whether Git is there, by its version and in no repository.
+        .toEqual(["index.ts","integration/adapters/checkout.ts","plugin/adapters/git-source.ts",
             // Reads the links between working trees and starts nothing.
             "project/composition/native.ts",
             "repository/adapters/git.ts","repository/adapters/safe-git.ts",

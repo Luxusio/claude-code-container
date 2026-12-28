@@ -173,7 +173,8 @@ it("refuses a merge over uncommitted files and a switch when sessions appeared",
     box.running.push({id:randomUUID(),title:"Claude",state:"running",refs:{checkouts:[f.base.checkout],cwdRef:f.base.checkout}});
     const error = await f.run({kind:"switch",branch:"refs/heads/side"},ids).catch(e => e);
     expect(error.details.differs).toEqual(["sessions"]); expect(error.details.now.warnings[0]).toContain("세션 1개");
-    await expect(f.go({kind:"switch",branch:"refs/heads/side"})).rejects.toMatchObject({code:"switch-refused"});
+    await expect(f.go({kind:"switch",branch:"refs/heads/side"})).rejects.toMatchObject({code:"switch-refused",
+        message:"브랜치를 전환하지 못했습니다. 파일은 그대로입니다. 커밋하지 않은 변경이 그 브랜치의 내용과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: f"});
     expect(box.get("f")).toBe("mine\n"); expect(box.git("branch","--show-current")).toBe("main");
 });
 
@@ -273,7 +274,9 @@ it("switches, merges and shows commits in a clone without the content of old fil
     box.put("a",lines); box.git("add","."); box.git("commit","-qm","base");
     box.git("switch","-qc","side"); box.git("mv","a","b"); box.put("b",lines + "more\n"); box.git("commit","-qam","moved");
     const moved = box.git("rev-parse","HEAD");
-    box.git("switch","-q","main"); box.git("config","uploadpack.allowFilter","true");
+    box.git("switch","-q","main");
+    // On a Mac, Git misses this one in the repository itself if its path has a letter such as "홍".
+    box.git("config","--global","uploadpack.allowFilter","true");
     const all = join(box.home,"all"), part = join(box.home,"part");
     renameSync(join(box.root,".git"),all);
     execFileSync("git",["clone","-q","--filter=blob:none","file://" + all,part],{stdio:"pipe"});

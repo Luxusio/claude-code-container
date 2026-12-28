@@ -16,6 +16,7 @@ import type { AccountService, AutomationService, Work } from "../server/presenta
 import { ownerClient } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
 import { gone, launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 // A real terminal owner, real processes, the real coordinator, its tools and the real hook commands. Only the CLI is a stand-in: it runs its Stop hooks
 // like the documentation says and follows a script. How the real CLIs behave was not checked.
@@ -314,7 +315,7 @@ local("keeps the answer of a job that was cancelled just as it ended", async () 
     const run = (id: string, script: string) => {
         const finish = vi.fn();
         jobs.launch(id,"claude",finish,async () => ({label:"Job",size:{cols:80,rows:24},
-            command:{file:process.execPath,args:["-e",script],cwd:home,env:{PATH:process.env.PATH!,HOME:home},mode:"pipe"},
+            command:{file:process.execPath,args:["-e",script],cwd:home,env:{PATH:process.env.PATH!,...trialHome(home)},mode:"pipe"},
             refs:{checkouts:[client],cwdRef:client,environment:"local",profile:"default",runtime:"claude"}}));
         return finish;
     };

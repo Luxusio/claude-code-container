@@ -1,24 +1,22 @@
 import { createContainerExistingLifecycle } from "../application/container-existing-lifecycle.js";
-import { getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
+import { containerEngineFailureHint, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
 import { restoreIsolatedNetwork } from "../adapters/isolated-network.js";
 import { rescueWork } from "../../credentials/adapters/kept-work.js";
 import type { ContainerExistingLifecyclePorts } from "../ports/container-existing-lifecycle.js";
+import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { CccError } from "../../failure/domain/index.js";
 
-type NativeLifecyclePorts = "start" | "stop" | "remove" | "reportContractMismatch"
-    | "reportContractMatch" | "reportRestart" | "reportRecreation" | "reportDeferred"
-    | "throwUnsafeDefer";
+type NativeLifecyclePorts = "start" | "assertNewOneCanStart" | "stop" | "remove" | "report" | "refuseRunning" | "refuseStopped" | "leave";
 
 export interface NativeContainerExistingLifecycleContext {
-    startCli: string;
     beforeStart?(): void;
-    afterStart?(id: string): void;
+    /** Answers what went wrong, if the container did not stay. */
+    afterStart?(id: string): string | undefined;
     beforeStop?(): void;
     beforeRemove?(): void;
-    requiredMountDestinations(): readonly string[];
-    /** What the user can do when the engine gives this reason for not starting the container. */
-    explainStartFailure?(id: string, output: string): string | undefined;
+    /** What a new container would be made from. */
+    imageId: string;
     projectPath: string;
     profile?: string;
 }
@@ -33,20 +31,34 @@ export function createNativeContainerExistingLifecycle(
         ...ports,
         start: (id) => {
             context.beforeStart?.();
-            // The engine prints the ID of the container, which tells nobody anything.
+            // Instead of the ID, which is all that the engine prints.
+            console.error("Starting the stopped container...");
             const start = () => runner.spawnSync(["start", id], { stdio: ["ignore", "ignore", 2], timeout: 30_000, killSignal: "SIGKILL" });
             let started = start();
-            if (!started.error && started.status !== 0 && invocation.runtime === "docker" && restoreIsolatedNetwork(runner.spawnSync, id)) started = start();
+            const refused = () => !started.error && started.status !== null && started.status !== 0;
+            if (refused() && invocation.runtime === "docker" && restoreIsolatedNetwork(runner.spawnSync, id)) started = start();
             // The output went to the terminal. Another try tells the reason, too.
-            if (!started.error && started.status !== 0 && context.explainStartFailure) {
+            if (refused()) {
                 started = runner.spawnSync(["start", id], { stdio: ["ignore", "ignore", "pipe"], timeout: 30_000, killSignal: "SIGKILL" });
-                const advice = started.error || started.status === 0 ? undefined : context.explainStartFailure(id, String(started.stderr ?? ""));
-                if (advice) throw new CccError("container", advice);
             }
-            if (started.error || started.status !== 0) {
-                throw new Error("Stopped container could not be restarted; automatic replacement was refused.", { cause: started.error ?? new Error((started.stderr ?? "").toString() || `Runtime exited with status ${started.status}`) });
+            // Without an answer it may be starting still.
+            if (started.error || started.status === null) {
+                throw new Error("The engine did not say whether the stopped container started. It was left as it is.", { cause: started.error });
             }
-            context.afterStart?.(id);
+            const said = String(started.stderr ?? "").trim();
+            const engine = started.status !== 0 ? containerEngineFailureHint(said) : undefined;
+            if (engine) throw new ContainerEngineUnavailableError(engine);
+            return started.status !== 0 ? said || `it ended with ${started.status}` : context.afterStart?.(id);
+        },
+        assertNewOneCanStart: () => {
+            const tried = runner.spawnSync(["run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "/bin/true", context.imageId],
+                { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000, killSignal: "SIGKILL" });
+            if (!tried.error && tried.status === 0) return;
+            // Docker adds a pointer to its help.
+            const said = String(tried.stderr ?? "").replace(/^(?:Run|See) 'docker run --help'.*$/m, "").trim(), engine = containerEngineFailureHint(said);
+            if (engine) throw new ContainerEngineUnavailableError(engine);
+            throw new CccError("container", `The container of this project cannot go on, and ${invocation.runtime} cannot start a new one either${said ? `:\n${said}\n` : ". "}`
+                + `The old one and its files were left as they are. Restart ${invocation.runtime}, then run the same command again.`, { cause: tried.error });
         },
         stop: (id) => {
             context.beforeStop?.();
@@ -56,7 +68,7 @@ export function createNativeContainerExistingLifecycle(
                 stdio: ["ignore", "pipe", "pipe"],
             });
             if (stopped.error || stopped.status !== 0) {
-                throw new Error("Container replacement aborted because the idle running container could not be stopped.", { cause: stopped.error ?? new Error(stopped.stderr || `Runtime exited with status ${stopped.status}`) });
+                throw new Error("The container could not be stopped. It was left as it is.", { cause: stopped.error ?? new Error(stopped.stderr || `Runtime exited with status ${stopped.status}`) });
             }
         },
         remove: (id) => {
@@ -73,30 +85,26 @@ export function createNativeContainerExistingLifecycle(
                 throw new Error("Container replacement aborted because the stopped container could not be removed.", { cause: removed.error ?? new Error(removed.stderr || `Runtime exited with status ${removed.status}`) });
             }
         },
-        reportContractMismatch: (name) => {
-            console.error(`[ccc:debug] Container ${name} missing required mounts or VM run contract:`);
-            for (const destination of context.requiredMountDestinations()) {
-                console.error(`[ccc:debug]   required destination: ${destination}`);
-            }
+        report: (event) => {
+            console.error("name" in event ? event.kind === "matches" ? `[ccc:debug] Container ${event.name} is used as it is` : `[ccc:debug] Container ${event.name} exists, starting`
+                : event.kind === "restarting" ? `Restarting the container, because ${event.reason}. No files are lost.`
+                : `Recreating container (${event.reason})...`);
         },
-        reportContractMatch: (name) => {
-            console.error(`[ccc:debug] Container ${name} has all required mounts`);
-        },
-        reportRestart: (name) => {
-            console.error(`[ccc:debug] Container ${name} exists, restarting`);
-        },
-        reportRecreation: (reason) => {
-            console.error(`Recreating container (${reason})...`);
-        },
-        reportDeferred: (reason) => {
-            console.warn(`[ccc] Container update deferred (${reason}) because the existing container is running. It will be applied after the container stops.`);
-        },
-        throwUnsafeDefer: (reason) => {
+        refuseRunning: (reason) => {
             throw new ContainerRestartRequiredError(reason, context.projectPath, invocation.runtime, context.profile);
+        },
+        refuseStopped: (reason) => {
+            throw new CccError("container", `The container of this project cannot be used (${reason}), and another CCC session may still need it. It was left as it is. `
+                + "Close the other CCC sessions of this project, then run the same command again.");
+        },
+        leave: (id, reason) => {
+            const short = id.slice(0, 12);
+            throw new CccError("container", `The container of this project was left as it is, because ${reason}. Try the same command again. `
+                + `If it stays like this, copy what you need out of it (${invocation.runtime} cp ${short}:/path/in/the/container .), then remove it with `
+                + `ccc rm, or if that refuses with ${invocation.runtime} rm -f ${short}. The next ccc makes a new one.`);
         },
     });
     return {
         run: (...args: Parameters<typeof lifecycle.run>) => runWithNativeRuntimeInvocation(invocation, () => lifecycle.run(...args)),
-        replace: (...args: Parameters<typeof lifecycle.replace>) => runWithNativeRuntimeInvocation(invocation, () => lifecycle.replace(...args)),
     };
 }

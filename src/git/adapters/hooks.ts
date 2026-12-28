@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { clear, slashes, within } from "./files.js";
 import type { Setting, Settings } from "./settings.js";
 
@@ -32,10 +32,19 @@ export interface Hooks {
     /** The top of the working copy or of the Git directory in which that folder is. */
     base?: string;
     others: Neighbour[];
+    /** Folders of other repositories that belong to a `.git` among them. */
+    repositories: string[];
+    /** Everything in that folder, in the one above for Husky and in `repositories`, from that folder, also what cannot be read. */
+    ways: string[];
     /** There is too much next to the hooks to look at it. */
     crowded?: true;
+    /** They are in the top folder of the working copy, so that the `.git` there is the one of this repository. */
+    top?: true;
+    /** What the running change itself makes of them, one after the other. The user has allowed all of it. */
+    later?: Later[];
 }
-export const noHooks: Hooks = {own:false,list:[],others:[]};
+export interface Later { hooks: Hooks; /** Of those that differ from now. */ contents: Map<string,Buffer> }
+export const noHooks: Hooks = {own:false,list:[],others:[],repositories:[],ways:[]};
 
 /** Undefined if this is no file. */
 function open(path: string) {
@@ -74,6 +83,10 @@ function shownOf(content: Buffer | undefined, path: string, inRepository: boolea
     const all = content.toString("utf8").trimEnd().split(/\r?\n/), lines = all.slice(0,linesShown).join("\n").slice(0,lengthShown);
     return clear(lines) + (all.join("\n").length > lines.length ? "\n(뒤에 더 있음: " + path + ")" : "");
 }
+const wholeLimit = 256 * 1024;
+/** A file of the repository as it will be with this content. Until then nobody can open it, so all of it is shown. Undefined if that is not possible. */
+export const fileWith = (path: string, content: Buffer, isProgram: boolean): HookFile | undefined =>
+    content.length > wholeLimit || content.includes(0) ? undefined : {path,runs:windows || isProgram,hash:hashOf(content),shown:clear(content.toString("utf8").trimEnd().replaceAll("\r\n","\n"))};
 const known = new Map<string,{state: string; seen: HookFile}>();
 function look(path: string, inside: (path: string) => boolean): HookFile | undefined {
     const found = open(path);
@@ -87,28 +100,69 @@ function look(path: string, inside: (path: string) => boolean): HookFile | undef
         return seen;
     } finally { closeSync(found.file); }
 }
+/** Git puts these examples next to the hooks of a new repository and starts none of them. Nothing else is left out. */
+export const samples = ["applypatch-msg","commit-msg","fsmonitor-watchman","post-update","pre-applypatch","pre-commit","pre-merge-commit","pre-push","pre-rebase","pre-receive",
+    "prepare-commit-msg","push-to-checkout","sendemail-validate","update"].map(name => name + ".sample");
 const isFolder = (path: string) => statSync(path,{throwIfNoEntry:false})?.isDirectory() === true;
-/** Every file in this folder and below, from there, also behind a link to a folder. Undefined: more than can be looked at. */
-function filesIn(folder: string, below = "", above = [realOf(folder)]): string[] | undefined {
-    const found: string[] = [];
+/** What Git reads in another repository and can start a program there. The rest changes with every fetch. */
+export const startsIn = ["config","config.worktree","commondir","hooks"];
+interface Found { paths: string[]; repositories: string[] }
+/** Every file in this folder and below, also behind a link to a folder. Of a repository there only its name. False: more than can be looked at. */
+function walk(folder: string, own: string | undefined, found: Found, above = [realOf(folder)]): boolean {
     let entries;
-    try { entries = readdirSync(join(folder,below),{withFileTypes:true}); } catch { return found; }
+    try { entries = readdirSync(folder,{withFileTypes:true}); } catch { return true; }
     for (const entry of entries) {
-        const way = below + entry.name;
-        if (entry.name === ".git" || entry.name.endsWith(".sample")) continue;
-        if (entry.isDirectory() || entry.isSymbolicLink() && isFolder(join(folder,way))) {
-            const real = realOf(join(folder,way));
+        const path = join(folder,entry.name);
+        if (path === own) continue;
+        if (entry.name !== ".git" && (entry.isDirectory() || entry.isSymbolicLink() && isFolder(path))) {
+            const real = realOf(path);
             // A link back up shows nothing new.
-            if (above.includes(real)) continue;
-            const more = filesIn(folder,way + "/",[...above,real]);
-            if (!more) return undefined;
-            found.push(...more);
-        } else found.push(way);
-        if (found.length > countLimit) return undefined;
+            if (!above.includes(real) && !walk(path,own,found,[...above,real])) return false;
+            continue;
+        }
+        found.paths.push(path);
+        if (entry.name === ".git") found.repositories.push(...placesOf(path));
+        if (found.paths.length > countLimit) return false;
     }
-    return found;
+    return true;
+}
+/** Where a repository keeps its settings and hooks, by its `.git`. A submodule has a file there, and a further working copy also shares a folder. */
+function placesOf(path: string): string[] {
+    const line = (file: string, start = "") => { const said = open(file); if (!said) return undefined;
+        try { const text = contentOf(said.file)?.toString("utf8").trimEnd(); return text?.startsWith(start) ? resolve(dirname(file),text.slice(start.length)) : undefined; } finally { closeSync(said.file); } };
+    const at = isFolder(path) ? path : line(path,"gitdir: "), shared = at && line(join(at,"commondir"));
+    return [at,shared].filter(place => place !== undefined);
+}
+/** All that belongs to the hooks in this folder. `mine`: the folders of this repository, whose settings are looked at elsewhere. */
+function filesAround(folder: string, own: string | undefined, mine: string[]): {here: string[]; there: string[]; repositories: string[]} | undefined {
+    const found: Found = {paths:[],repositories:[]}, seen = new Set(mine.map(realOf)), repositories: string[] = [];
+    if (!walk(folder,own,found)) return undefined;
+    const here = found.paths.length;
+    // The hooks of one can hold the next one.
+    for (const place of found.repositories) {
+        if (seen.has(realOf(place))) continue;
+        seen.add(realOf(place));
+        repositories.push(place);
+        for (const path of startsIn.map(name => join(place,name))) {
+            if (isFolder(path)) { if (!walk(path,own,found)) return undefined; }
+            else if (lstatSync(path,{throwIfNoEntry:false})) found.paths.push(path);
+        }
+    }
+    return {here:found.paths.slice(0,here),there:found.paths.slice(here),repositories};
 }
 const realOf = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+/** Husky keeps the files that the user writes one folder above its own, and starts them from there. */
+export const folderAbove = (folder: string, base: string) => basename(folder) === "_" && folder !== base ? dirname(folder) : undefined;
+/** Git for Windows also takes a program with the usual ending. */
+const filesFor = (folder: string, name: HookName) => [name,...(windows ? [name + ".exe"] : [])].map(name => join(folder,name));
+const examplesIn = (folders: string[]) => new Set(folders.flatMap(at => samples.map(name => join(at,name))));
+/** Which of these files are hooks, and which only lie next to them. */
+export function arranged(folder: string, files: HookFile[]): Pick<Hooks,"list" | "others"> {
+    const at = new Map(files.map(file => [file.path,file])), examples = examplesIn([folder]);
+    const list = names.flatMap((name): Hook[] => { const file = filesFor(folder,name).map(path => at.get(path)).find(file => file?.runs); return file ? [{...file,name}] : []; });
+    const used = new Set(list.map(({path}) => path));
+    return {list,others:files.filter(({path}) => !used.has(path) && !examples.has(path)).map(file => ({...file,way:slashes(relative(folder,file.path))}))};
+}
 /** The hooks that Git would run in this working tree at this moment. `receiver`: those that it runs in this Git directory when a push arrives. */
 export function hooksOf({hooksPath}: Settings, cwd: string, common: string, receiver?: string): Hooks {
     const inside = (path: string) => within(cwd,path) || within(common,path);
@@ -116,21 +170,23 @@ export function hooksOf({hooksPath}: Settings, cwd: string, common: string, rece
     if (hooksPath?.value === "") return noHooks;
     const named = hooksPath?.value.replace(/^~(?=\/|$)/,homedir()), place = named === undefined ? join(common,"hooks") : resolve(receiver ?? cwd,named);
     const folder = join(realOf(dirname(place)),basename(place)), own = named !== undefined && !hooksPath!.own && isAbsolute(named) && !inside(place) && !inside(realOf(place));
-    // Git for Windows also takes a program with the usual ending.
     const list = (receiver === undefined ? names : receiving).flatMap((name): Hook[] => {
-        const file = [name,...(windows ? [name + ".exe"] : [])].map(name => look(join(folder,name),inside)).find(file => file?.runs);
+        const file = filesFor(folder,name).map(path => look(path,inside)).find(file => file?.runs);
         return file ? [{...file,name}] : [];
     });
     if (own || !list.length) return {...noHooks,own,list};
     const main = basename(common) === ".git" ? dirname(common) : common, base = [cwd,main].find(top => within(top,folder)) ?? folder;
-    // Husky keeps the files that the user writes one folder above its own, and starts them from there.
-    const above = basename(folder) === "_" && folder !== base ? readFiles(dirname(folder)) : [];
-    const ways = filesIn(folder), used = new Set(list.map(({path}) => path)), others: Neighbour[] = [];
-    for (const way of [...ways ?? [],...above.map(name => "../" + name)]) {
-        const path = join(folder,way), file = used.has(path) ? undefined : look(path,inside);
-        if (file) others.push({...file,way});
+    const over = folderAbove(folder,base), above = over ? readFiles(over) : [];
+    // This one is asked about by its settings, also when the hooks are beside it.
+    const git = join(folder,".git"), top = folder === cwd || folder === main, {here,there,repositories} = filesAround(folder,top ? git : undefined,[common,...(top ? [git] : [])]) ?? {here:undefined,there:[],repositories:[]};
+    const used = new Set(list.map(({path}) => path)), examples = examplesIn([folder,...repositories.map(place => join(place,"hooks"))]), others: Neighbour[] = [];
+    for (const path of [...here ?? [],...there,...above.map(name => join(dirname(folder),name))]) {
+        const file = used.has(path) || examples.has(path) ? undefined : look(path,inside);
+        if (file) others.push({...file,way:slashes(relative(folder,path))});
     }
-    return {own,list,folder,base,others,...(ways ? {} : {crowded:true})};
+    // As `find` names them in that folder (hook-start.ts).
+    const ways = [...(here ?? []).map(path => "./" + slashes(relative(folder,path))),...there.map(slashes),...above.map(name => "../" + name)];
+    return {own,list,folder,base,others,repositories,ways,...(here ? {} : {crowded:true}),...(top ? {top} : {})};
 }
 function readFiles(folder: string) {
     return readdirSync(folder,{withFileTypes:true}).filter(entry => !entry.isDirectory()).map(({name}) => name).slice(0,countLimit);

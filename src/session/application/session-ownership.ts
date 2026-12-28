@@ -14,7 +14,7 @@ export async function armSessionOwnership(
     for (const name of ["decodeRuntimeInvocation", "launch", "cleanup", "assertOwnership", "setTimer", "clearTimer"] as const) {
         if (typeof ports?.[name] !== "function") throw new TypeError(`Session ownership requires a callable ${name} port.`);
     }
-    for (const name of ["withLifecycleLock", "registerGuardian", "ready", "stageUpdate", "acknowledgeUpdate", "beginStartup", "recordOwnStart"] as const) {
+    for (const name of ["withLifecycleLock", "registerGuardian", "ready", "stageUpdate", "acknowledgeUpdate", "beginStartup", "withdrawStartup", "recordOwnStart"] as const) {
         if (typeof ports.publication?.[name] !== "function") throw new TypeError(`Session ownership requires a callable publication ${name} port.`);
     }
     binding = Object.freeze({ ...binding });
@@ -136,6 +136,7 @@ export async function armSessionOwnership(
             return () => sendPrepared(prepared, false);
         },
         beginStartupInHeldLifecycleLock() { ports.publication.beginStartup(); },
+        withdrawStartupInHeldLifecycleLock() { ports.publication.withdrawStartup(); },
         recordOwnStartInHeldLifecycleLock(containerId) { ports.publication.recordOwnStart(containerId); },
         async release() {
             if (phase === "closed") return;
@@ -156,6 +157,9 @@ export function isRecordedGuardian(recorded: { pid: number; startToken: string |
     const own = recorded.startToken === null ? null : startOf(ownPid);
     return own === null || own === recorded.startToken;
 }
+
+/** Nobody is there any more to get an answer: the session ended while it was on its way. */
+export class SessionOwnerGoneError extends Error {}
 
 export function createSessionOwnershipGuardian(ports: SessionOwnershipGuardianPorts) {
     for (const name of ["decodeRuntimeInvocation", "validate", "rollback", "cleanup", "send", "pause", "finish"] as const) {
@@ -238,7 +242,9 @@ export function createSessionOwnershipGuardian(ports: SessionOwnershipGuardianPo
                     cleanupEnabled = frame.cleanupEnabled;
                 } else if (frame.type === "release") {
                     if (Object.keys(frame).some(key => !["type", "sequence"].includes(key))) throw new Error("Invalid ownership frame.");
-                    await ports.send({ type: "ack", sequence: frame.sequence });
+                    try { await ports.send({ type: "ack", sequence: frame.sequence }); }
+                    // A session may end right after it has asked. That is a disconnect and no failure to tell its terminal.
+                    catch { return await cleanupAndFinish(); }
                     sequence = frame.sequence;
                     finished = true;
                     ports.finish();
@@ -246,6 +252,8 @@ export function createSessionOwnershipGuardian(ports: SessionOwnershipGuardianPo
                     throw new Error("Invalid ownership frame.");
                 }
             } catch (error) {
+                // The same as a disconnect, which is only noticed later. What was not acknowledged does not count.
+                if (error instanceof SessionOwnerGoneError) return cleanupAndFinish();
                 try { await ports.send({ type: "error" }); } catch { /* retain the original failure */ }
                 // Do not await the queued disconnect from inside this operation.
                 await cleanupAndFinish(1, error);

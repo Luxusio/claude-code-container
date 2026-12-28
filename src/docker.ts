@@ -6,7 +6,7 @@
 // `bindMountArgs()` / `runtimeExtraRunArgs()`.
 
 import { prepareWindowsCredentialAccess } from "./credentials/adapters/windows-credential-access.js";
-import { createHash, randomBytes } from "crypto";
+import { createHash } from "crypto";
 import {
     accessSync,
     closeSync,
@@ -25,12 +25,14 @@ import { basename, dirname, join, posix, resolve } from "path";
 import { fileURLToPath } from "url";
 import { MANAGED_CONTAINER_NAME_PATTERN, labStateVolumeName } from "./container/domain/managed-names.js";
 import { pointSshAgentLink, presentSshAgent, sshAgentLink, standInForAgent, startedWithAgent } from "./container/adapters/ssh-agent-link.js";
+import { CccError } from "./failure/domain/index.js";
 import { ContainerSilentError } from "./container/domain/container-silent.js";
 import { createContainerSessionHandoff } from "./container/application/container-session-handoff.js";
 import { CONTAINER_DEVICES_CONTAINER_DIR, SSH_AGENT_LABEL } from "./container/domain/container-launch-arguments.js";
 import { createContainerLaunchArguments } from "./container/application/container-launch-arguments.js";
 import { createContainerRuntimeReadiness } from "./runtime/application/container-runtime-readiness.js";
 import type { ContainerRuntimeRepairCategory } from "./runtime/ports/container-runtime-readiness.js";
+import { userClaims } from "./session/adapters/claim-owner.js";
 import type { SessionContainerInspection, SessionContainerInspectionReason } from "./session/ports/session-acquisition.js";
 import { createContainerExecReadiness } from "./container/application/container-exec-readiness.js";
 import { ContainerEngineUnavailableError } from "./runtime/domain/container-runtime.js";
@@ -46,13 +48,17 @@ import { createNativeContainerImagePreparation } from "./container/composition/c
 import type { ImageTagOutcome } from "./container/ports/container-image-preparation.js";
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
-import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
+import { keepOwnFolders } from "./container/adapters/own-folders.js";
+import { ensureIsolatedNetwork, ISOLATED_NETWORK } from "./container/adapters/isolated-network.js";
+import { dockerInfoCommand, engineRefused, rememberDockerInfo } from "./runtime/adapters/docker-info.js";
+import { engineAnswered } from "./runtime/adapters/engine-wait.js";
 import { sameFile } from "./file-identity.js";
-import { cccHome, clipboardFilesDir } from "./home-layout.js";
-import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
+import { cccHome, clipboardFilesDir, clipboardPortFile as defaultClipboardPortFile } from "./home-layout.js";
+import { ContainerReplacementUnapprovedError } from "./container/domain/container-replacement.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
 import type { AttachedFolder } from "./container/domain/attached-folders.js";
 import { recordContainerFolders } from "./container-folders.js";
+import { hasEarlierContainers, ownToolsLabel } from "./folders-of-containers.js";
 import { allowedFolders, isSameFolder, placeInContainer } from "./folder-access.js";
 import { dockerNote, dockerNoteInstall, hostSocketAllowed, hostSocketUsed } from "./docker-access.js";
 import {
@@ -96,10 +102,11 @@ import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
 import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
 import { separateFolder } from "./account/adapters/profile-settings.js";
-import { toolBind } from "./credentials/adapters/tool-folders.js";
+import { forgetSharedTools, noteSharedTools, toolBind } from "./credentials/adapters/tool-folders.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 import { gitSshCommand } from "./credentials/adapters/ssh-material.js";
+export { assertClipboardClientAssetsCurrent, syncClipboardShims } from "./container/adapters/clipboard-files.js";
 export { gitSigningKeyRewriteShell, sshCredentialCopyShell } from "./credentials/adapters/ssh-material.js";
 import { cleanupOwnerDevices } from "./device-lab-cleanup.js";
 import { deviceLabContainerName, deviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
@@ -111,8 +118,9 @@ import {
     withProjectFamilyLifecycleLock,
 } from "./session.js";
 import { createContainerMountVerification } from "./container/application/container-mount-verification.js";
-import { createContainerRunContract, mountIdentityLabelIsWellFormed } from "./container/application/container-run-contract.js";
-import { createNativeContainerRunContractPorts } from "./container/adapters/container-run-contract-observations.js";
+import { observeContainerFacts, SHAPE_LABEL, type KnownPlace } from "./container/adapters/container-facts.js";
+import { tellOnce } from "./container/adapters/container-notes.js";
+import { CONTAINER_SHAPE, containerFitness, olderContainerNote } from "./container/domain/container-fitness.js";
 import type { StoppedMountPreflight } from "./container/ports/container-mount-verification.js";
 import {
     assertBindMountSourceIdentity,
@@ -139,7 +147,7 @@ export {
 } from "./container/adapters/container-mount-observations.js";
 export type { BindMountSourceIdentity } from "./container/adapters/container-mount-observations.js";
 import { windowsDriveSource } from "./runtime/domain/windows-source.js";
-import type { MountPresencePolicy, MountVerification } from "./bind-mount-verification.js";
+import { mountIdentityLabelIsWellFormed, type MountVerification } from "./bind-mount-verification.js";
 
 const MANAGED_MCP_BUNDLES = ["device-lab-mcp"] as const;
 const MANAGED_MCP_BUNDLE_MAX_BYTES = 32 * 1024 * 1024;
@@ -322,15 +330,6 @@ function assertPreparedDeviceLabMountSources(prepared: PreparedDeviceLabMountSou
     }
 }
 
-function preparedDeviceLabMountSourcesMatch(prepared: PreparedDeviceLabMountSources): boolean {
-    try {
-        assertPreparedDeviceLabMountSources(prepared);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
 // === Docker Args Builder ===
 
 export interface DockerRunArgsOptions {
@@ -357,7 +356,6 @@ export interface DockerRunArgsOptions {
         hostPath: string;
         containerPath: string;
         identity?: BindMountSourceIdentity;
-        presence?: RequiredContainerMount["presence"];
     }>;
     projectMountIdentity?: string;
     /**
@@ -466,6 +464,7 @@ export function buildDockerRunArgs(opts: DockerRunArgsOptions): string[] {
                     "--label", "com.docker.compose.version=2",
                     "--label", "com.docker.compose.container-number=1",
                     "--label", "ccc.managed=true",
+                    "--label", ownToolsLabel,
                     "--label", `ccc.project.path=${operation.projectPath}`,
                     "--label", `ccc.profile=${operation.profile}`,
                     "--label", `ccc.cli.version=${operation.cliVersion}`);
@@ -475,7 +474,7 @@ export function buildDockerRunArgs(opts: DockerRunArgsOptions): string[] {
                 break;
         }
     }
-    args.push(plan.imageName);
+    args.push("--label", `${SHAPE_LABEL}=${CONTAINER_SHAPE}`, plan.imageName);
     return args;
 }
 
@@ -893,17 +892,22 @@ export function prepareCodexConfigForContainer(containerName: string, profile?: 
 
 /** `said`: the words of an engine that does not run, for `containerEngineCause`. */
 export function askEngine(): { runs: boolean; said: string } {
-    const result = runtimeSpawnSync(["info"], {
+    const runtime = runtimeCli();
+    const result = runtimeSpawnSync(runtime === "docker" ? dockerInfoCommand : ["info"], {
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
         timeout: 10_000,
         killSignal: "SIGKILL",
     });
-    if (result.status !== 0 && process.env.DEBUG) {
+    const runs = result.status === 0 && !(runtime === "docker" && engineRefused(result.stdout));
+    if (runs && runtime === "docker") rememberDockerInfo(getRuntimeInvocation(), result.stdout);
+    if (!runs && process.env.DEBUG) {
         const stderr = (result.stderr ?? "").toString().trim();
-        if (stderr) console.error(`[ccc:debug] ${runtimeCli()} info failed: ${stderr}`);
+        if (stderr) console.error(`[ccc:debug] ${runtime} info failed: ${stderr}`);
     }
-    return { runs: result.status === 0, said: String(result.stderr ?? "") };
+    // Whoever reads from it next has the answer already and does not wait for it once more.
+    engineAnswered(runs);
+    return { runs, said: String(result.stderr ?? "") };
 }
 
 export function isDockerRunning(): boolean {
@@ -991,7 +995,7 @@ function inspectManagedProjectContainerIdentity(
     try {
         const inspected = inspectedResult as {
             Id?: unknown;
-            State?: { Running?: unknown };
+            State?: { Running?: unknown; Paused?: unknown };
             Config?: { Labels?: Record<string, string> };
             Mounts?: InspectedContainerMount[];
         };
@@ -1027,7 +1031,6 @@ function inspectManagedProjectContainerIdentity(
                 containerPath: projectMountPath,
                 type: "bind",
                 readonly: false,
-                presence: "core",
                 sourceProof: { kind: "filesystem", identity: currentIdentity },
             };
             if (inspected.State.Running === false) {
@@ -1065,10 +1068,9 @@ function inspectManagedProjectContainerIdentity(
                     : { reason: "project-bind-unverified" };
             }
             const verification = verifyRequiredContainerMounts(
-                inspected.Id, inspected.Mounts ?? [], [projectMount], "strict", true,
-                bindGuard,
+                inspected.Id, inspected.Mounts ?? [], [projectMount], bindGuard,
             );
-            if (verification.kind !== "verified") return { reason: "project-bind-unverified" };
+            if (verification.kind !== "verified") return { reason: inspected.State.Paused === true ? "container-paused" : "project-bind-unverified" };
         }
         return { identity: { containerId: inspected.Id, running: inspected.State.Running } };
     } catch (error) {
@@ -1111,11 +1113,12 @@ export function canExecContainer(containerName: string, timeoutMs = CONTAINER_EX
     return result.status === 0;
 }
 
-function canExecContainerAfterBriefRetry(containerName: string): boolean {
+/** One that was only just started may need a moment. */
+function afterBriefRetry(containerName: string, canExec: (target: string, timeoutMs: number) => boolean): boolean {
     const sleeper = new Int32Array(new SharedArrayBuffer(4));
     return createContainerExecReadiness({
         now: () => Date.now(),
-        canExec: (target, timeoutMs) => canExecContainer(target, timeoutMs),
+        canExec,
         sleep: ms => {
             Atomics.wait(sleeper, 0, 0, ms);
             return undefined;
@@ -1229,8 +1232,14 @@ export function getImageLabel(imageName: string, label: string): string | null {
     }
 }
 
-export function pullImage(imageRef: string): boolean {
-    const result = runtimeSpawnSync(["pull", imageRef], { stdio: PROGRESS_STDIO });
+/** `heard` gets why it failed, if no terminal shows it. */
+export function pullImage(imageRef: string, heard?: (said: string) => void): boolean {
+    const shown = !heard || process.stderr.isTTY;
+    const result = runtimeSpawnSync(["pull", imageRef], shown ? { stdio: PROGRESS_STDIO } : { stdio: ["ignore", 2, "pipe"], encoding: "utf-8" });
+    if (!shown && result.stderr) {
+        console.error(String(result.stderr).trim());
+        if (result.status !== 0) heard(String(result.stderr).trim());
+    }
     return result.status === 0;
 }
 
@@ -1264,113 +1273,6 @@ export function ensureImage(): void {
         get registryImage() { return DOCKER_REGISTRY_IMAGE; },
         isImageExists, getImageLabel, qualifyImageRefForRuntime, pullImage, tagImage,
     }).run();
-}
-
-// === Clipboard Shim Sync ===
-
-const CLIPBOARD_SHIMS = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"];
-
-export function syncClipboardShims(containerName: string, distDir: string): void {
-    const invoke = (args: string[]) => runtimeSpawnSync(args, { stdio: "ignore", timeout: 15000 });
-    const shimsDir = join(distDir, "..", "scripts", "clipboard-shims");
-    const bridgeSource = join(distDir, "..", "scripts", "ccc-x11-bridge");
-    const policySource = join(distDir, "..", "scripts", "lib", "clipboard-x11-sync.sh");
-    const suffix = randomBytes(8).toString("hex");
-    const shimStages = CLIPBOARD_SHIMS.map(name => ({ name,
-        stage: `/usr/local/bin/${name}.${suffix}.new`, destination: `/usr/local/bin/${name}` }));
-    const bridgeStage = `/usr/local/bin/ccc-x11-bridge.${suffix}.new`;
-    const policyStage = `/usr/local/lib/ccc/clipboard-x11-sync.sh.${suffix}.new`;
-    let bridgeCopied = false;
-    let policyCopied = false;
-    try {
-        const copied: typeof shimStages = [];
-        for (const shim of shimStages) {
-            const source = join(shimsDir, shim.name);
-            if (!existsSync(source)) continue;
-            const result = invoke(["cp", source, `${containerName}:${shim.stage}`]);
-            if (!result.error && result.status === 0) copied.push(shim);
-        }
-        // A failed copy or normalization never truncates an installed client.
-        if (copied.length > 0) {
-            const paths = copied.map(shim => shim.stage);
-            const normalized = invoke(["exec", "-u", "root", containerName, "sed", "-i", "s/\r$//", ...paths]);
-            if (normalized.error || normalized.status !== 0) return;
-            const owner = invoke(["exec", "-u", "root", containerName, "chown", "root:root", ...paths]);
-            if (owner.error || owner.status !== 0) return;
-            const executable = invoke(["exec", "-u", "root", containerName, "chmod", "755", ...paths]);
-            if (executable.error || executable.status !== 0) return;
-            for (const shim of copied) {
-                const published = invoke(["exec", "-u", "root", containerName, "mv", "-f", shim.stage, shim.destination]);
-                if (published.error || published.status !== 0) return;
-            }
-        }
-        // A bridge replacement requires its complete policy asset. Publish the
-        // normalized policy first; failures leave the old bridge runnable.
-        if (existsSync(bridgeSource) && existsSync(policySource)) {
-            const policyDirectory = invoke([
-                "exec", "-u", "root", containerName,
-                "install", "-d", "-m", "755", "-o", "root", "-g", "root", "/usr/local/lib/ccc",
-            ]);
-            if (policyDirectory.error || policyDirectory.status !== 0) return;
-            const policy = invoke(["cp", policySource, `${containerName}:${policyStage}`]);
-            policyCopied = !policy.error && policy.status === 0;
-            if (!policyCopied) return;
-            const bridge = invoke(["cp", bridgeSource, `${containerName}:${bridgeStage}`]);
-            bridgeCopied = !bridge.error && bridge.status === 0;
-            if (!bridgeCopied) return;
-        }
-        if (!bridgeCopied || !policyCopied) return;
-        const stages = [bridgeStage, policyStage];
-        const normalized = invoke(["exec", "-u", "root", containerName, "sed", "-i", "s/\r$//", ...stages]);
-        if (normalized.error || normalized.status !== 0) return;
-        const executable = invoke(["exec", "-u", "root", containerName, "chmod", "755", ...stages]);
-        if (executable.error || executable.status !== 0) return;
-        if (bridgeCopied && policyCopied) {
-            const policyOwner = invoke(["exec", "-u", "root", containerName, "chown", "root:root", ...stages]);
-            if (policyOwner.error || policyOwner.status !== 0) return;
-            const policyMode = invoke(["exec", "-u", "root", containerName, "chmod", "644", policyStage]);
-            if (policyMode.error || policyMode.status !== 0) return;
-            // Root installs files; the daemon remains the ordinary ccc process.
-            const stateDirectory = invoke([
-                "exec", "-u", "root", containerName,
-                "install", "-d", "-m", "700", "-o", "ccc", "-g", "ccc", "/run/ccc-x11-bridge",
-            ]);
-            if (stateDirectory.error || stateDirectory.status !== 0) return;
-            const publishedPolicy = invoke(["exec", "-u", "root", containerName, "mv", "-f", policyStage, "/usr/local/lib/ccc/clipboard-x11-sync.sh"]);
-            if (publishedPolicy.error || publishedPolicy.status !== 0) return;
-            invoke(["exec", "-u", "root", containerName, "mv", "-f", bridgeStage, "/usr/local/bin/ccc-x11-bridge"]);
-        }
-    } finally {
-        // cp may fail after creating a partial stage; both names are ours.
-        invoke(["exec", "-u", "root", containerName, "rm", "-f", ...shimStages.map(shim => shim.stage), bridgeStage, policyStage]);
-    }
-}
-
-/** Current-generation sessions require the exact installed client assets. */
-export function assertClipboardClientAssetsCurrent(containerName: string, distDir: string): void {
-    const scripts = join(distDir, "..", "scripts");
-    const assets = [
-        ...CLIPBOARD_SHIMS.map(name => [`clipboard-shims/${name}`, `/usr/local/bin/${name}`]),
-        ["ccc-x11-bridge", "/usr/local/bin/ccc-x11-bridge"],
-        ["lib/clipboard-x11-sync.sh", "/usr/local/lib/ccc/clipboard-x11-sync.sh"],
-    ];
-    let manifest: string;
-    try {
-        manifest = assets.map(([source, destination]) => {
-            const bytes = readFileSync(join(scripts, source), "utf8").replace(/\r$/gm, "");
-            if (!bytes.length) throw new Error("Empty clipboard client asset");
-            return `${createHash("sha256").update(bytes).digest("hex")}  ${destination}\n`;
-        }).join("");
-    } catch { throw new Error("Clipboard client assets are unavailable; reinstall the current CCC build."); }
-    const executablePaths = assets.map(([, destination]) => destination).filter(path => path.startsWith("/usr/local/bin/"));
-    // Only fixed program text is evaluated. Paths are positional data, and
-    // the manifest contains hashes of shipped assets, never clipboard data.
-    const check = 'for asset in "$@"; do [ -f "$asset" ] && [ -x "$asset" ] || exit 1; done; exec /usr/bin/sha256sum --check --status';
-    const verified = runtimeSpawnSync(["exec", "-i", containerName, "/bin/sh", "-c", check, "ccc-clipboard-assets", ...executablePaths],
-        { input: manifest, encoding: "utf8", stdio: ["pipe", "ignore", "ignore"], timeout: 15000 });
-    if (verified.error || verified.status !== 0) {
-        throw new Error("Clipboard client assets are not current; synchronization was refused before launching this session.");
-    }
 }
 
 function inspectContainerJsonWithRetry(containerId: string): Record<string, unknown> | null {
@@ -1416,13 +1318,10 @@ function verifyRequiredContainerMounts(
     containerId: string,
     observedMounts: InspectedContainerMount[],
     requiredMounts: RequiredContainerMount[],
-    policy: MountPresencePolicy,
-    allowUnexpected = false,
     bindGuard?: RuntimeBindGuard,
-    currentImageId: () => string | null = getCurrentImageId,
 ): MountVerification {
-    const { native, application } = mountVerification(containerId, requiredMounts, currentImageId, bindGuard);
-    return application.verifyExisting(native.decodeObservedMounts(observedMounts), policy, allowUnexpected);
+    const { native, application } = mountVerification(containerId, requiredMounts, getCurrentImageId, bindGuard);
+    return application.verifyExisting(native.decodeObservedMounts(observedMounts));
 }
 
 function verifyCreatedContainerMounts(
@@ -1433,72 +1332,6 @@ function verifyCreatedContainerMounts(
 ): MountVerification {
     return mountVerification(containerId, requiredMounts, getCurrentImageId, bindGuard)
         .application.verifyCreated(containerId, projectMountIdentity);
-}
-
-function containerRunContract(
-    containerId: string,
-    requiredMounts: RequiredContainerMount[],
-    labRunner: LabRunnerRunConfig,
-    projectPath: string,
-    identity: ContainerUserIdentity,
-    reportReason: (reason: string) => void,
-    bindGuard?: RuntimeBindGuard,
-    currentImageId: () => string | null = getCurrentImageId,
-) {
-    return createContainerRunContract({
-        containerId,
-        identity,
-        labRunner,
-        brokerAuthContainerPath: DEVICE_BROKER_AUTH_CONTAINER_FILE,
-    }, createNativeContainerRunContractPorts({
-        containerId,
-        projectPath,
-        brokerAuthContainerPath: DEVICE_BROKER_AUTH_CONTAINER_FILE,
-        requiredMounts,
-        inspect: () => inspectContainerJsonWithRetry(containerId),
-        selectedRuntime: () => getRuntimeInfo().runtime,
-        projectPathMatches: projectPathIdentityMatches,
-        effectiveUserMatches: currentIdentity => containerExecIdentityMatches(containerId, currentIdentity),
-        verifyMounts: (observed, mode) => mode === "stopped-preflight"
-            ? preflightStoppedContainerMounts(containerId, observed, requiredMounts, currentImageId, bindGuard)
-            : verifyRequiredContainerMounts(containerId, observed, requiredMounts, mode, false, bindGuard, currentImageId),
-        report: reportReason,
-        debugStrictFailure: reason => {
-            if (process.env.DEBUG) console.error(`[ccc:debug] containerMatchesRunContract: ${reason}`);
-        },
-        isRuntimeUnavailable: error => error instanceof ContainerEngineUnavailableError,
-    }));
-}
-
-/** Strict existing-container admission preserves preflight and live proof differences. */
-function containerMatchesRunContract(
-    containerName: string,
-    requiredMounts: RequiredContainerMount[],
-    labRunner: LabRunnerRunConfig,
-    projectPath: string,
-    desiredImageId: string,
-    identity: ContainerUserIdentity,
-    reportMismatch: (reason: string) => void = () => undefined,
-    phase: "preflight" | "live" = "live",
-    bindGuard?: RuntimeBindGuard,
-    currentImageId: () => string | null = getCurrentImageId,
-): boolean | null {
-    return containerRunContract(containerName, requiredMounts, labRunner, projectPath, identity,
-        reportMismatch, bindGuard, currentImageId).matches(desiredImageId, phase);
-}
-
-/** A running container may defer additive updates after current identity and mount proof. */
-function containerRunContractIsSafeToDefer(
-    containerName: string,
-    requiredMounts: RequiredContainerMount[],
-    labRunner: LabRunnerRunConfig,
-    projectPath: string,
-    identity: ContainerUserIdentity,
-    reportUnsafe: (reason: string) => void = () => undefined,
-    bindGuard?: RuntimeBindGuard,
-): boolean | null {
-    return containerRunContract(containerName, requiredMounts, labRunner, projectPath, identity,
-        reportUnsafe, bindGuard).safeToDefer();
 }
 
 // Host ~/.gitconfig is copied after the container starts instead of bind-mounted.
@@ -1600,57 +1433,59 @@ export function syncManagedMcpBundles(containerName: string): void {
     }
 }
 
-/** Validate the effective exec user, never infer it from mutable labels alone. Throws if the container gives no answer. */
-function containerExecIdentityMatches(containerId: string, identity: ContainerUserIdentity): boolean {
-    const result = runtimeSpawnSync(["exec", containerId, "sh", "-c",
-        'printf "%s:%s:%s:%s" "$(id -u)" "$(id -g)" "$(id -un)" "$HOME"'],
-        { encoding: "utf-8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] });
-    if (result.error || result.status !== 0) {
-        const paused = runtimeSpawnSync(["inspect", "--format", "{{.State.Paused}}", containerId],
-            { encoding: "utf-8", timeout: 5_000, stdio: ["ignore", "pipe", "pipe"] });
-        throw new ContainerSilentError(paused.status === 0 && String(paused.stdout).trim() === "true"
-            ? `The container is paused. Continue it with: ${runtimeCli()} unpause ${containerId.slice(0, 12)}`
-            : "The container did not answer, so its user could not be checked. Nothing was changed. Wait a moment and run the same command again.");
-    }
-    return result.stdout.trim() === `${identity.uid}:${identity.gid}:ccc:/home/ccc`;
+function silentContainer(containerId: string): ContainerSilentError {
+    const paused = runtimeSpawnSync(["inspect", "--format", "{{.State.Paused}}", containerId],
+        { encoding: "utf-8", timeout: 5_000, stdio: ["ignore", "pipe", "pipe"] });
+    return new ContainerSilentError(paused.status === 0 && String(paused.stdout).trim() === "true"
+        ? `The container is paused. Continue it with: ${runtimeCli()} unpause ${containerId.slice(0, 12)}`
+        : "The container did not answer, so its user could not be checked. Nothing was changed. Wait a moment and run the same command again.");
 }
 
-/** Preparation pins the image before any shared mutation guard is acquired. */
-export function prepareProjectContainerStartup(restriction?: { existingContainerId: string }
-    /** `joinedContainerId`: the running container keeps its own image, so none is pulled or built. */
-    | { joinedContainerId?: string }) {
+/** Without this, every folder of a new container would be asked for until the time is up. */
+function endedAtOnce(containerId: string): CccError {
+    const { stdout, stderr } = runtimeSpawnSync(["logs", "--tail", "3", containerId], { encoding: "utf-8", timeout: 5_000, stdio: ["ignore", "pipe", "pipe"] });
+    const said = `${stdout ?? ""}${stderr ?? ""}`.trim().slice(0, 300);
+    return new CccError("container", `The new container ended again at once${said ? ` (${said})` : ""}. It was removed, and your project was not changed. `
+        + `If this happens again, the system image of CCC may be damaged. To get it anew: ${runtimeCli()} rmi --force ${IMAGE_NAME}, then run the same command again.`);
+}
+
+/** Validate the effective exec user, never infer it from mutable labels alone. Throws if the container gives no answer. */
+function containerExecIdentityMatches(containerId: string, identity: ContainerUserIdentity): boolean {
+    let user = "";
+    const answers = afterBriefRetry(containerId, (target, timeoutMs) => {
+        const result = runtimeSpawnSync(["exec", target, "sh", "-c",
+            'printf "%s:%s:%s:%s" "$(id -u)" "$(id -g)" "$(id -un)" "$HOME"'],
+            { encoding: "utf-8", timeout: Math.max(1, timeoutMs), killSignal: "SIGKILL", stdio: ["ignore", "pipe", "pipe"] });
+        user = String(result.stdout ?? "").trim();
+        return !result.error && result.status === 0;
+    });
+    if (!answers) throw silentContainer(containerId);
+    return user === `${identity.uid}:${identity.gid}:ccc:/home/ccc`;
+}
+
+function ensureCurrentImage(): string {
+    ensureImage();
+    const imageId = getCurrentImageId();
+    if (!imageId) throw new Error("Cannot resolve the current CCC base image.");
+    return imageId;
+}
+
+/** Preparation pins the image before any shared mutation guard is acquired.
+ *  `existing`: a container that is there. It keeps its own image, so none is pulled or built for it. */
+export function prepareProjectContainerStartup(existing?: string) {
     const invocation = getRuntimeInvocation();
-    const existingContainerId = restriction && "existingContainerId" in restriction ? restriction.existingContainerId : undefined;
-    const knownContainerId = existingContainerId ?? (restriction && "joinedContainerId" in restriction ? restriction.joinedContainerId : undefined);
     return runWithNativeRuntimeInvocation(invocation, () => {
-        let imageId: string;
-        let identity: ContainerUserIdentity;
-        if (knownContainerId !== undefined) {
-            if (!/^[a-f0-9]{64}$/i.test(knownContainerId)) {
-                throw new Error("Retained recovery requires a full existing container ID.");
-            }
-            const inspected = inspectContainerJsonWithRetry(knownContainerId);
-            const labels = (inspected?.Config as { Labels?: Record<string, unknown> } | undefined)?.Labels;
-            if (inspected?.Id !== knownContainerId || typeof inspected.Image !== "string"
-                || typeof (inspected.State as { Running?: unknown } | undefined)?.Running !== "boolean"
-                || labels?.["ccc.managed"] !== "true") {
-                throw new Error("Retained recovery could not verify the existing managed container; it was preserved.");
-            }
-            imageId = normalizeImageId(inspected.Image);
-            identity = Object.freeze({ ...resolveContainerIdentity() });
-        } else {
-            ensureImage();
-            identity = resolveContainerIdentity();
-            const baseImageId = getCurrentImageId();
-            if (!baseImageId) throw new Error("Cannot resolve the current CCC base image.");
-            imageId = ensureIdentityImage(baseImageId, identity);
-        }
+        const own = existing === undefined ? undefined : inspectContainerJsonWithRetry(existing)?.Image;
+        // Refuses a user or an engine that CCC cannot work with before an image of several GB is loaded.
+        const identity = Object.freeze({ ...resolveContainerIdentity() });
+        const base = typeof own === "string" ? undefined : ensureCurrentImage();
+        const imageId = base === undefined ? normalizeImageId(own as string) : ensureIdentityImage(base, identity);
         const helpers = new Map<string, Array<() => void>>();
         return {
             start: (...args: Parameters<typeof startProjectContainer>) => runWithNativeRuntimeInvocation(invocation, () => {
                 const startHeld = (guard: RuntimeBindGuard) => {
                     helpers.clear();
-                    return startProjectContainerLocked({ identity, imageId, helpers, existingContainerId }, guard, ...args);
+                    return startProjectContainerLocked({ identity, imageId, helpers }, guard, ...args);
                 };
                 const bindGuard = args[2]?.bindGuard;
                 return bindGuard ? startHeld(bindGuard)
@@ -1660,6 +1495,9 @@ export function prepareProjectContainerStartup(restriction?: { existingContainer
                 const pending = helpers.get(id);
                 if (!pending) throw new Error("Container initialization has no exact startup identity.");
                 for (const helper of pending) helper();
+                // They all name this exact container, so one that ended meanwhile was not changed, and nothing goes on in it.
+                const current = getContainerIdentity(id);
+                if (!current?.running || current.containerId !== id) throw new Error("Container identity changed during initialization.");
                 helpers.delete(id);
             }),
         };
@@ -1693,7 +1531,6 @@ interface ProjectContainerStartOptions extends Partial<Omit<ContainerStartOption
         hostPath: string;
         containerPath: string;
         identity?: BindMountSourceIdentity;
-        presence?: RequiredContainerMount["presence"];
     }>;
 }
 /** The agent of the person, as Docker Desktop offers it to containers on a Mac. */
@@ -1713,43 +1550,23 @@ function earlierAgentPlace(source: string, container: Record<string, unknown>, d
 type ProjectContainerStartup = (projectPath: string, ensureDirs: () => void, options?: ProjectContainerStartOptions) => string;
 
 function startProjectContainerLocked(
-    prepared: { identity: ContainerUserIdentity; imageId: string; helpers: Map<string, Array<() => void>>; existingContainerId?: string },
+    prepared: { identity: ContainerUserIdentity; imageId: string; helpers: Map<string, Array<() => void>> },
     bindGuard: RuntimeBindGuard,
     projectPath: string,
     ensureDirs: () => void,
     options: ProjectContainerStartOptions = {},
 ): string {
-    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, assertReplacementApproved, onReady, onStarted, onBeforeMutation } = options;
+    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false,
+        assertReplacementApproved = replacement => { throw new ContainerReplacementUnapprovedError(replacement); }, onReady, onStarted, onBeforeMutation, onNothingStarted } = options;
     const initiallyRunningContainerId = options.expectedRunningId;
     if (bindGuard.root !== resolve(cccHome())) throw new Error("Container startup requires the current CCC home's bind-publication guard.");
-    const { identity, imageId, existingContainerId } = prepared;
+    const { identity, imageId } = prepared;
     const fullPath = resolve(projectPath);
     const containerName = getContainerName(fullPath, profile);
-    const assertRetainedTarget = (running?: boolean): void => {
-        if (existingContainerId === undefined) return;
-        const currentIdentity = resolveContainerIdentity();
-        const listed = getListedContainerId(containerName);
-        const inspected = listed.known && listed.containerId === existingContainerId
-            ? inspectContainerJsonWithRetry(existingContainerId) : null;
-        const labels = (inspected?.Config as { Labels?: Record<string, unknown> } | undefined)?.Labels;
-        const currentRunning = (inspected?.State as { Running?: unknown } | undefined)?.Running;
-        if (currentIdentity.uid !== identity.uid || currentIdentity.gid !== identity.gid
-            || currentIdentity.mapping !== identity.mapping || currentIdentity.contractVersion !== identity.contractVersion
-            || inspected?.Id !== existingContainerId || typeof inspected.Image !== "string"
-            || normalizeImageId(inspected.Image) !== imageId || typeof currentRunning !== "boolean"
-            || running !== undefined && currentRunning !== running
-            || labels?.["ccc.managed"] !== "true" || typeof labels["ccc.project.path"] !== "string"
-            || !projectPathsEquivalent(labels["ccc.project.path"], fullPath)) {
-            throw new Error("Retained recovery target identity, image or state changed; preserving it without replacement or cleanup.");
-        }
-    };
-    if (existingContainerId !== undefined && initiallyRunningContainerId !== existingContainerId) {
-        throw new Error("Retained recovery startup must remain pinned to its admitted container ID.");
-    }
-    assertRetainedTarget();
     recordRuntimeBindAuthority(bindGuard, getRuntimeInvocation());
     ensureDirs();
-    const currentProofImage = existingContainerId === undefined ? getCurrentImageId : () => null;
+    // An update keeps the containers, also while its own image is not here yet.
+    const proofImage = () => getCurrentImageId() ?? imageId;
     const miseVolumeName = getIdentityMiseVolumeName(identity);
     const codexPackagesVolumeName = getIdentityCodexPackagesVolumeName(identity);
 
@@ -1767,7 +1584,7 @@ function startProjectContainerLocked(
         }
     };
     const cli = runtimeCli();
-    const requestedDeviceLabStateHostDir = join(homedir(), ".ccc", "devices");
+    const requestedDeviceLabStateHostDir = join(cccHome(), "devices");
     const currentDeviceLabOwnerId = deviceLabOwnerId(fullPath, profile);
     const preparedDeviceLabSources = prepareDeviceLabMountSources(requestedDeviceLabStateHostDir, currentDeviceLabOwnerId);
     const deviceLabStateHostDir = preparedDeviceLabSources.stateRoot.path;
@@ -1796,27 +1613,37 @@ function startProjectContainerLocked(
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed(fullPath);
-    const credentialMounts = getAllCredentialMounts().map((mount) => toolBind(mount, ensureCredentialHostDir(mount, profile), profile));
+    const listedContainer = getListedContainerId(containerName);
+    // Retain immutable provenance before a guarded replacement removes the old container.
+    const previousContainer = listedContainer.containerId
+        ? inspectContainerJsonWithRetry(listedContainer.containerId) : null;
+    if (previousContainer && (previousContainer.Id !== listedContainer.containerId
+        || typeof previousContainer.Image !== "string" || !Array.isArray(previousContainer.Mounts))) {
+        throw new Error("Previous container identity or state provenance could not be verified; the container was preserved.");
+    }
+    const labels = (previousContainer?.Config as { Labels?: Record<string, unknown> } | undefined)?.Labels ?? {};
+    const sharesTools = previousContainer !== null && labels[ownToolsLabel.split("=")[0]] !== "own";
+    let earlierLeft: boolean | undefined = sharesTools || undefined;
+    const credentialMounts = getAllCredentialMounts().map((mount) => toolBind(mount, ensureCredentialHostDir(mount, profile), profile,
+        () => earlierLeft ??= hasEarlierContainers()));
     const gitIdentityMounts = getHostGitIdentityMounts();
     const labRunner = buildContainerVmRunConfig(containerName);
     const filesystemBind = (
         hostPath: string,
         containerPath: string,
         readonly: boolean,
-        presence: RequiredContainerMount["presence"] = "additive",
         identity = captureBindMountSourceIdentity(hostPath),
     ): RequiredContainerMount => ({
         hostPath,
         containerPath,
         readonly,
         type: "bind",
-        presence,
         sourceProof: { kind: "filesystem", identity },
     });
     const projectBinds = [
-        filesystemBind(fullPath, projectMountPath, false, "core", projectMountSourceIdentity),
+        filesystemBind(fullPath, projectMountPath, false, projectMountSourceIdentity),
         ...preparedExtraMounts.map((mount) => filesystemBind(
-            mount.hostPath, mount.containerPath, mount.readonly ?? false, mount.presence ?? "additive", mount.identity,
+            mount.hostPath, mount.containerPath, mount.readonly ?? false, mount.identity,
         )),
     ];
     const requiredMounts: RequiredContainerMount[] = [
@@ -1830,37 +1657,32 @@ function startProjectContainerLocked(
             containerPath: "/home/ccc/.ccc/devices/owners",
             readonly: false,
             type: "tmpfs",
-            presence: "additive",
         },
-        { ...filesystemBind(currentDeviceLabOwnerRoot, `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}`, true), earlierWritable: true },
+        { ...filesystemBind(currentDeviceLabOwnerRoot, `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}`, true) },
         filesystemBind(preparedDeviceLabSources.containerRoot.path, CONTAINER_DEVICES_CONTAINER_DIR, false),
         {
             hostPath: "tmpfs",
             containerPath: "/home/ccc/.ccc/devices/broker/auth",
             readonly: false,
             type: "tmpfs",
-            presence: "additive",
         },
         {
             hostPath: miseVolumeName,
             containerPath: "/home/ccc/.local/share/mise",
             readonly: false,
             type: "volume",
-            presence: "additive",
         },
         {
             hostPath: codexPackagesVolumeName,
             containerPath: CODEX_PACKAGES_CONTAINER_DIR,
             readonly: false,
             type: "volume",
-            presence: "additive",
         },
         ...(managerSocket ? [{
             hostPath: resolveHostSocketPath(),
             containerPath: "/var/run/docker.sock",
             readonly: false,
             type: "bind",
-            presence: "core",
             sourceProof: {
                 kind: "daemon",
                 equivalentSources: runtimeInfo.runtime === "docker" && runtimeInfo.dockerDesktop
@@ -1877,12 +1699,10 @@ function startProjectContainerLocked(
                 readonly: false,
                 type: "bind" as const,
                 // An agent is no reason to make a container anew.
-                presence: "optional" as const,
-                perLogin: process.platform !== "darwin",
+                optional: true as const,
                 sourceProof: { kind: "path" as const, canonical: false },
             }]
-            // This login has no agent. A container of one that had one can be used all the same.
-            : [{ hostPath: "/tmp/ssh-agent.sock", containerPath: "/tmp/ssh-agent.sock", type: "bind" as const, presence: "optional" as const, perLogin: true }]),
+            : []),
     ];
     if (currentDeviceLabOwnerAuthFile) {
         requiredMounts.push(filesystemBind(
@@ -1898,29 +1718,29 @@ function startProjectContainerLocked(
         type: "volume",
         // New containers on hosts without nested VMs no longer get this volume; older ones
         // may still carry it, which is fine as long as it is exactly this volume.
-        presence: labRunner.status === "ready" ? "additive" : "optional",
+        ...(labRunner.status === "ready" ? {} : { optional: true as const }),
     });
     /** A container gets the project and its Git folders after each start. One of an earlier version was made with them and keeps them. */
     const requiredOf = (later: boolean): RequiredContainerMount[] => !later ? requiredMounts : [
-        { hostPath: "tmpfs", containerPath: "/project", readonly: false, type: "tmpfs", presence: "core" },
+        { hostPath: "tmpfs", containerPath: "/project", readonly: false, type: "tmpfs" },
         ...requiredMounts.filter(mount => !projectBinds.includes(mount)),
     ];
     // Before any container has them, also one that runs already.
     recordContainerFolders([...requiredMounts.flatMap(mount => mount.sourceProof?.kind === "filesystem" && !mount.readonly ? [mount.hostPath] : []),
         ...allowedFolders(fullPath).flatMap(folder => folder.readonly || !isSameFolder(folder, fullPath) ? [] : [folder.path])]);
-    let foldersLater = false;
+    /** What a container was not made with. */
+    let later: RequiredContainerMount[] = [];
     const attachAll = (id: string) => {
         const opened = allowedFolders(fullPath).flatMap((folder): AttachedFolder[] => {
             if (isSameFolder(folder, fullPath)) return [{ host: folder.path, target: placeInContainer(folder.path), ...(folder.readonly ? { readonly: true } : {}) }];
             console.error(`[ccc] The folder ${folder.path} is not there now or leads to another one, so it is not connected to the container.`);
             return [];
         });
-        const own = foldersLater ? projectBinds.map((mount): AttachedFolder => ({ host: mount.hostPath, target: mount.containerPath, ...(mount.readonly ? { readonly: true } : {}) })) : [];
+        const own = later.map((mount): AttachedFolder => ({ host: mount.hostPath, target: mount.containerPath, ...(mount.readonly ? { readonly: true } : {}) }));
         if (own.length || opened.length || attachedBefore(id)) attachFolders(id, [...own, ...opened]);
     };
-    let verificationMounts = requiredMounts;
     const assertRequiredFilesystemMountSources = () => {
-        for (const mount of verificationMounts) {
+        for (const mount of requiredMounts) {
             if (mount.sourceProof?.kind === "filesystem") {
                 assertBindMountSourceIdentity(mount.hostPath, mount.sourceProof.identity);
             }
@@ -1935,9 +1755,6 @@ function startProjectContainerLocked(
                 assertPreparedProjectMountSources();
                 assertPreparedDeviceLabMountSources(preparedDeviceLabSources);
                 assertRequiredFilesystemMountSources();
-                assertRetainedTarget(true);
-                const current = getContainerIdentity(id);
-                if (!current?.running || current.containerId !== id) throw new Error("Container identity changed during initialization.");
             };
             assertInitializationSources();
             helper(id);
@@ -1946,35 +1763,22 @@ function startProjectContainerLocked(
         prepared.helpers.set(id, pending);
     };
 
-    const listedContainer = getListedContainerId(containerName);
-    // Retain immutable provenance before a guarded replacement removes the old container.
-    const previousContainer = listedContainer.containerId
-        ? inspectContainerJsonWithRetry(listedContainer.containerId) : null;
-    if (previousContainer && (previousContainer.Id !== listedContainer.containerId
-        || typeof previousContainer.Image !== "string" || !Array.isArray(previousContainer.Mounts))) {
-        throw new Error("Previous container identity or state provenance could not be verified; the container was preserved.");
-    }
-    // Only a previously inspected container can retain the old clipboard mounts.
-    // Match sources against CCC's own paths (never a path supplied by inspect).
-    // A replacement must satisfy the new contract without either bind.
-    foldersLater = (previousContainer?.Config as { Labels?: Record<string, unknown> } | undefined)?.Labels?.[FOLDERS_LABEL] === ATTACHED;
-    verificationMounts = [...requiredOf(foldersLater)];
-    const previousDestinations = new Set(Array.isArray(previousContainer?.Mounts)
-        ? previousContainer.Mounts.map(mount => mount?.Destination) : []);
-    if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
-        throw new ContainerSocketAccessError(fullPath, cli, profile);
-    }
-    // Nor is the other agent path that a container was made with, as long as it can start with it.
-    const agentIndex = verificationMounts.findIndex(mount => mount.containerPath === "/tmp/ssh-agent.sock");
-    const agentPath = (previousContainer?.Mounts as Array<{ Destination?: unknown; Source?: unknown } | null> | undefined)
-        ?.find(mount => mount?.Destination === "/tmp/ssh-agent.sock")?.Source;
+    const previousMounts = (previousContainer?.Mounts ?? []) as Array<{ Destination?: unknown; Source?: unknown } | null>;
+    const previousDestinations = new Set(previousMounts.map(mount => mount?.Destination));
+    const missing = previousContainer ? requiredMounts.filter(mount => mount.sourceProof?.kind === "filesystem" && !previousDestinations.has(mount.containerPath)) : [];
+    const attachable = missing.filter(mount => projectBinds.includes(mount));
+    if (attachable.length && (labels[FOLDERS_LABEL] === ATTACHED || canAttachFolders(imageId))) later = attachable;
+    const sourceAt = (containerPath: string) => previousMounts.find(mount => mount?.Destination === containerPath)?.Source;
+    // A container that was made with the agent of another login starts all the same, as long as something is at that path.
+    const agentPath = sourceAt("/tmp/ssh-agent.sock");
     const agentPlace = typeof agentPath !== "string" ? undefined
         : earlierAgentPlace(agentPath, previousContainer!, runtimeInfo.dockerDesktop, ownPaths);
-    // Docker Desktop keeps its own copy of such a mount, so only a start can tell whether it is still there.
-    const unknownAgent = !agentPlace && runtimeInfo.dockerDesktop && typeof agentPath === "string" && agentPath.startsWith("/run/desktop/");
     const alreadyRunning = (previousContainer?.State as { Running?: boolean } | undefined)?.Running === true;
     // While it runs, the link says which agent it was started with.
     if (!alreadyRunning) pointAgent();
+    // One that an earlier version made goes on with the folders of the tools that it shares with this computer, and gets nothing else.
+    const sharedTools = sharesTools ? credentialMounts.flatMap(({ containerPath, shared }) => shared ? [{ hostPath: shared, containerPath }] : []) : [];
+    if (sharedTools.length) recordContainerFolders(sharedTools.map(mount => mount.hostPath));
     let takeStandInAway: (() => void) | undefined;
     let agentNote: string | undefined;
     if (agentPlace && presentAgent) {
@@ -1985,28 +1789,19 @@ function startProjectContainerLocked(
             agentNote = "This container still has the SSH agent of an earlier login. It gets the one of this login at its next start, after the last session in it has ended.";
         }
     }
-    if (typeof agentPath === "string" && agentPath !== verificationMounts[agentIndex].hostPath
-        && (process.platform === "darwin" ? agentPath === DESKTOP_AGENT
-            : alreadyRunning ? agentPlace || unknownAgent
-                : unknownAgent || agentPlace && (takeStandInAway = standInForAgent(agentPlace, agentLink ? sshAgentSocket : null)))) {
-        verificationMounts[agentIndex] = { hostPath: agentPath, containerPath: "/tmp/ssh-agent.sock", readonly: false, type: "bind",
-            presence: "optional", perLogin: true, sourceProof: { kind: "path", canonical: false } };
-    }
-    if (previousDestinations.has(CLIPBOARD_FILES_CONTAINER_DIR)) {
-        verificationMounts.push(filesystemBind(clipboardFilesDir(), CLIPBOARD_FILES_CONTAINER_DIR, false, "core"));
-    }
-    if (previousDestinations.has("/run/ccc/clipboard.port") && clipboardPortFile) {
-        verificationMounts.push(filesystemBind(clipboardPortFile, "/run/ccc/clipboard.port", true, "core"));
+    if (agentPlace && !alreadyRunning && process.platform !== "darwin" && agentPath !== sshAgentSocket) {
+        takeStandInAway = standInForAgent(agentPlace, agentLink ? sshAgentSocket : null);
     }
     const assertNewContainerCanBeChecked = () => assertBindSourcesCanBeProved(requiredOf(!managerSocket && canAttachFolders(imageId)));
     let mutationIntentPublished = false;
     const beforeMutation = () => {
-        if (existingContainerId !== undefined) {
-            throw new Error("Retained recovery forbids container replacement, creation and retained-state migration.");
-        }
         if (mutationIntentPublished) return;
         onBeforeMutation?.();
         mutationIntentPublished = true;
+    };
+    const nothingStarted = () => {
+        if (mutationIntentPublished) onNothingStarted?.();
+        mutationIntentPublished = false;
     };
     let retainedStatePrepared = false;
     const prepareRetainedState = () => {
@@ -2019,7 +1814,7 @@ function startProjectContainerLocked(
             const codexRoot = getCodexDir(profile);
             const codexSource = captureBindMountSourceIdentity(codexRoot);
             prepareCodexStateOwnership(previousContainer, imageId, identity, profile,
-                (source) => bindSourceIsTrustedFilesystemAlias(source, codexRoot, codexSource, getCurrentImageId, bindGuard) === "match",
+                (source) => bindSourceIsTrustedFilesystemAlias(source, codexRoot, codexSource, proofImage, bindGuard) === "match",
                 bindGuard);
         }
         if (labRunner.status === "ready") {
@@ -2028,135 +1823,116 @@ function startProjectContainerLocked(
         }
         retainedStatePrepared = true;
     };
-    if ((previousContainer?.State as { Running?: boolean } | undefined)?.Running
-        && !containerExecIdentityMatches(listedContainer.containerId!, identity)) {
-        throw new ContainerRestartRequiredError("container UID/GID does not match the host identity", fullPath, cli, profile);
-    }
     let restartedByInvocation = false;
-    const publishStarted = (containerId: string): void => {
+    const publishStarted = (containerId: string, startedIdentity = onStarted && getContainerIdentity(containerId)): void => {
         if (!onStarted) return;
-        const startedIdentity = getContainerIdentity(containerId);
         if (!startedIdentity?.running || startedIdentity.containerId !== containerId) {
             throw new Error("Container identity changed before start authorization handoff; refusing cleanup authority.");
         }
         onStarted(containerId);
     };
     const finish = (containerId: string, startedByInvocation: boolean): string => {
-        assertRetainedTarget(true);
-        if (!containerExecIdentityMatches(containerId, identity)) {
-            throw new Error("Container UID/GID validation failed; refusing a session that could change host project ownership.");
-        }
         attachAll(containerId);
         return createContainerSessionHandoff({
             assertProjectSources: () => { assertPreparedProjectMountSources(); },
             assertFilesystemSources: () => { assertRequiredFilesystemMountSources(); },
             identity: getContainerIdentity,
         }).run(containerId, containerName, onReady
-            ? (id) => { assertRetainedTarget(true); onReady(id, { startedByInvocation }); }
+            ? (id) => { onReady(id, { startedByInvocation }); }
             : undefined);
     };
+    const known = (hostPath: string, containerPath: string, readonly = false): KnownPlace => ({ hostPath, containerPath, readonly });
+    const needsHostNetwork = process.platform === "linux" && !isContainerHostRemote();
+    const fitness = (id: string) => containerFitness(observeContainerFacts({
+            containerId: id, identity, bindGuard,
+            inspect: () => inspectContainerJsonWithRetry(id),
+            projectPathMatches: path => projectPathIdentityMatches(path, fullPath),
+            runsAs: expected => containerExecIdentityMatches(id, expected),
+            ...(labRunner.kvmDevicePath ? { kvm: { device: labRunner.kvmDevicePath, group: labRunner.kvmGroupId } } : {}),
+            engineSocketAllowed: managerSocket,
+            mounts: requiredMounts.map(mount => {
+                const shared = sharedTools.find(tool => tool.containerPath === mount.containerPath);
+                return shared ? filesystemBind(shared.hostPath, shared.containerPath, false) : mount;
+            }),
+            earlier: [
+                known(hostSshPath, "/home/ccc/.ssh", true),
+                known(join(homedir(), ".config", "git"), "/home/ccc/.config/git", true),
+                known(preparedDeviceLabSources.ownerAuthPath, DEVICE_BROKER_AUTH_CONTAINER_FILE, true),
+                known(clipboardFilesDir(), CLIPBOARD_FILES_CONTAINER_DIR),
+                known(clipboardPortFile ?? defaultClipboardPortFile(), "/run/ccc/clipboard.port", true),
+            ],
+            ownRoots: [dirname(getClaudeJsonFile(profile))],
+            canExecContainer, currentImageId: proofImage, retry: withBoundedVerificationRetry,
+            needsHostNetwork,
+        }));
     const existingContainer = createNativeContainerExistingLifecycle({
-        listContainer: getListedContainerId,
+        // Found above, and the lock that keeps every CCC from replacing it has been held since.
+        listContainer: () => listedContainer,
         identity: getContainerIdentity,
-        managedIdentity: (name, path) => getManagedProjectContainerIdentity(name, path, bindGuard),
-        assertProjectSources: () => { assertPreparedProjectMountSources(); },
-        assertDeviceSources: () => { assertPreparedDeviceLabMountSources(preparedDeviceLabSources); },
-        assertFilesystemSources: () => { assertRequiredFilesystemMountSources(); },
-        inspectContract: (id, reportReason) => {
-            assertRetainedTarget();
-            if (!managerSocket && previousContainer?.Id !== id) {
-                throw new Error("Container changed before socket verification. Retry without modifying the existing container.");
-            }
-            let reason = "container contract changed";
-            const verified = containerMatchesRunContract(
-                id, verificationMounts, labRunner, fullPath, imageId, identity,
-                value => { reason = value; reportReason(value); }, "preflight", bindGuard, currentProofImage,
-            );
-            if (existingContainerId !== undefined && verified !== true) {
-                throw new Error(`Retained recovery container preflight failed (${reason}); preserving it without start or replacement.`);
-            }
-            return verified;
-        },
-        verifyBeforeSetup: (id) => {
-            assertRetainedTarget(true);
-            assertPreparedProjectMountSources();
-            assertPreparedDeviceLabMountSources(preparedDeviceLabSources);
-            assertRequiredFilesystemMountSources();
-            let reason = "container contract changed";
-            const verified = containerMatchesRunContract(id, verificationMounts, labRunner,
-                fullPath, imageId, identity, value => { reason = value; }, "live", bindGuard, currentProofImage);
-            if (verified !== true) {
-                throw new Error(`Existing container live verification failed (${reason}); preserving it without replacement or join.`);
-            }
-            if (!containerExecIdentityMatches(id, identity)) {
-                throw new Error("Container UID/GID validation failed before setup; refusing a session that could change host project ownership.");
-            }
+        managedIdentity: id => getManagedProjectContainerIdentity(id, fullPath, bindGuard),
+        assertSources: () => {
             assertPreparedProjectMountSources();
             assertPreparedDeviceLabMountSources(preparedDeviceLabSources);
             assertRequiredFilesystemMountSources();
         },
-        safeToDefer: (id, reportReason) => existingContainerId === undefined
-            && containerRunContractIsSafeToDefer(
-                id, verificationMounts, labRunner, fullPath, identity, reportReason, bindGuard,
-            ),
-        isRunning: isContainerRunning,
-        canExec: canExecContainerAfterBriefRetry,
-        deviceSourcesMatch: () => preparedDeviceLabMountSourcesMatch(preparedDeviceLabSources),
-        syncMcp: (id) => { queueHelper(id, syncManagedMcpBundles); },
-        fixSsh: (id) => { queueHelper(id, fixSshPermissions); },
-        syncGit: (id) => { queueHelper(id, syncHostGitConfig); },
+        fitness,
+        synchronize: (id) => {
+            queueHelper(id, syncManagedMcpBundles);
+            queueHelper(id, fixSshPermissions);
+            queueHelper(id, syncHostGitConfig);
+        },
         finish: (id) => { finish(id, restartedByInvocation); },
     }, {
-        startCli: cli,
         beforeStop: () => { assertNewContainerCanBeChecked(); beforeMutation(); },
         beforeStart: () => {
-            if (existingContainerId === undefined) prepareRetainedState(); else assertRetainedTarget(false);
-            pointAgent();
+            try {
+                prepareRetainedState();
+                pointAgent();
+                if (ownPaths) keepOwnFolders([hostSshPath, join(homedir(), ".config", "git")].filter(path => previousMounts.some(mount => mount?.Source === path)));
+            } catch (error) { nothingStarted(); throw error; }
         },
         afterStart: (id) => {
-            if (existingContainerId !== undefined) {
-                assertRetainedTarget(true);
-                return;
-            }
+            const started = getContainerIdentity(id);
+            if (started?.running === false) return "it ended again at once";
             restartedByInvocation = true;
-            publishStarted(id);
+            publishStarted(id, started);
+            return undefined;
         },
         beforeRemove: () => { assertNewContainerCanBeChecked(); prepareRetainedState(); },
-        requiredMountDestinations: () => verificationMounts.map(mount => mount.containerPath),
+        imageId,
         projectPath: fullPath,
         profile,
-        explainStartFailure: typeof agentPath !== "string" || process.platform === "darwin" ? undefined : (id, output) =>
-            output.includes(agentPath) || output.includes("/tmp/ssh-agent.sock")
-            ? "The container was made with the SSH agent of an earlier login, and the engine cannot start it without that one. Nothing was removed. "
-                + `Save what you need from it, for example: ${cli} cp ${id.slice(0, 12)}:/path/in/the/container . `
-                + "Then run `ccc rm` and `ccc`. The new container has the project, your logins and your conversations, but not what was installed in this one."
-            : undefined,
     });
     let existingLifecycle: ReturnType<typeof existingContainer.run>;
     try {
         existingLifecycle = existingContainer.run({
-            containerName,
-            debug,
-            managedProjectPath: fullPath,
-            initiallyRunningContainerId,
-            replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
-            assertReplacementApproved,
-            onRecreate,
+            containerName, debug, initiallyRunningContainerId, replacementGuard, onRecreate,
+            assertReplacementApproved: replacement => {
+                try { assertReplacementApproved(replacement); } catch (error) {
+                    if (!replacement.running && !restartedByInvocation) nothingStarted();
+                    throw error;
+                }
+            },
         });
     } finally { takeStandInAway?.(); }
     if (existingLifecycle.kind === "joined") {
         if (agentNote) console.error(`[ccc] ${agentNote}`);
+        const madeBy = labels["ccc.cli.version"];
+        if (sharedTools.length) noteSharedTools(projectId, profile);
+        tellOnce(containerName, existingLifecycle.containerId, olderContainerNote({
+            madeBy: typeof madeBy === "string" ? madeBy : undefined, version: CLI_VERSION,
+            sharedTools: sharedTools.length > 0, cutOff: needsHostNetwork && (previousContainer?.HostConfig as { NetworkMode?: unknown } | undefined)?.NetworkMode === ISOLATED_NETWORK,
+            withoutDocker: managerSocket && !previousDestinations.has(CONTAINER_MANAGER_SOCKET),
+            without: missing.filter(mount => !later.includes(mount)).map(mount => mount.hostPath).filter(path => !path.startsWith(join(cccHome(), "/"))),
+        }));
         return containerName;
-    }
-    if (existingContainerId !== undefined) {
-        throw new Error("Retained recovery target became unavailable; creation and replacement were refused.");
     }
 
     // With Docker access, commands in the container name its folders to the engine, which only knows those it was made with.
-    foldersLater = !managerSocket && canAttachFolders(imageId);
-    verificationMounts = requiredOf(foldersLater);
+    const foldersLater = !managerSocket && canAttachFolders(imageId);
+    later = foldersLater ? projectBinds : [];
     let creation: RuntimeBindCreationTicket | undefined;
-    return createNativeContainerCreateLifecycle({
+    const createLifecycle = createNativeContainerCreateLifecycle({
         withFamilyLock: withProjectFamilyLifecycleLock,
         namespaceExists: isContainerExists,
         findCollision: () => findManagedProjectNamespaceCollision(
@@ -2172,23 +1948,33 @@ function startProjectContainerLocked(
         verifyCreated: (id) => {
             // A completed run plus its exact materialized ID settles creation
             // before mount verification can publish a separate WSL helper.
-            if (creation && /^[a-f0-9]{64}$/i.test(id) && getContainerIdentity(id)?.containerId === id) {
+            const made = /^[a-f0-9]{64}$/i.test(id) ? getContainerIdentity(id) : null;
+            if (creation && made?.containerId === id) {
                 settleRuntimeBindCreation(bindGuard, creation);
                 creation = undefined;
             }
+            if (made?.running === false) throw endedAtOnce(id);
             const verification = verifyCreatedContainerMounts(
                 id,
-                verificationMounts,
+                requiredOf(foldersLater),
                 projectMountIdentity,
                 bindGuard,
             );
-            if (verification.kind === "verified") publishStarted(id);
+            if (verification.kind === "verified") {
+                forgetSharedTools(projectId, profile);
+                publishStarted(id);
+            }
             return verification;
         },
         syncMcp: (id) => { queueHelper(id, syncManagedMcpBundles); },
         fixSsh: (id) => { queueHelper(id, fixSshPermissions); },
         syncGit: (id) => { queueHelper(id, syncHostGitConfig); },
-        finish: (id) => finish(id, true),
+        finish: (id) => {
+            if (!containerExecIdentityMatches(id, identity)) {
+                throw new Error("Container UID/GID validation failed; refusing a session that could change host project ownership.");
+            }
+            return finish(id, true);
+        },
     }, {
         createCli: cli,
         prepareRunArgs: () => {
@@ -2242,12 +2028,14 @@ function startProjectContainerLocked(
             ? { unsupportedReason: labRunner.unsupportedReason }
             : null,
         explicitlyNotFound: containerInspectExplicitlyNotFound,
-    }).run({
-        containerName,
-        projectMountIdentity,
-        profile,
-        debug,
     });
+    try { return createLifecycle.run({ containerName, projectMountIdentity, profile, debug }); }
+    catch (error) {
+        // Without an answer to the creation the engine may still be at it.
+        const left = creation ? undefined : getListedContainerId(containerName);
+        if (left?.known && left.containerId === null) nothingStarted();
+        throw error;
+    }
 }
 
 type DestructiveContainerOptions = ContainerDestructiveLifecycleOptions;
@@ -2258,9 +2046,10 @@ function projectContainerDestructiveLifecycle() {
         projectId: getProjectId,
         containerName: getContainerName,
         withLifecycleLock: (prefix, operation) => withContainerLifecycleLock(prefix, operation),
-        sessionClaims: (prefix, fullPath, profile) => getSessionLockClaimsForContainer(prefix, {
+        // What only keeps the container ready for the page ends with it, and is nothing that the user could find and exit.
+        sessionClaims: (prefix, fullPath, profile) => userClaims(prefix, getSessionLockClaimsForContainer(prefix, {
             projectPath: fullPath, profile,
-        }),
+        })),
         ensureRuntime: () => { ensureDockerRunning(); },
         managedIdentity: (name, path) => {
             const listed = getListedContainerId(name);
@@ -2292,4 +2081,5 @@ export function stopProjectContainer(projectPath: string, profile?: string, opti
 
 export function removeProjectContainer(projectPath: string, profile?: string, options: DestructiveContainerOptions = {}): void {
     projectContainerDestructiveLifecycle().remove(projectPath, profile, options);
+    forgetSharedTools(getProjectId(resolve(projectPath)), profile);
 }

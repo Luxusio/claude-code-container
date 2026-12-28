@@ -8,6 +8,7 @@ import { createContainerExec } from "../container/application/container-exec.js"
 import { createDefaultToolCatalog } from "../tooling/domain/tool-registry.js";
 import type { ContainerExecPorts } from "../container/ports/container-exec.js";
 import type { RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const prefix = ["exec", "-w", "/project/with spaces", "--env-file", "/tmp/private-env", "ccc-fixture"];
 const bypass = "--dangerously-bypass-approvals-and-sandbox";
@@ -40,9 +41,9 @@ function execFixture() {
             expect(stateHeld).toBe(true); expect(guard).toBe(bindGuard); return selection;
         }),
         clipboardPortFile: () => "/fixture/clipboard.port", clipboardConnection: () => ({}),
-        worktreeMounts: () => [], containerName: () => "fixture-container",
+        assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => "fixture-container",
         containerStatus: () => ({ exists: true, running: true, containerId: "final-id", imageId: "image" }),
-        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: async () => undefined, prepareDeviceBroker: async () => undefined,
+        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: async () => undefined, startCommand: () => "ccc", prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_id: string, operation: () => Promise<T> | T): Promise<T> {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(false); lifecycleHeld = true;
             try { return await operation(); } finally { lifecycleHeld = false; }
@@ -65,6 +66,7 @@ function execFixture() {
         beginSessionStartupInHeldLifecycleLock: vi.fn(() => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true); readyId = null; cleanupEnabled = false;
         }),
+        withdrawSessionStartupInHeldLifecycleLock: vi.fn(),
         recordSessionOwnStartInHeldLifecycleLock: vi.fn(() => { throw new Error("Reused fixture container must not publish an own start"); }),
         publishSessionReadyInHeldLifecycleLock: vi.fn<ContainerExecPorts<symbol>["publishSessionReadyInHeldLifecycleLock"]>((id, handoff) => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true);
@@ -243,7 +245,7 @@ describe("non-destructive Codex launch", () => {
             if (scriptIndex >= 0) {
                 return spawnSync(process.execPath, ["-e", args[scriptIndex + 1]], {
                     encoding: "utf8", timeout: 120000,
-                    env: { ...process.env, HOME: home, CODEX_HOME: selectedHome },
+                    env: { ...process.env, ...trialHome(home), CODEX_HOME: selectedHome },
                 });
             }
             return probe(0, args.includes("--help") ? startHelp : "");
@@ -254,11 +256,13 @@ describe("non-destructive Codex launch", () => {
             mkdirSync(join(selectedHome, "packages", "app-server-daemon", "current", "bin"), { recursive: true });
             writeFileSync(executable, "#!/bin/sh\nexit 0\n");
             chmodSync(executable, 0o755);
+            // On Windows the tests write such a script a little differently.
+            const written = readFileSync(executable, "utf8");
             mock.mockClear();
             expect(prepare(command, mock)).toEqual(ready(command));
             expect(mock).toHaveBeenCalledTimes(1);
             expect(readFileSync(session, "utf8")).toBe("existing-session-history\n");
-            expect(readFileSync(executable, "utf8")).toBe("#!/bin/sh\nexit 0\n");
+            expect(readFileSync(executable, "utf8")).toBe(written);
         } finally {
             rmSync(home, { recursive: true, force: true });
         }

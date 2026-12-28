@@ -11,18 +11,20 @@ import type { Coordinator } from "../agent/adapters/server.js";
 import { bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "../container/adapters/container-mount-observations.js";
 import { captureNativeRuntimeInvocation } from "../container-runtime.js";
 import { observeContainer } from "../environment/adapters/container.js";
+import { liveSessionsOfProfile } from "../profile-sessions.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createSessions } from "../server/composition/sessions.js";
 import { createNativeSessionClaimObservationStore } from "../session/adapters/session-claim-observation.js";
+import { userClaims } from "../session/adapters/claim-owner.js";
 import { captureNativeSessionOwnership } from "../session/adapters/session-ownership.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const id = "a".repeat(64);
-let home: string, root: string, children: ChildProcess[];
+let home: string, root: string, children: ChildProcess[], closed: Promise<unknown>[];
 beforeEach(() => {
-    home = temporaryHome(); root = join(home,"app"); children = [];
+    home = temporaryHome(); root = join(home,"app"); children = []; closed = [];
     for (const path of [root,join(home,"bin")]) mkdirSync(path);
     vi.stubEnv("HOME",home);
     vi.stubEnv("CCC_PROFILE","");
@@ -43,7 +45,7 @@ case "$1" in
   ps) echo ${id};;
   inspect) printf '{"Id":"${id}","State":{"Running":%s},"Config":{"Labels":${JSON.stringify(labels)}},"Mounts":[]}\\n' $running;;
   stop) [ "$host" != unix:///gone ] || exit 1; echo "$host" >> "${home}/stopped";;
-  info) [ ! -e "${home}/silent" ] || exit 1; echo Linux;;
+  info) [ ! -e "${home}/silent" ] || exit 1; echo '{"ID":"fixture","OperatingSystem":"Linux","SecurityOptions":[]}';;
 esac
 `,{mode:0o755});
     writeFileSync(join(home,"session.mts"),`
@@ -52,8 +54,8 @@ import {setTimeout as delay} from "node:timers/promises";
 import {acquireHostSessionOwnership,cleanupSession,confirmSessionOwnership,setSessionCleanupEnabled} from ${JSON.stringify(import.meta.resolve("../session.ts"))};
 import {inspectSessionContainerOwnership} from ${JSON.stringify(import.meta.resolve("../docker.ts"))};
 import {getProjectId} from ${JSON.stringify(import.meta.resolve("../utils.ts"))};
-const [name,tool,how]=process.argv.slice(2),root=${JSON.stringify(root)};
-await acquireHostSessionOwnership({projectId:getProjectId(root),projectPath:root,toolName:tool},async r=>{
+const [name,tool,how,profile]=process.argv.slice(2),root=${JSON.stringify(root)};
+await acquireHostSessionOwnership({projectId:getProjectId(root),projectPath:root,toolName:tool,...(profile?{profile}:{})},async r=>{
   if(how==="fails") throw new Error("no answer");
   if(how==="hangs"){ writeFileSync(${JSON.stringify(home + "/")}+name+"-ready",""); await delay(600000); }
   return {...inspectSessionContainerOwnership(r.projectPath,r.profile),runtime:"docker",...(how==="unnamed"?{containerId:null}:{})};
@@ -66,9 +68,12 @@ process.exit(0);`);
 });
 afterEach(async () => {
     for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
+    // A guardian writes to the terminal of its session. It may still clean up in the home folder until that is closed.
+    await Promise.all(closed);
     await vi.waitFor(() => expect(claims()).toHaveLength(0),20000).catch(() => undefined);
     vi.unstubAllEnvs();
-    rmSync(home,{recursive:true,force:true});
+    // A guardian that goes on after its session can still be at its last file.
+    rmSync(home,{recursive:true,force:true,maxRetries:20,retryDelay:100});
 });
 const until = (check: () => void) => vi.waitFor(check,{interval:50});
 const locks = () => { try { return readdirSync(join(home,".ccc/run/locks")).filter(n => n.endsWith(".lock")); } catch { return []; } };
@@ -84,17 +89,21 @@ function run(command: string, args: string[]) {
     let text = "";
     child.stderr.on("data",chunk => { text += chunk; });
     children.push(child);
-    return {pid:child.pid!,gone:once(child,"exit"),text:() => text,end:() => child.kill(),ended:() => new Promise<{code: number | null; text: string}>(done => { if (child.exitCode !== null) done({code:child.exitCode,text}); else child.once("close",code => done({code,text})); })};
+    const close = once(child,"close");
+    closed.push(close);
+    return {pid:child.pid!,gone:once(child,"exit"),text:() => text,end:() => child.kill(),ended:async () => { await close; return {code:child.exitCode,text}; }};
 }
 /** One `ccc` command. `unnamed`: it still prepares and has named no container. `hangs`: Docker does not answer it. `end` is what its CLI does when the user leaves it. */
-async function session(name: string, tool: string, how?: "unnamed" | "hangs") {
-    const child = run(process.execPath,[join(home,"session.mts"),name,tool,...(how ? [how] : [])]);
+async function session(name: string, tool: string, how?: "unnamed" | "hangs", profile = "") {
+    const child = run(process.execPath,[join(home,"session.mts"),name,tool,how ?? "",profile]);
     await until(() => expect(existsSync(join(home,name + "-ready"))).toBe(true)).catch(() => { throw new Error("Not started: " + child.text()); });
     return {pid:child.pid,gone:child.gone,end() { writeFileSync(join(home,name + "-end"),""); return child.ended(); }};
 }
+/** The guardian of the only session. */
+const onlyGuardian = () => createNativeSessionClaimObservationStore().read(captureNativeSessionOwnership(join(home,".ccc/run/locks",locks()[0])),{prefix:getProjectId(root)})!.observation.guardian;
 /** Kills the only session. Its guardian waits, so whoever comes next removes the record before it. */
 function killable(pid: number) {
-    const {guardian} = createNativeSessionClaimObservationStore().read(captureNativeSessionOwnership(join(home,".ccc/run/locks",locks()[0])),{prefix:getProjectId(root)})!.observation;
+    const guardian = onlyGuardian();
     return async () => {
         process.kill(guardian.pid,"SIGSTOP");
         process.kill(pid,"SIGKILL");
@@ -120,6 +129,23 @@ it.skipIf(process.platform === "win32").each([["and stops the container that nob
     expect(await agent.end()).toEqual({code:0,text:""});
     expect(stops()).toBe(kept ? 0 : 1);
     await keeper?.end();
+});
+
+it.skipIf(process.platform === "win32")("counts as a session only what the user can exit",async () => {
+    const left = () => userClaims(getProjectId(root),locks()).length, keeper = await session("keeper","environment");
+    expect([locks().length,left()]).toEqual([1,0]);
+    const terminal = await session("terminal","command");
+    expect([locks().length,left()]).toEqual([2,1]);
+    await terminal.end();
+    await keeper.end();
+});
+it.skipIf(process.platform === "win32")("tells a container that the page keeps from the sessions of a profile",async () => {
+    const keeper = await session("keeper","environment",undefined,"work"), agent = await session("agent","codex",undefined,"work"), count = () => { const {sessions,kept} = liveSessionsOfProfile("work"); return [sessions.length,kept.length]; };
+    expect(count()).toEqual([1,1]);
+    await agent.end();
+    expect(count()).toEqual([0,1]);
+    await keeper.end();
+    expect(count()).toEqual([0,0]);
 });
 
 it.skipIf(process.platform === "win32")("knows without an answer of Docker whether the page keeps the container",async () => {
@@ -193,6 +219,15 @@ it.skipIf(process.platform === "win32")("stops the container when two sessions t
     expect(await Promise.all([preparing.end(),terminal.end()])).toEqual([{code:0,text:""},{code:0,text:""}]);
     expect(stops()).toBe(1);
     expect(locks()).toHaveLength(0);
+});
+
+it.skipIf(process.platform === "win32")("says nothing when the session is gone before its guardian can answer the goodbye",async () => {
+    const terminal = await session("terminal","command"), guardian = onlyGuardian();
+    process.kill(guardian.pid,"SIGSTOP");
+    const ended = terminal.end();
+    await terminal.gone.finally(() => process.kill(guardian.pid,"SIGCONT"));
+    expect(await ended).toEqual({code:0,text:""});
+    expect(stops()).toBe(1);
 });
 
 it.skipIf(process.platform === "win32")("stops the container that a killed session was to stop, after the last session",async () => {

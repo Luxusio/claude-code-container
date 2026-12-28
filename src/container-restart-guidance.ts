@@ -1,4 +1,5 @@
 import type { RuntimeName } from "./container-runtime.js";
+import { firstFailure, plainReason } from "./failure/adapters/plain-failure.js";
 import { foreseen } from "./failure/adapters/incidents.js";
 import { CccError } from "./failure/domain/index.js";
 import { DEFAULT_PROFILE_NAME } from "./home/domain/profile-request.js";
@@ -16,18 +17,6 @@ export class ContainerRestartRequiredError extends Error {
     }
 }
 
-/** Expected refusal: every container of a version before this was a choice has the access, and one made while it was allowed. */
-export class ContainerSocketAccessError extends Error {
-    constructor(
-        readonly workspacePath: string,
-        readonly runtime: RuntimeName,
-        readonly profile?: string,
-    ) {
-        super("Existing container has host Docker access. Preserve files and recreate it without the socket, or run ccc docker-access on for trusted work.");
-        this.name = "ContainerSocketAccessError";
-    }
-}
-
 /** Names the shell of a command and sets it apart, so that it can be copied. */
 function copyable(shell: string, command: string) {
     let fence = "```";
@@ -35,21 +24,13 @@ function copyable(shell: string, command: string) {
     return `${shell}:\n${fence}\n${command}\n${fence}`;
 }
 
-/** Why a container that can control Docker is refused, what is lost with it, and how to go on. */
-function socketAccessGuidance(command: string) {
-    return "The existing container of this workspace can control Docker on this computer. CCC no longer gives this access by default, "
-        + "and left the container unchanged.\n"
-        + `Copy what you need from it first: files outside the project and the mounted settings are deleted with it. Then run in ${command}\n`
-        + "Then retry your original command. To keep the access for trusted work, run ccc docker-access on in this folder instead."
-        + " Copy the files first in that case too: once it stopped, CCC may have to make it anew, and asks you before.";
-}
-
 /** A copyable command scoped to the selected workspace, profile and runtime. */
 export function formatContainerLifecycleCommandHint(request: {
     workspacePath: string;
     runtime: RuntimeName;
     profile?: string;
-    operation: "stop" | "rm";
+    /** Without one, the command starts CCC. */
+    operation?: "stop" | "rm";
     force?: true;
 }, platform = process.platform): string {
     const quote = (value: string) => `'${value.replace(
@@ -58,7 +39,7 @@ export function formatContainerLifecycleCommandHint(request: {
     )}'`;
     const profile = quote(request.profile || DEFAULT_PROFILE_NAME);
     const workspace = quote(request.workspacePath);
-    const invocation = `ccc --runtime ${request.runtime} ${request.operation}${request.force === true ? " --force" : ""}`;
+    const invocation = `ccc --runtime ${request.runtime}${request.operation ? ` ${request.operation}` : ""}${request.force === true ? " --force" : ""}${request.force === true && request.operation === "rm" ? " --yes" : ""}`;
     const command = platform === "win32"
         ? "& { $cccHadProfile = Test-Path Env:CCC_PROFILE; $cccPreviousProfile = $env:CCC_PROFILE; "
             + `Push-Location -LiteralPath ${workspace} -ErrorAction Stop; `
@@ -71,12 +52,13 @@ export function formatContainerLifecycleCommandHint(request: {
 
 /** Refusals of CCC that have no code. Their message is for the user as well, and a stack would hide it. They are known by name,
  *  so that this file does not load what defines them. */
-const refusals = ["ContainerReplacementDeclinedError", "ContainerRestartRequiredError", "ContainerSilentError", "ContainerSocketAccessError",
+const refusals = ["ContainerReplacementDeclinedError", "ContainerRestartRequiredError", "ContainerSilentError",
     "DamagedWorkspaceMetadataError", "FolderAttachError", "FolderInUseError"];
 
 /** The error that CCC raised on purpose or foresaw, also when a step around it added its own. */
-function cause(error: unknown): unknown {
-    for (let one = error, depth = 0; one instanceof Error && depth < 5; one = one.cause, depth++) {
+export function startupCause(failed: unknown): unknown {
+    const error = firstFailure(failed);
+    for (let one = error, depth = 0; one instanceof Error && depth < 5; one = firstFailure(one.cause), depth++) {
         if (refusals.includes(one.name)) return one;
         const known = foreseen(one);
         // What the disk refused says only the message of the step.
@@ -85,19 +67,22 @@ function cause(error: unknown): unknown {
     return error;
 }
 
-/** Keep unexpected failures and explicitly requested debug stacks intact. */
-export function formatContainerStartupError(failed: unknown, debug = false, platform = process.platform): unknown {
-    const error = debug ? failed : cause(failed);
-    if (!debug && error instanceof ContainerSocketAccessError) {
-        return "[ccc] " + socketAccessGuidance(formatContainerLifecycleCommandHint({
-            workspacePath: error.workspacePath, runtime: error.runtime, profile: error.profile, operation: "rm",
-        }, platform));
-    }
+/** What the terminal shows. `keep` writes everything about a failure that nobody foresaw to a file and gives its path.
+ *  With debugging on, the failure itself is shown. */
+export function formatContainerStartupError(failed: unknown, debug = false, platform = process.platform, keep: (failed: unknown) => string | undefined = () => undefined): unknown {
+    const error = debug ? failed : startupCause(failed);
     if (!debug && !(error instanceof ContainerRestartRequiredError) && error instanceof Error && (error instanceof CccError || refusals.includes(error.name))) {
         const damaged = error instanceof CccError && error.code === "state-unreadable";
         return `[ccc] ${error.message}${damaged ? "\nRepair this file, or move it to another place. Without it, CCC starts with none of the settings it holds." : ""}`;
     }
-    if (debug || !(error instanceof ContainerRestartRequiredError)) return error;
+    if (debug) return error;
+    if (!(error instanceof ContainerRestartRequiredError)) {
+        const unended = error instanceof Error && error.name === "CleanupResponsibilityIncomplete";
+        const file = keep(failed);
+        return `[ccc] ${unended ? "CCC could not finish ending this session, so its container may still run. Once no other session needs it, stop it with: ccc stop"
+            : `${plainReason(error)}\nRun the same command again.`}`
+            + (file ? ` If it fails the same way, ${file} says more.` : " If it fails the same way, run it with DEBUG=1 to see more.");
+    }
     return `[ccc] Container restart required: ${error.reason}.\n`
         + `Close the other CCC sessions for this workspace, then run in ${formatContainerLifecycleCommandHint({
             workspacePath: error.workspacePath, runtime: error.runtime, profile: error.profile, operation: "stop",

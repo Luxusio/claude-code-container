@@ -9,6 +9,8 @@ import { takeInput } from "../../web/live/input.js";
 import { mountItem } from "../../web/tasks/item.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
+// Here for Windows and Linux: on a Mac, Ctrl+V pastes nothing and goes to the device.
+vi.mock("../../web/app/keys",async original => ({...await original<object>(),mac:false}));
 vi.mock("../../web/editor",() => ({edit(_at: unknown, _path: string, text: string) { return {text:() => text,replace(next: string) { text = next; },dispose() { /* nothing is drawn */ },focus() { /* nobody types here */ }}; }}));
 
 /** What the user typed and has not sent: it is there again as long as it can go anywhere, and holds the page only so long. */
@@ -96,6 +98,25 @@ it("asks before the editor gives up the last copy of a file that was deleted on 
     sure = true;
     await open("b.txt");
     expect([shown(),panel.dirty!()]).toEqual(["b.txt",false]);
+    // Deleted since the editor looked last: with another file, and with another project.
+    sure = false;
+    disk.set("a.txt","one").delete("b.txt");
+    await open("a.txt");
+    expect([shown(),asked.length]).toEqual(["b.txt",3]);
+    disk.set("b.txt","two");
+    await open("a.txt");
+    disk.delete("a.txt");
+    panel.setScope!({project:"q",checkout:"d"});
+    await rest();
+    expect(panel.dirty!()).toBe(true);
+    panel.setScope!(at);
+    expect(shown()).toBe("a.txt");
+    disk.set("a.txt","one");
+    await rest();
+    panel.setScope!({project:"q",checkout:"d"});
+    await rest();
+    panel.setScope!(at);
+    expect([shown(),panel.dirty!()]).toEqual(["에디터",false]);
 });
 it("saves with a Korean layout that names the letter on the key", async () => {
     const press = (more: object) => Object.assign(new Event("keydown",{cancelable:true}),{ctrlKey:true,metaKey:false,shiftKey:false,isComposing:false,keyCode:0,getModifierState:() => false,...more});

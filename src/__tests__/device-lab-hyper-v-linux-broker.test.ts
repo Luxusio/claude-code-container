@@ -3118,7 +3118,7 @@ describe("device-lab Hyper-V broker", () => {
                 localPath: join(linkedDownloadRoot, "escaped.txt"),
             });
             expect(rejectedDownload.status).toBe(400);
-            expect(await rejectedDownload.json()).toEqual(expect.objectContaining({ error: "hyper-v-linux-guest-transfer-path-invalid" }));
+            expect(await rejectedDownload.json()).toEqual(expect.objectContaining({ error: "device-tool-path-outside-project-mount" }));
             expect(existsSync(join(externalDownloadRoot, "escaped.txt"))).toBe(false);
             rmSync(linkedDownloadRoot, { force: true });
             rmSync(externalDownloadRoot, { recursive: true, force: true });

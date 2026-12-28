@@ -148,7 +148,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         archived() { const all = allProjects(); return all && new Set(all.filter(p => p.archived).map(p => p.id)); }});
     const engine = createEngine({runs,code,operation,invalid,now,uuid:stableUuid,report,aborter,settings,limit:rules.limit,breathe:() => new Promise(setImmediate),
         raise(run,{id,key,...notice}) {
-            try { services.inbox?.raise({key,...notice,...(run.project ? {project:run.project} : {}),source:{feature:"automation",id}}); return true; } catch (error) { report(error); return false; }
+            try { services.inbox?.raise({key,...notice,...(run.project ? {project:run.project} : {}),source:{feature:"automation",id},about:{run:run.id}}); return true; } catch (error) { report(error); return false; }
         },
         close(key) { try { services.inbox?.close(key); } catch (error) { report(error); } },
         changed(run) {
@@ -166,9 +166,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     const overtaken = (rule: string) => waitingRuns(rule).filter(r => r.event.type === "schedule" && isUntouched(r));
     /** Tells that a rule missed something. False if the Inbox could not store it. */
     function tellAbout(rule: Rule, what: "full" | "dropped" | "trigger", text: string) {
-        const place = rule.project ? {project:rule.project} : {}, source = {feature:"automation",id:rule.id + "|" + what};
+        const place = rule.project ? {project:rule.project} : {}, source = {feature:"automation",id:rule.id + "|" + what}, about = {automation:rule.id};
         try {
-            services.inbox?.raise({key:"automation:" + what + ":" + rule.id,kind:"failed",title:rule.name,...place,source,text});
+            services.inbox?.raise({key:"automation:" + what + ":" + rule.id,kind:"failed",title:rule.name,...place,source,about,text});
             return true;
         } catch (error) {
             report(error);
@@ -187,7 +187,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         const why = `한 시간에 ${often.count}번 시작해 멈췄습니다. ` + (often.usual ? `그전에는 많아도 한 시간에 ${often.usual}번이었습니다. ` : "")
             + "이미 시작한 실행은 계속하고, 꺼져 있는 동안 온 이벤트로는 시작하지 않습니다. 이만큼 실행하는 것이 맞으면 다시 켜세요.";
         rules.stop(rule.id,why);
-        services.inbox?.raise({key:"automation:often:" + rule.id,kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|often"},text:why});
+        services.inbox?.raise({key:"automation:often:" + rule.id,kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|often"},about:{automation:rule.id},text:why});
         publishRules();
         return true;
     }
@@ -302,7 +302,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function askBefore(rule: Rule, {asked}: Before) {
         try {
             if (!asked.length) services.inbox?.close(beforeKey(rule.id));
-            else services.inbox?.raise({key:beforeKey(rule.id),kind:"question",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|before"},
+            else services.inbox?.raise({key:beforeKey(rule.id),kind:"question",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|before"},about:{automation:rule.id},
                 text:`이미 있던 ${asked[0].startsWith("issue.") ? "이슈" : "이벤트"} ${asked.length}개도 시작할까요? 답할 때까지 시작하지 않습니다. 새로 오는 것은 그대로 시작합니다.`,
                 choices:[{id:"all",label:"모두 시작"},{id:"new",label:"새로 오는 것만"}]});
             unheard.delete(rule.id);
@@ -625,7 +625,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             if (!told) tellOrigin(rule.id,context.origin());
             else if (reaches(told)) services.inbox?.close(movedKey(rule.id));
             else if (rule.enabled && activeVersion(rule)?.definition.trigger.type === "webhook") services.inbox?.raise({key:movedKey(rule.id),kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),
-                source:{feature:"automation",id:rule.id + "|address"},text:"이전 포트를 쓸 수 없어 Webhook 주소가 바뀌었습니다. 보내는 쪽의 주소를 바꾸세요: " + hookAddress(rule.id)});
+                source:{feature:"automation",id:rule.id + "|address"},about:{automation:rule.id},text:"이전 포트를 쓸 수 없어 Webhook 주소가 바뀌었습니다. 보내는 쪽의 주소를 바꾸세요: " + hookAddress(rule.id)});
         } catch (error) { report(error); }
     }
     let timer: NodeJS.Timeout | undefined, unsubscribe: (() => void)[] = [], failure = "";
@@ -745,7 +745,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 if (!rule?.enabled || activeVersion(rule)?.definition.trigger.type !== "webhook") return {status:409,body:{code:"disabled"}};
                 if (rules.resting(rule)) return {status:409,body:{code:"archived"}};
                 // GitHub sends this once for a new webhook, to see whether somebody answers.
-                if (headers["x-github-event"] === "ping") return {status:200,body:{code:"ping"}};
+                if (headers["x-github-event"] === "ping") return {status:200,body:{}};
                 let data: Json;
                 try { data = body.length ? JSON.parse(body.toString("utf8")) as Json : {}; } catch { return {status:400,body:{code:"invalid"}}; }
                 try { return {status:202,body:begin({id:"webhook:" + sender.delivery,type:"webhook",data},undefined,path)}; }

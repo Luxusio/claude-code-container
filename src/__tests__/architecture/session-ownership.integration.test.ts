@@ -13,6 +13,7 @@ import { readDeviceRuntimeProcessIdentityAsync } from "@ccc/device-lab/device-la
 import { getProjectId } from "../../utils.js";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 // These children import the shipped JavaScript, outside Vitest's source aliases.
 // After SIGKILL the observer uses only native filesystem/process operations:
@@ -94,8 +95,7 @@ cp.spawnSync = function(command, args, options) {
     fs.appendFileSync(process.env.CCC_FIXTURE_LOG, JSON.stringify(args) + '\\n');
     let status = 0, stdout = '';
     if (args[0] === '--version') stdout = 'Docker version 27.1.1\\n';
-    if (args[0] === 'info' && args[2] === '{{.OperatingSystem}}') stdout = 'Linux\\n';
-    if (args[0] === 'info' && args[2] === '{{json .SecurityOptions}}') stdout = '[]\\n';
+    if (args[0] === 'info' && args[2] === '{{json .}}') stdout = JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] });
     if (args[0] === 'ps') {
         const expected = ['ps', '-aq', '--no-trunc', '-f', 'id=' + ${JSON.stringify(idA)}];
         if (JSON.stringify(args) !== JSON.stringify(expected)) throw new Error('fixture refused non-exact container enumeration');
@@ -128,7 +128,7 @@ require('node:module').syncBuiltinESMExports();
     const stops = () => calls().filter(args => args[0] === "stop");
     async function launch(failures = 0, acknowledged = true) {
         const child = spawn(process.execPath, [join(distribution, "session-ownership-guardian.js"), String(process.pid)], {
-            env: { ...process.env, HOME: home, USERPROFILE: home, CCC_RUNTIME: "docker",
+            env: { ...process.env, ...trialHome(home), CCC_RUNTIME: "docker",
                 CCC_DEVICE_BROKER_AUTO_START: "0", NODE_OPTIONS: "--require " + JSON.stringify(shim),
                 CCC_FIXTURE_EXECUTABLE: join(root, "docker"), CCC_FIXTURE_LOG: log, CCC_FIXTURE_GUARD: guard, CCC_FIXTURE_FAILURES: String(failures) },
             stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -387,8 +387,7 @@ args = args.slice(index);
 if ((args[0] === 'stop' || args[0] === 'ps') && host !== 'unix:///fixture/engine-a.sock') process.exit(96);
 appendFileSync(process.env.CCC_TEST_RUNTIME_LOG, JSON.stringify(args) + '\\n');
 if (args[0] === '--version') console.log('Docker version 27.1.1');
-if (args[0] === 'info' && args[2] === '{{.OperatingSystem}}') console.log('Linux');
-if (args[0] === 'info' && args[2] === '{{json .SecurityOptions}}') console.log('[]');
+if (args[0] === 'info' && args[2] === '{{json .}}') console.log(JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] }));
 if (args[0] === 'ps') {
     const requested = args[4]?.slice(3);
     if (![${JSON.stringify(idA)}, ${JSON.stringify(idB)}].includes(requested)
@@ -642,7 +641,7 @@ export async function load(url, context, nextLoad) {
         const child = spawn(process.execPath, ["--import", pathToFileURL(preload).href,
             join(distribution, "session-ownership-guardian.js"), String(process.pid)], {
             cwd: root,
-            env: { HOME: home, USERPROFILE: home, TMPDIR: root, TMP: root, TEMP: root,
+            env: { ...trialHome(home), TMPDIR: root, TMP: root, TEMP: root,
                 PATH: process.platform === "win32" ? `${bin};${dirname(process.execPath)}` : `${bin}:${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`,
                 CCC_RUNTIME: "docker", CCC_TEST_RUNTIME_LOG: log, CCC_DEVICE_BROKER_AUTO_START: "0",
                 ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
@@ -701,7 +700,7 @@ export async function load(url, context, nextLoad) {
         const child = spawn(process.execPath, [ownerScript, join(root, project), profile, containerId, mode], {
             cwd: root,
             env: {
-                HOME: home, USERPROFILE: home, TMPDIR: root, TMP: root, TEMP: root,
+                ...trialHome(home), TMPDIR: root, TMP: root, TEMP: root,
                 PATH: process.platform === "win32" ? `${bin};${dirname(process.execPath)}`
                     : `${bin}:${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`,
                 CCC_RUNTIME: "docker", CCC_TEST_RUNTIME_LOG: log, MISE_DISABLE: "1",
@@ -801,8 +800,7 @@ export async function load(url, context, nextLoad) {
         // only each captured full ID; name discovery and inspect remain forbidden.
         const metadata = new Set([
             JSON.stringify(["--version"]),
-            JSON.stringify(["info", "--format", "{{.OperatingSystem}}"]),
-            JSON.stringify(["info", "--format", "{{json .SecurityOptions}}"]),
+            JSON.stringify(["info", "--format", "{{json .}}"]),
         ]);
         expect(calls().filter((args) => !metadata.has(JSON.stringify(args)))).toEqual([
             ["ps", "-aq", "--no-trunc", "-f", `id=${idA}`], ["stop", idA],

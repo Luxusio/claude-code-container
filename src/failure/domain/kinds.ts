@@ -6,19 +6,19 @@ export type Kind = "input" | "state" | "outside" | "unsure" | "defect";
 
 /** The kind of every code. A test fails for a code of the source that is missing here, and for one that nobody uses. */
 export const codes = {
-    input:["address-changed","address-other","address-taken","base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
+    input:["address-other","address-taken","base-ambiguous","base-missing","branch-exists","branch-invalid","code","contribution-refused","default-missing","delivery-missing",
         "answered","attachment-large","different-repository","duplicate","file-binary","file-large","file-link","file-outside","file-refused","folder-invalid","folder-outside","folder-unreadable",
-            "folder-connected","folder-taken","folder-too-wide",
+            "folder-connected","folder-deep","folder-taken","folder-too-wide",
         "id-changed","image-large","image-type","incompatible","input","invalid","is-command","invalid-name","manifest-invalid","name-invalid","name-taken","no-remote","not-allowed",
         "output","outside","package-invalid","package-too-large","package-unsafe","replay","repository-invalid","request-large","setting-invalid","too-large","tool-file-broken","tool-file-missing",
         "unauthorized","unknown-account","unknown-checkout","unknown-profile","unknown-project","unknown-repository","unsupported",
             "upload-incomplete","url-invalid"],
-    state:["aborted","account-unidentified","agents-unavailable","archived","branch-in-use","busy","cancelled","changed","changing","confirm",
+    state:["aborted","account-unidentified","agents-unavailable","archived","beginning","branch-in-use","busy","cancelled","changed","changing","confirm",
         "conflict","conflicts",
         "container","container-unverified","conversation-account","conversation-gone","conversation-open","conversation-unknown","dirty","disabled","diverged","elsewhere","ended",
         "environment-not-ready","environment-running","exists","exited","plugin-missing","plugin-replaced","plugin-stopped",
         "fetch-first","file-missing","file-readonly","file-shared","file-unreadable","files-changed","filter-local","folder-in-use","folder-in-way",
-        "folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden","history-full","in-use","inbox-full","input-order",
+        "folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden","history-full","hooks","in-use","inbox-full","input-order",
         "integrity","last-folder","limit","files-open","links-broken","locked","lost-commits","main","merge-commit","missing","moved","nested","no-amend",
             "no-author",
         "android-acceleration","android-image-missing","android-missing","no-agent","no-branch","no-channel","no-commit","no-display","no-match","no-operation","no-shared","no-target","not-a-repository","not-configured","not-connected",

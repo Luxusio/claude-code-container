@@ -60,6 +60,7 @@ vi.mock("../../session.js", async original => {
         return { lockFile, existingId: f.running ? "old-id" : null };
     },
     beginSessionStartupInHeldLifecycleLock: () => actual.setSessionCleanupEnabled(false),
+    withdrawSessionStartupInHeldLifecycleLock: () => undefined,
     recordSessionOwnStartInHeldLifecycleLock: (id: string) => { actual.setSessionContainerId(id); actual.setSessionCleanupEnabled(true); },
     publishSessionReadyInHeldLifecycleLock: (id: string, handoff: { startedByInvocation: boolean }) => { actual.setSessionContainerId(id); actual.setSessionCleanupEnabled(handoff.startedByInvocation); },
     confirmSessionOwnership: f.confirm,

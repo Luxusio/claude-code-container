@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const providers = join(root, "packages/device-lab/providers");
@@ -67,7 +68,7 @@ if(mode==='seed'){
  console.log(JSON.stringify({result,device,lockExists:fs.existsSync(lock),cancelExists:fs.existsSync(path.join(process.env.HOME,'.ccc/devices/owners',ownerId(),'windows/sandbox/downloads/ccc-minimize-watchdog.cancel'))}));
 }
 `);
-    const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData/Roaming"), LOCALAPPDATA: join(home, "AppData/Local"), TMPDIR: home, TMP: home, TEMP: home, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR };
+    const env: NodeJS.ProcessEnv = { ...trialHome(home), TMPDIR: home, TMP: home, TEMP: home, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR };
     const execute = (mode: string) => spawnSync(process.execPath, [script, mode], { cwd: home, env, encoding: "utf8", timeout: 120000, windowsHide: true });
     const seed = execute("seed"); if (seed.status !== 0) { rmSync(home, { recursive: true, force: true }); throw new Error(seed.stderr); }
     return { home, script, log, env, execute };
@@ -198,7 +199,7 @@ if(mode==='missing'){
  console.log(JSON.stringify({result,thrown,device:state.findOwnerDevice('windows','sandbox'),trace,lists,lockExists:fs.existsSync(lock),scratchExists:fs.existsSync(scratch),scratch}));
 }
 `);
-    const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData/Roaming"), LOCALAPPDATA: join(home, "AppData/Local"), TMPDIR: home, TMP: home, TEMP: home, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR };
+    const env: NodeJS.ProcessEnv = { ...trialHome(home), TMPDIR: home, TMP: home, TEMP: home, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR };
     try {
         const execution = spawnSync(process.execPath, [script, mode], { cwd: home, env, encoding: "utf8", timeout: 120000, windowsHide: true });
         expect(execution.status, execution.stderr).toBe(0);

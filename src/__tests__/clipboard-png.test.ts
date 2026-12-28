@@ -41,7 +41,8 @@ describe.skipIf(process.platform === "win32")("a picture for programs in the con
             expect(await run("ccc-clipboard-png", [broken])).toEqual(bytes);
         }
     });
-    it("says when the given time was too short, and prints the picture as it is", () => {
+    // Of these programs only the containers have `timeout`, not a Mac.
+    it.skipIf(process.platform !== "linux")("says when the given time was too short, and prints the picture as it is", () => {
         const slow = join(folder, "slow");
         writeFileSync(slow, Object.values(otherFormats)[0]);
         const result = spawnSync(join(shims, "ccc-clipboard-png"), [slow], { env: { ...process.env, TMPDIR: folder, CCC_CLIPBOARD_PNG_SECONDS: "0.001" } });

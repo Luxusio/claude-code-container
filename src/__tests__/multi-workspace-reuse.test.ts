@@ -11,6 +11,7 @@ import {
     createWorkspace, DamagedWorkspaceMetadataError, detectWorktreeWorkspaceBranch,
     getWorkspacePath, listWorkspaces,
 } from "../worktree.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const compiledCli = fileURLToPath(new URL("../../dist/index.js", import.meta.url));
 
@@ -65,7 +66,7 @@ describe.skipIf(process.platform === "win32")("multi workspace registry discover
         // env-i semantics: no inherited Git directory, index, hooks, credentials,
         // runtime override, profile, or VITEST shortcut reaches the compiled CLI.
         privateEnvironment = {
-            HOME: home, XDG_CONFIG_HOME: join(home, ".config"),
+            ...trialHome(home), XDG_CONFIG_HOME: join(home, ".config"),
             PATH: `${bin}:${dirname(realGit)}:/usr/bin:/bin`,
             LANG: "C", LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1",
             GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0",

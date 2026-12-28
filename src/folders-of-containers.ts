@@ -1,6 +1,7 @@
 import { text } from "node:stream/consumers";
 import { z } from "zod";
-import { bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, resolveRuntime } from "./container-runtime.js";
+import { getProjectId } from "./utils.js";
+import { bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "./container-runtime.js";
 
 const labels = z.record(z.string(),z.string()).nullish().transform(value => value ?? {});
 const described = z.array(z.object({Config:z.object({Labels:labels}),
@@ -13,8 +14,8 @@ function here(source: string): string {
     return process.platform === "darwin" ? source.replace(/^\/host_mnt(?=\/)/,"") : source;
 }
 
-/** The folders of this computer in which the containers of CCC can write that exist now. Undefined: the engine does not answer. */
-export async function foldersOfContainers(): Promise<string[] | undefined> {
+/** The containers of CCC that exist now. Undefined: the engine does not answer. */
+async function containers(): Promise<z.infer<typeof described> | undefined> {
     let engine: ReturnType<typeof bindNativeRuntimeInvocation>;
     try {
         const runtime = resolveRuntime();
@@ -30,9 +31,26 @@ export async function foldersOfContainers(): Promise<string[] | undefined> {
     try {
         const ids = (await ask("ps","-aq","--no-trunc","--filter","label=ccc.managed=true")).split(/\s+/).filter(Boolean);
         if (!ids.length) return [];
-        const found = described.parse(JSON.parse(await ask("inspect","--type","container",...ids)));
-        return found.flatMap(({Config,Mounts}) => [...Mounts.flatMap(m => m.Type === "bind" && m.RW && m.Source ? [here(m.Source)] : []),
-            // As this computer names it, whatever the engine makes of it.
-            ...Config.Labels["ccc.project.path"] ? [Config.Labels["ccc.project.path"]] : []]);
+        return described.parse(JSON.parse(await ask("inspect","--type","container",...ids)));
     } catch { return undefined; }
+}
+/** The folders of this computer in which they can write. */
+export const foldersOfContainers = async (): Promise<string[] | undefined> => (await containers())?.flatMap(({Config,Mounts}) => [
+    ...Mounts.flatMap(m => m.Type === "bind" && m.RW && m.Source ? [here(m.Source)] : []),
+    // As this computer names it, whatever the engine makes of it.
+    ...Config.Labels["ccc.project.path"] ? [Config.Labels["ccc.project.path"]] : []]);
+
+/** Containers have it since the other tools got folders of their own there. Earlier ones write in those of this computer. */
+export const ownToolsLabel = "ccc.tools=own";
+/** Those without that label, by the project and profile that they were made for. */
+export const earlierContainers = async () => (await containers())?.flatMap(({Config:{Labels:own}}) =>
+    own["ccc.tools"] === "own" || !own["ccc.project.path"] ? [] : [{project:getProjectId(own["ccc.project.path"]),profile:own["ccc.profile"] || "default"}]);
+/** Whether a container without that label may be left, also when the engine does not answer. */
+export function hasEarlierContainers(): boolean {
+    const count = (...labels: string[]) => {
+        const {status,stdout} = runtimeSpawnSync(["ps","-aq",...["ccc.managed=true",...labels].flatMap(label => ["--filter","label=" + label])],{encoding:"utf8",timeout:10_000,killSignal:"SIGKILL"});
+        return status === 0 ? String(stdout).split(/\s+/).filter(Boolean).length : undefined;
+    };
+    const all = count();
+    return all === undefined || all !== 0 && all !== count(ownToolsLabel);
 }

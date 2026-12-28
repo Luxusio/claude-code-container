@@ -3,6 +3,7 @@ import { h } from "../../web/ui/element.js";
 import { Changes } from "../../web/git/changes.js";
 import { Conflicts } from "../../web/git/conflicts.js";
 import { DiffView } from "../../web/git/diff.js";
+import { GraphView } from "../../web/git/graph.js";
 import { VirtualList } from "../../web/git/list.js";
 import type { Conflict, DiffResult, Row } from "../git/domain/model.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
@@ -109,13 +110,16 @@ it("starts again for other contents, also while it has no height", () => {
 const roomy = <T extends object>(body: T) => Object.defineProperties(body,{clientHeight:{value:1000},scrollTop:{value:0,writable:true}});
 const file = (path: string, layer: Row["layer"] = "untracked") => ({id:layer + path,path,code:"?",layer,seen:"1"}) as Row;
 
-it("stages all files, also those that the list had no room for, and each of them once", async () => {
+it.each([true,false])("stages all files, also those that the list had no room for, and each of them once: panel visible %s", async visible => {
     const waiting = Array.from({length:2300},(_,i) => file(String(i).padStart(4,"0"))), sent: string[][] = [];
-    const folder = {status:{changes:waiting.slice(0,1000),truncated:true,unlisted:0},changes:1000,blocked:"",locked:() => false};
+    let now = {changes:waiting.slice(0,1000),truncated:true,unlisted:0};
+    // A hidden panel does not read by itself, so its list stays as it was.
+    const folder = {visible,status:now,now:async () => now,changes:1000,blocked:"",locked:() => false};
     const runAll = async ([{request}]: {request: {files: string[]}}[]) => {
         sent.push(request.files);
         waiting.splice(0,1000);
-        folder.status = {changes:[...waiting.slice(0,1000),file("staged","staged")],truncated:true,unlisted:0};
+        now = {changes:[...waiting.slice(0,1000),file("staged","staged")],truncated:true,unlisted:0};
+        if (visible) folder.status = now;
         return true;
     };
     const changes = new Changes({full:true,folder,runAll,choices:{now:() => () => true},compare:{showsRow:() => false}} as never);
@@ -128,11 +132,11 @@ it("stages all files, also those that the list had no room for, and each of them
 });
 
 it("gives back what was typed for a conflict that is gone, unless it is in the file", async () => {
-    const say = vi.fn(), side = {label:"",exists:true,text:""}, confirm = async () => true;
+    const giveBack = vi.fn(), side = {label:"",exists:true,text:""}, confirm = async () => true;
     const conflict = {id:"a",seen:"1",path:"src/a.ts",kind:"",base:side,ours:side,theirs:side,result:{...side,text:"old",editable:true,crlf:false}} satisfies Conflict;
     let leave = () => { /* stays */ };
     const folder = {checkout:"c",status:undefined,read:async () => conflict,poll:async () => undefined,write:async () => { leave(); return {told:false}; }};
-    const conflicts = new Conflicts({folder,message:{say},app:{confirm},compare:{close() { /* nothing is drawn */ }},choices:{now:() => () => true}} as never);
+    const conflicts = new Conflicts({folder,message:{giveBack,done() { /* nothing was said before */ }},app:{confirm},compare:{close() { /* nothing is drawn */ }},choices:{now:() => () => true}} as never);
     const type = async (text: string) => {
         await conflicts.load({id:"a"} as Row,() => true);
         Object.assign(inPage(conflicts.root).querySelector("textarea")!,{value:text});
@@ -140,9 +144,9 @@ it("gives back what was typed for a conflict that is gone, unless it is in the f
     await type("mine");
     conflicts.put();
     conflicts.keep([{id:"a"} as Row]);
-    expect(say).not.toHaveBeenCalled();
+    expect(giveBack).not.toHaveBeenCalled();
     conflicts.keep([]);
-    expect(say.mock.calls).toEqual([[expect.stringContaining("복사하세요"),{kind:"state",output:"src/a.ts\nmine"}]]);
+    expect(giveBack.mock.calls).toEqual([[expect.stringMatching(/^src\/a\.ts.*복사하세요/),"mine"]]);
     expect(conflicts.dirty).toBe(false);
     // Saved while the user went to another file.
     await type("saved");
@@ -150,7 +154,7 @@ it("gives back what was typed for a conflict that is gone, unless it is in the f
     inPage(conflicts.root).all.find(e => e.tag === "button" && e.textContent === "이 내용으로 해결")!.press();
     await vi.waitFor(() => expect(conflicts.dirty).toBe(false));
     conflicts.keep([]);
-    expect(say).toHaveBeenCalledTimes(1);
+    expect(giveBack).toHaveBeenCalledTimes(1);
 });
 
 it("writes out signs that turn the direction of code", () => {
@@ -158,4 +162,43 @@ it("writes out signs that turn the direction of code", () => {
     roomy(view.body);
     view.show({lines:["@@ -0,0 +1 @@","+a\u202eb\u2066c"]} as DiffResult);
     expect(inPage(view.body).textContent).toContain("aU+202EbU+2066c");
+});
+
+it("says in the graph that there are more changes than the list has", async () => {
+    async function line(more: boolean) {
+        const graph = new GraphView({changes:() => ({edited:1000,added:500,removed:0,more}),working:() => true,choices:{change() { /* nothing is chosen */ }},load:async () => ({graph:"g",total:0,rows:[]})} as never);
+        roomy(graph.body);
+        await graph.reload(() => true);
+        return inPage(graph.body).textContent;
+    }
+    expect(await line(true)).toBe("작업 중인 변경 1500+개1000+500+");
+    expect(await line(false)).toBe("작업 중인 변경 1500개1000500");
+});
+
+it("leaves the lines as they are while the user holds one, so that the click reaches it", () => {
+    vi.useFakeTimers();
+    const page = new EventTarget();
+    vi.stubGlobal("window",page);
+    const {list} = open(5), press = () => { const line = list.row(2)!; inPage(list.host).children[0].dispatchEvent(new Event("pointerdown")); return line; };
+    const release = () => { page.dispatchEvent(new Event("pointerup")); };
+    const drawn = vi.fn(() => { if (!list.late(drawn)) list.reset(7); });
+    let line = press();
+    drawn();
+    list.draw();
+    expect([list.row(2) === line,list.count]).toEqual([true,5]);
+    release();
+    // The click comes now. What it draws itself does not replace what waits.
+    expect(list.row(2)).toBe(line);
+    list.reset();
+    vi.runAllTimers();
+    expect([list.row(2) === line,list.count]).toEqual([false,7]);
+    expect(drawn).toHaveBeenCalledTimes(2);
+    // Other contents do not wait, because the click would be meant for something else.
+    line = press();
+    list.home();
+    list.reset(3);
+    expect(list.row(2)).not.toBe(line);
+    release();
+    vi.runAllTimers();
+    vi.useRealTimers();
 });

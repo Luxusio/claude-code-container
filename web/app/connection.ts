@@ -31,6 +31,8 @@ export function createConnection({key,build}: {key: string; build: string}) {
     const listeners = new Set<(change: Change) => void>();
     let path = location.pathname, online = false, instance = "", outdated = false, missing = false;
     let checking: Promise<boolean> | undefined;
+    /** Number of the last event when the server was found, which is before anything was read from it. */
+    let happened: number | undefined;
     let open = 0, answered = 0, since = Date.now(), strangers = 0;
     const secret = crypto.subtle.importKey("raw",fromHex(key),"AES-GCM",false,["decrypt"]);
     const tell = (replaced = false) => { for (const listener of [...listeners]) listener({online,replaced,outdated,missing}); };
@@ -51,13 +53,14 @@ export function createConnection({key,build}: {key: string; build: string}) {
         try { response = await fetch("/probe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({challenge}),signal:AbortSignal.timeout(4000)}); }
         catch { return false; }
         if (response.status === 503) return false; // still starting
-        let answer: {path: string; instance: string; build: string};
+        let answer: {path: string; instance: string; build: string; happened?: number};
         try {
             const {sealed} = await response.json() as {sealed: string};
             const bytes = Uint8Array.from(atob(sealed),c => c.charCodeAt(0));
             answer = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12),additionalData:text.encode(challenge + " " + location.host)},await secret,bytes.slice(12)))) as typeof answer;
         } catch { strangers++; return false; }
         const replaced = instance !== "" && instance !== answer.instance, news = !online || replaced || outdated !== (answer.build !== build);
+        if (!online || replaced) happened = answer.happened;
         ({path,instance} = answer);
         outdated = answer.build !== build;
         online = true;
@@ -101,8 +104,8 @@ export function createConnection({key,build}: {key: string; build: string}) {
         else if (checking) await checking;
         // An open request breaks when the server ends. Without one, nobody would tell that the port has a new owner.
         else if (online && !open && performance.now() - answered > 1000) await reachable();
-        // A hidden page does not look for the server by itself. The one that listens for all others has to find it again.
-        else if (!online && document.hidden) await reachable();
+        // It may be back since the last look, and a hidden page does not look by itself. Nothing was sent yet, so nothing can arrive twice.
+        else if (!online) await check();
         if (!online && !leaving) throw refused("offline","outside",action);
         let response: Response, value: unknown;
         open++;
@@ -123,6 +126,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
     return {
         start: () => recover(250),
         online: () => online,
+        happened:() => happened,
         reachable,
         request:(<T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",
             JSON.stringify({...params,action}),aboutOf(params),signal)) as Requests,

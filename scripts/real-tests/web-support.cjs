@@ -10,6 +10,7 @@ const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
 const { follow } = require("./theme-look.cjs");
 const moves = require("./page-moves.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 /** A loaded computer is slow, and that is not what these checks look for. */
@@ -86,7 +87,7 @@ async function sandbox(run, {without = [],...extra} = {}) {
     mkdirSync(bin);
     // Without CCC_PROFILE the quota bar asks for the login of this Mac. That lookup ignores HOME, so it would
     // reach the user's keychain and the provider. The "default" profile lies in the temporary HOME and is empty.
-    const env = {HOME:home,CCC_PROGRAM_FOLDERS:"given",CCC_PROFILE:"default",PATH:[bin,...without.length ? [others(home,without)] : system].join(":"),SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",
+    const env = {...trialHome(home),CCC_PROGRAM_FOLDERS:"given",CCC_PROFILE:"default",PATH:[bin,...without.length ? [others(home,without)] : system].join(":"),SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",
         // The checks cover automations too. With CCC_AUTOMATION=0 they run as released, without them.
         CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",...extra};
     const servers = new Set(), browsers = new Set();
@@ -232,8 +233,8 @@ async function sandbox(run, {without = [],...extra} = {}) {
         async owns(page, where) {
             const owned = page.locator(where + " .stage[data-owner=true]"), claim = page.locator(where + " [data-action=claim]:visible");
             await owned.or(claim).first().waitFor();
-            if (await claim.count()) await t.claim(page,where);
-            await owned.waitFor();
+            // The window also takes it by itself once whoever had it is gone, and then the button is gone too.
+            await until(async () => await owned.count() || (await claim.click({timeout:1000}).catch(() => undefined),false),"this window has the input");
         },
         async claim(page, where) {
             await page.locator(where + " [data-action=claim]").click();

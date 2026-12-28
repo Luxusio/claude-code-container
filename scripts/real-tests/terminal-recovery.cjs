@@ -8,6 +8,7 @@ const { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync 
 const { once } = require("node:events");
 const { join } = require("node:path");
 const { alive, sandbox } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 const passed = text => console.log("ok  " + text);
 sandbox(async t => {
@@ -54,7 +55,7 @@ sandbox(async t => {
     // `ccc agent open` in a terminal window that is closed, and one that is killed.
     const external = async () => (await server.api("sessionList",{project})).sessions.filter(s => s.source === "external");
     for (const [name,end] of [["closed window",pid => process.kill(-pid,"SIGHUP")],["SIGTERM",pid => process.kill(pid,"SIGTERM")],["SIGKILL",pid => process.kill(-pid,"SIGKILL")]]) {
-        const env = {HOME:home,PATH:join(home,"bin") + ":/usr/bin:/bin",CCC_DEVICE_BROKER_AUTO_START:"0",DOCKER_HOST:"unix://" + home + "/none.sock"};
+        const env = {...trialHome(home),PATH:join(home,"bin") + ":/usr/bin:/bin",CCC_DEVICE_BROKER_AUTO_START:"0",DOCKER_HOST:"unix://" + home + "/none.sock"};
         // The entry of the installed command is replaced, because an agent opened this way runs in a container.
         const entry = join(home,"entry.cjs"), runner = join(home,"open.mjs");
         writeFileSync(entry,"setInterval(() => {},1000);");

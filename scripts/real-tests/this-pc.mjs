@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { trialHome } from "./trial-home.cjs";
 
 assert.equal(process.platform,"win32","this check is for Windows");
 const parts = process.argv.slice(2), all = ["installer","app","docker"], wanted = parts.length ? parts : all, cli = join(import.meta.dirname,"../../dist/index.js");
@@ -29,7 +30,7 @@ async function inHome(run, more = {}, place = tmpdir()) {
     if (place === tmpdir()) execFileSync("git",["init","-q",project],{windowsHide:true});
     // An agent that runs this check must not pass its own identity on.
     const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|ANTHROPIC|AI_AGENT|CCC_|CODEX_)/i.test(name)));
-    const env = {...own,HOME:home,USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local"),CCC_DEVICE_BROKER_AUTO_START:"0",...more};
+    const env = {...own,...trialHome(home),CCC_DEVICE_BROKER_AUTO_START:"0",...more};
     try { return await run({home,project,env}); }
     finally {
         // A program that is still ending keeps its folder. What went wrong before is more important.

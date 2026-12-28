@@ -4,8 +4,11 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rm, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
+import { hasCopiesAway, insteadOfGit } from "../../process/adapters/git-places.js";
 import { endTree } from "../../process-tree.js";
+import { awayText } from "./files.js";
 import type { Closed } from "./links.js";
 
 /**
@@ -90,7 +93,7 @@ export const commands = {
 
     "status":{kind:"question",options:[outside]}, "diff":{kind:"question",options:[...plain,outside]}, "diff-index":{kind:"question",options:[...plain,outside]},
     "diff-tree":{kind:"question",options:plain}, "log":{kind:"question",options:[...plain,unsigned]}, "rev-list":{kind:"question"}, "ls-files":{kind:"question"},
-    "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "write-tree":{kind:"question"},
+    "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "cat-file --filters":{kind:"question"}, "write-tree":{kind:"question"},
     "ls-remote":{kind:"question"},
 
     "config --replace-all":{kind:"note"}, "config --global":{kind:"note"}, "config --unset-all":{kind:"note"}, "config --rename-section":{kind:"note"}, "config --remove-section":{kind:"note"}, "branch --set-upstream-to":{kind:"note"},
@@ -164,10 +167,11 @@ const afterTime = (time: number, late: () => void) => {
  */
 export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 1024,timeout = 20000,signal,onData}: Question): Promise<Answer> {
     const base = ["--no-pager",...settings([...never,"core.untrackedCache=false","log.showSignature=false","core.hooksPath=" + devNull,"gc.auto=0","maintenance.auto=false",...config])];
+    const all = environment({LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env}), instead = insteadOfGit(cwd,all,args);
+    if (instead) return Promise.resolve(instead.list === undefined ? {code:128,out:Buffer.alloc(0),err:awayText(instead.away)} : {code:0,out:Buffer.from(instead.list),err:""});
     return new Promise((ok,fail) => {
         // Its own session: ssh cannot reach the terminal of the server, and Ctrl+C there does not break a clone in half.
-        const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],
-            env:environment({LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env})});
+        const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],env:all});
         const chunks: Buffer[] = [];
         let size = 0, err = "", stopped: Answer["stopped"];
         const stop = (reason: Answer["stopped"]) => {
@@ -241,14 +245,18 @@ export function change(cwd: string, args: New, options?: WriteOptions): Promise<
 export function change(cwd: string, args: Args, options: WriteOptions & {closed: Closed}): Promise<Written>;
 export function change(cwd: string, args: Args, options: WriteOptions = {}): Promise<Written> {
     const {input,env = {},idle = Infinity,timeout = idle === Infinity ? 15 * 60000 : 24 * 3600000,config = [],signal} = options, record = recorder.getStore();
+    const all = environment(env), away = insteadOfGit(cwd,all,args)?.away;
+    if (away) return Promise.resolve({code:128,output:awayText(away),timedOut:false,cancelled:false});
     const output = sink(), answer = options.answer ? sink() : undefined;
     const release = () => { output.close(); answer?.close(); };
     return new Promise((ok,fail) => {
         const stdio: StdioOptions = ["pipe",(answer ?? output).file,output.file];
         // Automatic cleanup would drop registrations of working copies that only containers can see.
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
-        const child = spawn(hostProgram("git"),["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
-            {cwd,shell:false,windowsHide:true,detached:own,stdio,env:environment(env)});
+        // It would also open every copy, so there is none if one lies on another computer.
+        const cleanup = ["gc.worktreePruneExpire=never",...(hasCopiesAway(cwd,all) ? ["gc.auto=0","maintenance.auto=false"] : [])];
+        const child = spawn(hostProgram("git"),["--no-pager",...settings([...cleanup,...never,...config]),...given(args)],
+            {cwd,shell:false,windowsHide:true,detached:own,stdio,env:all});
         if (child.pid) { record?.begin(cwd,child.pid,options.removes); options.started?.(child.pid); }
         let timedOut = false, cancelled = false, size = 0, last = performance.now(), stopping: Promise<void> | undefined;
         // Windows knows only one way to end a program.
@@ -274,10 +282,10 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
             // Until everything of it has ended, nobody else may change the repository.
             await stopping;
             done();
-            const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
+            const said = answer?.read(0), printed = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
             release();
-            // Of a progress line only its last state is worth reading.
-            ok({code,timedOut,cancelled,output:redact(all).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
+            // Many tools of a hook write colors into a file as well, on Windows most of them. Of a progress line only its last state is worth reading.
+            ok({code,timedOut,cancelled,output:redact(stripVTControlCharacters(printed)).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
         });
     });
 }

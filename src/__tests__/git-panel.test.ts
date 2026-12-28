@@ -1,11 +1,14 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Preview, Status } from "../git/domain/model.js";
 import { RequestError, type App } from "../../web/app/contract.js";
+import { BranchActions } from "../../web/git/branch-actions.js";
 import { Choices } from "../../web/git/choices.js";
 import { newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
 import { Message } from "../../web/git/message.js";
+import { Remotes } from "../../web/git/remotes.js";
+import { runDirectly, type SheetHost, type SheetOptions } from "../../web/git/sheet.js";
 import { gitSandbox } from "./helpers/git-repository.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
@@ -73,7 +76,7 @@ it("sends every step of a change for the folder where it began, and none without
     app.change = async change => ({value:await change.run(send as never),told:false});
     const steps = ["ra","rb"].map(remote => ({request:{kind:"fetch" as const,remote},seen:{}}));
     await expect(folder.write(steps,{done:() => undefined})).rejects.toMatchObject({code:"unknown-checkout"});
-    expect([sent,folder.busy,folder.fetches.size]).toEqual([[],false,0]);
+    expect([sent,folder.busy,folder.waits("fetch").size]).toEqual([[],false,0]);
     folder.checkout = "c";
     const written = folder.write(steps,{done:() => undefined,went});
     await vi.waitFor(() => expect(sent).toHaveLength(1));
@@ -83,7 +86,7 @@ it("sends every step of a change for the folder where it began, and none without
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     answer!();
     await written;
-    expect([sent,went.mock.calls.length,folder.fetches.size]).toEqual([[["p","c","ra"],["p","c","rb"]],2,0]);
+    expect([sent,went.mock.calls.length,folder.waits("fetch").size]).toEqual([[["p","c","ra"],["p","c","rb"]],2,0]);
 });
 
 it("says why nothing can be changed", () => {
@@ -173,4 +176,54 @@ it("belongs to the latest failure, although the same notice stays", () => {
     expect([root.hidden,root.children[0] === shown]).toEqual([false,true]);
     root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
     expect([first.mock.calls.length,second.mock.calls.length]).toEqual([0,1]);
+});
+
+it("keeps what was said while an action ran when that action ends", () => {
+    const message = new Message({} as App,() => undefined);
+    message.say("before");
+    const first = message.present();
+    first();
+    expect(message.root.hidden).toBe(true);
+    const second = message.present();
+    message.say("the next click has to wait");
+    second();
+    expect(message.root.hidden).toBe(false);
+});
+
+describe("a branch that changes while the user presses",() => {
+    const on = (branch: string, more: Partial<Status> = {}) => state(branch,{branch,head:"1",ahead:1,behind:0,...more});
+    const main = on("main",{upstream:"origin/main"}), other = on("other");
+    /** Presses Push on main. `next`: what the panel reads then. */
+    async function press(next: Status) {
+        const asked: SheetOptions[] = [], said: string[] = [];
+        const folder = {status:main,refs:{remoteNames:["origin"],remotes:[{name:"origin/main"}]},repositories:[],checkout:"c",waits:() => new Map(),
+            hold:(work: () => unknown) => work(),async poll() { folder.status = next; }};
+        const git = {folder,choices:{now:() => () => true},message:{say:(text: string) => said.push(text),progress:() => () => undefined},ask:async (o: SheetOptions) => { asked.push(o); }};
+        inPage(new Remotes(git as unknown as Git).buttons[3]).press();
+        await vi.waitFor(() => expect(asked.length + said.length).toBe(1));
+        return {asked:asked[0],said:said[0]};
+    }
+    /** What becomes of it when the folder is on this branch as the server looks. */
+    async function sent(options: SheetOptions, branch: string) {
+        const run = vi.fn(async () => ({state:"done" as const})), preview = {ids:{branch,head:"1"},facts:{},warnings:[]} as unknown as Preview;
+        await runDirectly({preview:async () => preview,run,after:async () => undefined} as unknown as SheetHost,options,() => true);
+        return {runs:run.mock.calls.length,over:options.over!(preview)};
+    }
+    it("is pushed to its own place, and only after the user has read it",async () => {
+        const {asked} = await press(other);
+        expect([asked.request(),asked.quick]).toEqual([{kind:"push",remote:"origin",target:"other",upstream:true},false]);
+        expect(await sent(asked,"other")).toEqual({runs:0,over:undefined});
+        expect((await press(on("",{detached:true}))).said).toContain("보내지 않았습니다");
+    });
+    it("never goes to the place that was chosen for another one",async () => {
+        const {asked} = await press(main);
+        expect(asked.request()).toEqual({kind:"push",remote:"origin",target:"main"});
+        expect(await sent(asked,"main")).toEqual({runs:1,over:undefined});
+        expect(await sent(asked,"other")).toEqual({runs:0,over:expect.stringContaining("main에서 other(으)로 바뀌어 보내지 않았습니다")});
+    });
+    it("does not get what was pulled for another one",async () => {
+        const ask = vi.fn(async (_: SheetOptions) => undefined);
+        await new BranchActions({ask} as unknown as Git).merge("refs/remotes/origin/main","origin/main",main);
+        expect((await sent(ask.mock.calls[0][0],"other")).over).toContain("합치지 않았습니다");
+    });
 });

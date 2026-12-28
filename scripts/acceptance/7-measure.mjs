@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 export const sorted = list => [...list].sort((a,b) => a - b);
 export const median = list => { const s = sorted(list), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -14,7 +15,7 @@ const tool = (file, ...args) => { try { return execFileSync(file,args,{encoding:
 
 /** A repository with `count` commits: a main line, short branches, six long ones that run beside it, and tags. */
 export function history(root, home, count) {
-    const env = {PATH:"/usr/bin:/bin",HOME:home,GIT_CONFIG_NOSYSTEM:"1"}, git = (args, input) => execFileSync("/usr/bin/git",args,{cwd:root,env,input,encoding:"utf8",maxBuffer:1 << 26,stdio:["pipe","pipe","ignore"]}).trim();
+    const env = {PATH:"/usr/bin:/bin",...trialHome(home),GIT_CONFIG_NOSYSTEM:"1"}, git = (args, input) => execFileSync("/usr/bin/git",args,{cwd:root,env,input,encoding:"utf8",maxBuffer:1 << 26,stdio:["pipe","pipe","ignore"]}).trim();
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n");
     git(["init","-q"]);
     const out = [], long = new Map();

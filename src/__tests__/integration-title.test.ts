@@ -20,11 +20,11 @@ it("shows what a session is about in one short line, whatever an outside service
     const sessions = createSessions({projects,owner,entry:"",hosted:() => undefined,host:async () => { throw new Error("unused"); }} satisfies SessionPorts);
     const start = async (title?: string, requestId = randomUUID()) => (await sessions.start({project,environment:"local",runtime:"shell",origin:"automation",client:randomUUID(),cols:80,rows:24,requestId,title}));
     const requestId = randomUUID(), first = await start("AB-1 로그인\n오류\u202e",requestId);
-    expect(first.title).toBe("AB-1 로그인 오류 · Shell 1");
-    expect((await start()).title).toBe("Shell 2");
-    expect((await start("\u0007 ")).title).toBe("Shell 3");
+    expect(first.title).toBe("AB-1 로그인 오류 · 터미널 1");
+    expect((await start()).title).toBe("터미널 2");
+    expect((await start("\u0007 ")).title).toBe("터미널 3");
     const long = (await start("😀".repeat(400))).title;
-    expect([long.length < 130,long.endsWith("… · Shell 4")]).toEqual([true,true]);
+    expect([long.length < 130,long.endsWith("… · 터미널 4")]).toEqual([true,true]);
     // The title of the issue has changed before the start is repeated.
     expect((await start("AB-1 다른 제목",requestId)).id).toBe(first.id);
 });

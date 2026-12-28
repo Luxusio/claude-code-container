@@ -35,6 +35,8 @@ export function claudeLine(value: unknown): Told[] {
     }
     if (line.type === "system") return line.subtype === "compact_boundary" ? [{id,at,kind:"note",what:"summary"}] : [];
     const parts = typeof message.content === "string" ? [{type:"text",text:message.content}] : list(message.content);
+    // Claude Code fills the place of an answer that never came with this, for itself. Its other words of that kind say what failed.
+    if (message.model === "<synthetic>" && parts.length === 1 && parts[0].text === "No response requested." && line.isApiErrorMessage !== true) return [];
     if (line.type === "assistant") return parts.flatMap((part,i): Told[] => {
         if (part.type === "text") return word(part.text).trim() ? [{id:id + ":" + i,at,kind:"answer",text:cut(word(part.text),longest.text)}] : [];
         if ((part.type === "tool_use" || part.type === "server_tool_use") && word(part.id)) return [{id:word(part.id),at,kind:"step",tool:word(part.name),about:about(record(part.input)),state:part.type === "tool_use" ? "running" : "done"}];

@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { AsyncLocalStorage } from "async_hooks";
-import { homedir } from "os";
 import { join } from "path";
+import { cccHome } from "./ccc-home.mjs";
 import { ownerId } from "../context.mjs";
 import { createOwnerDeviceRepository } from "../application/owner-device-repository.mjs";
 import { createFileOwnerDeviceRepositoryPorts, ownDeviceFolder, recordedDevicesFile } from "../adapters/state/owner-device-repository.mjs";
@@ -12,11 +12,11 @@ const ownerDeviceOperationContext = new AsyncLocalStorage();
 
 /** Only a container has this folder. What the host keeps is there to be read, and what the container keeps itself is here. */
 function containerStateDir(backend) {
-    return ownDeviceFolder(join(homedir(), ".ccc/own-devices"), backend);
+    return ownDeviceFolder(join(cccHome(), "own-devices"), backend);
 }
 
 function hostStateDir(backend) {
-    return join(homedir(), ".ccc/devices/owners", ownerId(), backend);
+    return join(cccHome(), "devices/owners", ownerId(), backend);
 }
 
 export function ownerStateDir(backend) {

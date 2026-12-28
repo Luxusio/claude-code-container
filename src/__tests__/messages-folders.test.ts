@@ -514,7 +514,7 @@ it("keeps the connection of an earlier folder at the same path, says so, and sti
     };
     const {worktrees} = await call<References>("gitReferences",{});
     const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path)!.id};
-    expect((await call<Preview>("gitPreview",{request})).blocked?.code).toBe("in-use");
+    expect((await call<Preview>("gitPreview",{request})).blocked?.code).toBe("environment-running");
     running = false;
     const {ids} = await call<Preview>("gitPreview",{request});
     const outcome = await call<Outcome>("gitRun",{request,seen:ids,requestId:randomUUID()});

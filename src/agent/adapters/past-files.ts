@@ -20,6 +20,8 @@ export interface PastConversation {
     archives?: true;
     /** It belongs to a desktop app, and no command opens it. */
     app?: true;
+    /** Its CLI no longer has it where it would go on. */
+    unopenable?: true;
     /** The conversation of Claude that Codex copied here. Missing once somebody has gone on with the copy. */
     copyOf?: string;
 }

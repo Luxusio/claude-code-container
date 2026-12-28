@@ -105,7 +105,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await button("교체").click();
   await dialog.getByText("컨테이너를 교체할까요?").waitFor();
   const text=await dialog.innerText();
-  for(const part of ["끝나는 세션 2개","Shell · 웹 · 다시 이어서 열 수 없습니다","Claude · 터미널 · 진행 중인 작업은 끊기고 대화 기록은 남습니다","사라지는 임시 파일 3개","/home/ccc/<b>x</b> · 2개"])assert(text.includes(part),part);
+  for(const part of ["끝나는 세션 2개","Shell · 웹 · 다시 이어서 열 수 없습니다","Claude · 터미널 · 진행 중인 작업은 끊기고 대화 기록은 남습니다","사라지는 파일 3개","/home/ccc/<b>x</b> · 2개",":/컨테이너/안의/경로 ."])assert(text.includes(part),part);
   await picture("replace");
   assert.equal(await count("environmentReplace"),0);
   await press("취소");
@@ -279,15 +279,18 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   console.log("PASS a late question does not open elsewhere, names its container and shows a late refusal");
   console.log("PASS a container of a disconnected folder is shown and stopped");
 
-  await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:true,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});
-  await root.getByText(/시작하려면 교체하세요/).waitFor();
+  await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:false,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});
+  await root.getByText(/끄려면 교체하세요/).waitFor();
   assert.equal(await button("시작").count(),0);
   assert.match(await root.innerText(),/Docker 전체를 제어할 수 있습니다/);
   assert.equal(await root.locator("i:not([class])").count(),0);
   await picture("outdated");
+  await page.evaluate(()=>{Object.assign(window.server,{newSocket:true,operation:null});window.emit([],true);});
+  await root.getByText(/지금 컨테이너도 그대로 쓸 수 있습니다/).waitFor();
+  await button("시작").waitFor();
   await page.evaluate(()=>{Object.assign(window.server,{container:{state:"unavailable",reason:"engine"},operation:null});window.emit([],true);});
   await root.getByText(/Docker가 꺼져 있거나 응답하지 않습니다/).waitFor();
-  await button("AI에게 맡기기").waitFor();
+  await button("Docker 문제를 AI에게 맡기기").waitFor();
   assert.equal(await button("중지").count()+await button("준비").count()+await button("교체").count(),0);
   await page.setViewportSize({width:360,height:800});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=360),"fits a narrow page");

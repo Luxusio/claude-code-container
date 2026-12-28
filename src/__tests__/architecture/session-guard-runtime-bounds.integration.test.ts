@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -18,7 +19,7 @@ describe.skipIf(process.platform === "win32")("guarded native runtime bounds (PO
 const fs = require('node:fs');
 const operation = process.argv[2];
 fs.appendFileSync(process.env.FIXTURE_TRACE, JSON.stringify({kind:'executed', operation})+'\\n');
-if (operation === 'info' && process.argv.includes('--format')) process.stdout.write('Linux');
+if (operation === 'info' && process.argv.includes('--format')) process.stdout.write(JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] }));
 if (operation === process.env.FIXTURE_HANG) {
   process.on('SIGTERM', () => {});
   fs.appendFileSync(process.env.FIXTURE_TRACE, JSON.stringify({kind:'stubborn', operation})+'\\n');
@@ -91,7 +92,7 @@ fs.appendFileSync(process.env.FIXTURE_TRACE,JSON.stringify({kind:'result',guarde
         let output = "";
         const child = spawn(process.execPath, [program], {
             cwd: root, detached: true, stdio: ["ignore", "pipe", "pipe"],
-            env: { ...process.env, HOME: root, USERPROFILE: root, CCC_HOME: undefined, CCC_PROFILE: undefined,
+            env: { ...process.env, ...trialHome(root), CCC_HOME: undefined, CCC_PROFILE: undefined,
                 CCC_RUNTIME: "docker", FIXTURE_TRACE: trace, FIXTURE_HANG: operation },
         });
         child.stdout!.on("data", data => { output += String(data); });

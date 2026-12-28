@@ -27,6 +27,14 @@ export const parts = {
         await way.click();
         assert.deepEqual((await t.opened()).at(-1),["environments",place]);
     },
+    async "an app that starts is there soon, and a container without web pages names the other way"(t) {
+        await begin(t);
+        await t.on("liveList",{answer:{screens:[],reason:"shared"}});
+        await t.scope(at("b"));
+        await t.page.getByText("그 주소를 이 컴퓨터의 브라우저에서 여세요").waitFor();
+        await t.on("liveList",{answer:{screens:[{id:"x11",kind:"x11",title:"새 앱",address:""}]}});
+        await t.page.locator(".live-name").getByText("새 앱").waitFor({timeout:6000});
+    },
     async "what to change in the app stays with its session, also when an earlier message ends late"(t) {
         const words = await begin(t);
         await words.fill("단추를 키워 줘");

@@ -9,7 +9,7 @@ import { unixHooks } from "../agent/adapters/hook-command.js";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { coordinator, parseCoordinator, type Continuity, type LimitWindow, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
 import type { AgentFact } from "../agent/ports/host.js";
-import { askedAfter, stillAsked } from "../agent/domain/activity.js";
+import { askedAfter, askedWithout, stillAsked } from "../agent/domain/activity.js";
 import { runHook, type HookCommand } from "./helpers/hook-command.js";
 import { startsManyProcesses } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -100,6 +100,7 @@ it("follows answers that do not say what they are about", () => {
     expect(askedAfter(one,undefined)).toBeUndefined(); expect(askedAfter(asked,"a")?.tools).toEqual([{key:"b"}]);
     // The tool of the first answer ends, and the other question still waits.
     const left = stillAsked(one,{key:"a"},2)!; expect(left.tools).toEqual([{key:"b"}]); expect(askedAfter(left,undefined)).toBeUndefined();
+    const helped = askedAfter({since:1,tools:[{key:"a",agent:"h"},{key:"b"}]},undefined)!; expect(askedWithout(helped,"h")?.tools).toEqual([{key:"b"}]);
     // Something else that runs beside them changes nothing.
     expect(stillAsked(one,{key:"c",took:9},2)).toEqual(one);
 });
@@ -143,6 +144,11 @@ it("sends event names only, in the background, and gives up without a word", asy
     const {key} = host.open("claude"), hooks = claudeHooks(url);
     for (const [event,groups] of Object.entries(hooks)) for (const {async,timeout} of groups.filter(g => !waits(g)).at(-1)!.hooks) {
         if (event.startsWith("Subagent")) continue;
+        if (event === "SessionStart") {
+            // What is said next must not come before the conversation it belongs to.
+            expect(groups).toEqual([expect.objectContaining({matcher:"resume",hooks:[expect.objectContaining({timeout:5})]})]);
+            continue;
+        }
         // Claude Code ignores `async` for an interrupt.
         expect([event,async,timeout]).toEqual(event === "Interrupt" ? [event,undefined,2] : [event,true,5]);
     }
@@ -395,6 +401,21 @@ it("shows a CLI that asks something before its first prompt as waiting, until it
     // What is noticed too late changes nothing.
     host.registry.held(id);
     expect([state(id),host.registry.isStarting(id)]).toEqual(["working",false]);
+});
+
+it("counts the questions before the first prompt as answered once the CLI listens", async () => {
+    const {host,url,state} = await serve(), {id,key} = host.open("claude",undefined,"local",undefined,{},{origin:"user",starting:true});
+    host.registry.held(id);
+    expect(state(id)).toBe("waiting");
+    const stop = new AbortController(), next = () => fetch(url + "/link/next",{method:"POST",headers:{Authorization:"Bearer " + key,"Content-Type":"application/json"},body:"{\"busy\":false}",signal:stop.signal}).catch(() => undefined);
+    void next();
+    await expect.poll(() => state(id)).toBeUndefined();
+    // One that it asks later is not answered by listening on.
+    host.registry.held(id);
+    void next();
+    await expect.poll(() => host.said.read(id).listens).toBe(true);
+    expect(state(id)).toBe("waiting");
+    stop.abort();
 });
 
 it("leaves something of a limit that is almost used up", async () => {

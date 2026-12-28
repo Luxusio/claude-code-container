@@ -1,5 +1,6 @@
 import type { CheckoutState, LeavingFolder } from "../../project/domain/index.js";
 import type { Base, FolderIdentity, GitLink, Records } from "../domain/records.js";
+import type { LeftContainer } from "../domain/removal.js";
 
 export interface Status {
     head?: string;
@@ -36,6 +37,8 @@ export interface Git {
     enclosing(path: string): string | undefined;
     /** `except`: names of working trees below it that are looked at on their own. */
     status(path: string, except?: readonly string[]): Promise<Status>;
+    /** Changed files that another program keeps from everyone, so that nobody can tell what is in them. Only Windows has them. */
+    open(path: string): Promise<string[]>;
     /** Submodules without files, as Git leaves them in a new worktree. */
     emptySubmodules(path: string): Promise<number>;
     operation(directory: string): string | undefined;
@@ -58,14 +61,15 @@ export interface Git {
     refresh(common: string, url: string): Promise<{defaultBranch?: string}>;
     /** Whether the default branch at this address has the same history as what is here. Changes no branch and no setting. */
     serves(common: string, url: string): Promise<boolean>;
-    /** Where Git itself fetches and pushes from now on. */
-    setOrigin(common: string, url: string): Promise<void>;
+    /** Where Git itself fetches and pushes from now on. An address of its own for Push stays, unless it is a `former` one. */
+    setOrigin(common: string, url: string, former: (url: string) => boolean): Promise<void>;
     /** Every ref or commit that a name can stand for. */
     candidates(common: string, name: string): Promise<Base[]>;
     /** Local branches with this name, or that follow origin/<name>. `path` is the folder that uses the branch. */
     followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
     ancestor(common: string, older: string, newer: string): Promise<boolean>;
-    worktrees(common: string): Promise<{path: string; branch?: string}[]>;
+    /** `away`: on another computer, so nothing may open it unasked. */
+    worktrees(common: string): Promise<{path: string; branch?: string; away?: true}[]>;
     /** The commit of a local branch. Undefined only if there is none: a damaged one is refused. */
     branch(common: string, name: string): Promise<string | undefined>;
     /** Whether another branch, a remote branch or a tag holds this commit of the branch too. Refused if any of them cannot be read. */
@@ -83,7 +87,7 @@ export interface Git {
 export interface Places {
     exists(path: string): boolean;
     /** Whether its drive does not answer. Then `exists` says nothing. */
-    isAway(path: string, identity?: FolderIdentity): boolean;
+    isAway(path: string): boolean;
     canonical(path: string): string;
     identity(path: string): FolderIdentity | undefined;
     /** Whether `path` lies below `folder`. Not true for the folder itself. */
@@ -98,7 +102,7 @@ export interface Places {
     digest(text: string): string;
 }
 /** A session of CCC, in the words of the page. */
-export interface SessionView { id: string; title: string; projectName: string }
+export interface SessionView { id: string; title: string; projectName: string; /** The user has closed it, and its program ends by itself in a moment. */ closing?: boolean }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
 export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: CheckoutState}[] }
 /** `path` is where the folder really is, `recorded` where the project has it, `earlier` where the project had it before. */
@@ -138,6 +142,13 @@ export interface Ports {
     sessionsIn(path: string, known: readonly string[], connections: {project: string; id: string}[]): Promise<{here: SessionView[]; unlocated: SessionView[]}>;
     /** Sessions of the ccc command and running containers that use this folder. `unknown`: no session, but the containers cannot be asked. */
     outsideUsers(path: string): Promise<number | "unknown">;
+    /** Containers that stand still. Without this port nobody looks for them. */
+    containers?: {
+        /** By path, only of those that have any. */
+        stopped(paths: string[]): Promise<Map<string,string[]>>;
+        /** Deletes them after their folder. Answers those that stay. */
+        discard(path: string, names: string[]): Promise<LeftContainer[]>;
+    };
     /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
     beforeRemove?(folder: LeavingFolder): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */

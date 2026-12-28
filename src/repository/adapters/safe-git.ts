@@ -8,7 +8,7 @@ import { allowedFilters, fillPlace, noteAdded, temporaryPlace, writeSettings, ty
 import { RepositoryError } from "../domain/index.js";
 
 export { linked } from "../../git/adapters/links.js";
-export { correctMarker, line, readLink, real, text } from "../../git/adapters/files.js";
+export { correctMarker, line, named, readLink, real, slashes, text } from "../../git/adapters/files.js";
 export { temporaryPlace } from "../../git/adapters/settings.js";
 
 // Hooks are programs. Pruning would drop registrations of folders that are only temporarily away.

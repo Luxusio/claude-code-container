@@ -15,6 +15,7 @@ import { spawn, spawnSync } from "child_process";
 import { closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
+import { cccHome } from "../state/ccc-home.mjs";
 import { ownerId as canonicalOwnerId } from "../context.mjs";
 import { commitLocalOutputStage, createLocalOutputStage, populateLocalOutputStage } from "../transfer-file.mjs";
 import { isSecretFileName, secretContentPattern } from "../policy/files.mjs";
@@ -25,7 +26,7 @@ import { inspectRecordedRuntime, processIsAlive } from "../adapters/recorded-run
 import { programFile } from "@ccc/device-lab/program-search.js";
 import { waitForExpectedRuntimeExitSync } from "@ccc/device-lab/device-lab/adapters/process/runtime-exit.js";
 
-export const DEFAULT_LAB_STATE_DIR = join(homedir(), ".ccc/labs");
+export const DEFAULT_LAB_STATE_DIR = join(cccHome(), "labs");
 export const PROVIDER_NAME = "container-qemu";
 export const LINUX_VM_BACKEND = "linux-vm";
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 5;

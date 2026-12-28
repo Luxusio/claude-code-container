@@ -5,7 +5,7 @@ import {
     assertDirectoryIdentity, assertEntryIdentity, captureDirectoryIdentity, type DirectoryIdentity, pathExistsStrict,
 } from "./file-identity.js";
 import { type Move, type Note, noteMove, quarantinePrefix } from "./moves.js";
-import { terminalSafe } from "./terminal-text.js";
+import { terminalSafe, terminalSafeLiteral } from "./terminal-text.js";
 
 export function assertQuarantinedIdentity(
     path: string,
@@ -17,6 +17,16 @@ export function assertQuarantinedIdentity(
         || observed.dev.toString() !== expected.dev
         || observed.ino.toString() !== expected.ino) {
         throw new Error(`Workspace ${kind} identity changed after quarantine: ${path}`);
+    }
+}
+
+/** Windows moves no folder that a program works in or has a file of open. Nothing was changed then. */
+export function moveAside(path: string, aside: string, rename = renameSync, platform = process.platform): void {
+    try { rename(path, aside); }
+    catch (error) {
+        if (platform !== "win32" || !["EACCES", "EBUSY", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        throw new Error(`Another program uses ${terminalSafeLiteral(path)} or a file in it. It is complete. `
+            + "Close that program, and terminals that are in this folder, then try again.", { cause: error });
     }
 }
 
@@ -125,7 +135,7 @@ export function removeDirectoryByQuarantine(
     try {
         assertDirectoryIdentity(path, expectedIdentity);
         assertDirectoryIdentity(dirname(path), parentIdentity);
-        renameSync(path, quarantine.path);
+        moveAside(path, quarantine.path);
         assertDirectoryIdentity(quarantine.directory, quarantine.directoryIdentity);
         assertQuarantinedIdentity(quarantine.path, expectedIdentity, "directory");
         if (emptyOnly) {
@@ -173,7 +183,7 @@ export function removePathByQuarantine(
     try {
         assertEntryIdentity(path, expectedIdentity);
         assertDirectoryIdentity(dirname(path), parentIdentity);
-        renameSync(path, quarantine.path);
+        moveAside(path, quarantine.path);
         assertDirectoryIdentity(quarantine.directory, quarantine.directoryIdentity);
         assertQuarantinedIdentity(quarantine.path, expectedIdentity, "entry");
         quarantine.note.change({ state: "deleting" });

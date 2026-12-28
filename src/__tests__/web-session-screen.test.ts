@@ -2,8 +2,11 @@ import { expect, it, vi } from "vitest";
 import { relations, treeRows, type TreeSession } from "../../web/app/tree.js";
 import { found, nameOf, sessionState } from "../../web/app/labels.js";
 import { createStore, parse } from "../../web/app/store.js";
+import { terminalsOf } from "../../web/threads/model.js";
+import { openingQuestion } from "../../web/terminal/opening.js";
 import { EditorState } from "@codemirror/state";
 import { decode, differences, encode } from "../../web/files/text.js";
+import { meansFiles } from "../../web/app/pasted.js";
 import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type InputPorts, type Line } from "../../web/terminal/input.js";
 
 const s = (id: string, parent?: string, extra: Partial<TreeSession> = {}): TreeSession => ({id,parent,state:"running",source:"ccc",...extra});
@@ -231,6 +234,31 @@ it("tells the user about every input that was dropped because another window too
     expect(send).not.toHaveBeenCalled();
 });
 
+it("sends an Enter by itself, and not right behind keys that waited together", async () => {
+    // Codex takes keys that arrive at once for a paste, and an Enter among or shortly after them for a new line.
+    const sent: string[] = [], waits: (number | undefined)[] = [];
+    let release = () => {};
+    const input = createInput({send:async data => { sent.push(data); return {}; },image:() => new Promise<string>(done => { release = () => done("[picture]"); }),
+        settle:async ms => { waits.push(ms); },problem:vi.fn(),ask:vi.fn()});
+    input.accept(input.mark(),1,0);
+    const picture = async (...keys: string[]) => {
+        input.push(new Blob([],{type:"image/png"}));
+        for (const key of keys) input.push(key);
+        release();
+        await idle();
+    };
+    const near = expect.toSatisfy((ms: number) => ms > 100 && ms <= 200) as number;
+    await picture("봐"," ","줘","\r","y","\r");
+    expect(sent.splice(0)).toEqual(["[picture]","봐 줘","\r","y","\r"]);
+    expect(waits.splice(0)).toEqual([undefined,near]);
+    // The Enter is pressed when the words have just gone.
+    await picture("봐"," ","줘");
+    input.push("\r");
+    await idle();
+    expect(sent.splice(0)).toEqual(["[picture]","봐 줘","\r"]);
+    expect(waits).toEqual([undefined,near]);
+});
+
 it("tells keys of the user from what the terminal sends by itself", () => {
     const own = ["[I","[O","[?1;2c","[>0;276;0c","[0n","[?2026;2$y","[4;2$y","[8;24;80t","]11;rgb:1717/1717/1919\x1b\\","]4;1;rgb:0/0/0\x1b\\","P1$r0m\x1b\\","P0$r\x1b\\"];
     for (const data of own) expect(automaticAnswer("\x1b" + data),data).toBe(true);
@@ -250,6 +278,10 @@ it("pastes the text of copied cells and the picture of a copied image", () => {
     // A file manager gives the name of the file as text.
     expect(pastedContent("내 사진.png",[file])).toEqual({images:[file]});
     expect(pastedContent("내 사진.png\rimage.png",[file,picture])).toEqual({images:[file,picture]});
+    expect(pastedContent("파일\t크기\nimage.png\t12",[picture])).toEqual({text:"파일\t크기\nimage.png\t12"});
+    expect(meansFiles("image.png 을 봐줘",[picture])).toBe(false);
+    expect(meansFiles("/집/a.pdf",[{name:"a.pdf"}])).toBe(true);
+    expect(meansFiles("글",[])).toBe(false);
     expect(pastedContent("text",[{name:"a.pdf",type:"application/pdf"}])).toEqual({text:"text"});
 });
 
@@ -381,4 +413,59 @@ it("takes only text for a line that is being written", () => {
     const after = (...inputs: string[]) => inputs.reduce(lineAfter,false as Line) === true;
     for (const inputs of [["\x1b"],["2","\x1b[B","1"],["1","\x7f","2"],["\x1b[A","\x1b[B"],["2"],["a","\r"],["a","\x03"],["\x1b[<0;3;4M"]]) expect(after(...inputs),JSON.stringify(inputs)).toBe(false);
     for (const inputs of [["a"],["2","a"],["1","0"],["1","2","3"],["a","\x1b[D"],["\x1b[200~글\x1b[201~"]]) expect(after(...inputs),JSON.stringify(inputs)).toBe(true);
+});
+
+it("shows a project that was opened elsewhere while the sessions of another one do not answer", async () => {
+    vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("location",{hash:""});
+    try {
+        const ids = ["one"], limits: (AbortSignal | undefined)[] = [];
+        let told: (events: {type: string}[], gap: boolean) => void = () => {};
+        const request = async (action: string, {project = ""}: {project?: string}, limit?: AbortSignal) => {
+            limits.push(limit);
+            if (action === "projectList") return {projects:ids.map(id => ({id,name:id,archived:false,checkouts:[]}))};
+            return project === "one" ? new Promise(() => {}) : {sessions:[]};
+        };
+        const store = createStore({request,online:() => true} as never,{on(_: string[], handle: typeof told) { told = handle; }} as never,() => {});
+        void store.load();
+        await vi.waitFor(() => expect(store.projects()).toHaveLength(1));
+        ids.push("two");
+        told([{type:"project.changed"}],false);
+        await vi.waitFor(() => expect(store.projects().map(p => p.id)).toEqual(["one","two"]));
+        await vi.waitFor(() => expect(store.listed("two")).toBe("read"));
+        // The one that never answers is given up after a while, so that it is asked again.
+        expect(limits.every(limit => limit instanceof AbortSignal)).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it("leads from the old ID of a session to the one under which it was opened again", async () => {
+    const moved: string[] = [], location = {hash:""}, went: Record<string,() => void> = {};
+    vi.stubGlobal("window",{addEventListener(name: string, run: () => void) { went[name] = run; },setTimeout() {}});
+    vi.stubGlobal("location",location);
+    vi.stubGlobal("history",Object.fromEntries(["pushState","replaceState"].map(name => [name,(_: unknown, __: unknown, to: string) => { moved.push(to); location.hash = to; }])));
+    try {
+        const request = async (action: string) => action === "projectList" ? {projects:[{id:"one",name:"one",archived:false,checkouts:[]}]} : {sessions:[{id:"new",restored:"old",project:"one",refs:{}}]};
+        const store = createStore({request,online:() => true} as never,{on() {}} as never,() => {});
+        await store.load();
+        store.show({project:"one",session:"old"});
+        expect([store.scope().session,moved.at(-1)]).toEqual(["new","#p/one/new"]);
+        location.hash = "#p/one/old";
+        went.popstate();
+        expect([store.scope().session,moved.at(-1)]).toEqual(["new","#p/one/new"]);
+        store.show({project:"one",session:"gone"});
+        expect(store.scope().session).toBe("gone");
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it("explains what Codex asks before its conversation, however narrow the terminal is, and nothing else", () => {
+    const trust = "  Trust this\n  folder? Codex can read, edit, and run files here\n› 1. Trust and\n     continue\n  2. Back to Agent Command Center", hooks = "  Hooks need review\n  1 hook is new or changed.\n› 1. Review hooks\n  3. Continue without trusting (hooks won't run)";
+    expect([trust,hooks,"Ask Codex to do anything","Trust this folder?"].map(screen => openingQuestion("codex",screen)?.name)).toEqual(["trust","hooks",undefined,undefined]);
+    expect(openingQuestion("claude",trust)).toBeUndefined();
+});
+
+it("leads to a shell whose session is over or is the main conversation, and to others through their thread", () => {
+    const shell = {...user,refs:{runtime:"shell"}};
+    const list = [s("talk",undefined,user),s("in talk","talk",shell),s("gone",undefined,{...user,state:"exited",completed:true}),s("left over","gone",shell),s("main",undefined,user),s("beside main","main",shell),s("own",undefined,shell)]
+        .map(one => ({...one,refs:{runtime:one.refs?.runtime ?? "claude"}}));
+    expect(terminalsOf(list,[{tool:"claude",session:"talk"}]).map(one => one.id)).toEqual(["own","left over","beside main"]);
 });

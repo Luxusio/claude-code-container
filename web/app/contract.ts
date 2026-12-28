@@ -14,6 +14,8 @@ export interface Scope {
     run?: string;
     /** Only for the tasks: the one that is meant. */
     task?: string;
+    /** Only for Git: the local branch that the user wants to merge into the one of this folder. */
+    merge?: string;
     /** Only for `install`: the tool whose command is missing. */
     tool?: string;
     /** Only for the automations: starts with a new rule. */
@@ -105,7 +107,7 @@ export interface App {
     failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string; why?: string; scope?: Scope}): void;
     say(text: string, kind?: "info" | "error"): void;
     /** False also if the question cannot be shown. The page says why. Never rejects. `signal` closes an open question, which then counts as declined. */
-    confirm(question: {title: string; text: string; action: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal}): Promise<boolean>;
+    confirm(question: {title: string; text: string; action: string; /** The other answer, where “취소” could be taken for the action. */ keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal}): Promise<boolean>;
 }
 export interface Panel {
     /** While hidden a panel must not draw, poll or keep a request open. */

@@ -6,6 +6,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { trialHome } from "./trial-home.cjs";
 
 const image = process.argv[2] ?? "ccc:latest";
 const {rescueWork} = await import("../../src/credentials/adapters/kept-work.ts");
@@ -14,7 +15,7 @@ const {bindNativeRuntimeInvocation,captureNativeRuntimeInvocation} = await impor
 // The temporary HOME hides the user's Docker context.
 process.env.DOCKER_HOST ??= execFileSync("docker",["context","inspect","--format","{{.Endpoints.docker.Host}}"],{encoding:"utf8"}).trim();
 const home = realpathSync(mkdtempSync("/tmp/ccc-a-"));
-process.env.HOME = home;
+Object.assign(process.env,trialHome(home));
 const {spawnSync} = bindNativeRuntimeInvocation(captureNativeRuntimeInvocation("docker"));
 const docker = (...args) => execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const profile = join(home,".ccc/profiles/work/codex"), gemini = join(home,".gemini"), project = join(home,"gone/project"), name = "ccc-account-test-" + randomUUID().slice(0,8);

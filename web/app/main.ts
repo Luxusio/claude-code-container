@@ -1,6 +1,8 @@
 import { attend } from "./attend";
 import { createChange } from "./change";
 import { tabClient } from "./client";
+import { lookForLeft } from "./written";
+import { openRows } from "./written-rows";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
 import { explain, placeOfNext, setBuild } from "./errors";
@@ -37,6 +39,10 @@ startTheme();
 const client = await tabClient();
 const {key = "",build = ""} = document.documentElement.dataset;
 delete document.documentElement.dataset.key;
+const findWritten = () => lookForLeft(client,() => openRows(key));
+// Before any part of the page shows a place to write.
+await findWritten();
+window.addEventListener("focus",() => void findWritten());
 setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);
@@ -363,6 +369,13 @@ document.addEventListener("keydown",event => {
     if (event.key === "Escape" && !typing && !event.isComposing) uncover();
 },true);
 document.querySelector(".content")!.addEventListener("pointerdown",uncover);
+// A file that is let go where nothing takes it would be opened by the browser, in a new tab or in place of this page. The code editor takes one.
+document.addEventListener("dragover",event => {
+    if (event.defaultPrevented || (event.target as Element).closest?.(".cm-editor") || !event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "none";
+});
+document.addEventListener("drop",event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
 window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
 
 draw();

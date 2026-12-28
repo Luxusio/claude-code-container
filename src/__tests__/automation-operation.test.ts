@@ -241,7 +241,10 @@ it("shows one notice for a limit, says what kind it is, and announces a finished
     context.events.publish({type:"account.changed"});
     await s.engine.idle();
     expect(state(s,ids[0])).toBe("done");
-    expect([...notices.values()].map(n => n.kind)).toEqual(["completed"]);
+    expect([...notices.values()]).toMatchObject([{kind:"completed",about:{run:ids[0]}}]);
+    // The result of the next run takes the place of the one before.
+    const again = await start(s,rule);
+    expect([...notices.values()]).toMatchObject([{kind:"completed",about:{run:again}}]);
     const quiet = enable(s,manual([step("t","transform",{a:1})]));
     expect(state(s,await start(s,quiet))).toBe("done");
     expect(notices.size).toBe(1);

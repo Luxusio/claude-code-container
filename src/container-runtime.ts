@@ -22,7 +22,7 @@
 //   - `isContainerHostRemote()` unifies docker-desktop + podman-machine
 
 import { spawnSync, type SpawnSyncOptions } from "child_process";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { CccError } from "./failure/domain/index.js";
 import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
@@ -30,6 +30,7 @@ import { parseRuntimeOverride, type RuntimeName } from "./runtime/domain/contain
 import { engineAdvice, engineCause, type EngineCause, type EngineConnection } from "./runtime/domain/engine-advice.js";
 import { createContainerRuntimeSelector } from "./runtime/application/container-runtime-selection.js";
 import type { BindMountArgumentOptions } from "./container/domain/container-launch-arguments.js";
+import { tooDeep } from "./container/domain/folder-depth.js";
 import { createRuntimeCapabilitiesCollector } from "./runtime/application/runtime-capabilities.js";
 import { createNativeRuntimeCapabilitiesObservations } from "./runtime/adapters/runtime-capabilities.js";
 import type { RuntimeInfo } from "./runtime/domain/runtime-capabilities.js";
@@ -143,18 +144,29 @@ export function setRuntimeOverride(name: string | undefined | null): void {
 // === Runtime detection ===
 
 /**
- * Check if a CLI is on PATH by running `<name> --version`.
+ * What is wrong with a CLI, found by running `<name> --version`. `null` if nothing is, "missing" if there is none.
  * `which`/`where` is avoided to stay OS-agnostic.
  */
-function isRuntimeOnPath(name: RuntimeName): boolean {
-    const result = spawnSync(hostProgram(name), ["--version"], {
+function runtimeProblem(name: RuntimeName): "missing" | { said: string } | null {
+    const { error, status, stderr } = spawnSync(hostProgram(name), ["--version"], {
         windowsHide: true,
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
         timeout: 5000,
         killSignal: "SIGKILL",
     });
-    return result.status === 0;
+    if (status === 0) return null;
+    const { code } = (error ?? {}) as NodeJS.ErrnoException;
+    if (code === "ENOENT") return "missing";
+    return { said: code === "ETIMEDOUT" ? "it did not answer within 5 seconds" : (stderr ?? "").trim().split(/\r?\n/)[0].slice(0, 300) || (error?.message ?? `it ended with code ${status}`) };
+}
+
+/** Neither Docker nor Podman is on this computer, so there can be no container either. A program that only doesn't answer counts as there. */
+export function lacksContainerRuntime(): boolean {
+    if (_runtimeOverride || process.env.CCC_RUNTIME) return false;
+    refreshProgramFolders();
+    return (["docker","podman"] as const).every(name =>
+        (spawnSync(hostProgram(name), ["--version"], { windowsHide: true, stdio: "ignore", timeout: 5000, killSignal: "SIGKILL" }).error as NodeJS.ErrnoException | undefined)?.code === "ENOENT");
 }
 
 /**
@@ -163,10 +175,16 @@ function isRuntimeOnPath(name: RuntimeName): boolean {
  */
 export function resolveRuntime(): RuntimeName {
     refreshProgramFolders();
+    let broken: { runtime: RuntimeName; said: string } | undefined;
     return createContainerRuntimeSelector({
         getExplicitOverride: () => _runtimeOverride,
         getEnvironmentOverride: () => process.env.CCC_RUNTIME,
-        isRuntimeAvailable: isRuntimeOnPath,
+        isRuntimeAvailable(name) {
+            const problem = runtimeProblem(name);
+            if (problem && problem !== "missing") broken = { runtime: name, ...problem };
+            return problem === null;
+        },
+        describeBroken: () => broken,
     })();
 }
 
@@ -307,12 +325,14 @@ export function bindMountSpec(source: string, destination: string, readonly = fa
     return ["type=bind", field(`src=${source}`), field(`dst=${destination}`), ...(readonly ? ["readonly"] : [])].join(",");
 }
 
-/** Build a single bind spec. */
+/** Build a single bind spec. Every mount of a host path comes through here, so a folder that no container can read is refused here. */
 export function bindMountArgs(
     hostPath: string,
     containerPath: string,
     opts: BindMountArgumentOptions = {},
 ): string[] {
+    const deep = tooDeep(hostPath, true);
+    if (deep && runtimeCli() === "docker" && statSync(hostPath, { throwIfNoEntry: false })?.isDirectory()) throw deep;
     const translatedHostPath = opts.sourceNamespace === "daemon"
         ? hostPath
         : translateCurrentContainerPath(hostPath);

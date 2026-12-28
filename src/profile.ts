@@ -5,10 +5,12 @@
 
 import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, type BigIntStats } from "fs";
 import { createHash } from "crypto";
+import { CccError } from "./failure/domain/index.js";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 import { sameFile } from "./file-identity.js";
+import { pasteableArgument } from "./typed-command.js";
 import { DEFAULT_PROFILE_NAME, locksDir, profilesDir } from "./home-layout.js";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 
@@ -148,16 +150,16 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
     const why = (path: string, metadata: BigIntStats, wanted: "file" | "folder") => {
         if (metadata.isSymbolicLink()) return `${path} is a link. Replace it with a real ${wanted}, for example with a copy of what it leads to.`;
         if (wanted === "file" ? !metadata.isFile() : !metadata.isDirectory()) return `${path} is not a ${wanted}. Move it away.`;
-        if (owner !== undefined && metadata.uid !== owner) return `${path} belongs to another user. Give it back to yourself: sudo chown "$(id -un)" '${path}'`;
+        if (owner !== undefined && metadata.uid !== owner) return `${path} belongs to another user. Give it back to yourself: sudo chown "$(id -un)" ${pasteableArgument(path)}`;
         if (wanted === "file" && metadata.nlink !== 1n) return `${path} has a second name elsewhere, and a change would reach both. Replace it with a copy.`;
-        return `Other users can change ${path}. Allow that only to yourself: chmod go-w '${path}'`;
+        return `Other users can change ${path}. Allow that only to yourself: chmod go-w ${pasteableArgument(path)}`;
     };
     const directories: Array<[string, BigIntStats]> = [];
     let current = root;
     for (const component of ["", ...child.split(sep).filter(Boolean)]) {
         current = component ? join(current, component) : current;
         const metadata = lstatSync(current, {bigint: true});
-        if (!ordinary(metadata) || !metadata.isDirectory()) throw new Error(`Unsafe CCC Claude settings directory; preserved. ${why(current, metadata, "folder")}`);
+        if (!ordinary(metadata) || !metadata.isDirectory()) throw new CccError("failed", `Unsafe CCC Claude settings directory; preserved. ${why(current, metadata, "folder")}`);
         directories.push([current, metadata]);
     }
     const checkDirectories = () => {
@@ -207,7 +209,7 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
             before = lstatSync(file, {bigint: true});
         }
         if (before) {
-            if (!ordinary(before) || !before.isFile() || before.nlink !== 1n) throw new Error(`Unsafe CCC Claude settings file; preserved. ${why(file, before, "file")}`);
+            if (!ordinary(before) || !before.isFile() || before.nlink !== 1n) throw new CccError("failed", `Unsafe CCC Claude settings file; preserved. ${why(file, before, "file")}`);
             const descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
             try {
                 const opened = fstatSync(descriptor, {bigint: true});

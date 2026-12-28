@@ -72,13 +72,15 @@ export function createNativeContainerCreatePorts(
             const result = runner.spawnSync(prepared.args, {
                 timeout: CREATE_TIMEOUT_MS, killSignal: "SIGKILL",
                 encoding: "utf-8",
-                stdio: ["inherit", "pipe", "inherit"],
+                stdio: ["inherit", "pipe", "pipe"],
             });
+            const said = (result.stderr ?? "").trim();
             if (result.error || result.status !== 0) {
-                captureFailure?.(result.error ?? new Error(`Runtime exited with status ${result.status}`));
+                captureFailure?.(result.error ?? new Error(said || `${invocation.runtime} ended with status ${result.status}`));
                 const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
                 return { kind: "failed", reason: timedOut ? "timeout" : "refused" };
             }
+            if (said) console.error(said);
             const containerId = (result.stdout ?? "").trim().split(/\s+/)
                 .find(token => /^[a-f0-9]{64}$/i.test(token)) ?? null;
             return { kind: "created", containerId };

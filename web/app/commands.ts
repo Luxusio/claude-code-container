@@ -35,7 +35,7 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
         return [{label:name,hint:(p.loose ? "최근" : p.name) + (life === "running" ? "" : " · " + label),logo,run:() => store.show({project:p.id,session:s.id})}];
     }));
     return [...sessions,{label:"새 세션",hint:"프로젝트 없이",icon:"plus",run:back => newSession(undefined,back)},
-        ...named.map(p => ({label:"새 세션",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
+        ...named.map(p => ({label:"새 스레드",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
         ...named.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
 }
 
@@ -86,7 +86,7 @@ export function openCommands(all: Command[], back: Element | null) {
     let found = all, at = 0;
     const list = h("ul",{id:"command-list",role:"listbox",ariaLabel:"이동과 명령"}), none = h("p",{class:"none",hidden:true},"찾는 항목이 없습니다.");
     none.setAttribute("role","status");
-    const field = input({bare:true,label:"이동과 명령",placeholder:"세션, 프로젝트, 도구 찾기",oninput(words) {
+    const field = input({bare:true,label:"이동과 명령",placeholder:"프로젝트, 스레드, 도구 찾기",oninput(words) {
         found = search(all,words);
         at = 0;
         draw();

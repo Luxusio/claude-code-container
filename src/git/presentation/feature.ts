@@ -12,13 +12,12 @@ import { action, reading, type FeatureFactory } from "../../server/presentation/
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
-import { change } from "../adapters/process.js";
 import { asking, type Plan, type Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, noRepository, openRepository, operation, publicStatus, repositoryAbove, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
-import { changing, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
+import { changing, initialize, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
 import { askedLinks, straysIn } from "../adapters/links.js";
 import { digest } from "../adapters/files.js";
 import { forgetResult, keptResult } from "../adapters/settings.js";
@@ -49,8 +48,13 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string}>();
 
-    /** Fetches that the user can still stop. */
+    /** Questions to a remote that the user can still stop. */
     const stops = new Map<string,AbortController>();
+    async function stoppable<T>(id: string | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+        const stop = new AbortController();
+        if (id && !stops.has(id)) stops.set(id,stop);
+        try { return await work(stop.signal); } finally { if (id && stops.get(id) === stop) stops.delete(id); }
+    }
 
     const locate = async ({project,checkout}: Place) => {
         const found = projects.resolve(project,checkout);
@@ -86,12 +90,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     function around(project: string, checkout: string): Surroundings {
         return {
             async worktrees(repo): Promise<Worktree[]> {
-                const all = await worktrees(repo), paths = all.map(w => w.path);
+                const all = await worktrees(repo), paths = all.filter(w => !w.elsewhere).map(w => w.path);
                 const open = await runningSessions(projects,sessions,paths);
                 // A copy can lie inside another one. A folder belongs to the innermost.
                 const copyOf = (folder: string) => paths.filter(path => inside(path,folder)).sort((a,b) => b.length - a.length)[0];
                 return all.map(found => {
-                    const at = projects.find(found.path);
+                    const at = found.elsewhere ? undefined : projects.find(found.path);
                     const here = open.filter(s => s.folders.some(folder => copyOf(folder) === found.path));
                     return {...found,...(at ? {project:at.project.id,checkout:at.checkout.id} : {}),
                         sessions:here.map(({id,title,project}) => ({id,title,project}))};
@@ -110,14 +114,14 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 try { await copies.checkNeeded(path); }
                 catch (error) {
                     if (!(error instanceof ServerError)) throw error;
-                    if (error.code === "environment-running") return "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요.";
-                    if (error.code === "environment-unknown") return "이 폴더의 컨테이너가 아직 실행 중인지 확인하지 못했습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.";
-                    return error.message;
+                    if (error.code === "environment-running") return {code:error.code,message:"이 폴더의 컨테이너가 계속 실행 중입니다. 실행 환경에서 먼저 중지하세요."};
+                    if (error.code === "environment-unknown") return {code:error.code,message:"이 폴더의 컨테이너가 아직 실행 중인지 확인하지 못했습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요."};
+                    return {code:"in-use",message:error.message};
                 }
             },
             async disconnecting(repo,path) {
                 // Every worktree is a place where a connected folder may have been moved to.
-                const all = projects.located((await worktrees(repo)).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
+                const all = projects.located((await worktrees(repo)).filter(w => !w.elsewhere).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
                 const here = all.filter(c => c.path === path);
                 const own = here.find(c => c.state !== "replaced"), lost = here.filter(c => c.state === "replaced");
                 return () => {
@@ -192,17 +196,15 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     }
     async function gitPreview(input: In<"gitPreview">) {
         const {id,repo} = await locate(input);
-        return (await planned(input,repo,id,input.request)).preview;
+        return stoppable(input.requestId,async signal => (await planned(input,repo,id,input.request,signal)).preview);
     }
     async function gitRun(input: In<"gitRun">) {
         const {project,requestId,request,seen} = input, {id,repo} = await asked(input,locate);
         // Only a hash is stored: messages and file contents do not belong into the record of requests.
         const meaning = "git " + request.kind + " " + createHash("sha256").update(JSON.stringify([project,id,request,seen])).digest("hex");
-        const stop = new AbortController();
-        if (request.kind === "fetch" && !stops.has(requestId)) stops.set(requestId,stop);
-        return operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
+        return stoppable(["fetch","push"].includes(request.kind) ? requestId : undefined,signal => operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
             // Until the plan runs nothing is changed.
-            const plan = await asked(input,async () => planned(input,await openRepository(repo.cwd),id,request,stop.signal)), {preview} = plan;
+            const plan = await asked(input,async () => planned(input,await openRepository(repo.cwd),id,request,signal)), {preview} = plan;
             const refuse = ({code,message}: {code: string; message: string}) => new ServerError(code,message);
             // Without an answer to these two the repository was not looked at, so there is nothing to compare.
             if (preview.blocked && ["untrusted","running"].includes(preview.blocked.code)) throw refuse(preview.blocked);
@@ -213,7 +215,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 throw new ServerError("confirm",preview.confirm.message,{field:preview.confirm.field});
             // A refused change may still have moved something, so everybody looks again in both cases.
             try { return await plan.run(); } finally { await changed(project,id,repo,{action:request.kind}); }
-        }),() => outcomeOf(repo,around(project,id),request,seen)).finally(() => { if (stops.get(requestId) === stop) stops.delete(requestId); });
+        }),() => outcomeOf(repo,around(project,id),request,seen)));
     }
 
     async function gitPointAdd({project,session,requestId,note}: In<"gitPointAdd">): Promise<Point> {
@@ -288,7 +290,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 if (existsSync(join(cwd,".git"))) return;
                 const above = inside ? undefined : await repositoryAbove(cwd);
                 if (above) throw noRepository(above);
-                const {code,output} = await change(cwd,["init","--quiet"]);
+                const {code,output} = await initialize(cwd);
                 if (code !== 0) throw new ServerError("git-refused","변경 기록을 시작하지 못했습니다.",{output});
                 events.publish({type:"project.changed",project});
                 events.publish({type:"git.changed",project});

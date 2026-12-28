@@ -20,6 +20,7 @@ import { createWorkspaceOpenPresentation } from "./workspace/presentation/open-p
 import { runWorktreeLifecycleOperation } from "./workspace/composition/worktree-lifecycle.js";
 import * as workspaceCliRemoval from "./workspace/application/cli-removal.js";
 import * as workspaceRemovalPresentation from "./workspace/presentation/workspace-removal-presentation.js";
+import type { WorkspaceCliContainerRuntime } from "./workspace/ports/cli-removal.js";
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
 import { workspaceMark } from "./workspace/adapters/workspace-command.js";
 import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
@@ -36,7 +37,8 @@ import { miseFile } from "./environment/adapters/mise.js";
 import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 
 import { hasAnyActiveSessionsExcept, retireClipboardServerFromPortFile } from "./clipboard-server.js";
-import { DEFAULT_PROFILE_NAME, migrateHomeLayout, normalizeProfile } from "./home-layout.js";
+import { keepFailure } from "./failure/adapters/plain-failure.js";
+import { DEFAULT_PROFILE_NAME, failureLog, migrateHomeLayout, normalizeProfile } from "./home-layout.js";
 import { hasLegacyHomeLayoutContainerMounts } from "./home-layout-container-guard.js";
 import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
 import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
@@ -45,8 +47,9 @@ import { allowHostSocket, hostSocketAllowed, hostSocketAlways } from "./docker-a
 import { isMissingOrEmpty } from "./workspace/adapters/files.js";
 import { clearEmptiedWorkspace } from "./workspace/composition/creation.js";
 import { concerns, interrupted } from "./workspace/adapters/moves.js";
+import { requireGit } from "./git/adapters/host-git.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, workspaceCurrentBranch, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
-import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
+import { getContainerName, ensureDockerRunning, isDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
 import { getActiveSessionsForProjectFamily, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
 import {
     validateProfileName,
@@ -63,7 +66,7 @@ import { getToolByName, getAllTools, type ToolDefinition } from "./tool-registry
 import { endWhenAsked } from "./terminal/adapters/asked.js";
 import { heldVariable, staysOpen } from "./terminal/domain/held.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
-import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
+import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, lacksContainerRuntime, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
 import { parseRuntimeOverride } from "./runtime/domain/container-runtime.js";
 import { devicesCliAsync } from "./device-lab-admin.js";
 import { labsCli } from "./lab-runner-admin.js";
@@ -254,7 +257,7 @@ function showStatus(): void {
             "--filter",
             "name=^ccc-",
             "--format",
-            "{{.Names}}\t{{.Status}}\t{{.Label \"ccc.project.path\"}}",
+            "{{.Names}}\t{{.Status}}",
         ],
         { encoding: "utf-8" },
     );
@@ -265,8 +268,11 @@ function showStatus(): void {
     if (containers.length === 0) {
         console.log("  (none)");
     } else {
+        // Docker and Podman list labels in different ways, and show them alike here.
+        const labels = runtimeSpawnSync(["container", "inspect", "--format", "{{.Name}}\t{{index .Config.Labels \"ccc.project.path\"}}", ...containers.map(line => line.split("\t")[0])], { encoding: "utf-8" });
+        const folders = new Map((labels.stdout ?? "").split("\n").map(line => line.replace(/^\//, "").split("\t") as [string, string]));
         containers.forEach((c) => {
-            const [name, statusStr, folder = ""] = c.split("\t");
+            const [name, statusStr] = c.split("\t"), folder = folders.get(name);
             // Parse profile from container name: ccc-{projectId}--p--{profile}
             const profileMatch = name.match(/--p--(.+)$/);
             const profileSuffix = profileMatch ? `  (profile: ${profileMatch[1]})` : "";
@@ -294,13 +300,16 @@ function handleWorktreeList(cwd: string, profile?: string): void {
 
     console.log("\n=== Workspaces ===\n");
 
+    // Without an answer of the engine nobody knows about containers.
+    let answers = false;
+    try { answers = !lacksContainerRuntime() && isDockerRunning(); } catch { /* The one that CCC_RUNTIME names is not there. */ }
     for (const ws of workspaces) {
         const containerName = getContainerName(ws.path, profile);
         let status = "";
         try {
-            if (isContainerRunning(containerName)) {
+            if (answers && isContainerRunning(containerName)) {
                 status = " (running)";
-            } else if (isContainerExists(containerName)) {
+            } else if (answers && isContainerExists(containerName)) {
                 status = " (stopped)";
             }
         } catch {
@@ -428,6 +437,7 @@ const workspaceOpen = createWorkspaceOpen({
         assertWorkspaceReady(path, spawnSync, cwd, { allowTrackedGitlinks });
         return undefined;
     },
+    mark: branch => workspaceMark(branch),
     currentBranch: path => workspaceCurrentBranch(path),
     repairNested: (cwd, path, branch) => withSourceLocks(cwd, async () => repairWorkspace(cwd, path, branch)),
     broken: (cwd, path) => detectBrokenWorktrees(cwd, path),
@@ -554,6 +564,8 @@ export function removeWorkspaceThenContainers<T extends { errors: string[] }>(
 
 const invokeWorkspaceCliRemoval = Reflect.apply;
 
+const noContainers: WorkspaceCliContainerRuntime = { listNames: () => ({ kind: "listed", names: [] }), stop: () => undefined, remove: () => undefined };
+
 async function handleWorktreeRemove(cwd: string, branch: string, force: boolean): Promise<void> {
     const log = (message: string): undefined => {
         const receiver = console;
@@ -566,6 +578,8 @@ async function handleWorktreeRemove(cwd: string, branch: string, force: boolean)
         return undefined;
     };
     let settled = false;
+    // Without Docker or Podman there is no container to remove first, and nobody has to install one to delete a folder.
+    const lacksRuntime = lacksContainerRuntime();
     const removeWith = (remove: typeof removeWorkspace) => workspaceCliRemoval.createWorkspaceRemoval({
         resolveSource: sourcePath => resolve(sourcePath),
         selectWorkspacePath: () => getWorkspacePath,
@@ -581,14 +595,14 @@ async function handleWorktreeRemove(cwd: string, branch: string, force: boolean)
         selectRuntimeReadiness: () => {
             const ready = ensureDockerRunning;
             return () => {
-                ready();
+                if (!lacksRuntime) ready();
                 return undefined;
             };
         },
         selectContainerName: () => getContainerName,
         selectManagedIdentity: () => getManagedProjectContainerIdentity,
         selectExists: () => isContainerExists,
-        selectContainerRuntime: () => createNativeWorkspaceCliContainerRuntime(undefined, undefined, force),
+        selectContainerRuntime: () => lacksRuntime ? noContainers : createNativeWorkspaceCliContainerRuntime(undefined, undefined, force),
         selectRemoveWorkspace: () => remove,
         publish: (event) => workspaceRemovalPresentation.renderWorkspaceRemovalProgress(event, force, log, error),
         selectStrandedRegistrations: () => strandedBranchRegistrations,
@@ -1040,7 +1054,7 @@ export async function main(): Promise<void> {
     if (unknown !== undefined) {
         console.error(`Error: ccc ${command} does not know "${terminalSafeLiteral(unknown)}". Nothing was changed. To see the usage: ccc --help`
             + (command === "shell" ? "\nTo run a command in the container, leave out the word shell, for example: ccc npm install" : "")
-            + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc ${workspaceMark(terminalSafeLiteral(unknown))} rm` : ""));
+            + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc ${workspaceMark(unknown)} rm` : ""));
         process.exit(1);
     }
     let cwd = process.cwd();
@@ -1056,6 +1070,7 @@ export async function main(): Promise<void> {
                 handleWorktreeList(cwd, profile);
                 return;
             }
+            requireGit();
 
             // ccc @branch rm [-f] — worktree-specific command
             if (command === "rm") {
@@ -1081,7 +1096,13 @@ export async function main(): Promise<void> {
     } else if (interrupted([cwd], dirname(cwd)).length > 0) {
         await withProjectFamilyLifecycleLockAsync(getProjectId(cwd), () => settleWorkspace(cwd));
     }
-    worktreeWorkspace ||= isWorktreeWorkspace(cwd);
+    try {
+        worktreeWorkspace ||= isWorktreeWorkspace(cwd);
+    } catch (error) {
+        // Without Git nobody can tell, and then that is what the user has to hear.
+        requireGit();
+        throw error;
+    }
 
     switch (command) {
         case "-h":
@@ -1243,9 +1264,11 @@ export async function main(): Promise<void> {
                     }
                     checkForgettable();
                     const refuseWhileInUse = () => {
-                        const sessions = liveSessionsOfProfile(name).length;
-                        if (sessions === 0) return;
-                        console.error(`Error: ${sessions} session(s) still use profile "${name}". Nothing was removed. Close them first.`);
+                        const { sessions, kept } = liveSessionsOfProfile(name);
+                        if (!sessions.length && !kept.length) return;
+                        const container = `CCC keeps ${kept.length} container(s) of it running. In CCC, open 계정 및 설정 > 실행 환경, choose "${name}" as 컨테이너의 프로필 and press 중지.`;
+                        console.error(sessions.length ? `Error: ${sessions.length} session(s) still use profile "${name}". Nothing was removed. Close them first.${kept.length ? "\n" + container : ""}`
+                            : `Error: Profile "${name}" is still in use. Nothing was removed.\n${container}`);
                         process.exit(1);
                     };
                     refuseWhileInUse();
@@ -1316,11 +1339,11 @@ export function runCli(): Promise<void> {
     const place = typedPlace(process.cwd());
     if (place !== process.cwd()) process.chdir(place);
     return main().catch((err) => {
-        try { cleanupSession(); } catch (cleanupError) {
-            // Often the same failure once more.
-            if (!(cleanupError instanceof Error && err instanceof Error && cleanupError.message === err.message)) console.error(`[ccc] cleanup failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
-        }
-        console.error(formatContainerStartupError(err, Boolean(process.env.DEBUG)));
+        let failed: unknown = err;
+        // What goes wrong while CCC ends the session is no news to the user beside the failure itself.
+        try { cleanupSession(); } catch (cleanupError) { failed = new AggregateError([err, cleanupError], "A command and the end of its session failed", { cause: err }); }
+        console.error(formatContainerStartupError(failed, Boolean(process.env.DEBUG), process.platform,
+            all => keepFailure(failureLog(), `ccc ${process.argv[2] ?? ""}`.trim(), all) ? failureLog() : undefined));
         process.exit(1);
     });
 }

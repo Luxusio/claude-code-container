@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nativePlaces } from "../repository/adapters/places.js";
 import { objections } from "../repository/domain/removal.js";
-import { outsideUsers, runningContainers } from "../repository/adapters/users.js";
+import { getContainerName } from "../docker.js";
+import { outsideUsers, runningContainers, stoppedContainers } from "../repository/adapters/users.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import { systemFolders } from "./helpers/programs.js";
 import { client } from "./helpers/repository-client.js";
@@ -121,6 +122,13 @@ it.skipIf(process.platform === "win32").each([
     expect(await runningContainers(async () => { throw new Error("The look timed out."); })).toEqual(names);
 });
 
+it.skipIf(process.platform === "win32")("finds the stopped containers of a folder for every profile, and of no other one", async () => {
+    const own = getContainerName(at("work"));
+    writeFileSync(at("bin","docker"),`#!/bin/sh\ncase "$*" in *status=exited*) printf '%s\\n' ${own}--p--b ${own} ${own}x other;; esac\n`,{mode:0o755});
+    vi.stubEnv("PATH",at("bin") + ":/bin:/usr/bin");
+    expect(await stoppedContainers([at("work"),at("empty")],async () => { throw new Error("The look timed out."); })).toEqual(new Map([[at("work"),[own,own + "--p--b"]]]));
+});
+
 it("does not name sessions that nobody saw when the container engine does not answer", async () => {
     const find = async (): Promise<never> => { throw new Error("The look timed out."); };
     writeFileSync(at("bin","docker"),"#!/bin/sh\necho 'context deadline exceeded' >&2; exit 1\n",{mode:0o755});
@@ -152,13 +160,18 @@ it("follows a repository to its new address, and only if the same one is there",
     expect((await refusal(repositories.readdress(project,own,url))).code).toBe("remote-unreachable");
     expect((await refusal(repositories.readdress(project,own,other.url))).code).toBe("address-other");
     expect([await now(),git(folder,"for-each-ref"),git(folder,"remote","get-url","origin")]).toEqual([url,branches,url]);
+    git(folder,"config","remote.origin.pushurl",url);
     await repositories.readdress(project,own,moved);
     await repositories.readdress(project,own,moved);
-    expect([await now(),git(folder,"remote","get-url","origin")]).toEqual([moved,moved]);
+    expect([await now(),git(folder,"remote","get-url","origin"),git(folder,"remote","get-url","--push","origin")]).toEqual([moved,moved,moved]);
     expect((await fork("a")).checkouts[0].branch).toBe("a");
-    // The new address leads to the same original, and the former one is not cloned over it.
+    // The new address leads to the same original. What is at the former one now is another repository.
     expect((await repositories.add({requestId:id(),project,url:moved})).repository).toBe(own);
-    expect((await refusal(repositories.add({requestId:id(),project,url}))).code).toBe("address-changed");
+    git(at(),"clone","--quiet","--bare",at("second"),bare);
+    const newer = await repositories.add({requestId:id(),project,url});
+    expect(newer.repository).not.toBe(own);
+    expect((await repositories.add({requestId:id(),project,url})).repository).toBe(newer.repository);
+    expect(await now()).toBe(moved);
     await repositories.add({requestId:id(),project,url:other.url});
     expect((await refusal(repositories.readdress(project,own,other.url))).code).toBe("address-taken");
     const mine = projects.open(repository("mine")).project.id, [{id:kept}] = repositories.list(mine);

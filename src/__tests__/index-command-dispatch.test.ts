@@ -23,7 +23,9 @@ const fixture = vi.hoisted(() => ({
 // Use a private native directory for cwd/content, but make every external effect
 // explicit. A dispatch regression must not reach a real engine or profile.
 vi.mock("os", async original => ({ ...await original<typeof import("os")>(), homedir: () => fixture.home }));
-vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) => fixture.native(...args) }));
+vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>(), spawnSync: (...args: unknown[]) =>
+    // Whether Git is there is asked before every command for a workspace.
+    args[0] === "git" && String(args[1]) === "--version" ? { status: 0, stderr: "" } : fixture.native(...args) }));
 vi.mock("../utils.js", async original => ({
     ...await original<typeof import("../utils.js")>(),
     get DATA_DIR() { return join(fixture.home, ".ccc"); },
@@ -159,7 +161,7 @@ beforeEach(() => {
     fixture.profiles = new Set();
     fixture.profileLookup.mockImplementation((name: string) => fixture.profiles.has(name));
     fixture.homeSessions.mockReturnValue(false);
-    fixture.liveProfile.mockReturnValue([]);
+    fixture.liveProfile.mockReturnValue({ sessions: [], kept: [] });
     fixture.workspaceThere = true;
     fixture.migrate.mockImplementation(() => undefined);
     fixture.native.mockImplementation(() => { throw new Error("Unexpected native command"); });
@@ -292,10 +294,12 @@ describe("normalized main command dispatch", () => {
         expectNoAlternativeEffects();
     });
 
-    it("keeps a profile that a session still uses", async () => {
+    it.each([[["claim"], [], "1 session(s) still use"], [[], ["claim"], "press 중지"], [["claim"], ["other"], "press 중지"]])("keeps a profile that is still in use, and says what to end: %j %j", async (sessions, kept, words) => {
         fixture.profiles.add("work");
-        fixture.liveProfile.mockReturnValue(["claim"]);
+        fixture.liveProfile.mockReturnValue({ sessions, kept });
+        const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
         await expect(run(["profile", "rm", "work", "--yes"])).rejects.toMatchObject({ status: 1 });
+        expect(said.mock.calls.flat().join("\n")).toContain(words);
         expect(fixture.liveProfile).toHaveBeenCalledExactlyOnceWith("work");
         expectNoAlternativeEffects();
     });
@@ -628,7 +632,7 @@ describe("actual CLI workspace removal composition", () => {
     });
 
     it("deletes nothing while the shared look finds work, and asks nothing with -f", async () => {
-        fixture.removalRefusals = ["workspace: This folder has changes that are not committed. Or use -f to delete it."];
+        fixture.removalRefusals = ["workspace: This folder has changes that are not committed. Commit them first, or use -f to delete them."];
         await expect(run(["@feature", "rm"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()).toContain("stderr:  error: " + fixture.removalRefusals[0]);
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();
@@ -677,7 +681,7 @@ describe("actual CLI workspace removal composition", () => {
         await expect(run(["@feature", "rm", "-f"])).rejects.toMatchObject({ status: 1 });
         expect(outwardTrace()[0]).toBe("stderr:Error: Nested repository is not owned by the workspace source");
         expect(outwardTrace()[1]).toContain("-f does not lift this");
-        expect(outwardTrace()[1]).toContain("run `ccc @<branch>` in the source folder");
+        expect(outwardTrace()[1]).toMatch(/run `ccc ("?)@<branch>\1` in the source folder/);
         expect(fixture.removalReady).not.toHaveBeenCalled();
         expect(fixture.removalRunner).not.toHaveBeenCalled();
         expect(fixture.removalWorkspace).not.toHaveBeenCalled();
@@ -717,9 +721,9 @@ describe("actual CLI workspace removal composition", () => {
         await run(["@feature", "rm"]);
         expect(output()).toContain("Workspace removed.");
         expect(console.error).toHaveBeenCalledTimes(1);
-        const notice = outwardTrace().at(-1)!;
-        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree unlock -- '/old/worktree $(touch marker)'");
-        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree remove --force -- '/old/worktree $(touch marker)'");
+        const notice = outwardTrace().at(-1)!, owner = process.platform === "win32" ? "'/source/owner''s $(repo)'" : "'/source/owner'\\''s $(repo)'";
+        expect(notice).toContain("git -C " + owner + " worktree unlock -- '/old/worktree $(touch marker)'");
+        expect(notice).toContain("git -C " + owner + " worktree remove --force -- '/old/worktree $(touch marker)'");
         expect(notice).toContain('git -C "/source/other repo" worktree remove --force -- /old/tree');
         expect(fixture.removalTrace.indexOf("stdout:Workspace removed.")).toBeLessThan(fixture.removalTrace.indexOf(notice));
         expect(process.exit).not.toHaveBeenCalled();

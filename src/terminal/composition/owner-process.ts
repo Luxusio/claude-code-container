@@ -12,7 +12,7 @@ import { noted } from "../../failure/adapters/incidents.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
 import { lastingAbsence } from "../domain/absence.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
-import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
+import { keepWindowsLibrary, nativeTerminalHost, survivor } from "../adapters/node-pty.js";
 import { libraryMissing, ownerStatus } from "../adapters/owner-client.js";
 import { heldPorts } from "../adapters/held-ports.js";
 import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
@@ -109,6 +109,7 @@ async function main() {
     const won = await withSharedMutationLockAsync(lockFile(directory),async () => {
         if ((await ownerStatus(directory)).kind !== "absent") return false;
         removeStaleSockets(directory);
+        keepWindowsLibrary(directory);
         const host = nativeTerminalHost(journal,directory);
         sessions = terminalSessions(host,earlier(directory));
         await listen(sessions);

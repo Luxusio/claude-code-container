@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Ask } from "../agent/application/asks.js";
-import { inPage, standInPage } from "./helpers/page-elements.js";
+import { inPage, standInPage, type StandInElement } from "./helpers/page-elements.js";
 
 beforeEach(() => { standInPage(); });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -32,4 +32,28 @@ it("names every step in the signed-in browser and shows typed text word for word
     const local = lend({local:"yes"}); expect(local.textContent).toContain("컨테이너 없이");
     local.all.find(e => e.tag === "button" && e.textContent === "이 프로젝트에는 항상 빌려주기")!.press();
     expect(decide).toHaveBeenLastCalledWith(true,{keep:"project"});
+});
+
+it("asks about work outside of the container once, for this conversation, or not", async () => {
+    const {askCard} = await import("../../web/talk/ask.js"), decide = vi.fn(() => Promise.resolve(false));
+    const card = inPage(askCard({id:"a",tool:"thread_message",about:{thread:"영수증",text:"영수증 고치기"}},{terminal() {},picture,decide}));
+    expect(card.textContent).toContain("‘영수증’ 스레드에 이 일을 맡길까요?"); expect(card.textContent).toContain("영수증 고치기");
+    for (const [label,...given] of [["이번만 허락",true],["이 대화에서 계속 허락",true,{for:"always"}],["거절",false]] as const) {
+        card.all.find(e => e.tag === "button" && e.textContent === label)!.press(); await new Promise(done => setTimeout(done)); expect(decide).toHaveBeenLastCalledWith(...given);
+    }
+});
+
+it("says that an answer in own words is too long instead of cutting it", async () => {
+    const {askCard} = await import("../../web/talk/ask.js"), decide = vi.fn(async () => true), question = "어디?";
+    const card = inPage(askCard({id:"long",tool:"AskUserQuestion",about:{},choices:[{question,options:[{label:"여기"}]}]},{terminal() {},picture,decide}));
+    const field = card.querySelector("input")! as StandInElement & {value: string; maxLength?: number; oninput(event: object): void}, send = card.all.find(e => e.tag === "button" && e.textContent === "답하기")!;
+    // As a browser does it with pasted text.
+    const paste = (text: string) => { field.value = field.maxLength ? text.slice(0,field.maxLength) : text; field.oninput({target:field}); };
+    paste("가".repeat(8003));
+    send.press();
+    expect(decide).not.toHaveBeenCalled();
+    expect(send.attributes.get("aria-description")).toContain("3자를 줄이거나 나누어 보내세요.");
+    paste("가".repeat(8000));
+    send.press();
+    expect(decide).toHaveBeenCalledWith(true,{[question]:"가".repeat(8000)});
 });

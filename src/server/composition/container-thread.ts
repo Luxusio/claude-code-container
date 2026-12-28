@@ -4,6 +4,9 @@ import { parentPort } from "node:worker_threads";
 import { engine, preparedContainer, runningContainer } from "../adapters/container-lookup.js";
 import type { Answer, Question } from "../adapters/containers.js";
 import { ServerError } from "../adapters/errors.js";
+import { engineGlanceMs, waitForEngineAtMost } from "../../runtime/adapters/engine-wait.js";
+
+waitForEngineAtMost(engineGlanceMs);
 
 const looks = {engine,running:runningContainer,prepared:preparedContainer};
 parentPort!.on("message",({id,look,place}: Question) => {

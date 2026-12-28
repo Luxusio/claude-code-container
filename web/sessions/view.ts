@@ -67,21 +67,25 @@ function overview(app: App, project: Project, shown: () => boolean) {
 
 /** The middle of the session screen: the terminal of a session, or the main conversation of a project. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1, from: Element | null = null;
+    let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1, from: Element | null = null, talked: string | undefined;
     const {store} = page();
-    const surface = createSurface(app,() => draw());
+    const surface = createSurface(app,() => draw(),(id,reviews) => { if (reviews) choose(id,"terminal"); else draw(); });
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);
     const talk = createTalk(app,{terminal:() => { const s = store.session(scope.project,scope.session); if (s) choose(s.id,"terminal"); },changed:() => draw()});
     const terminal = h("div",{class:"term"},path,bar,work.root,body,talk.own,talk.root,...surface.nodes);
     const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
-    /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows. */
+    /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows.
+     *  One that ended listens no more. After the page was opened anew its conversation is still what the user wants to see, not the last lines of its program.
+     *  If the program gave up by itself, those lines say why; 130 is the Ctrl+C of the user. A conversation that was to go on has its earlier words also when that failed. */
+    const silent = new Set<string>(), hasTalk = (s: Session) => talk.listens(s.id) || s.state !== "running" && (!s.exitCode || s.exitCode === 130) && !silent.has(s.id) && talk.known(s.id);
     function showsTalk(s: Session) {
         if (!talks(s)) return false;
+        if (s.state === "running" && !talk.listens(s.id)) silent.add(s.id);
         const wanted = choice(s.id);
-        // What the user is typing right now stays in front of them.
-        return wanted ? wanted === "talk" : talk.listens(s.id) && !surface.typing(s.id);
+        // What the user is typing or answering right now stays in front of them.
+        return wanted ? wanted === "talk" : hasTalk(s) && !surface.typing(s.id) && !surface.asks(s.id);
     }
     const threads = createProjectTalk(app,p => overview(app,p,() => scope.project === p.id && !scope.session)), missing = empty("이 프로젝트를 찾을 수 없습니다.");
     const project = h("div",{class:"project-view",hidden:true},threads.root,missing);
@@ -151,9 +155,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 h("p",{class:"ui-quiet session-id"},"세션 ID " + s.id));
         } else {
             const isTalk = showsTalk(s);
+            // The conversation has taken the place of the terminal of the same session, and with it the keyboard.
+            const here = chosen || isTalk && talked === "terminal " + s.id && !worksElsewhere(root,from);
+            talked = (isTalk ? "talk " : "terminal ") + s.id;
             // Only what is on screen can take the focus.
             for (const node of surface.nodes) node.classList.toggle("behind",isTalk);
-            talk.show(talks(s) ? s : undefined,isTalk,chosen);
+            talk.show(talks(s) ? s : undefined,isTalk,here);
             surface.show(isTalk ? undefined : s,chosen);
             offer(isTalk ? {session:s.id,other:"terminal"} : talk.listens(s.id) || talk.known(s.id) ? {session:s.id,other:"talk"} : undefined);
         }

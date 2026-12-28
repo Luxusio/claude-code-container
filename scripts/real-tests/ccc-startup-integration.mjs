@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { trialHome } from "./trial-home.cjs";
 
 const base = process.env.CCC_TEST_STARTUP_IMAGE;
 if (!base) { console.log('SKIP: set CCC_TEST_STARTUP_IMAGE to an immutable CCC image ID'); process.exit(0); }
@@ -72,7 +73,7 @@ if(args.includes('inspect')) {
 }
 process.stdout.write(output); if(result.error) console.error(result.error.message); process.exit(result.status??1);
 `, { mode: 0o755 });
-    const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), XDG_STATE_HOME: join(home, '.local/state'), CODEX_HOME: join(home, '.codex'), CCC_RUNTIME: 'docker', container: '', SSH_AUTH_SOCK: '', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', PATH: `${bin}:${process.env.PATH}`, CCC_FIXTURE_DOCKER: realDocker, CCC_FIXTURE_IMAGE: fixture, CCC_FIXTURE_VOLUME_MAP: JSON.stringify(volumeMap) };
+    const env = { ...process.env, ...trialHome(home), XDG_CONFIG_HOME: join(home, '.config'), XDG_STATE_HOME: join(home, '.local/state'), CODEX_HOME: join(home, '.codex'), CCC_RUNTIME: 'docker', container: '', SSH_AUTH_SOCK: '', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', PATH: `${bin}:${process.env.PATH}`, CCC_FIXTURE_DOCKER: realDocker, CCC_FIXTURE_IMAGE: fixture, CCC_FIXTURE_VOLUME_MAP: JSON.stringify(volumeMap) };
     const root = new URL('../../dist/', import.meta.url).href;
     const probe = spawnSync(process.execPath, ['--input-type=module', '-e', `const d=await import(process.argv[1]+'docker.js'); console.log(d.getContainerName(process.argv[2],'smoke'));`, root, project], { env, encoding: 'utf8' });
     assert.equal(probe.status, 0, probe.stderr); const name = probe.stdout.trim();
@@ -94,8 +95,7 @@ const name=d.startProjectContainer(project,ensureDirs,{profile,onReady:id=>ready
 assert.match(ready,/^[a-f0-9]{64}$/); assert.equal(exec(['inspect','--format','{{.Id}}',name]),ready);
 console.log('PASS: pinned startup ID');
 const first=ready;
-// Like the CLI, refuse replacement of running work. A strict daemon socket alias
-// mismatch must continue through the real safe-defer daemon-ID proof, not bypass it.
+// Like the CLI, refuse replacement of running work. Nothing may ask for one here.
 const refuseRunningReplacement=()=>{
  const [observed]=JSON.parse(exec(['inspect',first]));
  const socket=(observed.Mounts||[]).find(mount=>mount.Destination==='/var/run/docker.sock');
@@ -138,7 +138,7 @@ const approveStoppedReplacement=(replace)=>{
  return true;
 };
 let stoppedHandoff;
-d.startProjectContainer(project,ensureDirs,{profile,replacementGuard:approveStoppedReplacement,onReady:(id,handoff)=>{ready=id;stoppedHandoff=handoff;}});
+d.startProjectContainer(project,ensureDirs,{profile,replacementGuard:approveStoppedReplacement,assertReplacementApproved(){},onReady:(id,handoff)=>{ready=id;stoppedHandoff=handoff;}});
 assert.match(ready,/^[a-f0-9]{64}$/);
 assert.equal(exec(['inspect','--format','{{.Id}}|{{.State.Running}}',name]),ready+'|true');
 assert.equal(stoppedHandoff.startedByInvocation,true);

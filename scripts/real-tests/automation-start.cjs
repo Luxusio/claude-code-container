@@ -102,7 +102,9 @@ sandbox(async t => {
     await ask.fill("코드를 정리해 줘");
     await press("만들기");
     // The project is allowed by now. The sentence names no tool, and the usual one is not installed here.
-    await main.getByText("AI 세션을 시작하지 못했습니다.").waitFor();
+    // The reason and the way on stand where the user looks.
+    await main.locator(".ui-notice").getByText("CCC가 Claude Code를 쓰려면",{exact:false}).waitFor();
+    await main.getByRole("button",{name:"다시 시도"}).waitFor();
     await press("AI 없이 만들기");
     await line("when").getByText("시작할 때를 문장에서 찾지 못했습니다",{exact:false}).waitFor();
     await press("← 자동화 목록");

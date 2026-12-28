@@ -14,8 +14,8 @@ import { createHash, createHmac, randomBytes } from "crypto";
 import { spawn, spawnSync } from "child_process";
 import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, unlinkSync } from "fs";
 import { Agent as HttpAgent, request as httpRequest } from "http";
-import { homedir } from "os";
 import { delimiter, dirname, join, resolve } from "path";
+import { cccHome } from "@ccc/device-lab/providers/state/ccc-home.mjs";
 import { performance } from "node:perf_hooks";
 import { ownerBasis, ownerId, PACKAGE_ROOT, projectMountPath } from "@ccc/device-lab/providers/context.mjs";
 import { DEVICE_BROKER_PROTOCOL_VERSION, isCompatibleBrokerProtocol } from "@ccc/device-lab/providers/contracts/broker-protocol.mjs";
@@ -140,7 +140,7 @@ const brokerSupervision = createBrokerSupervision({
 
 
 function brokerStateRoot() {
-    return join(homedir(), ".ccc/devices");
+    return join(cccHome(), "devices");
 }
 
 function selectedBrokerEndpoint(options = {}) {

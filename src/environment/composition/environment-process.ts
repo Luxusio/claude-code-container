@@ -3,15 +3,13 @@
 import "@ccc/device-lab/program-search.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { containerFiles, observeContainer } from "../adapters/container.js";
+import { startupCause } from "../../container-restart-guidance.js";
+import { keepFailure, plainReason } from "../../failure/adapters/plain-failure.js";
+import { CccError } from "../../failure/domain/index.js";
+import { failureLog } from "../../home-layout.js";
 import { operationStore } from "../adapters/state.js";
 import type { FolderChange, Job, Operation } from "../domain/environment.js";
 
-/** The first lines tell the reason. Later ones may repeat a whole command. */
-function reason(error: unknown): string {
-    // A failed cleanup follows the failure that matters.
-    if (error instanceof AggregateError && error.errors.length) return reason(error.errors[0]);
-    return (error instanceof Error ? error.message : String(error)).split("\n").slice(0,3).join(" ").trim().slice(0,400);
-}
 
 async function run(job: Job) {
     const store = operationStore();
@@ -36,8 +34,9 @@ async function run(job: Job) {
         else { await jobs.stop(job,progress); ready(); }
     } catch (error) {
         if (finished) throw error;
-        const code = (error as {code?: unknown}).code;
-        update({state:code === "unconfirmed" ? "unconfirmed" : "failed",code:typeof code === "string" ? code : "prepare-failed",message:reason(error)});
+        const known = startupCause(error), code = known instanceof CccError ? known.code : "prepare-failed";
+        keepFailure(failureLog(),job.action + " " + job.root,error);
+        update({state:code === "unconfirmed" ? "unconfirmed" : "failed",code,message:plainReason(known)});
         process.exitCode = 1;
     }
 }
@@ -52,7 +51,12 @@ if (mode === "observe" || mode === "files") {
     const {log} = console;
     console.log = console.error;
     const {changeFolder} = await import("./folder-change.js");
-    log(JSON.stringify(await changeFolder(JSON.parse(first) as FolderChange).then(changed => ({changed}),(error: unknown) => ({problem:reason(error),...(error instanceof Error && error.name === "FolderInUseError" ? {inUse:true} : {})}))));
+    log(JSON.stringify(await changeFolder(JSON.parse(first) as FolderChange).then(changed => ({changed}),(error: unknown) => ({problem:plainReason(error),...(error instanceof Error && error.name === "FolderInUseError" ? {inUse:true} : {})}))));
+} else if (mode === "discard") {
+    const {log} = console;
+    console.log = console.error;
+    const {discard} = await import("./container-jobs.js");
+    log(JSON.stringify(discard(first,JSON.parse(second) as string[])));
 } else if (mode === "shell") {
     const {endWithShell} = await import("./page-shell.js");
     await endWithShell(first,second,Number(third),fourth).finally(() => process.exit());

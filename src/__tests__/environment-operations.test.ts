@@ -30,7 +30,7 @@ beforeEach(() => {
 import {appendFileSync,existsSync,readFileSync} from "node:fs";
 const [mode,value]=process.argv.slice(2);
 if(mode==="run") appendFileSync(${JSON.stringify(join(home,"jobs"))},value+"\\n");
-else if(mode==="files") console.log(JSON.stringify({total:1,moved:false,groups:[{path:"/tmp",count:1}]}));
+else if(mode==="files") console.log(value==="${other}" ? JSON.stringify({total:0,moved:false,groups:[]}) : JSON.stringify({total:1,moved:false,groups:[{path:"/tmp",count:1}]}));
 else console.log(readFileSync(${JSON.stringify(join(home,"container.json"))},"utf8"));`);
     container({state:"none",claims:[]});
     project = nativeProjects().open(join(home,"app")).project.id;
@@ -244,6 +244,9 @@ it("stops and replaces only what the user has seen", async () => {
     const stop = await ask("environmentReview",{project,purpose:"stop"});
     expect(stop).toEqual({container:{state:"running",id,kept:true},sessions:[{key:session,claims:["web"],session,title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
     expect((await ask("environmentReview",{project,purpose:"replace"})).files).toEqual({total:1,moved:false,groups:[{path:"/tmp",count:1}]});
+    // The files are read before CCC knows whether it is still the same container.
+    container({state:"running",id:other,kept:true,claims:[]});
+    expect((await ask("environmentReview",{project,purpose:"replace"})).files.total).toBe(0);
 
     container({state:"running",id,kept:true,claims:[{key:"web",session},{key:"own",pid:5,tool:"claude"},{key:"late",tool:"claude"}]});
     const late = await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[session]});
@@ -308,7 +311,7 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
 });
 
-it("lists the kept container of an archived project, and forgets nothing about it when it is stopped", async () => {
+it("lists the kept container of an archived project until it is stopped", async () => {
     const {ask} = server(), projects = nativeProjects();
     await ask("environmentPrepare",{project,requestId:randomUUID()});
     await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
@@ -323,7 +326,7 @@ it("lists the kept container of an archived project, and forgets nothing about i
     container({state:"stopped",id,kept:false,claims:[]});
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     projects.archive(project,false);
-    expect((await ask("environmentState",{project})).operation).toMatchObject({action:"stop"});
+    expect((await ask("environmentState",{project})).container).toMatchObject({state:"stopped"});
 });
 
 it("disconnects a folder although nobody can look at its container, and lists that once it can be seen", async () => {

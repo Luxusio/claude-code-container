@@ -33,6 +33,9 @@ function result(status: number | null = 1, stderr = ""): SpawnSyncReturns<string
     return { pid: 1, output: [], stdout: "", stderr, status, signal: null };
 }
 
+/** Docker tells everything at once, so that nobody has to ask it again. */
+const question = (runtime: RuntimeName) => runtime === "docker" ? ["info", "--format", "{{json .}}"] : ["info"];
+
 function thrown(operation: () => unknown): unknown {
     try { operation(); } catch (error) { return error; }
     throw new Error("Expected an exception");
@@ -42,7 +45,7 @@ function fixture(runtime: RuntimeName = "docker", flavor = "docker-native", stat
     const trace: string[] = [];
     const info = { runtime, flavor };
     preloadNativeRuntimeFixture(runtimeFacade, { runtime });
-    native.cli.mockImplementation(() => { trace.push("cli"); return "fixture-runtime"; });
+    native.cli.mockImplementation(() => { return runtime; });
     native.spawn.mockImplementation(() => { trace.push("probe"); return result(status, stderr); });
     native.info.mockImplementation(() => { trace.push("info"); return info; });
     vi.spyOn(console, "error").mockImplementation(function (this: unknown, message) {
@@ -54,8 +57,8 @@ function fixture(runtime: RuntimeName = "docker", flavor = "docker-native", stat
     return { trace, info };
 }
 
-function assertOnlyInfoProbe() {
-    expect(native.spawn.mock.calls.map(call => normalizeNativeRuntimeCall(call, "fixture-runtime"))).toEqual([["fixture-runtime", ["info"], options]]);
+function assertOnlyInfoProbe(runtime: RuntimeName = "docker") {
+    expect(native.spawn.mock.calls.map(call => normalizeNativeRuntimeCall(call))).toEqual([[runtime, question(runtime), options]]);
 }
 
 beforeEach(() => {
@@ -86,7 +89,7 @@ describe("container runtime readiness public facade", () => {
     it.each(["docker", "podman"] as const)("probes the selected %s executable with info", runtime => {
         fixture(runtime);
         expect(docker.isDockerRunning()).toBe(false);
-        expect(native.spawn.mock.calls.map(call => normalizeNativeRuntimeCall(call))).toEqual([[runtime, ["info"], options]]);
+        expect(native.spawn.mock.calls.map(call => normalizeNativeRuntimeCall(call))).toEqual([[runtime, question(runtime), options]]);
         expect(native.info).not.toHaveBeenCalled();
     });
 
@@ -96,7 +99,7 @@ describe("container runtime readiness public facade", () => {
         expect(docker.ensureDockerRunning()).toBeUndefined();
         expect(console.error).not.toHaveBeenCalled();
         expect(process.exit).not.toHaveBeenCalled();
-        assertOnlyInfoProbe();
+        assertOnlyInfoProbe("podman");
     });
 
     it.each(cases)("prints exact %s/%s guidance and throws so callers can release guards", (runtime, flavor, hint) => {
@@ -105,7 +108,7 @@ describe("container runtime readiness public facade", () => {
         expect(process.exit).not.toHaveBeenCalled();
         expect(f.trace).toEqual(["probe", "info", `Error: ${runtime} is not running.`, hint]);
         expect(native.info).toHaveBeenCalledTimes(1);
-        assertOnlyInfoProbe();
+        assertOnlyInfoProbe(runtime);
     });
 
     it.each([
@@ -120,7 +123,7 @@ describe("container runtime readiness public facade", () => {
         expect(process.exit).not.toHaveBeenCalled();
         expect(f.trace).toEqual([
             "probe",
-            ...(visible ? ["cli", "[ccc:debug] fixture-runtime info failed: native failure"] : []),
+            ...(visible ? ["[ccc:debug] docker info failed: native failure"] : []),
             "info", "Error: docker is not running.", cases[1][2],
         ]);
         assertOnlyInfoProbe();
@@ -129,15 +132,15 @@ describe("container runtime readiness public facade", () => {
 });
 
 describe("container runtime readiness facade failure behavior", () => {
-    it("preserves Error and non-Error runtime-name failures during native diagnostics", () => {
+    it("preserves Error and non-Error runtime-name failures", () => {
         for (const failure of [new Error("native failure"), { failure: "cli" }]) {
             native.spawn.mockClear();
             const f = fixture("podman", "podman-rootless", 1, "native failure");
             vi.stubEnv("DEBUG", "1");
             native.cli.mockImplementation(() => { f.trace.push("cli"); throw failure; });
             expect(thrown(() => docker.ensureDockerRunning())).toBe(failure);
-            expect(f.trace).toEqual(["probe", "cli"]);
-            assertOnlyInfoProbe();
+            expect(f.trace).toEqual(["cli"]);
+            expect(native.spawn).not.toHaveBeenCalled();
             expect(native.info).not.toHaveBeenCalled();
             expect(console.error).not.toHaveBeenCalled();
             expect(process.exit).not.toHaveBeenCalled();

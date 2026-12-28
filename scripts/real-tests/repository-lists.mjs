@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { trialHome } from "./trial-home.cjs";
 
 const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
 await sandbox(async t => {
@@ -18,7 +19,7 @@ await sandbox(async t => {
     const ended = async session => (await sessions()).find(s => s.id === session)?.state === "exited";
 
     // A checkout whose repository is damaged, with a session that ended in it. Then its folder is gone.
-    execFileSync("/usr/bin/git",["init","-q",second],{env:{HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"}});
+    execFileSync("/usr/bin/git",["init","-q",second],{env:{...trialHome(t.home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"}});
     rmSync(join(second,".git/HEAD"));
     const {checkouts} = await api("checkoutConnect",{project:id,path:second}).then(project), {id:checkout} = checkouts.find(c => c.path === second);
     const place = {environment:"local",runtime:"shell",client,cols:80,rows:24};

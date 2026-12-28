@@ -19,7 +19,7 @@ function words(item: Reference): [name: string, about: string, all: string] {
     if ("tag" in item) return [item.tag.name,"",item.tag.name];
     if ("stash" in item) return [item.stash.message,when(item.stash.at),item.stash.message];
     if ("tree" in item) {
-        const w = item.tree, state = [w.main && "원본",w.missing && "폴더 없음",w.away && "드라이브 응답 없음",w.locked !== undefined && "잠김",w.sessions.length && `세션 ${w.sessions.length}`];
+        const w = item.tree, state = [w.main && "원본",w.missing && "폴더 없음",w.elsewhere ? "다른 컴퓨터" : w.away && "드라이브 응답 없음",w.locked !== undefined && "잠김",w.sessions.length && `세션 ${w.sessions.length}`];
         return [(w.here ? "● " : "") + w.name,state.filter(Boolean).join(" "),
             w.path + "\n" + (w.branch?.replace("refs/heads/","") ?? "분리된 HEAD " + short(w.head))];
     }
@@ -65,6 +65,7 @@ export class Branches {
         this.draw();
     }
     draw() {
+        if (this.list.late(() => this.draw())) return;
         const {refs} = this.git.folder, wanted = this.filter.value.trim().toLowerCase(), has = (text: string) => text.toLowerCase().includes(wanted);
         const group = (title: string, key: string, rows: Reference[]): Item[] => {
             // There is always a working copy, and its menu is the way to another one.

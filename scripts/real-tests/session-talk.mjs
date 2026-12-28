@@ -41,7 +41,7 @@ await sandbox(async ({serve,home,root}) => {
     const {id} = await server.api("sessionStart",{project,environment:"local",runtime:"claude",client:crypto.randomUUID(),cols:100,rows:30,requestId:crypto.randomUUID()});
     const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     try {
-        const page = await browser.newPage({viewport:{width:1360,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1)}), errors = [];
+        const context = await browser.newContext({viewport:{width:1360,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1)}), page = await context.newPage(), errors = [];
         page.setDefaultTimeout(15000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
@@ -132,7 +132,9 @@ await sandbox(async ({serve,home,root}) => {
         const bubbles = await log.locator(".talk-bubble").count(), draft = await field.inputValue();
         await server.api("sessionClose",{project,id});
         await page.getByText("닫는 중 · 곧 종료됩니다").waitFor();
-        await field.waitFor({state:"hidden"});
+        // The files it was given stay in sight, too.
+        await page.locator(".talk-send[aria-disabled=true][aria-description^='지금은']").waitFor();
+        assert.ok(await field.isVisible());
         assert.notEqual(await say(),"taken","a session whose program is about to end takes no message");
         await shot("talk-closing");
         await page.locator(".session-view, .stage, main").getByRole("button",{name:"되살리기"}).first().click();
@@ -146,6 +148,34 @@ await sandbox(async ({serve,home,root}) => {
         await page.waitForTimeout(500);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await shot("talk-390");
+        // The words of a closed window come in while the conversation is followed already. It goes on with them.
+        await field.fill("닫기 전에 쓴 말");
+        await page.waitForTimeout(700);
+        const again = await context.newPage(), late = again.locator(".term").getByLabel("세션에 할 말"), spoken = again.getByRole("log",{name:"대화"});
+        again.setDefaultTimeout(15000);
+        again.on("pageerror",e => errors.push(e.message));
+        await page.close();
+        await again.goto(server.url + "#p/" + project + "/" + id);
+        await until(async () => await late.isVisible() && await late.inputValue() === "닫기 전에 쓴 말");
+        await spoken.getByText("사라지면 안 되는 말").waitFor();
+        const answers = () => spoken.locator(".talk-answer").count(), before = await answers();
+        await late.press("Enter");
+        await spoken.locator(".talk-bubble").getByText("닫기 전에 쓴 말").waitFor();
+        await until(async () => await answers() > before);
+        console.log("PASS a conversation goes on after the words of a closed window came back");
+        // Each failed try makes the next wait longer. After these 15 seconds it would be another 15.
+        let away = true;
+        await again.route(url => !url.pathname.startsWith("/assets/"),route => away && route.request().method() === "POST" ? route.abort("connectionrefused") : route.fallback());
+        await again.waitForFunction(() => document.documentElement.hasAttribute("data-offline"),undefined,{timeout:30000});
+        const tell = text => server.api("talkSay",{project,session:id,requestId:crypto.randomUUID(),text});
+        // This ends the question that was already on its way. All later ones fail.
+        await tell("끊길 때 온 말");
+        await again.waitForTimeout(15000);
+        await tell("그동안 온 말");
+        assert.equal(await spoken.getByText("그동안 온 말").count(),0);
+        away = false;
+        await spoken.locator(".talk-bubble").getByText("그동안 온 말").waitFor({timeout:8000});
+        console.log("PASS a conversation is up to date as soon as the server is back");
         assert.deepEqual(errors,[]);
     } catch (error) { await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(process.argv[2] ?? home,"failed.png")}); throw error; }
     finally { await browser.close(); }

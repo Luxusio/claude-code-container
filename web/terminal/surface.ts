@@ -3,26 +3,33 @@ import { sessionState } from "../app/labels";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { h, notice, type NoticeContent, type NoticeStep } from "../ui";
+import { listsHooks, openingQuestion, type Opening } from "./opening";
 import { terminalFor } from "./pool";
 import type { TerminalStatus, TerminalView } from "./terminal";
 
 const readOnly = {pipe:"위임 작업의 출력입니다. 입력할 수 없습니다.",
     pty:"다른 창에서 입력 중일 수 있어 여기서는 보기만 합니다."};
 /** Why nothing can be typed, besides a failure. Nothing while the terminal works. */
-function standing(s: TerminalStatus, session: Session): NoticeContent | undefined {
+export function standing(s: TerminalStatus, session: Session): NoticeContent | undefined {
     if (s.state === "gone") return {kind:"info",text:"목록에서 제거된 세션입니다."};
     if (s.state === "exited" || s.state === "lost" || s.state === "unknown") {
-        const {label,text} = sessionState({...session,state:s.state});
-        if (s.state === "exited") return {kind:"info",text:label + ". 출력은 그대로 볼 수 있습니다."};
+        const {label,text,mark} = sessionState({...session,state:s.state}), {environment,runtime} = session.refs;
+        // An old or damaged tool ends with words of its own, and a new session would end the same way.
+        const tool = mark === "failed" && environment === "local" && runtime !== "shell"
+            ? " 시작하자마자 끝났다면 계정 및 설정의 AI 도구에서 버전을 확인하고, 그 도구를 업데이트하거나 다시 설치하세요." : "";
+        if (s.state === "exited") return {kind:"info",text:label + (s.empty ? "." : ". 출력은 그대로 볼 수 있습니다.") + tool};
         return {kind:"state",title:label,text};
     }
     if (s.state === "running" && s.connected && s.answered && !s.owner) return {kind:"info",text:readOnly[session.mode === "pipe" ? "pipe" : "pty"]};
 }
 
 /** Shows one terminal at a time, with its state and the way to get the input right. */
-/** `sent`: the user has finished the line they were typing. */
-export function createSurface(app: App, sent: () => void = () => undefined) {
-    const stage = h("div",{class:"stage"});
+/** `sent`: the user has finished the line they were typing. `opened`: they have answered what the CLI asked before it began. `reviews`: to see its hooks first. */
+export function createSurface(app: App, sent: () => void = () => undefined, opened: (session: string, reviews: boolean) => void = () => undefined) {
+    const explained = h("div",{class:"opening",hidden:true,attrs:{"aria-live":"polite"},
+        // It names keys for the terminal, so a click on it must not take them away. Its text can still be selected.
+        onclick() { if (getSelection()?.isCollapsed !== false && held()) view!.focus(); }});
+    const stage = h("div",{class:"stage"},explained);
     const note = h("div",{class:"note",hidden:true,attrs:{"aria-live":"polite"}});
     const claim: NoticeStep = {label:"여기서 입력하기",data:{action:"claim"},run:take};
     /** The user may look at another session when the answer arrives, so a failure names the one it is about. */
@@ -35,6 +42,28 @@ export function createSurface(app: App, sent: () => void = () => undefined) {
     let told = "";
     let session: Session | undefined, view: TerminalView | undefined, stop: (() => void) | undefined, visible = false;
 
+    let question: Opening | undefined, looking = 0;
+    function explain(next: Opening | undefined, end = 0) {
+        if (next?.name !== question?.name) explained.replaceChildren(...(next ? [notice({kind:"info",title:next.title,text:next.text})] : []));
+        question = next;
+        explained.hidden = !next;
+        // Right below the question, so that nothing on the screen moves or is covered while there is room.
+        if (next) explained.style.top = Math.max(0,Math.min(end + 34,stage.clientHeight - explained.offsetHeight - 8)) + "px";
+    }
+    /** A program that prints all the time does not keep this from happening, nor make it happen all the time. */
+    function look() {
+        looking ||= window.setTimeout(() => {
+            looking = 0;
+            if (!session || !held()) return;
+            const {text,end} = view!.screen(), next = openingQuestion(session.refs.runtime,text);
+            // Between two screens there can be nothing for a moment.
+            if (question && !text.trim()) return;
+            const answered = question && !next;
+            explain(next,end);
+            if (answered) opened(session.id,listsHooks(text));
+        },150);
+    }
+
     /** The pool may have removed the view meanwhile, and another surface may show it now. */
     const held = () => !!view && !view.disposed() && view.root.parentNode === stage;
     function attach(next: Session) {
@@ -43,12 +72,16 @@ export function createSurface(app: App, sent: () => void = () => undefined) {
         view = terminalFor(next.project,next.id,page().terminal,next.mode !== "pipe");
         stage.append(view.root);
         view.root.hidden = false;
-        const ends = [view.onStatus(draw),view.onSent(sent)];
+        const ends = [view.onStatus(draw),view.onSent(sent),view.onPrinted(look)];
         stop = () => { for (const end of ends) end(); };
         view.known(next.state);
         view.setVisible(true);
+        look();
     }
     function detach() {
+        clearTimeout(looking);
+        looking = 0;
+        explain(undefined);
         stop?.();
         if (held()) { view!.root.hidden = true; view!.setVisible(false); }
         stop = view = undefined;
@@ -64,6 +97,7 @@ export function createSurface(app: App, sent: () => void = () => undefined) {
         if (now !== told) note.replaceChildren(...lines.map(([content,next]) => notice(content,{next},{strip:true})));
         told = now;
         note.hidden = !lines.length;
+        if (s.state !== "running" && s.state !== "connecting") explain(undefined);
         stage.dataset.state = s.state;
         stage.dataset.owner = String(s.owner);
     }
@@ -80,6 +114,8 @@ export function createSurface(app: App, sent: () => void = () => undefined) {
         },
         /** Whether the user is in the middle of a line in this session. */
         typing:(id: string) => session?.id === id && held() && view!.typing(),
+        /** Whether the CLI asks something that has to be answered before its conversation begins. */
+        asks:(id: string) => session?.id === id && held() && question !== undefined && view!.status().state === "running",
         setVisible(next: boolean) {
             visible = next;
             if (next && session) attach(session);

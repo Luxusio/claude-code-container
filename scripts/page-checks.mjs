@@ -12,7 +12,7 @@ first-question git-copies git-direct git-faults git-page git-panel git-review gi
 messages-folders messages-page messages-panel messages-projects messages-unsaved page-faults page-moves page-steady panel-connection panel-late past-talks plugin-cards
 plugin-install plugin-page repository-lists repository-panel repository-removal session-close session-loose session-talk sessiontree-page system-page-build system-slow-git
 system-state system-unconfirmed system-waiting tasks-page terminal-input terminal-long terminal-session ui-parts web-attention web-docker web-ending web-faults
-web-files-late web-files web-first-address web-list web-local web-moves web-panels web-plugins web-return web-room web-terminal web-theme work-first-faults work-first-page`.split(/\s+/);
+web-files-late web-files web-first-address web-list web-local web-moves web-panels web-plugins web-return web-room web-terminal web-theme web-unsent work-first-faults work-first-page`.split(/\s+/);
 const words = process.argv.slice(2), at = words.indexOf("--part"), [part,parts] = at < 0 ? [1,1] : words.splice(at,2)[1].split("/").map(Number);
 const chosen = words.length ? words : all.filter((_,i) => i % parts === part - 1), folder = join(import.meta.dirname,"real-tests"), failed = [];
 for (const name of chosen) {

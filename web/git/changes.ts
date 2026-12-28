@@ -72,6 +72,7 @@ export class Changes {
         for (const id of this.picked) if (!present.has(id)) this.picked.delete(id);
     }
     draw() {
+        if (this.list.late(() => this.draw())) return;
         const {status} = this.git.folder, all = status?.changes ?? [];
         this.title.textContent = !status ? "" : all.length ? `변경된 파일 ${this.git.folder.changes}${isPartial(status) ? "+" : ""}개` : "변경된 파일이 없습니다";
         this.partly.hidden = !status || !isPartial(status);
@@ -218,7 +219,9 @@ export class Changes {
     private async stageAll(wanted: (row: Row) => boolean) {
         const here = this.git.choices.now("folder"), done = new Set<string>();
         for (let more = true; more;) {
-            const rows = this.git.folder.status?.changes.filter(r => wanted(r) && !done.has(r.id)) ?? [];
+            // The panel can be hidden by now, and then it reads nothing for itself.
+            const now = done.size && !this.git.folder.visible ? await this.git.folder.now().catch(error => { this.git.failed(error); return undefined; }) : this.git.folder.status;
+            const rows = now?.changes.filter(r => wanted(r) && !done.has(r.id)) ?? [];
             if (!rows.length || !await this.stage(rows) || !here()) return;
             for (const {id} of rows) done.add(id);
             more = (["staged","unstaged","untracked"] as const).some(layer => rows.filter(r => r.layer === layer).length >= rowLimit);

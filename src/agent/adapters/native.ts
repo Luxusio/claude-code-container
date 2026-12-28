@@ -34,6 +34,8 @@ const interrupt: Hook = {name:"activity", timeout: 2};
 const inbox: Hook = {name:"inbox"}, helper: Hook = {name:"subagent", timeout: 5};
 const activityOnly = [{hook: background}];
 const forClaude: Record<string, HookGroup[]> = {
+    // `--continue`, `--resume` and `/resume` show an earlier conversation before the user says anything in it.
+    SessionStart: [{matcher: "resume", hook: {name:"conversation", timeout: 5}}],
     UserPromptSubmit: [{hook: inbox}, {hook: {name:"conversation", timeout: 5}}, {hook: background}],
     PostToolUse: activityOnly,
     PostToolUseFailure: activityOnly,
@@ -121,6 +123,8 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
     }
     if (provider === "codex") {
         return ["codex", ...(job ? ["exec", "--json"] : []), ...more,
+            // Its offer would stand before the conversation, and Enter would install another version for all of the user's terminals.
+            "-c", "check_for_update_on_startup=false",
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',
             "-c", 'mcp_servers.ccc_agent.bearer_token_env_var="CCC_AGENT_KEY"',
             ...(reports ? [reportTool,inputTool].flatMap(tool => ["-c", "mcp_servers." + reportServer + ".tools." + tool + '.approval_mode="approve"']) : []),

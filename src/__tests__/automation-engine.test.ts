@@ -147,7 +147,7 @@ it("delivers an answer of the next day once, also after a restart", async () => 
     const run = await send(s);
     expect(state(s,run)).toBe("answer");
     const [question] = notices.values();
-    expect(question).toMatchObject({kind:"question",choices:[{id:"main"}],project,source:{feature:"automation"}});
+    expect(question).toMatchObject({kind:"question",choices:[{id:"main"}],project,source:{feature:"automation"},about:{run}});
     s.stop();
     clock += day;
     const later = await serve();
@@ -287,9 +287,14 @@ it("pauses between steps, cancels a hanging step, and waits for limits and times
     const later = await serve();
     expect(state(later,run)).toBe("done");
 
+    const calls = write.mock.calls.length;
     write.mockResolvedValueOnce({wait:{reason:"limit",key:"account:claude",until:clock + 1000}});
     const limited = await send(later,"A-2");
     expect(status(later.run(limited))).toMatchObject({status:"limit",wait:{until:clock + 1000}});
+    // The user does not want to wait for the next look.
+    write.mockResolvedValueOnce({wait:{reason:"limit",key:"account:claude",until:clock + 1000}});
+    later.engine.look(limited); await later.engine.idle();
+    expect([state(later,limited),write.mock.calls.length]).toEqual(["limit",calls + 2]);
     clock += 1000; later.engine.tick(); await later.engine.idle();
     expect(state(later,limited)).toBe("time");
 

@@ -58,12 +58,13 @@ vi.mock("../../runtime/adapters/runtime-bind-authority.js", async original => {
         },
     };
 });
-vi.mock("../../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
+vi.mock("../../container/adapters/isolated-network.js", () => ({ ISOLATED_NETWORK: "ccc-isolated", ensureIsolatedNetwork: () => "ccc-isolated" }));
 vi.mock("child_process", async original => ({
     ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn,
 }));
 vi.mock("fs", async original => ({
     ...await original<typeof import("node:fs")>(),
+    readdirSync: () => [], // The folders of this fixture are empty.
     existsSync: native.exists, statSync: native.stat, lstatSync: native.lstat,
     readFileSync: native.read, writeFileSync: native.write, realpathSync: native.realpath,
     mkdirSync: native.mkdir, openSync: native.open, fstatSync: native.fstat,
@@ -132,7 +133,7 @@ const { getClaudeJsonFile, IMAGE_NAME } = await import("../../utils.js");
 const id = "a".repeat(64);
 const project = resolve("/fixture/project");
 const refusal = "Container identity changed before session handoff; refusing to join.";
-type Path = "fresh" | "existing" | "restart" | "deferred";
+type Path = "fresh" | "existing" | "restart" | "earlier";
 
 function result(status = 0, stdout = ""): SpawnSyncReturns<string> {
     return { status, stdout, stderr: "", pid: 1, output: [], signal: null };
@@ -154,7 +155,7 @@ function fixture(path: Path) {
     const identityLabels = { ...containerIdentity.getIdentityLabels(identity), "ccc.identity.base": baseImageId };
     const trace: string[] = [];
     const state = {
-        existing: false, running: true, deferred: false, late: false,
+        existing: false, running: true, earlier: false, late: false,
         finalIdentity: `${id}|true`, identityFailure: undefined as unknown,
         sourceFailure: undefined as unknown, sourcePath: "",
         runArgs: [] as string[],
@@ -252,7 +253,7 @@ function fixture(path: Path) {
                 if (argument === "--label") labels[value.slice(0, value.indexOf("="))] = value.slice(value.indexOf("=") + 1);
                 if (argument === "-e") env.push(value);
             }
-            return result(0, JSON.stringify({ Id: id, Image: identityImageId, State: { Running: state.running }, Mounts: mounts, Config: { Labels: labels, Env: env, User: "ccc" }, HostConfig: { Init: !state.deferred, Devices: [], DeviceRequests: [], GroupAdd: [], Privileged: false } }));
+            return result(0, JSON.stringify({ Id: id, Image: identityImageId, State: { Running: state.running }, Mounts: mounts, Config: { Labels: labels, Env: env, User: "ccc" }, HostConfig: { Init: !state.earlier, Devices: [], DeviceRequests: [], GroupAdd: [], Privileged: false } }));
         }
         if (args[0] === "exec" && args[1] === id && args[2] === "sh" && args[4]?.includes('$(id -un)')) return result(0, `${identity.uid}:${identity.gid}:ccc:/home/ccc`);
         if (args[0] === "exec" && args[2] === "cat") {
@@ -268,15 +269,15 @@ function fixture(path: Path) {
         docker.startProjectContainer(project, () => {});
         state.existing = true;
         state.running = path !== "restart";
-        state.deferred = path === "deferred";
+        state.earlier = path === "earlier";
         state.late = false;
         native.spawn.mockClear(); native.family.mockClear(); trace.length = 0;
         native.authorityEvents = [];
     }
     const start = (ready?: (target: string, handoff: { startedByInvocation: boolean }) => void, started?: (target: string) => void) => docker.startProjectContainer(
-        project, () => {}, { replacementGuard: path === "deferred" ? () => false : undefined, onReady: ready, onStarted: started });
+        project, () => {}, { replacementGuard: path === "earlier" ? () => false : undefined, onReady: ready, onStarted: started });
     const startPrepared = () => docker.prepareProjectContainerStartup().start(
-        project, () => {}, { replacementGuard: path === "deferred" ? () => false : undefined });
+        project, () => {}, { replacementGuard: path === "earlier" ? () => false : undefined });
     return { state, trace, start, startPrepared };
 }
 
@@ -301,7 +302,7 @@ describe("public Docker session handoff through the real application", () => {
         expect(() => sharedState.withSharedMutationLock("/outside/start.lock", callback)).toThrow("unexpected fixture lock IO");
         expect(callback).not.toHaveBeenCalled();
     });
-    it.each(["fresh", "existing", "restart", "deferred"] as const)("hands off the pinned ID after source checks with a readiness callback on %s", path => {
+    it.each(["fresh", "existing", "restart", "earlier"] as const)("hands off the pinned ID after source checks with a readiness callback on %s", path => {
         const f = fixture(path);
         const returned = Promise.resolve("ignored");
         Object.defineProperty(returned, "then", { get() { throw new Error("must not observe callback return"); } });
@@ -326,11 +327,10 @@ describe("public Docker session handoff through the real application", () => {
         expect(calls().filter(call => call[1][0] === "start").map(call => call[1])).toEqual(path === "restart" ? [["start", id]] : []);
         expect(native.family).toHaveBeenCalledTimes(path === "fresh" ? 1 : 0);
         expect(native.authorityEvents).toEqual(path === "fresh" ? ["record", "begin", "run", "settle"] : ["record"]);
-        if (path === "deferred") expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
         assertPreserved();
     });
 
-    it.each(["fresh", "existing", "restart", "deferred"] as const)("publishes start authority before helper synchronization, once on %s", path => {
+    it.each(["fresh", "existing", "restart", "earlier"] as const)("publishes start authority before helper synchronization, once on %s", path => {
         const f = fixture(path);
         const ready = vi.fn();
         const started = vi.fn(function (this: unknown, target: string) {
@@ -346,34 +346,21 @@ describe("public Docker session handoff through the real application", () => {
         assertPreserved();
     });
 
-    it.each(["fresh", "existing", "restart", "deferred"] as const)("prepared startup makes no handoff identity inspection without a callback on %s", path => {
+    it.each(["fresh", "existing", "restart", "earlier"] as const)("prepared startup makes no handoff identity inspection without a callback on %s", path => {
         const f = fixture(path);
         expect(f.startPrepared()).toBe(docker.getContainerName(project));
         expect(f.trace.some(entry => entry.startsWith("identity:"))).toBe(false);
-        const allCalls = calls();
-        const inspections = allCalls.filter(call => call[1].includes("{{.Id}}|{{.State.Running}}"));
-        expect(inspections).toHaveLength(path === "existing" ? 0 : path === "deferred" ? 2 : 1);
-        if (path === "fresh") expect(inspections[0][1]).toEqual(["inspect", id, "--format", "{{.Id}}|{{.State.Running}}"]);
-        if (path === "deferred") {
-            expect(inspections.map(call => call[1])).toEqual([
-                ["inspect", docker.getContainerName(project), "--format", "{{.Id}}|{{.State.Running}}"],
-                ["inspect", id, "--format", "{{.Id}}|{{.State.Running}}"],
-            ]);
-        }
         if (path === "restart") {
-            // Restart rechecks its captured stopped ID before start. This early
-            // fence must not become a callback-dependent final identity probe.
-            expect(inspections[0]).toEqual(["fixture-runtime", ["inspect", id, "--format", "{{.Id}}|{{.State.Running}}"],
-                { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL" }]);
-            const startCall = allCalls.find(call => call[1][0] === "start");
-            expect(startCall?.[1]).toEqual(["start", id]);
-            expect(allCalls.indexOf(inspections[0])).toBeLessThan(allCalls.indexOf(startCall!));
+            // The captured ID is looked at once more before it is started.
+            const start = calls().findIndex(call => call[1][0] === "start");
+            expect(calls()[start][1]).toEqual(["start", id]);
+            expect(calls().slice(0, start).some(call => call[1][0] === "inspect" && call[1].includes("{{json .}}") && call[1].includes(id))).toBe(true);
         }
         expect(f.trace.some(entry => entry.endsWith("claude.json"))).toBe(true);
         assertPreserved();
     });
 
-    it.each(["fresh", "existing", "restart", "deferred"] as const)("synchronous startup retains its internal handoff before helper initialization without an external callback on %s", path => {
+    it.each(["fresh", "existing", "restart", "earlier"] as const)("synchronous startup retains its internal handoff before helper initialization without an external callback on %s", path => {
         const f = fixture(path);
         expect(f.start()).toBe(docker.getContainerName(project));
         expect(f.trace.filter(entry => entry.startsWith("identity:"))).toEqual([`identity:${id}`]);

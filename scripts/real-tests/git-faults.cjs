@@ -9,6 +9,7 @@ const { rmSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:net");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 const refused = "지금은 할 수 없습니다", patience = Number(process.env.WAIT ?? 70000);
 const json = (route, body, status) => route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
@@ -32,7 +33,7 @@ function holding(answered = false) {
 }
 
 sandbox(async t => {
-    const env = {HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
+    const env = {...trialHome(t.home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
     writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = T\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n");
     const at = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
     const lines = Array.from({length:40},(_,i) => "line " + i);
@@ -149,7 +150,7 @@ sandbox(async t => {
             put("c.txt","x\n<<<<<<< HEAD\nMAIN\n=======\nOTHER\n>>>>>>> side\nz\n");
             await v.notice.getByText("다른 곳에서 바뀌었습니다").waitFor();
             await v.row("c.txt").click();
-            await v.notice.locator("pre",{hasText:"by hand, longer"}).waitFor();
+            await v.panel.locator(".git-returned pre",{hasText:"by hand, longer"}).waitFor();
             // An edit that waits for its file does not speak for another one.
             await field.fill("again\n");
             put("a.txt","top 1\n" + lines.join("\n") + "\n");
@@ -1024,17 +1025,13 @@ sandbox(async t => {
             const gate = holding(), v = await open({gitStatus:gate.answer},"p:" + id("one")), field = v.panel.locator(".git-commit textarea");
             await t.until(() => gate.waiting,"held");
             await field.fill("my message");
-            const asks = () => v.page.evaluate(() => {
-                const event = new Event("beforeunload",{cancelable:true});
-                window.dispatchEvent(event);
-                return event.defaultPrevented;
-            });
-            assert(await asks(),"unsaved from the start");
             gate.go();
             await v.panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
             await t.delay(300);
             assert.equal(await valueOf(field),"my message");
-            assert(await asks(),"a draft of the folder");
+            // It is the draft of the folder now, and the browser keeps it.
+            await v.page.reload();
+            await t.until(async () => await field.count() && await valueOf(field) === "my message","the message after a reload");
         },
         async "another project or session shows nothing of the former one"() {
             const {git} = one;

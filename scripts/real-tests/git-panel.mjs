@@ -14,10 +14,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild-wasm";
 import { pageStyles } from "../lib/page-styles.mjs";
 import { turnOn, writeKit } from "./plugin-kit.cjs";
+import { trialHome } from "./trial-home.cjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
 const pictures = process.argv[2], home = realpathSync(mkdtempSync("/tmp/ccc-gp-"));
-const env = {HOME:home,CCC_PROGRAM_FOLDERS:"given",PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"};
+const env = {...trialHome(home),CCC_PROGRAM_FOLDERS:"given",PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"};
 writeFileSync(env.GIT_CONFIG_GLOBAL,"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n");
 const folder = name => { mkdirSync(join(home,name),{recursive:true}); return join(home,name); };
 const gitIn = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:1 << 28}).trimEnd();
@@ -253,7 +254,7 @@ const steps = {
         git("switch","-qc","side",first); put("a.txt","side\n"); git("commit","-qam","side"); git("switch","-q","main"); try { git("merge","side"); } catch { /* conflict */ }
         await page.getByText("병합 진행 중").waitFor(); await page.getByLabel("커밋 상세 닫기").click(); await row("a.txt").click(); await page.locator(".git-conflict textarea").fill("long careful hand resolution\n");
         page.removeAllListeners("dialog"); page.once("dialog",d => d.dismiss()); await text("이쪽 전체 사용").first().click(); await delay(500); assert.equal(await page.locator(".git-conflict textarea").inputValue(),"long careful hand resolution\n"); assert.notEqual(git("ls-files","-u"),"");
-        page.on("dialog",d => d.accept()); await text("이쪽 전체 사용").first().click(); await page.locator(".git-notice pre",{hasText:"long careful hand resolution"}).waitFor(); assert.equal(git("ls-files","-u"),""); git("merge","--abort");
+        page.on("dialog",d => d.accept()); await text("이쪽 전체 사용").first().click(); await page.locator(".git-returned pre",{hasText:"long careful hand resolution"}).waitFor(); assert.equal(git("ls-files","-u"),""); git("merge","--abort");
         console.log("  typed resolution asked about and kept for copying");
 
         git("switch","-qc","long",first); for (let i = 1; i <= 5; i++) { put("s" + i,"x"); git("add","."); git("commit","-qm","s" + i); }

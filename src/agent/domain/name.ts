@@ -1,10 +1,16 @@
 import { looksSecret } from "../../dashboard/domain/index.js";
 
 const longest = 60;
-/** One short line without characters that change how the text around it is shown. */
+/** Characters that cannot be seen or change how the text around them is shown. The one that joins emoji to a family is part of a picture. */
+const unseen = /(?:[\u0000-\u001f\u007f-\u009f\u200b\u200c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]|(?<!\p{Extended_Pictographic}[\ufe0f\u{1f3fb}-\u{1f3ff}]?)\u200d|\u200d(?!\p{Extended_Pictographic}))+/gu;
+const symbols = new Intl.Segmenter();
+/** One short line. Korean from a Mac, which comes in parts, is put together. What is too long is never cut inside of a symbol. */
 export function cleanName(text: string, limit = longest) {
-    const letters = [...text.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g," ").trim()];
-    return letters.length > limit ? letters.slice(0,limit - 1).join("").trimEnd() + "…" : letters.join("");
+    const line = text.normalize("NFC").replace(unseen," ").trim(), size = (part: string) => [...part].length;
+    if (size(line) <= limit) return line;
+    let short = "", left = limit - 1;
+    for (const {segment} of symbols.segment(line)) if ((left -= size(segment)) >= 0) short += segment; else break;
+    return short.trimEnd() + "…";
 }
 
 const kinds = "password|passwd|passphrase|passcode|secret|credential|token|(?:api|access|private)[ _-]?key|\\bpin\\b|비밀번호|비번|암호|토큰|핀번호";

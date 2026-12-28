@@ -50,7 +50,7 @@ beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     fixture.spawn.mockReset().mockImplementation((runtime: string, args: string[]) => {
         if (args[0] === "--version") return { status: 0, stdout: `${runtime} version 5.0.0` };
-        if (args[0] === "info") return { status: 0, stdout: "false" };
+        if (args[0] === "info") return { status: 0, stdout: args.at(-1) === "{{json .}}" ? JSON.stringify({ ID: "fixture-engine", OperatingSystem: "Linux", SecurityOptions: [] }) : "false" };
         if (args[0] === "ps") return { status: 0, stdout: runtime === "podman" ? `${id}\n` : "" };
         if (runtime === "podman" && args[0] === "inspect") return { status: 0, stdout: JSON.stringify([{
             Id: id, State: { Running: false }, Mounts: [{ Type: "bind", Source: join(fixture.home, ".ccc", "codex"), Destination: "/home/ccc/.codex" }],

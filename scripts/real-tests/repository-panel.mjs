@@ -7,11 +7,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { trialHome } from "./trial-home.cjs";
 
 const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
 await sandbox(async t => {
     const {home} = t, at = (...p) => join(home,...p);
-    const git = (cwd,...args) => execFileSync("git",args,{cwd,env:{HOME:home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
+    const git = (cwd,...args) => execFileSync("git",args,{cwd,env:{...trialHome(home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
     writeFileSync(at(".gitconfig"),"[user]\n name = T\n email = t@example.invalid\n[init]\n defaultBranch = main\n[commit]\n gpgSign = false\n");
     for (const name of ["work","origin"]) { t.folder(name);git(at(name),"init","-q");writeFileSync(at(name,"a.txt"),"one\n");git(at(name),"add",".");git(at(name),"commit","-qm","first"); }
     git(at("origin"),"branch","develop");git(home,"clone","-q","--bare",at("origin"),at("service.git"));
@@ -191,9 +192,13 @@ await sandbox(async t => {
     // The Git panel comes to the front with the new folder.
     await t.until(() => page.locator('[data-panel="git"] .ui-select').first().evaluate(s => s.textContent.endsWith("develop")),"Git shows the new folder");
     const target = (await api("repositoryList",{project})).folders.find(f => f.branch === "develop");
+    // It asks right away. What happens then is for the checks of the Git panel.
+    await page.getByRole("dialog").getByText("병합: feature/login").waitFor();
     await picture("git");
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({state:"hidden"});
     await back();
-    await status(/develop 폴더를 Git에 열었습니다/);
+    await status(/develop 폴더를 Git에 열고/);
     assert.deepEqual(await strangers(),[],"class names of other panels");
     git(target.path,"merge","-q","feature/login");
     // The merge is not in the remote yet, so the next fork from the same base asks which one is meant.

@@ -3,7 +3,7 @@
 import {createInterface} from "readline";
 import {homedir} from "os";
 import {join} from "path";
-import {normalizeProfile, profileClaudeDir, profileClaudeJsonFile, profileCodexDir} from "./home-layout.js";
+import {cccHome, normalizeProfile, profileClaudeDir, profileClaudeJsonFile, profileCodexDir} from "./home-layout.js";
 import {withoutLocalProxy} from "./local-connections.js";
 import {writeOwnedNativeEnvFile} from "./session/adapters/session-env-file.js";
 import {planForwardedEnvironment, type ForwardedEnvPlan} from "./tooling/application/environment-forwarding.js";
@@ -15,7 +15,7 @@ export type {ForwardedEnvPlan} from "./tooling/application/environment-forwardin
 export const CLI_VERSION: string = "__CLI_VERSION__";
 
 // === Shared Constants ===
-export const DATA_DIR = join(homedir(), ".ccc");
+export const DATA_DIR = cccHome();
 export const CLIPBOARD_FILES_CONTAINER_DIR = "/run/ccc/clipboard-files";
 
 function useMountedCredentialPaths(): boolean {
