@@ -180,7 +180,7 @@ export function normalizePublicToolArgs(name, args = {}) {
     // A public operation deadline must not shorten broker discovery or identity checks.
     if (schema?.properties.timeoutMs && args.timeoutMs !== undefined) normalized.brokerProbeTimeoutMs = 1000;
     if (schema?.properties.timeoutMs && args.timeoutMs !== undefined
-        && !["wait_for_text", "wait_for_app", "wireless"].includes(name)) {
+        && !["wait_for_text", "wait_for_app", "wireless", "stop", "reboot"].includes(name)) {
         normalized.helperTimeoutMs = operationLimitMs(args.timeoutMs);
         normalized.rpcTimeoutMs ??= operationLimitMs(args.timeoutMs) + OPERATION_REQUEST_MARGIN_MS;
     }

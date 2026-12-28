@@ -12,6 +12,7 @@ import {
     brokerLifecycleExecutionTimeout,
 } from "../../device-lab-mcp/src/server.mjs";
 import { TOOLS, toolOperation } from "../../device-lab-mcp/src/tools.mjs";
+import { normalizePublicToolArgs, toolInputError } from "../../device-lab-mcp/src/tool-arguments.mjs";
 import {
     DEVICE_BROKER_HYPER_V_CREATE_POST_ACQUIRE_BUDGET_MS,
     DEVICE_BROKER_HYPER_V_CLEANUP_RESERVE_MS,
@@ -126,6 +127,18 @@ describe("device-lab public timeout bounds", () => {
         expect(brokerDeviceToolExecutionTimeout("device_inventory", {})).toEqual({
             rpcTimeoutMs: 60000,
         });
+    });
+
+    it.each(["stop", "reboot"])("gives the guest the time of a %s without waiting less for the broker", name => {
+        expect(toolInputError(name, { deviceId: "vm", timeoutMs: 5000 })).toBeNull();
+        expect(toolInputError(name, { deviceId: "vm", timeoutMs: OPERATION_MAXIMUM_MS + 1 })).toContain("timeoutMs");
+        const args = normalizePublicToolArgs(name, { deviceId: "vm", timeoutMs: 5000 });
+        expect(args).toMatchObject({ timeoutMs: 5000 });
+        for (const internal of ["helperTimeoutMs", "rpcTimeoutMs"]) expect(args).not.toHaveProperty(internal);
+        for (const backend of ["android-emulator", "macos-vm", "linux-vm"]) {
+            const request = { ...args, backend, command: `device_${name}` };
+            expect(brokerLifecycleExecutionTimeout(request)).toEqual(brokerLifecycleExecutionTimeout({ ...request, timeoutMs: undefined }));
+        }
     });
 
     describe("Hyper-V snapshot broker completion", () => {

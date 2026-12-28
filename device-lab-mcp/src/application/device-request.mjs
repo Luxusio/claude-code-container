@@ -82,7 +82,9 @@ export function createDeviceRequest(ports) {
             return { rpcTimeoutMs: automaticRpcTimeoutMs };
         }
         if (Number.isFinite(args?.rpcTimeoutMs)) return { rpcTimeoutMs: boundedTimeoutMs(args.rpcTimeoutMs, MAX_DEVICE_TOOL_RPC_TIMEOUT_MS, DEFAULT_BROKER_LIFECYCLE_RPC_TIMEOUT_MS) };
-        if (Number.isFinite(args?.timeoutMs)) return { rpcTimeoutMs: boundedTimeoutMs(args.timeoutMs, OPERATION_MAXIMUM_MS, DEFAULT_BROKER_LIFECYCLE_RPC_TIMEOUT_MS) };
+        // Of a stop or a reboot, timeoutMs is the time the guest gets to shut down, not the time of the request.
+        const guestTime = args?.command === "device_stop" || args?.command === "device_reboot";
+        if (!guestTime && Number.isFinite(args?.timeoutMs)) return { rpcTimeoutMs: boundedTimeoutMs(args.timeoutMs, OPERATION_MAXIMUM_MS, DEFAULT_BROKER_LIFECYCLE_RPC_TIMEOUT_MS) };
         if (args?.backend === "android-emulator" && args?.createAvd === true) {
             return { rpcTimeoutMs: 315000 };
         }
