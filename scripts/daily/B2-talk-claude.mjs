@@ -22,7 +22,7 @@ await task("B2","Claude와 대화",async t => {
         await log.locator("pre").getByText("touch made-by-claude").waitFor();
         await t.picture(page,"question");
         assert.equal(existsSync(join(project,"made-by-claude")),false);
-        await page.getByRole("button",{name:/^허용/}).first().click();
+        await page.getByRole("button",{name:/^허락/}).first().click();
         await until(() => existsSync(join(project,"made-by-claude")),"the file of the command");
     });
     await t.step("the server ends with Ctrl+C",() => server.stop());
