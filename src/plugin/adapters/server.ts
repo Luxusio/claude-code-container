@@ -28,6 +28,8 @@ export interface ServerPlace {
     secrets?(): readonly string[];
     /** Before each start: checks the copy, and waits until an earlier version is gone. Two versions never write the same data. */
     prepare?(): Promise<unknown>;
+    /** Its process runs with this number. The answer is called once it is gone. */
+    started?(pid: number): () => void;
 }
 export interface ServerEvents {
     report(error: unknown): void;
@@ -38,10 +40,11 @@ export interface ServerEvents {
 }
 /** Time for open calls when the server ends. */
 const grace = 3000;
-/** A server on another computer no longer knows the connection, for example after a restart. It did not carry the request out. */
-const isForgotten = (error: unknown) => error instanceof StreamableHTTPError && error.code === 404;
+/** A server on another computer no longer knows the connection, for example after a restart. It did not carry the request out.
+ *  Many servers say 400 instead of 404 for it, the examples of the SDK too. A request that is wrong itself fails again on the new connection. */
+const isForgotten = (error: unknown) => error instanceof StreamableHTTPError && (error.code === 404 || error.code === 400);
 /** One MCP server of a plugin in one space. All sessions of the space share it. It starts with the first use. */
-export function pluginServer(server: PluginServer, {root,data,env:saved = {},secrets = () => [],prepare}: ServerPlace, {report,changed = () => undefined,failed = () => undefined}: ServerEvents) {
+export function pluginServer(server: PluginServer, {root,data,env:saved = {},secrets = () => [],prepare,started}: ServerPlace, {report,changed = () => undefined,failed = () => undefined}: ServerEvents) {
     /** Resources whose changes somebody wants to hear about. */
     const followed = new Set<string>();
     const failures: number[] = [], output = printed(secrets);
@@ -61,7 +64,7 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
         const env = Object.fromEntries(Object.entries(server.env).map(([key,value]) => [key,expand(value)]));
         // A folder in the copy exists since the installation. One in the data is the server's own, and it cannot make it before it starts.
         if (cwd.startsWith(data)) await mkdir(cwd,{recursive:true,mode:0o700});
-        return serverProcess({command,args:server.args.map(expand),cwd,env:{...own(),...env,...saved,PLUGIN_ROOT:root,PLUGIN_DATA:data},printed:output.add});
+        return serverProcess({command,args:server.args.map(expand),cwd,env:{...own(),...env,...saved,PLUGIN_ROOT:root,PLUGIN_DATA:data},printed:output.add,started});
     }
     /** Nobody gets this client any more. */
     function forget(client: Client) {

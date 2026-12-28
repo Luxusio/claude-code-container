@@ -3857,6 +3857,21 @@ describe("docker.ts module exports", () => {
             expect(removedCall).toBeDefined();
         });
 
+        it("removes nothing before the user agreed, although the session guard allows it", () => {
+            mockExistsSync.mockReturnValue(false);
+            mockReplacementRuntime(JSON.stringify({
+                ...JSON.parse(fullCredentialMountsJson()),
+                State: { Running: false },
+                Mounts: [{ Source: "/host/.claude", Destination: "/home/ccc/.claude", Type: "bind", RW: true }],
+            }), { identityRunning: false });
+            const refused = new Error("nobody agreed");
+            expect(() => startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: replace => { replace(); return true; },
+                assertReplacementApproved: () => { throw refused; },
+            })).toThrow(refused);
+            expectNoContainerReplacement();
+        });
+
         it("refuses contract-drift replacement when the caller omits the session guard", () => {
             mockExistsSync.mockReturnValue(false);
             const driftMountsJson = JSON.stringify({
@@ -4182,6 +4197,11 @@ describe("docker.ts module exports", () => {
                     && item.Destination !== "/home/ccc/.ccc/devices"
                     && !item.Destination.startsWith("/home/ccc/.ccc/devices/")
                 ));
+            }],
+            ["owner folder of an earlier version that the container can write", (value: ReturnType<typeof JSON.parse>) => {
+                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination.startsWith("/home/ccc/.ccc/devices/owners/"));
+                expect(mount.RW).toBe(false);
+                mount.RW = true;
             }],
         ])("joins a running managed container with deferred %s", (_name, mutate) => {
             const inspected = JSON.parse(fullCredentialMountsJson());

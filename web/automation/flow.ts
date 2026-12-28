@@ -130,7 +130,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     /** Asks for a condition. What an agent decides is asked at the nearest one before. */
     async function condition(title: string, earlier: StepDefinition[], next: StepDefinition | undefined, given?: Group["when"]) {
         const [judge] = blocks.judges(earlier), {from,words} = look(next,"steps"), said = given && blocks.judgement(d(),given), by = said?.step ?? judge;
-        const found = await askCondition(title,{from,words,...(by ? {judge:titleOf(catalog,by)} : {}),...(given ? {now:{when:given,...(said ? {phrase:said.phrase} : {})}} : {}),advanced:ports.advanced});
+        const found = await askCondition(title,{from,words,...(by ? {judge:titleOf(catalog,by)} : {}),...(given ? {now:{when:given,...(said ? {phrase:said.phrase} : {})}} : {}),about:w,advanced:ports.advanced});
         if (!found || gone) return undefined;
         if (found.phrase === undefined) return {title:blocks.sentence(found.when,from,words),when:found.when};
         return {title:found.phrase,when:blocks.judged(by!,found.phrase)};
@@ -297,7 +297,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             }});
             const values = blocks.known(d(),d().steps[0],"steps",catalog).filter(s => !s.path.startsWith("steps."));
             return [host,only && h("p",{class:"ui-quiet"},"이 조건에 맞을 때만 시작합니다: " + only),h("div",{class:"ui-actions"},button(only ? "조건 고치기" : "조건 추가",async () => {
-                const next = await askCondition("어떤 때만 시작할까요?",{from:values,words:lookOf(d(),values,catalog,skills).words,...(when?.length ? {now:{when}} : {}),advanced:ports.advanced});
+                const next = await askCondition("어떤 때만 시작할까요?",{from:values,words:lookOf(d(),values,catalog,skills).words,...(when?.length ? {now:{when}} : {}),about:w,advanced:ports.advanced});
                 if (next?.when && !gone) { d().when = next.when; draw(); }
             },{kind:"quiet",icon:only ? "edit" : "plus"}),only && button("조건 없애기",() => { delete d().when; draw(); },{kind:"quiet"}))];
         }),room(p => !p.step));

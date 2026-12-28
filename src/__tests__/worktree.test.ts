@@ -1,3 +1,4 @@
+import { workspaceMark } from "../workspace/adapters/workspace-command.js";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { gitFixturePath, isolateGitFixture, overwriteGitFixtureFile } from "./helpers/git-fixture.js";
 import { directorySymlink } from "./helpers/file-symlink-fixture.js";
@@ -2682,7 +2683,7 @@ describe("assertWorkspaceBranch", () => {
             // The remedy. `git submodule update --init` was measured to leave a workspace ccc
             // cannot open at all, so it must not come back, and `ccc @<branch>` is the only
             // invocation that repairs.
-            expect(notice, "the remedy must be the one that works").toContain("ccc @<branch>");
+            expect(notice, "the remedy must be the one that works").toContain(`ccc ${workspaceMark("<branch>")}`);
             expect(notice, "and must not be the one measured to make things worse")
                 .not.toContain("submodule update --init");
             expect(notice.split("Tracked submodule").length - 1, "once, not once per scan").toBe(1);
@@ -11333,8 +11334,8 @@ describe("the skip NOTE, in both layouts", () => {
 
         const notice = noticeFor(workspacePath, src);
 
-        expect(notice, "here `ccc @<branch>` does repair it").toContain("`ccc @<branch>`");
-        expect(notice, "and -f does delete it").toContain("`ccc @<branch> rm -f` deletes");
+        expect(notice, "here `ccc @<branch>` does repair it").toContain(`\`ccc ${workspaceMark("<branch>")}\``);
+        expect(notice, "and -f does delete it").toContain(`\`ccc ${workspaceMark("<branch>")} rm -f\` deletes`);
     });
 
     it("does not offer it in the multi-repo layout, where it crashes", () => {

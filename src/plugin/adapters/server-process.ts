@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { getDefaultEnvironment, StdioClientTransport, type StdioServerParameters } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
@@ -12,6 +12,8 @@ export interface ServerProgram {
     env: Record<string,string>;
     /** What it writes to its error output. */
     printed(text: string): void;
+    /** It runs with this number. The answer is called once it is gone. */
+    started?(pid: number): () => void;
 }
 /** Time after the end of its input, and again after the request to end. */
 const patience = 2000;
@@ -31,13 +33,15 @@ class GroupTransport implements Transport {
     private readonly buffer = new ReadBuffer();
     constructor(private readonly program: ServerProgram) {}
     start() {
-        const {command,args,cwd,env,printed} = this.program;
+        const {command,args,cwd,env,printed,started} = this.program;
         return new Promise<void>((resolve,reject) => {
             const child = this.child = spawn(command,args,{cwd,env:{...getDefaultEnvironment(),...env},stdio:["pipe","pipe","pipe"],detached:true});
             const told = (error: Error) => this.onerror?.(error);
             child.once("spawn",resolve);
             child.on("error",error => { reject(error); told(error); });
+            const ended = child.pid === undefined ? undefined : started?.(child.pid);
             child.once("exit",() => {
+                ended?.();
                 // Programs that it left behind belong to it.
                 void endTree(child.pid);
                 letGo(child);
@@ -90,11 +94,13 @@ class GroupTransport implements Transport {
 
 /** Windows knows no groups. The children are found only while the program itself lives, so all of them end before the SDK ends it alone. */
 class TreeTransport extends StdioClientTransport {
+    constructor(parameters: StdioServerParameters, private readonly started?: ServerProgram["started"]) { super(parameters); }
     private get child() { return (this as unknown as {_process?: ChildProcess})._process; }
     override async start() {
         await super.start();
         const {child} = this;
-        child?.once("exit",() => { letGo(child); });
+        const ended = child?.pid === undefined ? undefined : this.started?.(child.pid);
+        child?.once("exit",() => { ended?.(); letGo(child); });
     }
     override async close() {
         const {child} = this;
@@ -105,7 +111,7 @@ class TreeTransport extends StdioClientTransport {
 
 export function serverProcess(program: ServerProgram): Transport {
     if (process.platform !== "win32") return new GroupTransport(program);
-    const {printed,...parameters} = program, transport = new TreeTransport({...parameters,stderr:"pipe"});
+    const {printed,started,...parameters} = program, transport = new TreeTransport({...parameters,stderr:"pipe"},started);
     transport.stderr?.on("data",(chunk: Buffer) => { printed(chunk.toString("utf8")); });
     return transport;
 }

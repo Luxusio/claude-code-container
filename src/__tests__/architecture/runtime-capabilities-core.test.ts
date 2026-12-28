@@ -22,11 +22,11 @@ describe("runtime capability policy from semantic observations", () => {
         ports.observePodmanRemote = ports.observePodmanRootless = () => { throw Error("unused provider"); };
         expect(collect()).toEqual({ runtime: "docker", flavor: "docker-native", version: "27.1.1", socketPath: "/var/run/docker.sock", rootless: false, remote: false, dockerDesktop: false });
     });
-    it.each(["unavailable", "other"] as const)("Windows Desktop fallback distinguishes %s OS", os => {
+    it.each(["desktop", "other"] as const)("believes the engine rather than its Windows address: %s", os => {
         const { ports, collect } = fixture(); ports.readPlatform = () => "win32";
         ports.observeDockerOperatingSystem = () => os;
         ports.readSelectedDockerEndpoint = () => "npipe:////./pipe/dockerDesktopLinuxEngine";
-        expect(collect()).toMatchObject({ dockerDesktop: os === "unavailable", remote: true, flavor: "docker-desktop", rootless: false });
+        expect(collect()).toMatchObject({ dockerDesktop: os === "desktop", remote: true, flavor: "docker-desktop", rootless: false });
     });
     it.each(["ssh://remote", "tcp://remote:2376", null])("does not grant Desktop through endpoint %s", endpoint => {
         const { ports, collect } = fixture(); ports.observeDockerOperatingSystem = () => "desktop"; ports.readSelectedDockerEndpoint = () => endpoint;
