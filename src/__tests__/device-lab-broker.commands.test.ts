@@ -6776,6 +6776,7 @@ describe("device-lab host broker lifecycle commands", () => {
         const uploads = join(scratch, "uploads"), downloads = join(scratch, "downloads");
         for (const directory of [inbox, outbox, uploads, downloads]) mkdirSync(directory, { recursive: true });
         writeFileSync(join(downloads, "ccc-guest-helper.ready.txt"), "ready");
+        writeFileSync(join(downloads, "broker-report.txt"), "of the user");
         const guestFile = join(fixtureHome!, "windows-guest-report.txt");
         const remotePath = "C:\\Users\\WDAGUtilityAccount\\broker-report.txt";
         const observed: Array<Record<string, unknown>> = [];
@@ -6835,8 +6836,8 @@ describe("device-lab host broker lifecycle commands", () => {
             expect(await invoke("device_download", { localPath: downloadPath, remotePath })).toMatchObject({ provider: "windows-helper", downloaded: { localPath: downloadPath, remotePath } });
             expect(readFileSync(downloadPath, "utf8")).toBe("Windows broker transfer bytes\n");
             if (!downloadOutput) throw new Error("Windows helper did not publish its selected download output");
-            // The helper output remains in its owned file channel under the current download policy.
-            expect(readFileSync(downloadOutput, "utf8")).toBe("Windows broker transfer bytes\n");
+            // The hand-over file goes once it was copied. A file of the user beside it stays.
+            expect(readdirSync(downloads).sort()).toEqual(["broker-report.txt", "ccc-guest-helper.ready.txt"]);
             expect(observed).toEqual(expect.arrayContaining([
                 expect.objectContaining({ type: "click", x: 25, y: 40, button: "right" }),
                 expect.objectContaining({ type: "upload", remotePath }),
@@ -8700,6 +8701,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         const scratch = join(root, deviceId), inbox = join(scratch, "inbox"), outbox = join(scratch, "outbox"), downloads = join(scratch, "downloads");
         for (const directory of [inbox, outbox, downloads]) mkdirSync(directory, { recursive: true });
         writeFileSync(join(downloads, "ccc-guest-helper.ready.txt"), "ready");
+        writeFileSync(join(downloads, "holiday.zip"), "of the user");
         const destination = join(project, "recording.zip"), archiveBytes = "owned Windows recording archive bytes\n";
         writeFileSync(destination, "previous destination");
         let sessionId: string | undefined, archive: string | undefined, responderFailure: unknown;
@@ -8749,8 +8751,8 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             expect(stopped).toMatchObject({ deviceId, stopped: true, recording: { active: false, sessionId, localPath: destination }, device: { id: deviceId, recording: null } });
             expect(readFileSync(destination, "utf8")).toBe(archiveBytes);
             if (!archive) throw new Error("Selected helper recording archive was not published");
-            // The current helper channel retains its archive after bounded atomic publication.
-            expect(readFileSync(archive, "utf8")).toBe(archiveBytes);
+            // The hand-over file goes once it was copied. A file of the user beside it stays.
+            expect(readdirSync(downloads).sort()).toEqual(["ccc-guest-helper.ready.txt", "holiday.zip"]);
             expect(readdirSync(project)).toEqual(["recording.zip"]);
             const records = JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices;
             expect(records.find((record: { id: string }) => record.id === deviceId)).toMatchObject({ status: "running", recording: null });
