@@ -41,6 +41,8 @@ import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters
 import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
 import { formatContainerStartupError } from "./container-restart-guidance.js";
 import { allowHostSocket, hostSocketAllowed, hostSocketAlways } from "./docker-access.js";
+import { isMissingOrEmpty } from "./workspace/adapters/files.js";
+import { clearEmptiedWorkspace } from "./workspace/composition/creation.js";
 import { concerns, interrupted } from "./workspace/adapters/moves.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, workspaceCurrentBranch, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
 import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
@@ -396,7 +398,8 @@ const workspaceOpen = createWorkspaceOpen({
     projectId: path => getProjectId(path),
     family: (projectId, attempt) => withProjectFamilyLifecycleLockAsync(projectId, attempt),
     validateBranch: branch => { validateBranchName(branch); return undefined; },
-    exists: (cwd, branch) => workspaceExists(cwd, branch),
+    // One that somebody emptied is made again.
+    exists: (cwd, branch) => workspaceExists(cwd, branch) && !isMissingOrEmpty(getWorkspacePath(cwd, branch)),
     hasGitMetadata: cwd => hasGitMetadata(cwd),
     repairRoot: (path, cwd, branch) => withSourceLocks(cwd, async () => { repairWorkspaceRootOwnership(path, cwd, branch); return undefined; }),
     assertOwner: (path, cwd) => { assertWorkspaceRootOwnership(path, cwd); return undefined; },
@@ -427,7 +430,7 @@ const workspaceOpen = createWorkspaceOpen({
     repairContent: (cwd, path, name, branch) => repairBrokenWorktree(cwd, path, name, branch),
     submoduleRepos: cwd => needsSubmoduleSetup(cwd),
     initSubmodules: cwd => withSourceLocks(cwd, async () => { initWithSubmodules(cwd); return undefined; }),
-    create: (cwd, branch) => withSourceLocks(cwd, async () => createWorkspace(cwd, branch)),
+    create: (cwd, branch) => withSourceLocks(cwd, async () => { clearEmptiedWorkspace(cwd, branch); return createWorkspace(cwd, branch); }),
     damage: error => error instanceof DamagedWorkspaceMetadataError ? { message: error.message, repairs: error.repairs } : null,
     repairRegistration: repair => withSourceLocks(repair.sourcePath, async () => repairWorkspaceWorktree(repair)),
     confirm: workspaceOpenPresentation.confirm,

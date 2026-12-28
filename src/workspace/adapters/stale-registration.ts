@@ -15,6 +15,7 @@ import {
 import { missingWorktreeManagementMatches, type MissingWorktreeRegistrationFence } from "./registration.js";
 import { noticeKeptSubmodules } from "./repository-notices.js";
 import { scanSourceDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
+import { pasteableArgument, terminalSafe } from "./terminal-text.js";
 
 export type QuarantinedMissingWorktreeRegistration = {
     fence: MissingWorktreeRegistrationFence;
@@ -168,6 +169,12 @@ function registrationsHoldingBranch(
         .map(({ path, locked }) => ({ path, locked: locked !== undefined }));
 }
 
+/** The commands that make Git forget the deleted folders in which it still has a branch checked out. */
+export function commandsToFree(repositoryPath: string, branch: string): string[] {
+    const held = registrationsHoldingBranch(repositoryPath, branch), git = `git -C ${pasteableArgument(repositoryPath)} worktree`;
+    return held.length === 0 ? [] : [...held.filter(({ locked }) => locked).map(({ path }) => `${git} unlock -- ${pasteableArgument(path)}`), `${git} prune`];
+}
+
 /**
  * The one registration `fixBrokenWorktree` may move aside, or null if there is none it may.
  *
@@ -227,10 +234,15 @@ export function captureMissingWorktreeRegistrationFence(
     }
     const [{ head: expectedOid, branch: registeredBranch, locked }] = records;
     if (locked !== undefined) {
-        throw new Error(`Stale worktree registration is locked: ${worktreePath}`);
+        throw new Error(`Stale worktree registration is locked: ${worktreePath}`
+            + `\nIf the working tree that was there is gone for good, run: git -C ${pasteableArgument(repositoryPath)} worktree unlock -- ${pasteableArgument(worktreePath)}\nThen run this command again.`);
     }
     if (registeredBranch !== expectedRef || !expectedOid) {
-        throw new Error(`Stale worktree registration belongs to another branch: ${worktreePath}`);
+        const had = registeredBranch ? `the branch ${terminalSafe(registeredBranch.replace(/^refs\/heads\//, ""))}` : `commit ${expectedOid} and no branch`;
+        throw new Error(`Stale worktree registration belongs to another branch: ${worktreePath}`
+            + `\nThe folder is gone, and it had ${had}.`
+            + (registeredBranch || !expectedOid ? "" : ` To keep that commit: git -C ${pasteableArgument(repositoryPath)} branch <name> ${expectedOid}`)
+            + `\nTo let Git forget the folder: git -C ${pasteableArgument(repositoryPath)} worktree prune\nThen run this command again.`);
     }
     const branchHead = hostGit(
         "git",
@@ -379,6 +391,21 @@ export function quarantineMissingWorktreeRegistration(
         }
         throw error;
     }
+}
+
+/** Sets aside what Git has written down about a deleted folder, so that a working tree can be made there again. */
+export function displaceMissingRegistration(repositoryPath: string, worktreePath: string, branch: string): QuarantinedMissingWorktreeRegistration | null {
+    if (pathExistsStrict(worktreePath)) return null;
+    const fence = captureMissingWorktreeRegistrationFence(repositoryPath, worktreePath, branch);
+    return fence && quarantineMissingWorktreeRegistration(repositoryPath, worktreePath, fence, true);
+}
+
+/** Once a new working tree has taken the place. What was set aside stays: it can hold the only trace of staged work. */
+export function keepDisplacedRegistration(worktreePath: string, { location }: QuarantinedMissingWorktreeRegistration): void {
+    location.note.forget();
+    process.stderr.write(
+        `[ccc] NOTE: Preserved the previous Git worktree registration for ${terminalSafe(worktreePath)} at ${terminalSafe(location.path)}. If the old workspace reappears, do not use it until its Git link is repaired.\n`,
+    );
 }
 
 export function restoreQuarantinedMissingWorktreeRegistration(
