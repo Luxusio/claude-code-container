@@ -15,9 +15,9 @@ export const said = new Error("The state of the container says why.");
 
 /** Tells whether a session could start in Docker now, and prepares the container on the way to a start.
  *  `name` is the project, `target` the container, `place` leads to it with only what the user chose.
- *  `local` chooses the way that needs nothing. The start itself checks again. */
+ *  `local` chooses the way that needs nothing, where there is one. The start itself checks again. */
 export function createContainer(app: App, name: string, target: () => {project: string; checkout: string; profile: string}, place: () => Scope,
-    tell: {changed(state: Container): void; local(): void}) {
+    tell: {changed(state: Container): void; local?(): void}) {
     const text = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
     const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
@@ -29,7 +29,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
     let waiting: {done(): void; failed(error: Error): void} | undefined;
 
     const offer = (label: string, action: string, run: (event: MouseEvent) => void) => button(label,run,{data:{action}});
-    const instead = () => offer("이 컴퓨터에서 실행","local",tell.local);
+    const instead = () => tell.local ? [offer("이 컴퓨터에서 실행","local",tell.local)] : [];
     const settings = ({currentTarget}: MouseEvent) => { if (leaveDialog(currentTarget as Element)) app.open("environments",place()); };
     function show(next: Container, ...offers: HTMLElement[]) {
         state = next;
@@ -64,11 +64,11 @@ export function createContainer(app: App, name: string, target: () => {project: 
     function refuse(next: Container, engine?: string) {
         const environments = engine === undefined ? [offer("실행 환경 열기","environments",settings)] : !repairable(engine) ? []
             : [offer(repairLabel,"repair",({currentTarget}) => { if (leaveDialog(currentTarget as Element)) void repair(target().project); })];
-        show(next,offer("다시 확인","check",look),...environments,instead());
+        show(next,offer("다시 확인","check",look),...environments,...instead());
     }
     /** The container is of an earlier version or has other settings. Only the user may replace it. */
     const outdated = (next: Container) => { show(next,offer("컨테이너 교체","replace",() => replace().catch((error: unknown) => { refuse(refusal(error)); })),
-        offer("다시 확인","check",look),instead()); };
+        offer("다시 확인","check",look),...instead()); };
     /** Forgets answers that are on their way, and the start that waits for them. */
     function leave() {
         clearTimeout(timer);
@@ -107,7 +107,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
         });
     }
     function prepare() {
-        show({state:"working",label:"준비 중",text:working.prepare},instead());
+        show({state:"working",label:"준비 중",text:working.prepare},...instead());
         const params = target(), preparing = wishes(JSON.stringify(params));
         // Whoever closes the dialog or chooses another place knows that the preparation goes on, but not that it failed.
         // It is shown here exactly as long as `ask` takes the answer.
@@ -131,7 +131,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
             if (operation?.state === "running") {
                 const phase = phases[operation.phase] ?? operation.phase;
                 const text = (working[operation.action] ?? working.prepare) + " " + phase + ". 이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.";
-                show({state:"working",label:"준비 중",text},instead());
+                show({state:"working",label:"준비 중",text},...instead());
                 timer = setTimeout(follow,1000);
             } else if (operation?.code === "replace-needed") outdated(unusable(problems["replace-needed"]));
             else if (operation?.action === "prepare" && operation.state !== "done")

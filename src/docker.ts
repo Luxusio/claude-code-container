@@ -94,6 +94,7 @@ import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
 import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
 import { separateFolder } from "./account/adapters/profile-settings.js";
+import { toolBinds } from "./credentials/adapters/tool-folders.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 import { gitSshCommand } from "./credentials/adapters/ssh-material.js";
@@ -1778,9 +1779,8 @@ function startProjectContainerLocked(
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed(fullPath);
-    const credentialMounts = getAllCredentialMounts().map((mount) => {
-        const hostPath = ensureCredentialHostDir(mount, profile);
-        return { hostPath, containerPath: mount.containerDir };
+    const credentialMounts = getAllCredentialMounts().flatMap((mount) => {
+        return toolBinds(mount, ensureCredentialHostDir(mount, profile), profile);
     });
     const gitIdentityMounts = getHostGitIdentityMounts();
     const labRunner = buildContainerVmRunConfig(containerName);
@@ -1807,7 +1807,11 @@ function startProjectContainerLocked(
     const requiredMounts: RequiredContainerMount[] = [
         ...projectBinds,
         filesystemBind(getClaudeJsonFile(profile), "/home/ccc/.claude.json", false),
-        ...credentialMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, false)),
+        ...credentialMounts.map((mount) => ({
+            ...filesystemBind(mount.hostPath, mount.containerPath, false, mount.optional ? "optional" : "additive"),
+            // Another file in its place is no reason to make a container anew. Only here do paths tell enough.
+            ...(mount.replaced && ownPaths && !runtimeInfo.dockerDesktop ? { sourceProof: { kind: "path" as const, canonical: false } } : {}),
+        })),
         ...gitIdentityMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, true)),
         filesystemBind(deviceLabStateHostDir, "/home/ccc/.ccc/devices", true),
         {

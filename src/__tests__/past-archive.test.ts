@@ -257,6 +257,12 @@ function summaries(folder: string, rows: [id: string, title: string, uri: string
     for (const [id,title,uri,parent = ""] of rows) db.prepare("insert into conversation_summaries values (?,?,?,3,'2026-12-13 13:49:10.6794981+00:00',?,?)").run(id,title,"미리 보기",uri && JSON.stringify([uri]),parent);
     db.close();
 }
+it("finds what Antigravity kept in the containers of a profile, each conversation once", async () => {
+    const [here,both,inside,wrong] = Array.from({length:4},() => randomUUID()), local = pathToFileURL(root).href, docker = "file://" + inContainer();
+    summaries(join(home,".gemini/antigravity-cli"),[[here,"이 PC의 일",local],[both,"옛 이름",docker]]);
+    summaries(join(home,".ccc/tools/default/home/.gemini/antigravity-cli"),[[here,"옛 이름",local],[both,"새 이름",docker],[inside,"컨테이너 일",docker],[wrong,"이 PC의 일인 척",local]]);
+    expect(new Map((await list()).map(t => [t.id,[t.title,t.environment]]))).toEqual(new Map([[here,["이 PC의 일","local"]],[both,["새 이름","docker"]],[inside,["컨테이너 일","docker"]]]));
+});
 it("finds what Antigravity kept, and leaves those of its app to the app", async () => {
     const [cli,app,put,helper,nowhere] = Array.from({length:5},() => randomUUID()), here = pathToFileURL(root).href, folder = join(home,".gemini/antigravity");
     summaries(join(home,".gemini/antigravity-cli"),[[cli,"명령줄 일",here]]);

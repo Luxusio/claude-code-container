@@ -15,9 +15,8 @@ export function createWindowsCodexRecovery<P, S>(ports: WindowsCodexRecoveryPort
         if (ports.probeControlSocket() === "recognized-disconnected") {
             const context = ports.qualifyControlSocket();
             for (const peer of ports.otherControlSocketPeers(context)) {
-                if (ports.controlPeerServer(context, peer) === "may-be-serving") {
-                    throw new Error("A different container may still use this Codex control socket; its running server was preserved");
-                }
+                // The link belongs to that server. Codex starts in this container without it, as on a computer where links work.
+                if (ports.controlPeerServer(context, peer) === "may-be-serving") return undefined;
             }
             ports.quarantineControlSocket(context);
         }

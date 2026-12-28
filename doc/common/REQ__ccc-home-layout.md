@@ -23,6 +23,8 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 │   │                      # CCC Web writes only `ccc-link/` into claude/ and codex/: programs that carry messages of the page
 │   └── <name>/            # same three entries per named profile
 │       └── shared/        # .agents, .omx, .gemini of a profile with separate settings
+├── tools/<profile>/       # home/: what containers have in the place of ~/.gemini, ~/.agents, ~/.omx and the folders of OpenCode,
+│                          # except the logins and conversations; copied/: which files of the user were copied
 ├── run/                   # disposable: locks/, clipboard.port, clipboard.starting.v2,
 │                          # clipboard.<12hex>.port, clipboard.<12hex>.starting,
 │                          # clipboard-files/, bin/,

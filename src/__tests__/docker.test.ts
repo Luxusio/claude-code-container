@@ -106,6 +106,7 @@ vi.mock("../wsl-bind-source-proof.js", () => ({
 }));
 // These tests replace the whole file system, so no profile state can be read.
 vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
+vi.mock("../credentials/adapters/tool-folders.js", () => ({ toolBinds: (mount: { containerDir: string }, hostPath: string) => [{ hostPath, containerPath: mount.containerDir }], forgetToolFolders: () => undefined }));
 vi.mock("../lab-state-ownership.js", () => ({
     prepareLabStateOwnership: (...args: unknown[]) => mockPrepareLabStateOwnership(...args),
 }));
