@@ -117,6 +117,20 @@ it("says that the program ended before it answered, and where the reason is", as
     [...root.querySelectorAll("button")].find(b => b.textContent.includes("까닭 보기"))!.press(); expect(terminal).toHaveBeenCalled(); talk.dispose();
 });
 
+it.each([["다시 보내기",2,true],["지우기",1,false]])("lets the user do something about words whose program ended without them: %s", async (what, times, stays) => {
+    const say = vi.fn(async (_id: string, _text: string) => "first"), its = opened({key:"ended " + what,say}), own = app();
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => ({value:{taken:false}}))})) as never;
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[]})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    talk.show({id:"first",project:"p",state:"exited",refs:{runtime:"claude"}} as never,true,false,its);
+    [...root.querySelectorAll("button")].find(b => b.textContent.includes(what))!.press(); await settle(); await settle();
+    // Sent again it has a number of its own: the first one is done for the server.
+    expect(new Set(say.mock.calls.map(c => c[0])).size).toBe(times); expect(say.mock.calls.every(c => c[1] === "안녕")).toBe(true);
+    expect(root.textContent.includes("안녕")).toBe(stays); talk.dispose();
+});
+
 it("shows what was written and not sent wherever the same conversation is open", async () => {
     const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
     const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
