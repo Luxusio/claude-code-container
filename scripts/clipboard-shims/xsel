@@ -39,42 +39,62 @@ fi
 OUTPUT=0
 INPUT=0
 CLIPBOARD=0
+CLEAR=0
 
+_unsupported() {
+    echo "xsel: unsupported clipboard option" >&2
+    exit 1
+}
 while [ $# -gt 0 ]; do
-    case "$1" in
-        --clipboard|-b)
-            CLIPBOARD=1
-            shift
-            ;;
-        --output|-o)
-            OUTPUT=1
-            shift
-            ;;
-        --input|-i)
-            INPUT=1
-            shift
-            ;;
-        *)
-            echo "xsel: unsupported clipboard option" >&2
-            exit 1
-            ;;
+    _options=$1
+    shift
+    case "$_options" in
+        --clipboard) _options=b ;;
+        --output) _options=o ;;
+        --input) _options=i ;;
+        --clear) _options=c ;;
+        # They only matter to a program that keeps the clipboard itself.
+        --nodetach|--verbose|--keep) continue ;;
+        --selectionTimeout|--logfile) _options=t ;;
+        --*) _unsupported ;;
+        -?*) _options=${_options#-} ;;
+        *) _unsupported ;;
     esac
+    # Several letters can stand together: -ib
+    while [ -n "$_options" ]; do
+        case "$_options" in
+            b*) CLIPBOARD=1 ;;
+            o*) OUTPUT=1 ;;
+            i*) INPUT=1 ;;
+            c*) CLEAR=1 ;;
+            n*|v*|k*) ;;
+            t|l) [ $# -ge 1 ] || _unsupported; shift ;;
+            *) _unsupported ;;
+        esac
+        _options=${_options#?}
+    done
 done
 
 [ "$CLIPBOARD" = 1 ] || { echo "xsel: only clipboard selection is supported" >&2; exit 1; }
-[ "$INPUT" = 0 ] || [ "$OUTPUT" = 0 ] || {
+[ $((INPUT + OUTPUT + CLEAR)) -le 1 ] || {
     echo "xsel: conflicting input/output options" >&2
     exit 1
 }
 
+# As xsel does: from a terminal there is nothing to copy.
+if [ "$INPUT$CLEAR" = 00 ] && [ -t 0 ]; then OUTPUT=1; fi
+
 if [ "$OUTPUT" = "1" ]; then
-    _data=$(curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" "$CCC_CLIPBOARD_URL/clipboard/text" 2>/dev/null) || { echo "xsel: clipboard server error" >&2; exit 1; }
-    [ -n "$_data" ] || { echo "xsel: clipboard is empty" >&2; exit 1; }
-    printf '%s' "$_data"
+    # Through a file: a shell variable loses the line breaks at the end.
+    _tmp=$(mktemp) || exit 1
+    trap 'rm -f "$_tmp"' EXIT
+    curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$CCC_CLIPBOARD_URL/clipboard/text" 2>/dev/null || { echo "xsel: clipboard server error" >&2; exit 1; }
+    [ -s "$_tmp" ] || { echo "xsel: clipboard is empty" >&2; exit 1; }
+    cat -- "$_tmp"
     exit 0
 fi
 
-_status=$(curl -fs --connect-timeout 3 --max-time 10 \
+_status=$(if [ "$CLEAR" = 1 ]; then : ; else cat; fi | curl -fs --connect-timeout 3 --max-time 10 \
     -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" \
     -H "Content-Type: text/plain;charset=utf-8" \
     --data-binary @- -o /dev/null -w '%{http_code}' \

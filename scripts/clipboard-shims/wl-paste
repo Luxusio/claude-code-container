@@ -52,8 +52,17 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --type|-t)
+            [ $# -ge 2 ] || { echo "wl-paste: missing type" >&2; exit 1; }
             TYPE="$2"
             shift 2
+            ;;
+        --type=*)
+            TYPE=${1#--type=}
+            shift
+            ;;
+        -t?*)
+            TYPE=${1#-t}
+            shift
             ;;
         *)
             shift
@@ -63,9 +72,12 @@ done
 
 # Helper: fetch text endpoint, fail if empty
 _fetch_text() {
-    _data=$(curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" "$1" 2>/dev/null) || { echo "wl-paste: clipboard server error" >&2; exit 1; }
-    [ -n "$_data" ] || { echo "wl-paste: clipboard is empty" >&2; exit 1; }
-    printf '%s' "$_data"
+    # Through a file: a shell variable loses the line breaks at the end.
+    _tmp=$(mktemp) || exit 1
+    trap 'rm -f "$_tmp"' EXIT
+    curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null || { echo "wl-paste: clipboard server error" >&2; exit 1; }
+    [ -s "$_tmp" ] || { echo "wl-paste: clipboard is empty" >&2; exit 1; }
+    cat -- "$_tmp"
 }
 
 # A client that is older than its image has no converter beside it.

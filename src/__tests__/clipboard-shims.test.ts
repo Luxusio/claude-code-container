@@ -49,7 +49,10 @@ describe.skipIf(process.platform === "win32").each(shims)("$name mounted clipboa
             // Observe actual outgoing curl arguments; no request reaches the network.
             writeFileSync(join(directory, "curl"), `#!/bin/sh
 printf '%s\\n' "$@" > "$CCC_TEST_AUTH_CAPTURE"
-case "$*" in *http_code*) /bin/cat >/dev/null; printf '200';; *) printf 'fixture clipboard text';; esac
+case "$*" in *http_code*) /bin/cat >/dev/null; printf '200';; *)
+    while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done
+    if [ "$#" -gt 1 ]; then exec > "$2"; fi
+    printf 'fixture clipboard text';; esac
 `, { mode: 0o755 });
             chmodSync(join(directory, "curl"), 0o755);
 
