@@ -13,8 +13,12 @@ import { normalizeImageId, type ContainerIdentity } from "./container-identity.j
 interface Mount { Type?: string; Source?: string; Destination?: string }
 interface PreviousContainer { Image?: string; Mounts?: Mount[] }
 
-function checked(args: string[], input?: string): string {
+/** Only the migration ends like this, so nothing of it goes on. Any other end can also be one of the client. */
+const refused = 73;
+
+function checked(args: string[], input?: string, ended?: (status: number) => void): string {
     const result = runtimeSpawnSync(args, { encoding: "utf-8", input, timeout: 300_000, maxBuffer: 4 * 1024 * 1024 });
+    if (!result.error && result.status) ended?.(result.status);
     if (result.error || result.status !== 0) {
         throw new Error(`Codex state ownership check failed: ${result.error?.message || result.stderr || `exit ${result.status}`}`);
     }
@@ -26,6 +30,11 @@ export const codexStateMigrationScript = String.raw`
 import ctypes, os, stat, sys
 root, old_uid, old_gid, new_uid, new_gid, expected_dev, expected_ino = sys.argv[1:]
 old_uid, old_gid, new_uid, new_gid = map(int, (old_uid, old_gid, new_uid, new_gid))
+def ended(*error):
+    sys.__excepthook__(*error)
+    sys.stderr.flush()
+    os._exit(${refused})
+sys.excepthook = ended
 def fail(message):
     raise RuntimeError(message)
 def signature(s):
@@ -190,8 +199,9 @@ function ownershipMigration(bindGuard: RuntimeBindGuard, invocation: NativeRunti
         migrate: (root, image, oldUid, oldGid, newUid, newGid, receipt) => {
             const ticket = beginRuntimeBindCreation(bindGuard, invocation);
             checked(["run", "--rm", "--network", "none", "--user", "root", "--mount", `type=bind,src=${root},dst=/state`,
-                "--entrypoint", "python3", image, "-c", codexStateMigrationScript,
-                "/state", oldUid, oldGid, newUid, newGid, receipt.dev, receipt.ino]);
+                "--entrypoint", "python3", image, "-I", "-c", codexStateMigrationScript,
+                "/state", oldUid, oldGid, newUid, newGid, receipt.dev, receipt.ino], undefined,
+                status => { if (status === refused) settleRuntimeBindCreation(bindGuard, ticket); });
             settleRuntimeBindCreation(bindGuard, ticket);
             return undefined;
         },
@@ -277,7 +287,7 @@ export function assertCodexStateAccessible(containerName: string, profile?: stri
         const CODEX_DIR = getCodexDir(profile);
         try {
             if (getRuntimeInfo().dockerDesktop) repairWindowsCodexPrivateState(runtimeCli(), containerName, runtimeSpawnSync);
-            checked(["exec", "-w", "/home/ccc", containerName, "python3", "-c", codexStateAccessScript]);
+            checked(["exec", "-w", "/home/ccc", containerName, "python3", "-I", "-c", codexStateAccessScript]);
         } catch (error) {
             throw new Error(`${error instanceof Error ? error.message : error}\nCCC-managed Codex state (${CODEX_DIR}) is inaccessible. Stop containers using it and repair its confirmed previous UID/GID ownership. Project-folder chown does not repair this separate store; CCC will not guess the previous owner.`);
         }

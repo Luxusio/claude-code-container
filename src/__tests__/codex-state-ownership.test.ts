@@ -123,6 +123,20 @@ describe.skipIf(process.platform !== "linux")("proven retained Codex state migra
         expect(mocks.begin).toHaveBeenCalledOnce();
         expect(mocks.settle).not.toHaveBeenCalled();
     });
+    it("settles a migration that the helper itself refused", () => {
+        mocks.spawn.mockImplementation((_cli: string, args: string[]) => args.includes("--mount")
+            ? {status: 73, stdout: "", stderr: "Multiply linked Codex state entry"}
+            : success(args[0] === "run" && args.includes(previousImage) ? "1001:1001" : ""));
+        expect(() => prepareCodexStateOwnership(previous, currentImage, identity)).toThrow("Multiply linked");
+        expect(mocks.settle).toHaveBeenCalledOnce();
+    });
+    it.each([1, 125, 137])("does not settle a migration that ended with %s, which can come from the client", status => {
+        mocks.spawn.mockImplementation((_cli: string, args: string[]) => args.includes("--mount")
+            ? {status, stdout: "", stderr: "lost"}
+            : success(args[0] === "run" && args.includes(previousImage) ? "1001:1001" : ""));
+        expect(() => prepareCodexStateOwnership(previous, currentImage, identity)).toThrow("lost");
+        expect(mocks.settle).not.toHaveBeenCalled();
+    });
     it("does not migrate absent stores, non-host mappings, or already-matched IDs", () => {
         prepareCodexStateOwnership({ Image: previousImage, Mounts: [] }, currentImage, identity);
         prepareCodexStateOwnership(previous, currentImage, { ...identity, mapping: "desktop" });
@@ -173,7 +187,7 @@ describe.skipIf(process.platform !== "linux")("proven retained Codex state migra
     it("reports recovery context when early access fails", () => {
         mocks.spawn.mockReturnValue({ status: 1, stderr: "Permission denied: app-server-daemon" });
         expect(() => assertCodexStateAccessible("project" )).toThrow(/Project-folder chown does not repair this separate store/);
-        expect(mocks.spawn.mock.calls[0][1]).toEqual(["exec", "-w", "/home/ccc", "project", "python3", "-c", codexStateAccessScript]);
+        expect(mocks.spawn.mock.calls[0][1]).toEqual(["exec", "-w", "/home/ccc", "project", "python3", "-I", "-c", codexStateAccessScript]);
     });
     it.each([undefined, null, {}])("refuses incomplete previous Mounts %j before probing immutable account or the host store", Mounts => {
         const prior = { Image: previousImage, Mounts } as unknown as Parameters<typeof prepareCodexStateOwnership>[0];

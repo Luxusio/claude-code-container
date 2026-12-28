@@ -6949,9 +6949,8 @@ describe("docker.ts module exports", () => {
                 "exec", "--user", "root", TEST_CREATED_CONTAINER_ID,
             ]));
             const installScript = (gitConfigInstall?.[1] as string[])[6];
-            expect(installScript).toContain("chown ccc:ccc /home/ccc/.gitconfig");
+            expect(installScript).toContain("mv -f /home/ccc/.gitconfig.next /home/ccc/.gitconfig");
             expect(installScript).toContain("git config --file \"$config_path\" --get-all user.signingkey");
-            expect(gitConfigInstall?.[1]).toContain("/home/ccc/.gitconfig");
             expect(gitConfigInstall?.[1]).toContain("/tmp/.ssh-copy");
         });
 
