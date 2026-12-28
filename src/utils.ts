@@ -4,6 +4,7 @@ import {createInterface} from "readline";
 import {homedir} from "os";
 import {join} from "path";
 import {normalizeProfile, profileClaudeDir, profileClaudeJsonFile, profileCodexDir} from "./home-layout.js";
+import {withoutLocalProxy} from "./local-connections.js";
 import {writeOwnedNativeEnvFile} from "./session/adapters/session-env-file.js";
 import {planForwardedEnvironment, type ForwardedEnvPlan} from "./tooling/application/environment-forwarding.js";
 
@@ -72,7 +73,8 @@ export function collectForwardedEnv(
     env: NodeJS.ProcessEnv,
     options: { byteLimit?: number } = {},
 ): ForwardedEnvPlan {
-    return planForwardedEnvironment(env, estimateEnvEntryBytes, options);
+    // The container is Linux, whatever this computer is.
+    return planForwardedEnvironment(withoutLocalProxy(env, false), estimateEnvEntryBytes, options);
 }
 
 /**

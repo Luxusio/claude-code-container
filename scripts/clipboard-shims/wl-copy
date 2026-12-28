@@ -86,7 +86,7 @@ esac
 [ "$CLEAR" = 0 ] || [ $# -eq 0 ] || _usage_error
 
 _copy_text() {
-    _status=$(curl -fs --connect-timeout 3 --max-time 10 \
+    _status=$(curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 \
         -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" \
         -H "Content-Type: text/plain;charset=utf-8" \
         --data-binary @- -o /dev/null -w '%{http_code}' \
