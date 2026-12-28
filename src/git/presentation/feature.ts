@@ -48,8 +48,13 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string}>();
 
-    /** Fetches that the user can still stop. */
+    /** Questions to a remote that the user can still stop. */
     const stops = new Map<string,AbortController>();
+    async function stoppable<T>(id: string | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+        const stop = new AbortController();
+        if (id && !stops.has(id)) stops.set(id,stop);
+        try { return await work(stop.signal); } finally { if (id && stops.get(id) === stop) stops.delete(id); }
+    }
 
     const locate = async ({project,checkout}: Place) => {
         const found = projects.resolve(project,checkout);
@@ -191,17 +196,15 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     }
     async function gitPreview(input: In<"gitPreview">) {
         const {id,repo} = await locate(input);
-        return (await planned(input,repo,id,input.request)).preview;
+        return stoppable(input.requestId,async signal => (await planned(input,repo,id,input.request,signal)).preview);
     }
     async function gitRun(input: In<"gitRun">) {
         const {project,requestId,request,seen} = input, {id,repo} = await asked(input,locate);
         // Only a hash is stored: messages and file contents do not belong into the record of requests.
         const meaning = "git " + request.kind + " " + createHash("sha256").update(JSON.stringify([project,id,request,seen])).digest("hex");
-        const stop = new AbortController();
-        if (request.kind === "fetch" && !stops.has(requestId)) stops.set(requestId,stop);
-        return operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
+        return stoppable(["fetch","push"].includes(request.kind) ? requestId : undefined,signal => operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
             // Until the plan runs nothing is changed.
-            const plan = await asked(input,async () => planned(input,await openRepository(repo.cwd),id,request,stop.signal)), {preview} = plan;
+            const plan = await asked(input,async () => planned(input,await openRepository(repo.cwd),id,request,signal)), {preview} = plan;
             const refuse = ({code,message}: {code: string; message: string}) => new ServerError(code,message);
             // Without an answer to these two the repository was not looked at, so there is nothing to compare.
             if (preview.blocked && ["untrusted","running"].includes(preview.blocked.code)) throw refuse(preview.blocked);
@@ -212,7 +215,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 throw new ServerError("confirm",preview.confirm.message,{field:preview.confirm.field});
             // A refused change may still have moved something, so everybody looks again in both cases.
             try { return await plan.run(); } finally { await changed(project,id,repo,{action:request.kind}); }
-        }),() => outcomeOf(repo,around(project,id),request,seen)).finally(() => { if (stops.get(requestId) === stop) stops.delete(requestId); });
+        }),() => outcomeOf(repo,around(project,id),request,seen)));
     }
 
     async function gitPointAdd({project,session,requestId,note}: In<"gitPointAdd">): Promise<Point> {

@@ -145,7 +145,8 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             const known = now.head ? await positions(repo,50) : [];
             const before = amend ? await parentsOf(repo,now.head) : [now.head].filter(Boolean);
             const written = await write(repo,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env,answer:true});
-            const failed = () => refused("commit-failed","커밋하지 못했습니다. " + (written.output.trim() ? "아래에 나온 이유를 해결한 뒤 다시 시도하세요." : "터미널에서 git commit을 실행해 이유를 확인하세요.") + " 메시지는 그대로 남아 있습니다.",written);
+            const failed = () => refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다."
+                + (written.output || written.timedOut ? "" : " 막은 훅이 이유를 적지 않았으니 pre-commit이나 commit-msg 훅의 내용을 확인하세요."),written);
             // Git answers 1 only if it stopped before the commit. Whatever is there then was made by a hook.
             if (written.code === 1) throw failed();
             const moves = await movesSince(repo,known), last = await headOf(repo);

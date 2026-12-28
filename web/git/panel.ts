@@ -2,6 +2,7 @@ import "../ui/tokens/work-tokens.css";
 import "./panel.css";
 import type { DiffResult, Outcome, Preview, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
+import { createIntent } from "../app/change";
 import { explain, stateByCode } from "../app/errors";
 import { button, h, iconButton, select, setButton, setOptions, tabs, setTip } from "../ui";
 import { BranchActions } from "./branch-actions";
@@ -13,7 +14,7 @@ import { Compare } from "./compare";
 import { Detail } from "./detail";
 import { Drag } from "./drag";
 import { PluginActions } from "./plugin-actions";
-import { Folder, maybeDone, type Step } from "./folder";
+import { Folder, isCancelled, maybeDone, type Step } from "./folder";
 import type { Git, Tab } from "./git";
 import { History } from "./history";
 import { createMenu } from "./menu";
@@ -199,7 +200,10 @@ class GitPanel implements Panel, Git {
         this.history.graph.redraw();
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
-    failed(error: unknown) { this.message.fail(error); }
+    failed(error: unknown) {
+        // The user wanted it to end.
+        if (isCancelled(error)) this.message.say(error.original); else this.message.fail(error);
+    }
     private readonly start = {label:"변경 기록 시작",run:() => this.begin()};
     /** That nothing is recorded here is no failure of what was asked, and the way on is the same whoever learns it first. */
     private unrecorded(error: unknown) {
@@ -274,7 +278,7 @@ class GitPanel implements Panel, Git {
         } catch (error) {
             // The user wanted it to end.
             const cancelled = "가져오기를 취소했습니다.";
-            if (here() && error instanceof RequestError && error.code === "cancelled") this.message.say(more(cancelled) ?? cancelled);
+            if (here() && isCancelled(error)) this.message.say(more(cancelled) ?? cancelled);
             else this.message.fail(error,{why:why(error)});
             return false;
         } finally { await this.folder.poll(); }
@@ -288,7 +292,15 @@ class GitPanel implements Panel, Git {
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
-            preview:request => app.request<Preview>("gitPreview",{project,checkout,request}),
+            preview:(request,signal) => {
+                const ask = (requestId?: string) => app.request<Preview>("gitPreview",{project,checkout,request,...(requestId ? {requestId} : {})},signal);
+                if (!signal) return ask();
+                return createIntent().run("",requestId => {
+                    // Else Git would still wait for the remote, perhaps with a question to sign in.
+                    signal.addEventListener("abort",() => void app.request("gitCancel",{project,requestId}).catch(() => undefined),{once:true});
+                    return ask(requestId);
+                });
+            },
             run:async (request,seen) => {
                 // The folder that was looked at is not connected any more, and the panel went on to another one.
                 if (folder.checkout !== checkout) throw new RequestError("changed","확인한 폴더가 더 이상 연결되어 있지 않습니다. 저장소를 다시 선택하세요.");
@@ -453,7 +465,8 @@ class GitPanel implements Panel, Git {
         setButton(this.popButton,{blocked:stopped || (folder.refs?.stashes.length ? "" : "꺼낼 stash가 없습니다.")});
     }
     private branchMenu() {
-        const {status,refs} = this.folder, others = refs?.branches.filter(b => !b.current).slice(0,12) ?? [];
+        // The list of the branches is read after the state, so right after a change it still calls the former one the current one.
+        const {status,refs} = this.folder, others = refs?.branches.filter(b => b.name !== status?.branch).slice(0,12) ?? [];
         this.menu(this.branch,[
             ...(status?.head ? [{label:"새 브랜치",run:() => this.branchActions.create(status.head)}] : []),
             ...others.map(b => ({label:"전환: " + b.name,run:() => this.branchActions.switchTo(b)})),
