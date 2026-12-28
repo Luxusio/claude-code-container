@@ -5,6 +5,8 @@ import { createServer } from "node:http";
 export const seen = [];
 /** Every picture that reached the model, in order: its kind and its bytes. */
 export const pictures = [];
+/** Every question with the key or login that it came with, and the tools that the CLI offered. */
+export const asked = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
 /** Answers of one test, asked before the usual ones: `({text, results, tools, use})` gives the parts of an answer, `{status, message}` for a failure, or nothing. */
 export const replies = [];
@@ -44,11 +46,13 @@ function answerTo(request, script) {
     const report = () => tool(request,"finish_task",{result:"맡은 일을 마쳤습니다."},use);
     const made = settingUp(request,use);
     if (made) return {text,out:[made]};
-    // The tool that it looked up is there now.
-    if (results.includes("tool_reference")) return {text,out:[report()]};
+    // The tool that it looked up is there now. Claude Code names the tools of plugins only when the model looks for them.
+    const found = blocks.flatMap(b => b.type === "tool_result" && Array.isArray(b.content) ? b.content : []).filter(c => c.type === "tool_reference").map(c => c.tool_name);
+    if (found.length) return {text,out:[found.some(name => name.endsWith("finish_task")) ? report() : use(found[0],{text:"모델이 남긴 말"})]};
     if (results.length) return {text,out:[{type:"text",text:"결과를 받았습니다. " + results.join(", ")}]};
     if (files.length) return {text,out:files.map((file_path,i) => use("Read",{file_path},i))};
     if (text.includes("명령")) return {text,out:[use("Bash",{command:"touch made-by-claude",description:"파일 만들기"})]};
+    if (text.includes("메모")) return {text,out:[use("ToolSearch",{query:"notes_add",max_results:1})]};
     // The main agent asks through CCC, which has the only tool of this name.
     const asks = text.includes("물어봐") && request.tools.find(t => t.name.endsWith("__ask_user"));
     if (asks) return {text,out:[use(asks.name,{question:question.question,choices:question.options.map(o => o.label)})]};
@@ -69,6 +73,7 @@ export async function model(script) {
             if (!req.url.startsWith("/v1/messages")) return json(404,{});
             const request = JSON.parse(body), {text,out} = answerTo(request,script);
             if (request.tools?.length) last = body;
+            if (request.tools?.length) asked.push({key:req.headers["x-api-key"] ?? req.headers.authorization?.replace("Bearer ",""),text,tools:request.tools.map(t => t.name)});
             if (out.status) return json(out.status,{type:"error",error:{type:"api_error",message:out.message}});
             const stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};

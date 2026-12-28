@@ -936,6 +936,32 @@ function sudoSourceBuildFixture(options: {
     return { ...f, ...runRecovery(), runRecovery };
 }
 
+describe.skipIf(process.platform === "win32")("installation without the right to write", () => {
+    it.each([
+        [["--skip-image"], "npm run install:global -- --skip-image"], [[], "npm run install:global"], [["--uninstall"], "npm run uninstall:global"],
+    ])("names the folder and a command that also works where sudo has another PATH: %j", (args, expected) => {
+        const f = fixture(), denied = join(f.root, "denied.mjs");
+        // Root may write everywhere, so the refusal of the system is played.
+        writeFileSync(denied, `import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+            const owned = ${JSON.stringify(f.installDir)};
+            for (const name of ["accessSync", "mkdirSync", "openSync", "writeFileSync", "linkSync"]) { const native = fs[name];
+                fs[name] = (path, ...more) => { if ([path, more[0]].some(p => String(p).startsWith(owned))) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); return native(path, ...more); }; }
+            syncBuiltinESMExports();`);
+        writeFileSync(join(f.installDir, "ccc"), "earlier");
+        const refused = f.run(args, {}, ["--import", pathToFileURL(denied).href]);
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain(f.installDir);
+        expect(readFileSync(join(f.installDir, "ccc"), "utf8")).toBe("earlier");
+        expect(f.calls()).toBe("");
+        const commands = join(f.root, "commands");
+        writeFileSync(join(commands, "sudo"), '#!/bin/sh\nPATH=/usr/bin:/bin\nexec "$@"\n', { mode: 0o755 });
+        const typed = refused.stderr.split("\n").find(line => line.startsWith("  sudo "))!;
+        const run = spawnSync("/bin/sh", ["-c", typed], { encoding: "utf8", env: { PATH: `${commands}:/usr/bin:/bin`, FIXTURE_LOG: join(f.root, "calls") } });
+        expect(run.status, run.stderr).toBe(0);
+        expect(f.calls()).toBe(`${expected}\n`);
+    });
+});
+
 describe.skipIf(process.platform === "win32")("sudo source build ownership", () => {
     it.each([
         { sudoUid: "501", sudoGid: "20" },

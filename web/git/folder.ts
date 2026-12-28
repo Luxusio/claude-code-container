@@ -232,12 +232,12 @@ export class Folder {
             truncated:isPartial(next),operation:next.operation?.kind});
         return this.host.status(before,this.own.has(this.checkout));
     }
-    /** Changed files by what happened to them, each file once. */
+    /** Changed files by what happened to them, each file once. `more`: there are others that the list leaves out. */
     get kinds() {
         const signs = new Map<string,"edited" | "added" | "removed">();
         for (const {path,code} of this.status?.changes ?? []) signs.set(path,code === "D" ? "removed" : code === "A" || code === "?" ? "added" : signs.get(path) ?? "edited");
         const all = [...signs.values()], count = (sign: string) => all.filter(s => s === sign).length;
-        return {edited:count("edited"),added:count("added"),removed:count("removed")};
+        return {edited:count("edited"),added:count("added"),removed:count("removed"),more:!!this.status && isPartial(this.status)};
     }
     /** Number of changed files. A file can be staged and changed again. */
     get changes() { return new Set(this.status?.changes.map(r => r.path)).size; }

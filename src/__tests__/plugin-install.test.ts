@@ -202,6 +202,7 @@ it("refuses links, incompatible versions and unclear manifests before running an
     expect(await s.call("pluginConnect",{path:folder})).toMatchObject({status:400,code:"folder-invalid",message:expect.stringContaining("옛 형식에서 옮기기")});
     expect([compatible("1.0","1.4"),compatible("1.5","1.4"),compatible("2.0","1.4")]).toEqual([true,false,false]);
     for (const url of ["https://user:pw@example.test/x.git","https://token@example.test/x.git","file:///etc","ext::sh -c id","--upload-pack=x","/tmp/x","https://-oProxy/x","ssh://-oProxyCommand=x/y","git@host:a b"]) expect(() => checkRepository(url),url).toThrow();
+    expect(() => checkRepository("/home/me/my-plugin"),"a repository of this computer").toThrow("'폴더'에서 추가");
     for (const url of ["https://git.example.test/team/x.git","ssh://git@example.test:22/x","git@example.test:team/x.git"]) expect(() => checkRepository(url)).not.toThrow();
     for (const ref of ["my-plugin@1.2.0","v1.0.0+build","fix/#12","feature/x","0123abc"]) expect(() => checkRepository("https://a.test/x",ref),ref).not.toThrow();
     for (const ref of ["-x","a..b","a b","--exec=x","+x","x@{1}","a:b","^x","x.lock","*"]) expect(() => checkRepository("https://a.test/x",ref)).toThrow();

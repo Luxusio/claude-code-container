@@ -10,11 +10,14 @@ import type { TerminalStatus, TerminalView } from "./terminal";
 const readOnly = {pipe:"위임 작업의 출력입니다. 입력할 수 없습니다.",
     pty:"다른 창에서 입력 중일 수 있어 여기서는 보기만 합니다."};
 /** Why nothing can be typed, besides a failure. Nothing while the terminal works. */
-function standing(s: TerminalStatus, session: Session): NoticeContent | undefined {
+export function standing(s: TerminalStatus, session: Session): NoticeContent | undefined {
     if (s.state === "gone") return {kind:"info",text:"목록에서 제거된 세션입니다."};
     if (s.state === "exited" || s.state === "lost" || s.state === "unknown") {
-        const {label,text} = sessionState({...session,state:s.state});
-        if (s.state === "exited") return {kind:"info",text:label + ". 출력은 그대로 볼 수 있습니다."};
+        const {label,text,mark} = sessionState({...session,state:s.state}), {environment,runtime} = session.refs;
+        // An old or damaged tool ends with words of its own, and a new session would end the same way.
+        const tool = mark === "failed" && environment === "local" && runtime !== "shell"
+            ? " 시작하자마자 끝났다면 계정 및 설정의 AI 도구에서 버전을 확인하고, 그 도구를 업데이트하거나 다시 설치하세요." : "";
+        if (s.state === "exited") return {kind:"info",text:label + ". 출력은 그대로 볼 수 있습니다." + tool};
         return {kind:"state",title:label,text};
     }
     if (s.state === "running" && s.connected && s.answered && !s.owner) return {kind:"info",text:readOnly[session.mode === "pipe" ? "pipe" : "pty"]};

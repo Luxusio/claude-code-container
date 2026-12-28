@@ -223,7 +223,7 @@ await task("C2","받기와 올리기",async t => {
         await says("보여 주는 폴더",sheet);
         await agree("Push");
         await says("origin/main에 보냈습니다.");
-        assert.deepEqual([readFileSync(join(shown,"메뉴.md"),"utf8"),t.git(shown,"status","--porcelain")],["# 메뉴\n\n빙수\n",""]);
+        assert.deepEqual([readFileSync(join(shown,"메뉴.md"),"utf8").replaceAll("\r\n","\n"),t.git(shown,"status","--porcelain")],["# 메뉴\n\n빙수\n",""]);
         git("remote","set-url","origin",remote);
     });
     await t.step("a folder without a remote says how to connect one, and sees it at once",async () => {
@@ -244,6 +244,9 @@ await task("C2","받기와 올리기",async t => {
         const terminal = t.terminal(alone);
         assert.equal((await terminal.run(`git remote add origin "${own}"`)).code,0);
         terminal.close();
+        // Back from the terminal, with the mouse into the panel.
+        await page.mouse.move(5,5);
+        await panel.hover();
         await until(async () => await tool("Push").getAttribute("aria-disabled") !== "true","Push can be pressed",10000);
         await press("Push");
         await says("보낼 커밋",sheet);
