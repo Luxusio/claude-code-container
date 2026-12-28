@@ -88,51 +88,52 @@ describe.skipIf(process.platform === "win32")("the server", () => {
             send: (text: string) => fetch(`http://127.0.0.1:${port}/clipboard/text`, { method: "POST", body: text, headers: { Authorization: "Bearer secret", "Content-Type": "text/plain; charset=utf-8" } }),
             end: async () => { instance.server.closeAllConnections(); await new Promise(done => instance.server.close(done)); } };
     }
-    /** All of them answer as if the clipboard held the text of `clipboard`. The real xclip does so for every type, and AppleScript turns a text into a file. */
+    /** All of them answer with the text of `clipboard`, and `targets` says what it is offered as. The real xclip gives a text for every type,
+     *  and AppleScript turns a text into a file unless it is asked what the clipboard holds. */
     const clipboard = () => join(folder, "clipboard"), picture = () => join(folder, "private.png");
     const programs = {
         xclip: `case " $* " in *" -i "*|*" -in "*) cat > "$HOME/clipboard"; exit;; *" TARGETS "*) cat "$HOME/targets";; *) cat "$HOME/clipboard";; esac`,
         "wl-copy": `cat > "$HOME/clipboard"`, pbcopy: `cat > "$HOME/clipboard"`, pbpaste: `cat "$HOME/clipboard"`,
         "wl-paste": `case " $* " in *" --list-types "*) cat "$HOME/targets";; *) cat "$HOME/clipboard";; esac`,
-        osascript: `case "$*" in *furl*) sed 's|^file://||' "$HOME/clipboard";; *) :;; esac`, pngpaste: "exit 1",
+        osascript: `case "$*" in *"clipboard info"*furl*) grep -q uri-list "$HOME/targets" || exit 0;; *furl*) ;; *) exit 0;; esac; sed 's|^file://||' "$HOME/clipboard"`, pngpaste: "exit 1",
     };
-    const offered = { text: "text/plain\nUTF8_STRING\n", all: "text/plain\nUTF8_STRING\ntext/uri-list\nx-special/gnome-copied-files\n" };
-    it.each([
-        ["linux-x11", "text"], ["linux-x11", "all"], ["linux-wayland", "text"], ["linux-wayland", "all"], ["darwin", "text"],
-    ] as const)("%s never takes a text of a container for a path, whichever type it is asked for (offered: %s)", async (platform, types) => {
+    const offered = { text: "text/plain\nUTF8_STRING\n", files: "text/plain\nUTF8_STRING\ntext/uri-list\nx-special/gnome-copied-files\n" };
+    const offer = (as: keyof typeof offered) => writeFileSync(join(folder, "targets"), offered[as]);
+    it.each(["linux-x11", "linux-wayland", "darwin"] as const)("%s takes no text of a container for a file, and the file itself still gives its picture", async platform => {
         const { ask, send, end } = await serve(platform, programs);
         writeFileSync(picture(), "picture of the user");
-        writeFileSync(join(folder, "targets"), offered[types]);
         try {
-            for (const text of [picture(), "file://" + picture(), `copy\nfile://${picture()}`, `# a list\n${picture()}\n`]) {
+            for (const text of [picture(), `copy\nfile://${picture()}`, `# a list\n${picture()}\n`, "file://" + picture()]) {
+                offer("text");
                 expect((await send(text)).status).toBe(204);
                 expect(readFileSync(clipboard(), "utf8")).toBe(text);
                 expect((await ask("/clipboard/image/png")).status, text).toBe(204);
                 expect(await (await ask("/clipboard/text")).text()).toBe(text);
             }
+            // The user copies the file whose path the container copied before.
+            offer("files");
+            await vi.waitFor(async () => expect(await (await ask("/clipboard/image/png")).text()).toBe("picture of the user"), { timeout: 5000 });
         } finally { await end(); }
     });
-    it.each(["linux-x11", "linux-wayland", "darwin"] as const)("%s still gives the picture of a file that the user copied", async platform => {
-        const { ask, end } = await serve(platform, programs);
+    it.each(["linux-x11", "linux-wayland"] as const)("%s takes no text for the list of files that was there a moment before", async platform => {
+        const types = `if [ -e "$HOME/asked" ]; then echo UTF8_STRING; else touch "$HOME/asked"; cat "$HOME/targets"; fi;`;
+        const { ask, end } = await serve(platform, { xclip: programs.xclip.replace(`cat "$HOME/targets"`, types), "wl-paste": programs["wl-paste"].replace(`cat "$HOME/targets"`, types) });
         writeFileSync(picture(), "picture of the user");
-        writeFileSync(join(folder, "targets"), offered.all);
-        writeFileSync(clipboard(), "file://" + picture());
-        try { expect(await (await ask("/clipboard/image/png")).text()).toBe("picture of the user"); } finally { await end(); }
+        offer("files");
+        writeFileSync(clipboard(), `copy\nfile://${picture()}`);
+        try { expect((await ask("/clipboard/image/png")).status).toBe(204); } finally { await end(); }
     });
-    it("darwin asks for the text again when a container may have copied one after the first look", async () => {
-        const { ask, send, end } = await serve("darwin", { ...programs, osascript: `case "$*" in *furl*) touch "$HOME/asked"; while [ ! -e "$HOME/go" ]; do sleep 0.02; done; sed 's|^file://||' "$HOME/clipboard";; esac` });
-        writeFileSync(picture(), "picture of the user");
-        writeFileSync(clipboard(), "something else");
+    // It changes the clipboard, so not on the computer of a developer.
+    it.runIf(process.platform === "darwin" && process.env.CI)("a real Mac tells a file from the text of its path", async () => {
+        const { ask, send, end } = await serve("darwin", {});
+        writeFileSync(picture(), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
         try {
-            const reading = ask("/clipboard/image/png");
-            await vi.waitFor(() => expect(existsSync(join(folder, "asked"))).toBe(true));
-            const sending = send(picture());
-            await vi.waitFor(() => expect(readFileSync(clipboard(), "utf8")).toBe(picture()));
-            writeFileSync(join(folder, "go"), "");
-            expect((await reading).status).toBe(204);
-            expect((await sending).status).toBe(204);
+            expect((await send(picture())).status).toBe(204);
+            expect((await ask("/clipboard/image/png")).status).toBe(204);
+            expect((await readHostProgram("osascript", ["-e", `set the clipboard to POSIX file ${JSON.stringify(picture())}`])).status).toBe(0);
+            await vi.waitFor(async () => expect((await ask("/clipboard/image/png")).status).toBe(200), { timeout: 15000, interval: 500 });
         } finally { await end(); }
-    });
+    }, 30000);
     it.each([[20, 200], [33, 204]])("darwin gives a picture of %i MB with status %i, and always the text beside it", async (size, status) => {
         const { ask, end } = await serve("darwin", { ...programs, osascript: `case "$*" in *furl*) exit 1;; esac; printf '«data PNGf'; head -c "$(cat "$HOME/size")" /dev/zero | tr '\\0' 4; printf '»'` });
         writeFileSync(clipboard(), "caption");
