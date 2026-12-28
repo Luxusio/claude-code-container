@@ -40,13 +40,19 @@ afterEach(async () => {
 function server() {
     const names = sessionNames({enabled:() => true,report}), closed = closedSessions(), restored = restoredSessions();
     const ends = sessionClosing({owner,closed,client,report,changed:vi.fn()});
-    const sessions = createSessions({projects,owner,client,entry:"/ccc.js",names,closed,restored,makeRoom:ends.makeRoom,report,hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
+    const sessions = createSessions({projects,owner,entry:"/ccc.js",names,closed,restored,makeRoom:ends.makeRoom,report,hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
     const closing = (time: number) => sessionClosing({owner,closed,client,report,changed:vi.fn(),time});
-    const restore = (enabled = true) => restoreSessions({projects:() => [project],sessions,restored,names,client,enabled:() => enabled,closing:() => false,report});
+    const restore = (enabled = true) => restoreSessions({projects:() => [project],sessions,restored,names,enabled:() => enabled,closing:() => false,report});
     const list = async () => (await sessions.list(project)).sessions;
     return {sessions,closing,ends,restore,list,restored};
 }
-const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",origin:"user",client,cols:90,rows:30,requestId:randomUUID(),...more});
+const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",origin:"user",cols:90,rows:30,requestId:randomUUID(),...more});
+
+local("lets the first window type into a session that no window started", async () => {
+    const {sessions} = server(), {id} = await sessions.start(shell()), window = randomUUID(), other = randomUUID();
+    await owner.call("claim",{project,id,client:window,open:[window]});
+    await expect(owner.call("claim",{project,id,client:other,open:[window,other]})).rejects.toMatchObject({code:"not-owner"});
+});
 async function endOwner(signal: NodeJS.Signals = "SIGKILL") {
     const pid = ownerPid(home)!;
     process.kill(pid,signal);
@@ -162,7 +168,7 @@ local("leaves a terminal to the next server if this one ends while it opens it",
     const {id} = await first.sessions.start(shell());
     await endOwner();
     const {sessions,restored} = server(), start = vi.fn(async () => { throw new TerminalError("closing",""); });
-    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,client,enabled:() => true,closing:() => false,report});
+    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,enabled:() => true,closing:() => false,report});
     expect(start).toHaveBeenCalledOnce();
     await server().restore();
     expect(await server().list()).toEqual([expect.objectContaining({restored:id,state:"running"})]);
@@ -176,7 +182,7 @@ local("leaves a terminal to the next server also if another step fails while thi
     await endOwner();
     let ending = false;
     const {sessions,restored} = server(), start = vi.fn(async () => { ending = true; throw new Error("connection lost"); });
-    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,client,enabled:() => true,closing:() => ending,report});
+    await restoreSessions({projects:() => [project],sessions:{...sessions,start},restored,enabled:() => true,closing:() => ending,report});
     expect(start).toHaveBeenCalledOnce();
     await server().restore();
     expect(await server().list()).toEqual([expect.objectContaining({restored:id,state:"running"})]);

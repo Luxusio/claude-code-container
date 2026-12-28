@@ -53,7 +53,8 @@ export interface StartSession {
     parent?: string;
     /** Who asked. Every caller says it for itself, never for the request it passes on. */
     origin: Origin;
-    client: string;
+    /** The window that types into it. Without one, the first window that shows it may. */
+    client?: string;
     cols: number;
     rows: number;
     requestId: string;
@@ -70,8 +71,6 @@ export interface HostedProject { coordinator: Coordinator; port: number; watch(i
 export interface SessionPorts {
     projects: Projects;
     owner: OwnerClient;
-    /** This server itself. It opens sessions, but types into none. */
-    client?: string;
     entry: string;
     /** Coordinator of a project, or undefined if an earlier CCC version still serves it. */
     hosted(project: string): HostedProject | undefined;
@@ -177,7 +176,7 @@ export function createSessions(ports: SessionPorts) {
     /** The only way from here to the terminal owner. `about`: what the title of an earlier session said. */
     function openIn({request,project,refs,hold}: Start, id: string, command: Command, runtime = labelOf(request.runtime), about?: string) {
         const {client,requestId,cols,rows,title} = request;
-        return openTerminal(owner,{project:project.id,client:client === ports.client ? nobody : client,id,requestId,size:{cols,rows},label:named(title ?? about,runtime),refs,command},
+        return openTerminal(owner,{project:project.id,client:client ?? nobody,id,requestId,size:{cols,rows},label:named(title ?? about,runtime),refs,command},
             hold,left => names?.began(project.id,id,left));
     }
     /** A runtime or an environment of a plugin. */

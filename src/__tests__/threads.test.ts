@@ -171,7 +171,7 @@ it("tells a question to Antigravity from its terminal, which takes nothing from 
     const t = withMain(); session("asks",{mode:"pipe",refs:{runtime:"antigravity"}}); talks.set("asks","one"); session("open",{mode:"pty",refs:{runtime:"antigravity"}}); talks.set("open","two");
     const {threads} = await t.read(project);
     expect(Object.fromEntries(threads.map(t => [t.id,t.asked]))).toEqual({one:true,two:undefined});
-    await expect(t.message(project,"two","또","m1")).rejects.toThrow("in a terminal");
+    await expect(t.message(project,"main","two","또","m1")).rejects.toThrow("in a terminal");
     const {made} = feature({sessions,begins:[]}), say = (thread: string) => made.actions!.threadSay.run({project,thread,tool:"claude",text:"또",requestId:thread} as never);
     await expect(say("open")).rejects.toMatchObject({code:"in-terminal"});
 });

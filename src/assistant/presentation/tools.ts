@@ -1,5 +1,4 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { onlyWords } from "../../slash-words.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
@@ -9,7 +8,7 @@ import { AssistantError } from "../application/index.js";
 import { howToReport } from "../../talk/domain/orders.js";
 import { limits, repeatLimits, times, type Repeat } from "../domain/index.js";
 
-const client = randomUUID(), listed = 40;
+const listed = 40;
 const line = (max: number) => z.string().trim().min(1).max(max);
 
 const sameAs = z.array(z.uuid()).max(20).optional().describe("Sessions from list_sessions in which the user had asked for the same work at another time: the same job again, for example for another day, issue or version. "
@@ -69,7 +68,7 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
         projectOf(project);
         assistant.doing("starting");
         await assistant.room();
-        const {session:id,wakes} = await startWork(context,{project,title,text:onlyWords(task) + howToReport.assistant,tool,requestId:request_id,client});
+        const {session:id,wakes} = await startWork(context,{project,title,text:onlyWords(task) + howToReport.assistant,tool,requestId:request_id});
         assistant.noted({project,session:id,at:Date.now(),...(wakes ? {linked:true} : {})},"started",title,"work:" + request_id);
         return answer({session:id,state:"started",...await repeated(project,"work:" + request_id,same_as)});
     });

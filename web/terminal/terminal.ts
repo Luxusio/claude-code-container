@@ -73,6 +73,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let failure = "";
     /** The note that the last input is being checked. */
     let checking: NoticeContent | undefined;
+    /** The user chose this terminal before the page had room for it. It takes the keyboard then, if they are still where they were. */
+    let chosen: {from: Element | null} | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
     /** What the session list said last. */
     let listed: State | undefined;
@@ -342,6 +344,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         clearTimeout(timer);
         if (!placed()) { following = false; return abort?.abort(); }
         if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
+        if (chosen) {
+            if (document.activeElement === chosen.from || document.activeElement === document.body) term.focus();
+            chosen = undefined;
+        }
         if (drained) settle();
         void resize();
         void read();
@@ -359,10 +365,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (!next) looking.abort();
             else if (looking.signal.aborted) looking = new AbortController();
             visible = next;
+            if (!next) chosen = undefined;
             wake();
         },
         wake,
-        focus() { if (opened) term.focus(); },
+        focus() { if (opened && placed()) term.focus(); else chosen = {from:document.activeElement}; },
         /** A line was begun here and not handed over. */
         typing: () => unsent === true && status.state === "running",
         /** The keyboard follows only a user who is still where they asked for it. */

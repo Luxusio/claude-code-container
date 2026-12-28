@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getContainerName } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
@@ -27,7 +26,7 @@ const choice = z.strictObject({environment:z.string().min(1).max(200),profile:pr
 
 export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory => context => {
     const {projects,sessions,events,operations,report} = context;
-    const processes = worker(launcher), store = operationStore(), client = randomUUID();
+    const processes = worker(launcher), store = operationStore();
     const environments = createEnvironments({
         settings:settingsStore(),operations:store,
         projects:() => projects.list(true).map(p => p.id),
@@ -98,7 +97,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
                 const missing = new Set<string>((await localTools.all()).all.filter(t => !t.found).map(t => t.tool)), usual = portableSettings().defaultTool;
                 const runtime = ([usual,"claude","codex"] as const).find(tool => (tool === "claude" || tool === "codex") && !missing.has(tool)) as "claude" | "codex" | undefined;
                 if (!runtime) throw new ServerError("no-agent","Claude and Codex are not installed on this computer.");
-                const {id} = await sessions.start({project,environment:"local",runtime,origin:"user",client,cols:120,rows:32,requestId,title:"Docker 해결",
+                const {id} = await sessions.start({project,environment:"local",runtime,origin:"user",cols:120,rows:32,requestId,title:"Docker 해결",
                     prompt:{text:repairText(problem),mode:"terminal"}});
                 return {session:id};
             }),

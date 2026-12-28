@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/plugin-sdk";
 import { blockedBy, blockedText, type Blocked } from "../../account/domain/index.js";
 import { maximumFields, notKnown, type Field, type SkillCall } from "../../agent/domain/assignment.js";
@@ -12,7 +11,7 @@ import { trustText } from "../domain/rule.js";
 import type { Operation, StepCall, StepOutcome } from "../ports/engine.js";
 
 export const builtin = "automation";
-const uuid = {type:"string",format:"uuid"}, folder = {...uuid,title:"작업 폴더","x-ccc-choices":"checkouts"}, client = randomUUID();
+const uuid = {type:"string",format:"uuid"}, folder = {...uuid,title:"작업 폴더","x-ccc-choices":"checkouts"};
 interface Place { checkout?: string; checkouts?: string[]; environment: "local" | "docker"; profile?: string; account?: string }
 interface Start extends Place { runtime: "shell" | "claude" | "codex" | "antigravity"; prompt?: string }
 interface Job extends Place { runtime: "claude" | "codex" | "antigravity"; prompt: string; minutes?: number; fields?: Field[]; skill?: { plugin?: string; skill: string }; fresh?: boolean }
@@ -122,7 +121,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
             // The user may have cancelled the run during the check.
             context.signal.throwIfAborted();
             const {prompt,...choice} = input;
-            try { return {output:result(await sessions.start({...choice,project,origin:"automation",client,cols:120,rows:32,requestId:context.requestId,title:nameOf(context.run),...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}),input)}; }
+            try { return {output:result(await sessions.start({...choice,project,origin:"automation",cols:120,rows:32,requestId:context.requestId,title:nameOf(context.run),...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}),input)}; }
             catch (error) { return refused(project,input.runtime,"session.ended",error); }
         },
         /** The terminal owner keeps the request ID with the session, also when the server or its answer was lost. */

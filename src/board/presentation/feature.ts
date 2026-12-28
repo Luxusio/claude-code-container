@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
@@ -12,7 +11,7 @@ const connection = z.string().max(200), issueKey = z.string().min(1).max(300);
 
 /** Lists of issues whose rows start an automation and show how its work goes. */
 export const createBoardFeature: FeatureFactory = context => {
-    const {services,events,report} = context, client = randomUUID();
+    const {services,events,report} = context;
     const automations = () => {
         const found = services.automations;
         if (!found?.look || !found.made || !found.rules) throw new ServerError("unavailable","자동화 기능을 사용할 수 없습니다.");
@@ -78,7 +77,7 @@ export const createBoardFeature: FeatureFactory = context => {
                 if (!found) throw new ServerError("not-found","더 이상 리뷰를 기다리지 않는 변경입니다. 목록을 새로 읽으세요.");
                 const {project} = found;
                 if (!project) throw new ServerError("not-found","이 저장소의 폴더가 있는 프로젝트가 없습니다. 먼저 프로젝트에 연결하세요.");
-                const progress = await starts.open(item,async requestId => ({project,session:(await startWork(context,{project,title:"리뷰: " + found.title.slice(0,70),text:reviewText(found),requestId,client})).session}),again,
+                const progress = await starts.open(item,async requestId => ({project,session:(await startWork(context,{project,title:"리뷰: " + found.title.slice(0,70),text:reviewText(found),requestId})).session}),again,
                     {key:found.repository.split("/").at(-1) + " " + found.mark,url:found.url});
                 events.publish({type:"board.changed"});
                 return {progress};
