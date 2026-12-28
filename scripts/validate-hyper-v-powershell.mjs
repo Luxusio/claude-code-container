@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -153,7 +153,9 @@ function powershellCandidates() {
     if (process.platform === "win32" && process.env.SystemRoot) {
         candidates.push(join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
     }
-    candidates.push("pwsh", "powershell.exe", "powershell");
+    candidates.push("pwsh");
+    // In WSL it is found too, but reads the paths of Linux as its own.
+    if (process.platform === "win32") candidates.push("powershell.exe", "powershell");
     return candidates;
 }
 
@@ -167,6 +169,18 @@ function findPowerShell() {
         if (!probe.error && probe.status === 0) return executable;
     }
     return null;
+}
+
+/** Everything that is written for the parser. */
+let programs;
+function programFolder(name) {
+    if (!programs) {
+        programs = mkdtempSync(join(tmpdir(), "ccc-hyper-v-programs-"));
+        process.once("exit", () => rmSync(programs, { recursive: true, force: true }));
+    }
+    const folder = join(programs, name);
+    mkdirSync(folder);
+    return folder;
 }
 
 const executable = findPowerShell();
@@ -200,7 +214,7 @@ async function bootstrapSource() {
     if (!existsSync(built)) return null;
     const { HYPER_V_WINDOWS_SESSION_BOOTSTRAP } = await import(pathToFileURL(built).href);
     if (typeof HYPER_V_WINDOWS_SESSION_BOOTSTRAP !== "string") return null;
-    const path = join(mkdtempSync(join(tmpdir(), "ccc-hyper-v-bootstrap-")), "session-bootstrap.ps1");
+    const path = join(programFolder("hyper-v-bootstrap"), "session-bootstrap.ps1");
     writeFileSync(path, HYPER_V_WINDOWS_SESSION_BOOTSTRAP, "utf8");
     return path;
 }
@@ -219,7 +233,7 @@ async function elevatedRelayBootstrapSource() {
         return null;
     }
     if (typeof source !== "string" || !source) return null;
-    const path = join(mkdtempSync(join(tmpdir(), "ccc-hyper-v-relay-bootstrap-")), "elevated-network-relay.ps1");
+    const path = join(programFolder("hyper-v-relay-bootstrap"), "elevated-network-relay.ps1");
     writeFileSync(path, source, "utf8");
     return path;
 }
@@ -255,7 +269,7 @@ async function elevatedChildSources() {
     }
     if (!Array.isArray(programs) || programs.length !== 8
         || programs.some((source) => typeof source !== "string" || !source)) return null;
-    const directory = mkdtempSync(join(tmpdir(), "ccc-hyper-v-elevated-child-"));
+    const directory = programFolder("hyper-v-elevated-child");
     return programs.map((source, index) => {
         const path = join(directory, `elevated-network-child-${index}.ps1`);
         writeFileSync(path, source, "utf8");
@@ -283,7 +297,7 @@ async function setupDiagnosticsSources() {
         return null;
     }
     if (!Array.isArray(programs) || programs.length === 0 || programs.some((entry) => typeof entry !== "string" || !entry)) return null;
-    const directory = mkdtempSync(join(tmpdir(), "ccc-hyper-v-setup-diagnostics-"));
+    const directory = programFolder("hyper-v-setup-diagnostics");
     return programs.map((entry, index) => {
         const path = join(directory, `setup-diagnostics-${index}.ps1`);
         writeFileSync(path, entry, "utf8");
@@ -293,7 +307,7 @@ async function setupDiagnosticsSources() {
 
 async function nestedDevelopmentSources() {
     const programs = nestedDevelopmentPrograms(repoRoot);
-    const directory = mkdtempSync(join(tmpdir(), "ccc-nested-programs-"));
+    const directory = programFolder("nested-programs");
     return programs.map((program, index) => {
         const file = join(directory, `nested-${index}.ps1`);
         writeFileSync(file, program, "utf8");
