@@ -1,5 +1,4 @@
 import { family, homeId } from "../../src/project/domain/home.js";
-import { talkRuntimes } from "../../src/agent/domain/conversation.js";
 import type { App } from "../app/contract";
 import { keepPut } from "../app/dom";
 import { placeIn, placeOfCheckout } from "../app/family";
@@ -24,7 +23,7 @@ import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
 import { toolIcon } from "../ui/atoms/icon";
 import { tabs } from "../ui/molecules/tabs";
-import { groups, isElsewhere, lineOf, isAsked, madeBy, stateWords, talksHere, wordOf, type Read, type ShownThread, type State } from "./model";
+import { groups, isElsewhere, lineOf, isAsked, madeBy, stateWords, talksHere, terminalsOf, wordOf, type Read, type ShownThread, type State } from "./model";
 import "./view.css";
 
 register("threadSay",{
@@ -213,11 +212,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         menu(more,() => actions(thread));
         return row;
     }
-    /** Sessions that hold no conversation, and those in other terminals. */
-    function terminals() {
-        const open = new Set(read?.threads.filter(t => t.open).map(t => t.tool));
-        return all().flatMap(p => store.rows(p).active).flatMap(({session:s}) => s && (s.source === "external" ? !open.has(s.refs.runtime) : !(talkRuntimes as readonly string[]).includes(s.refs.runtime)) ? [s] : []);
-    }
+    const terminals = () => all().flatMap(p => terminalsOf(store.sessions(p),read?.threads ?? []));
     const terminalRow = (s: Session) => contextMenu(h("div",{class:"thread-row"},bare({class:"thread-main-button",data:{thread:s.id},onclick:() => { app.select({project:s.project,session:s.id}); }},
         toolIcon(s.refs.runtime),h("b",{class:"clip"},nameOf(s).name),h("small",{},s.source === "external" ? "다른 터미널" : sessionState(s).label))),() => sessionMenu(app,s));
     function drawList() {
