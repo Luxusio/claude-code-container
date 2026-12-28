@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Decision } from "../../agent/application/asks.js";
 import { allowedFolders, allowFolder, forgetFolder, isSameFolder, leavingFolders, openableFolder, placeInContainer, takeFolder } from "../../folder-access.js";
+import { isElsewhere } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { FolderRequestStore } from "../adapters/state.js";
@@ -12,6 +13,7 @@ const refusals = {
     "not-absolute":"Give the full path as the user's computer has it, for example C:\\Users\\name\\photos or /home/name/photos.",
     missing:"There is no such folder on the user's computer. Ask the user where it is.",
     "too-wide":"That is a whole drive or home folder. Ask for the one folder that you need.",
+    elsewhere:"That folder is on another computer. Ask the user to put what you need into a folder of this one.",
     settings:"The settings of CCC are never opened.",
     own:"That is in the project, which you have already.",
 };
@@ -52,7 +54,7 @@ export function folderRequests({projects,sessions,services,events,report}: Featu
         const own = (await sessions.list(project)).sessions.find(s => s.id === session);
         if (own?.source !== "ccc") return {state:"refused",why:"CCC does not know this session."};
         if (own.refs.environment !== "docker") return {state:"not needed",why:"You run on the user's computer itself and can open the path directly."};
-        const asks = services.delegation?.asks(project), root = projects.resolve(project,own.refs.cwdRef).checkout.path, found = openableFolder(wanted,root);
+        const asks = services.delegation?.asks(project), root = projects.resolve(project,own.refs.cwdRef).checkout.path, found = isElsewhere(wanted,root) ? {refused:"elsewhere" as const} : openableFolder(wanted,root);
         if (!asks) return {state:"refused",why:"CCC cannot ask the user now. Try again later."};
         if ("refused" in found) return {state:"refused",why:refusals[found.refused]};
         const {path} = found, at = placeInContainer(path), before = allowedFolders(root).find(f => f.path === path && isSameFolder(f,root));
