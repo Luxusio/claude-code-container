@@ -20,7 +20,7 @@ import { spawn } from "child_process";
 import { once } from "node:events";
 import { performance } from "node:perf_hooks";
 import { createHash, randomUUID } from "crypto";
-import { closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync, writeSync } from "fs";
+import { closeSync, constants as fsConstants, fchmodSync, lstatSync, mkdirSync, openSync, unlinkSync, writeSync } from "fs";
 import { homedir } from "os";
 import { isAbsolute, join, relative, resolve, sep } from "path";
 import { androidSdkFolders } from "@ccc/device-lab/program-search.js";
@@ -30,6 +30,7 @@ import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult } from "../responses.mjs";
 import { resolveAndroidEmulatorPort, validAndroidEmulatorPort, withAndroidEmulatorPortAllocation } from "../state/android-emulator-port-allocation.mjs";
+import { sameOpenedFile, statOfOpened, statOfPath } from "../adapters/state/file-identity.mjs";
 import { androidAvdHome, androidAvdNameOfAnotherOwner, listOwnedAndroidAvdArtifacts, removeOwnedAndroidAvdArtifacts } from "../state/android-avd-storage.mjs";
 import { readAndroidAvdIdentity } from "../state/android-avd-identity.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath } from "../state/windows-system-powershell.mjs";
@@ -365,14 +366,10 @@ export function materializeAndroidWindowsHiddenLauncher(device, executable, args
                 offset += count;
             }
             try { fchmodSync(descriptor, 0o600); } catch { /* best effort on non-POSIX filesystems */ }
-            const opened = fstatSync(descriptor);
-            const current = lstatSync(launcherPath);
+            const opened = statOfOpened(descriptor);
+            const current = statOfPath(launcherPath);
             ensureAndroidLauncherDirectory(launcherDir);
-            if (!opened.isFile() || !current.isFile() || current.isSymbolicLink()
-                || opened.nlink !== 1 || current.nlink !== 1
-                || opened.size !== content.length || current.size !== content.length
-                || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-                || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) {
+            if (!sameOpenedFile(opened, current, content.length)) {
                 throw new Error("android-launcher-file-invalid");
             }
             closeSync(descriptor);
