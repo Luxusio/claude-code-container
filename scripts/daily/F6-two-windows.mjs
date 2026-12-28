@@ -1,4 +1,4 @@
-// F6: two windows of CCC on the same project, and a second `ccc agent serve` beside them.
+// F6: two windows of CCC on the same project, and a second `ccc agent serve` beside them. In the packed app (DAILY_APP=1) the first window is that of the app.
 import { strict as assert } from "node:assert";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ await task("F6","CCC 창 두 개",async t => {
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}}), made = join(project,"made-by-claude");
     t.settleClaude(project);
     const server = await t.step("ccc agent serve shows an address",() => t.serve(project));
-    const one = await t.browser(), two = await t.browser({width:1100,height:760}), a = await one.open(server.url), b = await two.open(server.url);
+    const one = await t.browser(), two = await t.browser({width:1100,height:760,other:true}), a = await one.open(server.url), b = await two.open(server.url);
     const log = page => page.getByRole("log",{name:"대화"}), 
         // The first window shows the session as a page of its own, the others beside the main talk of the project.
         field = page => page === a ? page.locator(".term").getByLabel("세션에 할 말") : page.getByPlaceholder("안녕에 말하기");
@@ -77,13 +77,12 @@ await task("F6","CCC 창 두 개",async t => {
     await t.also("a window that is killed leaves the other one working",async () => {
         await field(a).fill("창이 꺼지기 전에 쓴 글");
         await delay(1000);
-
-        await one.browser.close();
+        if (t.app) { process.kill(t.app.pid,"SIGKILL"); await t.app.gone(); } else await one.browser.close();
         await say(b,"아직 되나");
         await answered(b,"아직 되나");
     });
     await t.also("a session archived in one window is told in the other",async () => {
-        const three = await t.browser(), c = await three.open(server.url);
+        const three = await t.browser({other:true}), c = await three.open(server.url);
         await c.locator(".tree .project").filter({hasText:"가게 shop"}).first().click();
         await c.locator("main, .page, body").first().getByText("안녕").first().click();
         await answered(c,"안녕");
@@ -94,5 +93,12 @@ await task("F6","CCC 창 두 개",async t => {
         await t.picture(b,"archived-first");
         await t.picture(c,"archived-second");
     });
-    await t.step("the server ends with Ctrl+C",() => server.stop());
+    if (t.app) await t.step("the app opens again after that, beside the browser",async () => {
+        await t.serve(null);
+        await t.app.page.locator(".tree .project").filter({hasText:"가게 shop"}).first().waitFor();
+        await delay(2500);
+        await t.picture(t.app.page,"app-again");
+        await t.app.stop();
+    });
+    else await t.step("the server ends with Ctrl+C",() => server.stop());
 });
