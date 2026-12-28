@@ -3,34 +3,90 @@ import { hostProgram } from "@ccc/device-lab/program-search.js";
 import { gitSigningKeyRewriteShell } from "./ssh-material.js";
 
 export const stagedGitConfig = "/tmp/ccc-host-gitconfig";
-/** The settings of this computer inside a container. CCC writes them again at every start. */
-const installed = "/usr/local/lib/ccc/host-gitconfig", own = "/home/ccc/.gitconfig";
+/** Both in the container. The settings of this computer as they were at the last start, and ~/.gitconfig as long as it holds only them. */
+const last = "/usr/local/lib/ccc/host-gitconfig";
+export const writtenGitConfig = "/usr/local/lib/ccc/gitconfig", containerGitConfig = "/home/ccc/.gitconfig";
 
-/** Puts the staged settings in their place. The ones of the container include them, come later and win, so nothing that was set there is lost.
- *  Settings that Git cannot read change nothing. */
+/** Brings ~/.gitconfig up to date. Only values that nobody changed in the container follow this computer. */
+const mergeProgram = String.raw`
+import os, shutil, subprocess, sys
+staged, last, own, written = sys.argv[1:]
+home = os.stat(os.path.dirname(own))
+root = os.geteuid() == 0
+def as_user(on):
+    # The file, or where a link of it leads, belongs to the user. Root must not write there.
+    if not root: return
+    if on: os.setgroups([]); os.setegid(home.st_gid); os.seteuid(home.st_uid)
+    else: os.seteuid(0); os.setegid(0)
+def git(file, *args): return subprocess.run(["git", "config", "--file", file, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+def entries(file):
+    if not os.path.exists(file): return {}
+    found = git(file, "--no-includes", "-z", "--list")
+    if found.returncode: return None
+    result = {}
+    for item in found.stdout.split(b"\0")[:-1]:
+        key, _, value = item.partition(b"\n")
+        result.setdefault(key, []).append(value if _ else b"true")
+    return result
+def put(file, data):
+    if os.path.lexists(file + ".next"): os.remove(file + ".next")
+    with os.fdopen(os.open(file + ".next", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out: out.write(data)
+    os.replace(file + ".next", file)
+def keep():
+    place, n = own + ".ccc-earlier", 1
+    while os.path.lexists(place):
+        n += 1
+        place = own + ".ccc-earlier-" + str(n)
+    shutil.copyfile(own, place)
+    os.chmod(place, 0o600)
+    print(place)
+with open(staged, "rb") as file: content = file.read()
+new, old = entries(staged), entries(last) if os.path.exists(last) else None
+if new is None: sys.exit(1)
+as_user(True)
+now = entries(own)
+include = last.encode()
+if now and include in now.get(b"include.path", []):
+    # An earlier CCC included the settings of the computer.
+    rest = [path for path in now.pop(b"include.path") if path != include]
+    git(own, "--unset-all", "include.path")
+    for path in rest: git(own, "--add", "include.path", path)
+    if rest: now[b"include.path"] = rest
+    old = {}
+if now is None or old is None and not os.path.islink(own) and all(new.get(key) == values for key, values in now.items()):
+    if now is None: keep()
+    put(own, content)
+else:
+    if old is None:
+        # A still earlier one wrote over the file at every start, so its values of the computer can be out of date.
+        old = {} if os.path.islink(own) else {key: now[key] for key in new if key in now}
+        if any(new[key] != values for key, values in old.items()): keep()
+    elif not any(now.get(key) == values for key, values in old.items()):
+        # Another file than before.
+        old = {}
+    for key in list(dict.fromkeys([*new, *old])):
+        if now.get(key) != old.get(key) or new.get(key) == now.get(key): continue
+        if key in now: git(own, "--unset-all", key)
+        for value in new.get(key, []): git(own, "--add", key, value)
+result = None
+if not os.path.islink(own) and entries(own) == new:
+    with open(own, "rb") as file: result = file.read()
+as_user(False)
+if result is not None: put(written, result)
+elif os.path.lexists(written): os.remove(written)
+put(last, content)
+`;
+
+/** Puts the staged settings in their place. Settings that Git cannot read change nothing. Prints where it kept a file that it had to replace. */
 export const gitConfigInstallShell = [
     "set -e",
-    `trap 'rm -f ${stagedGitConfig} ${installed}.next ${own}.next' EXIT`,
+    `trap 'rm -f ${stagedGitConfig}' EXIT`,
     `git config --file ${stagedGitConfig} --list >/dev/null`,
     `git config --file ${stagedGitConfig} --add safe.directory '*'`,
     gitSigningKeyRewriteShell(),
     "mkdir -p /usr/local/lib/ccc",
     "umask 077",
-    `cp ${stagedGitConfig} ${installed}.next`,
-    `chown ccc:ccc ${installed}.next`,
-    `mv -f ${installed}.next ${installed}`,
-    `if ! git config --file ${own} --get-all include.path 2>/dev/null | grep -qxF ${installed}; then`,
-    // An earlier CCC copied the settings of the computer there. Whatever else it holds was set in the container.
-    `  if [ -s ${own} ]; then`,
-    `    known=$(git config --file ${installed} --list)`,
-    `    if ! found=$(git config --file ${own} --list) || printf '%s\\n' "$found" | grep -qvxF -e "$known"; then`,
-    `      cp ${own} ${own}.ccc-earlier; chown ccc:ccc ${own}.ccc-earlier`,
-    "    fi",
-    "  fi",
-    `  printf '# The settings of your computer. What you set here stays in this container and wins.\\n[include]\\n\\tpath = ${installed}\\n' > ${own}.next`,
-    `  chown ccc:ccc ${own}.next`,
-    `  mv -f ${own}.next ${own}`,
-    "fi",
+    `python3 -I - ${stagedGitConfig} ${last} ${containerGitConfig} ${writtenGitConfig} <<'CCC_GIT_CONFIG'${mergeProgram}CCC_GIT_CONFIG`,
 ].join("\n");
 
 const git = (args: string[]) => {
