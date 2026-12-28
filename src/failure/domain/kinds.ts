@@ -27,7 +27,7 @@ export const codes = {
         "overwrites","owner-absent","owner-incompatible","page-missing","permission-review","place-unknown","project-needed","remains","replace-needed",
             "repository-empty","request-used","restart-needed","root-commit",
         "review-needed","running","same","sessions","several-addresses","source-missing","staged","stale-lease","state-newer","step-missing",
-            "stopped","submodule-work",
+            "stopped","submodule","submodule-work",
         "target-folder","unavailable","unfinished","unknown-copy","unknown-provider","unknown-session","trust-needed","unpushed","untrusted","up-to-date","used-elsewhere",
             "whole-file"],
     outside:["abort-failed","account-changed","account-limit","account-login",
