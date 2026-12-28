@@ -132,11 +132,11 @@ jobs:
           cache: npm
           cache-dependency-path: "홍길동 test/ccc/package-lock.json"
 
-      - name: Install dependencies
+      - name: Install dependencies and build
         run: npm ci
-
-      - name: Build
-        run: npm run build
+        env:
+          # The type check of the tests needs more than Node takes by itself on a Mac with little memory.
+          NODE_OPTIONS: --max-old-space-size=4096
 
       # The name of the user is also in the path of the temporary folder. Windows PowerShell 5.1 and tar know only the letters of the
       # system's code page. That is a western one here, so an é is for this computer what 홍 is for a Korean one.
@@ -177,11 +177,8 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Install dependencies
+      - name: Install dependencies and build
         run: npm ci
-
-      - name: Build
-        run: npm run build
 
       - name: Real Docker
         run: node scripts/run-every-test.mjs src/__tests__/e2e.test.ts
@@ -256,14 +253,11 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Install dependencies
+      - name: Install dependencies and build
         run: npm ci
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
-
-      - name: Build
-        run: npm run build
 
       - name: Run chrome-devtools integration tests
         run: node scripts/run-every-test.mjs src/__tests__/chrome-devtools-integration.test.ts
@@ -317,11 +311,8 @@ jobs:
           test -f Containerfile
           diff Dockerfile Containerfile
 
-      - name: Install dependencies
+      - name: Install dependencies and build
         run: npm ci
-
-      - name: Build
-        run: npm run build
 
       - name: Test (podman-forced runtime)
         run: npx vitest run runtime container docker podman --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts
@@ -358,11 +349,8 @@ jobs:
           podman --version
           podman info >/dev/null
 
-      - name: Install dependencies
+      - name: Install dependencies and build
         run: npm ci
-
-      - name: Build
-        run: npm run build
 
       - name: E2E — podman lifecycle
         run: node scripts/run-every-test.mjs src/__tests__/e2e-podman.test.ts
