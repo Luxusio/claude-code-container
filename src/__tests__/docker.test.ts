@@ -85,6 +85,7 @@ vi.mock("../runtime/adapters/runtime-bind-authority.js", () => ({
     settleRuntimeBindCreation: (...args: unknown[]) => mockSettleRuntimeBindCreation(...args),
 }));
 let effectiveContainerIdentity = "1000:1000:ccc:/home/ccc";
+let silentContainer: "paused" | "slow" | undefined;
 vi.mock("../container-identity.js", async (importOriginal) => ({
     ...await importOriginal<typeof import("../container-identity.js")>(),
     resolveContainerIdentity: () => mockIdentity,
@@ -169,7 +170,10 @@ vi.mock("child_process", async (importOriginal) => {
                 return makeResult(0, `sha256:${"2".repeat(64)}`);
             }
             if (argv?.[0] === "exec" && argv.at(-1) === 'printf "%s:%s:%s:%s" "$(id -u)" "$(id -g)" "$(id -un)" "$HOME"') {
-                return makeResult(0, effectiveContainerIdentity);
+                return silentContainer ? makeResult(1, "", "no answer") : makeResult(0, effectiveContainerIdentity);
+            }
+            if (silentContainer && argv?.[0] === "inspect" && argv.includes("{{.State.Paused}}")) {
+                return makeResult(0, `${silentContainer === "paused"}\n`);
             }
             if (autoInspectCreatedContainer
                 && latestCreatedContainer
@@ -606,6 +610,7 @@ describe("docker.ts module exports", () => {
     beforeEach(() => {
         vi.stubEnv("CCC_DOCKER_SOCKET", "1"); // Legacy socket-mounted fixtures.
         effectiveContainerIdentity = "1000:1000:ccc:/home/ccc";
+        silentContainer = undefined;
         mockIdentity.uid = 1000;
         mockIdentity.gid = 1000;
         mockEnsureIdentityImage.mockClear();
@@ -938,6 +943,12 @@ describe("docker.ts module exports", () => {
                 ["ps", "-q", "-f", "name=^my-container$"],
                 { encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL", windowsHide: true },
             );
+        });
+
+        it("does not take the dot of a profile name for any character", () => {
+            spawnSyncMock.mockReturnValue(makeResult(0, "abc123\n"));
+            isContainerRunning("ccc-app-0123456789ab--p--a.b");
+            expect(spawnSyncMock.mock.calls[0][1]).toEqual(["ps", "-q", "-f", "name=^ccc-app-0123456789ab--p--a\\.b$"]);
         });
 
         it("checks a pinned container ID by ID instead of treating it as a name", () => {
@@ -4176,6 +4187,18 @@ describe("docker.ts module exports", () => {
             effectiveContainerIdentity = observed;
             expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false }))
                 .toThrow(/identity|UID|GID/);
+            expectNoContainerReplacement();
+        });
+
+        it.each([
+            ["paused", /The container is paused\. Continue it with: docker unpause/],
+            ["slow", /did not answer.*Nothing was changed/],
+        ] as const)("says that a container is %s instead of taking it for one of another user", (state, message) => {
+            mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.Init = false; }));
+            silentContainer = state;
+            const guard = vi.fn((replace: () => void) => { replace(); return true; });
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(message);
+            expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
 

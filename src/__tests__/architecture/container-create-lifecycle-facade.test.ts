@@ -525,6 +525,20 @@ describe("actual creation application through native composition", () => {
         expect(f.ports.syncMcp).not.toHaveBeenCalled();
     });
 
+    it("gives the start back only after the engine refused, not while it may still be working", () => {
+        const afterRefusedCreate = vi.fn();
+        const ports = createNativeContainerCreatePorts({
+            createCli: "captured-runtime", createFailureHint: "original-init-hint", afterRefusedCreate,
+            prepareRunArgs: () => [], labWarning: () => null, explicitlyNotFound: () => true,
+        });
+        ports.reportCreateFailure("timeout");
+        expect(afterRefusedCreate).not.toHaveBeenCalled();
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("run the same command again"));
+        ports.reportCreateFailure("refused");
+        expect(afterRefusedCreate).toHaveBeenCalledOnce();
+        expect(console.error).toHaveBeenLastCalledWith("original-init-hint");
+    });
+
     it("keeps native create causes out of semantic results across interleaved adapter instances", () => {
         const context: NativeContainerCreateLifecycleContext = {
             createCli: "captured-runtime", createFailureHint: "original-init-hint",

@@ -254,6 +254,23 @@ describe("container-runtime", () => {
             ]);
         });
 
+        it("asks for the container by its own name, and connects no folder when the engine gives no answer", () => {
+            _setRuntimeInfoForTest({ runtime: "docker" });
+            pinNestedDockerInvocation();
+            process.env.container = "docker";
+            process.env.HOSTNAME = "ccc-cut-at-63";
+            vi.stubEnv("CCC_CONTAINER_NAME", "ccc-cut-at-63-characters");
+            try {
+                spawnSyncMock.mockReturnValue({ ...result(1), stderr: "cannot connect to the docker daemon" });
+                expect(() => bindMountArgs("/project/file", "/target")).toThrow("could not be looked up (ccc-cut-at-63-characters)");
+                spawnSyncMock.mockReturnValue(result(0, "not JSON"));
+                expect(() => bindMountArgs("/project/file", "/target")).toThrow("no usable answer");
+                // Another engine does not know this container.
+                spawnSyncMock.mockReturnValue({ ...result(1), stderr: "Error: No such container: ccc-cut-at-63-characters" });
+                expect(bindMountArgs("/project/file", "/target")).toEqual(["-v", "/project/file:/target"]);
+            } finally { vi.unstubAllEnvs(); }
+        });
+
         it("uses the longest matching nested-container mount destination", () => {
             _setRuntimeInfoForTest({ runtime: "docker" });
             pinNestedDockerInvocation();
