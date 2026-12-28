@@ -25,14 +25,16 @@ const mostFiles = 8;
 /** One piece of work: what the agent wrote down about it, what it needs from the user and where it goes on. */
 export function mountItem(root: HTMLElement, app: App, back: () => void): Panel & {show(id: string | undefined): void;
     /** All tasks of these projects, as the list has them now. */
-    listed(tasks: ReadonlySet<string>, projects: ReadonlySet<string>): void} {
+    listed(tasks: ReadonlySet<string>, projects: ReadonlySet<string>): void;
+    /** To its first button. */
+    focus(): void} {
     const reading = createReading(app), problem = h("div"), asks = h("div"), live = h("div",{class:"item-live",hidden:true}), title = h("h2"), meta = h("p",{class:"ui-quiet"}), needs = h("div",{class:"item-needs",hidden:true}), body = h("div",{class:"item-body"});
     const steps = h("section",{hidden:true}), ways = h("section"), log = h("section",{class:"item-log"}), options = iconButton("more","작업 메뉴"), pictures = new Map<string,string>();
     let id: string | undefined, visible = false, life = new AbortController(), notices = 0, sending = false;
     const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => drawWrite()}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
-    const write = h("div",{class:"item-write"},h("div",{},field,send));
-    root.replaceChildren(h("div",{class:"item"},h("div",{class:"item-main"},h("div",{class:"item-top"},button("작업 목록",back,{kind:"quiet",icon:"back"}),options),title,meta,problem,
+    const toList = button("작업 목록",back,{kind:"quiet",icon:"back"}), write = h("div",{class:"item-write"},h("div",{},field,send));
+    root.replaceChildren(h("div",{class:"item"},h("div",{class:"item-main"},h("div",{class:"item-top"},toList,options),title,meta,problem,
         h("div",{class:"item-body"},needs,asks,live,body),write),h("aside",{class:"item-side"},steps,ways,log)));
 
     /** The list of everything leaves out projects that were put away. Their tasks are still there. */
@@ -192,6 +194,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
             reading.moved();
             waiting.setScope?.({});
         },
+        focus() { toList.focus({preventScroll:true}); },
         setVisible(next) { visible = next; panel.setVisible(next); waiting.setVisible(visible); },
         dispose() { forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
 }

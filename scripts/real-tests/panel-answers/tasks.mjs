@@ -174,4 +174,22 @@ export const parts = {
         await t.page.getByRole("combobox",{name:"프로젝트"}).click();
         assert.deepEqual(await t.page.getByRole("option").allInnerTexts(),["가게"]);
     },
+    async "the way to a task and back keeps the keyboard and the place in the list"(t) {
+        const done = Array.from({length:40},(_,i) => task(1,{id:"00000000-0000-4000-8000-0000000001" + String(i).padStart(2,"0"),title:"일 " + i,changed:i,state:"done",shown:{state:"done"}}));
+        await begin(t,done);
+        await t.page.setViewportSize({width:380,height:500});
+        await t.panel("tasks",{});
+        const at = () => t.page.evaluate(() => document.activeElement.innerText.split("\n")[0]), place = () => t.page.locator(".panel-body").evaluate(e => e.scrollTop);
+        await t.page.getByRole("button",{name:/더 보기/}).press("Enter");
+        assert.equal(await at(),"일 29","the first of those that were hidden");
+        await t.page.locator(".panel-body").evaluate(e => { e.scrollTop = 500; });
+        await t.page.locator('[data-key="task-' + done[25].id + '"]').focus();
+        const top = await place();
+        await t.scope({task:done[25].id});
+        await t.settle();
+        assert.equal(await at(),"작업 목록");
+        await t.scope({});
+        await t.settle();
+        assert.deepEqual([await at(),await place()],["일 25",top]);
+    },
 };

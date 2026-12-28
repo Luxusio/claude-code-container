@@ -12,7 +12,9 @@ interface Named { id: string; name: string; loose?: true }
 const order = ["attention","doing","todo"] as const, keptOpen = 10;
 
 /** What agents and the user do in all projects. Agents report it themselves; CCC only adds what it knows about their sessions. */
-function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string>, projects: ReadonlySet<string>) => void): Panel {
+function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string>, projects: ReadonlySet<string>) => void): Panel & {
+    /** To the row of this task, or to the top if it is gone. */
+    focusOn(task: string): void} {
     const problem = h("div"), list = h("div"), reading = createReading(app);
     let allDone = false;
     const add = button("작업 추가",() => void create(),{icon:"plus",kind:"quiet"});
@@ -54,16 +56,22 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
         });
         const done = group("done"), listed = allDone ? done : done.slice(0,keptOpen);
         if (done.length) parts.push(h("h3",{},states.done.label),...listed.flatMap(t => entry(t,names)));
-        if (listed.length < done.length) parts.push(button("이전 작업 " + (done.length - listed.length) + "개 더 보기",() => { allDone = true; draw(found.value()); },{kind:"quiet"}));
+        if (listed.length < done.length) parts.push(button("이전 작업 " + (done.length - listed.length) + "개 더 보기",() => {
+            allDone = true;
+            draw(found.value());
+            // The button is gone. What it showed comes next.
+            focusOn(done[listed.length].id);
+        },{kind:"quiet"}));
         list.replaceChildren(...(parts.length ? parts : [h("p",{class:"ui-quiet"},"작업이 없습니다. AI가 여러 단계로 나눈 일을 시작하면 여기에 표시됩니다. 대화는 홈에 있습니다.")]));
-        if (focused) list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+        if (focused) (list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) ?? add).focus({preventScroll:true});
     }
-    return reading.panel({dispose() { root.replaceChildren(); }});
+    const focusOn = (task: string) => (list.querySelector<HTMLElement>(`[data-key="task-${CSS.escape(task)}"]`) ?? add).focus({preventScroll:true});
+    return {...reading.panel({dispose() { root.replaceChildren(); }}),focusOn};
 }
 /** The list of all tasks, or the page of the one that the scope names. */
 export const mount: PanelModule["mount"] = (root,app,scope) => {
     const places = [h("div"),h("div")], item = mountItem(places[1],app,() => app.open("tasks",{})), list = mountList(places[0],app,item.listed);
-    let task = scope.task, visible = false;
+    let task = scope.task, visible = false, top = 0;
     root.replaceChildren(...places);
     function draw() {
         places[0].hidden = !!task;
@@ -73,6 +81,15 @@ export const mount: PanelModule["mount"] = (root,app,scope) => {
         item.setVisible(visible && !!task);
     }
     draw();
-    return {ready:task ? item.ready : list.ready,setVisible(next) { visible = next; draw(); },setScope(next) { task = next.task; draw(); },
+    return {ready:task ? item.ready : list.ready,setVisible(next) { visible = next; draw(); },setScope(next) {
+        const before = task, isInside = root.contains(document.activeElement);
+        if (next.task === before) return;
+        if (!before) top = root.scrollTop;
+        task = next.task;
+        draw();
+        // The list is as the user left it, and whoever uses the keyboard goes on where they are.
+        root.scrollTop = task ? 0 : top;
+        if (isInside && before && !task) list.focusOn(before); else if (isInside) item.focus();
+    },
         dirty:() => !!item.dirty?.(),dispose() { list.dispose(); item.dispose(); root.replaceChildren(); }};
 };
