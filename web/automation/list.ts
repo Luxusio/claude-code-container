@@ -1,5 +1,6 @@
 import { button, h, loading, row, timeText, type Tone } from "../ui";
 import type { RuleSummary } from "./model";
+import { placeName } from "./places";
 
 export interface ListState {
     rules: RuleSummary[];
@@ -15,7 +16,7 @@ export function ruleList({rules,listed,projects,opened}: ListState, {create,impo
     function ruleRow(r: RuleSummary) {
         const state = r.trouble ? "시작하지 못함" : r.enabled ? "켜짐" : "꺼짐";
         const tone: Tone = r.trouble ? "wait" : r.failed ? "bad" : r.enabled ? "good" : "off";
-        const place = projects.find(p => p.id === r.project)?.name ?? "모든 프로젝트";
+        const place = placeName(projects,r.project);
         const made = row({title:r.name,tone,state,stacked:true,selected:opened?.rule === r.id,open:() => open(r.id),
             detail:[state,place,r.open && `진행 ${r.open}`,r.failed && `실패 ${r.failed}`,r.changed && "적용 전 변경 있음",r.next && "다음 " + timeText(r.next)]
                 .filter(Boolean).join(" · ")});

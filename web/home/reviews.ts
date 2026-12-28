@@ -21,12 +21,13 @@ export function mount(root: HTMLElement, app: App, covers: (sessions: string[]) 
             const {services} = await app.request<{services: Service[]}>("boardReviews",{},signal);
             return services.map(s => ({...s,reviews:s.reviews.filter(r => homes.shows(r.project))}));
         },
-        draw(now = []) {
-            const all = now.flatMap(s => s.reviews), failed = now.filter(s => s.failed), more = all.length - shown;
+        draw(read) {
+            const now = read ?? [], all = now.flatMap(s => s.reviews), failed = now.filter(s => s.failed), more = all.length - shown;
             covers(all.slice(0,shown).flatMap(r => r.progress?.session ? [r.progress.session.session] : []));
             root.toggleAttribute("data-none",!all.length && !failed.length);
             count.textContent = all.length ? String(all.length) : "";
-            tell?.({value:String(all.length),caption:"기다리는 리뷰"});
+            // A service that did not answer may have some, so no number is said then.
+            tell?.(read && (all.length || !failed.length) ? {value:String(all.length),caption:"기다리는 리뷰"} : undefined);
             list.replaceChildren(...all.slice(0,shown).map(line),...failed.map(s => h("p",{class:"ui-quiet"},s.name + ": " + s.failed)),
                 ...(tell && !all.length && !failed.length ? [h("p",{class:"ui-quiet"},"기다리는 리뷰가 없습니다.")] : []),
                 ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : []));

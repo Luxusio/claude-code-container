@@ -56,6 +56,7 @@ export async function createProject(app: App, back?: Element | null) {
             const path = source.folder(), called = name.value.trim();
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
                 run:send => path ? send<Opened>("projectOpen",{path,name:called}) : send<Opened>("projectCreate",{name:called})})).value;
+            page().store.put(made);
             await page().store.load();
         }});
     if (!made) return;
@@ -69,6 +70,7 @@ type Opened = Project & {opened?: string};
 /** Connects a folder as a project, or finds the project that has it. */
 export async function openProject(app: App, path: string) {
     const {value:project} = await app.change({about:path + " 프로젝트 만들기",done:() => "만들었습니다.",run:send => send<Opened>("projectOpen",{path})});
+    page().store.put(project);
     await page().store.load();
     return project;
 }
@@ -86,6 +88,7 @@ export async function connectFolder(app: App, project: Project, checkout?: strin
 /** A session without a project. It gets an empty folder of its own, which stays there with what is written into it. */
 export async function createLoose(app: App, back?: Element | null) {
     const {value:project} = await app.change({about:"새 세션",done:() => "새 세션에 쓸 폴더를 만들었습니다.",run:send => send<Project>("projectLoose")});
+    page().store.put(project);
     await page().store.load();
     return createSession(app,project.id,undefined,back);
 }
@@ -328,11 +331,8 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
                 rememberChoice(project.id,base,{runtime:tool,place:{...wanted}});
             }
             catch (error) {
-                if (!undecided(error)) {
-                    start = undefined;
-                    // The container may have changed since it was looked at, whatever the refusal is about.
-                    if (environment.value === "docker") container.look();
-                }
+                // The container may have changed since it was looked at, whatever the refusal is about.
+                if (!undecided(error) && environment.value === "docker") container.look();
                 throw error;
             }
         },

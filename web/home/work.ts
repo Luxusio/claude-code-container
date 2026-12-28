@@ -48,9 +48,10 @@ export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun
     const {below} = relations(sessions), known = new Map(sessions.map(s => [s.id,s])), covered = new Set<string>(), result: Job[] = [];
     for (const {session:s,below:work} of shownSessions(sessions)) {
         const family = new Set([s,...below(s)].map(f => f.id)), own = tasks.filter(t => t.session && family.has(t.session) && t.shown.state !== "done");
-        for (const id of family) covered.add(id);
         // Its work is done and reported. That its program is still open is said by the list on the left.
         if (!own.length && tasks.some(t => t.session === s.id) && !work.running && !waits(s) && s.activity?.state !== "working") continue;
+        // Only what is listed stands for its automation.
+        for (const id of family) covered.add(id);
         const {label,tone} = sessionState(s), asks = waits(s) || work.waiting > 0, told = own.length ? ofTasks(own) : undefined;
         result.push({id:s.id,title:own.length === 1 ? own[0].title : nameOf(s).name,...told,tone:asks || told?.tone === "wait" ? "wait" : tone,
             state:[runtimes[s.refs.runtime] ?? "플러그인",s.projectName,label,...(work.running ? Object.values(workTexts(work)) : [])].filter(Boolean).join(" · "),

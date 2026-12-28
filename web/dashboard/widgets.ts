@@ -2,6 +2,7 @@ import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { usageProblems, type UsageState } from "../accounts/parts/usage";
+import { createIntent, startedText } from "../app/change";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { runtimes } from "../app/labels";
@@ -125,21 +126,16 @@ function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: 
     const unusable = !id ? "편집에서 실행할 자동화를 고르세요." : !rule ? "이 컴퓨터에 없는 자동화입니다." : rule.enabled ? "" : "꺼져 있는 자동화입니다.";
     // Without a list nobody can tell whether the rule exists, so the server decides.
     const blocked = !sample && (rule || !id || catalog.automations.length > 0) ? unusable : "";
-    let request = "";
-    const state = h("span",{class:"ui-quiet",attrs:{role:"status"}},unusable);
+    const starting = createIntent(), state = h("span",{class:"ui-quiet",attrs:{role:"status"}},unusable);
     async function start() {
+        const again = starting.open();
         state.textContent = "시작하는 중";
-        // Pressing again after a lost response asks for the same run, not for a second one.
-        request ||= crypto.randomUUID();
         try {
-            await app.change({about:"자동화 ‘" + (rule?.title ?? "이름 모름") + "’",done:() => "시작했습니다.",
-                run:send => send("dashboardStart",{automation:id,requestId:request})});
-            state.textContent = "시작했습니다. " + timeText(Date.now());
-            request = "";
+            await app.change({about:"자동화 ‘" + (rule?.title ?? "이름 모름") + "’",done:() => startedText(again),
+                run:send => starting.run("",requestId => send("dashboardStart",{automation:id,requestId}))});
+            state.textContent = again ? startedText(again) : "시작했습니다. " + timeText(Date.now());
         } catch (error) {
-            const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain || error.code === "offline");
-            if (!open) request = "";
-            state.textContent = open ? "시작됐는지 확인하지 못했습니다. 다시 누르면 같은 실행을 요청합니다." : "시작하지 못했습니다.";
+            state.textContent = starting.open() ? "시작됐는지 확인하지 못했습니다. 다시 누르면 같은 실행을 요청합니다." : "시작하지 못했습니다.";
             app.failed(error,{check:() => app.open("automation")});
         }
     }

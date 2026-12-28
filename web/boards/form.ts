@@ -1,4 +1,5 @@
 import { addWidget, updateWidget, type WidgetEntry } from "../../src/dashboard/domain/index.js";
+import { createStep } from "../app/change";
 import { RequestError, type App, type Send } from "../app/contract";
 import { failure } from "../app/failure";
 import type { Catalog } from "../dashboard/widgets";
@@ -6,6 +7,7 @@ import { homes } from "../home/homes";
 import { settingsOf } from "../home/order";
 import { queryHelp, trackers, type Tracker } from "../integrations/model";
 import { checkbox, details, field, form, h, select, setOptions, textarea } from "../ui";
+import { connectionOf } from "./source";
 import { firstPrompt, runtimeNames, startRule } from "./rule";
 
 interface Offers { connections: Tracker[]; automations: Catalog["automations"]; projects: Catalog["projects"] }
@@ -25,8 +27,8 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
         const go = await app.confirm({title:"이슈 서비스 연결",text:"Jira, GitHub, GitLab 중 하나를 먼저 연결해야 이슈를 볼 수 있습니다.",action:"연동 설정 열기"});
         return go ? app.open("integrations") : undefined;
     }
-    const settings = {...entry?.settings as {connection?: string; query?: string} | undefined};
-    const used = connections.find(c => c.id === settings.connection || c.name === settings.connection), first = used ?? connections[0];
+    const settings = {...entry?.settings as {connection?: string; connectionName?: string; query?: string} | undefined};
+    const used = connectionOf(connections,settings), first = used ?? connections[0];
     let connection = first, own = "";
     const mine = () => queryHelp(connection.kind).initial;
     own = settings.query ?? "";
@@ -56,14 +58,14 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
     drawIssues();
     drawAction();
 
-    /** The same content asks for the same automation, so trying again after a lost answer makes no second one. */
-    let request = {of:"",id:""};
+    const making = createStep<{id: string}>();
     async function made(send: Send) {
         const at = projects.find(p => p.id === project.value)!, [{effective},{repositories}] = await Promise.all([
             app.request<{effective: {environment: string}}>("environmentList",{project:at.id}),app.request<{repositories: {id: string}[]}>("repositoryList",{project:at.id})]);
-        const rule = startRule({project:at,runtime:action.value.slice(newWork.length) as "claude" | "codex",environment:effective.environment,prompt:prompt.value.trim()},repositories.map(r => r.id)), of = JSON.stringify(rule);
-        if (request.of !== of) request = {of,id:crypto.randomUUID()};
-        let now = await send<{id: string; revision: number; active?: number; problems: {message: string; warning?: boolean}[]; unread: {hash: string}[]}>("automationCreate",{requestId:request.id,...rule});
+        const rule = startRule({project:at,runtime:action.value.slice(newWork.length) as "claude" | "codex",environment:effective.environment,prompt:prompt.value.trim()},repositories.map(r => r.id));
+        const {id} = await making(rule,requestId => send("automationCreate",{requestId,...rule}));
+        // It may be further than its creation, if something after that failed the last time.
+        let now = await send<{id: string; revision: number; active?: number; problems: {message: string; warning?: boolean}[]; unread: {hash: string}[]}>("automationRead",{rule:id});
         const wrong = now.problems.find(p => !p.warning);
         if (wrong) throw new RequestError("invalid",wrong.message,undefined,{kind:"input"});
         // The user has seen the text that is sent and pressed the button for it.
@@ -84,7 +86,7 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
         async submit() {
             await app.change({about:"이슈 목록",done:() => entry ? "저장했습니다." : "홈에 이슈 목록을 추가했습니다.",async run(send) {
                 const automationId = makes() ? await made(send) : action.value;
-                const change = {automationId,settings:{...entry?.settings as object | undefined,connection:connection.name,query:which.value === "own" ? own.trim() : mine()}};
+                const change = {automationId,settings:{...entry?.settings as object | undefined,connection:connection.id,connectionName:connection.name,query:which.value === "own" ? own.trim() : mine()}};
                 await homes().save(send,doc => {
                     if (entry && doc.widgets.some(w => w.id === entry.id)) return updateWidget(doc,entry.id,change);
                     const next = addWidget(doc,"ccc.issues",[Math.min(12,doc.columns),5]);

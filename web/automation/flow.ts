@@ -7,6 +7,7 @@ import { detailOf, face, groupTitle, lacking, lookOf, offers, pictureOf, startPi
 import { askCondition } from "./condition";
 import { insertAt, problemNotices, visualEditor } from "./editor";
 import { job, titleOf, type Catalog, type Choices, type Definition, type JsonObject, type Problem, type StepDefinition } from "./model";
+import { placeName, placeOptions } from "./places";
 import { whenText } from "./simple";
 import { askSkill, skillName, type ChosenSkill, type Skill } from "./skills";
 import { edited, type Work } from "./work";
@@ -116,8 +117,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const made = button("블록 추가",undefined,{icon:"plus",kind:"quiet",data:{key:"add-" + place + (group ? "-" + (group.id ?? "group") : "")}});
         const real = group && group !== waiting as unknown ? group : undefined;
         const put = (type: string, skill?: ChosenSkill) => insert(place,created(place,type,real,skill),group);
+        // An open block closes with the choice. Drawing anew now would take away the button that the menu belongs to.
         menu(made,() => {
-            if (open) turn(undefined);
             return offers(catalog,{failed:place === "failed",inside:!!group,issue:d().trigger.type.startsWith("issue."),add:put,skill() { void chooseSkill().then(s => { if (s) put(job,s); }); },condition() { void addCondition(); },others(rest) {
                 void dialog("어떤 블록을 추가할까요?",close => rest.map(({title,items}) => section(title,items.map(i => row({title:i.label,detail:i.detail,lead:icon(i.icon!),open() { close(); i.run(); }})))));
             }});
@@ -212,7 +213,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
     function more(label: string, items: () => MenuItem[]) {
         const made = iconButton("more",label), holder = h("span",{class:"auto-more"},made);
-        menu(made,() => { if (open) turn(undefined); return items(); });
+        menu(made,items);
         return holder;
     }
     function dragging(node: HTMLElement, s: StepDefinition) {
@@ -303,14 +304,14 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
     /** Who does it and where. One answer for the whole automation. */
     function crew() {
-        const using = blocks.crew(d()), place = ports.projects.find(p => p.id === w.project)?.name;
+        const using = blocks.crew(d()), place = w.project && placeName(ports.projects,w.project);
         const said = [using && (runtimes[using.runtime] ?? using.runtime),place ?? (missingPlace() ? "프로젝트를 고르세요" : "모든 프로젝트"),using && placeText(using.environment),d().notify && "끝나면 알림"].filter(Boolean).join(" · ");
         const made = card("crew",[h("span",{class:missingPlace() ? "auto-lack" : "ui-quiet"},said)],() => {
             const tool = using && choice("맡길 AI",["claude","codex",...(["claude","codex"].includes(using.runtime) ? [] : [using.runtime])].map(id => ({value:id,label:runtimes[id] ?? id,logo:id})),{name:newId(),value:using.runtime});
             tool?.root.addEventListener("change",() => blocks.setCrew(d(),{runtime:tool.value}));
             const {profiles} = ports.choices();
             return [tool?.root,h("div",{class:"auto-fields"},
-                field("프로젝트",select([{value:"",label:"모든 프로젝트"},...ports.projects.map(p => ({value:p.id,label:p.name}))],{value:w.project ?? "",onchange(v) { w.project = v || undefined; ports.moved(w); }})).root,
+                field("프로젝트",select(placeOptions(ports.projects,w.project),{value:w.project ?? "",onchange(v) { w.project = v || undefined; ports.moved(w); }})).root,
                 using && field("실행할 곳",select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"}],{value:using.environment,onchange(v) { blocks.setCrew(d(),{environment:v}); if (v !== "docker") delete d().profile; draw(); }}),
                     {hint:using.environment === "docker" ? undefined : "내 권한 전체로 실행합니다."}).root,
                 using?.environment === "docker" && profiles.length > 1 && field("계정(프로필)",select([{value:"",label:"기본값"},...profiles.map(p => ({value:p.id,label:p.label}))],{value:d().profile ?? "",
@@ -359,7 +360,13 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         show(next: Problem[]) { problems = next; tell(); },
         follow:actions,
         /** For new values to choose from. */
-        renew() { if (!open) draw(); },
+        renew() {
+            // The card with the project offers what belongs to it. Nothing is typed there.
+            if (open !== "crew") { if (!open) draw(); return; }
+            const fields = () => [...root.querySelectorAll<HTMLElement>("button,input")], at = fields().indexOf(document.activeElement as HTMLElement);
+            draw();
+            fields()[at]?.focus();
+        },
         dispose() { gone = true; form?.dispose(); },
     };
 }

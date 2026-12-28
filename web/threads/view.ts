@@ -7,6 +7,7 @@ import { placeMark } from "../sessions/parts/session";
 import { register } from "../app/errors";
 import { page } from "../app/page";
 import { createReading } from "../app/reading";
+import { toolFor, type Tool } from "../app/tool";
 import type { Project, Session } from "../app/store";
 import { lastChoice } from "../sessions/last-choice";
 import type { FoundTalk } from "../sessions/past";
@@ -31,7 +32,6 @@ register("threadSay",{
     "not-found":"이 스레드를 찾을 수 없습니다. 목록을 새로 읽으세요.",
 });
 type Tab = "threads" | "decisions" | "about";
-type Tool = "claude" | "codex";
 interface Kept { shown?: Opening["shown"]; entries: Opening["entries"]; more: boolean; readable: boolean }
 /** What the user looks at in one project. It stays while they look at another one. */
 interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** On a narrow screen only one of the two sides fits. */ side: boolean }
@@ -116,7 +116,11 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         return new Promise<boolean>((done,failed) => {
             let tried = false;
             const box = h("div",{class:"thread-prepare"}), end = (run: () => void) => { container.end(); box.remove(); run(); };
-            const container = createContainer(app,of.name,() => place,() => place,{changed({state}) { if (tried && state === "ready") end(() => { done(false); }); },local:() => { end(() => { done(true); }); }});
+            const container = createContainer(app,of.name,() => place,() => place,{changed({state}) {
+                if (tried && state === "ready") end(() => { done(false); });
+                // They have asked for another look, and it would only have to be prepared.
+                else if (tried && state === "prepare") go();
+            },local:() => { end(() => { done(true); }); }});
             box.append(container.root,button("보내지 않기",() => { end(() => { failed(new Error("컨테이너를 준비하지 않았습니다.")); }); },{kind:"quiet"}));
             box.dataset.fixed = String(!canMove);
             box.dataset.project = shownFor;
@@ -124,7 +128,11 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             showPrepared();
             container.show(true);
             // A state that lasts says on the screen why, and what the user can do about it.
-            void container.ensure().then(() => { if (box.parentNode) end(() => { done(false); }); },() => { tried = true; });
+            function go() {
+                tried = false;
+                void container.ensure().then(() => { if (box.parentNode) end(() => { done(false); }); },() => { tried = true; });
+            }
+            go();
         });
     }
     /** The user goes on in a conversation. The answer names the session that shows it from now on. */
@@ -218,7 +226,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const now = JSON.stringify([project,read?.most,read?.stopped]);
         if (now === drawnAbout) return;
         drawnAbout = now;
-        const most = select(Array.from({length:8},(_,i) => ({value:String(i + 1),label:i + 1 + "개"})),{value:String(read?.most ?? 3),label:"메인 대화가 동시에 맡기는 스레드",onchange:value => void change("스레드 수","threadLimit",{most:Number(value)})});
+        const most = select(Array.from({length:8},(_,i) => ({value:String(i + 1),label:i + 1 + "개"})),{value:String(read?.most ?? 3),label:"메인 대화가 동시에 맡기는 스레드",async onchange(value) {
+            // The old number stays until another one is saved.
+            if (!await change("스레드 수","threadLimit",{most:Number(value)})) most.value = String(read?.most ?? 3);
+        }});
         folder.replaceChildren(about(project),h("div",{class:"overview"},h("h2",{},"메인 대화"),h("label",{class:"thread-setting"},h("span",{},"동시에 맡기는 스레드"),most),
             toggle("스레드가 끝나면 스스로 이어서 일하기",{checked:!read?.stopped,onchange:on => change("스스로 이어서 일하기","threadStop",{stopped:!on})}),
             h("p",{class:"ui-quiet"},"내가 말하지 않아도 이어서 일하는 것은 20번까지입니다. 메인 대화에 말하면 다시 20번이 됩니다.")));
@@ -249,10 +260,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     /** The tool that the next words go to: what the user chose here, that of the main conversation, or what they used last. */
     function toolNow(): Tool {
-        const {defaultTool,missing} = store.options(), known = (t?: string): t is Tool => t === "claude" || t === "codex";
-        const usual = lastChoice(project!.id,{tool:defaultTool,environment:"",profile:""}).runtime;
-        const wanted = [place().tool,read?.main?.tool,usual,defaultTool].find(known) ?? "claude";
-        return missing.includes(wanted) && !read?.main ? (["claude","codex"] as const).find(t => !missing.includes(t)) ?? wanted : wanted;
+        const options = store.options(), usual = lastChoice(project!.id,{tool:options.defaultTool,environment:"",profile:""}).runtime;
+        // A conversation that is there goes on, also if its tool is missing now. The answer of its start says what to do.
+        return toolFor(read?.main ? {...options,missing:[]} : options,[place().tool,read?.main?.tool,usual]);
     }
     function drawMain(focus: boolean) {
         const of = project!, now = toolNow(), key = "main " + of.id;

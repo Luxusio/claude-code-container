@@ -2,6 +2,7 @@ import type { App } from "../app/contract";
 import { folderName, icon } from "../app/dom";
 import { homeOfFolder, keyOf, placeIn, type Placed as KnownFolder } from "../app/family";
 import { load, page } from "../app/page";
+import { holds } from "../app/search";
 import type { Project } from "../app/store";
 import { iconButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
@@ -48,6 +49,7 @@ async function connected(app: App, {path,loose,project:own,origin,inner}: Pick<T
         const {id} = await send<Project>("projectOpen",{path:origin});
         return send<Project>("checkoutConnect",{project:id,path});
     }});
+    page().store.put(project);
     await page().store.load();
     return project;
 }
@@ -114,7 +116,7 @@ export function createTalks(app: App, changed: () => void) {
     }
     const flip = (key: string) => { if (!open.delete(key)) open.add(key); changed(); };
     const placed = (folders: TalkFolder[]): Placed[] => folders.flatMap(folder => folder.talks.map(talk => ({folder,talk}))).sort((a,b) => b.talk.at - a.talk.at);
-    const matches = (query: string) => ({folder,talk}: Placed) => !query || talkName(talk).toLowerCase().includes(query) || !folder.loose && (folder.path + "\n" + (folder.branch ?? "")).toLowerCase().includes(query);
+    const matches = (query: string) => ({folder,talk}: Placed) => !query || holds(talkName(talk),query) || !folder.loose && holds(folder.path + "\n" + (folder.branch ?? ""),query);
     /** The newest of them, and the others when the user asks. `named`: the search found the project itself. */
     function rows(key: string, folders: TalkFolder[], query: string, {named = false,alone = false} = {}) {
         const all = placed(folders).filter(p => !p.talk.archived && (named || matches(query)(p))), more = "o:" + key, isAll = !!query || open.has(more);
@@ -148,7 +150,7 @@ export function createTalks(app: App, changed: () => void) {
             }
             const names = [...all.filter(p => !p.loose).map(p => p.name),...[...others.keys()].map(folderName)];
             const found = [...others].flatMap(([path,parts]) => {
-                const name = folderName(path), named = !!query && path.toLowerCase().includes(query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
+                const name = folderName(path), named = !!query && holds(path,query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
                 if (!below.length) return [];
                 const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length)), open = () => connected(app,{path});
                 const show = () => void doing(async () => app.select({project:(await open()).id})), create = () => doing(async () => newSession((await open()).id));

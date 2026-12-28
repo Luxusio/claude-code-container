@@ -1,11 +1,13 @@
-import type { Doing, Status } from "../../src/assistant/application/assistant.js";
+import type { Doing, Status as Running } from "../../src/assistant/application/assistant.js";
 import type { Entry } from "../../src/assistant/domain/index.js";
 import type { Progress } from "../../src/board/domain/index.js";
 import { register } from "../app/errors";
 import { lacking } from "../app/installs";
 import type { Tone } from "../ui/atoms/badge";
 
-export type { Entry, Status };
+export type { Entry };
+/** `notice`: the entry that waits for the user to go on or to try again. */
+export type Status = Running & {notice?: string};
 export type Going = Omit<Progress,"why"> & {why?: Progress["why"] | "setup"; evidence?: string[]};
 export interface Page { entries: Entry[]; work: Record<string,Going>; /** Whether each automation is on. A deleted one is missing. */ rules: Record<string,boolean>; more: boolean }
 export interface Conversation extends Page {

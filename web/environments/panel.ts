@@ -1,6 +1,7 @@
 import "./panel.css";
 import { profilePicker, setProfiles } from "../accounts/parts/profile";
 import { questions } from "../accounts/parts/question";
+import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope, type ServerEvent } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading, type Reader } from "../app/reading";
@@ -157,7 +158,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }};
     }
     const only = (list: List, profile = "default") => list.profiles.length < 2 && list.profiles.includes(profile);
-    const renew = new Map<HTMLElement,string>();
+    const preparing = createIntent(), renew = new Map<HTMLElement,string>();
     /** Fills an element only if what it shows changed. An open list would close otherwise. */
     function update(element: HTMLElement, about: unknown, fill: () => void) {
         const next = JSON.stringify(about);
@@ -195,6 +196,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(engine,[engineCode,project],() => engine.replaceChildren(...engineCode && project ? [notice(explainCode(engineCode),
             {again:load,...(repairable(engineCode) ? {next:{label:repairLabel,run:() => repair(project!)}} : {})})] : []));
         const {id,state:step} = state?.operation ?? {};
+        if (id && step !== "running") preparing.ended(id);
         update(problem,[!!lists.value(),projects.length,id,step,now?.state,now?.reason],() => problem.replaceChildren(...problems()));
         update(nothing,!!lists.value() && !projects.length,() => nothing.replaceChildren(...lists.value() && !projects.length ? [h("p",{class:"ui-quiet"},"먼저 프로젝트를 추가하세요.")] : []));
         box.hidden = !projects.length || !step && (trouble || here === "local" && now?.state === "none" && profile === undefined);
@@ -354,7 +356,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const shown = () => JSON.stringify(target()) === JSON.stringify(at), about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
         try {
             await app.change({about,of:{project:at.project},shown,done:() => "시작했습니다.",
-                run:send => states.during(() => send("environmentPrepare",{...at,requestId:crypto.randomUUID()}))});
+                run:send => states.during(() => preparing.run(at,requestId => send("environmentPrepare",{...at,requestId})))});
         }
         catch (error) { app.failed(error,{check}); }
     }

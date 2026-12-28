@@ -1,6 +1,7 @@
 import type { Applet as Saved, AppletDraft, AppletIcon, AppletInput } from "../../src/applet/domain/index.js";
 import type { DashboardDocument, WidgetEntry } from "../../src/dashboard/domain/index.js";
-import type { App } from "../app/contract";
+import { mayBeDone } from "../app/change";
+import type { App, Send } from "../app/contract";
 import type { Kind } from "../home/kinds";
 import { addIcons } from "../ui/atoms/icon";
 
@@ -31,4 +32,19 @@ export const looks: Record<AppletIcon,{title: string; tint: Kind["tint"]}> = {
 export function appletKind({name,icon,inputs}: Pick<Applet,"name" | "icon" | "inputs">): Kind {
     // Without anything to give, a small one has room for its button.
     return {title:name,icon,tint:looks[icon].tint,size:"medium",sizes:inputs.length ? ["medium","large"] : ["small","medium","large"]};
+}
+/** Saves one app, however often the user has to press for it. An attempt whose answer was lost may have changed it already, so then its
+ *  revision is read again. More than that one step is the change of somebody else, and stays refused. */
+export function createSave({id,revision}: Pick<Applet,"id" | "revision">) {
+    let isOpen = false;
+    return async (send: Send, draft: AppletDraft) => {
+        if (isOpen) {
+            const now = (await send<{applets: Applet[]}>("appletList")).applets.find(a => a.id === id);
+            if (now?.revision === revision + 1) ({revision} = now);
+        }
+        isOpen = true;
+        try { ({revision} = await send<Applet>("appletSave",{id,revision,draft})); }
+        catch (error) { isOpen = mayBeDone(error); throw error; }
+        isOpen = false;
+    };
 }

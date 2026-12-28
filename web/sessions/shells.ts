@@ -4,7 +4,7 @@ import type { Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { button, empty as nothing, h, setButton } from "../ui";
 import { sessionState } from "./parts/state";
-import { startSession, undecided } from "./start";
+import { startSession } from "./start";
 import { archived } from "../app/tree";
 import { closes, closeSession, stopLabel, stopSession } from "./stop";
 
@@ -52,10 +52,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const {value:started} = await app.change({about:"새 셸",of:{project,session},done:() => "열었습니다.",run:wanted});
             wanted = undefined;
             if (scope.session === session) { chosen = started.id; draw(true); }
-        } catch (error) {
-            if (!undecided(error)) wanted = undefined;
-            app.failed(error);
-        }
+        } catch (error) { app.failed(error); }
     }
     async function stop() {
         const s = shells().find(item => item.id === chosen);
