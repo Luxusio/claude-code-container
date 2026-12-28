@@ -4291,6 +4291,17 @@ describe("docker.ts module exports", () => {
             expect(run?.some(arg => arg.replaceAll("\\","/").includes("/.ccc/tools/default/home/.gemini:"))).toBe(asks ? true : undefined);
         });
 
+        it.each([[true, 0], [false, 1]])("goes on with a container that has one folder for all device records (writable: %s)", (writable, asked) => {
+            const contract = makeDriftedRunningContract(value => {
+                value.Mounts = value.Mounts.filter(mount => mount.Destination !== "/home/ccc/.ccc/own-devices");
+                value.Mounts.find(mount => mount.Destination.startsWith("/home/ccc/.ccc/devices/owners/"))!.RW = writable;
+            }, writable);
+            mockReplacementRuntime(contract, { identityRunning: writable });
+            const guard = vi.fn((replace: () => void) => { replace(); return true; });
+            startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: () => undefined });
+            expect(guard).toHaveBeenCalledTimes(asked);
+        });
+
         it("replaces a stopped image only through the guard and retains old provenance for state migration", () => {
             const previousImage = `sha256:${"3".repeat(64)}`;
             const contract = makeDriftedRunningContract(value => { value.Image = previousImage; }, false);
