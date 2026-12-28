@@ -20,16 +20,18 @@ export interface Read {
     decisions: (Omit<Decision,"over"> & {thread?: string})[];
 }
 export type State = Thread["state"];
+/** `running`: its program is open and waits for the next words. A thread that rests has none, and the next words open one. */
+type Place = State | "elsewhere" | "running";
 /** The same words as for a session. */
-export const stateWords: Record<State | "elsewhere",string> = {elsewhere:"다른 곳에서 열림",waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
+export const stateWords: Record<Place,string> = {elsewhere:"다른 곳에서 열림",running:sessionWords({state:"running"}).label,waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
     resting:"이어갈 수 있음",done:sessionWords({state:"exited",job:true,phase:"completed"}).label};
 /** Another program has it open, so nothing can be said to it from here. */
 export const isElsewhere = ({open,runs}: Pick<ShownThread,"open" | "runs">) => !!open && !runs;
 /** What the user is told about a thread, the same wherever it stands. */
-export const placeOfThread = (t: ShownThread): State | "elsewhere" => isElsewhere(t) ? "elsewhere" : t.state;
+export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere" : t.state === "resting" && t.runs ? "running" : t.state;
 export const wordOf = (t: ShownThread) => stateWords[placeOfThread(t)];
 /** What needs the user comes first. A group without threads is left out. */
-export const groups = (threads: readonly ShownThread[]) => (["waiting","working","resting","elsewhere","done"] as const).flatMap(state => {
+export const groups = (threads: readonly ShownThread[]) => (["waiting","working","running","resting","elsewhere","done"] as const).flatMap(state => {
     const own = threads.filter(t => placeOfThread(t) === state);
     return own.length ? [{state,threads:own}] : [];
 });
