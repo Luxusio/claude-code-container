@@ -7,6 +7,7 @@ const refused = "permission denied while trying to connect to the docker API at 
 describe("advice for an engine that does not answer", () => {
     it.each<[string, string, Partial<EngineConnection>, RegExp]>([
         ["a user without the right on Linux", refused, {}, /may not use Docker.*usermod -aG docker/],
+        ["a user without the right, in the short words of Docker", "dial unix /var/run/docker.sock: connect: permission denied", {}, /may not use Docker/],
         ["a user without the right on Windows", "error during connect: open //./pipe/docker_engine: Access is denied.", { platform: "win32", address: "npipe:////./pipe/docker_engine" }, /docker-users/],
         ["another computer from a variable", "", { address: "tcp://build.test:2376", chosenBy: "DOCKER_HOST" }, /computer build\.test:2376 \(DOCKER_HOST\).*Remove DOCKER_HOST/],
         ["another computer from a context", "", { address: "ssh://build.test" }, /computer build\.test,.*docker context use default/],
@@ -28,7 +29,7 @@ describe("advice for an engine that does not answer", () => {
     it("leaves everything else to the usual advice", () => {
         expect(engineAdvice("Cannot connect to the Docker daemon", docker)).toBeUndefined();
         expect(engineAdvice("", { ...docker, address: "tcp://" })).toBeUndefined();
-        for (const host of ["localhost", "127.0.0.1", "[::1]"]) expect(engineAdvice("", { ...docker, address: `tcp://${host}:2375` })).toBeUndefined();
+        for (const host of ["localhost", "127.0.0.1", "0.0.0.0", "[::1]", "host.docker.internal"]) expect(engineAdvice("", { ...docker, address: `tcp://${host}:2375` })).toBeUndefined();
         expect(engineAdvice("", { ...docker, runtime: "podman", address: null })).toBeUndefined();
     });
 });

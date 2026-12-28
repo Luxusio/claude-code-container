@@ -13,7 +13,7 @@
 //   5. Neither found → error
 //
 // Runtime-specific behaviours centralised here:
-//   - no SELinux label separation on Linux Podman with SELinux enforcing
+//   - no SELinux label separation on Linux with SELinux enforcing
 //   - rootless runtime detection for Docker/Podman
 //   - `--userns=keep-id:uid=1000,gid=1000` on rootless Podman
 //     (maps host user to container ccc UID, not the host UID)
@@ -24,6 +24,7 @@
 import { spawnSync, type SpawnSyncOptions } from "child_process";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
+import { CccError } from "./failure/domain/index.js";
 import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
 import { parseRuntimeOverride, type RuntimeName } from "./runtime/domain/container-runtime.js";
 import { engineAdvice, engineCause, type EngineCause, type EngineConnection } from "./runtime/domain/engine-advice.js";
@@ -260,7 +261,7 @@ export function getHostInternalAlias(): string {
 
 /**
  * Whether SELinux is enforcing. Cached statically.
- * Read via /sys/fs/selinux/enforce (== "1") with a getenforce fallback.
+ * The kernel offers /sys/fs/selinux/enforce only with SELinux; `getenforce` reads the same file.
  */
 let _selinuxCached: boolean | null = null;
 let _currentContainerMounts = new WeakMap<NativeRuntimeInvocation, Array<{ source: string; destination: string }>>();
@@ -276,26 +277,11 @@ export function isSelinuxEnforcing(): boolean {
         return false;
     }
     try {
-        const p = "/sys/fs/selinux/enforce";
-        if (existsSync(p)) {
-            const v = readFileSync(p, "utf-8").trim();
-            _selinuxCached = v === "1";
-            return _selinuxCached;
-        }
-    } catch { /* ignore */ }
-    try {
-        const r = spawnSync("getenforce", [], {
-            windowsHide: true,
-            encoding: "utf-8",
-            stdio: ["pipe", "pipe", "pipe"],
-        });
-        if (r.status === 0 && (r.stdout ?? "").trim().toLowerCase() === "enforcing") {
-            _selinuxCached = true;
-            return true;
-        }
-    } catch { /* ignore */ }
-    _selinuxCached = false;
-    return false;
+        _selinuxCached = readFileSync("/sys/fs/selinux/enforce", "utf-8").trim() === "1";
+    } catch {
+        _selinuxCached = false;
+    }
+    return _selinuxCached;
 }
 
 /**
@@ -307,8 +293,7 @@ function selinuxSeparates(): boolean {
     const mode = (process.env.CCC_SELINUX_RELABEL ?? "auto").toLowerCase();
     if (mode === "off") return false;
     if (mode === "force") return true;
-    // auto: only on podman + SELinux enforcing. Docker manages labels itself.
-    if (runtimeCli() !== "podman") return false;
+    // Docker separates only if its own settings say so, and otherwise ignores the option.
     return isSelinuxEnforcing();
 }
 
@@ -414,7 +399,7 @@ function getCurrentContainerMounts(): Array<{ source: string; destination: strin
         return mounts;
     }
     if (result.error || result.status !== 0) {
-        throw new Error(`The folders of this container could not be looked up (${name}), so none was connected. `
+        throw new CccError("container", `The folders of this container could not be looked up (${name}), so none was connected. `
             + `Check that the container engine answers: docker inspect ${name}`, { cause: result.error });
     }
 
@@ -430,7 +415,7 @@ function getCurrentContainerMounts(): Array<{ source: string; destination: strin
                 destination: mount.Destination!,
             }));
     } catch {
-        throw new Error(`The container engine gave no usable answer about this container (${name}).`);
+        throw new CccError("container", `The container engine gave no usable answer about this container (${name}).`);
     }
     _currentContainerMounts.set(invocation, mounts);
     return mounts;

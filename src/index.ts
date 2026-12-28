@@ -65,6 +65,7 @@ import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNa
 import { parseRuntimeOverride } from "./runtime/domain/container-runtime.js";
 import { devicesCliAsync } from "./device-lab-admin.js";
 import { labsCli } from "./lab-runner-admin.js";
+import { CccError } from "./failure/domain/index.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -209,9 +210,9 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
     delete process.env[linkedCodexVariable];
     const tool = options.tool?.name, named = !prepared && isNamedTool(tool) ? namedProfile(tool, process.env) : undefined;
     if (named) {
-        if (named.choose) throw new Error("CCC does not choose between accounts. Name one of them: " + named.choose.map(name => "CCC_PROFILE=" + name + " ccc " + tool).join(" or "));
+        if (named.choose) throw new CccError("input", "CCC does not choose between accounts. Name one of them: " + named.choose.map(name => "CCC_PROFILE=" + name + " ccc " + tool).join(" or "));
         const wanted = normalizeProfile(named.profile ?? DEFAULT_PROFILE_NAME), name = wanted ?? DEFAULT_PROFILE_NAME;
-        if (!listProfiles().includes(name)) throw new Error(`Unknown profile in ${named.variable}: ${name}. See "ccc profile list".`);
+        if (!listProfiles().includes(name)) throw new CccError("unknown-profile", `Unknown profile in ${named.variable}: ${name}. See "ccc profile list".`);
         profile = wanted;
         options.routed = true;
         console.error(`[ccc] ${tool} profile: ${name}`);
@@ -918,7 +919,8 @@ export async function main(): Promise<void> {
             const eqIdx = kv.indexOf("=");
             if (eqIdx > 0) extraEnv[kv.slice(0, eqIdx)] = kv.slice(eqIdx + 1);
             else console.error(`[ccc] --env needs KEY=VALUE. "${kv}" was ignored.`);
-        } else if (filteredArgs[i] === "--runtime") {
+        } else if (filteredArgs[i] === "--runtime" && !(cmdArgs[0] === "devices" && cmdArgs[1] === "create")) {
+            // A new simulator has a --runtime of its own: the version of iOS.
             try {
                 if (i + 1 >= own) throw new Error("--runtime requires docker or podman");
                 setRuntimeOverride(filteredArgs[++i]);

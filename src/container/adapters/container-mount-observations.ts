@@ -3,7 +3,7 @@ import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join, normalize, posix, resolve } from "path";
 import { createBelow, readBelow, removeBelow, UnsafeFile } from "@ccc/safe-files";
-import { containerEngineFailureHint, getRuntimeInfo, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
+import { containerEngineFailureHint, getRuntimeInfo, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, selinuxRunArgs } from "../../container-runtime.js";
 import { readFromEngine } from "../../runtime/adapters/engine-wait.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { windowsDriveSource } from "../../runtime/domain/windows-source.js";
@@ -226,7 +226,7 @@ function readInheritedProjectMountMarker(containerId: string, markerPath: string
         try {
             result = runner.spawnSync([
                 "run", "--rm", "--pull", "never", "--cidfile", cidPath, "--network", "none", "--read-only",
-                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "0:0",
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ...selinuxRunArgs(), "--user", "0:0",
                 "--workdir", "/", "--env", "LD_PRELOAD=", "--env", "LD_LIBRARY_PATH=",
                 "--volumes-from", `${containerId}:ro`, "--entrypoint", "/usr/bin/cat", helper.imageId, "--", markerPath,
             ], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000, killSignal: "SIGKILL", maxBuffer: 4096 });

@@ -4,6 +4,7 @@ import { createContainerImagePreparation } from "../application/container-image-
 import type { ImageTagOutcome } from "../ports/container-image-preparation.js";
 import { runtimeCli } from "../../container-runtime.js";
 import { CLI_VERSION, IMAGE_NAME } from "../../utils.js";
+import { CccError } from "../../failure/domain/index.js";
 
 /** Copyable POSIX-shell or Windows PowerShell command; execution uses argv. */
 export function distributionImageBuildCommand(
@@ -67,14 +68,14 @@ export function createNativeContainerImagePreparation(helpers: NativeContainerIm
             if (outcome.reason === "image-pull-failed") {
                 console.error(`Error: Failed to pull ${outcome.reference}.`);
                 console.error(distributionImageBuildHint(runtimeCli()));
-                throw new Error("Failed to pull CCC image; container startup was aborted.");
+                throw new CccError("failed", "Failed to pull CCC image; container startup was aborted.");
             }
             if (outcome.reason === "image-tag-failed") {
                 console.error("Error: Failed to tag CCC image.");
-                throw new Error("Failed to tag CCC image; container startup was aborted.");
+                throw new CccError("failed", "Failed to tag CCC image; container startup was aborted.");
             }
             console.error("Error: CCC image tag could not be confirmed.");
-            throw new Error("CCC image tag could not be confirmed; container startup was aborted.");
+            throw new CccError("failed", "CCC image tag could not be confirmed; container startup was aborted.");
         },
     };
 }

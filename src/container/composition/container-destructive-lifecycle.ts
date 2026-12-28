@@ -8,6 +8,7 @@ import type {
     ContainerDestructiveLifecycleOutcome,
     ContainerDestructiveLifecyclePorts,
 } from "../ports/container-destructive-lifecycle.js";
+import { CccError } from "../../failure/domain/index.js";
 
 type NativeDestructivePorts = "stop" | "remove" | "reportNotFound" | "reportStopping"
     | "reportStopped" | "reportRemoving" | "reportRemoved" | "reportDeviceCleanupFailure"
@@ -72,7 +73,7 @@ export function createNativeContainerDestructiveLifecycle(
                     : "[ccc] device cleanup unavailable before container stop");
             },
             throwSessionClaims: (count, fullPath) => {
-                throw new Error(`Container for workspace ${JSON.stringify(fullPath)} has ${count} remaining session ownership claim(s) after reconciliation; active or unobservable sessions and incomplete cleanup records are preserved.\n`
+                throw new CccError("sessions", `Container for workspace ${JSON.stringify(fullPath)} has ${count} remaining session ownership claim(s) after reconciliation; active or unobservable sessions and incomplete cleanup records are preserved.\n`
                     + "Remaining records are not necessarily active sessions. --force can interrupt active sessions and clean this project's devices; uncertain predecessor records remain unresolved.\n"
                     + `To explicitly force this operation, run in ${formatContainerLifecycleCommandHint({
                         workspacePath: fullPath, runtime: invocation!.runtime, profile, operation, force: true,
@@ -84,7 +85,7 @@ export function createNativeContainerDestructiveLifecycle(
     function renderOutcome(outcome: ContainerDestructiveLifecycleOutcome): undefined {
         if (outcome.kind === "indeterminate") {
             const verb = outcome.reason === "container-stop-unconfirmed" ? "stop" : "remove";
-            throw new Error(timedOut
+            throw new CccError("unconfirmed", timedOut
                 ? `The container engine did not ${verb} the container within ${COMMAND_TIMEOUT_MS / 60_000} minutes. It may still be working on it. Wait a moment and run the same command again.`
                 : `Failed to ${verb} container.`);
         }

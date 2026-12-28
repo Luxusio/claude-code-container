@@ -14,6 +14,7 @@ import { createRequestedToolSetup } from "./tooling/application/requested-tool-s
 import { createContainerToolInstallation } from "./tooling/application/container-installation.js";
 import type { NpmInstallationDefinition } from "./tooling/ports/container-installation.js";
 import { PROGRESS_STDIO } from "./progress-output.js";
+import { CccError } from "./failure/domain/index.js";
 
 // Claude's native install layout inside the container.
 //
@@ -1021,7 +1022,7 @@ esac`,
                 case "claude-confirmation-failed": throw new Error(`Claude installation left no usable launcher${diagnostic}`);
                 case "npm-definition-missing": throw new Error(`Requested tool ${failure.toolName} has no npm installation definition`);
                 case "npm-wrapper-failed": throw new Error(`Container npm tool probe ${failure.reason === "timeout" ? "timed out" : "failed"}`);
-                case "npm-still-broken": throw new Error(`${failure.command} was installed and still does not run${failure.detail ? ` (${failure.detail})` : ""}. `
+                case "npm-still-broken": throw new CccError("failed", `${failure.command} was installed and still does not run${failure.detail ? ` (${failure.detail})` : ""}. `
                     + "Run the same command again later; a newer version may repair it. The other tools work without it.");
                 case "npm-cache-invalid": throw new Error(`Container ${failure.command} cached executable probe returned an invalid result`);
                 case "uv-probe-failed": throw new Error(`Container uv probe ${failure.reason === "timeout" ? "timed out" : "failed"}`);
@@ -1075,14 +1076,14 @@ export function ensureTools(containerName: string, activeTool: ToolDefinition): 
                 const check = probe();
                 if (check.status === 0) return undefined;
                 if (check.error || (check.status !== 126 && check.status !== 127)) {
-                    throw new Error("Antigravity CLI probe failed. Check the container and existing agy executable.");
+                    throw new CccError("failed", "Antigravity CLI probe failed. Check the container and existing agy executable.");
                 }
                 const install = getToolByName("agy")!.installCommand;
                 const result = runtimeSpawnSync(["exec", "-w", "/tmp", target,
                     "timeout", "-k", "5s", `${CONTAINER_TOOL_MUTATION_INNER_TIMEOUT_SECONDS}s`, "bash", "-o", "pipefail", "-c", install],
                     { stdio: PROGRESS_STDIO, timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS });
                 if (result.error || result.status !== 0 || probe().status !== 0) {
-                    throw new Error("Antigravity CLI installation failed. Check access to antigravity.google and retry.");
+                    throw new CccError("failed", "Antigravity CLI installation failed. Check access to antigravity.google and retry.");
                 }
                 return undefined;
             },

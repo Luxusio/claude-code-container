@@ -7,6 +7,7 @@ import { getActiveSessionsForContainer, withContainerLifecycleLock } from "./ses
 import { createClean } from "./clean/application/clean.js";
 import type { CleanPorts, CleanRuntimePorts } from "./clean/ports/clean.js";
 import type { CleanFailure, CleanInventoryResult, CleanOptions, CleanProgress, ContainerInfo, ImageInfo } from "./clean/domain/clean.js";
+import { CccError } from "./failure/domain/index.js";
 
 export type { CleanOptions } from "./clean/domain/clean.js";
 
@@ -157,6 +158,6 @@ const clean = createClean(nativePorts);
 /** Public CLI projection; reusable cleanup policy never exits its caller. */
 export async function cleanContainers(options: CleanOptions): Promise<void> {
     const outcome = await clean(options);
-    if (outcome.kind === "failed") throw new Error(formatCleanFailure(outcome.failure));
+    if (outcome.kind === "failed") throw new CccError("failed", formatCleanFailure(outcome.failure));
     if (outcome.kind === "completed") process.exit(0);
 }

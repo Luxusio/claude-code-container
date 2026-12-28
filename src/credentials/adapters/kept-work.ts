@@ -5,6 +5,7 @@ import { formatContainerLifecycleCommandHint } from "../../container-restart-gui
 import { containerChanges } from "../../container/adapters/container-changes.js";
 import { windowsDriveSource } from "../../runtime/domain/windows-source.js";
 import { emptyContainer, leftOut } from "./session-folder.js";
+import { CccError } from "../../failure/domain/index.js";
 
 interface Mount { Destination: string; Source: string; Type?: string }
 /** The container itself knows best what it was created with. Settings and the current folder can be different by now. */
@@ -113,6 +114,6 @@ export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, r
     const found = onlyHidden ? `Hidden files of earlier sessions are only in the container, in ${hidden.slice(0, 3).join(", ")}. `
         : paths ? `The container still has work of earlier sessions in ${paths.slice(0, 3).join(", ")}. `
         : "CCC could not check whether the container still has work of earlier sessions. ";
-    if (!force) throw new Error(found + "It was not removed. Copy what you need out of it, then " + removal(spawnSync, container, runtime));
+    if (!force) throw new CccError("confirm", found + "It was not removed. Copy what you need out of it, then " + removal(spawnSync, container, runtime));
     console.error(`[ccc] ${found}${onlyHidden ? "They are" : paths ? "This work is" : "If it has any, this work is"} removed with the container.`);
 }
