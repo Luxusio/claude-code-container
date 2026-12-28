@@ -470,3 +470,33 @@ it("copies folders of any depth", async () => {
     expect(readFileSync(join(path,deep,"file"),"utf8")).toBe("x");
     expect((await remove(folder,"feature")).errors).toEqual([]);
 });
+
+it.each(["one","several"])("names a folder that a program made again during the removal, in a workspace of %s", async kind => {
+    const folder = kind === "one" ? repository("work") : several("work"), part = "back";
+    if (kind === "one") { repository("work/back"); }
+    const {path} = await open(folder,"feature"), again = join(path,part);
+    git(join(folder,part),"worktree","remove",again);
+    mkdirSync(join(again,"cache"),{recursive:true}); writeFileSync(join(again,"cache/file"),"x");
+    const message = await refusal(remove(folder,"feature",true));
+    expect(message).toContain(JSON.stringify(again) + " has no Git data");
+    expect(message).not.toContain("not owned by");
+    rmSync(again,{recursive:true});
+    expect((await remove(folder,"feature",true)).errors).toEqual([]);
+    expect(existsSync(path)).toBe(false);
+});
+
+it.skipIf(process.platform === "win32")("puts a workspace back before it writes anything, because the disk may be full", async () => {
+    const folder = repository("work"), {path} = await open(folder,"feature");
+    git(folder,"worktree","lock",path);
+    const fs = (await import("node:module")).createRequire(import.meta.url)("node:fs") as typeof import("node:fs"), write = fs.writeFileSync, sync = (await import("node:module")).syncBuiltinESMExports;
+    const refused = vi.spyOn(fs,"writeFileSync").mockImplementation((...args) => {
+        // Git has answered. From here on there is no room.
+        if (!existsSync(path)) throw Object.assign(new Error("ENOSPC: no space left on device"),{code:"ENOSPC"});
+        return write(...args);
+    });
+    expect(refused).toBeDefined(); sync();
+    try { await remove(folder,"feature",true).catch(() => {}); } finally { refused.mockRestore(); sync(); }
+    expect(existsSync(join(path,"a.txt"))).toBe(true);
+    git(folder,"worktree","unlock",path);
+    expect((await remove(folder,"feature")).errors).toEqual([]);
+});

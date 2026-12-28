@@ -20,7 +20,7 @@ import {
     assertNestedRepositoryIdentity, captureNestedRepositoryIdentity, type NestedRepositoryIdentity,
     pinnedNestedRepositoryEnvironment, withSanitizedGitRepositoryEnvironment,
 } from "../adapters/repository-identity.js";
-import { pathContent, relayNestedRemovalError, unmanagedPathRefusal } from "../adapters/repository-notices.js";
+import { atOperatorPath, pathContent, relayNestedRemovalError, unmanagedPathRefusal } from "../adapters/repository-notices.js";
 import { scanDirectory, scanSourceDirectory, scanUnifiedNestedRepositories } from "../adapters/repository-scan.js";
 import { isNestedTrackedGitlink, trackedGitlinkPaths } from "../adapters/submodules.js";
 import { pasteableArgument, terminalSafe } from "../adapters/terminal-text.js";
@@ -185,10 +185,17 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
     },
     workspaceName: (request) => basename(request.destinationPath),
     sourceName: (request) => basename(request.repositoryPath),
-    removeRegisteredRoot: (request, identity, registration, veto) => removeRegisteredWorktree(
-        request.repositoryPath, request.destinationPath, identity, true,
-        dirname(request.destinationPath), registration, undefined, undefined, veto,
-    ),
+    removeRegisteredRoot: (request, identity, registration, veto) => {
+        try {
+            // Git needs force here for submodules. The user may not have asked to lose edits.
+            removeRegisteredWorktree(
+                request.repositoryPath, request.destinationPath, identity, true,
+                dirname(request.destinationPath), registration, undefined, undefined, veto, request.options?.force === true,
+            );
+        } catch (error) {
+            throw new Error(atOperatorPath((error as Error).message, request.destinationPath), { cause: error });
+        }
+    },
 });
 
 /** What `git worktree remove` would refuse for, asked without starting the removal. */

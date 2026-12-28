@@ -3188,7 +3188,7 @@ describe("assertWorkspaceBranch", () => {
             "nested-missing",
             spawnSync,
             repoPath,
-        )).toThrow("is not owned by its source repository");
+        )).toThrow("has no Git data");
     });
 
     it("ignores an unmanaged nested repository during direct worktree detection", () => {
@@ -9888,7 +9888,7 @@ describe("a worktree registered on the other side of the container boundary", ()
         // decision and was false about the run: `ccc rm -f` prints this line and then deletes
         // those files. Same defect as the sibling NOTE's "will not delete it".
         expect(notice, "including what -f then does to them")
-            .toContain("`ccc rm -f` deletes along with the workspace");
+            .toContain("`ccc @<branch> rm -f` deletes along with the workspace");
         // And the caveat, asserted rather than left to a line count. The only thing holding
         // it in place was the escaping test's assertion on how many lines this NOTE has, so
         // a reword to the OPPOSITE meaning — "and there is nothing you can do about that" —
@@ -10232,7 +10232,7 @@ describe("removeWorkspace -f on a tracked submodule path holding ordinary files"
         // read as "the gate below refuses" rather than "nothing ever reaches the gate".
         for (const opts of [undefined, { force: true }]) {
             expect(() => removeWorkspace(src, "force-multi", opts))
-                .toThrow("is not owned by its source repository");
+                .toThrow("has no Git data");
         }
         expect(existsSync(workspacePath), "and nothing is lost while it refuses").toBe(true);
         expect(existsSync(join(nested, "stuff.txt"))).toBe(true);
@@ -10396,8 +10396,8 @@ describe("the remedy for an ownership refusal, run end to end", () => {
         const workspacePath = createWorkspace(src, "remedy-m").workspacePath;
         const nested = join(workspacePath, "frontend");
         rmSync(nested, { recursive: true, force: true });
-        mkdirSync(nested, { recursive: true });
-        writeFileSync(join(nested, "stuff.txt"), "files");
+        // Somebody else's repository in the place of the worktree.
+        initRepo(nested);
         const note = noteFor(() => removeWorkspace(src, "remedy-m", { force: true }));
 
         // The source is not a git repository here, so pruning it is a no-op — which is why
@@ -10427,6 +10427,16 @@ describe("relayNestedRemovalError", () => {
         // quoting around it survives so the sentence still reads as git wrote it.
         expect(said).toContain("contains modified or untracked files, use --force to delete it");
         expect(said).toContain(`'${real}'`);
+    });
+
+    it("keeps the way below the folder, and a private folder that is still there", () => {
+        const place = mkdtempSync(join(tmpdir(), ".ccc-worktree-quarantine-"));
+        try {
+            expect(relayNestedRemovalError("web", real, new Error("cannot open '/w/.ccc-worktree-quarantine-6JLX1n/web/lib/file'")))
+                .toBe(`web: cannot open '${real}/lib/file'`);
+            const said = `"/w/web" is removed, but not all: EPERM '${place}/web/file'\nThey are in ${JSON.stringify(place)}`;
+            expect(relayNestedRemovalError("web", real, new Error(said))).toContain(JSON.stringify(place));
+        } finally { rmSync(place, { recursive: true }); }
     });
 
     it("leaves a message with no quarantine path exactly as it was", () => {
@@ -11360,7 +11370,7 @@ describe("the skip NOTE, in both layouts", () => {
         const notice = noticeFor(workspacePath, src);
 
         expect(notice, "here `ccc @<branch>` does repair it").toContain("`ccc @<branch>`");
-        expect(notice, "and -f does delete it").toContain("`ccc rm -f` deletes");
+        expect(notice, "and -f does delete it").toContain("`ccc @<branch> rm -f` deletes");
     });
 
     it("does not offer it in the multi-repo layout, where it crashes", () => {
@@ -11381,7 +11391,7 @@ describe("the skip NOTE, in both layouts", () => {
         expect(notice, "but it must not send them to a command that raises")
             .not.toContain("`ccc @<branch>`");
         expect(notice, "nor promise a deletion that is refused")
-            .not.toContain("`ccc rm -f` deletes");
+            .not.toContain("`ccc @<branch> rm -f` deletes");
         // What it gives instead is the ownership refusal's remedy, which was run end to end
         // in this layout and terminates.
         expect(notice, "and it gives the one that works").toContain("git worktree prune");
