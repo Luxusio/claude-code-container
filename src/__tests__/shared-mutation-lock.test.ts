@@ -1773,7 +1773,9 @@ describe("device-lab shared mutation lock", () => {
             for (let index = 0; index < 4; index++) {
                 const file = lockPath();
                 writeFileSync(file, JSON.stringify({ token: testToken(), pid: process.pid, host: hostname(),
-                    processIdentity: { ...identity, startToken: `${identity.startToken}-queue-${index}` } }));
+                    processIdentity: { ...identity, startToken: `${identity.startToken}-queue-${index}`,
+                        // Only macOS has it. It alone would still name this process.
+                        ...("stable" in identity ? { stable: String(index).repeat(64) } : {}) } }));
                 const old = new Date(Date.now() - 5000);
                 utimesSync(file, old, old);
                 waiters.push(module.withSharedMutationLockAsync(file, () => undefined, { waitMs: 60000 })

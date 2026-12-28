@@ -322,7 +322,7 @@ it("waits when the repository service needs the user first", async () => {
     writeFileSync(join(app,".gitattributes"),"*.bin filter=local\n");
     writeFileSync(join(app,"a.bin"),"x");
     git("app","add","."); git("app","commit","-q","-m","filtered");
-    git("app","config","filter.local.smudge","touch " + join(home,"ran") + "; cat");
+    git("app","config","filter.local.smudge",`touch "${join(home,"ran").replaceAll("\\","/")}"; cat`);
     const w = await world([app],[{key:"AB-1"},{key:"AB-2"}]), id = w.id("app");
     await w.map([{repository:id,mode:"fork",bases:[{branch:"main"}]}]);
     expect(await w.start("AB-1")).toMatchObject({state:"waiting",reason:"environment",text:expect.stringContaining("필터")});
