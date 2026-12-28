@@ -5,8 +5,9 @@ import { createServer } from "node:http";
 export const seen = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
 /** A new home in which the CLI asks nothing before its first turn. */
+/** Claude Code names a folder with / on every system. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
-    projects:{[folder]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
+    projects:{[folder.replaceAll("\\","/")]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
 export const environment = port => ({ANTHROPIC_BASE_URL:"http://127.0.0.1:" + port,ANTHROPIC_API_KEY:key,DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"});
 
 const question = {question:"어디에 배포할까요?",header:"배포",multiSelect:false,options:[{label:"시험 서버",description:"안전합니다"},{label:"운영 서버",description:"바로 보입니다"}]};
